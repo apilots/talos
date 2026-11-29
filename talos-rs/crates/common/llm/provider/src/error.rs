@@ -86,16 +86,20 @@ pub fn transport_error(operation: &'static str, error: reqwest::Error) -> TalosE
 
 /// Return a bounded upstream correlation ID suitable for private diagnostics.
 pub fn http_request_id(response: &reqwest::Response) -> Option<&str> {
-    response
-        .headers()
-        .get("x-request-id")
-        .and_then(|value| value.to_str().ok())
-        .filter(|value| {
-            !value.is_empty()
-                && value.len() <= 128
-                && value
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    ["x-request-id", "x-ds-trace-id"]
+        .into_iter()
+        .find_map(|name| {
+            response
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .filter(|value| {
+                    !value.is_empty()
+                        && value.len() <= 128
+                        && value
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+                })
         })
 }
 

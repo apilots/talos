@@ -91,50 +91,83 @@ async fn idle_failure_logs_received_bytes_deadlines_and_request_identity() {
         .with_writer(move || writer.clone())
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
-    let heartbeat = ": received heartbeat\n\n";
-    let (url, server) = server(
-        "200 OK",
-        vec![
-            (Duration::ZERO, heartbeat.into()),
-            (Duration::from_secs(2), ": late\n\n".into()),
-        ],
-    )
-    .await;
-    let provider = connection(&url, short_timeouts());
+    for heartbeat in [": received heartbeat\n\n", ""] {
+        log.0.lock().unwrap().clear();
+        let (url, server) = server(
+            "200 OK",
+            vec![
+                (Duration::ZERO, heartbeat.into()),
+                (Duration::from_secs(2), ": late\n\n".into()),
+            ],
+        )
+        .await;
+        let provider = connection(&url, short_timeouts());
+        let mut stream = provider
+            .stream_model_blocks(ChatRequest::new_user("hello", "opaque"))
+            .await
+            .unwrap();
+        assert_eq!(
+            stream.next().await.unwrap().unwrap_err().error_code(),
+            ErrorCode::Timeout
+        );
+        server.abort();
+        let raw = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        let records = raw
+            .lines()
+            .map(|s| serde_json::from_str::<Value>(s).unwrap())
+            .filter(|v| v["fields"]["event"] == "stream_failure")
+            .collect::<Vec<_>>();
+        assert_eq!(records.len(), 1, "{raw}");
+        let fields = &records[0]["fields"];
+        for (key, expected) in [
+            ("provider", json!("test-connection")),
+            ("model", json!("opaque")),
+            ("protocol", json!("chat")),
+            ("upstream_request_id", json!("test-123")),
+            ("http_status", json!(200)),
+            ("received_bytes", json!(heartbeat.len())),
+            ("stream_idle_secs", json!(1)),
+            ("stream_total_secs", json!(3)),
+            ("failure", json!("timeout")),
+            ("will_retry", json!(false)),
+        ] {
+            assert_eq!(fields[key], expected, "{key}");
+        }
+        assert!(fields["idle_ms"].as_u64().unwrap() >= 1000);
+        if heartbeat.is_empty() {
+            assert!(fields["first_byte_ms"].is_null());
+            assert!(fields["last_byte_ms"].is_null());
+        } else {
+            assert!(
+                fields["first_byte_ms"].as_u64().unwrap()
+                    <= fields["last_byte_ms"].as_u64().unwrap()
+            );
+        }
+        assert!(!raw.contains(&url));
+    }
+}
+
+#[tokio::test]
+async fn bounded_consumer_backpressure_does_not_spend_the_read_idle_budget() {
+    let delta = "data: {\"choices\":[{\"delta\":{\"content\":\"chunk\"}}]}\n\n";
+    // More than the channel capacity blocks the decoder while the consumer pauses.
+    let body = format!("{}data: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"stop\"}}]}}\n\ndata: [DONE]\n\n", delta.repeat(200));
+    let (url, server) = server("200 OK", vec![(Duration::ZERO, body)]).await;
+    let mut timeouts = short_timeouts();
+    timeouts.stream_total_secs = 10;
+    let provider = connection(&url, timeouts);
     let mut stream = provider
         .stream_model_blocks(ChatRequest::new_user("hello", "opaque"))
         .await
         .unwrap();
-    assert_eq!(
-        stream.next().await.unwrap().unwrap_err().error_code(),
-        ErrorCode::Timeout
-    );
-    server.abort();
-    let raw = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-    let records = raw
-        .lines()
-        .map(|s| serde_json::from_str::<Value>(s).unwrap())
-        .filter(|v| v["fields"]["event"] == "stream_failure")
-        .collect::<Vec<_>>();
-    assert_eq!(records.len(), 1, "{raw}");
-    let fields = &records[0]["fields"];
-    for (key, expected) in [
-        ("provider", json!("test-connection")),
-        ("model", json!("opaque")),
-        ("protocol", json!("chat")),
-        ("upstream_request_id", json!("test-123")),
-        ("http_status", json!(200)),
-        ("received_bytes", json!(heartbeat.len())),
-        ("stream_idle_secs", json!(1)),
-        ("stream_total_secs", json!(3)),
-        ("failure", json!("timeout")),
-        ("will_retry", json!(false)),
-    ] {
-        assert_eq!(fields[key], expected, "{key}");
+    stream.next().await.unwrap().unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let mut done = false;
+    while let Some(event) = stream.next().await {
+        done |= matches!(event.unwrap(), ModelBlockStreamEvent::Done { .. });
     }
-    assert!(fields["idle_ms"].as_u64().unwrap() >= 1000);
-    assert!(fields["first_byte_ms"].as_u64().unwrap() <= fields["last_byte_ms"].as_u64().unwrap());
-    assert!(!raw.contains(&url));
+    assert!(done);
+    server.await.unwrap();
 }
 
 #[tokio::test]

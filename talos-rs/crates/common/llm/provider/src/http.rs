@@ -79,7 +79,7 @@ pub(crate) fn response_bytes_stream(
     let status = response.status().as_u16();
     let request_id = crate::error::http_request_id(&response).map(str::to_owned);
     let mut first_byte = None;
-    let mut last_byte = diagnostics.as_ref().map(|d| d.headers_received);
+    let mut last_byte = None;
     let mut received_bytes = 0_u64;
     response.bytes_stream().inspect(move |chunk| {
         let Some(context) = &diagnostics else { return };
@@ -104,7 +104,7 @@ pub(crate) fn response_bytes_stream(
                     response_headers_ms = context.headers_received.duration_since(context.started).as_millis() as u64,
                     first_byte_ms = first_byte.map(|t| t.duration_since(context.started).as_millis() as u64),
                     last_byte_ms = last_byte.map(|t| t.duration_since(context.started).as_millis() as u64),
-                    idle_ms = last_byte.map(|t| now.duration_since(t).as_millis() as u64),
+                    idle_ms = now.duration_since(last_byte.unwrap_or(context.headers_received)).as_millis() as u64,
                     received_bytes, failure, is_connect = error.is_connect(),
                     connect_secs = context.timeouts.connect_secs,
                     stream_idle_secs = context.timeouts.stream_idle_secs,
