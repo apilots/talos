@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { BrowserFrame, useBrowserSurface } from "@/features/web-preview";
 import { cn } from "@/shared/lib/cn";
+import { openExternalUrl } from "@/shared/lib/open-external";
 import { selectionClasses } from "@/shared/ui/controlStyles";
 import {
   DEFAULT_CONTRIBUTOR_HANDLE,
@@ -37,6 +38,7 @@ export function ContributorsEmbedView({
   const [activeTab, setActiveTab] = useState<ContributorsTab>("wall");
   const [handle, setHandle] = useState(DEFAULT_CONTRIBUTOR_HANDLE);
   const [handleDraft, setHandleDraft] = useState(DEFAULT_CONTRIBUTOR_HANDLE);
+  const [externalError, setExternalError] = useState(false);
   const [invalidHandle, setInvalidHandle] = useState(false);
   const [revision, setRevision] = useState(0);
   const [observedUrl, setObservedUrl] = useState<string | null>(null);
@@ -196,6 +198,11 @@ export function ContributorsEmbedView({
           </button>
           <a
             className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] border border-border/75 bg-surface px-3 text-xs font-medium text-ink transition hover:border-selectedBorder hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+            onClick={(event) => {
+              event.preventDefault();
+              setExternalError(false);
+              void openExternalUrl(canonicalUrl).catch(() => setExternalError(true));
+            }}
             href={canonicalUrl}
             rel="noopener noreferrer"
             target="_blank"
@@ -206,6 +213,10 @@ export function ContributorsEmbedView({
           </a>
         </div>
       </div>
+
+      {externalError ? (
+        <p className="px-1 text-xs text-danger" role="alert">{t("contributors.openError")}</p>
+      ) : null}
 
       {invalidHandle ? (
         <p className="px-1 text-xs text-danger" role="alert">
