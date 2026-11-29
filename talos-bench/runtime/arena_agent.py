@@ -17,6 +17,8 @@ from harbor.models.model_api_format import ModelApiFormat
 
 
 VERSION = "0.1.19"
+# Match the selected Arena model; use ("text",) for a text-only model.
+MODEL_INPUTS = ("text", "image")
 SOURCE = "d8ff8a7278f482602ce35dbad77ee1e122c17996"
 RELEASE_ROOT = f"https://github.com/apilots/talos/releases/download/v{VERSION}"
 SOURCE_ROOT = f"https://raw.githubusercontent.com/apilots/talos/{SOURCE}/talos-bench/runtime"
@@ -88,7 +90,7 @@ def talos_connection(connection, effort):
         raise ValueError("Talos Arena requires a model, API credential and endpoint")
     protocol, limit = formats[connection.model_api_format]
     model = {"id": connection.model_id, "name": connection.model_id,
-             "context_window": 128000, "input": ["text"],
+             "context_window": 128000, "input": list(MODEL_INPUTS),
              "request_parameters": {limit: 131072}}
     if effort is not None:
         efforts = {"low": "light", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}

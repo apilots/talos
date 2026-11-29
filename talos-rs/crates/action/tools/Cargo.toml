@@ -37,6 +37,7 @@ futures-util = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 sha2 = "0.10"
 globset = "0.4"
+infer.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

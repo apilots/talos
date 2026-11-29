@@ -199,6 +199,10 @@ credential-variable and model overrides. Supported reasoning efforts are `low`,
 `medium`, `high`, `xhigh` and `max`; `low` maps to Talos's `light` domain value.
 The Arena entry defaults to `max` and sends a 131,072-token output limit through
 the selected protocol's request parameters.
+`MODEL_INPUTS` explicitly declares the selected model's input capabilities. The
+current vision-capable profile uses `("text", "image")`; set it to `("text",)`
+for a text-only model. This declaration does not add image support to an older
+Talos product: recovery trials must pin a release that implements image Read.
 
 The adapter pins Talos release `v0.1.19`, its product SHA-256 values and the Bench
 runtime files from the corresponding source commit. It downloads and verifies the native Linux

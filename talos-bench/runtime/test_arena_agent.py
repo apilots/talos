@@ -34,6 +34,7 @@ class ConnectionTests(unittest.TestCase):
                 self.assertEqual(provider["base_url"], "http://localhost:4011/v1")
                 self.assertEqual(provider["protocol"], protocol)
                 model = provider["models"][0]
+                self.assertEqual(model["input"], ["text", "image"])
                 self.assertEqual(model["reasoning_effort"], "max")
                 self.assertEqual(model["reasoning_efforts"], ["max"])
                 self.assertEqual(model["request_parameters"], {limit: 131072})

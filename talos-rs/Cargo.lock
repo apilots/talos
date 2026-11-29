@@ -7446,6 +7446,7 @@ dependencies = [
  "futures-util",
  "globset",
  "http 1.4.0",
+ "infer",
  "libc",
  "reqwest 0.12.28",
  "schemars 0.8.22",
