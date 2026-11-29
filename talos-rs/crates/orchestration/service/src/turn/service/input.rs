@@ -218,7 +218,7 @@ impl TurnService {
             now,
             lease_expires_at: now.saturating_add(TURN_SUBMISSION_LEASE_MS),
             record_expires_at: Some(now.saturating_add(
-                (self.base_config.product.command_idempotency_ttl_hours as i64) * 60 * 60 * 1000,
+                (self.base_config.management.command_idempotency_ttl_hours as i64) * 60 * 60 * 1000,
             )),
         };
         let mut reservation = self.execution.reserve_command(params.clone()).await?;

@@ -145,7 +145,7 @@ async fn file_routes_share_one_metadata_lifecycle() {
 #[tokio::test]
 async fn file_upload_rejects_transport_overflow_and_extra_parts() {
     let mut config = test_config();
-    config.product.storage.files.limits.max_upload_bytes = 8;
+    config.management.storage.files.limits.max_upload_bytes = 8;
     let app = file_router(test_state_with_config(config, false).await);
 
     let overflow = app

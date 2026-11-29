@@ -17,7 +17,7 @@ fn write_yaml(content: &str) -> NamedTempFile {
 #[test]
 fn session_message_send_policy_defaults_to_queue_and_preserves_queue_capacity() {
     let file = write_yaml(
-        "product:\n  message_queue:\n    max_messages_per_session: 4\nserver:\n  gateway:\n    port: 8080\n",
+        "management:\n  message_queue:\n    max_messages_per_session: 4\nserver:\n  gateway:\n    port: 8080\n",
     );
     let store = YamlConfigStore::new(file.path().to_path_buf());
     assert_eq!(
@@ -31,11 +31,11 @@ fn session_message_send_policy_defaults_to_queue_and_preserves_queue_capacity() 
     let saved = std::fs::read_to_string(file.path()).unwrap();
     let root = parse_yaml_root(&saved).unwrap();
     assert_eq!(
-        root["product"]["message_queue"]["max_messages_per_session"].as_u64(),
+        root["management"]["message_queue"]["max_messages_per_session"].as_u64(),
         Some(4)
     );
     assert_eq!(
-        root["product"]["message_queue"]["default_send_policy"].as_str(),
+        root["management"]["message_queue"]["default_send_policy"].as_str(),
         Some("steer")
     );
     assert_eq!(root["server"]["gateway"]["port"].as_u64(), Some(8080));

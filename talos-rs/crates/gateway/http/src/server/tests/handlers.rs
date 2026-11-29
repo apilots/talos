@@ -47,8 +47,11 @@ async fn test_state_with_config_and_plugin_manager(
     )
     .unwrap();
     let project_store = Arc::new(talos_store::project::MockProjectStore::new());
-    let files =
-        test_file_service(project_store.clone(), config.product.storage.files.clone()).await;
+    let files = test_file_service(
+        project_store.clone(),
+        config.management.storage.files.clone(),
+    )
+    .await;
     let reload_hook = test_config_reload_hook(config.clone());
     let config_service = talos_service::ConfigService::new(
         config_store,

@@ -204,7 +204,7 @@ impl ConfigStore for YamlConfigStore {
 
     fn load_session_message_send_policy(&self) -> TalosResult<SessionMessageSendPolicy> {
         let root = parse_yaml_root(&self.read_config_text()?)?;
-        let value = root["product"]["message_queue"].get("default_send_policy");
+        let value = root["management"]["message_queue"].get("default_send_policy");
         match value {
             None => Ok(SessionMessageSendPolicy::default()),
             Some(value) => serde_yaml::from_value(value.clone()).map_err(|error| {
@@ -222,8 +222,8 @@ impl ConfigStore for YamlConfigStore {
         let root_map = root
             .as_mapping_mut()
             .ok_or_else(|| TalosError::internal("config file root is not a yaml mapping"))?;
-        let agent = nested_mapping(root_map, "product")?;
-        let queue = nested_mapping(agent, "message_queue")?;
+        let management = nested_mapping(root_map, "management")?;
+        let queue = nested_mapping(management, "message_queue")?;
         let value = serde_yaml::to_value(policy).map_err(|error| {
             TalosError::internal_with_source(
                 "Failed to serialize session message send policy.",

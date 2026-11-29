@@ -48,7 +48,7 @@ pub(super) async fn shutdown_signal() {
 impl TalosApplicationRuntime {
     pub async fn shutdown(&self) -> TalosResult<()> {
         let drain_timeout = Duration::from_secs(u64::from(
-            self.config.product.background_task_drain_timeout_seconds,
+            self.config.management.background_task_drain_timeout_seconds,
         ));
         let automation_result = self.automation.shutdown().await;
         self.service.begin_execution_drain();

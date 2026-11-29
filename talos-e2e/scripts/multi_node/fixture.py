@@ -171,7 +171,7 @@ class Cluster:
         if self.dream_maintenance and 'control_plane' in node_config:
             document["server"]["embedded_worker"] = False
             document["worker"]["agent"]["agents"] = [{'id': 'default', 'name': 'Disabled local Agent', 'enabled': False}]
-            document.setdefault('product', {}).setdefault('automation', {})['dream_memory_maintenance'] = {
+            document.setdefault('management', {}).setdefault('automation', {})['dream_memory_maintenance'] = {
                 'cron': '0/15 * * * * *', 'batch_size': 10, 'max_batches': 1}
             # Remote maintenance must not depend on a Server execution model or credential.
             document["worker"]["llm"] = {

@@ -36,7 +36,7 @@ def prepare(template, destination, port):
     config["sync"] = {**config.get("sync", {}), "enabled": False}
     config.setdefault("common", {}).setdefault("cloud", {})["api_base_url"] = f"http://127.0.0.1:{port}"
     config["common"]["cloud"]["agent_base_url"] = "https://127.0.0.1:9"
-    config["product"]["automation"]["dream_memory_maintenance"]["cron"] = "0 0 0 1 1 *"
+    config["management"]["automation"]["dream_memory_maintenance"]["cron"] = "0 0 0 1 1 *"
     Path(destination).write_text(yaml.safe_dump(config, sort_keys=False))
     Path(destination).with_suffix(".json").write_text(json.dumps(config))
 

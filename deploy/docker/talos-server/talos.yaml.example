@@ -1,3 +1,4 @@
+# Owned schema: use only with an image shipping management; see ../../README.md.
 # Central Server: HTTP management + TLS WSS/gRPC Connect on 9443.
 # The first administrator claims its embedded Worker; local calls use private loopback.
 # Install in the writable Talos home. Enrollment writes runner identity and protected credentials.
@@ -6,7 +7,7 @@ sync:
   hub_endpoint: wss://sync.talos.love/v1/sync
   trusted_ca_file: null
 
-product:
+management:
   message_queue:
     max_messages_per_session: 10
   timeline_replay_batch_size: 1024

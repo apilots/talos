@@ -198,7 +198,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
             file_store,
             project_store.clone(),
             BTreeMap::from([("local".to_string(), file_operator)]),
-            config.product.storage.files.clone(),
+            config.management.storage.files.clone(),
         )
         .expect("file service"),
     );

@@ -85,7 +85,7 @@ fn persisted_config(config: &Config) -> Vec<u8> {
         .as_object_mut()
         .unwrap()
         .remove("file");
-    value["product"]["storage"]
+    value["management"]["storage"]
         .as_object_mut()
         .unwrap()
         .remove("connection_string");

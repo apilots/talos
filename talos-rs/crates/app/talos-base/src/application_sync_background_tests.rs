@@ -41,7 +41,7 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
         .as_object_mut()
         .unwrap()
         .remove("file");
-    persisted["product"]["storage"]
+    persisted["management"]["storage"]
         .as_object_mut()
         .unwrap()
         .remove("connection_string");
@@ -507,7 +507,7 @@ async fn document_transport_starts_while_worker_gateway_is_stalled(binding: Docu
         .as_object_mut()
         .unwrap()
         .remove("file");
-    persisted["product"]["storage"]
+    persisted["management"]["storage"]
         .as_object_mut()
         .unwrap()
         .remove("connection_string");
@@ -616,7 +616,7 @@ fn snapshot_config(home: &Path) -> Config {
         .as_object_mut()
         .unwrap()
         .remove("file");
-    persisted["product"]["storage"]
+    persisted["management"]["storage"]
         .as_object_mut()
         .unwrap()
         .remove("connection_string");

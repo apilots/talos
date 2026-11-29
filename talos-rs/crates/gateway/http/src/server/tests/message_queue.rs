@@ -30,7 +30,7 @@ fn add_request(text: &str) -> talos_types::MessageQueueAddRequest {
 async fn message_queue_handlers_return_shared_queue_and_typed_full_error() {
     let store = running_turn_store();
     let mut config = test_config();
-    config.product.message_queue.max_messages_per_session = 1;
+    config.management.message_queue.max_messages_per_session = 1;
     let state = build_test_state_with_agent_execution_store(
         TestStateConfig {
             event_store: store.clone(),

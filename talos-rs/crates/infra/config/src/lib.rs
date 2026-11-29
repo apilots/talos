@@ -29,7 +29,7 @@ use talos_error::TalosResult;
 use ts_rs::TS;
 
 pub mod domains;
-pub use domains::{CommonConfig, ProductConfig, ServerConfig, WorkerConfig};
+pub use domains::{CommonConfig, ManagementConfig, ServerConfig, WorkerConfig};
 pub mod env;
 pub mod loader;
 mod startup_logging;
@@ -124,7 +124,7 @@ pub struct Config {
     #[serde(default)]
     pub common: CommonConfig,
     #[serde(default)]
-    pub product: ProductConfig,
+    pub management: ManagementConfig,
     #[serde(default)]
     pub server: ServerConfig,
     #[serde(default)]
@@ -159,7 +159,7 @@ impl Default for Config {
             source_path: None,
             runtime_paths: None,
             common: CommonConfig::default(),
-            product: ProductConfig::default(),
+            management: ManagementConfig::default(),
             server: ServerConfig::default(),
             worker: WorkerConfig::default(),
             sync: SyncConfig::default(),
@@ -232,8 +232,8 @@ impl Config {
     pub fn apply_derived_paths(&mut self) {
         let paths = self.talos_paths();
         self.common.logging.file = Some(paths.log_file.to_string_lossy().to_string());
-        self.product.storage.connection_string = paths.sqlite_db.to_string_lossy().to_string();
-        for backend in self.product.storage.files.backends.values_mut() {
+        self.management.storage.connection_string = paths.sqlite_db.to_string_lossy().to_string();
+        for backend in self.management.storage.files.backends.values_mut() {
             let FileStorageBackendConfig::Fs(config) = backend else {
                 continue;
             };

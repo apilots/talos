@@ -42,7 +42,7 @@ Run the owning generators and update build inputs as described in [Generated art
 Configuration operations are semantic resources, not raw YAML path strings. `llm`
 and `webSearch` route to the selected Worker's existing ConfigService and persist
 under `worker.llm` and `worker.agent.kernel.tools.web_search`. Session send policy
-routes to the product manager and persists under `product.message_queue`.
+routes to the existing management capability and persists under `management.message_queue`.
 Server deployment management patches `server.managed_workers` / `server.runtime`.
 The typed request/response payloads remain shared across direct and RPC callers;
 there is no second configuration endpoint, owner registry or legacy-path alias.

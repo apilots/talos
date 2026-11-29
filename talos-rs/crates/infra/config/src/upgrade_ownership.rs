@@ -3,14 +3,17 @@ use serde_yaml::Value;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
 const RELOCATIONS: &[(&[&str], &[&str])] = &[
-    (&["agent", "message_queue"], &["product", "message_queue"]),
+    (
+        &["agent", "message_queue"],
+        &["management", "message_queue"],
+    ),
     (
         &["agent", "timeline_replay_batch_size"],
-        &["product", "timeline_replay_batch_size"],
+        &["management", "timeline_replay_batch_size"],
     ),
     (
         &["agent", "command_idempotency_ttl_hours"],
-        &["product", "command_idempotency_ttl_hours"],
+        &["management", "command_idempotency_ttl_hours"],
     ),
     (
         &["agent_node", "control_plane"],
@@ -30,9 +33,9 @@ const RELOCATIONS: &[(&[&str], &[&str])] = &[
     (&["logging"], &["common", "logging"]),
     (&["cloud"], &["common", "cloud"]),
     (&["gateway"], &["server", "gateway"]),
-    (&["automation"], &["product", "automation"]),
-    (&["channels"], &["product", "channels"]),
-    (&["storage"], &["product", "storage"]),
+    (&["automation"], &["management", "automation"]),
+    (&["channels"], &["management", "channels"]),
+    (&["storage"], &["management", "storage"]),
     (&["agent"], &["worker", "agent"]),
     (&["llm"], &["worker", "llm"]),
     (&["workspaces"], &["worker", "workspaces"]),

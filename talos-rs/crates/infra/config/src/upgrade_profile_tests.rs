@@ -29,11 +29,11 @@ fn managed_profile_upgrade_preserves_saved_runtime_preferences() {
             (vec!["sync", "enabled"], "false"),
             (vec!["worker", "agent", "identity"], "PERSONA.md"),
             (
-                vec!["product", "message_queue", "max_messages_per_session"],
+                vec!["management", "message_queue", "max_messages_per_session"],
                 "23",
             ),
-            (vec!["product", "timeline_replay_batch_size"], "128"),
-            (vec!["product", "command_idempotency_ttl_hours"], "72"),
+            (vec!["management", "timeline_replay_batch_size"], "128"),
+            (vec!["management", "command_idempotency_ttl_hours"], "72"),
             (
                 vec!["worker", "agent", "agents"],
                 "[{id: researcher, name: Researcher, enabled: true}]",
@@ -64,10 +64,10 @@ fn managed_profile_upgrade_preserves_saved_runtime_preferences() {
             (vec!["worker", "llm", "deepseek", "http_timeouts"], "{connect_secs: 12, response_secs: 180, stream_idle_secs: 150, stream_total_secs: 1200}"),
             (vec!["worker", "llm", "openai", "http_timeouts"], "{connect_secs: 11, response_secs: 130, stream_idle_secs: 100, stream_total_secs: 950}"),
             (
-                vec!["product", "channels", "discord", "token"],
+                vec!["management", "channels", "discord", "token"],
                 "fixture-channel-token",
             ),
-            (vec!["product", "channels", "discord", "allow_from"], "[fixture-user]"),
+            (vec!["management", "channels", "discord", "allow_from"], "[fixture-user]"),
         ] {
             set_path_for_test(&mut saved, &path, serde_yaml::from_str(value).unwrap());
         }
@@ -91,7 +91,7 @@ fn managed_profile_upgrade_preserves_saved_runtime_preferences() {
         saved["worker"]["registration"] = serde_yaml::from_str(
             "{node_id: fixture-node, control_plane_endpoint: 'https://control.example.invalid', credential_file: '/private/fixture-credential'}",
         ).unwrap();
-        saved["product"]["channels"]["telegram"]["accounts"][0]
+        saved["management"]["channels"]["telegram"]["accounts"][0]
             .as_mapping_mut()
             .unwrap()
             .remove(YamlValue::String("token_file".into()));
@@ -129,7 +129,7 @@ fn managed_profile_upgrade_preserves_saved_runtime_preferences() {
             "worker.llm.custom_providers.fixture-gateway.http_timeouts.connect_secs",
             "worker.llm.custom_providers.fixture-gateway.models[0].cost",
             "worker.registration.trusted_ca_file",
-            "product.channels.telegram.accounts[0].token_file",
+            "management.channels.telegram.accounts[0].token_file",
         ] {
             assert!(
                 report.added_paths.iter().any(|added| added == path),
@@ -186,7 +186,7 @@ fn managed_profiles_preserve_complete_valid_operator_config() {
                 numerator: 1,
                 denominator: 8,
             };
-            config.product.storage.files.preview_base_url =
+            config.management.storage.files.preview_base_url =
                 Some("https://preview.example.invalid".into());
             config.worker.memory.file_list_default_limit = 100;
             config.worker.memory.file_list_max_limit = 200;
@@ -253,8 +253,13 @@ fn managed_profiles_preserve_complete_valid_operator_config() {
                 .bash
                 .output_log
                 .max_workspace_bytes = 10737418240;
-            config.product.storage.files.limits.max_metadata_value_bytes = 16384;
-            config.product.storage.files.limits.max_metadata_bytes = 32768;
+            config
+                .management
+                .storage
+                .files
+                .limits
+                .max_metadata_value_bytes = 16384;
+            config.management.storage.files.limits.max_metadata_bytes = 32768;
             config.worker.agent.subagent_admission.max_depth = std::num::NonZeroUsize::MIN;
             config.worker.agent.subagent_admission.max_active_turns = std::num::NonZeroU32::MIN;
             config.validate_runtime().unwrap();
@@ -263,7 +268,7 @@ fn managed_profiles_preserve_complete_valid_operator_config() {
             // Runtime-only paths are not writable operator configuration.
             for path in [
                 vec!["common", "logging", "file"],
-                vec!["product", "storage", "connection_string"],
+                vec!["management", "storage", "connection_string"],
                 vec!["worker", "agent", "kernel", "timezone"],
             ] {
                 remove_path_for_test(&mut saved, &path);
@@ -431,7 +436,7 @@ fn legacy_profile(mut current: YamlValue) -> YamlValue {
     let mut legacy = YamlValue::Mapping(Mapping::new());
     for (owner, fields) in [
         ("common", &["timezone", "logging", "cloud"][..]),
-        ("product", &["automation", "channels", "storage"][..]),
+        ("management", &["automation", "channels", "storage"][..]),
         (
             "worker",
             &["agent", "llm", "workspaces", "memory", "fs"][..],
@@ -446,7 +451,7 @@ fn legacy_profile(mut current: YamlValue) -> YamlValue {
         "timeline_replay_batch_size",
         "command_idempotency_ttl_hours",
     ] {
-        legacy["agent"][field] = current["product"][field].clone();
+        legacy["agent"][field] = current["management"][field].clone();
     }
     legacy["gateway"] = current["server"]["gateway"].clone();
     legacy["agent_node"] =

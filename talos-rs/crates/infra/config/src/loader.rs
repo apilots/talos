@@ -31,7 +31,7 @@ pub fn install_database_migrations(
     let paths = config.talos_paths();
     replace_migration_resources_from_candidates(
         &paths,
-        config.product.storage.database_type,
+        config.management.storage.database_type,
         vec![database_migration_resource_dir()?],
     )
 }

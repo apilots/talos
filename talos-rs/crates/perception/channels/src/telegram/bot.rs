@@ -140,14 +140,14 @@ impl Channel for TelegramChannel {
     }
 
     fn enabled_account_ids(&self, config: &talos_config::Config) -> Vec<String> {
-        self.get_enabled_accounts(&config.product.channels.telegram)
+        self.get_enabled_accounts(&config.management.channels.telegram)
             .into_iter()
             .map(|account| account.id)
             .collect()
     }
 
     async fn start_account(&self, ctx: ChannelRuntimeContext) -> TalosResult<()> {
-        let telegram_config = &ctx.config.product.channels.telegram;
+        let telegram_config = &ctx.config.management.channels.telegram;
         let account =
             self.get_enabled_accounts(telegram_config)
                 .into_iter()

@@ -151,7 +151,7 @@ impl FileStorageConfig {
             let origin = url::Url::parse(value).map_err(|error| {
                 TalosError::from_source(
                     talos_error::ErrorCode::InvalidRequest,
-                    "product.storage.files.preview_base_url must be an HTTP(S) origin.",
+                    "management.storage.files.preview_base_url must be an HTTP(S) origin.",
                     error,
                 )
             })?;
@@ -164,12 +164,12 @@ impl FileStorageConfig {
                 || origin.fragment().is_some()
             {
                 return Err(TalosError::new(talos_error::ErrorCode::InvalidRequest,
-                    "product.storage.files.preview_base_url must be a dedicated HTTP(S) domain origin supporting wildcard preview subdomains."));
+                    "management.storage.files.preview_base_url must be a dedicated HTTP(S) domain origin supporting wildcard preview subdomains."));
             }
         }
         if self.default.trim().is_empty() || self.default.trim() != self.default {
             return Err(TalosError::new(talos_error::ErrorCode::InvalidRequest,
-                "product.storage.files.default must be a non-empty backend id without surrounding whitespace"
+                "management.storage.files.default must be a non-empty backend id without surrounding whitespace"
                     .to_string(),
             ));
         }
@@ -177,7 +177,7 @@ impl FileStorageConfig {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
                 format!(
-                    "product.storage.files.default references unknown backend: {}",
+                    "management.storage.files.default references unknown backend: {}",
                     self.default
                 ),
             ));
@@ -204,7 +204,7 @@ impl FileStorageConfig {
                 return Err(TalosError::new(
                     talos_error::ErrorCode::InvalidRequest,
                     format!(
-                        "product.storage.files.allowed_mime_types contains unsupported MIME: {mime_type}"
+                        "management.storage.files.allowed_mime_types contains unsupported MIME: {mime_type}"
                     ),
                 ));
             }
@@ -218,7 +218,7 @@ fn validate_file_backend(storage_id: &str, backend: &FileStorageBackendConfig) -
     if storage_id.trim().is_empty() || storage_id.trim() != storage_id {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "product.storage.files.backends keys must be non-empty without surrounding whitespace"
+            "management.storage.files.backends keys must be non-empty without surrounding whitespace"
                 .to_string(),
         ));
     }
@@ -229,7 +229,7 @@ fn validate_file_backend(storage_id: &str, backend: &FileStorageBackendConfig) -
                 return Err(TalosError::new(
                     talos_error::ErrorCode::InvalidRequest,
                     format!(
-                        "product.storage.files.backends.{storage_id}.root is empty or unresolved"
+                        "management.storage.files.backends.{storage_id}.root is empty or unresolved"
                     ),
                 ));
             }
@@ -243,21 +243,23 @@ fn validate_s3_backend(storage_id: &str, s3: &S3FileStorageConfig) -> TalosResul
     if invalid_file_config_value(&s3.bucket) {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            format!("product.storage.files.backends.{storage_id}.bucket is empty or unresolved"),
+            format!("management.storage.files.backends.{storage_id}.bucket is empty or unresolved"),
         ));
     }
     if let Some(root) = s3.root.as_deref() {
         if invalid_file_config_value(root) {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
-                format!("product.storage.files.backends.{storage_id}.root is empty or unresolved"),
+                format!(
+                    "management.storage.files.backends.{storage_id}.root is empty or unresolved"
+                ),
             ));
         }
         if root.split('/').any(|segment| matches!(segment, "." | "..")) {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
                 format!(
-                "product.storage.files.backends.{storage_id}.root must not contain `.` or `..` segments"
+                "management.storage.files.backends.{storage_id}.root must not contain `.` or `..` segments"
             ),
             ));
         }
@@ -270,7 +272,7 @@ fn validate_s3_backend(storage_id: &str, s3: &S3FileStorageConfig) -> TalosResul
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
                 format!(
-                    "product.storage.files.backends.{storage_id}.{field} is empty or unresolved"
+                    "management.storage.files.backends.{storage_id}.{field} is empty or unresolved"
                 ),
             ));
         }
@@ -284,10 +286,10 @@ fn validate_s3_backend(storage_id: &str, s3: &S3FileStorageConfig) -> TalosResul
             Ok(())
         }
         (Some(_), Some(_)) => Err(TalosError::new(talos_error::ErrorCode::InvalidRequest, format!(
-            "product.storage.files.backends.{storage_id} credentials are empty or unresolved"
+            "management.storage.files.backends.{storage_id} credentials are empty or unresolved"
         ))),
         _ => Err(TalosError::new(talos_error::ErrorCode::InvalidRequest, format!(
-            "product.storage.files.backends.{storage_id}.access_key_id and secret_access_key must be configured together"
+            "management.storage.files.backends.{storage_id}.access_key_id and secret_access_key must be configured together"
         ))),
     }
 }
@@ -317,14 +319,14 @@ fn validate_file_limits(limits: &FileStorageLimits) -> TalosResult<()> {
         if value == 0 {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
-                format!("product.storage.files.limits.{name} must be > 0"),
+                format!("management.storage.files.limits.{name} must be > 0"),
             ));
         }
     }
     if limits.max_metadata_value_bytes > limits.max_metadata_bytes {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "product.storage.files.limits.max_metadata_value_bytes must be <= max_metadata_bytes"
+            "management.storage.files.limits.max_metadata_value_bytes must be <= max_metadata_bytes"
                 .to_string(),
         ));
     }

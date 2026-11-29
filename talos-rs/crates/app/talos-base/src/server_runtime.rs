@@ -195,7 +195,7 @@ impl TalosServerRuntime {
             &service,
             &lifecycle,
             Duration::from_secs(u64::from(
-                host.config.product.background_task_drain_timeout_seconds,
+                host.config.management.background_task_drain_timeout_seconds,
             )),
         )
         .await;
@@ -269,7 +269,13 @@ pub(super) async fn start_server_after_startup(
                     tool_images: agent_node_rpc::NodeToolImageRpc::new(
                         nodes.clone(),
                         runtime.tool_image_store.clone(),
-                        runtime.config.product.storage.files.limits.max_upload_bytes,
+                        runtime
+                            .config
+                            .management
+                            .storage
+                            .files
+                            .limits
+                            .max_upload_bytes,
                     ),
                 },
             )

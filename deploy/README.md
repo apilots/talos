@@ -5,6 +5,19 @@
 This directory owns deployment examples for `talos-server`, the standalone
 `talos-worker`, and installation assets for the released `talos` terminal bundle.
 
+## Configuration and image versions
+
+Runtime configuration must come from the same release as its selected image.
+The examples in this checkout use the `common / management / server / worker / sync`
+tree and require an image whose packaged template contains `management:`.
+The existing `v0.1.18` pins use the earlier flat schema: use that image's own
+`/opt/talos/conf/talos.yaml` and the deployment instructions from its release,
+rather than copying this checkout's owned-tree examples into its persistent Home.
+Basic Compose startup already uses the selected image's packaged template.
+Select a compatible published release before applying these production/Worker
+examples; there is no schema translation or backwards alias in runtime readers.
+The published-image smoke similarly uses its image's matching template.
+
 ## Layout
 
 ```text

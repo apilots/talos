@@ -14,9 +14,9 @@ pub(crate) async fn connect_application_storage(
     config: &Config,
 ) -> TalosResult<Arc<SqliteStorage>> {
     create_storage(&StorageConfig {
-        database_type: config.product.storage.database_type,
-        connection_string: config.product.storage.connection_string.clone(),
-        max_connections: config.product.storage.max_connections,
+        database_type: config.management.storage.database_type,
+        connection_string: config.management.storage.connection_string.clone(),
+        max_connections: config.management.storage.max_connections,
     })
     .await
     .map(Arc::new)

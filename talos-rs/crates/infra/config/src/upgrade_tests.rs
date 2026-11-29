@@ -251,7 +251,7 @@ fn upgrade_refuses_to_erase_worker_identity_when_control_endpoint_is_insecure() 
 fn template_yaml() -> YamlValue {
     let mut value = serde_yaml::to_value(Config::default()).expect("default config should encode");
     remove_path_for_test(&mut value, &["common", "logging", "file"]);
-    remove_path_for_test(&mut value, &["product", "storage", "connection_string"]);
+    remove_path_for_test(&mut value, &["management", "storage", "connection_string"]);
     value
 }
 
@@ -396,7 +396,7 @@ fn upgrade_adds_missing_current_defaults() {
     let mut old = default_yaml();
     for path in [
         &["worker", "memory"][..],
-        &["product", "automation"][..],
+        &["management", "automation"][..],
         &["worker", "workspaces"][..],
     ] {
         remove_path_for_test(&mut old, path);
@@ -414,14 +414,14 @@ fn upgrade_adds_missing_current_defaults() {
     assert!(report
         .added_paths
         .iter()
-        .any(|path| path == "product.automation"));
+        .any(|path| path == "management.automation"));
     assert!(report
         .added_paths
         .iter()
         .any(|path| path == "worker.workspaces"));
     let normalized = read_yaml_file(&paths.config_file).expect("normalized config should read");
     assert!(get_path_for_test(&normalized, &["worker", "memory"]).is_some());
-    assert!(get_path_for_test(&normalized, &["product", "automation"]).is_some());
+    assert!(get_path_for_test(&normalized, &["management", "automation"]).is_some());
     assert!(get_path_for_test(&normalized, &["worker", "workspaces"]).is_some());
     validate_config_value(&normalized, &RuntimeEnv::default())
         .expect("normalized config should strict-load");
@@ -556,12 +556,12 @@ region: us-east-1
     .expect("s3 backend should parse");
     set_path_for_test(
         &mut old,
-        &["product", "storage", "files", "backends", "s3"],
+        &["management", "storage", "files", "backends", "s3"],
         s3,
     );
     set_path_for_test(
         &mut old,
-        &["product", "storage", "files", "default"],
+        &["management", "storage", "files", "default"],
         YamlValue::String("s3".to_string()),
     );
     write_existing(&paths, &old);
@@ -572,17 +572,17 @@ region: us-east-1
     let normalized = read_yaml_file(&paths.config_file).expect("normalized config should read");
     assert!(get_path_for_test(
         &normalized,
-        &["product", "storage", "files", "backends", "s3"]
+        &["management", "storage", "files", "backends", "s3"]
     )
     .is_some());
     assert_eq!(
-        get_path_for_test(&normalized, &["product", "storage", "files", "default"]),
+        get_path_for_test(&normalized, &["management", "storage", "files", "default"]),
         Some(&YamlValue::String("s3".to_string()))
     );
     assert!(!report
         .removed_paths
         .iter()
-        .any(|path| path == "product.storage.files.backends.s3"));
+        .any(|path| path == "management.storage.files.backends.s3"));
     validate_config_value(&normalized, &RuntimeEnv::default())
         .expect("normalized config should strict-load");
 }
@@ -608,12 +608,12 @@ minio:
     .expect("s3 backends should parse");
     set_path_for_test(
         &mut old,
-        &["product", "storage", "files", "backends"],
+        &["management", "storage", "files", "backends"],
         backends,
     );
     set_path_for_test(
         &mut old,
-        &["product", "storage", "files", "default"],
+        &["management", "storage", "files", "default"],
         YamlValue::String("minio".to_string()),
     );
     write_existing(&paths, &old);
@@ -624,21 +624,21 @@ minio:
     let normalized = read_yaml_file(&paths.config_file).expect("normalized config should read");
     assert!(get_path_for_test(
         &normalized,
-        &["product", "storage", "files", "backends", "minio"]
+        &["management", "storage", "files", "backends", "minio"]
     )
     .is_some());
     assert_eq!(
-        get_path_for_test(&normalized, &["product", "storage", "files", "default"]),
+        get_path_for_test(&normalized, &["management", "storage", "files", "default"]),
         Some(&YamlValue::String("minio".to_string()))
     );
     assert!(!report
         .removed_paths
         .iter()
-        .any(|path| path == "product.storage.files.backends.minio"));
+        .any(|path| path == "management.storage.files.backends.minio"));
     assert!(!report
         .defaulted_paths
         .iter()
-        .any(|path| path == "product.storage.files.default"));
+        .any(|path| path == "management.storage.files.default"));
     validate_config_value(&normalized, &RuntimeEnv::default())
         .expect("normalized config should strict-load");
 }
@@ -651,7 +651,7 @@ fn upgrade_defaults_runtime_invalid_values() {
     let mut old = default_yaml();
     set_path_for_test(
         &mut old,
-        &["product", "storage", "files", "default"],
+        &["management", "storage", "files", "default"],
         YamlValue::String("missing".to_string()),
     );
     write_existing(&paths, &old);
@@ -663,10 +663,10 @@ fn upgrade_defaults_runtime_invalid_values() {
     assert!(report
         .defaulted_paths
         .iter()
-        .any(|path| path == "product.storage.files.default"));
+        .any(|path| path == "management.storage.files.default"));
     let normalized = read_yaml_file(&paths.config_file).expect("normalized config should read");
     assert_eq!(
-        get_path_for_test(&normalized, &["product", "storage", "files", "default"]),
+        get_path_for_test(&normalized, &["management", "storage", "files", "default"]),
         Some(&YamlValue::String("local".to_string()))
     );
     validate_config_value(&normalized, &RuntimeEnv::default())

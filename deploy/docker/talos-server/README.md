@@ -24,6 +24,19 @@ docker compose up -d
 `compose.production.yml` uses an existing external home volume, loopback8080/9443,
 and read-only TLS files for authenticated Computer registration and RPC relay.
 It requires the reviewed runtime configuration and certificates before startup.
+Apply the [configuration/image version rule](../../README.md#configuration-and-image-versions)
+before copying any owned-tree example. The default `v0.1.18` pin requires its own
+release's configuration; this checkout's examples require a packaged `management`
+section. Check the selected image before editing a persistent Home:
+
+~~~bash
+server_image="$(docker compose -f compose.production.yml config --images)"
+docker run --rm --network none --entrypoint cat "$server_image" /opt/talos/conf/talos.yaml | grep '^management:' >/dev/null || {
+  echo 'Select an image with the management schema, or use its matching release examples.' >&2
+  exit 1
+}
+~~~
+
 `talos.yaml.example` lists shared runtime settings and the central TLS listener.
 Both Server and Worker images package the shared `conf/talos-prod.yaml` as
 their default `conf/talos.yaml`;
@@ -73,7 +86,7 @@ docker compose -f compose.production.yml -f compose.managed-worker.yml up -d --n
 
 Standalone Talos Desktop connects to this Server using `common.cloud.agent_base_url` in
 the Desktop configuration. Set it to the Server's HTTPS product ingress and set
-`cloud.agent_trusted_ca_file` if the ingress uses a private CA. Sign in with the
+`common.cloud.agent_trusted_ca_file` if the ingress uses a private CA. Sign in with the
 same account as Web. Both clients use the Server SDK for Talo. The Server sends
 work to the Worker and relays its remote desktop frames and input.
 

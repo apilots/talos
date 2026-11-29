@@ -16,8 +16,10 @@ const REQUIRED_CONFIG_PATHS: &[&str] = &[
     "worker.llm.model",
 ];
 
-const FORBIDDEN_CONFIG_PATHS: &[&str] =
-    &["common.logging.file", "product.storage.connection_string"];
+const FORBIDDEN_CONFIG_PATHS: &[&str] = &[
+    "common.logging.file",
+    "management.storage.connection_string",
+];
 
 pub(crate) fn validate_required_paths(root: &Value) -> TalosResult<()> {
     use talos_error::TalosError;
@@ -89,11 +91,11 @@ pub(crate) fn validate_runtime_config(config: &Config) -> TalosResult<()> {
     config.sync.validate()?;
     config.worker.workspaces.validate(&config.talos_paths())?;
 
-    let profile_retention = &config.product.automation.profile_usage_retention;
+    let profile_retention = &config.management.automation.profile_usage_retention;
     if profile_retention.cron.trim().is_empty() {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "product.automation.profile_usage_retention.cron must not be empty".to_string(),
+            "management.automation.profile_usage_retention.cron must not be empty".to_string(),
         ));
     }
     let mut cron = croner::Cron::new(&profile_retention.cron);
@@ -101,33 +103,33 @@ pub(crate) fn validate_runtime_config(config: &Config) -> TalosResult<()> {
     cron.parse().map_err(|error| {
         TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            format!("product.automation.profile_usage_retention.cron is invalid: {error}"),
+            format!("management.automation.profile_usage_retention.cron is invalid: {error}"),
         )
     })?;
     if profile_retention.retention_days == 0 {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "product.automation.profile_usage_retention.retention_days must be > 0".to_string(),
+            "management.automation.profile_usage_retention.retention_days must be > 0".to_string(),
         ));
     }
     if profile_retention.batch_size == 0 {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "product.automation.profile_usage_retention.batch_size must be > 0".to_string(),
+            "management.automation.profile_usage_retention.batch_size must be > 0".to_string(),
         ));
     }
     if profile_retention.max_batches == 0 {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "product.automation.profile_usage_retention.max_batches must be > 0".to_string(),
+            "management.automation.profile_usage_retention.max_batches must be > 0".to_string(),
         ));
     }
 
-    let memory_maintenance = &config.product.automation.dream_memory_maintenance;
+    let memory_maintenance = &config.management.automation.dream_memory_maintenance;
     if memory_maintenance.cron.trim().is_empty() {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "product.automation.dream_memory_maintenance.cron must not be empty".to_string(),
+            "management.automation.dream_memory_maintenance.cron must not be empty".to_string(),
         ));
     }
     let mut cron = croner::Cron::new(&memory_maintenance.cron);
@@ -135,19 +137,19 @@ pub(crate) fn validate_runtime_config(config: &Config) -> TalosResult<()> {
     cron.parse().map_err(|error| {
         TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            format!("product.automation.dream_memory_maintenance.cron is invalid: {error}"),
+            format!("management.automation.dream_memory_maintenance.cron is invalid: {error}"),
         )
     })?;
     if memory_maintenance.batch_size == 0 {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "product.automation.dream_memory_maintenance.batch_size must be > 0".to_string(),
+            "management.automation.dream_memory_maintenance.batch_size must be > 0".to_string(),
         ));
     }
     if memory_maintenance.max_batches == 0 {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "product.automation.dream_memory_maintenance.max_batches must be > 0".to_string(),
+            "management.automation.dream_memory_maintenance.max_batches must be > 0".to_string(),
         ));
     }
 
@@ -175,10 +177,10 @@ pub(crate) fn validate_runtime_config(config: &Config) -> TalosResult<()> {
             ));
         }
     }
-    if config.product.message_queue.max_messages_per_session == 0 {
+    if config.management.message_queue.max_messages_per_session == 0 {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "product.message_queue.max_messages_per_session must be > 0".to_string(),
+            "management.message_queue.max_messages_per_session must be > 0".to_string(),
         ));
     }
     config.worker.agent.kernel.validate("worker.agent.kernel")?;
@@ -198,8 +200,8 @@ pub(crate) fn validate_runtime_config(config: &Config) -> TalosResult<()> {
     }
     for (path, seconds) in [
         (
-            "product.background_task_drain_timeout_seconds",
-            config.product.background_task_drain_timeout_seconds,
+            "management.background_task_drain_timeout_seconds",
+            config.management.background_task_drain_timeout_seconds,
         ),
         (
             "worker.browser_bootstrap_interval_seconds",
@@ -316,30 +318,35 @@ pub(crate) fn validate_runtime_config(config: &Config) -> TalosResult<()> {
         ));
     }
 
-    if config.product.storage.database_type != DatabaseType::Sqlite {
+    if config.management.storage.database_type != DatabaseType::Sqlite {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
             format!(
                 "unsupported storage.database_type: {}",
-                config.product.storage.database_type
+                config.management.storage.database_type
             ),
         ));
     }
-    if config.product.storage.connection_string.trim().is_empty()
-        || is_unresolved_placeholder(&config.product.storage.connection_string)
+    if config
+        .management
+        .storage
+        .connection_string
+        .trim()
+        .is_empty()
+        || is_unresolved_placeholder(&config.management.storage.connection_string)
     {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "product.storage.connection_string is empty or unresolved placeholder".to_string(),
+            "management.storage.connection_string is empty or unresolved placeholder".to_string(),
         ));
     }
-    if config.product.storage.max_connections == 0 {
+    if config.management.storage.max_connections == 0 {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "product.storage.max_connections must be > 0".to_string(),
+            "management.storage.max_connections must be > 0".to_string(),
         ));
     }
-    config.product.storage.files.validate()?;
+    config.management.storage.files.validate()?;
 
     Ok(())
 }

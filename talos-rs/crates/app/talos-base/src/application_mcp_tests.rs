@@ -55,7 +55,7 @@ pub(super) fn save(config: &Config) {
         .as_object_mut()
         .unwrap()
         .remove("file");
-    document["product"]["storage"]
+    document["management"]["storage"]
         .as_object_mut()
         .unwrap()
         .remove("connection_string");
@@ -120,7 +120,7 @@ async fn application_plugin_changes_and_config_reload_publish_after_commit() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "mcp-management");
     config.server.gateway.auth = false;
-    config.product.storage.connection_string = ":memory:".into();
+    config.management.storage.connection_string = ":memory:".into();
     config.worker.llm.anthropic.models = vec![provider_model(&config.worker.llm.model)];
     config.worker.llm.anthropic.api_key = None;
     config.worker.agent.kernel.plugins.sources.clear();

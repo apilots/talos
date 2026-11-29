@@ -350,9 +350,10 @@ mod local_source_tests {
         let storage = talos_storage::SqliteStorage::new_with_max_connections(":memory:", 1)
             .await
             .unwrap();
-        let nodes = AgentNodeService::new(Arc::new(
-            talos_store::node::DatabaseAgentNodeStore::new(&storage),
-        ));
+        let nodes = AgentNodeService::new(
+            Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage)),
+            talos_config::ServerRuntimePolicy::default().node_lease_seconds,
+        );
         let routing = ServerProductRouter {
             local_host_id: "server-product-host".into(),
             nodes,

@@ -61,7 +61,7 @@ async fn remote_desktop_grant_preserves_its_binding_and_opens_at_its_issuing_ser
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "remote-desktop-grant");
     config.server.gateway.auth = false;
-    config.product.storage.connection_string = ":memory:".into();
+    config.management.storage.connection_string = ":memory:".into();
     config.worker.llm.anthropic.models = vec![provider_model(&config.worker.llm.model)];
     fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
     config.save(config.source_path().to_str().unwrap()).unwrap();

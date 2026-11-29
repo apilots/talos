@@ -145,7 +145,7 @@ impl HostFixture {
         config.server.gateway.auth = true;
         config.sync.enabled = Some(false);
         config.worker.agent.kernel.tools.enable_mcp_tools = false;
-        config.product.automation.dream_memory_maintenance.cron = CRON.into();
+        config.management.automation.dream_memory_maintenance.cron = CRON.into();
         config.worker.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
             id: config.worker.llm.model.clone(),
             name: "Native control fixture".into(),
@@ -164,7 +164,7 @@ impl HostFixture {
             .as_object_mut()
             .unwrap()
             .remove("file");
-        persisted["product"]["storage"]
+        persisted["management"]["storage"]
             .as_object_mut()
             .unwrap()
             .remove("connection_string");

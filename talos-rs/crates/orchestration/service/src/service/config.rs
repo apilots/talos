@@ -1,26 +1,26 @@
-//! Product policy is local to its owner; node configuration is routed to Worker.
+//! Management policy is local to its owner; node configuration is routed to Worker.
 use super::TalosService;
 use crate::Actor;
 use talos_error::TalosResult;
 use talos_types::*;
 impl TalosService {
-    /// Selects the owning product's configuration backend independently of its Workers.
+    /// Selects the management configuration backend independently of its Workers.
     #[must_use]
-    pub fn with_product_config_store(
+    pub fn with_management_config_store(
         mut self,
         store: std::sync::Arc<dyn talos_config::ConfigStore>,
     ) -> Self {
-        self.product_config_store = store;
+        self.management_config_store = store;
         self
     }
 
-    async fn ensure_product_config_access(&self, actor: &Actor) -> TalosResult<()> {
+    async fn ensure_management_config_access(&self, actor: &Actor) -> TalosResult<()> {
         if actor.user_id.trim().is_empty()
             || (self.product_owner == NodeProductOwner::Server && actor.auth_disabled)
         {
             return Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::Unauthenticated,
-                "Product configuration requires an authenticated actor.",
+                "Management configuration requires an authenticated actor.",
             ));
         }
         match self.product_owner {
@@ -40,9 +40,9 @@ impl TalosService {
         mut request: ConfigGetRequest,
     ) -> TalosResult<ConfigResponse> {
         if request.path == ConfigPath::SessionMessageSendPolicy {
-            self.ensure_product_config_access(actor).await?;
+            self.ensure_management_config_access(actor).await?;
             return self
-                .product_config_store
+                .management_config_store
                 .load_session_message_send_policy()
                 .map(|policy| ConfigResponse::SessionMessageSendPolicy { policy });
         }
@@ -58,8 +58,8 @@ impl TalosService {
         mut request: ConfigUpdateRequest,
     ) -> TalosResult<ConfigResponse> {
         if let ConfigValue::SessionMessageSendPolicy(policy) = &request.value {
-            self.ensure_product_config_access(actor).await?;
-            self.product_config_store
+            self.ensure_management_config_access(actor).await?;
+            self.management_config_store
                 .save_session_message_send_policy(*policy)?;
             return Ok(ConfigResponse::SessionMessageSendPolicy { policy: *policy });
         }

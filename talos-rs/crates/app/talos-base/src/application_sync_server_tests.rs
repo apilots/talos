@@ -97,7 +97,7 @@ async fn administrator_claims_direct_server_worker_without_reassigning_it() {
         .as_object_mut()
         .unwrap()
         .remove("file");
-    document["product"]["storage"]
+    document["management"]["storage"]
         .as_object_mut()
         .unwrap()
         .remove("connection_string");
@@ -401,7 +401,7 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
         .as_object_mut()
         .unwrap()
         .remove("file");
-    document["product"]["storage"]
+    document["management"]["storage"]
         .as_object_mut()
         .unwrap()
         .remove("connection_string");

@@ -19,10 +19,10 @@ async fn runtime(label: &str, owner: NodeProductOwner) -> TalosApplicationRuntim
     let mut config = Config::default();
     isolate_runtime_workspace(&mut config, label);
     config.server.gateway.auth = false;
-    config.product.storage.connection_string = ":memory:".into();
+    config.management.storage.connection_string = ":memory:".into();
     config.worker.llm.anthropic.api_key = None;
     config.worker.llm.anthropic.models = vec![provider_model(&config.worker.llm.model)];
-    config.product.storage.files.preview_base_url = Some("https://preview.example.test/".into());
+    config.management.storage.files.preview_base_url = Some("https://preview.example.test/".into());
     config.worker.agent.kernel.plugins.sources.clear();
     config.worker.agent.kernel.plugins.roots.clear();
     super::mcp_tests::save(&config);

@@ -14,7 +14,7 @@ fn config_load_preserves_ordered_path_entries_and_rejects_malformed_entries() {
             .as_object_mut()
             .unwrap()
             .remove("file");
-        value["product"]["storage"]
+        value["management"]["storage"]
             .as_object_mut()
             .unwrap()
             .remove("connection_string");

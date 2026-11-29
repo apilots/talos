@@ -309,7 +309,7 @@ async fn build_test_state_with_stores(
     memory.rebuild_known_scopes().await.unwrap();
     let files = test_file_service(
         project_store.clone(),
-        config.base_config.product.storage.files.clone(),
+        config.base_config.management.storage.files.clone(),
     )
     .await;
     let (seed_store, nodes) = test_session_store().await;

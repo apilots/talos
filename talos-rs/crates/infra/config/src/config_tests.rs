@@ -12,12 +12,15 @@ fn test_default_config() {
     let config = Config::default();
     assert_eq!(config.worker.agent.name, "talos");
     assert!(config.worker.agent.agents.is_empty());
-    assert_eq!(config.product.message_queue.max_messages_per_session, 10);
+    assert_eq!(config.management.message_queue.max_messages_per_session, 10);
     assert_eq!(config.server.gateway.port, 18789);
     assert!(!config.server.gateway.auth);
-    assert_eq!(config.product.storage.database_type, DatabaseType::Sqlite);
+    assert_eq!(
+        config.management.storage.database_type,
+        DatabaseType::Sqlite
+    );
     assert!(config
-        .product
+        .management
         .storage
         .connection_string
         .ends_with("/data/talos.db"));
@@ -45,14 +48,14 @@ fn memory_config_rejects_removed_root_memory_filename() {
 #[test]
 fn message_queue_config_parses_custom_capacity() {
     let config: Config = serde_yaml::from_str(
-        r#"product:
+        r#"management:
   message_queue:
     max_messages_per_session: 4
 "#,
     )
     .expect("message queue config should parse");
 
-    assert_eq!(config.product.message_queue.max_messages_per_session, 4);
+    assert_eq!(config.management.message_queue.max_messages_per_session, 4);
 }
 
 #[test]
@@ -116,7 +119,7 @@ fn runtime_validation_rejects_inconsistent_policies() {
             serde_json::json!(1),
         ),
         (
-            "/product/message_queue/max_messages_per_session",
+            "/management/message_queue/max_messages_per_session",
             serde_json::json!(0),
         ),
         (
@@ -477,24 +480,24 @@ fn test_kernel_defaults() {
     );
     assert_eq!(config.common.timezone, "UTC");
     assert_eq!(
-        config.product.automation.profile_usage_retention.cron,
+        config.management.automation.profile_usage_retention.cron,
         "0 15 3 * * 1"
     );
     assert_eq!(
         config
-            .product
+            .management
             .automation
             .profile_usage_retention
             .retention_days,
         366
     );
     assert_eq!(
-        config.product.automation.dream_memory_maintenance.cron,
+        config.management.automation.dream_memory_maintenance.cron,
         "0 30 3 * * *"
     );
     assert_eq!(
         config
-            .product
+            .management
             .automation
             .dream_memory_maintenance
             .batch_size,
@@ -510,7 +513,10 @@ fn test_kernel_defaults() {
     assert_eq!(config.worker.memory.file_list_default_limit, 20);
     assert_eq!(config.worker.memory.file_list_max_limit, 90);
     assert_eq!(config.common.logging.level, "info");
-    assert_eq!(config.product.storage.database_type, DatabaseType::Sqlite);
+    assert_eq!(
+        config.management.storage.database_type,
+        DatabaseType::Sqlite
+    );
 }
 
 #[test]
@@ -540,7 +546,7 @@ fn test_prompt_config_rejects_unknown_legacy_fields() {
     level: info
     format: text
     stdout: true
-product:
+management:
   storage:
     database_type: sqlite
     connection_string: /tmp/custom.db
@@ -593,7 +599,11 @@ fn test_validate_runtime_requires_cloud_when_auth_enabled() {
 #[test]
 fn test_validate_runtime_rejects_zero_profile_usage_retention_batch_size() {
     let mut config = Config::default();
-    config.product.automation.profile_usage_retention.batch_size = 0;
+    config
+        .management
+        .automation
+        .profile_usage_retention
+        .batch_size = 0;
 
     let error = config.validate_runtime().unwrap_err();
 
@@ -606,7 +616,7 @@ fn test_validate_runtime_rejects_zero_profile_usage_retention_batch_size() {
 fn test_validate_runtime_rejects_zero_profile_usage_retention_days() {
     let mut config = Config::default();
     config
-        .product
+        .management
         .automation
         .profile_usage_retention
         .retention_days = 0;
@@ -621,7 +631,7 @@ fn test_validate_runtime_rejects_zero_profile_usage_retention_days() {
 #[test]
 fn test_validate_runtime_rejects_invalid_profile_usage_retention_cron() {
     let mut config = Config::default();
-    config.product.automation.profile_usage_retention.cron = "not-a-cron".to_string();
+    config.management.automation.profile_usage_retention.cron = "not-a-cron".to_string();
 
     let error = config.validate_runtime().unwrap_err();
 
@@ -892,7 +902,7 @@ fn test_load_from_path_uses_prompt_defaults_when_prompt_block_is_missing() {
     level: info
     format: text
     stdout: true
-product:
+management:
   storage:
     database_type: sqlite
     max_connections: 5
@@ -1060,7 +1070,7 @@ fn test_compacted_char_budgets_cannot_exceed_normal_budgets() {
     level: info
     format: text
     stdout: true
-product:
+management:
   storage:
     database_type: sqlite
     connection_string: /tmp/custom.db
@@ -1138,8 +1148,11 @@ server:
     assert_eq!(config.common.logging.level, "info");
     assert_eq!(config.common.logging.format, "text");
     assert!(config.common.logging.stdout);
-    assert_eq!(config.product.storage.database_type, DatabaseType::Sqlite);
-    assert_eq!(config.product.storage.max_connections, 5);
+    assert_eq!(
+        config.management.storage.database_type,
+        DatabaseType::Sqlite
+    );
+    assert_eq!(config.management.storage.max_connections, 5);
 }
 
 #[test]
@@ -1172,20 +1185,20 @@ fn test_forbidden_path_config_is_rejected() {
         .as_object_mut()
         .unwrap()
         .remove("file");
-    document["product"]["storage"]
+    document["management"]["storage"]
         .as_object_mut()
         .unwrap()
         .remove("connection_string");
     std::fs::write(&config_path, serde_yaml::to_string(&document).unwrap()).unwrap();
     crate::loader::load_config_at(config_path.clone(), paths.clone()).unwrap();
 
-    document["product"]["storage"]["connection_string"] = serde_json::json!("/tmp/custom.db");
+    document["management"]["storage"]["connection_string"] = serde_json::json!("/tmp/custom.db");
     std::fs::write(&config_path, serde_yaml::to_string(&document).unwrap()).unwrap();
     let error = crate::loader::load_config_at(config_path, paths).unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
     assert!(error
         .diagnostic_message()
-        .contains("product.storage.connection_string"));
+        .contains("management.storage.connection_string"));
 }
 
 #[test]

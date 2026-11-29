@@ -1,7 +1,7 @@
 # One owned configuration tree for Desktop, TUI, Server and Worker.
 # Environment profiles share the schema; entrypoints assemble their capabilities.
 # Managed upgrades relocate legacy keys before strict loading and preserve user values.
-# Derived common.logging.file, product.storage.connection_string and root Worker Kernel timezone are not writable.
+# Derived common.logging.file, management.storage.connection_string and root Worker Kernel timezone are not writable.
 
 # Host-wide diagnostics, timezone and Cloud client endpoints.
 common:
@@ -34,7 +34,7 @@ common:
       rpc_timeout_seconds: 5
       max_concurrent_requests: 4
 # Local/cloud product management shared by Desktop/TUI and Server.
-product:
+management:
   automation:
     profile_usage_retention:
       cron: "0 15 3 * * 1"

@@ -27,7 +27,7 @@ class NatHosts:
         conf = yaml.safe_load(path.read_text())
         conf['server']['gateway'].update(host='0.0.0.0', port=8080)
         if name == 'NAT-B':
-            conf['product']['automation']['dream_memory_maintenance'].update(cron='0/15 * * * * *', batch_size=10, max_batches=1)
+            conf["management"]['automation']['dream_memory_maintenance'].update(cron='0/15 * * * * *', batch_size=10, max_batches=1)
         base = '/home/talos/.talos'
         (home / 'conf/ca.crt').write_bytes(cluster.cert.read_bytes())
         conf['common']['cloud'].update(api_base_url=f'http://host.docker.internal:{cluster.cloud_port}',

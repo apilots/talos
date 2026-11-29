@@ -47,10 +47,12 @@ class SyncCluster(Cluster):
         (home / 'tls.crt').write_bytes(self.cert.read_bytes())
         (home / 'tls.key').write_bytes(self.key.read_bytes())
         (home / 'config.yaml').write_text(yaml.safe_dump({
-'product': {'storage': {'backend': 'sqlite', 'path': '/home/talos/.talos/hub.db', 'max_connections': 4, 'busy_timeout_ms': 5000}},
-'listener': {'bind_address': '0.0.0.0:9220', 'certificate_file': '/home/talos/.talos/tls.crt', 'private_key_file': '/home/talos/.talos/tls.key'},
-'auth': {'issuer_url': 'http://127.0.0.1:8080', 'timeout_ms': 5000, 'revalidate_interval_ms': 1000},
-}))
+            'listener': {'bind_address': '0.0.0.0:9220', 'certificate_file': '/home/talos/.talos/tls.crt',
+                         'private_key_file': '/home/talos/.talos/tls.key'},
+            'storage': {'backend': 'sqlite', 'path': '/home/talos/.talos/hub.db',
+                        'max_connections': 4, 'busy_timeout_ms': 5000},
+            'auth': {'issuer_url': 'http://127.0.0.1:8080', 'timeout_ms': 5000, 'revalidate_interval_ms': 1000},
+        }))
         # Only loopback HTTP is permitted by H. Bridge to real Cloud Auth inside
         # the fixture namespace instead of weakening production TLS validation.
         proxy = self.docker('cloud-bridge', 'node:24-bookworm', home,

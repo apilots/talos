@@ -145,9 +145,14 @@ Connect handles belong to that process.
 
 ### Deployment files
 
-- [Production config](docker/talos-server/talos.yaml.example): complete deployment profile
-  for this release, authentication, TLS control-plane listener on 9443,
-  private embedded Worker loopback listener, and the existing Cloud/Sync URLs.
+Before applying these examples, follow [configuration/image version matching](README.md#configuration-and-image-versions).
+Their owned `management` schema requires a matching image; the retained v0.1.18
+pins use their own release's template and documentation. Never overwrite that
+release's Home with an unreleased checkout's schema.
+
+- [Production config](docker/talos-server/talos.yaml.example): complete owned-tree deployment profile
+  for a matching image release, authentication, TLS control-plane listener on 9443,
+  in-process embedded Worker, and the existing Cloud/Sync URLs.
 - [Production Compose](docker/talos-server/compose.production.yml): loopback 8080/9443, external
   existing home volume, a read-only TLS directory and 1 GiB of shared memory.
 - [Managed Docker Engine overlay](docker/talos-server/compose.managed-worker.yml):
@@ -201,7 +206,7 @@ this deployment file. Change the version field to select another published relea
 Use the sample only as a new/reviewed configuration. Existing databases require
 the coordinated backup/upgrade procedure in [deployment guidance](README.md#data-upgrades-and-rollback).
 The runtime derives SQLite paths from `TALOS_HOME`; do not add
-`product.storage.connection_string` or `logging.file` overrides.
+`management.storage.connection_string` or `common.logging.file` overrides.
 
 ### TLS and proxy routing
 

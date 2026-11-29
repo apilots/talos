@@ -35,7 +35,7 @@ fn persist(config: &Config) {
         .as_object_mut()
         .unwrap()
         .remove("file");
-    persisted["product"]["storage"]
+    persisted["management"]["storage"]
         .as_object_mut()
         .unwrap()
         .remove("connection_string");

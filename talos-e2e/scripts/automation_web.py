@@ -225,7 +225,7 @@ def composer_send_policy(page, origin, config_path, fixture, session):
                               and response.request.method == 'PUT') as saved:
         steer.click()
     assert saved.value.ok, saved.value.text()
-    assert yaml.safe_load(config_path.read_text())["product"]["message_queue"]["default_send_policy"] == 'steer'
+    assert yaml.safe_load(config_path.read_text())["management"]["message_queue"]["default_send_policy"] == 'steer'
     page.reload()
     expect(steer).to_have_attribute('aria-pressed', 'true')
     page.screenshot(path=str(REPORT / 'composer-steer.png'), full_page=True)
@@ -285,7 +285,7 @@ def composer_send_policy(page, origin, config_path, fixture, session):
         'type': 'sessionMessageSendPolicy', 'value': 'queue',
     }, headers={'Authorization': 'Bearer ' + AUTH_TOKEN})
     assert saved_while_running.ok, saved_while_running.text()
-    assert yaml.safe_load(config_path.read_text())["product"]["message_queue"]["default_send_policy"] == 'queue'
+    assert yaml.safe_load(config_path.read_text())["management"]["message_queue"]["default_send_policy"] == 'queue'
     (fixture / f'{marker}.release-busy').touch()
     def included_in_model_context():
         for line in (fixture / 'requests.jsonl').read_text().splitlines():

@@ -7,7 +7,7 @@ async fn stdio_delivery_drain_then_runtime_shutdown_closes_the_worker_once() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "stdio-shutdown");
     config.server.gateway.auth = false;
-    config.product.storage.connection_string = ":memory:".into();
+    config.management.storage.connection_string = ":memory:".into();
     config.worker.llm.anthropic.models = vec![provider_model(&config.worker.llm.model)];
     let runtime = build_application_runtime_with_migration_dir(config, &test_migrations_dir())
         .await
@@ -47,7 +47,7 @@ async fn runtime_shutdown_stops_local_execution_before_draining_product_facts() 
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "running-shutdown");
     config.server.gateway.auth = false;
-    config.product.storage.connection_string = ":memory:".into();
+    config.management.storage.connection_string = ":memory:".into();
     config.worker.agent.kernel.plugins.sources.clear();
     config.worker.agent.kernel.plugins.roots.clear();
     config.worker.llm = serde_json::from_value(serde_json::json!({
@@ -61,7 +61,7 @@ async fn runtime_shutdown_stops_local_execution_before_draining_product_facts() 
         .as_object_mut()
         .unwrap()
         .remove("file");
-    persisted["product"]["storage"]
+    persisted["management"]["storage"]
         .as_object_mut()
         .unwrap()
         .remove("connection_string");

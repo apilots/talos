@@ -46,7 +46,7 @@ impl Default for CommonConfig {
 /// Management capabilities shared by local Desktop/TUI and cloud products.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct ProductConfig {
+pub struct ManagementConfig {
     pub automation: AutomationConfig,
     pub channels: ChannelsConfig,
     pub storage: StorageBackendConfig,
@@ -55,7 +55,7 @@ pub struct ProductConfig {
     pub command_idempotency_ttl_hours: u32,
     pub background_task_drain_timeout_seconds: u32,
 }
-impl Default for ProductConfig {
+impl Default for ManagementConfig {
     fn default() -> Self {
         Self {
             automation: Default::default(),

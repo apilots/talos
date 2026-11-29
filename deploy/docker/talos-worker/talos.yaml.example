@@ -1,3 +1,4 @@
+# Owned schema: use only with an image shipping management; see ../../README.md.
 # Standalone outbound Worker: retain the Server-issued UUID and protected credential.
 # No management HTTP, control-plane listener, channel server or Sync client is started.
 # Management-only sections below satisfy the shared configuration schema.
@@ -6,7 +7,7 @@ sync:
   hub_endpoint: wss://sync.talos.love/v1/sync
   trusted_ca_file: null
 
-product:
+management:
   message_queue:
     max_messages_per_session: 10
   timeline_replay_batch_size: 1024

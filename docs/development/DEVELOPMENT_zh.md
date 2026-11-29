@@ -59,7 +59,7 @@ Provider secret 保存在 `.env` 中，配置引用对应的 `TALOS_LLM_*_API_KE
 仓库默认配置位于 `conf/`，由 Runtime 复制或升级，不直接编辑用户 home 中的文件。
 
 默认、dev、prod 使用同一套配置树和 ConfigStore：`common` 管时区、日志和云端客户端；
-`product` 管本地/云端产品调度、渠道、消息策略、管理数据库和附件；`server` 管认证入口、
+`management` 管本地/云端产品调度、渠道、消息策略、管理数据库和附件；`server` 管认证入口、
 TLS、托管 Worker 部署及生命周期；`worker` 管 Harness、模型、工具、Memory、工作目录和
 注册连接；`sync` 保持独立可选。Desktop/TUI 同样组装产品管理能力，Worker 执行库路径
 继续内部派生。完整结构及纯一致性统一校验，外部资源按启用能力打开。

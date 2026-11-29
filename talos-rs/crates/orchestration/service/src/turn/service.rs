@@ -240,7 +240,7 @@ impl TurnService {
                 lease_expires_at: now_ms
                     .saturating_add(TURN_SUBMISSION_LEASE_MS + wake_wait.as_millis() as i64),
                 record_expires_at: Some(now_ms.saturating_add(
-                    (self.base_config.product.command_idempotency_ttl_hours as i64)
+                    (self.base_config.management.command_idempotency_ttl_hours as i64)
                         * 60
                         * 60
                         * 1000,
@@ -417,7 +417,7 @@ impl TurnService {
 
         if let (false, Some(key)) = (has_prepared, idempotency_key.as_ref()) {
             let record_expires_at = now_ms.saturating_add(
-                (self.base_config.product.command_idempotency_ttl_hours as i64) * 60 * 60 * 1000,
+                (self.base_config.management.command_idempotency_ttl_hours as i64) * 60 * 60 * 1000,
             );
             let lease_expires_at = now_ms.saturating_add(TURN_SUBMISSION_LEASE_MS);
             match self

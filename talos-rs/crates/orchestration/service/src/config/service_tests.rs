@@ -84,7 +84,7 @@ fn get_config_reads_web_search_variant() {
 }
 
 #[tokio::test]
-async fn worker_configuration_rejects_product_policy_without_writing_it() {
+async fn worker_configuration_rejects_management_policy_without_writing_it() {
     let store = Arc::new(InMemoryLlmConfigStore::new(Default::default()));
     let service = new_service(store.clone());
     let error = service

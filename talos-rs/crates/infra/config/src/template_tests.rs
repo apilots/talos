@@ -12,13 +12,13 @@ fn test_product_configs_include_configured_provider_models() {
         let raw: serde_json::Value =
             serde_json::to_value(serde_yaml::from_str::<serde_yaml::Value>(&content).unwrap())
                 .unwrap();
-        for owner in ["common", "product", "server", "worker", "sync"] {
+        for owner in ["common", "management", "server", "worker", "sync"] {
             assert!(raw.get(owner).is_some(), "{name} omits owner {owner}");
         }
         let mut effective = serde_json::to_value(&config).unwrap();
         for (owner, section, field) in [
             ("common", "logging", "file"),
-            ("product", "storage", "connection_string"),
+            ("management", "storage", "connection_string"),
         ] {
             effective[owner][section]
                 .as_object_mut()

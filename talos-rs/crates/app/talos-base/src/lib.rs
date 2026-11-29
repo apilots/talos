@@ -361,7 +361,7 @@ async fn run_json_rpc_stdio_after_startup(
 ) -> TalosResult<()> {
     let max_incoming_frame_bytes = usize::try_from(
         config
-            .product
+            .management
             .storage
             .files
             .limits
@@ -397,7 +397,7 @@ async fn run_json_rpc_stdio_after_startup(
     } else {
         None
     };
-    let replay_limit = config.product.timeline_replay_batch_size.max(1);
+    let replay_limit = config.management.timeline_replay_batch_size.max(1);
     let service = runtime.service.clone();
     let app = Arc::new(
         talos_app_server::TalosApplicationAdapter::new(service.clone(), replay_limit)

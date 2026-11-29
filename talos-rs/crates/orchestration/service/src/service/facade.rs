@@ -69,7 +69,7 @@ mod trajectory;
 
 #[derive(Clone)]
 pub struct TalosService {
-    product_config_store: Arc<dyn talos_config::ConfigStore>,
+    management_config_store: Arc<dyn talos_config::ConfigStore>,
     file_preview_base_url: Option<String>,
     file_previews:
         Arc<std::sync::Mutex<std::collections::HashMap<String, Arc<file_preview::PreviewGrant>>>>,
@@ -180,7 +180,10 @@ impl TalosService {
         let execution_gate = nodes.admission_gates();
         let projects = Arc::new(ProjectService::new(project_store.clone()));
         let message_queue = SessionMessageQueueService::new(
-            base_config.product.message_queue.max_messages_per_session,
+            base_config
+                .management
+                .message_queue
+                .max_messages_per_session,
         )
         .expect("message queue config must be validated before service assembly");
         let turns = TurnService::new(
@@ -204,11 +207,16 @@ impl TalosService {
         );
 
         Self {
-            product_config_store: Arc::new(talos_config::YamlConfigStore::with_env_path(
+            management_config_store: Arc::new(talos_config::YamlConfigStore::with_env_path(
                 base_config.source_path(),
                 base_config.talos_paths().env_file,
             )),
-            file_preview_base_url: base_config.product.storage.files.preview_base_url.clone(),
+            file_preview_base_url: base_config
+                .management
+                .storage
+                .files
+                .preview_base_url
+                .clone(),
             file_previews: Default::default(),
             management_host: Default::default(),
             native_jobs: Default::default(),
@@ -719,5 +727,5 @@ impl TalosService {
 mod tests;
 
 #[cfg(test)]
-#[path = "product_config_tests.rs"]
-mod product_config_tests;
+#[path = "management_config_tests.rs"]
+mod management_config_tests;

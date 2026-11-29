@@ -347,7 +347,11 @@ pub(crate) async fn build_application_runtime_with_policy(
         service.clone(),
         coordinator.clone(),
         profile_store.clone(),
-        config.product.automation.dream_memory_maintenance.clone(),
+        config
+            .management
+            .automation
+            .dream_memory_maintenance
+            .clone(),
     );
     use talos_store::automation::native_jobs::NativeJobControlStore;
     let native_job_controls = Arc::new(
@@ -358,9 +362,13 @@ pub(crate) async fn build_application_runtime_with_policy(
     let initial_paused = native_job_controls.load_paused(host_id.as_str()).await?;
     let automation = application_automation::start_maintenance(
         profile_store,
-        config.product.automation.profile_usage_retention.clone(),
+        config.management.automation.profile_usage_retention.clone(),
         dream_memory_maintenance,
-        config.product.automation.dream_memory_maintenance.clone(),
+        config
+            .management
+            .automation
+            .dream_memory_maintenance
+            .clone(),
         talos_config::parse_timezone(&config.common.timezone)?,
         initial_paused,
         loop_scan_enabled.then(|| Arc::downgrade(&service)),
@@ -565,8 +573,8 @@ async fn build_product_stores(config: &Config, migration_dir: &Path) -> TalosRes
     let file_service = Arc::new(FileService::new(
         file_store.clone(),
         project_store_impl.clone(),
-        application_storage::build_file_operators(&config.product.storage.files)?,
-        config.product.storage.files.clone(),
+        application_storage::build_file_operators(&config.management.storage.files)?,
+        config.management.storage.files.clone(),
     )?);
     let agent_execution_store: Arc<dyn AgentExecutionStore> = session_store_impl.clone();
     let event_service = Arc::new(TimelineEventService::new(agent_execution_store.clone()));

@@ -57,7 +57,7 @@ pub(super) async fn verify(
     ).await.unwrap();
     let mut config_value: Value =
         serde_json::from_slice(&std::fs::read(hub_config).unwrap()).unwrap();
-    config_value["product"]["storage"]["path"] =
+    config_value["management"]["storage"]["path"] =
         json!(hub_config.parent().unwrap().join("replacement-hub.db"));
     std::fs::write(
         hub_config,

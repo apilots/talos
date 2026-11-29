@@ -170,7 +170,7 @@ async fn application_runtime_builds_when_model_key_is_missing() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "runtime-missing-key");
     config.server.gateway.auth = false;
-    config.product.storage.connection_string = ":memory:".to_string();
+    config.management.storage.connection_string = ":memory:".to_string();
     config.worker.llm.anthropic.models = vec![provider_model(&config.worker.llm.model)];
     config.worker.llm.anthropic.api_key = None;
 
@@ -188,7 +188,7 @@ async fn database_migration_failure_stops_before_product_upgrades_and_runtime() 
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "runtime-migration-failure");
     config.server.gateway.auth = false;
-    config.product.storage.connection_string = ":memory:".to_string();
+    config.management.storage.connection_string = ":memory:".to_string();
     let missing_migrations = workspace.join("missing-migrations");
 
     let error =
@@ -207,7 +207,7 @@ async fn database_migration_failure_stops_before_product_upgrades_and_runtime() 
 fn runtime_config_rejects_invalid_profile_usage_retention() {
     let mut config = Config::default();
     config
-        .product
+        .management
         .automation
         .profile_usage_retention
         .retention_days = 0;
@@ -227,7 +227,7 @@ async fn application_runtime_registers_configured_default_agent() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "runtime-agent");
     config.server.gateway.auth = false;
-    config.product.storage.connection_string = ":memory:".to_string();
+    config.management.storage.connection_string = ":memory:".to_string();
     config.worker.llm.model = "global-model".to_string();
     config.worker.llm.anthropic.models = vec![provider_model("global-model")];
     config.worker.agent.agents = vec![AgentDefinitionConfig {
@@ -258,7 +258,7 @@ async fn application_runtime_skips_disabled_agent_definitions() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "runtime-disabled-agent");
     config.server.gateway.auth = false;
-    config.product.storage.connection_string = ":memory:".to_string();
+    config.management.storage.connection_string = ":memory:".to_string();
     config.worker.llm.model = "global-model".to_string();
     config.worker.llm.anthropic.models = vec![provider_model("global-model")];
     config.worker.agent.agents = vec![
@@ -310,7 +310,7 @@ async fn product_management_assembly_does_not_open_the_live_worker_namespace() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "product-only-management");
     config.server.gateway.auth = false;
-    config.product.storage.connection_string =
+    config.management.storage.connection_string =
         workspace.join("management.sqlite").to_string_lossy().into();
     let execution_dir = config.talos_paths().data_dir.join("worker");
     let lock = execution_dir.join("execution.lock");
@@ -380,7 +380,7 @@ async fn personal_product_assembly_has_no_registration_or_managed_worker_authori
     let workspace = isolate_runtime_workspace(&mut config, "personal-no-control-plane");
     config.server.gateway.auth = false;
     config.server.embedded_worker = false;
-    config.product.storage.connection_string =
+    config.management.storage.connection_string =
         workspace.join("personal.sqlite").to_string_lossy().into();
     config.worker.llm.anthropic.models = vec![provider_model(&config.worker.llm.model)];
     std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
@@ -432,7 +432,7 @@ async fn server_product_assembly_shares_control_plane_admission_with_product_ope
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "server-control-plane-gates");
     config.server.gateway.auth = false;
-    config.product.storage.connection_string =
+    config.management.storage.connection_string =
         workspace.join("server.sqlite").to_string_lossy().into();
     config.worker.llm.anthropic.models = vec![provider_model(&config.worker.llm.model)];
     let runtime = super::application_runtime::build_application_runtime_with_policy(
@@ -467,7 +467,7 @@ async fn personal_build_rejects_server_composition_before_opening_storage() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "unsupported-server");
     let database = workspace.join("server.sqlite");
-    config.product.storage.connection_string = database.to_string_lossy().into();
+    config.management.storage.connection_string = database.to_string_lossy().into();
     let error = super::application_runtime::build_application_runtime_with_policy(
         config,
         &workspace.join("missing-migrations"),

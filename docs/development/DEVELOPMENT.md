@@ -414,14 +414,14 @@ Configuration has one owned tree, shared by every environment and product:
 | YAML group | Typed owner | Responsibilities |
 | --- | --- | --- |
 | `common` | `CommonConfig` | Timezone, logging, cloud client endpoints and personal-product directory freshness/request policy. |
-| `product` | `ProductConfig` | Local/cloud management: Automation maintenance, channels, message queue, command idempotency, replay, shutdown drain and product metadata/attachment storage. Desktop/TUI compose this owner too. |
+| `management` | `ManagementConfig` | Local/cloud management: Automation maintenance, channels, message queue, command idempotency, replay, shutdown drain and product metadata/attachment storage. Desktop/TUI compose this owner too. |
 | `server` | `ServerConfig` | Authenticated gateway, control-plane TLS, embedded Worker selection, managed Docker/Kubernetes deployment, lifecycle timing and registration lease. |
 | `worker` | `WorkerConfig` | Agent/Harness, model catalog and credentials, tools/sandbox/Skills/MCP, workspaces, Memory, filesystem UI, registration connection and browser bootstrap. |
 | `sync` | Existing `SyncConfig` | Optional personal-device synchronization, independent of registration, routing and execution. |
 
 `server.managed_workers` configures how the Server creates and controls Workers;
 it is not a Worker execution setting. Product metadata and attachments use
-`product.storage` because both local personal products and cloud management own
+`management.storage` because both local personal products and cloud management own
 these capabilities. The Worker execution database, registration credentials and
 runtime identities remain private/derived; no second YAML persistence model is added.
 
@@ -430,7 +430,7 @@ registration and managed deployment groups stay `null`, with commented field
 examples and required deployment inputs. An explicit Agent `provider.kernel` uses
 its own typed defaults, including writable `timezone: UTC`; only
 `worker.agent.kernel.timezone` derives from `common.timezone`. Derived
-`common.logging.file` and `product.storage.connection_string` are not writable.
+`common.logging.file` and `management.storage.connection_string` are not writable.
 Internal protocol/security invariants, protected state and retry implementation
 details do not become arbitrary settings. Tunable reflection, registration lease,
 shutdown, directory and browser-bootstrap policies use their owning config.
@@ -450,7 +450,7 @@ policies reuse one validator. Server timing is checked even without managed Work
 Existing configuration API operations retain their semantic typed payloads:
 `llm` and `webSearch` address the selected Worker's `worker.llm` and
 `worker.agent.kernel.tools.web_search`; `sessionMessageSendPolicy` belongs to
-`product.message_queue.default_send_policy` and remains product-owned. Managed
+`management.message_queue.default_send_policy` and remains management-owned. Managed
 runtime administration patches `server.managed_workers` and `server.runtime`.
 Writes preserve unrelated owners and keep secrets in the existing env store.
 Normal readers/writers accept only the owned schema; there are no flat-field aliases.

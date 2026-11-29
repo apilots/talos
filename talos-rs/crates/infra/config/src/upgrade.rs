@@ -291,7 +291,7 @@ fn materialize_defaults(value: &mut YamlValue, report: &mut NormalizeReport) -> 
     })?;
     for (owner, section, field) in [
         ("common", "logging", "file"),
-        ("product", "storage", "connection_string"),
+        ("management", "storage", "connection_string"),
     ] {
         if let Some(fields) = defaults[owner][section].as_mapping_mut() {
             fields.remove(YamlValue::String(field.into()));
@@ -393,8 +393,8 @@ fn build_validation_template(
             validation_template = candidate;
         }
     }
-    let backends_path = ["product", "storage", "files", "backends"];
-    let default_path = ["product", "storage", "files", "default"];
+    let backends_path = ["management", "storage", "files", "backends"];
+    let default_path = ["management", "storage", "files", "default"];
     if let Some(original_backends) = get_path(original, &backends_path) {
         let backends_path = backends_path
             .iter()
@@ -407,7 +407,7 @@ fn build_validation_template(
         let mut candidate = validation_template.clone();
         if set_path(&mut candidate, &backends_path, original_backends.clone()).is_ok() {
             if let Some(original_default) =
-                get_path(original, &["product", "storage", "files", "default"])
+                get_path(original, &["management", "storage", "files", "default"])
             {
                 let mut candidate_with_default = candidate.clone();
                 if set_path(
@@ -751,7 +751,7 @@ fn write_backup(config_path: &Path) -> TalosResult<PathBuf> {
 
 fn is_dynamic_map_path(path: &[String]) -> bool {
     path == ["worker", "llm", "custom_providers"].as_slice()
-        || path == ["product", "storage", "files", "backends"].as_slice()
+        || path == ["management", "storage", "files", "backends"].as_slice()
         || path == ["common", "logging", "target_levels"].as_slice()
 }
 
