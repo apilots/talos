@@ -3,37 +3,37 @@
 # Managed upgrades relocate legacy keys before strict loading and preserve user values.
 # Derived common.logging.file, product.storage.connection_string and root Worker Kernel timezone are not writable.
 
-# Host-wide diagnostics, timezone and cloud client endpoints.
+# Host-wide diagnostics, timezone and Cloud client endpoints.
 common:
   timezone: "Asia/Shanghai"
   logging:
     level: "info"
     format: "text"
     stdout: true
-  # Exact dependency target thresholds; set this entry to info for codec diagnostics.
+    # Exact dependency target thresholds; set this entry to info for codec diagnostics.
     target_levels:
       loro_internal::oplog::change_store::block_encode: warn
-  # Use root timezone for timestamps and daily rotation.
-  # Rotate on a calendar-day change OR the size threshold.
-  # Keep logs/talos.log plus four library-managed numbered archives.
-  # Complete records may exceed max_bytes. Set rotation: null to disable.
+    # Use common.timezone for timestamps and daily rotation.
+    # Rotate on a calendar-day change OR the size threshold.
+    # Keep logs/talos.log plus four library-managed numbered archives.
+    # Complete records may exceed max_bytes. Set rotation: null to disable.
     rotation:
       max_bytes: 20971520
       max_files: 5
 
-# Local persistence. The entrypoint selects product/Worker stores; this is not remote Session ownership.
+  # Shared client endpoints for authentication, registration and remote access.
   cloud:
     api_base_url: "https://api.talos.love"
     agent_base_url: https://agent.talos.love
     agent_trusted_ca_file: null
     web_base_url: "https://cloud.talos.love"
 
-# Local/cloud product management, metadata and attachment storage. Desktop/TUI also compose these capabilities.
     directory:
       refresh_interval_seconds: 5
       max_age_seconds: 15
       rpc_timeout_seconds: 5
       max_concurrent_requests: 4
+# Local/cloud product management shared by Desktop/TUI and Server.
 product:
   automation:
     profile_usage_retention:
@@ -46,9 +46,6 @@ product:
       batch_size: 50
       max_batches: 10
 
-# Authenticated management host; central Server TLS is configured under agent_node.control_plane.
-
-# Server control plane: authenticated product API. No local loopback RPC is required.
   channels:
     whatsapp:
       enabled: false
@@ -110,10 +107,7 @@ product:
       dm_scope: per_channel_peer_topic
       token: null
 
-# Worker model configuration: values are shared by native and embedded Worker APIs on this host.
-# HTTP timeout defaults are explicit; null still selects the same adapter defaults.
-# Model cost defaults are zero when not supplied; no model pricing is inferred.
-# reasoning_efforts: null permits standard levels; [] disables graded effort.
+  # Product metadata and attachments; Worker execution persistence is separate.
   storage:
     database_type: "sqlite"
     max_connections: 5
@@ -123,7 +117,7 @@ product:
       backends:
         local:
           type: "fs"
-        # Relative FS roots resolve under $TALOS_HOME/data.
+          # Relative FS roots resolve under $TALOS_HOME/data.
           root: "files"
       # S3-compatible backend example. Credentials resolve from $TALOS_HOME/.env.
       # Uncomment this block and set `default: "s3"` to route new uploads to S3.
@@ -147,9 +141,9 @@ product:
         max_metadata_key_bytes: 64
         max_metadata_value_bytes: 2048
         max_metadata_bytes: 8192
-    # Opt in to generated previews by adding text/html, application/json and/or
-    # text/plain here. Unrecognized UTF-8 source uses text/plain; recognized types
-    # retain their detected MIME and need its allowlist entry. Defaults stay unchanged.
+      # Opt in to generated previews by adding text/html, application/json and/or
+      # text/plain here. Unrecognized UTF-8 source uses text/plain; recognized types
+      # retain their detected MIME and need its allowlist entry. Defaults stay unchanged.
       allowed_mime_types:
         - "application/msword"
         - "application/pdf"
@@ -163,7 +157,6 @@ product:
         - "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         - "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
-# Account data sharing is independent of Worker RPC and registration.
   message_queue:
     max_messages_per_session: 10
     default_send_policy: queue
@@ -171,7 +164,7 @@ product:
   command_idempotency_ttl_hours: 24
   background_task_drain_timeout_seconds: 60
 
-# Authenticated cloud control plane and managed Worker deployment. Docker/Kubernetes settings belong here.
+# Authenticated cloud control plane and managed Worker deployment.
 server:
   gateway:
     port: 8080
@@ -209,11 +202,9 @@ server:
     start_timeout_seconds: 120
     wake_cooldown_seconds: 60
 
-# Common product endpoints for authentication, registration and remote access; not local execution state.
-
-# Execution-host Harness, models, tools, memory, paths and registration. Execution persistence paths stay derived.
     shutdown_wait_seconds: 900
     node_lease_seconds: 90  # Must exceed the fixed 30-second credential renewal cadence.
+# Execution-host Harness and resources; execution inventory paths remain derived.
 worker:
   agent:
     name: "talos"
@@ -226,7 +217,7 @@ worker:
       context_compaction_max_bytes: 262144
       tools:
         environment:
-        # Absolute directories on the Worker, in PATH precedence order.
+          # Absolute directories on the Worker, in PATH precedence order.
           path_prepend: []
         enable_collaboration_tools: true
         sandbox_policy:
@@ -352,6 +343,10 @@ worker:
     subagent_admission:
       max_depth: 3
       max_active_turns: 20
+  # Shared by native and embedded Worker configuration APIs on this host.
+  # HTTP timeouts are explicit; null selects the same adapter defaults.
+  # Model costs default to zero; pricing is never inferred.
+  # reasoning_efforts: null permits standard levels; [] disables graded effort.
   llm:
     custom_providers: {}
     provider: "deepseek"
@@ -847,7 +842,7 @@ worker:
           reasoning_efforts: null
       api_key: null
 
-# Common host diagnostics; file location is derived from TALOS_HOME.
+  # Workspace roots resolve relative to this host's TALOS_HOME.
   workspaces:
     default_workspace_id: "default"
     definitions:
@@ -859,7 +854,6 @@ worker:
     file_list_default_limit: 20
     file_list_max_limit: 90
 
-# Product management: local Desktop/TUI or cloud Server schedules and policies.
     reflection_timeout_seconds: 20
     reflection_text_max_chars: 4000  # 1..=4000; never widens the auxiliary-context safety bound.
   fs:
@@ -868,7 +862,6 @@ worker:
       root: "home"
       show_hidden: true
 
-# Worker Harness configuration; message_queue and idempotency also define product admission policy.
   # Issued identity and protected credential file; null/omitted transport means outbound WSS.
   # Docker packaging selects direct explicitly; private credential contents never belong in YAML.
   # registration: {transport: outbound, node_id: "<issued-uuid>", control_plane_endpoint: "https://server.example.invalid:9210", credential_file: "/run/talos/worker.json", trusted_ca_file: null}
