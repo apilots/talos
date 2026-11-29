@@ -66,8 +66,8 @@ pub struct AgentSessionEventsResult {
     pub active_turn: Option<AgentTurnRef>,
 }
 
-pub const MAX_EXECUTION_CAPTURE_BYTES: usize = 256 * 1024;
-pub const MAX_EXECUTION_EVENT_BYTES: usize = 512 * 1024;
+pub const MAX_EXECUTION_CAPTURE_BYTES: usize = 1024 * 1024;
+pub const MAX_EXECUTION_EVENT_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_EXECUTION_PAGE_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_EXECUTION_PAGE_EVENTS: usize = 256;
 
