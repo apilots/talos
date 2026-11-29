@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import sys
 import threading
 import time
@@ -22,6 +23,15 @@ class Fixture(BaseHTTPRequestHandler):
             return
         if case == 'http502':
             self.send_json({'error': {'type': 'server_error', 'message': 'fixture rejection'}}, 502)
+            return
+        if case == 'stream-idle':
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.send_header('x-request-id', 'fixture-stream-idle')
+            self.end_headers()
+            self.wfile.write(b': heartbeat\n\n')
+            self.wfile.flush()
+            time.sleep(2)
             return
         results = [m for m in body['messages'] if m['role'] == 'tool']
         if results and case == 'interrupted':
@@ -73,7 +83,7 @@ def exercise(root, work, report):
         server.waiting, server.release = threading.Event(), threading.Event()
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
-            for case in ('image', 'text-only', 'http502', 'interrupted'):
+            for case in ('image', 'text-only', 'http502', 'stream-idle', 'interrupted'):
                 home = work / case
                 config = home / 'conf/talos.yaml'
                 config.parent.mkdir(parents=True)
@@ -84,6 +94,11 @@ def exercise(root, work, report):
                 provider = settings['llm']['custom_providers']['chat-protocol-default']
                 provider['base_url'] = f'http://127.0.0.1:{server.server_port}/{case}/v1'
                 provider['http_timeouts'].update(response_secs=30, stream_idle_secs=30, stream_total_secs=40)
+                if case == 'stream-idle':
+                    provider['http_timeouts']['stream_idle_secs'] = 1
+                    durable = report / case
+                    (durable / 'provider-logs').mkdir(parents=True)
+                    (home / 'logs').symlink_to(durable / 'provider-logs', target_is_directory=True)
                 provider['models'][0]['input'] = ['text'] if case == 'text-only' else ['text', 'image']
                 settings['agent']['kernel']['plugins']['sources'] = []
                 config.write_text(yaml.safe_dump(settings))
@@ -114,13 +129,21 @@ def exercise(root, work, report):
                             process.wait()
                 if case == 'image':
                     assert process.returncode == 0 and server.image_seen, paths['stderr'].read_text()
-                elif case in ('text-only', 'http502'):
+                elif case in ('text-only', 'http502', 'stream-idle'):
                     assert process.returncode == 1, process.returncode
                 if case == 'http502':
                     capture_provider_http_failures(home, report)
                     captured = json.loads((report / 'provider-http-failures.json').read_text())
                     assert len(captured) == 1 and captured[0]['http_status'] == 502, captured
                     assert captured[0]['protocol'] == 'chat' and captured[0]['upstream_request_id'] == 'fixture-http-502', captured
+                if case == 'stream-idle':
+                    shutil.rmtree(home)
+                    capture_provider_http_failures(None, durable)
+                    captured = json.loads((durable / 'provider-http-failures.json').read_text())
+                    assert len(captured) == 1 and captured[0]['phase'] == 'stream', captured
+                    assert captured[0]['upstream_request_id'] == 'fixture-stream-idle', captured
+                    assert captured[0]['http_status'] == 200 and captured[0]['received_bytes'] == 13, captured
+                    assert captured[0]['stream_idle_secs'] == 1 and not captured[0]['will_retry'], captured
                 if case == 'interrupted':
                     events = [json.loads(line) for line in paths['events.jsonl'].read_text().splitlines()]
                     blocks = [e['payload']['data']['block']['content']['type'] for e in events if e['payload']['type'] == 'messageBlockCompleted']

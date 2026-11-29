@@ -32,6 +32,31 @@ class CaptureAnswerTests(unittest.TestCase):
 
 
 class ProviderRetryEvidenceTests(unittest.TestCase):
+    def test_durable_stream_failure_survives_removal_of_the_runtime_home(self):
+        with TemporaryDirectory() as temporary:
+            logs = Path(temporary)
+            private = logs / "provider-logs"
+            private.mkdir()
+            fields = {"event": "stream_failure", "phase": "stream", "protocol": "chat", "attempt": 1,
+                      "max_attempts": 1, "elapsed_ms": 90300, "failure": "timeout",
+                      "provider": "arena", "model": "test-model", "stream": True,
+                      "will_retry": False, "http_status": 200,
+                      "upstream_request_id": "stream-1", "response_headers_ms": 20,
+                      "first_byte_ms": 30, "last_byte_ms": 300, "idle_ms": 90000,
+                      "received_bytes": 42, "stream_idle_secs": 90,
+                      "stream_total_secs": 900, "connect_secs": 10,
+                      "is_connect": False, "message": "untrusted diagnostic"}
+            event = {"target": "talos_llm_provider::http",
+                     "timestamp": "2026-11-29T00:00:00Z", "fields": fields}
+            (private / "talos.log").write_text(json.dumps(event) + "\n{partial")
+            from payload import populate_usage
+            from types import SimpleNamespace
+
+            populate_usage(logs, SimpleNamespace())
+            record = json.loads((logs / "provider-http-failures.json").read_text())
+            self.assertEqual(record, [{"timestamp": event["timestamp"], **{
+                k: v for k, v in fields.items() if k not in ("event", "message")}}])
+
     def test_retains_retries_and_terminal_failures_without_remote_text(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)

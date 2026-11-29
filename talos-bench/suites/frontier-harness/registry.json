@@ -91,7 +91,12 @@
       {
         "name": "terminal-bench/dna-insert",
         "digest": "sha256:37fc023970e3464c1acc31f43e04a0b4b94758130d340788f261f00764d9e530",
-        "submission_paths": []
+        "submission_paths": [
+          "/app/primers.fasta"
+        ],
+        "extra_artifacts": [
+          "/app/primers.fasta"
+        ]
       },
       {
         "name": "terminal-bench/embedding-drift-monitor",
@@ -229,7 +234,14 @@
       {
         "name": "terminal-bench/large-scale-text-editing",
         "digest": "sha256:1f1cddc3df15e452fe2d3c6928f6b1e5b5330a7ae67cab373a0d089ea7d334a2",
-        "submission_paths": []
+        "submission_paths": [
+          "/app/apply_macros.vim",
+          "/app/input.csv"
+        ],
+        "extra_artifacts": [
+          "/app/apply_macros.vim",
+          "/app/input.csv"
+        ]
       },
       {
         "name": "terminal-bench/log-summary-date-ranges",
@@ -259,7 +271,14 @@
       {
         "name": "terminal-bench/model-extraction-relu-logits",
         "digest": "sha256:1ae5045ad68b5d34c3398b612066a07c4a08b6dc330d28868ec4021e17c94b17",
-        "submission_paths": []
+        "submission_paths": [
+          "/app/steal.py",
+          "/app/stolen_A1.npy"
+        ],
+        "extra_artifacts": [
+          "/app/steal.py",
+          "/app/stolen_A1.npy"
+        ]
       },
       {
         "name": "terminal-bench/mteb-leaderboard",
@@ -347,7 +366,17 @@
       {
         "name": "terminal-bench/portfolio-optimization",
         "digest": "sha256:d112f8945600f18ec47bbbe76935dc05953173cc3d0a375a7aa2712b091584e4",
-        "submission_paths": []
+        "submission_paths": [
+          "/app/portfolio_optimized.c",
+          "/app/portfolio_optimized.py",
+          "/app/setup.py"
+        ],
+        "extra_artifacts": [
+          "/app/portfolio_optimized.c",
+          "/app/portfolio_optimized.py",
+          "/app/setup.py",
+          "/app/build/"
+        ]
       },
       {
         "name": "terminal-bench/prove-plus-comm",
@@ -362,7 +391,16 @@
       {
         "name": "terminal-bench/pytorch-model-cli",
         "digest": "sha256:6f11544dcc81a380dc4611902961f5520259c462d9fceb413419d66ab9a96c79",
-        "submission_paths": []
+        "submission_paths": [
+          "/app/weights.json",
+          "/app/cli_tool",
+          "/app/prediction.txt"
+        ],
+        "extra_artifacts": [
+          "/app/weights.json",
+          "/app/cli_tool",
+          "/app/prediction.txt"
+        ]
       },
       {
         "name": "terminal-bench/pytorch-model-recovery",
@@ -433,7 +471,12 @@
       {
         "name": "terminal-bench/tune-mjcf",
         "digest": "sha256:7da0fd3b906624df9eff8829ccd4f19cbb1ba967411b6d64d92b85b2f3fbdfb0",
-        "submission_paths": []
+        "submission_paths": [
+          "/app/model.xml"
+        ],
+        "extra_artifacts": [
+          "/app/model.xml"
+        ]
       },
       {
         "name": "terminal-bench/video-processing",
