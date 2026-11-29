@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tarfile
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -142,6 +143,17 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
                 {"startedAt": 3, "content": {"type": "toolResult", "data": {
                     "callId": "call", "content": "workspace", "isError": False}}},
             ]))
+            native_logs = remote / "provider-logs"
+            native_logs.mkdir()
+            (native_logs / "talos.log").write_text(json.dumps({
+                "target": "talos_llm_provider::protocol_provider",
+                "timestamp": "2026-11-29T12:00:00Z",
+                "fields": {
+                    "event": "http_rejection", "protocol": "chat", "attempt": 1, "max_attempts": 1,
+                    "elapsed_ms": 2, "http_status": 502, "will_retry": False,
+                },
+            }) + "\n")
+
             class Environment:
                 async def exec(self, command):
                     return SimpleNamespace(return_code=7)
@@ -150,11 +162,17 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
                     shutil.copytree(remote, destination, dirs_exist_ok=True)
 
             agent = CustomAgent(logs_dir=root / "logs", model_name="openai/test")
-            agent.product = Path(__file__).resolve().parent
+            agent.product = root / "product"
+            agent.product.mkdir()
+            for name in ("payload.py", "run_talos.py", "atif.py"):
+                shutil.copyfile(Path(__file__).with_name(name), agent.product / name)
             from arena_agent import load_payload
             agent.payload = load_payload(agent.product)
-            with self.assertRaisesRegex(RuntimeError, "code 7"):
-                await agent.run("task", Environment(), SimpleNamespace())
+            with patch.dict(sys.modules, {"run_talos": None}):
+                with self.assertRaisesRegex(RuntimeError, "code 7"):
+                    await agent.run("task", Environment(), SimpleNamespace())
+            failures = json.loads((agent.logs_dir / "provider-http-failures.json").read_text())
+            self.assertEqual([failure["http_status"] for failure in failures], [502])
             document = json.loads((agent.logs_dir / "trajectory.json").read_text())
             self.assertTrue(TrajectoryValidator().validate(document))
             self.assertEqual(document["extra"]["talos_exit_code"], 7)

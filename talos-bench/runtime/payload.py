@@ -1,5 +1,6 @@
 """Talos product, model configuration, and evidence shared by benchmark runners."""
 
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -132,9 +133,11 @@ def interrupted_events(logs_dir):
 
 def populate_usage(logs_dir, context):
     if (logs_dir / "provider-logs").is_dir():
-        from run_talos import capture_provider_http_failures
-
-        capture_provider_http_failures(None, logs_dir)
+        # The standalone Arena entry stages its helpers outside the Python import path.
+        spec = importlib.util.spec_from_file_location("talos_bench_run_talos", Path(__file__).with_name("run_talos.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        runner.capture_provider_http_failures(None, logs_dir)
     metrics = run_metrics(cli_log_lines(logs_dir))
     if metrics is None and (logs_dir / "talos-events.jsonl").is_file():
         events = interrupted_events(logs_dir)

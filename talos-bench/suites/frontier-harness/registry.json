@@ -428,7 +428,20 @@
       {
         "name": "terminal-bench/rstan-to-pystan",
         "digest": "sha256:592f15f75751f3c4999c3d05087f2f8b2a4dbaaedbfad5a30ae54058b80b925f",
-        "submission_paths": []
+        "submission_paths": [
+          "/app/pystan_analysis.py",
+          "/app/alpha_est.csv",
+          "/app/sigma_est.csv",
+          "/app/rho_est.csv",
+          "/app/beta_est.csv"
+        ],
+        "extra_artifacts": [
+          "/app/pystan_analysis.py",
+          "/app/alpha_est.csv",
+          "/app/sigma_est.csv",
+          "/app/rho_est.csv",
+          "/app/beta_est.csv"
+        ]
       },
       {
         "name": "terminal-bench/sam-cell-seg",
@@ -456,7 +469,12 @@
       {
         "name": "terminal-bench/sparql-university",
         "digest": "sha256:02aeca67b6c5b0d2d72c91ab471beb51ded6f42f0dc3dec580e20d489f09a867",
-        "submission_paths": []
+        "submission_paths": [
+          "/app/solution.sparql"
+        ],
+        "extra_artifacts": [
+          "/app/solution.sparql"
+        ]
       },
       {
         "name": "terminal-bench/sqlite-db-truncate",
