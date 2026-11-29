@@ -10,6 +10,10 @@ import { SettingsPage } from "./SettingsPage";
 const useSettingsPageMock = vi.fn<typeof buildSettingsState>();
 const managementPermission = vi.fn<() => boolean>();
 
+vi.mock("@/features/contributors", () => ({
+  ContributorsEmbedView: () => <div>Contributors content</div>,
+}));
+
 vi.mock("@/features/settings", async () => {
   const actual = await vi.importActual<typeof import("@/features/settings")>("@/features/settings");
   return {
@@ -182,6 +186,13 @@ describe("SettingsPage", () => {
 
     expect(screen.getByText("Profile content")).toBeTruthy();
     expect(screen.queryByText("Account content")).toBeNull();
+  });
+
+  it("renders the standalone contributors section in settings", () => {
+    renderSettings("/settings/contributors", "authenticated", "user", false);
+
+    expect(screen.getByText("Contributors content")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Contributors" }).getAttribute("aria-current")).toBe("page");
   });
 });
 

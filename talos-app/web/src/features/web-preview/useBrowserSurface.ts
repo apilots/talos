@@ -44,11 +44,11 @@ export function useBrowserSurface(url: string | undefined, onNavigate?: (url: st
     };
     const resize = new ResizeObserver(layout); resize.observe(element.current);
     const overlays = new MutationObserver(layout); overlays.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-state", "open", "hidden", "inert"] });
-    document.addEventListener("visibilitychange", layout); window.addEventListener("resize", layout);
+    document.addEventListener("visibilitychange", layout); window.addEventListener("resize", layout); document.addEventListener("scroll", layout, true);
     layout();
     return () => {
       disposed = true; mounted.current = false; stop(); resize.disconnect(); overlays.disconnect();
-      document.removeEventListener("visibilitychange", layout); window.removeEventListener("resize", layout);
+      document.removeEventListener("visibilitychange", layout); window.removeEventListener("resize", layout); document.removeEventListener("scroll", layout, true);
       void native.browser({ kind: "close", id }).catch(error => console.warn("Browser preview release failed", error));
     };
   }, [native, id, available]);
