@@ -39,31 +39,24 @@ S3_ENDPOINT="${S3_ENDPOINT}" \
 S3_ACCESS_KEY="${S3_ACCESS_KEY}" \
 S3_SECRET_KEY="${S3_SECRET_KEY}" \
 python3 - <<'PY'
-import json
 import os
 from pathlib import Path
+import yaml
 
-text = Path(os.environ["BASE_CONFIG"]).read_text(encoding="utf-8")
-start = text.find("storage:\n")
-if start < 0:
-    raise SystemExit("unable to locate storage configuration block")
-storage = f'''storage:
-  database_type: sqlite
-  max_connections: 5
-  files:
-    default: "s3"
-    backends:
-      s3:
-        type: "s3"
-        root: "/talos-e2e"
-        bucket: "talos-files"
-        region: "us-east-1"
-        endpoint: {json.dumps(os.environ["S3_ENDPOINT"])}
-        access_key_id: {json.dumps(os.environ["S3_ACCESS_KEY"])}
-        secret_access_key: {json.dumps(os.environ["S3_SECRET_KEY"])}
-'''
+config = yaml.safe_load(Path(os.environ["BASE_CONFIG"]).read_text(encoding="utf-8"))
+files = config["management"]["storage"]["files"]
+files["default"] = "s3"
+files["backends"]["s3"] = {
+    "type": "s3",
+    "root": "/talos-e2e",
+    "bucket": "talos-files",
+    "region": "us-east-1",
+    "endpoint": os.environ["S3_ENDPOINT"],
+    "access_key_id": os.environ["S3_ACCESS_KEY"],
+    "secret_access_key": os.environ["S3_SECRET_KEY"],
+}
 Path(os.environ["CONFIG_TEMPLATE"]).write_text(
-    text[:start] + storage,
+    yaml.safe_dump(config, sort_keys=False),
     encoding="utf-8",
 )
 PY
