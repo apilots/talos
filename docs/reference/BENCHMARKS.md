@@ -36,6 +36,8 @@ export TALOS_BENCH_DOTENV=/path/to/talos/.env
 ./talos-bench/run.sh terminal-bench
 ```
 
+For local reproduction of the DeepSeek Arena Chat profile, select `arena:deepseek-flash` and point `TALOS_BENCH_CONFIG` at [arena-deepseek.yaml](../../talos-bench/configs/arena-deepseek.yaml). Its model declares `reasoning_replay: reasoning_content` for tool continuations. The uploaded Arena entry constructs its model configuration separately.
+
 The runner transfers the selected provider settings and its single dotenv assignment to the isolated task container. Talos reads them through its usual configuration loader. With the provider key already exported as `OPENAI_API_KEY`, omit the Talos config and dotenv and set `TALOS_BENCH_MODEL=openai:gpt-6.1-terra`. The adapter uses the shipped Talos catalog and its OpenAI Responses connection. `OPENAI_BASE_URL` can override the catalog endpoint.
 
 Pass `--reasoning-effort light|medium|high|xhigh` when the selected model supports that effort. The flag takes precedence over `TALOS_BENCH_REASONING_EFFORT`. With neither setting, the launcher uses the selected model's catalog value. The override applies to the run's model configuration and is recorded in its evidence.

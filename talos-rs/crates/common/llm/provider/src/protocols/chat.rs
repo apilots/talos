@@ -668,11 +668,9 @@ pub fn model_blocks_with_usage<U: DeserializeOwned + 'static>(
                             if let Some(reasoning_delta) = delta_object
                                 .and_then(|delta| reasoning_delta(delta, options.reasoning_keys))
                             {
-                                let should_emit = (!options.ignore_empty_text
-                                    || !reasoning_delta.trim().is_empty())
-                                    && (!options.ignore_reasoning_after_assistant
-                                        || !has_seen_assistant_text(&state, choice_index));
-                                if should_emit {
+                                if !options.ignore_reasoning_after_assistant
+                                    || !has_seen_assistant_text(&state, choice_index)
+                                {
                                     if options.reasoning_format == ChatReasoningStreamFormat::Auto
                                         && !state.reasoning_details.is_empty()
                                     {

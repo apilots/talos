@@ -235,6 +235,9 @@ fn chat_replays_reasoning_content_before_tool_calls() {
 async fn chat_stream_preserves_pre_tool_text_and_reasoning_replay() {
     let body = concat!(
         "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"think\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\" \"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"again\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"\\n\"}}]}\n\n",
         "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"我先读取文件。\"}}]}\n\n",
         "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-1\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}}]}}]}\n\n",
         "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":2,\"total_tokens\":3}}\n\n",
@@ -294,7 +297,7 @@ async fn chat_stream_preserves_pre_tool_text_and_reasoning_replay() {
         DeepSeekProvider::build_chat_request(replay, false).expect("replay request should build");
     let actual = serde_json::to_value(replay).expect("replay request should serialize");
 
-    assert_eq!(actual["messages"][0]["reasoning_content"], "think");
+    assert_eq!(actual["messages"][0]["reasoning_content"], "think again\n");
 }
 
 fn argument_fidelity_request(model: &str) -> ChatRequest {
