@@ -68,6 +68,75 @@ fn short_timeouts() -> ProviderHttpTimeouts {
     }
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn idle_failure_logs_received_bytes_deadlines_and_request_identity() {
+    use std::io::Write;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone)]
+    struct LogBytes(Arc<Mutex<Vec<u8>>>);
+    impl Write for LogBytes {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let log = LogBytes(Arc::default());
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_writer(move || writer.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let heartbeat = ": received heartbeat\n\n";
+    let (url, server) = server(
+        "200 OK",
+        vec![
+            (Duration::ZERO, heartbeat.into()),
+            (Duration::from_secs(2), ": late\n\n".into()),
+        ],
+    )
+    .await;
+    let provider = connection(&url, short_timeouts());
+    let mut stream = provider
+        .stream_model_blocks(ChatRequest::new_user("hello", "opaque"))
+        .await
+        .unwrap();
+    assert_eq!(
+        stream.next().await.unwrap().unwrap_err().error_code(),
+        ErrorCode::Timeout
+    );
+    server.abort();
+    let raw = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    let records = raw
+        .lines()
+        .map(|s| serde_json::from_str::<Value>(s).unwrap())
+        .filter(|v| v["fields"]["event"] == "stream_failure")
+        .collect::<Vec<_>>();
+    assert_eq!(records.len(), 1, "{raw}");
+    let fields = &records[0]["fields"];
+    for (key, expected) in [
+        ("provider", json!("test-connection")),
+        ("model", json!("opaque")),
+        ("protocol", json!("chat")),
+        ("upstream_request_id", json!("test-123")),
+        ("http_status", json!(200)),
+        ("received_bytes", json!(heartbeat.len())),
+        ("stream_idle_secs", json!(1)),
+        ("stream_total_secs", json!(3)),
+        ("failure", json!("timeout")),
+        ("will_retry", json!(false)),
+    ] {
+        assert_eq!(fields[key], expected, "{key}");
+    }
+    assert!(fields["idle_ms"].as_u64().unwrap() >= 1000);
+    assert!(fields["first_byte_ms"].as_u64().unwrap() <= fields["last_byte_ms"].as_u64().unwrap());
+    assert!(!raw.contains(&url));
+}
+
 #[tokio::test]
 async fn omitted_policy_uses_shared_deadlines_for_both_response_modes() {
     // A legacy adapter builder must not impose its total timeout on streaming.

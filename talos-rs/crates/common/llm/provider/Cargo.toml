@@ -36,6 +36,7 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 http = "1"
+tracing-subscriber = { workspace = true }
 
 [lints]
 workspace = true

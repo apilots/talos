@@ -1,6 +1,8 @@
 //! HTTP deadlines shared by native and custom model connections.
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use bytes::Bytes;
+use futures_util::{Stream, StreamExt};
 use reqwest::{Client, ClientBuilder};
 use talos_error::{TalosError, TalosResult};
 pub use talos_types::ProviderHttpTimeouts;
@@ -9,6 +11,7 @@ pub use talos_types::ProviderHttpTimeouts;
 pub struct ProviderHttpClients {
     response: Client,
     stream: Client,
+    pub(crate) timeouts: ProviderHttpTimeouts,
 }
 
 impl ProviderHttpClients {
@@ -41,7 +44,11 @@ impl ProviderHttpClients {
         };
         let response = build(false)?;
         let stream = build(true)?;
-        Ok(Self { response, stream })
+        Ok(Self {
+            response,
+            stream,
+            timeouts: timeouts.clone(),
+        })
     }
 
     pub fn for_request(&self, stream: bool) -> &Client {
@@ -51,4 +58,60 @@ impl ProviderHttpClients {
             &self.response
         }
     }
+}
+
+/// Private request metadata for custom-protocol stream diagnostics only.
+#[derive(Clone)]
+pub(crate) struct StreamDiagnostics {
+    pub provider: String,
+    pub model: String,
+    pub protocol: &'static str,
+    pub started: Instant,
+    pub headers_received: Instant,
+    pub timeouts: ProviderHttpTimeouts,
+}
+
+/// Observe HTTP byte delivery before SSE decoding without changing stream behavior.
+pub(crate) fn response_bytes_stream(
+    response: reqwest::Response,
+) -> impl Stream<Item = Result<Bytes, reqwest::Error>> {
+    let diagnostics = response.extensions().get::<StreamDiagnostics>().cloned();
+    let status = response.status().as_u16();
+    let request_id = crate::error::http_request_id(&response).map(str::to_owned);
+    let mut first_byte = None;
+    let mut last_byte = diagnostics.as_ref().map(|d| d.headers_received);
+    let mut received_bytes = 0_u64;
+    response.bytes_stream().inspect(move |chunk| {
+        let Some(context) = &diagnostics else { return };
+        let now = Instant::now();
+        match chunk {
+            Ok(bytes) => {
+                if !bytes.is_empty() {
+                    first_byte.get_or_insert(now);
+                    last_byte = Some(now);
+                    received_bytes += bytes.len() as u64;
+                }
+            }
+            Err(error) => {
+                let failure = if error.is_timeout() { "timeout" } else { "transport" };
+                tracing::warn!(
+                    event = "stream_failure", phase = "stream",
+                    provider = %context.provider, model = %context.model,
+                    protocol = context.protocol, stream = true,
+                    attempt = 1, max_attempts = 1, will_retry = false,
+                    http_status = status, upstream_request_id = request_id.as_deref(),
+                    elapsed_ms = now.duration_since(context.started).as_millis() as u64,
+                    response_headers_ms = context.headers_received.duration_since(context.started).as_millis() as u64,
+                    first_byte_ms = first_byte.map(|t| t.duration_since(context.started).as_millis() as u64),
+                    last_byte_ms = last_byte.map(|t| t.duration_since(context.started).as_millis() as u64),
+                    idle_ms = last_byte.map(|t| now.duration_since(t).as_millis() as u64),
+                    received_bytes, failure, is_connect = error.is_connect(),
+                    connect_secs = context.timeouts.connect_secs,
+                    stream_idle_secs = context.timeouts.stream_idle_secs,
+                    stream_total_secs = context.timeouts.stream_total_secs,
+                    "Model HTTP response stream failed"
+                );
+            }
+        }
+    })
 }

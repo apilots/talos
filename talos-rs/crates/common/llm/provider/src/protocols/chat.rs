@@ -394,7 +394,7 @@ pub fn stream(response: reqwest::Response, provider_name: impl Into<String>) -> 
 
     tokio::spawn(async move {
         let request_context = crate::error::response_context(&response);
-        let mut stream = response.bytes_stream();
+        let mut stream = crate::http::response_bytes_stream(response);
         let mut decoder = SseLineDecoder::new();
         let mut final_finish_reason: Option<String> = None;
         while let Some(chunk_result) =
@@ -499,7 +499,7 @@ pub fn model_blocks_with_usage<U: DeserializeOwned + 'static>(
 
     tokio::spawn(async move {
         let request_context = crate::error::response_context(&response);
-        let mut stream = response.bytes_stream();
+        let mut stream = crate::http::response_bytes_stream(response);
         let mut decoder = SseLineDecoder::new();
         let mut state = ModelBlockState::default();
         let mut tool_acc: HashMap<usize, ModelToolAcc> = HashMap::new();

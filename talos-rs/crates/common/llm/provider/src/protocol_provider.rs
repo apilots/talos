@@ -240,13 +240,28 @@ impl ProtocolProvider {
                     protocol = self.protocol.as_str(), stream,
                     attempt = 1, max_attempts = 1,
                     elapsed_ms = started.elapsed().as_millis() as u64,
-                    failure, will_retry = false,
+                    phase = "send", failure, is_connect = error.is_connect(), will_retry = false,
+                    connect_secs = self.clients.timeouts.connect_secs,
+                    stream_idle_secs = self.clients.timeouts.stream_idle_secs,
+                    stream_total_secs = self.clients.timeouts.stream_total_secs,
                     "Model HTTP request failed without a response"
                 );
                 crate::error::transport_error("Model protocol request", error)
                     .context(format!("provider={} model={model}", self.name))
             })?;
         if response.status().is_success() {
+            if stream {
+                response
+                    .extensions_mut()
+                    .insert(crate::http::StreamDiagnostics {
+                        provider: self.name.clone(),
+                        model: model.clone(),
+                        protocol: self.protocol.as_str(),
+                        started,
+                        headers_received: std::time::Instant::now(),
+                        timeouts: self.clients.timeouts.clone(),
+                    });
+            }
             response
                 .extensions_mut()
                 .insert(crate::error::ModelRequestContext(format!(
