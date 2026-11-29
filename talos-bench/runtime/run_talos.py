@@ -56,7 +56,9 @@ def capture_provider_http_failures(home, logs):
                 event = json.loads(line)
             except ValueError:
                 continue
-            if not isinstance(event, dict) or event.get("target") != "talos_llm_openai":
+            if not isinstance(event, dict) or event.get("target") not in (
+                "talos_llm_openai", "talos_llm_provider::protocol_provider",
+            ):
                 continue
             fields = event.get("fields")
             if not isinstance(fields, dict):
@@ -77,10 +79,15 @@ def capture_provider_http_failures(home, logs):
             if recorded_at.tzinfo is None:
                 continue
             protocol = fields.get("protocol")
-            if protocol not in ("Chat", "Responses"):
+            if protocol not in ("chat", "responses", "messages"):
                 continue
             record = {"timestamp": timestamp, "protocol": protocol, "attempt": attempt,
                       "max_attempts": maximum, "elapsed_ms": elapsed}
+            for name in ("provider", "model"):
+                if isinstance(fields.get(name), str):
+                    record[name] = fields[name]
+            if isinstance(fields.get("stream"), bool):
+                record["stream"] = fields["stream"]
             if fields.get("event") == "http_rejection":
                 status, will_retry = fields.get("http_status"), fields.get("will_retry")
                 if type(status) is not int or not 100 <= status <= 599 or type(will_retry) is not bool:

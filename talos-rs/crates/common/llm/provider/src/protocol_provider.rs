@@ -214,6 +214,7 @@ impl ProtocolProvider {
     async fn send(&self, request: ChatRequest, stream: bool) -> TalosResult<Response> {
         let model = request.model.clone();
         let (endpoint, body) = self.body(request, stream)?;
+        let started = std::time::Instant::now();
         let mut response = self
             .clients
             .for_request(stream)
@@ -227,6 +228,21 @@ impl ProtocolProvider {
             .send()
             .await
             .map_err(|error| {
+                let failure = if error.is_timeout() {
+                    "timeout"
+                } else if error.is_connect() {
+                    "connection"
+                } else {
+                    "transport"
+                };
+                tracing::warn!(
+                    event = "transport_failure", provider = %self.name, %model,
+                    protocol = self.protocol.as_str(), stream,
+                    attempt = 1, max_attempts = 1,
+                    elapsed_ms = started.elapsed().as_millis() as u64,
+                    failure, will_retry = false,
+                    "Model HTTP request failed without a response"
+                );
                 crate::error::transport_error("Model protocol request", error)
                     .context(format!("provider={} model={model}", self.name))
             })?;
@@ -239,6 +255,16 @@ impl ProtocolProvider {
                 )));
             Ok(response)
         } else {
+            tracing::warn!(
+                event = "http_rejection", provider = %self.name, %model,
+                protocol = self.protocol.as_str(), stream,
+                attempt = 1, max_attempts = 1,
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                http_status = response.status().as_u16(),
+                upstream_request_id = crate::error::http_request_id(&response),
+                will_retry = false,
+                "Model HTTP request rejected"
+            );
             Err(
                 crate::error::http_rejection_error("Model protocol", response)
                     .await
