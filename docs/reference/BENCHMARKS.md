@@ -36,7 +36,7 @@ export TALOS_BENCH_DOTENV=/path/to/talos/.env
 ./talos-bench/run.sh terminal-bench
 ```
 
-For local reproduction of the DeepSeek Arena Chat profile, select `arena:deepseek-flash` and point `TALOS_BENCH_CONFIG` at [arena-deepseek.yaml](../../talos-bench/configs/arena-deepseek.yaml). Its model declares `reasoning_replay: reasoning_content` for tool continuations. The uploaded Arena entry constructs its model configuration separately.
+For local reproduction of the DeepSeek Arena Chat profile, select `arena:deepseek-flash` and point `TALOS_BENCH_CONFIG` at [arena-deepseek.yaml](../../talos-bench/configs/arena-deepseek.yaml). Its model declares `reasoning_replay: reasoning_content` for tool continuations. Use the same profile to prepare the standalone Arena upload.
 
 The runner transfers the selected provider settings and its single dotenv assignment to the isolated task container. Talos reads them through its usual configuration loader. With the provider key already exported as `OPENAI_API_KEY`, omit the Talos config and dotenv and set `TALOS_BENCH_MODEL=openai:gpt-6.1-terra`. The adapter uses the shipped Talos catalog and its OpenAI Responses connection. `OPENAI_BASE_URL` can override the catalog endpoint.
 
@@ -192,7 +192,10 @@ See the [suite reference](../../talos-bench/README.md) for current commands and 
 
 ## Runta Arena custom agent
 
-Upload `talos-bench/runtime/arena_agent.py` as the only Python file in an unlisted
+For a configured provider, generate the standalone file with
+`uv run --with pyyaml python talos-bench/runtime/render_arena_agent.py talos-bench/configs/arena-deepseek.yaml > /tmp/arena_agent.py`.
+The renderer includes only the replay policy for the matching protocol and model. Harbor supplies the live connection and credential.
+Upload the generated file (or the generic `talos-bench/runtime/arena_agent.py` for protocol defaults) as the only Python file in an unlisted
 GitHub Gist. Select the custom harness in Runta Evaluations and supply the Gist
 revision link, or paste its source in deployments that expose an inline editor.
 The entry point exports `CustomAgent` and uses Harbor's supplied model connection.

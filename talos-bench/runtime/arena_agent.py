@@ -18,6 +18,7 @@ from harbor.models.model_api_format import ModelApiFormat
 
 VERSION = "0.1.19"
 # Match the selected Arena model; use ("text",) for a text-only model.
+MODEL_REPLAY = {}
 MODEL_INPUTS = ("text", "image")
 SOURCE = "d8ff8a7278f482602ce35dbad77ee1e122c17996"
 RELEASE_ROOT = f"https://github.com/apilots/talos/releases/download/v{VERSION}"
@@ -92,6 +93,8 @@ def talos_connection(connection, effort):
     model = {"id": connection.model_id, "name": connection.model_id,
              "context_window": 128000, "input": list(MODEL_INPUTS),
              "request_parameters": {limit: 131072}}
+    if replay := MODEL_REPLAY.get((protocol, connection.model_id)):
+        model["reasoning_replay"] = replay
     if effort is not None:
         efforts = {"low": "light", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}
         if effort not in efforts:

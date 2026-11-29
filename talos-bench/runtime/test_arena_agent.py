@@ -22,6 +22,24 @@ def connection(api_format=ModelApiFormat.OPENAI_RESPONSES):
 
 
 class ConnectionTests(unittest.TestCase):
+    def test_rendered_profile_applies_only_to_its_chat_model(self):
+        from render_arena_agent import render
+
+        profile = Path(__file__).resolve().parents[1] / "configs/arena-deepseek.yaml"
+        entry = {}
+        exec(compile(render(profile), "<arena-upload>", "exec"), entry)
+        for api_format, model_id, expected in (
+            (ModelApiFormat.OPENAI_CHAT_COMPLETIONS, "deepseek-flash", "reasoning_content"),
+            (ModelApiFormat.OPENAI_RESPONSES, "deepseek-flash", None),
+            (ModelApiFormat.OPENAI_CHAT_COMPLETIONS, "other-model", None),
+        ):
+            with self.subTest(api_format=api_format, model=model_id):
+                selected = connection(api_format)
+                selected.model_id = model_id
+                llm, _ = entry["talos_connection"](selected, "max")
+                model = llm["custom_providers"]["arena"]["models"][0]
+                self.assertEqual(model.get("reasoning_replay"), expected)
+
     def test_official_effort_and_output_limit_reach_both_protocols(self):
         for api_format, protocol, limit in (
             (ModelApiFormat.OPENAI_RESPONSES, "responses", "max_output_tokens"),
