@@ -27,6 +27,7 @@ impl ApplicationHost {
         let configured_default_mode = talos_types::UserPermissionMode::from(
             &self
                 .config
+                .worker
                 .agent
                 .kernel
                 .tools
@@ -105,8 +106,8 @@ impl ApplicationHost {
         for alias in &binding.computers {
             if alias.source_node_id != "embedded"
                 || config
-                    .agent_node
-                    .runner
+                    .worker
+                    .registration
                     .as_ref()
                     .is_none_or(|runner| runner.node_id != alias.computer_id)
             {

@@ -24,7 +24,11 @@ fn upgrade_removes_retired_config_without_changing_worker_identity() {
         let paths = TalosPaths::from_home(dir.path().join(".talos"));
         let template_path = write_template(dir.path());
         let mut old = template_yaml();
-        set_path_for_test(&mut old, &["gateway", "auth"], YamlValue::Bool(true));
+        set_path_for_test(
+            &mut old,
+            &["server", "gateway", "auth"],
+            YamlValue::Bool(true),
+        );
         set_path_for_test(&mut old, &["mode"], YamlValue::String("cloud".into()));
         set_path_for_test(
             &mut old,
@@ -38,19 +42,16 @@ fn upgrade_removes_retired_config_without_changing_worker_identity() {
             &["credential_file"],
             serde_yaml::to_value(&credential).unwrap(),
         );
-        set_path_for_test(&mut old, &["agent_node", "runner"], runner.clone());
-        set_path_for_test(
-            &mut old,
-            &["agent_node", "worker_rpc"],
-            serde_yaml::from_str("bind_address: 0.0.0.0:18801\ntls: null\n").unwrap(),
-        );
+        set_path_for_test(&mut old, &["worker", "registration"], runner.clone());
+        old["agent_node"] =
+            serde_yaml::from_str("worker_rpc: {bind_address: '0.0.0.0:18801', tls: null}").unwrap();
         if transport == "direct" {
             set_path_for_test(
                 &mut runner,
                 &["transport"],
                 YamlValue::String("direct".into()),
             );
-            set_path_for_test(&mut old, &["agent_node", "runner"], runner.clone());
+            set_path_for_test(&mut old, &["worker", "registration"], runner.clone());
             let tls: YamlValue = serde_yaml::from_str(
                 "certificate_file: /private/worker.crt\nprivate_key_file: /private/worker.key\n",
             )
@@ -59,7 +60,7 @@ fn upgrade_removes_retired_config_without_changing_worker_identity() {
         }
         if central {
             let control: YamlValue = serde_yaml::from_str("bind_address: 127.0.0.1:18800\ntls_certificate_file: /private/server.crt\ntls_private_key_file: /private/server.key\n").unwrap();
-            set_path_for_test(&mut old, &["agent_node", "control_plane"], control);
+            set_path_for_test(&mut old, &["server", "control_plane"], control);
             set_path_for_test(
                 &mut old,
                 &["agent_node", "worker_rpc", "tls"],
@@ -70,15 +71,15 @@ fn upgrade_removes_retired_config_without_changing_worker_identity() {
         let mut current = old.clone();
         remove_path_for_test(&mut current, &["mode"]);
         remove_path_for_test(&mut current, &["desktop"]);
-        remove_path_for_test(&mut current, &["agent_node", "worker_rpc"]);
-        let expected_nodes = get_path_for_test(&current, &["agent_node"])
+        remove_path_for_test(&mut current, &["agent_node"]);
+        let expected_nodes = get_path_for_test(&current, &["worker", "registration"])
             .unwrap()
             .clone();
         validate_config_value(&current, &RuntimeEnv::default()).unwrap();
         if central {
             set_path_for_test(
                 &mut old,
-                &["agent_node", "control_plane", "trusted_node_ca_file"],
+                &["server", "control_plane", "trusted_node_ca_file"],
                 YamlValue::String("/private/retired-worker-ca.crt".into()),
             );
         }
@@ -88,10 +89,11 @@ fn upgrade_removes_retired_config_without_changing_worker_identity() {
         let report = upgrade_default_config_from_template(&paths, &template_path).unwrap();
         let mut removed = report.removed_paths.clone();
         removed.sort();
-        let mut expected_removed = vec!["agent_node.worker_rpc", "desktop", "mode"];
+        let mut expected_removed = vec!["agent_node", "desktop", "mode"];
         if central {
-            expected_removed.insert(0, "agent_node.control_plane.trusted_node_ca_file");
+            expected_removed.insert(0, "server.control_plane.trusted_node_ca_file");
         }
+        expected_removed.sort();
         assert_eq!(removed, expected_removed);
         assert_eq!(
             read_yaml_file(report.backup_path.as_ref().unwrap()).unwrap(),
@@ -99,7 +101,7 @@ fn upgrade_removes_retired_config_without_changing_worker_identity() {
         );
         let normalized = read_yaml_file(&paths.config_file).unwrap();
         assert_eq!(
-            get_path_for_test(&normalized, &["agent_node"]),
+            get_path_for_test(&normalized, &["worker", "registration"]),
             Some(&expected_nodes)
         );
         assert_eq!(normalized, current);
@@ -129,8 +131,8 @@ fn packaged_worker_transport_default_upgrades_existing_identity() {
             if docker {
                 set_path_for_test(
                     &mut template,
-                    &["agent_node", "runner"],
-                    docker_defaults["runner"].clone(),
+                    &["worker", "registration"],
+                    docker_defaults["registration"].clone(),
                 );
             }
             let template_path = dir.path().join("template.yaml");
@@ -140,7 +142,7 @@ fn packaged_worker_transport_default_upgrades_existing_identity() {
                 upgrade_default_config_from_template(&paths, &template_path).unwrap();
                 let unconfigured = read_yaml_file(&paths.config_file).unwrap();
                 assert_eq!(
-                    get_path_for_test(&unconfigured, &["agent_node", "runner"]),
+                    get_path_for_test(&unconfigured, &["worker", "registration"]),
                     Some(&YamlValue::Null)
                 );
             }
@@ -153,7 +155,7 @@ fn packaged_worker_transport_default_upgrades_existing_identity() {
                     serde_yaml::from_str(transport).unwrap(),
                 );
             }
-            set_path_for_test(&mut original, &["agent_node", "runner"], runner.clone());
+            set_path_for_test(&mut original, &["worker", "registration"], runner.clone());
             write_existing(&paths, &original);
             let report = upgrade_default_config_from_template(&paths, &template_path).unwrap();
             let normalized = read_yaml_file(&paths.config_file).unwrap();
@@ -168,7 +170,7 @@ fn packaged_worker_transport_default_upgrades_existing_identity() {
             let expected: crate::AgentNodeRunnerConfig = serde_yaml::from_value(expected).unwrap();
             let expected = serde_yaml::to_value(expected).unwrap();
             assert_eq!(
-                get_path_for_test(&normalized, &["agent_node", "runner"]),
+                get_path_for_test(&normalized, &["worker", "registration"]),
                 Some(&expected)
             );
             let config: Config = serde_yaml::from_value(normalized).unwrap();
@@ -180,7 +182,7 @@ fn packaged_worker_transport_default_upgrades_existing_identity() {
                 crate::AgentNodeTransport::Outbound
             };
             assert_eq!(
-                config.agent_node.runner.unwrap().transport(),
+                config.worker.registration.unwrap().transport(),
                 expected_transport
             );
             if report.changed {
@@ -203,7 +205,7 @@ fn managed_upgrade_adds_default_path_prepend() {
     let dir = tempfile::tempdir().unwrap();
     let paths = TalosPaths::from_home(dir.path().join("home"));
     let template_path = write_template(dir.path());
-    let environment_field = &["agent", "kernel", "tools", "environment"];
+    let environment_field = &["worker", "agent", "kernel", "tools", "environment"];
     let mut saved = template_yaml();
     remove_path_for_test(&mut saved, environment_field);
     write_existing(&paths, &saved);
@@ -211,7 +213,14 @@ fn managed_upgrade_adds_default_path_prepend() {
     let report = upgrade_default_config_from_template(&paths, &template_path).unwrap();
     assert!(report.changed);
     let normalized = read_yaml_file(&paths.config_file).unwrap();
-    let path_prepend_field = &["agent", "kernel", "tools", "environment", "path_prepend"];
+    let path_prepend_field = &[
+        "worker",
+        "agent",
+        "kernel",
+        "tools",
+        "environment",
+        "path_prepend",
+    ];
     assert_eq!(
         get_path_for_test(&normalized, path_prepend_field),
         Some(&YamlValue::Sequence(Vec::new()))
@@ -229,7 +238,7 @@ fn upgrade_refuses_to_erase_worker_identity_when_control_endpoint_is_insecure() 
     let mut old = template_yaml();
     set_path_for_test(&mut old, &["mode"], YamlValue::String("local".into()));
     let runner = serde_yaml::from_str("node_id: a03f484f-dfb3-4bf8-8796-35c6ce239d31\ncontrol_plane_endpoint: http://agent.example\ncredential_file: /private/node.credential\ntransport: direct\n").unwrap();
-    set_path_for_test(&mut old, &["agent_node", "runner"], runner);
+    set_path_for_test(&mut old, &["worker", "registration"], runner);
     write_existing(&paths, &old);
     let original = std::fs::read(&paths.config_file).unwrap();
 
@@ -241,8 +250,8 @@ fn upgrade_refuses_to_erase_worker_identity_when_control_endpoint_is_insecure() 
 
 fn template_yaml() -> YamlValue {
     let mut value = serde_yaml::to_value(Config::default()).expect("default config should encode");
-    remove_path_for_test(&mut value, &["logging", "file"]);
-    remove_path_for_test(&mut value, &["storage", "connection_string"]);
+    remove_path_for_test(&mut value, &["common", "logging", "file"]);
+    remove_path_for_test(&mut value, &["product", "storage", "connection_string"]);
     value
 }
 
@@ -300,22 +309,36 @@ fn upgrade_removes_legacy_keys_and_defaults_invalid_values() {
     let mut old = default_yaml();
     set_path_for_test(
         &mut old,
-        &["agent", "kernel", "memory"],
+        &["worker", "agent", "kernel", "memory"],
         YamlValue::Mapping(Mapping::new()),
     );
     set_path_for_test(
         &mut old,
-        &["agent", "kernel", "tools", "web_search", "provider"],
+        &[
+            "worker",
+            "agent",
+            "kernel",
+            "tools",
+            "web_search",
+            "provider",
+        ],
         YamlValue::String("duckduckgo".to_string()),
     );
     set_path_for_test(
         &mut old,
-        &["agent", "kernel", "tools", "web_search", "duckduckgo"],
+        &[
+            "worker",
+            "agent",
+            "kernel",
+            "tools",
+            "web_search",
+            "duckduckgo",
+        ],
         YamlValue::Mapping(Mapping::new()),
     );
     set_path_for_test(
         &mut old,
-        &["llm", "model"],
+        &["worker", "llm", "model"],
         YamlValue::String("user-model".to_string()),
     );
     write_existing(&paths, &old);
@@ -331,27 +354,34 @@ fn upgrade_removes_legacy_keys_and_defaults_invalid_values() {
     assert!(report
         .removed_paths
         .iter()
-        .any(|path| path == "agent.kernel.memory"));
+        .any(|path| path == "worker.agent.kernel.memory"));
     assert!(report
         .removed_paths
         .iter()
-        .any(|path| path == "agent.kernel.tools.web_search.duckduckgo"));
+        .any(|path| path == "worker.agent.kernel.tools.web_search.duckduckgo"));
     assert!(report
         .defaulted_paths
         .iter()
-        .any(|path| path == "agent.kernel.tools.web_search.provider"));
+        .any(|path| path == "worker.agent.kernel.tools.web_search.provider"));
 
     let normalized = read_yaml_file(&paths.config_file).expect("normalized config should read");
-    assert!(get_path_for_test(&normalized, &["agent", "kernel", "memory"]).is_none());
+    assert!(get_path_for_test(&normalized, &["worker", "agent", "kernel", "memory"]).is_none());
     assert_eq!(
         get_path_for_test(
             &normalized,
-            &["agent", "kernel", "tools", "web_search", "provider"]
+            &[
+                "worker",
+                "agent",
+                "kernel",
+                "tools",
+                "web_search",
+                "provider"
+            ]
         ),
         Some(&YamlValue::String("firecrawl".to_string()))
     );
     assert_eq!(
-        get_path_for_test(&normalized, &["llm", "model"]),
+        get_path_for_test(&normalized, &["worker", "llm", "model"]),
         Some(&YamlValue::String("user-model".to_string()))
     );
     validate_config_value(&normalized, &RuntimeEnv::default())
@@ -364,25 +394,35 @@ fn upgrade_adds_missing_current_defaults() {
     let paths = TalosPaths::from_home(dir.path().join(".talos"));
     let template_path = write_template(dir.path());
     let mut old = default_yaml();
-    let YamlValue::Mapping(map) = &mut old else {
-        panic!("default config should be a mapping");
-    };
-    map.remove(YamlValue::String("memory".to_string()));
-    map.remove(YamlValue::String("automation".to_string()));
-    map.remove(YamlValue::String("workspaces".to_string()));
+    for path in [
+        &["worker", "memory"][..],
+        &["product", "automation"][..],
+        &["worker", "workspaces"][..],
+    ] {
+        remove_path_for_test(&mut old, path);
+    }
     write_existing(&paths, &old);
 
     let report = upgrade_default_config_from_template(&paths, &template_path)
         .expect("config should upgrade");
 
     assert!(report.changed);
-    assert!(report.added_paths.iter().any(|path| path == "memory"));
-    assert!(report.added_paths.iter().any(|path| path == "automation"));
-    assert!(report.added_paths.iter().any(|path| path == "workspaces"));
+    assert!(report
+        .added_paths
+        .iter()
+        .any(|path| path == "worker.memory"));
+    assert!(report
+        .added_paths
+        .iter()
+        .any(|path| path == "product.automation"));
+    assert!(report
+        .added_paths
+        .iter()
+        .any(|path| path == "worker.workspaces"));
     let normalized = read_yaml_file(&paths.config_file).expect("normalized config should read");
-    assert!(get_path_for_test(&normalized, &["memory"]).is_some());
-    assert!(get_path_for_test(&normalized, &["automation"]).is_some());
-    assert!(get_path_for_test(&normalized, &["workspaces"]).is_some());
+    assert!(get_path_for_test(&normalized, &["worker", "memory"]).is_some());
+    assert!(get_path_for_test(&normalized, &["product", "automation"]).is_some());
+    assert!(get_path_for_test(&normalized, &["worker", "workspaces"]).is_some());
     validate_config_value(&normalized, &RuntimeEnv::default())
         .expect("normalized config should strict-load");
 }
@@ -393,7 +433,11 @@ fn upgrade_preserves_configured_agent_node_listener() {
     let paths = TalosPaths::from_home(dir.path().join(".talos"));
     let template_path = dir.path().join("talos.yaml.template");
     let mut template = template_yaml();
-    set_path_for_test(&mut template, &["gateway", "auth"], YamlValue::Bool(true));
+    set_path_for_test(
+        &mut template,
+        &["server", "gateway", "auth"],
+        YamlValue::Bool(true),
+    );
     std::fs::write(
         &template_path,
         serde_yaml::to_string(&template).expect("template should encode"),
@@ -402,7 +446,7 @@ fn upgrade_preserves_configured_agent_node_listener() {
     let mut old = template;
     set_path_for_test(
         &mut old,
-        &["agent_node", "control_plane"],
+        &["server", "control_plane"],
         serde_yaml::from_str(
             r#"
 bind_address: 127.0.0.1:18800
@@ -423,10 +467,7 @@ tls_private_key_file: /tmp/control.key
         .any(|path| path.starts_with("agent_node")));
     let normalized = read_yaml_file(&paths.config_file).expect("normalized config should read");
     assert_eq!(
-        get_path_for_test(
-            &normalized,
-            &["agent_node", "control_plane", "bind_address"]
-        ),
+        get_path_for_test(&normalized, &["server", "control_plane", "bind_address"]),
         Some(&YamlValue::String("127.0.0.1:18800".to_string()))
     );
     validate_config_value(&normalized, &RuntimeEnv::default())
@@ -513,10 +554,14 @@ region: us-east-1
 "#,
     )
     .expect("s3 backend should parse");
-    set_path_for_test(&mut old, &["storage", "files", "backends", "s3"], s3);
     set_path_for_test(
         &mut old,
-        &["storage", "files", "default"],
+        &["product", "storage", "files", "backends", "s3"],
+        s3,
+    );
+    set_path_for_test(
+        &mut old,
+        &["product", "storage", "files", "default"],
         YamlValue::String("s3".to_string()),
     );
     write_existing(&paths, &old);
@@ -525,15 +570,19 @@ region: us-east-1
         .expect("config should upgrade");
 
     let normalized = read_yaml_file(&paths.config_file).expect("normalized config should read");
-    assert!(get_path_for_test(&normalized, &["storage", "files", "backends", "s3"]).is_some());
+    assert!(get_path_for_test(
+        &normalized,
+        &["product", "storage", "files", "backends", "s3"]
+    )
+    .is_some());
     assert_eq!(
-        get_path_for_test(&normalized, &["storage", "files", "default"]),
+        get_path_for_test(&normalized, &["product", "storage", "files", "default"]),
         Some(&YamlValue::String("s3".to_string()))
     );
     assert!(!report
         .removed_paths
         .iter()
-        .any(|path| path == "storage.files.backends.s3"));
+        .any(|path| path == "product.storage.files.backends.s3"));
     validate_config_value(&normalized, &RuntimeEnv::default())
         .expect("normalized config should strict-load");
 }
@@ -557,10 +606,14 @@ minio:
 "#,
     )
     .expect("s3 backends should parse");
-    set_path_for_test(&mut old, &["storage", "files", "backends"], backends);
     set_path_for_test(
         &mut old,
-        &["storage", "files", "default"],
+        &["product", "storage", "files", "backends"],
+        backends,
+    );
+    set_path_for_test(
+        &mut old,
+        &["product", "storage", "files", "default"],
         YamlValue::String("minio".to_string()),
     );
     write_existing(&paths, &old);
@@ -569,19 +622,23 @@ minio:
         .expect("config should upgrade");
 
     let normalized = read_yaml_file(&paths.config_file).expect("normalized config should read");
-    assert!(get_path_for_test(&normalized, &["storage", "files", "backends", "minio"]).is_some());
+    assert!(get_path_for_test(
+        &normalized,
+        &["product", "storage", "files", "backends", "minio"]
+    )
+    .is_some());
     assert_eq!(
-        get_path_for_test(&normalized, &["storage", "files", "default"]),
+        get_path_for_test(&normalized, &["product", "storage", "files", "default"]),
         Some(&YamlValue::String("minio".to_string()))
     );
     assert!(!report
         .removed_paths
         .iter()
-        .any(|path| path == "storage.files.backends.minio"));
+        .any(|path| path == "product.storage.files.backends.minio"));
     assert!(!report
         .defaulted_paths
         .iter()
-        .any(|path| path == "storage.files.default"));
+        .any(|path| path == "product.storage.files.default"));
     validate_config_value(&normalized, &RuntimeEnv::default())
         .expect("normalized config should strict-load");
 }
@@ -594,7 +651,7 @@ fn upgrade_defaults_runtime_invalid_values() {
     let mut old = default_yaml();
     set_path_for_test(
         &mut old,
-        &["storage", "files", "default"],
+        &["product", "storage", "files", "default"],
         YamlValue::String("missing".to_string()),
     );
     write_existing(&paths, &old);
@@ -606,10 +663,10 @@ fn upgrade_defaults_runtime_invalid_values() {
     assert!(report
         .defaulted_paths
         .iter()
-        .any(|path| path == "storage.files.default"));
+        .any(|path| path == "product.storage.files.default"));
     let normalized = read_yaml_file(&paths.config_file).expect("normalized config should read");
     assert_eq!(
-        get_path_for_test(&normalized, &["storage", "files", "default"]),
+        get_path_for_test(&normalized, &["product", "storage", "files", "default"]),
         Some(&YamlValue::String("local".to_string()))
     );
     validate_config_value(&normalized, &RuntimeEnv::default())
@@ -645,32 +702,42 @@ fn upgrade_preserves_custom_providers_when_legacy_template_omits_section() {
     let dir = tempfile::tempdir().unwrap();
     let paths = TalosPaths::from_home(dir.path().join("home"));
     let mut template = template_yaml();
-    remove_path_for_test(&mut template, &["llm", "custom_providers"]);
+    remove_path_for_test(&mut template, &["worker", "llm", "custom_providers"]);
     let template_path = dir.path().join("template.yaml");
     std::fs::write(&template_path, serde_yaml::to_string(&template).unwrap()).unwrap();
     let custom: YamlValue = serde_yaml::from_str("llm-gateway:\n  name: LLM Gateway\n  protocol: chat\n  base_url: http://localhost:8000/v1\n  models:\n    - id: model\n      request_parameters:\n        chat_template_kwargs: {enable_thinking: true}\n").unwrap();
     let mut saved = template.clone();
-    set_path_for_test(&mut saved, &["llm", "custom_providers"], custom.clone());
     set_path_for_test(
         &mut saved,
-        &["agent", "inner_model"],
+        &["worker", "llm", "custom_providers"],
+        custom.clone(),
+    );
+    set_path_for_test(
+        &mut saved,
+        &["worker", "agent", "inner_model"],
         serde_yaml::from_str("provider: llm-gateway\nid: model\n").unwrap(),
     );
     write_existing(&paths, &saved);
     upgrade_default_config_from_template(&paths, &template_path).unwrap();
     let upgraded = read_yaml_file(&paths.config_file).unwrap();
     assert_eq!(
-        get_path_for_test(&upgraded, &["agent", "inner_model"]),
-        get_path_for_test(&saved, &["agent", "inner_model"])
+        get_path_for_test(&upgraded, &["worker", "agent", "inner_model"]),
+        get_path_for_test(&saved, &["worker", "agent", "inner_model"])
     );
     let before: Config = serde_yaml::from_value(saved.clone()).unwrap();
     let after: Config = serde_yaml::from_value(upgraded.clone()).unwrap();
-    assert_eq!(before.llm.custom_providers, after.llm.custom_providers);
-    assert!(upgraded["llm"]["custom_providers"]["llm-gateway"]["models"][0]["cost"].is_mapping());
+    assert_eq!(
+        before.worker.llm.custom_providers,
+        after.worker.llm.custom_providers
+    );
+    assert!(
+        upgraded["worker"]["llm"]["custom_providers"]["llm-gateway"]["models"][0]["cost"]
+            .is_mapping()
+    );
     let mut invalid = upgraded.clone();
     set_path_for_test(
         &mut invalid,
-        &["llm", "custom_providers", "llm-gateway", "models"],
+        &["worker", "llm", "custom_providers", "llm-gateway", "models"],
         YamlValue::String("invalid-catalog".into()),
     );
     write_existing(&paths, &invalid);
@@ -698,10 +765,14 @@ fn packaged_template_preserves_an_enabled_talo_runtime() {
     let template = include_str!("../../../../../conf/talos-prod.yaml");
     std::fs::write(&template_path, template).unwrap();
     let mut config: YamlValue = serde_yaml::from_str(template).unwrap();
-    set_path_for_test(&mut config, &["gateway", "auth"], YamlValue::Bool(true));
     set_path_for_test(
         &mut config,
-        &["agent_node", "control_plane"],
+        &["server", "gateway", "auth"],
+        YamlValue::Bool(true),
+    );
+    set_path_for_test(
+        &mut config,
+        &["server", "control_plane"],
         serde_yaml::from_str(
             "bind_address: 127.0.0.1:9443\ntls_certificate_file: /fixture/tls.crt\ntls_private_key_file: /fixture/tls.key",
         )
@@ -711,22 +782,17 @@ fn packaged_template_preserves_an_enabled_talo_runtime() {
         "kind: DockerEngine\nimage: registry.example/worker@sha256:0000000000000000000000000000000000000000000000000000000000000000\ncontrol_plane_endpoint: https://agent.example",
     )
     .unwrap();
-    set_path_for_test(
-        &mut config,
-        &["talos", "worker", "runtime"],
-        runtime.clone(),
-    );
+    set_path_for_test(&mut config, &["server", "managed_workers"], runtime.clone());
     write_existing(&paths, &config);
 
     upgrade_default_config_from_template(&paths, &template_path).unwrap();
     let normalized = read_yaml_file(&paths.config_file).unwrap();
     let expected: crate::WorkerRuntimeConfig = serde_yaml::from_value(runtime).unwrap();
     let actual: crate::WorkerRuntimeConfig =
-        serde_yaml::from_value(normalized["talos"]["worker"]["runtime"].clone()).unwrap();
+        serde_yaml::from_value(normalized["server"]["managed_workers"].clone()).unwrap();
     assert_eq!(actual, expected);
     assert_eq!(
-        normalized["talos"]["worker"]["runtime"]["docker_engine"]["resources"]["cpu_cores"]
-            .as_u64(),
+        normalized["server"]["managed_workers"]["docker_engine"]["resources"]["cpu_cores"].as_u64(),
         Some(4)
     );
     assert!(
@@ -745,21 +811,22 @@ fn managed_profiles_preserve_valid_operator_owned_deepseek_aliases() {
             let paths = TalosPaths::from_home(dir.path().join("home"));
             let template_path = repo_root.join("conf").join(profile);
             let mut saved = read_yaml_file(&template_path).unwrap();
-            saved["llm"]["deepseek"]["models"][0]["id"] = YamlValue::String(alias.to_owned());
-            saved["llm"]["model"] = YamlValue::String(alias.to_owned());
-            saved["agent"]["inner_model"]["id"] = YamlValue::String(alias.to_owned());
+            saved["worker"]["llm"]["deepseek"]["models"][0]["id"] =
+                YamlValue::String(alias.to_owned());
+            saved["worker"]["llm"]["model"] = YamlValue::String(alias.to_owned());
+            saved["worker"]["agent"]["inner_model"]["id"] = YamlValue::String(alias.to_owned());
             validate_config_value(&saved, &RuntimeEnv::default()).unwrap();
-            let expected_llm = saved["llm"].clone();
-            let expected_inner = saved["agent"]["inner_model"].clone();
+            let expected_llm = saved["worker"]["llm"].clone();
+            let expected_inner = saved["worker"]["agent"]["inner_model"].clone();
             remove_path_for_test(&mut saved, &["sync", "trusted_ca_file"]);
             write_existing(&paths, &saved);
 
             let report = upgrade_default_config_from_template(&paths, &template_path).unwrap();
             assert!(report.changed);
             let actual = read_yaml_file(&paths.config_file).unwrap();
-            assert_eq!(actual["llm"], expected_llm, "{profile}: {alias}");
+            assert_eq!(actual["worker"]["llm"], expected_llm, "{profile}: {alias}");
             assert_eq!(
-                actual["agent"]["inner_model"], expected_inner,
+                actual["worker"]["agent"]["inner_model"], expected_inner,
                 "{profile}: {alias}"
             );
             validate_config_value(&actual, &RuntimeEnv::default()).unwrap();

@@ -30,22 +30,22 @@ pub(crate) fn service(
         match trigger {
             ConfigReloadTrigger::Llm(value) => {
                 let mut value = *value;
-                talos_config::resolve_llm_update_for_runtime(&current.llm, &mut value);
-                candidate.llm = value;
+                talos_config::resolve_llm_update_for_runtime(&current.worker.llm, &mut value);
+                candidate.worker.llm = value;
             }
             ConfigReloadTrigger::WebSearch(value) => {
                 let mut value = *value;
                 talos_config::resolve_web_search_update_for_runtime(
-                    &current.agent.kernel.tools.web_search,
+                    &current.worker.agent.kernel.tools.web_search,
                     &mut value,
                 );
-                candidate.agent.kernel.tools.web_search = value;
+                candidate.worker.agent.kernel.tools.web_search = value;
             }
             ConfigReloadTrigger::Explicit => {}
         }
         candidate.validate_runtime()?;
         talos_service::MemoryService::validate_config(&candidate)?;
-        let definitions = talos_agent::AgentDefinitionLoader::load(&candidate.agent)?;
+        let definitions = talos_agent::AgentDefinitionLoader::load(&candidate.worker.agent)?;
         let enabled = definitions
             .into_iter()
             .filter(|definition| definition.enabled)
@@ -77,7 +77,7 @@ pub(crate) fn service(
         crate::create_llm_provider(&candidate)?;
         let update = crate::prepare_mcp(
             &mcp,
-            &candidate.agent.kernel,
+            &candidate.worker.agent.kernel,
             plugins.mcp_servers()?.servers,
             &credentials,
         )?;
@@ -89,6 +89,7 @@ pub(crate) fn service(
             let _publication = publication;
             let interval = std::time::Duration::from_secs(
                 candidate
+                    .worker
                     .agent
                     .kernel
                     .tools

@@ -43,7 +43,7 @@ impl WorkspaceConfig {
             TalosError::new(
                 ErrorCode::InvalidRequest,
                 format!(
-                    "workspaces.default_workspace_id '{}' is not defined",
+                    "worker.workspaces.default_workspace_id '{}' is not defined",
                     self.default_workspace_id
                 ),
             )
@@ -84,7 +84,7 @@ impl WorkspaceConfig {
         if self.definitions.is_empty() {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
-                "workspaces.definitions must contain at least one workspace".to_string(),
+                "worker.workspaces.definitions must contain at least one workspace".to_string(),
             ));
         }
         validate_workspace_id(&self.default_workspace_id)?;

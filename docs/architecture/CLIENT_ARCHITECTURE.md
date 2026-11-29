@@ -483,7 +483,7 @@ reuse the canonical business types.
 
 Settings > General > Composer updates the selected Computer's typed
 `sessionMessageSendPolicy` config through `config/get` and `config/update`.
-The Worker persists it at `agent.message_queue.default_send_policy` in its
+The Worker persists it at `product.message_queue.default_send_policy` in its
 `talos.yaml` with the same access checks as model settings. Saving the
 preference can happen during a Turn without reloading the Worker runtime.
 Settings and the composer share a policy cache keyed by account and Computer.

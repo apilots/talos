@@ -90,7 +90,7 @@ for stage in ["updated", "read"]:
     for provider_id in ["anthropic", "openai", "bailian", "deepseek", "ollama", "openrouter"]:
         assert config[provider_id] == expected[provider_id], f"lost built-in settings {provider_id}"
 
-persisted = yaml.safe_load(Path(sys.argv[2]).read_text())["llm"]
+persisted = yaml.safe_load(Path(sys.argv[2]).read_text())["worker"]["llm"]
 assert persisted["custom_providers"] == expected["custom_providers"], "persistence mismatch"
 assert persisted["openai"]["http_timeouts"] == expected["openai"]["http_timeouts"], "built-in timeout persistence mismatch"
 model_response = read("models")

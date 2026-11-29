@@ -32,7 +32,7 @@ pub(super) async fn verify(
         .unwrap();
     close(runtime).await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    config.cloud.agent_base_url = format!("https://{}", listener.local_addr().unwrap());
+    config.common.cloud.agent_base_url = format!("https://{}", listener.local_addr().unwrap());
     std::fs::write(config.source_path(), persisted_config(&config)).unwrap();
     let stalled_gateway = tokio::spawn(async move {
         let mut connections = Vec::new();
@@ -44,7 +44,7 @@ pub(super) async fn verify(
     talos_auth::CloudSessionCache::for_talos_home(config.talos_paths().talos_home)
         .store(&talos_auth::CloudSessionCacheEntry {
             schema_version: 2,
-            cloud_api_base_url: config.cloud.api_base_url.clone(),
+            cloud_api_base_url: config.common.cloud.api_base_url.clone(),
             access_token: TOKEN.into(),
             token_type: "Bearer".into(),
             expires_at_ms: Some(now + 60_000),

@@ -170,7 +170,7 @@ fn current_workspace_prefix(config: &Config) -> TalosResult<PathBuf> {
 }
 
 fn legacy_source(config: &Config, paths: &TalosPaths) -> PathBuf {
-    paths.legacy_workspace_dir_for_agent(&config.agent.name)
+    paths.legacy_workspace_dir_for_agent(&config.worker.agent.name)
 }
 
 fn backup_source(paths: &TalosPaths) -> PathBuf {

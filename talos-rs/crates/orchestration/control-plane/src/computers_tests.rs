@@ -21,7 +21,10 @@ async fn computer_directory_scopes_search_and_pagination_without_exposing_privat
     )
     .await
     .unwrap();
-    let service = AgentNodeService::new(Arc::new(DatabaseAgentNodeStore::new(&storage)));
+    let service = AgentNodeService::new(
+        Arc::new(DatabaseAgentNodeStore::new(&storage)),
+        std::num::NonZeroU32::new(90).unwrap(),
+    );
     service.register_embedded(true).await.unwrap();
     let owner = Actor::regular("owner");
     let other = Actor::regular("other");

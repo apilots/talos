@@ -225,7 +225,7 @@ def composer_send_policy(page, origin, config_path, fixture, session):
                               and response.request.method == 'PUT') as saved:
         steer.click()
     assert saved.value.ok, saved.value.text()
-    assert yaml.safe_load(config_path.read_text())['agent']['message_queue']['default_send_policy'] == 'steer'
+    assert yaml.safe_load(config_path.read_text())["product"]["message_queue"]["default_send_policy"] == 'steer'
     page.reload()
     expect(steer).to_have_attribute('aria-pressed', 'true')
     page.screenshot(path=str(REPORT / 'composer-steer.png'), full_page=True)
@@ -285,7 +285,7 @@ def composer_send_policy(page, origin, config_path, fixture, session):
         'type': 'sessionMessageSendPolicy', 'value': 'queue',
     }, headers={'Authorization': 'Bearer ' + AUTH_TOKEN})
     assert saved_while_running.ok, saved_while_running.text()
-    assert yaml.safe_load(config_path.read_text())['agent']['message_queue']['default_send_policy'] == 'queue'
+    assert yaml.safe_load(config_path.read_text())["product"]["message_queue"]["default_send_policy"] == 'queue'
     (fixture / f'{marker}.release-busy').touch()
     def included_in_model_context():
         for line in (fixture / 'requests.jsonl').read_text().splitlines():
@@ -387,16 +387,16 @@ def run(home):
         config_path.parent.mkdir()
         prepare(ROOT / 'conf/talos-dev.yaml', config_path, int((fixture / 'port').read_text()))
         config = yaml.safe_load(config_path.read_text())
-        provider = config['llm']['custom_providers']['automation-fixture']
+        provider = config["worker"]["llm"]["custom_providers"]["automation-fixture"]
         provider['models'][0]['input'] = ['text', 'image']
-        config['llm']['custom_providers']['automation-fixture-alt'] = {**provider, 'name': 'Alternate controlled'}
+        config["worker"]["llm"]["custom_providers"]["automation-fixture-alt"] = {**provider, 'name': 'Alternate controlled'}
         port = free_port()
-        config['gateway'].update(host='127.0.0.1', port=port)
-        config['gateway']['auth'] = True
-        config['cloud']['api_base_url'] = f'http://127.0.0.1:{auth.server_port}'
-        config['cloud'].update(agent_base_url=f'https://127.0.0.1:{topology.rpc_port}',
+        config["server"]["gateway"].update(host='127.0.0.1', port=port)
+        config["server"]["gateway"]["auth"] = True
+        config["common"]["cloud"]["api_base_url"] = f'http://127.0.0.1:{auth.server_port}'
+        config["common"]["cloud"].update(agent_base_url=f'https://127.0.0.1:{topology.rpc_port}',
                                agent_trusted_ca_file=str(topology.cert))
-        config['agent_node']['control_plane'] = {
+        config["server"]["control_plane"] = {
             'bind_address': f'127.0.0.1:{topology.rpc_port}',
             'tls_certificate_file': str(topology.cert), 'tls_private_key_file': str(topology.key),
         }

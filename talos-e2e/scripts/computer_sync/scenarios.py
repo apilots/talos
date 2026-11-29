@@ -12,7 +12,7 @@ from turn_helpers import submit, settled
 
 
 def topology(cluster):
-    desktops = {desktop['node'] for desktop in cluster.desktops.values()}
+    desktops = {desktop["node"] for desktop in cluster.desktops.values()}
 
     def observed():
         metrics = data(http(cluster.url + '/v1/sync/metrics', token=cluster.users['alice']['access_token']))
@@ -49,8 +49,8 @@ def directory(cluster):
         if os_type == 'macOs':
             require(report['cpuModel'], 'Native Mac CPU model was not collected')
         for desktop in cluster.desktops.values():
-            wait_for(lambda desktop=desktop: bool(cluster.database(desktop['home'], 'SELECT system_info FROM agent_nodes WHERE node_id = ?', (node['nodeId'],))), 'Hardware metadata materialized')
-            persisted = json.loads(cluster.database(desktop['home'], 'SELECT system_info FROM agent_nodes WHERE node_id = ?', (node['nodeId'],))[0][0])
+            wait_for(lambda desktop=desktop: bool(cluster.database(desktop["home"], 'SELECT system_info FROM agent_nodes WHERE node_id = ?', (node['nodeId'],))), 'Hardware metadata materialized')
+            persisted = json.loads(cluster.database(desktop["home"], 'SELECT system_info FROM agent_nodes WHERE node_id = ?', (node['nodeId'],))[0][0])
             require(persisted == report, 'Hardware metadata changed between control planes')
         require(not list(cluster.nodes[name]['home'].rglob('talos.db')), 'Pure Worker created a management business DB')
         (REPORT / (name + '-hardware.json')).write_text(json.dumps(report, indent=2))
@@ -117,8 +117,8 @@ def recovery(cluster):
     cluster.config(cold_home, {})
     cold_path = cold_home / 'conf/talos.yaml'
     document = yaml.safe_load(cold_path.read_text())
-    document['cloud'].update(agent_base_url=f'https://127.0.0.1:{cluster.rpc_port}', agent_trusted_ca_file=str(cluster.cert))
-    document['sync'] = cluster.sync_config()
+    document["common"]["cloud"].update(agent_base_url=f'https://127.0.0.1:{cluster.rpc_port}', agent_trusted_ca_file=str(cluster.cert))
+    document["sync"] = cluster.sync_config()
     cold_path.write_text(yaml.safe_dump(document, sort_keys=False))
     cold = Desktop(cluster, cold_home, 'Desktop-Cold')
     token = cold.login('alice')['access_token']
@@ -148,8 +148,8 @@ def recovery(cluster):
 
     name = 'Desktop-A'
     desktop = cluster.desktops[name]
-    local_id = desktop['node']
-    before_config = (desktop['home'] / 'conf/talos.yaml').read_bytes()
+    local_id = desktop["node"]
+    before_config = (desktop["home"] / 'conf/talos.yaml').read_bytes()
     # All accounts authenticate through the actual Cloud service. The product
     # switch belongs to one host/account even when that account is an admin.
     def g_status(user):
@@ -185,7 +185,7 @@ def recovery(cluster):
     print('CASE sync_deployment_policy_overrides_all_local_accounts PASS', flush=True)
     disabled = cluster.desktop(name, 'sync/disable')
     require(disabled['configuredEnabled'] is False, 'Sync opt-out was not saved')
-    require((desktop['home'] / 'conf/talos.yaml').read_bytes() == before_config, 'Desktop opt-out changed host YAML')
+    require((desktop["home"] / 'conf/talos.yaml').read_bytes() == before_config, 'Desktop opt-out changed host YAML')
     require(cluster.desktop('Desktop-B', 'sync/status')['connection'] == 'connected', 'Opt-out stopped the same account on another host')
     require(g_status('alice')['connection'] == 'connected', 'Desktop opt-out stopped the center account')
 
@@ -195,18 +195,18 @@ def recovery(cluster):
     require(cluster.desktop(name, 'sync/status')['pendingChanges'] > 0, 'Offline facts were not captured')
     require(http(cluster.url + '/v1/sessions/' + session, token=cluster.users['alice']['access_token'])['status'] != 'success', 'Disabled changes were published')
     # Real Desktop controller/app-server restart reads the saved account and Worker identity.
-    desktop['host'].close()
-    desktop['host'] = Desktop(cluster, desktop['home'], name)
-    cache = desktop['host'].call('auth/session/read', {})['session']
+    desktop["host"].close()
+    desktop["host"] = Desktop(cluster, desktop["home"], name)
+    cache = desktop["host"].call('auth/session/read', {})['session']
     require(cache['user']['user_id'] == cluster.users['alice']['user']['user_id'], 'Saved verified account was lost')
-    desktop['token'] = cache['access_token']
+    desktop["token"] = cache['access_token']
     user = cluster.desktop(name, 'user/current')['user']
     require(user['user_id'] == cluster.users['alice']['user']['user_id'], 'Restarted Desktop restored the wrong account')
     status = cluster.desktop(name, 'sync/status')
     require(status['localComputerId'] == local_id and status['configuredEnabled'] is False, 'Restart changed UUID or opt-out')
     cluster.desktop(name, 'sync/enable', {'claimLocalHistory': False})
     wait_for(lambda: bool(cluster.history('Desktop-B', session)['data']), 'Restarted outbox caught up')
-    require((desktop['home'] / 'conf/talos.yaml').read_bytes() == before_config, 'Re-enable changed host YAML')
+    require((desktop["home"] / 'conf/talos.yaml').read_bytes() == before_config, 'Re-enable changed host YAML')
     print('CASE sync_desktop_restart_opt_out_and_outbox PASS', flush=True)
     # H is restarted as a real container using the same database and volume.
     subprocess.run(['docker', 'stop', '--time', '10', cluster.hub_container], check=True, capture_output=True)
@@ -249,7 +249,7 @@ def isolation(cluster):
     denied = http(cluster.url + '/v1/sessions/' + session, token=cluster.users['alice']['access_token'])
     require(denied['status'] != 'success', 'Alice read Bob history')
     for desktop in cluster.desktops.values():
-        require(not cluster.database(desktop['home'], 'SELECT id FROM sessions WHERE session_key = ?', (session,)), 'Another account history reached Desktop DB')
+        require(not cluster.database(desktop["home"], 'SELECT id FROM sessions WHERE session_key = ?', (session,)), 'Another account history reached Desktop DB')
     require(cluster.query('SELECT id FROM sessions WHERE session_key = ?', (session,)), 'Center failed to retain Bob history')
     print('CASE sync_center_complete_desktop_current_account_only PASS', flush=True)
 

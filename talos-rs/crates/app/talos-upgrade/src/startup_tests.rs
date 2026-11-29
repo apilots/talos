@@ -15,7 +15,7 @@ async fn startup_runs_versioned_product_tasks_in_real_migration_order() {
             "workspace-talos",
         ));
     let legacy_user = paths
-        .legacy_workspace_dir_for_agent(&config.agent.name)
+        .legacy_workspace_dir_for_agent(&config.worker.agent.name)
         .join("users/alice");
     fs::create_dir_all(legacy_user.join("memory")).unwrap();
     fs::write(
@@ -81,7 +81,7 @@ async fn startup_runs_versioned_product_tasks_in_real_migration_order() {
         .expect("read migrated Dream Memory");
     assert!(converted.contains("talos:dream-memory"));
     assert!(!paths
-        .legacy_workspace_dir_for_agent(&config.agent.name)
+        .legacy_workspace_dir_for_agent(&config.worker.agent.name)
         .join("users")
         .exists());
 }

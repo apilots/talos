@@ -60,16 +60,16 @@ async fn remote_desktop_grant_preserves_its_binding_and_opens_at_its_issuing_ser
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "remote-desktop-grant");
-    config.gateway.auth = false;
-    config.storage.connection_string = ":memory:".into();
-    config.llm.anthropic.models = vec![provider_model(&config.llm.model)];
+    config.server.gateway.auth = false;
+    config.product.storage.connection_string = ":memory:".into();
+    config.worker.llm.anthropic.models = vec![provider_model(&config.worker.llm.model)];
     fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
     config.save(config.source_path().to_str().unwrap()).unwrap();
     let mut runtime = build_application_runtime_with_migration_dir(config, &test_migrations_dir())
         .await
         .unwrap();
     // Registration keeps its TLS endpoint; this test only serves the product API.
-    runtime.config.cloud.agent_base_url = endpoint;
+    runtime.config.common.cloud.agent_base_url = endpoint;
     let bridge = DesktopHostBridge::new();
     bridge.activate();
     let mut frames = bridge.take_receiver().unwrap();

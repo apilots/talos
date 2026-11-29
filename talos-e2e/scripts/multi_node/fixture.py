@@ -155,29 +155,31 @@ class Cluster:
         conf.mkdir(parents=True, exist_ok=True)
         config_template = Path(os.environ.get('TALOS_TEST_CONFIG_TEMPLATE', ROOT / 'conf/talos-dev.yaml'))
         document = yaml.safe_load(config_template.read_text())
-        document['gateway'].update(port=self.http_port, host='127.0.0.1', auth=True)
-        document['cloud'].update(api_base_url=self.cloud_url, web_base_url=self.cloud_url,
+        document["server"]["gateway"].update(port=self.http_port, host='127.0.0.1', auth=True)
+        document["common"]["cloud"].update(api_base_url=self.cloud_url, web_base_url=self.cloud_url,
                                  agent_base_url=f'https://127.0.0.1:{self.rpc_port}', agent_trusted_ca_file=str(self.cert))
-        document['agent_node'] = node_config
+        document["server"]["control_plane"] = node_config.get('control_plane')
+        document["server"]["embedded_worker"] = node_config.get('embedded_worker', True)
+        document["worker"]["registration"] = node_config.get('runner')
         if self.dream_maintenance:
             timezone = 'Pacific/Honolulu' if 'control_plane' in node_config else 'Pacific/Kiritimati'
-            document['timezone'] = timezone
-            document['agent']['kernel']['timezone'] = timezone
+            document["common"]["timezone"] = timezone
+            document["worker"]["agent"]["kernel"]["timezone"] = timezone
         if self.dream_maintenance and 'control_plane' not in node_config:
-            document['workspaces'] = {'default_workspace_id': 'remote-team', 'definitions': [
+            document["worker"]["workspaces"] = {'default_workspace_id': 'remote-team', 'definitions': [
                 {'workspace_id': 'remote-team', 'root_prefix': 'worker-workspaces'}]}
         if self.dream_maintenance and 'control_plane' in node_config:
-            document['agent_node']['embedded_worker'] = False
-            document['agent']['agents'] = [{'id': 'default', 'name': 'Disabled local Agent', 'enabled': False}]
-            document.setdefault('automation', {})['dream_memory_maintenance'] = {
+            document["server"]["embedded_worker"] = False
+            document["worker"]["agent"]["agents"] = [{'id': 'default', 'name': 'Disabled local Agent', 'enabled': False}]
+            document.setdefault('product', {}).setdefault('automation', {})['dream_memory_maintenance'] = {
                 'cron': '0/15 * * * * *', 'batch_size': 10, 'max_batches': 1}
             # Remote maintenance must not depend on a Server execution model or credential.
-            document['llm'] = {
+            document["worker"]["llm"] = {
                 'provider': 'dream-server-unavailable', 'model': 'server-only-model',
                 'custom_providers': {'dream-server-unavailable': {
                     'name': 'Unavailable Server model', 'protocol': 'chat',
                     'base_url': 'http://127.0.0.1:9', 'models': [{'id': 'server-only-model'}]}}}
-            document['agent']['inner_model'] = {
+            document["worker"]["agent"]["inner_model"] = {
                 'provider': 'dream-server-unavailable', 'id': 'server-only-model'}
         path = conf / 'talos.yaml'
         path.write_text(yaml.safe_dump(document, sort_keys=False))

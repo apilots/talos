@@ -65,13 +65,13 @@ impl ToolEnvironmentConfig {
             if !path.is_absolute() {
                 return Err(TalosError::new(
                     ErrorCode::InvalidRequest,
-                    format!("agent.kernel.tools.environment.path_prepend[{index}] must be an absolute path"),
+                    format!("worker.agent.kernel.tools.environment.path_prepend[{index}] must be an absolute path"),
                 ));
             }
             if !Self::is_valid_path_entry(path) {
                 return Err(TalosError::new(
                     ErrorCode::InvalidRequest,
-                    format!("agent.kernel.tools.environment.path_prepend[{index}] must be a single valid native PATH entry"),
+                    format!("worker.agent.kernel.tools.environment.path_prepend[{index}] must be a single valid native PATH entry"),
                 ));
             }
         }

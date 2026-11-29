@@ -240,7 +240,10 @@ impl TurnService {
                 lease_expires_at: now_ms
                     .saturating_add(TURN_SUBMISSION_LEASE_MS + wake_wait.as_millis() as i64),
                 record_expires_at: Some(now_ms.saturating_add(
-                    (self.base_config.agent.command_idempotency_ttl_hours as i64) * 60 * 60 * 1000,
+                    (self.base_config.product.command_idempotency_ttl_hours as i64)
+                        * 60
+                        * 60
+                        * 1000,
                 )),
             })
             .await?;
@@ -414,7 +417,7 @@ impl TurnService {
 
         if let (false, Some(key)) = (has_prepared, idempotency_key.as_ref()) {
             let record_expires_at = now_ms.saturating_add(
-                (self.base_config.agent.command_idempotency_ttl_hours as i64) * 60 * 60 * 1000,
+                (self.base_config.product.command_idempotency_ttl_hours as i64) * 60 * 60 * 1000,
             );
             let lease_expires_at = now_ms.saturating_add(TURN_SUBMISSION_LEASE_MS);
             match self
@@ -540,7 +543,13 @@ impl TurnService {
             session.tree_identity,
             talos_store::session::SessionTreeIdentity::Subagent { .. }
         )
-        .then_some(self.base_config.agent.subagent_admission.max_active_turns);
+        .then_some(
+            self.base_config
+                .worker
+                .agent
+                .subagent_admission
+                .max_active_turns,
+        );
         let execution_result = self
             .execution
             .start(

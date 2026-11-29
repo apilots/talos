@@ -20,13 +20,13 @@ that the Server own no managed Talo resources.
 
 ### Runtime profiles and defaults
 
-`talos.worker.runtime.kind` is set by the Server deployment and selects
+`server.managed_workers.kind` is set by the Server deployment and selects
 one of the two profiles. Settings displays the configured kind as read-only.
 Each backend can define `worker` with its own digest-pinned `image`,
 `control_plane_endpoint` (the HTTPS Agent origin reachable from the Worker)
 and `trusted_ca_file` (a PEM certificate bundle available to Server, or
 `null` for system trust). A backend without a `worker` block inherits the
-shared connection fields directly under `talos.worker.runtime`. The Server
+shared connection fields directly under `server.managed_workers`. The Server
 validates the deployed profile. In Settings, saving that profile preserves
 the other profile. The idle sleep timeout is shared.
 
@@ -138,7 +138,7 @@ the authenticated Computer API. Registration never accepts a self-selected owner
 Set `TALOS_SERVER_IMAGE` and `TALOS_SERVER_VERSION` in the deployment
 `.env` to a published image containing the selected Runtime. When enabling
 managed Talo with the Docker profile, pin the compatible Worker image by digest
-in `talos.worker.runtime.docker_engine.worker.image`. Published versions provide
+in `server.managed_workers.docker_engine.worker.image`. Published versions provide
 amd64/arm64 images.
 Route HTTP and gRPC to the same Server instance because its live Registry and
 Connect handles belong to that process.
@@ -201,7 +201,7 @@ this deployment file. Change the version field to select another published relea
 Use the sample only as a new/reviewed configuration. Existing databases require
 the coordinated backup/upgrade procedure in [deployment guidance](README.md#data-upgrades-and-rollback).
 The runtime derives SQLite paths from `TALOS_HOME`; do not add
-`storage.connection_string` or `logging.file` overrides.
+`product.storage.connection_string` or `logging.file` overrides.
 
 ### TLS and proxy routing
 
@@ -274,9 +274,9 @@ For managed Talo, install `compose.managed-worker.yml` beside the production
 Compose file and set the host Docker socket GID in the deployment `.env`.
 
 Review the site's writable `conf/talos.yaml` before rollout. When first enabling
-managed Talo, copy the example's `talos.worker.runtime` block only if the site
+managed Talo, copy the example's `server.managed_workers` block only if the site
 value is absent or `null`, then set the site's image digest, Agent origin, CA
-and resource limits. Review the site's `talos.server.runtime` timeouts.
+and resource limits. Review the site's `server.runtime` timeouts.
 For an existing runtime, preserve its settings and apply
 only the intended changes. While managed instances own resources, keep the
 runtime target unchanged, as required by **Settings → Runtime**.

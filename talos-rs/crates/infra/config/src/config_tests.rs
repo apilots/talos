@@ -10,20 +10,24 @@ fn reasoning_effort_uses_light_product_value() {
 #[test]
 fn test_default_config() {
     let config = Config::default();
-    assert_eq!(config.agent.name, "talos");
-    assert!(config.agent.agents.is_empty());
-    assert_eq!(config.agent.message_queue.max_messages_per_session, 10);
-    assert_eq!(config.gateway.port, 18789);
-    assert!(!config.gateway.auth);
-    assert_eq!(config.storage.database_type, DatabaseType::Sqlite);
-    assert!(config.storage.connection_string.ends_with("/data/talos.db"));
-    assert_eq!(config.workspaces.default_workspace_id, "default");
+    assert_eq!(config.worker.agent.name, "talos");
+    assert!(config.worker.agent.agents.is_empty());
+    assert_eq!(config.product.message_queue.max_messages_per_session, 10);
+    assert_eq!(config.server.gateway.port, 18789);
+    assert!(!config.server.gateway.auth);
+    assert_eq!(config.product.storage.database_type, DatabaseType::Sqlite);
+    assert!(config
+        .product
+        .storage
+        .connection_string
+        .ends_with("/data/talos.db"));
+    assert_eq!(config.worker.workspaces.default_workspace_id, "default");
     assert_eq!(
-        config.workspaces.definitions,
+        config.worker.workspaces.definitions,
         vec![WorkspaceDefinition::new("default", "workspace-talos")]
     );
     assert_eq!(
-        config.logging.file.as_deref(),
+        config.common.logging.file.as_deref(),
         Some(config.talos_paths().log_file.to_string_lossy().as_ref())
     );
 }
@@ -41,25 +45,24 @@ fn memory_config_rejects_removed_root_memory_filename() {
 #[test]
 fn message_queue_config_parses_custom_capacity() {
     let config: Config = serde_yaml::from_str(
-        r#"
-agent:
+        r#"product:
   message_queue:
     max_messages_per_session: 4
 "#,
     )
     .expect("message queue config should parse");
 
-    assert_eq!(config.agent.message_queue.max_messages_per_session, 4);
+    assert_eq!(config.product.message_queue.max_messages_per_session, 4);
 }
 
 #[test]
 fn inner_model_config_parses_and_validates_against_model_catalog() {
     let mut config = Config::default();
-    config.agent.inner_model = Some(ModelRef {
+    config.worker.agent.inner_model = Some(ModelRef {
         provider: "deepseek".to_string(),
         id: "deepseek-v4-flash".to_string(),
     });
-    config.llm.deepseek.models = vec![ProviderModelConfig {
+    config.worker.llm.deepseek.models = vec![ProviderModelConfig {
         reasoning_replay: Default::default(),
         reasoning_efforts: None,
         request_parameters: Default::default(),
@@ -79,7 +82,7 @@ fn inner_model_config_parses_and_validates_against_model_catalog() {
 #[test]
 fn runtime_validation_rejects_unknown_inner_model() {
     let mut config = Config::default();
-    config.agent.inner_model = Some(ModelRef {
+    config.worker.agent.inner_model = Some(ModelRef {
         provider: "deepseek".to_string(),
         id: "missing-model".to_string(),
     });
@@ -96,46 +99,55 @@ fn runtime_validation_rejects_unknown_inner_model() {
 #[test]
 fn runtime_validation_rejects_inconsistent_policies() {
     let mut baseline = Config::default();
-    baseline.agent.agents =
+    baseline.worker.agent.agents =
         serde_yaml::from_str("[{id: fixture, provider: {type: kernel, kernel: {}}}]").unwrap();
     // Shared schema validation must not require a running Worker, TLS files or Docker.
-    assert!(baseline.talos.worker.runtime.is_none());
+    assert!(baseline.server.managed_workers.is_none());
     baseline.validate_runtime().unwrap();
     let baseline = serde_json::to_value(baseline).unwrap();
     for (path, value) in [
+        ("/server/runtime/node_lease_seconds", serde_json::json!(10)),
         (
-            "/agent/message_queue/max_messages_per_session",
+            "/worker/memory/reflection_text_max_chars",
+            serde_json::json!(4001),
+        ),
+        (
+            "/common/cloud/directory/max_age_seconds",
+            serde_json::json!(1),
+        ),
+        (
+            "/product/message_queue/max_messages_per_session",
             serde_json::json!(0),
         ),
-        ("/agent/kernel/tool_parallelism", serde_json::json!(0)),
         (
-            "/agent/agents/0/provider/kernel/timezone",
+            "/worker/agent/kernel/tool_parallelism",
+            serde_json::json!(0),
+        ),
+        (
+            "/worker/agent/agents/0/provider/kernel/timezone",
             serde_json::json!("invalid/timezone"),
         ),
         (
-            "/agent/agents/0/provider/kernel/tool_parallelism",
+            "/worker/agent/agents/0/provider/kernel/tool_parallelism",
             serde_json::json!(0),
         ),
         (
-            "/agent/agents/0/provider/kernel/output/max_tokens",
+            "/worker/agent/agents/0/provider/kernel/output/max_tokens",
             serde_json::json!(100000),
         ),
         (
-            "/agent/agents/0/provider/kernel/compaction/hard_ratio_percent",
+            "/worker/agent/agents/0/provider/kernel/compaction/hard_ratio_percent",
             serde_json::json!(80),
         ),
         (
-            "/agent/agents/0/provider/kernel/prompt/window/compaction_buffer_tokens",
+            "/worker/agent/agents/0/provider/kernel/prompt/window/compaction_buffer_tokens",
             serde_json::json!(0),
         ),
         (
-            "/talos/server/runtime/request_wait_seconds",
+            "/server/runtime/request_wait_seconds",
             serde_json::json!(121),
         ),
-        (
-            "/talos/server/runtime/idle_timeout_seconds",
-            serde_json::json!(0),
-        ),
+        ("/server/runtime/idle_timeout_seconds", serde_json::json!(0)),
     ] {
         let mut candidate = baseline.clone();
         *candidate.pointer_mut(path).unwrap() = value;
@@ -160,6 +172,7 @@ fn test_attach_runtime_env_keeps_values_runtime_only() {
 
     assert_eq!(
         config
+            .worker
             .agent
             .kernel
             .runtime_env
@@ -174,41 +187,43 @@ fn test_attach_runtime_env_keeps_values_runtime_only() {
 #[test]
 fn memory_directory_must_not_escape_the_workspace() {
     let mut config = Config::default();
-    config.memory.memory_dirname = "../../shared".to_string();
+    config.worker.memory.memory_dirname = "../../shared".to_string();
 
     let error = config
         .validate_runtime()
         .expect_err("parent memory path must be rejected");
 
-    assert!(error.to_string().contains("memory.memory_dirname"));
+    assert!(error.to_string().contains("worker.memory.memory_dirname"));
 }
 
 #[test]
 fn test_agent_definition_config_parses_kernel_provider() {
-    let yaml = r#"
-agent:
-  agents:
-    - id: reviewer
-      name: Reviewer
-      enabled: true
-      description: Review-focused agent
-      provider:
-        type: kernel
-        kernel:
-          tool_result_max_bytes: 4096
-gateway:
-  host: 127.0.0.1
-  port: 18789
-  auth: false
-llm:
-  provider: ollama
-  model: qwen-plus
-  ollama:
-    base_url: http://localhost:11434
+    let yaml = r#"worker:
+  agent:
+    agents:
+      - id: reviewer
+        name: Reviewer
+        enabled: true
+        description: Review-focused agent
+        provider:
+          type: kernel
+          kernel:
+            tool_result_max_bytes: 4096
+  llm:
+    provider: ollama
+    model: qwen-plus
+    ollama:
+      base_url: http://localhost:11434
+server:
+  gateway:
+    host: 127.0.0.1
+    port: 18789
+    auth: false
 "#;
 
     let config = serde_yaml::from_str::<Config>(yaml).expect("agent definition should parse");
     let definition = config
+        .worker
         .agent
         .agents
         .first()
@@ -226,22 +241,23 @@ llm:
 
 #[test]
 fn test_agent_definition_rejects_unsupported_provider_config() {
-    let yaml = r#"
-agent:
-  agents:
-    - id: codex
-      name: Codex
-      provider:
-        type: codex
-gateway:
-  host: 127.0.0.1
-  port: 18789
-  auth: false
-llm:
-  provider: ollama
-  model: qwen-plus
-  ollama:
-    base_url: http://localhost:11434
+    let yaml = r#"worker:
+  agent:
+    agents:
+      - id: codex
+        name: Codex
+        provider:
+          type: codex
+  llm:
+    provider: ollama
+    model: qwen-plus
+    ollama:
+      base_url: http://localhost:11434
+server:
+  gateway:
+    host: 127.0.0.1
+    port: 18789
+    auth: false
 "#;
 
     let err = serde_yaml::from_str::<Config>(yaml).expect_err("unsupported Provider must fail");
@@ -251,31 +267,64 @@ llm:
 #[test]
 fn test_kernel_defaults() {
     let config = Config::default();
-    assert_eq!(config.agent.kernel.tool_result_max_bytes, 64 * 1024);
-    assert_eq!(config.agent.kernel.context_compaction_max_bytes, 256 * 1024);
-    assert!(config.agent.kernel.workspace_dir.is_empty());
-    assert_eq!(config.agent.kernel.planner_mode, PlannerMode::BuiltIn);
-    assert_eq!(config.agent.kernel.output.max_tokens, 32_000);
-    assert_eq!(config.agent.kernel.output.upper_limit, 64_000);
-    assert_eq!(config.agent.kernel.output.effective_max_tokens(), 32_000);
+    assert_eq!(config.worker.agent.kernel.tool_result_max_bytes, 64 * 1024);
     assert_eq!(
-        config.agent.kernel.prompt.window.compaction_buffer_tokens,
+        config.worker.agent.kernel.context_compaction_max_bytes,
+        256 * 1024
+    );
+    assert!(config.worker.agent.kernel.workspace_dir.is_empty());
+    assert_eq!(
+        config.worker.agent.kernel.planner_mode,
+        PlannerMode::BuiltIn
+    );
+    assert_eq!(config.worker.agent.kernel.output.max_tokens, 32_000);
+    assert_eq!(config.worker.agent.kernel.output.upper_limit, 64_000);
+    assert_eq!(
+        config.worker.agent.kernel.output.effective_max_tokens(),
+        32_000
+    );
+    assert_eq!(
+        config
+            .worker
+            .agent
+            .kernel
+            .prompt
+            .window
+            .compaction_buffer_tokens,
         4_096
     );
     assert_eq!(
-        config.agent.kernel.prompt.window.reserved_output_tokens,
+        config
+            .worker
+            .agent
+            .kernel
+            .prompt
+            .window
+            .reserved_output_tokens,
         ReservedOutputPolicy::UseModelDefault
     );
-    assert_eq!(config.agent.kernel.compaction.model, None);
-    assert_eq!(config.agent.kernel.compaction.trigger_ratio_percent, 85);
-    assert_eq!(config.agent.kernel.compaction.hard_ratio_percent, 95);
-    assert_eq!(config.agent.kernel.compaction.recent_messages_keep, 24);
+    assert_eq!(config.worker.agent.kernel.compaction.model, None);
     assert_eq!(
-        config.agent.kernel.compaction.recent_messages_max_chars,
+        config.worker.agent.kernel.compaction.trigger_ratio_percent,
+        85
+    );
+    assert_eq!(config.worker.agent.kernel.compaction.hard_ratio_percent, 95);
+    assert_eq!(
+        config.worker.agent.kernel.compaction.recent_messages_keep,
+        24
+    );
+    assert_eq!(
+        config
+            .worker
+            .agent
+            .kernel
+            .compaction
+            .recent_messages_max_chars,
         4000
     );
     assert_eq!(
         config
+            .worker
             .agent
             .kernel
             .compaction
@@ -284,34 +333,59 @@ fn test_kernel_defaults() {
     );
     assert_eq!(
         config
+            .worker
             .agent
             .kernel
             .compaction
             .compacted_recent_messages_max_chars,
         1200
     );
-    assert_eq!(config.agent.kernel.compaction.recent_summaries_keep, 2);
-    assert_eq!(config.agent.kernel.compaction.summary_max_chars, 1200);
     assert_eq!(
-        config.agent.kernel.compaction.compacted_summary_max_chars,
+        config.worker.agent.kernel.compaction.recent_summaries_keep,
+        2
+    );
+    assert_eq!(
+        config.worker.agent.kernel.compaction.summary_max_chars,
+        1200
+    );
+    assert_eq!(
+        config
+            .worker
+            .agent
+            .kernel
+            .compaction
+            .compacted_summary_max_chars,
         800
     );
     assert_eq!(
-        config.agent.kernel.compaction.source_recent_messages_limit,
+        config
+            .worker
+            .agent
+            .kernel
+            .compaction
+            .source_recent_messages_limit,
         48
     );
     assert_eq!(
         config
+            .worker
             .agent
             .kernel
             .compaction
             .source_recent_tool_results_limit,
         12
     );
-    assert_eq!(config.agent.kernel.compaction.tool_output_keep_last, 2);
-    assert_eq!(config.agent.kernel.compaction.tool_output_max_chars, 2000);
+    assert_eq!(
+        config.worker.agent.kernel.compaction.tool_output_keep_last,
+        2
+    );
+    assert_eq!(
+        config.worker.agent.kernel.compaction.tool_output_max_chars,
+        2000
+    );
     assert_eq!(
         config
+            .worker
             .agent
             .kernel
             .compaction
@@ -320,38 +394,71 @@ fn test_kernel_defaults() {
     );
     assert_eq!(
         config
+            .worker
             .agent
             .kernel
             .compaction
             .source_recent_tool_exchanges_limit,
         12
     );
-    assert_eq!(config.agent.kernel.compaction.tool_exchange_keep_last, 2);
-    assert_eq!(config.agent.kernel.compaction.tool_exchange_max_chars, 600);
     assert_eq!(
         config
+            .worker
+            .agent
+            .kernel
+            .compaction
+            .tool_exchange_keep_last,
+        2
+    );
+    assert_eq!(
+        config
+            .worker
+            .agent
+            .kernel
+            .compaction
+            .tool_exchange_max_chars,
+        600
+    );
+    assert_eq!(
+        config
+            .worker
             .agent
             .kernel
             .compaction
             .compacted_tool_exchange_max_chars,
         300
     );
-    assert_eq!(config.agent.kernel.compaction.retrieved_memories_keep, 4);
     assert_eq!(
-        config.agent.kernel.compaction.retrieved_memory_max_chars,
+        config
+            .worker
+            .agent
+            .kernel
+            .compaction
+            .retrieved_memories_keep,
+        4
+    );
+    assert_eq!(
+        config
+            .worker
+            .agent
+            .kernel
+            .compaction
+            .retrieved_memory_max_chars,
         2000
     );
     assert_eq!(
         config
+            .worker
             .agent
             .kernel
             .compaction
             .compacted_retrieved_memory_max_chars,
         800
     );
-    assert!(config.agent.kernel.prompt.bootstrap.enabled);
+    assert!(config.worker.agent.kernel.prompt.bootstrap.enabled);
     assert!(
         config
+            .worker
             .agent
             .kernel
             .prompt
@@ -359,34 +466,51 @@ fn test_kernel_defaults() {
             .auto_create_missing_files
     );
     assert_eq!(
-        config.agent.kernel.prompt.bootstrap.max_chars_per_file,
+        config
+            .worker
+            .agent
+            .kernel
+            .prompt
+            .bootstrap
+            .max_chars_per_file,
         8_000
     );
-    assert_eq!(config.timezone, "UTC");
+    assert_eq!(config.common.timezone, "UTC");
     assert_eq!(
-        config.automation.profile_usage_retention.cron,
+        config.product.automation.profile_usage_retention.cron,
         "0 15 3 * * 1"
     );
     assert_eq!(
-        config.automation.profile_usage_retention.retention_days,
+        config
+            .product
+            .automation
+            .profile_usage_retention
+            .retention_days,
         366
     );
     assert_eq!(
-        config.automation.dream_memory_maintenance.cron,
+        config.product.automation.dream_memory_maintenance.cron,
         "0 30 3 * * *"
     );
-    assert_eq!(config.automation.dream_memory_maintenance.batch_size, 50);
-    assert_eq!(config.agent.kernel.timezone, config.timezone);
+    assert_eq!(
+        config
+            .product
+            .automation
+            .dream_memory_maintenance
+            .batch_size,
+        50
+    );
+    assert_eq!(config.worker.agent.kernel.timezone, config.common.timezone);
     assert_eq!(
         config
             .workspace_root_prefix(config.default_workspace_id())
             .unwrap(),
         config.talos_paths().workspace_prefix()
     );
-    assert_eq!(config.memory.file_list_default_limit, 20);
-    assert_eq!(config.memory.file_list_max_limit, 90);
-    assert_eq!(config.logging.level, "info");
-    assert_eq!(config.storage.database_type, DatabaseType::Sqlite);
+    assert_eq!(config.worker.memory.file_list_default_limit, 20);
+    assert_eq!(config.worker.memory.file_list_max_limit, 90);
+    assert_eq!(config.common.logging.level, "info");
+    assert_eq!(config.product.storage.database_type, DatabaseType::Sqlite);
 }
 
 #[test]
@@ -396,48 +520,51 @@ fn workspace_config_is_serialized_as_a_real_config_object() {
     let value = serde_yaml::to_value(config).expect("config should encode");
 
     assert_eq!(
-        value["workspaces"]["default_workspace_id"].as_str(),
+        value["worker"]["workspaces"]["default_workspace_id"].as_str(),
         Some("default")
     );
     assert_eq!(
-        value["workspaces"]["definitions"][0]["workspace_id"].as_str(),
+        value["worker"]["workspaces"]["definitions"][0]["workspace_id"].as_str(),
         Some("default")
     );
     assert_eq!(
-        value["workspaces"]["definitions"][0]["root_prefix"].as_str(),
+        value["worker"]["workspaces"]["definitions"][0]["root_prefix"].as_str(),
         Some("workspace-talos")
     );
 }
 
 #[test]
 fn test_prompt_config_rejects_unknown_legacy_fields() {
-    let yaml = r#"
-agent:
-  name: talos
-  kernel:
-    prompt:
-      bootstrap:
-        include_tools: true
-gateway:
-  host: 127.0.0.1
-  port: 18789
-  auth: false
-logging:
-  level: info
-  format: text
-  stdout: true
-storage:
-  database_type: sqlite
-  connection_string: /tmp/custom.db
-  max_connections: 5
-llm:
-  provider: ollama
-  model: qwen-plus
-  anthropic: {}
-  openai: {}
-  bailian: {}
-  ollama:
-    base_url: http://localhost:11434
+    let yaml = r#"common:
+  logging:
+    level: info
+    format: text
+    stdout: true
+product:
+  storage:
+    database_type: sqlite
+    connection_string: /tmp/custom.db
+    max_connections: 5
+worker:
+  agent:
+    name: talos
+    kernel:
+      prompt:
+        bootstrap:
+          include_tools: true
+  llm:
+    provider: ollama
+    model: qwen-plus
+    anthropic: {}
+    openai: {}
+    bailian: {}
+    ollama:
+      base_url: http://localhost:11434
+server:
+  gateway:
+    host: 127.0.0.1
+    port: 18789
+    auth: false
 "#;
 
     let err = serde_yaml::from_str::<Config>(yaml).expect_err("legacy prompt field must fail");
@@ -455,18 +582,18 @@ fn test_expand_env_in_string() {
 #[test]
 fn test_validate_runtime_requires_cloud_when_auth_enabled() {
     let mut config = Config::default();
-    config.gateway.auth = true;
+    config.server.gateway.auth = true;
 
-    config.llm.provider = "ollama".to_string();
-    config.llm.model = "qwen-max".to_string();
-    config.llm.ollama.base_url = Some("http://localhost:11434".to_string());
+    config.worker.llm.provider = "ollama".to_string();
+    config.worker.llm.model = "qwen-max".to_string();
+    config.worker.llm.ollama.base_url = Some("http://localhost:11434".to_string());
     assert!(config.validate_runtime().is_ok());
 }
 
 #[test]
 fn test_validate_runtime_rejects_zero_profile_usage_retention_batch_size() {
     let mut config = Config::default();
-    config.automation.profile_usage_retention.batch_size = 0;
+    config.product.automation.profile_usage_retention.batch_size = 0;
 
     let error = config.validate_runtime().unwrap_err();
 
@@ -478,7 +605,11 @@ fn test_validate_runtime_rejects_zero_profile_usage_retention_batch_size() {
 #[test]
 fn test_validate_runtime_rejects_zero_profile_usage_retention_days() {
     let mut config = Config::default();
-    config.automation.profile_usage_retention.retention_days = 0;
+    config
+        .product
+        .automation
+        .profile_usage_retention
+        .retention_days = 0;
 
     let error = config.validate_runtime().unwrap_err();
 
@@ -490,7 +621,7 @@ fn test_validate_runtime_rejects_zero_profile_usage_retention_days() {
 #[test]
 fn test_validate_runtime_rejects_invalid_profile_usage_retention_cron() {
     let mut config = Config::default();
-    config.automation.profile_usage_retention.cron = "not-a-cron".to_string();
+    config.product.automation.profile_usage_retention.cron = "not-a-cron".to_string();
 
     let error = config.validate_runtime().unwrap_err();
 
@@ -502,10 +633,10 @@ fn test_validate_runtime_rejects_invalid_profile_usage_retention_cron() {
 #[test]
 fn test_validate_runtime_allows_cloud_auth_without_local_secret() {
     let mut config = Config::default();
-    config.gateway.auth = true;
-    config.llm.provider = "ollama".to_string();
-    config.llm.model = "qwen-max".to_string();
-    config.llm.ollama.base_url = Some("http://localhost:11434".to_string());
+    config.server.gateway.auth = true;
+    config.worker.llm.provider = "ollama".to_string();
+    config.worker.llm.model = "qwen-max".to_string();
+    config.worker.llm.ollama.base_url = Some("http://localhost:11434".to_string());
 
     assert!(config.validate_runtime().is_ok());
 }
@@ -513,11 +644,11 @@ fn test_validate_runtime_allows_cloud_auth_without_local_secret() {
 #[test]
 fn test_model_readiness_reports_missing_provider_api_key() {
     let mut config = Config::default();
-    config.gateway.auth = false;
-    config.llm.provider = "openai".to_string();
-    config.llm.model = "gpt-4o".to_string();
-    config.llm.openai.base_url = Some("https://api.openai.com/v1".to_string());
-    config.llm.openai.models = vec![ProviderModelConfig {
+    config.server.gateway.auth = false;
+    config.worker.llm.provider = "openai".to_string();
+    config.worker.llm.model = "gpt-4o".to_string();
+    config.worker.llm.openai.base_url = Some("https://api.openai.com/v1".to_string());
+    config.worker.llm.openai.models = vec![ProviderModelConfig {
         reasoning_replay: Default::default(),
         reasoning_efforts: None,
         request_parameters: Default::default(),
@@ -530,7 +661,7 @@ fn test_model_readiness_reports_missing_provider_api_key() {
         input: vec![ModelInputKind::Text],
         cost: ModelCostConfig::default(),
     }];
-    config.llm.openai.api_key = None;
+    config.worker.llm.openai.api_key = None;
     assert!(config.validate_runtime().is_ok());
     let readiness = config.model_readiness();
     assert!(!readiness.ready);
@@ -539,7 +670,7 @@ fn test_model_readiness_reports_missing_provider_api_key() {
         .iter()
         .any(|issue| issue.contains("api_key")));
 
-    config.llm.openai.api_key = Some("sk-test".to_string());
+    config.worker.llm.openai.api_key = Some("sk-test".to_string());
     let readiness = config.model_readiness();
     assert!(readiness.ready);
 }
@@ -655,13 +786,13 @@ fn test_openai_configuration_requires_responses_for_any_base_url() {
 #[test]
 fn test_model_readiness_reports_unsupported_provider_protocol() {
     let mut config = Config::default();
-    config.gateway.auth = false;
-    config.llm.provider = "bailian".to_string();
-    config.llm.model = "qwen-max".to_string();
-    config.llm.bailian.api_key = Some("sk-test".to_string());
-    config.llm.bailian.base_url =
+    config.server.gateway.auth = false;
+    config.worker.llm.provider = "bailian".to_string();
+    config.worker.llm.model = "qwen-max".to_string();
+    config.worker.llm.bailian.api_key = Some("sk-test".to_string());
+    config.worker.llm.bailian.base_url =
         Some("https://dashscope.aliyuncs.com/compatible-mode/v1".to_string());
-    config.llm.bailian.protocol = Some(LlmProtocol::Messages);
+    config.worker.llm.bailian.protocol = Some(LlmProtocol::Messages);
 
     let readiness = config.model_readiness();
 
@@ -675,12 +806,12 @@ fn test_model_readiness_reports_unsupported_provider_protocol() {
 #[test]
 fn test_validate_runtime_rejects_invalid_timezone() {
     let mut config = Config::default();
-    config.gateway.auth = false;
-    config.llm.provider = "openai".to_string();
-    config.llm.model = "gpt-4o".to_string();
-    config.llm.openai.base_url = Some("https://api.openai.com/v1".to_string());
-    config.llm.openai.api_key = Some("sk-test".to_string());
-    config.timezone = "Mars/Olympus".to_string();
+    config.server.gateway.auth = false;
+    config.worker.llm.provider = "openai".to_string();
+    config.worker.llm.model = "gpt-4o".to_string();
+    config.worker.llm.openai.base_url = Some("https://api.openai.com/v1".to_string());
+    config.worker.llm.openai.api_key = Some("sk-test".to_string());
+    config.common.timezone = "Mars/Olympus".to_string();
     config.apply_derived_paths();
 
     assert!(config.validate_runtime().is_err());
@@ -743,7 +874,7 @@ models:
 fn test_load_from_path_fails_when_required_keys_missing() {
     let temp_file =
         std::env::temp_dir().join(format!("talos-config-missing-{}.yaml", std::process::id()));
-    std::fs::write(&temp_file, "gateway:\n  host: 127.0.0.1\n")
+    std::fs::write(&temp_file, "server:\n  gateway:\n    host: 127.0.0.1\n")
         .expect("failed to write temp config");
     let result = Config::load_from_path(Some(
         temp_file
@@ -756,33 +887,36 @@ fn test_load_from_path_fails_when_required_keys_missing() {
 
 #[test]
 fn test_load_from_path_uses_prompt_defaults_when_prompt_block_is_missing() {
-    let yaml = r#"
-workspaces:
-  default_workspace_id: default
-  definitions:
-    - workspace_id: default
-      root_prefix: workspace-talos
-agent:
-  name: talos
-gateway:
-  host: 127.0.0.1
-  port: 18789
-  auth: false
-logging:
-  level: info
-  format: text
-  stdout: true
-storage:
-  database_type: sqlite
-  max_connections: 5
-llm:
-  provider: ollama
-  model: qwen-plus
-  anthropic: {}
-  openai: {}
-  bailian: {}
-  ollama:
-    base_url: http://localhost:11434
+    let yaml = r#"common:
+  logging:
+    level: info
+    format: text
+    stdout: true
+product:
+  storage:
+    database_type: sqlite
+    max_connections: 5
+worker:
+  agent:
+    name: talos
+  llm:
+    provider: ollama
+    model: qwen-plus
+    anthropic: {}
+    openai: {}
+    bailian: {}
+    ollama:
+      base_url: http://localhost:11434
+  workspaces:
+    default_workspace_id: default
+    definitions:
+      - workspace_id: default
+        root_prefix: workspace-talos
+server:
+  gateway:
+    host: 127.0.0.1
+    port: 18789
+    auth: false
 "#;
     let temp_file = std::env::temp_dir().join(format!(
         "talos-config-prompt-defaults-{}.yaml",
@@ -798,13 +932,22 @@ llm:
     assert_eq!(config.source_path(), temp_file);
     let _ = std::fs::remove_file(&temp_file);
 
-    assert_eq!(config.agent.kernel.compaction.recent_messages_keep, 24);
     assert_eq!(
-        config.agent.kernel.compaction.recent_messages_max_chars,
+        config.worker.agent.kernel.compaction.recent_messages_keep,
+        24
+    );
+    assert_eq!(
+        config
+            .worker
+            .agent
+            .kernel
+            .compaction
+            .recent_messages_max_chars,
         4000
     );
     assert_eq!(
         config
+            .worker
             .agent
             .kernel
             .compaction
@@ -813,30 +956,50 @@ llm:
     );
     assert_eq!(
         config
+            .worker
             .agent
             .kernel
             .compaction
             .compacted_recent_messages_max_chars,
         1200
     );
-    assert_eq!(config.agent.kernel.compaction.recent_summaries_keep, 2);
-    assert_eq!(config.agent.kernel.compaction.summary_max_chars, 1200);
     assert_eq!(
-        config.agent.kernel.compaction.compacted_summary_max_chars,
+        config.worker.agent.kernel.compaction.recent_summaries_keep,
+        2
+    );
+    assert_eq!(
+        config.worker.agent.kernel.compaction.summary_max_chars,
+        1200
+    );
+    assert_eq!(
+        config
+            .worker
+            .agent
+            .kernel
+            .compaction
+            .compacted_summary_max_chars,
         800
     );
     assert_eq!(
         config
+            .worker
             .agent
             .kernel
             .compaction
             .source_recent_tool_results_limit,
         12
     );
-    assert_eq!(config.agent.kernel.compaction.tool_output_keep_last, 2);
-    assert_eq!(config.agent.kernel.compaction.tool_output_max_chars, 2000);
+    assert_eq!(
+        config.worker.agent.kernel.compaction.tool_output_keep_last,
+        2
+    );
+    assert_eq!(
+        config.worker.agent.kernel.compaction.tool_output_max_chars,
+        2000
+    );
     assert_eq!(
         config
+            .worker
             .agent
             .kernel
             .compaction
@@ -845,16 +1008,34 @@ llm:
     );
     assert_eq!(
         config
+            .worker
             .agent
             .kernel
             .compaction
             .source_recent_tool_exchanges_limit,
         12
     );
-    assert_eq!(config.agent.kernel.compaction.tool_exchange_keep_last, 2);
-    assert_eq!(config.agent.kernel.compaction.tool_exchange_max_chars, 600);
     assert_eq!(
         config
+            .worker
+            .agent
+            .kernel
+            .compaction
+            .tool_exchange_keep_last,
+        2
+    );
+    assert_eq!(
+        config
+            .worker
+            .agent
+            .kernel
+            .compaction
+            .tool_exchange_max_chars,
+        600
+    );
+    assert_eq!(
+        config
+            .worker
             .agent
             .kernel
             .compaction
@@ -863,6 +1044,7 @@ llm:
     );
     assert_eq!(
         config
+            .worker
             .agent
             .kernel
             .compaction
@@ -873,33 +1055,36 @@ llm:
 
 #[test]
 fn test_compacted_char_budgets_cannot_exceed_normal_budgets() {
-    let yaml = r#"
-agent:
-  name: talos
-  kernel:
-    compaction:
-      recent_messages_max_chars: 100
-      compacted_recent_messages_max_chars: 120
-gateway:
-  host: 127.0.0.1
-  port: 18789
-  auth: false
-logging:
-  level: info
-  format: text
-  stdout: true
-storage:
-  database_type: sqlite
-  connection_string: /tmp/custom.db
-  max_connections: 5
-llm:
-  provider: ollama
-  model: qwen-plus
-  anthropic: {}
-  openai: {}
-  bailian: {}
-  ollama:
-    base_url: http://localhost:11434
+    let yaml = r#"common:
+  logging:
+    level: info
+    format: text
+    stdout: true
+product:
+  storage:
+    database_type: sqlite
+    connection_string: /tmp/custom.db
+    max_connections: 5
+worker:
+  agent:
+    name: talos
+    kernel:
+      compaction:
+        recent_messages_max_chars: 100
+        compacted_recent_messages_max_chars: 120
+  llm:
+    provider: ollama
+    model: qwen-plus
+    anthropic: {}
+    openai: {}
+    bailian: {}
+    ollama:
+      base_url: http://localhost:11434
+server:
+  gateway:
+    host: 127.0.0.1
+    port: 18789
+    auth: false
 "#;
     let temp_file = std::env::temp_dir().join(format!(
         "talos-config-invalid-compaction-{}.yaml",
@@ -918,23 +1103,24 @@ llm:
 
 #[test]
 fn test_load_from_path_uses_optional_block_defaults_when_omitted() {
-    let yaml = r#"
-workspaces:
-  default_workspace_id: default
-  definitions:
-    - workspace_id: default
-      root_prefix: workspace-talos
-agent:
-  name: talos
-gateway:
-  host: 127.0.0.1
-  port: 18789
-  auth: false
-llm:
-  provider: ollama
-  model: qwen-plus
-  ollama:
-    base_url: http://localhost:11434
+    let yaml = r#"worker:
+  agent:
+    name: talos
+  llm:
+    provider: ollama
+    model: qwen-plus
+    ollama:
+      base_url: http://localhost:11434
+  workspaces:
+    default_workspace_id: default
+    definitions:
+      - workspace_id: default
+        root_prefix: workspace-talos
+server:
+  gateway:
+    host: 127.0.0.1
+    port: 18789
+    auth: false
 "#;
     let temp_file = std::env::temp_dir().join(format!(
         "talos-config-optional-defaults-{}.yaml",
@@ -949,11 +1135,11 @@ llm:
     .expect("config without optional blocks should load");
     let _ = std::fs::remove_file(&temp_file);
 
-    assert_eq!(config.logging.level, "info");
-    assert_eq!(config.logging.format, "text");
-    assert!(config.logging.stdout);
-    assert_eq!(config.storage.database_type, DatabaseType::Sqlite);
-    assert_eq!(config.storage.max_connections, 5);
+    assert_eq!(config.common.logging.level, "info");
+    assert_eq!(config.common.logging.format, "text");
+    assert!(config.common.logging.stdout);
+    assert_eq!(config.product.storage.database_type, DatabaseType::Sqlite);
+    assert_eq!(config.product.storage.max_connections, 5);
 }
 
 #[test]
@@ -978,73 +1164,48 @@ fn test_sanitize_agent_name_for_workspace() {
 
 #[test]
 fn test_forbidden_path_config_is_rejected() {
-    let yaml = r#"
-agent:
-  name: talos
-  kernel:
-    prompt:
-      window:
-        reserved_output_tokens:
-          kind: use_model_default
-        compaction_buffer_tokens: 4096
-    compaction:
-      recent_messages_keep: 16
-      compacted_recent_messages_keep: 2
-      recent_summaries_keep: 2
-      summary_max_chars: 1000
-    workspace_dir: /tmp/custom
-gateway:
-  host: 127.0.0.1
-  port: 18789
-  auth: false
-logging:
-  level: info
-  format: text
-  stdout: true
-storage:
-  database_type: sqlite
-  connection_string: /tmp/custom.db
-  max_connections: 5
-llm:
-  provider: ollama
-  model: qwen-plus
-  anthropic: {}
-  openai: {}
-  bailian: {}
-  ollama:
-base_url: http://localhost:11434
-"#;
-    let temp_file = std::env::temp_dir().join(format!(
-        "talos-config-forbidden-{}.yaml",
-        std::process::id()
-    ));
-    std::fs::write(&temp_file, yaml).expect("failed to write temp config");
-    let result = Config::load_from_path(Some(
-        temp_file
-            .to_str()
-            .expect("temp path should be valid unicode"),
-    ));
-    let _ = std::fs::remove_file(&temp_file);
-    assert!(result.is_err());
+    let dir = tempfile::tempdir().unwrap();
+    let paths = TalosPaths::from_home(dir.path().join("home"));
+    let config_path = dir.path().join("talos.yaml");
+    let mut document = serde_json::to_value(Config::default()).unwrap();
+    document["common"]["logging"]
+        .as_object_mut()
+        .unwrap()
+        .remove("file");
+    document["product"]["storage"]
+        .as_object_mut()
+        .unwrap()
+        .remove("connection_string");
+    std::fs::write(&config_path, serde_yaml::to_string(&document).unwrap()).unwrap();
+    crate::loader::load_config_at(config_path.clone(), paths.clone()).unwrap();
+
+    document["product"]["storage"]["connection_string"] = serde_json::json!("/tmp/custom.db");
+    std::fs::write(&config_path, serde_yaml::to_string(&document).unwrap()).unwrap();
+    let error = crate::loader::load_config_at(config_path, paths).unwrap_err();
+    assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
+    assert!(error
+        .diagnostic_message()
+        .contains("product.storage.connection_string"));
 }
 
 #[test]
 fn test_kernel_config_rejects_legacy_binding_field() {
-    let yaml = r#"
-agent:
-  name: talos
-  kernel:
-    binding:
-      default_agent_kind: llm
-gateway:
-  host: 127.0.0.1
-  port: 18789
-  auth: false
-llm:
-  provider: ollama
-  model: qwen-plus
-  ollama:
-    base_url: http://localhost:11434
+    let yaml = r#"worker:
+  agent:
+    name: talos
+    kernel:
+      binding:
+        default_agent_kind: llm
+  llm:
+    provider: ollama
+    model: qwen-plus
+    ollama:
+      base_url: http://localhost:11434
+server:
+  gateway:
+    host: 127.0.0.1
+    port: 18789
+    auth: false
 "#;
 
     let err = serde_yaml::from_str::<Config>(yaml).expect_err("legacy binding field must fail");

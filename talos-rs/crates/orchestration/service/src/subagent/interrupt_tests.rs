@@ -84,7 +84,7 @@ async fn interrupt_waiting_child_clears_its_durable_continuation() {
 #[tokio::test]
 async fn interrupt_retries_until_child_cleanup_is_confirmed() {
     let mut config = test_config();
-    config.agent.subagent_admission.max_active_turns = std::num::NonZeroU32::MIN;
+    config.worker.agent.subagent_admission.max_active_turns = std::num::NonZeroU32::MIN;
     let services = test_services_with_config(config).await;
     let parent = create_parent(&services).await;
     let (child, turn_id) = create_running_child(&services, parent.clone()).await;

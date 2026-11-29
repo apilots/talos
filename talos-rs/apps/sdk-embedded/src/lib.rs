@@ -118,7 +118,7 @@ pub struct EmbeddedServerClient {
 
 impl EmbeddedServerClient {
     pub async fn from_runtime(runtime: TalosApplicationRuntime) -> TalosResult<Self> {
-        let auth_enabled = runtime.config.gateway.auth;
+        let auth_enabled = runtime.config.server.gateway.auth;
         Self::from_runtime_with_actor(
             EmbeddedRuntime::from_full(runtime),
             if auth_enabled {
@@ -136,7 +136,7 @@ impl EmbeddedServerClient {
     pub async fn from_product_runtime(
         runtime: talos_base::TalosProductRuntime,
     ) -> TalosResult<Self> {
-        let auth_enabled = runtime.config.gateway.auth;
+        let auth_enabled = runtime.config.server.gateway.auth;
         Self::from_runtime_with_actor(
             EmbeddedRuntime {
                 product: runtime,
@@ -182,10 +182,11 @@ impl EmbeddedServerClient {
             return Ok(None);
         };
         let config = self.runtime.config.reload()?;
-        let ca =
-            talos_service::read_worker_trusted_ca(config.cloud.agent_trusted_ca_file.as_deref())?;
+        let ca = talos_service::read_worker_trusted_ca(
+            config.common.cloud.agent_trusted_ca_file.as_deref(),
+        )?;
         talos_sdk::AppServerClient::connect_product_http(
-            &config.cloud.agent_base_url,
+            &config.common.cloud.agent_base_url,
             token,
             "embedded".into(),
             ca.as_deref(),
@@ -199,8 +200,8 @@ impl EmbeddedServerClient {
         let config = self.runtime.config.reload()?;
         let local = computer_id == "embedded"
             || config
-                .agent_node
-                .runner
+                .worker
+                .registration
                 .as_ref()
                 .is_some_and(|runner| runner.node_id == computer_id);
         if local {
@@ -217,10 +218,11 @@ impl EmbeddedServerClient {
                 "Sign in before selecting a remote Computer.",
             )
         })?;
-        let ca =
-            talos_service::read_worker_trusted_ca(config.cloud.agent_trusted_ca_file.as_deref())?;
+        let ca = talos_service::read_worker_trusted_ca(
+            config.common.cloud.agent_trusted_ca_file.as_deref(),
+        )?;
         let client = talos_sdk::AppServerClient::connect_product_http(
-            &config.cloud.agent_base_url,
+            &config.common.cloud.agent_base_url,
             token,
             computer_id.into(),
             ca.as_deref(),

@@ -6,7 +6,7 @@ use talos_types::{DocUpdateRequest, ExpectedFileVersion, TalosConfig};
 
 /// Resolve the configured workspace root into a runtime filesystem path.
 pub(crate) fn resolve_workspace_root(config: &TalosConfig) -> PathBuf {
-    let workspace_dir = config.agent.kernel.workspace_dir.trim();
+    let workspace_dir = config.worker.agent.kernel.workspace_dir.trim();
     resolve_runtime_path(workspace_dir)
 }
 

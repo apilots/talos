@@ -45,7 +45,7 @@ source = Path(os.environ["BASE_CONFIG"])
 target = Path(os.environ["CONFIG_TEMPLATE"])
 config = yaml.safe_load(source.read_text(encoding="utf-8"))
 model_id = "files-e2e-model"
-llm = config["llm"]
+llm = config["worker"]["llm"]
 llm.update(provider="openai", model=model_id)
 llm["openai"].update(
     base_url=os.environ["MOCK_BASE_URL"],

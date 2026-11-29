@@ -46,7 +46,7 @@ def run(cluster):
     finally:
         host.close()
     config_file = home / 'conf/talos.yaml'
-    runner = yaml.safe_load(config_file.read_text())['agent_node']['runner']
+    runner = yaml.safe_load(config_file.read_text())["worker"]["registration"]
     credential_file = Path(runner['credential_file'])
     credential = credential_file.read_bytes()
     cache = json.loads((home / 'auth/cloud-session.json').read_text())
@@ -68,8 +68,8 @@ def run(cluster):
     require(result.returncode == 0, 'Cached CLI authorization failed; inspect cli-cache.log')
     models = json.loads((REPORT / 'cli-cache.stdout').read_text())
     require(isinstance(models, list) and models, 'CLI did not read the owned Worker model catalog')
-    saved = yaml.safe_load(config_file.read_text())['agent_node']['runner']
-    require(saved['node_id'] == node_id and credential_file.read_bytes() == credential, 'Cache restoration replaced Worker identity')
+    saved = yaml.safe_load(config_file.read_text())["worker"]["registration"]
+    require(saved["node_id"] == node_id and credential_file.read_bytes() == credential, 'Cache restoration replaced Worker identity')
     owned = data(http(cluster.url + '/v1/computers', token=token))['data']
     require([node['nodeId'] for node in owned] == [node_id], 'Cache restoration created duplicate Computers')
     proof('cli_existing_owned_session_preserves_identity')

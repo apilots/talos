@@ -97,9 +97,9 @@ async fn reconciles_automatic_enrollment(transport: DocumentTransport) {
     let runner = talos_config::AgentNodeRunnerConfig {
         transport: Some(talos_config::AgentNodeTransport::Outbound),
         node_id: computer.clone(),
-        control_plane_endpoint: host.config.cloud.agent_base_url.clone(),
+        control_plane_endpoint: host.config.common.cloud.agent_base_url.clone(),
         credential_file: host.config.talos_paths().conf_dir.join("worker.credential"),
-        trusted_ca_file: host.config.cloud.agent_trusted_ca_file.clone(),
+        trusted_ca_file: host.config.common.cloud.agent_trusted_ca_file.clone(),
     };
     talos_config::YamlConfigStore::new(host.config.source_path())
         .save_node_identity(&runner, "controlled-worker-secret")

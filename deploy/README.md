@@ -67,7 +67,7 @@ embedded Worker; later logins preserve that personal owner, independently of
 subsequent administrator role changes. It uses `direct` gRPC Connect on the
 existing Server TLS endpoint, and private loopback for its own local calls.
 
-Worker connection policy uses `agent_node.runner.transport` with exactly two
+Worker connection policy uses `worker.registration.transport` with exactly two
 values. `outbound` (the default) selects WSS; `direct` selects TLS gRPC Connect.
 Both register and open a Worker-initiated bidirectional task/event stream to
 `control_plane_endpoint`. The Server accepts both on its existing TLS listener
@@ -77,7 +77,7 @@ Neither carrier requires a reachable Worker listener. Transport is independent
 of Computer ownership and managed Talo Runtime selection.
 
 Configuration, models and MCP operations authorize the selected Computer owner.
-Authentication remains controlled by `gateway.auth`; Sync preferences remain
+Authentication remains controlled by `server.gateway.auth`; Sync preferences remain
 independent of registration and local execution.
 
 Managed `$TALOS_HOME/conf/talos.yaml` is normalized against the bundled template

@@ -26,7 +26,7 @@ pub(crate) async fn build_application_runtime_with_migration_dir(
     config: Config,
     migration_dir: &Path,
 ) -> TalosResult<TalosApplicationRuntime> {
-    let product_owner = if config.agent_node.control_plane.is_some() {
+    let product_owner = if config.server.control_plane.is_some() {
         talos_types::NodeProductOwner::Server
     } else {
         talos_types::NodeProductOwner::Computer
@@ -82,7 +82,7 @@ pub(crate) async fn build_application_runtime_with_policy(
     let tool_image_store: Arc<dyn ToolImageStore> =
         Arc::new(super::tool_images::ToolImages(file_service.clone()));
     let worker = if product_owner == talos_types::NodeProductOwner::Computer
-        || config.agent_node.embedded_worker
+        || config.server.embedded_worker
     {
         Some(
             TalosWorker::build_with_browser_host(
@@ -117,7 +117,7 @@ pub(crate) async fn build_application_runtime_with_policy(
             .clone()
     } else {
         // Routing policy selects an Agent identity; only Workers instantiate deployments.
-        talos_agent::AgentDefinitionLoader::load(&config.agent)?
+        talos_agent::AgentDefinitionLoader::load(&config.worker.agent)?
             .into_iter()
             .next()
             .ok_or_else(|| {
@@ -174,8 +174,12 @@ pub(crate) async fn build_application_runtime_with_policy(
         (None, None)
     };
     #[cfg(feature = "server")]
-    let node_service = (product_owner == talos_types::NodeProductOwner::Server)
-        .then(|| talos_service::AgentNodeService::new(node_store.clone()));
+    let node_service = (product_owner == talos_types::NodeProductOwner::Server).then(|| {
+        talos_service::AgentNodeService::new(
+            node_store.clone(),
+            config.server.runtime.node_lease_seconds,
+        )
+    });
     #[cfg(feature = "server")]
     let product_nodes = match &node_service {
         Some(server) => talos_service::ProductNodeAccess::from(server.clone()),
@@ -194,9 +198,11 @@ pub(crate) async fn build_application_runtime_with_policy(
         Arc::new(agent_protocol::NodeAdmissionGates::default()),
     );
 
-    let cloud_auth = Arc::new(CloudAuthService::new(config.cloud.api_base_url.clone()));
+    let cloud_auth = Arc::new(CloudAuthService::new(
+        config.common.cloud.api_base_url.clone(),
+    ));
     let auth_service: Arc<dyn AuthService> = cloud_auth.clone();
-    let user_service: Arc<dyn UserService> = if config.gateway.auth {
+    let user_service: Arc<dyn UserService> = if config.server.gateway.auth {
         cloud_auth
     } else {
         Arc::new(OpenModeUserService)
@@ -341,7 +347,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         service.clone(),
         coordinator.clone(),
         profile_store.clone(),
-        config.automation.dream_memory_maintenance.clone(),
+        config.product.automation.dream_memory_maintenance.clone(),
     );
     use talos_store::automation::native_jobs::NativeJobControlStore;
     let native_job_controls = Arc::new(
@@ -352,10 +358,10 @@ pub(crate) async fn build_application_runtime_with_policy(
     let initial_paused = native_job_controls.load_paused(host_id.as_str()).await?;
     let automation = application_automation::start_maintenance(
         profile_store,
-        config.automation.profile_usage_retention.clone(),
+        config.product.automation.profile_usage_retention.clone(),
         dream_memory_maintenance,
-        config.automation.dream_memory_maintenance.clone(),
-        talos_config::parse_timezone(&config.timezone)?,
+        config.product.automation.dream_memory_maintenance.clone(),
+        talos_config::parse_timezone(&config.common.timezone)?,
         initial_paused,
         loop_scan_enabled.then(|| Arc::downgrade(&service)),
     )
@@ -367,7 +373,7 @@ pub(crate) async fn build_application_runtime_with_policy(
     }
     let worker_failures = tokio::sync::watch::channel(None).0;
     let registration = if let (Some(worker), Some(worker_rpc), Some(runner)) =
-        (&worker, &worker_rpc, &config.agent_node.runner)
+        (&worker, &worker_rpc, &config.worker.registration)
     {
         let failures = worker_failures.clone();
         match talos_worker::RegisteredWorker::attach(
@@ -397,7 +403,9 @@ pub(crate) async fn build_application_runtime_with_policy(
     let worker_registration = Arc::new(tokio::sync::Mutex::new(registration));
     let host = Arc::new_cyclic(|host| super::application_host::ApplicationHost {
         self_weak: host.clone(),
-        computer_directory: Default::default(),
+        computer_directory: super::application_computer_directory::ComputerDirectory::new(
+            config.common.cloud.directory,
+        ),
         registration_retirement: Default::default(),
         #[cfg(feature = "relay-client")]
         product_router: talos_gateway_http::HttpServer::new(
@@ -432,7 +440,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         trusted_local_host: std::env::var_os("TALOS_DESKTOP_HOSTNAME").is_some()
             || (product_owner == talos_types::NodeProductOwner::Computer
                 && matches!(
-                    config.gateway.host.as_str(),
+                    config.server.gateway.host.as_str(),
                     "127.0.0.1" | "::1" | "localhost"
                 )),
         local_owner: Default::default(),
@@ -557,8 +565,8 @@ async fn build_product_stores(config: &Config, migration_dir: &Path) -> TalosRes
     let file_service = Arc::new(FileService::new(
         file_store.clone(),
         project_store_impl.clone(),
-        application_storage::build_file_operators(&config.storage.files)?,
-        config.storage.files.clone(),
+        application_storage::build_file_operators(&config.product.storage.files)?,
+        config.product.storage.files.clone(),
     )?);
     let agent_execution_store: Arc<dyn AgentExecutionStore> = session_store_impl.clone();
     let event_service = Arc::new(TimelineEventService::new(agent_execution_store.clone()));
@@ -609,9 +617,11 @@ pub(crate) async fn build_product_runtime(
             )),
         )
         .await;
-    let cloud = Arc::new(CloudAuthService::new(config.cloud.api_base_url.clone()));
+    let cloud = Arc::new(CloudAuthService::new(
+        config.common.cloud.api_base_url.clone(),
+    ));
     let auth_service: Arc<dyn AuthService> = cloud.clone();
-    let users: Arc<dyn UserService> = if config.gateway.auth {
+    let users: Arc<dyn UserService> = if config.server.gateway.auth {
         cloud
     } else {
         Arc::new(OpenModeUserService)

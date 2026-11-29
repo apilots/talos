@@ -11,7 +11,7 @@ impl ApplicationHost {
         actor: &RequestIdentity,
     ) -> TalosResult<()> {
         let store = YamlConfigStore::new(self.config.source_path());
-        let Some(runner) = store.load_agent_node()?.runner else {
+        let Some(runner) = store.load_worker_registration()? else {
             return Ok(());
         };
         if store.removed_registration_owner()?.as_deref() == Some(&actor.user_id)
@@ -38,8 +38,7 @@ impl ApplicationHost {
             let _retirement = self.registration_retirement.lock().await;
             let store = YamlConfigStore::new(self.config.source_path());
             if store
-                .load_agent_node()?
-                .runner
+                .load_worker_registration()?
                 .as_ref()
                 .is_none_or(|runner| runner.node_id != computer)
             {

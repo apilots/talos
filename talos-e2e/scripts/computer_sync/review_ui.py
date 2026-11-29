@@ -61,11 +61,11 @@ def capture(cluster):
         # Reopen the same saved management home in the actual Electron product;
         # never run two embedded Workers for the same persisted identity.
         desktop = cluster.desktops['Desktop-A']
-        desktop['host'].close()
+        desktop["host"].close()
         driver.call('desktop', 'launch', name='desktop', port=free_port(), mainPort=free_port(),
-                    home=str(desktop['home']), config=str(desktop['home'] / 'conf/talos.yaml'),
+                    home=str(desktop["home"]), config=str(desktop["home"] / 'conf/talos.yaml'),
                     resourceDir=str(ROOT), report=str(REPORT), spki='')
-        local = desktop['node']
+        local = desktop["node"]
         driver.call('desktop', 'wait', expression=f'Boolean(document.querySelector(\'aside [data-computer-id="{local}"][aria-pressed=true]\'))')
         require(driver.call('desktop', 'evaluate', expression='window.talos.workerIdentity().then(r=>r.data.nodeId)') == local,
                 'Native Desktop restart changed its Computer identity')

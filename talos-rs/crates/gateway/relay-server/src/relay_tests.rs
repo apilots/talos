@@ -40,7 +40,10 @@ impl Fixture {
         talos_store::migration::run_migrations(storage.pool(), &migrations)
             .await
             .unwrap();
-        let nodes = AgentNodeService::new(Arc::new(DatabaseAgentNodeStore::new(&storage)));
+        let nodes = AgentNodeService::new(
+            Arc::new(DatabaseAgentNodeStore::new(&storage)),
+            std::num::NonZeroU32::new(90).unwrap(),
+        );
         let owner = Actor::regular("alice");
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

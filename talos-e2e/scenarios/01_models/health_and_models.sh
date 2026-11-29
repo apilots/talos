@@ -32,14 +32,14 @@ import yaml
 payload = json.loads(os.environ["MODELS_DATA_JSON"])
 config = yaml.safe_load(Path(os.environ["CONFIG_PATH"]).read_text())
 models = payload["models"]
-expected = {"provider": config["llm"]["provider"], "id": config["llm"]["model"]}
+expected = {"provider": config["worker"]["llm"]["provider"], "id": config["worker"]["llm"]["model"]}
 assert payload["defaultModelSelection"]["modelRef"] == expected, payload
 assert any(model["provider"] == expected["provider"] and model["id"] == expected["id"] for model in models), expected
-inner = config["agent"]["inner_model"]
+inner = config["worker"]["agent"]["inner_model"]
 if inner is not None:
     assert any(model["provider"] == inner["provider"] and model["id"] == inner["id"] for model in models), inner
 assert {model["id"] for model in models if model["provider"] == "deepseek"} == {
-    model["id"] for model in config["llm"]["deepseek"]["models"]
+    model["id"] for model in config["worker"]["llm"]["deepseek"]["models"]
 }, models
 print(f"CASE default_model_selection PASS provider={expected['provider']} model={expected['id']} inner_model={inner['id'] if inner else None}")
 PY

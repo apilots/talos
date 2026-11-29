@@ -100,7 +100,7 @@ async fn verify_node_lifecycle(configuration: Configuration) {
         sessions.clone(),
         store.clone(),
     ));
-    let nodes = AgentNodeService::new(store.clone());
+    let nodes = AgentNodeService::new(store.clone(), std::num::NonZeroU32::new(90).unwrap());
     let created = nodes
         .create_node(
             &Actor::regular("user-1"),
@@ -213,7 +213,7 @@ async fn verify_node_lifecycle(configuration: Configuration) {
     coordinator.ensure_agent("default").await.unwrap();
     stop_control.cancel();
     control_task.await.unwrap().unwrap();
-    let restarted = AgentNodeService::new(store.clone());
+    let restarted = AgentNodeService::new(store.clone(), std::num::NonZeroU32::new(90).unwrap());
     let stop_restarted = CancellationToken::new();
     let control = control_server(&control_config, restarted, coordinator.clone(), sessions);
     let control_task = tokio::spawn(control.run(stop_restarted.clone()));

@@ -76,9 +76,9 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
             talos_config::DEFAULT_WORKSPACE_ID,
             server_workspace.path().to_path_buf(),
         ));
-    let mut agent_kernel = config.agent.kernel.clone();
+    let mut agent_kernel = config.worker.agent.kernel.clone();
     agent_kernel.timezone = "Pacific/Kiritimati".to_string();
-    config.agent.agents = vec![talos_config::AgentDefinitionConfig {
+    config.worker.agent.agents = vec![talos_config::AgentDefinitionConfig {
         id: "dream-agent".to_string(),
         name: "Dream Agent".to_string(),
         enabled: true,
@@ -87,14 +87,14 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
             kernel: agent_kernel.clone(),
         }),
     }];
-    config.llm.provider = "anthropic".to_string();
-    config.llm.model = "default-maintenance-model".to_string();
-    config.llm.anthropic.models = vec![
+    config.worker.llm.provider = "anthropic".to_string();
+    config.worker.llm.model = "default-maintenance-model".to_string();
+    config.worker.llm.anthropic.models = vec![
         talos_config::ProviderModelConfig {
             reasoning_replay: Default::default(),
             reasoning_efforts: None,
             request_parameters: Default::default(),
-            id: config.llm.model.clone(),
+            id: config.worker.llm.model.clone(),
             name: "Default maintenance model".to_string(),
             context_window: 32_768,
             reasoning: false,
@@ -117,7 +117,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
             cost: Default::default(),
         },
     ];
-    config.agent.inner_model = Some(ModelRef {
+    config.worker.agent.inner_model = Some(ModelRef {
         provider: "anthropic".to_string(),
         id: "inner-maintenance-model".to_string(),
     });
@@ -198,7 +198,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
             file_store,
             project_store.clone(),
             BTreeMap::from([("local".to_string(), file_operator)]),
-            config.storage.files.clone(),
+            config.product.storage.files.clone(),
         )
         .expect("file service"),
     );
@@ -215,22 +215,22 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
                 "worker-only",
                 workspace.path(),
             ));
-    worker_config.agent.kernel.timezone = agent_kernel.timezone.clone();
-    worker_config.llm = serde_json::from_value(serde_json::json!({
+    worker_config.worker.agent.kernel.timezone = agent_kernel.timezone.clone();
+    worker_config.worker.llm = serde_json::from_value(serde_json::json!({
         "provider":"worker-local", "model":"worker-default", "custom_providers":{
             "worker-local":{"name":"Worker local model","protocol":"chat","base_url":endpoint,"api_key":"worker-only-credential",
             "models":[{"id":"worker-default"},{"id":"worker-inner"}]}
         }
     })).unwrap();
-    worker_config.agent.inner_model = Some(ModelRef {
+    worker_config.worker.agent.inner_model = Some(ModelRef {
         provider: "worker-local".into(),
         id: "worker-inner".into(),
     });
-    config.llm.anthropic.api_key = None;
-    config.llm.anthropic.base_url = Some("http://127.0.0.1:9".into());
+    config.worker.llm.anthropic.api_key = None;
+    config.worker.llm.anthropic.base_url = Some("http://127.0.0.1:9".into());
     // The control plane need not instantiate the Agent that owns this Session.
-    config.agent.agents.clear();
-    config.agent.kernel.timezone = "Pacific/Honolulu".into();
+    config.worker.agent.agents.clear();
+    config.worker.agent.kernel.timezone = "Pacific/Honolulu".into();
     let worker = talos_worker::TalosWorker::build(
         worker_config
             .clone()
@@ -729,7 +729,7 @@ async fn seed_worker_turn(
         agent_id: "dream-agent".into(),
         session_id: session_id.into(),
         workspace: config
-            .resolve_workspace(&config.workspaces.default_workspace_id, user_id)
+            .resolve_workspace(&config.worker.workspaces.default_workspace_id, user_id)
             .unwrap(),
     };
     let journal = worker.execution_store();

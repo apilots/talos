@@ -57,7 +57,7 @@ pub(super) async fn verify(
     ).await.unwrap();
     let mut config_value: Value =
         serde_json::from_slice(&std::fs::read(hub_config).unwrap()).unwrap();
-    config_value["storage"]["path"] =
+    config_value["product"]["storage"]["path"] =
         json!(hub_config.parent().unwrap().join("replacement-hub.db"));
     std::fs::write(
         hub_config,
@@ -128,9 +128,10 @@ pub(super) async fn verify(
         .parent()
         .unwrap()
         .join("recovery-reader");
-    let mut reader_config = config(&home, &survivor.config.cloud.api_base_url);
-    reader_config.cloud.agent_base_url = survivor.config.cloud.agent_base_url.clone();
-    reader_config.cloud.agent_trusted_ca_file = survivor.config.cloud.agent_trusted_ca_file.clone();
+    let mut reader_config = config(&home, &survivor.config.common.cloud.api_base_url);
+    reader_config.common.cloud.agent_base_url = survivor.config.common.cloud.agent_base_url.clone();
+    reader_config.common.cloud.agent_trusted_ca_file =
+        survivor.config.common.cloud.agent_trusted_ca_file.clone();
     reader_config.sync = survivor.config.sync.clone();
     std::fs::write(
         reader_config.source_path(),

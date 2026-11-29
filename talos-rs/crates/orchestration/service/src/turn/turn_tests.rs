@@ -894,8 +894,8 @@ fn test_model_selection() -> ModelSelection {
 
 fn test_config() -> TalosConfig {
     let mut config = TalosConfig::default();
-    config.llm.model = "test-model".to_string();
-    config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
+    config.worker.llm.model = "test-model".to_string();
+    config.worker.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
         reasoning_replay: Default::default(),
         reasoning_efforts: None,
         request_parameters: Default::default(),

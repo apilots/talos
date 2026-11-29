@@ -9,7 +9,7 @@ fn identity_survives_restart_and_preserves_other_configuration() {
     let path = conf.join("talos.yaml");
     std::fs::write(
         &path,
-        "timezone: Asia/Shanghai\ncloud:\n  agent_base_url: https://agent.talos.love\n",
+        "common:\n  timezone: Asia/Shanghai\n  cloud:\n    agent_base_url: https://agent.talos.love\n",
     )
     .unwrap();
     let store = YamlConfigStore::new(path.clone());
@@ -27,7 +27,11 @@ fn identity_survives_restart_and_preserves_other_configuration() {
         .unwrap();
     let reopened = YamlConfigStore::new(path.clone());
     assert_eq!(
-        reopened.load_agent_node().unwrap().runner.unwrap().node_id,
+        reopened
+            .load_worker_registration()
+            .unwrap()
+            .unwrap()
+            .node_id,
         runner.node_id
     );
     assert!(!reopened.node_enrollment_pending().unwrap());
@@ -78,7 +82,7 @@ fn failed_credential_save_keeps_uuid_for_recovery() {
     assert!(reopened.node_enrollment_pending().unwrap());
     assert!(reopened.begin_node_enrollment(None).is_err());
     assert_eq!(
-        store.load_agent_node().unwrap().runner.unwrap().node_id,
+        store.load_worker_registration().unwrap().unwrap().node_id,
         "stable-uuid"
     );
     std::fs::remove_dir(&runner.credential_file).unwrap();
@@ -98,7 +102,7 @@ fn failed_credential_save_keeps_uuid_for_recovery() {
 fn sync_opt_out_survives_restart_without_changing_worker_or_endpoints() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("talos.yaml");
-    std::fs::write(&path, "timezone: Asia/Shanghai\nsync:\n  hub_endpoint: wss://127.0.0.1:9220/v1/sync\ncloud:\n  agent_base_url: https://127.0.0.1:9210\n").unwrap();
+    std::fs::write(&path, "sync:\n  hub_endpoint: wss://127.0.0.1:9220/v1/sync\ncommon:\n  timezone: Asia/Shanghai\n  cloud:\n    agent_base_url: https://127.0.0.1:9210\n").unwrap();
     let store = YamlConfigStore::new(path.clone());
     assert_eq!(store.load_sync().unwrap().enabled, None);
     store.save_sync_enabled(false).unwrap();
@@ -111,7 +115,10 @@ fn sync_opt_out_survives_restart_without_changing_worker_or_endpoints() {
     reopened.save_sync_enabled(true).unwrap();
     let root: serde_yaml::Value =
         serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    assert_eq!(root["cloud"]["agent_base_url"], "https://127.0.0.1:9210");
+    assert_eq!(
+        root["common"]["cloud"]["agent_base_url"],
+        "https://127.0.0.1:9210"
+    );
     assert_eq!(reopened.load_sync().unwrap().enabled, Some(true));
 }
 

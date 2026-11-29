@@ -34,15 +34,15 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
     let home = tempfile::tempdir().unwrap();
     let mut config = talos_config::Config::default()
         .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().into()));
-    config.workspaces = talos_config::WorkspaceConfig {
+    config.worker.workspaces = talos_config::WorkspaceConfig {
         default_workspace_id: "pc".into(),
         definitions: vec![talos_config::WorkspaceDefinition::new("pc", "worker-files")],
     };
-    config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
+    config.worker.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
         reasoning_replay: Default::default(),
         reasoning_efforts: None,
         request_parameters: Default::default(),
-        id: config.llm.model.clone(),
+        id: config.worker.llm.model.clone(),
         name: "Worker model".into(),
         context_window: 32_768,
         reasoning: false,
@@ -58,7 +58,7 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
         "---\nname: review\ndescription: Review node changes.\n---\n\nUse node evidence.",
     )
     .unwrap();
-    config.agent.kernel.plugins.roots = vec![talos_config::PluginRootConfig {
+    config.worker.agent.kernel.plugins.roots = vec![talos_config::PluginRootConfig {
         kind: talos_config::PluginRootKind::Skill,
         path: skill_root.display().to_string(),
         read_only: true,
@@ -70,7 +70,7 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
     .unwrap();
     let plugins = talos_service::PluginManagerService::with_manager(
         talos_plugin::PluginManager::with_state_store(
-            config.agent.kernel.plugins.clone(),
+            config.worker.agent.kernel.plugins.clone(),
             talos_plugin::PluginStateStore::new(home.path().join("plugins")),
         ),
     );

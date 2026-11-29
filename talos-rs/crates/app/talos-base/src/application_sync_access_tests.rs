@@ -7,7 +7,7 @@ pub(super) async fn verify_unconnected_remote_deletion(
     b: &TalosApplicationRuntime,
     actor: &talos_service::Actor,
 ) {
-    let computer = &b.config.agent_node.runner.as_ref().unwrap().node_id;
+    let computer = &b.config.worker.registration.as_ref().unwrap().node_id;
     b.service
         .start_turn(
             actor,

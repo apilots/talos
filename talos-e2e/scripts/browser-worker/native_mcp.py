@@ -19,8 +19,10 @@ page=ThreadingHTTPServer(('127.0.0.1',0),Page);threading.Thread(target=page.serv
 fixture.Fixture.browser_page_url=f'http://127.0.0.1:{page.server_port}/'
 home=Path(os.environ['TALOS_E2E_TMP_ROOT'])/('mcp-home-'+uuid.uuid4().hex[:8]);home.mkdir()
 config=fixture.config(home,fixture.free_port(),mock.server_port)
-config['gateway']['auth']=False;config['agent_node']={}
-config['cloud']['agent_base_url']='https://127.0.0.1:'+str(fixture.free_port())
+config["server"]["gateway"]["auth"]=False;config["server"]["control_plane"] = None
+config["worker"]["registration"] = None
+config["server"]["embedded_worker"] = True
+config["common"]["cloud"]["agent_base_url"]='https://127.0.0.1:'+str(fixture.free_port())
 conf=home/'talos.json';conf.write_text(json.dumps(config))
 env={k:os.environ[k] for k in ['PATH','TMPDIR','SYSTEMROOT','DISPLAY','XAUTHORITY','XDG_RUNTIME_DIR'] if k in os.environ}
 env.update(HOME=str(home),TALOS_HOME=str(home),TALOS_CONFIG=str(conf),TALOS_RESOURCE_DIR=str(ROOT),TALOS_SCENARIO_REPORT_DIR=str(fixture.REPORT),TALOS_APP_SERVER_BIN=os.environ.get('TALOS_E2E_APP_SERVER_BIN',str(ROOT/'talos-rs/target/debug/app-server')))

@@ -297,9 +297,9 @@ async fn test_channel_server_processes_events_and_replies() {
 #[test]
 fn test_telegram_dm_scope_is_loaded_from_config() {
     let mut config = Config::default();
-    config.channels.telegram.dm_scope = talos_config::DmScope::PerChannelPeer;
+    config.product.channels.telegram.dm_scope = talos_config::DmScope::PerChannelPeer;
     assert_eq!(
-        config.channels.telegram.dm_scope,
+        config.product.channels.telegram.dm_scope,
         talos_config::DmScope::PerChannelPeer
     );
 }

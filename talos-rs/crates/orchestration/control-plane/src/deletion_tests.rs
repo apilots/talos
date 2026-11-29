@@ -24,7 +24,10 @@ async fn fixture() -> (
     )
     .await
     .unwrap();
-    let service = AgentNodeService::new(Arc::new(DatabaseAgentNodeStore::new(&storage)));
+    let service = AgentNodeService::new(
+        Arc::new(DatabaseAgentNodeStore::new(&storage)),
+        std::num::NonZeroU32::new(90).unwrap(),
+    );
     service.register_embedded(true).await.unwrap();
     let created = service
         .create_node(

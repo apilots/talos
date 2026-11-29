@@ -429,8 +429,8 @@ async fn test_services_with_config(config: TalosConfig) -> TestServices {
 
 fn test_config() -> TalosConfig {
     let mut config = TalosConfig::default();
-    config.llm.model = "test-model".to_string();
-    config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
+    config.worker.llm.model = "test-model".to_string();
+    config.worker.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
         reasoning_replay: Default::default(),
         reasoning_efforts: None,
         request_parameters: Default::default(),
@@ -443,14 +443,14 @@ fn test_config() -> TalosConfig {
         input: Vec::new(),
         cost: Default::default(),
     }];
-    let mut alternate = config.llm.anthropic.models[0].clone();
+    let mut alternate = config.worker.llm.anthropic.models[0].clone();
     alternate.id = "alternate-model".into();
     alternate.reasoning = true;
     alternate.reasoning_efforts = Some(vec![
         talos_types::ReasoningEffort::Medium,
         talos_types::ReasoningEffort::High,
     ]);
-    config.llm.anthropic.models.push(alternate);
+    config.worker.llm.anthropic.models.push(alternate);
     config
 }
 
@@ -984,8 +984,8 @@ async fn spawn_supports_recursive_child_parent() {
 #[tokio::test]
 async fn child_admission_is_atomic_per_tree_and_releases_at_settlement() {
     let mut config = test_config();
-    config.agent.subagent_admission.max_depth = std::num::NonZeroUsize::MIN;
-    config.agent.subagent_admission.max_active_turns = std::num::NonZeroU32::MIN;
+    config.worker.agent.subagent_admission.max_depth = std::num::NonZeroUsize::MIN;
+    config.worker.agent.subagent_admission.max_active_turns = std::num::NonZeroU32::MIN;
     let services = test_services_with_config(config).await;
     *services.executor.hold_running_turn.lock().unwrap() = true;
     let parent = create_parent(&services).await;
@@ -1129,7 +1129,7 @@ async fn spawn_removes_child_when_turn_start_fails() {
 #[tokio::test]
 async fn dropped_spawn_removes_child_when_admission_is_rejected() {
     let mut config = test_config();
-    config.agent.subagent_admission.max_active_turns = std::num::NonZeroU32::MIN;
+    config.worker.agent.subagent_admission.max_active_turns = std::num::NonZeroU32::MIN;
     let services = test_services_with_config(config).await;
     let parent = create_parent(&services).await;
     let (_running, _) = create_running_child(&services, parent.clone()).await;

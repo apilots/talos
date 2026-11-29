@@ -29,7 +29,7 @@ def run(cluster):
         catalog = cluster.desktop('Desktop-A', 'model/list', {'nodeId': node})['models']
         require(any(model['name'] == marker for model in catalog), 'Owner model change was not published on target Worker')
         saved = yaml.safe_load((home / 'conf/talos.yaml').read_text())
-        require(any(model['name'] == marker for model in saved['llm'][cluster.model['provider']]['models']),
+        require(any(model['name'] == marker for model in saved["worker"]["llm"][cluster.model['provider']]['models']),
                 'Owner model change was not saved on target Worker')
         search = cluster.desktop('Desktop-B', 'config/get', {'nodeId': node, 'path': 'webSearch'})['config']
         updated = deepcopy(search)

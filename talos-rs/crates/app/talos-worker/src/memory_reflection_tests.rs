@@ -286,11 +286,11 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
     };
     let provider = Arc::new(ReflectionModel(std::sync::Mutex::new(Vec::new())));
     let mut config = talos_config::Config::default();
-    config.agent.inner_model = Some(talos_types::ModelRef {
+    config.worker.agent.inner_model = Some(talos_types::ModelRef {
         provider: "test".into(),
         id: "worker-inner-model".into(),
     });
-    config.llm = serde_json::from_value(serde_json::json!({
+    config.worker.llm = serde_json::from_value(serde_json::json!({
         "provider":"test", "model":"worker-inner-model", "custom_providers":{
             "test":{"name":"Test", "protocol":"chat", "base_url":"http://127.0.0.1:9",
             "models":[{"id":"worker-inner-model"}]}

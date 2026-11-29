@@ -8,7 +8,7 @@ fn startup_logging_keeps_early_settings_and_the_stable_default_file() {
     fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
     fs::write(
         &paths.config_file,
-        "logging:\n  level: debug\n  format: json\n  stdout: true\n",
+        "common:\n  logging:\n    level: debug\n    format: json\n    stdout: true\n",
     )
     .unwrap();
     let (config, timezone, warning) = startup_logging_config(
@@ -82,8 +82,8 @@ fn startup_and_full_loader_share_dotenv_and_process_placeholder_resolution() {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/talos-dev.yaml");
     let mut value: serde_json::Value =
         serde_yaml::from_str(&fs::read_to_string(&template).unwrap()).unwrap();
-    value["timezone"] = "${TALOS_FIX55_STARTUP_TIMEZONE}".into();
-    value["logging"]["level"] = "${TALOS_FIX55_STARTUP_LEVEL}".into();
+    value["common"]["timezone"] = "${TALOS_FIX55_STARTUP_TIMEZONE}".into();
+    value["common"]["logging"]["level"] = "${TALOS_FIX55_STARTUP_LEVEL}".into();
     fs::write(&paths.config_file, serde_yaml::to_string(&value).unwrap()).unwrap();
     let (logging, timezone, warning) = startup_logging_config(
         &paths,
@@ -92,9 +92,9 @@ fn startup_and_full_loader_share_dotenv_and_process_placeholder_resolution() {
     );
     assert!(warning.is_none());
     let full = loader::load_config_at(paths.config_file.clone(), paths.clone()).unwrap();
-    assert_eq!(timezone, full.timezone);
+    assert_eq!(timezone, full.common.timezone);
     assert_eq!(timezone, "America/New_York");
-    assert_eq!(logging.level, full.logging.level);
+    assert_eq!(logging.level, full.common.logging.level);
     assert_eq!(logging.level, "debug");
     let process_env = RuntimeEnv::load_from_iter(
         &paths.env_file,
@@ -105,12 +105,15 @@ fn startup_and_full_loader_share_dotenv_and_process_placeholder_resolution() {
     assert!(warning.is_none());
     let config: crate::Config = serde_json::from_value(value).unwrap();
     let resolved = loader::resolve_env_placeholders(config, &process_env).unwrap();
-    assert_eq!(timezone, resolved.timezone);
+    assert_eq!(timezone, resolved.common.timezone);
     assert_eq!(timezone, "Asia/Shanghai");
     crate::upgrade::upgrade_default_config_from_template(&paths, &template).unwrap();
     let saved: serde_json::Value =
         serde_yaml::from_str(&fs::read_to_string(&paths.config_file).unwrap()).unwrap();
-    assert_eq!(saved["timezone"], "${TALOS_FIX55_STARTUP_TIMEZONE}");
+    assert_eq!(
+        saved["common"]["timezone"],
+        "${TALOS_FIX55_STARTUP_TIMEZONE}"
+    );
     let (_, timezone, warning) = startup_logging_config(
         &paths,
         &paths.config_file,

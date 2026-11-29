@@ -22,6 +22,7 @@ pub(super) fn config(root: &Path) -> Config {
     let mut config = Config::default()
         .with_workspace_definition(talos_config::WorkspaceDefinition::new("default", root));
     config
+        .worker
         .agent
         .kernel
         .tools
@@ -132,6 +133,7 @@ async fn config_publication_wakes_the_single_task_and_changes_its_policy() {
     let root = tempfile::tempdir().unwrap();
     let mut config = config(root.path());
     config
+        .worker
         .agent
         .kernel
         .tools
@@ -158,6 +160,7 @@ async fn config_publication_wakes_the_single_task_and_changes_its_policy() {
     active
         .write()
         .unwrap()
+        .worker
         .agent
         .kernel
         .tools
@@ -196,6 +199,7 @@ async fn invalid_workspace_prefix_does_not_block_another_configured_root() {
     fs::write(&invalid_root, b"not a directory").unwrap();
     let mut config = config(&valid_root);
     config
+        .worker
         .workspaces
         .definitions
         .push(talos_config::WorkspaceDefinition::new(
@@ -211,7 +215,7 @@ async fn invalid_workspace_prefix_does_not_block_another_configured_root() {
 #[test]
 fn agents_cannot_bypass_the_execution_node_workspace_quota() {
     let config = Config::default();
-    let mut kernel = config.agent.kernel.clone();
+    let mut kernel = config.worker.agent.kernel.clone();
     assert!(validate_policy(&config, &kernel).is_ok());
     kernel.tools.bash.output_log.max_workspace_bytes *= 2;
     assert!(validate_policy(&config, &kernel)

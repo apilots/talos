@@ -12,11 +12,20 @@ fn test_product_configs_include_configured_provider_models() {
         let raw: serde_json::Value =
             serde_json::to_value(serde_yaml::from_str::<serde_yaml::Value>(&content).unwrap())
                 .unwrap();
-        let mut effective = serde_json::to_value(&config).unwrap();
-        for (section, field) in [("logging", "file"), ("storage", "connection_string")] {
-            effective[section].as_object_mut().unwrap().remove(field);
+        for owner in ["common", "product", "server", "worker", "sync"] {
+            assert!(raw.get(owner).is_some(), "{name} omits owner {owner}");
         }
-        effective["agent"]["kernel"]
+        let mut effective = serde_json::to_value(&config).unwrap();
+        for (owner, section, field) in [
+            ("common", "logging", "file"),
+            ("product", "storage", "connection_string"),
+        ] {
+            effective[owner][section]
+                .as_object_mut()
+                .unwrap()
+                .remove(field);
+        }
+        effective["worker"]["agent"]["kernel"]
             .as_object_mut()
             .unwrap()
             .remove("timezone");
@@ -28,6 +37,7 @@ fn test_product_configs_include_configured_provider_models() {
         );
         assert_eq!(
             config
+                .worker
                 .llm
                 .deepseek
                 .models
@@ -39,9 +49,9 @@ fn test_product_configs_include_configured_provider_models() {
                 ("deepseek-v4-pro", 1_048_576),
             ]
         );
-        assert_eq!(config.llm.model, "deepseek-flash", "{name}");
+        assert_eq!(config.worker.llm.model, "deepseek-flash", "{name}");
         assert_eq!(
-            config.agent.inner_model,
+            config.worker.agent.inner_model,
             Some(ModelRef {
                 provider: "deepseek".to_owned(),
                 id: "deepseek-flash".to_owned()
@@ -51,7 +61,7 @@ fn test_product_configs_include_configured_provider_models() {
         config
             .validate_runtime()
             .expect("bundled selections must resolve in their catalog");
-        for (_, provider) in config.llm.providers() {
+        for (_, provider) in config.worker.llm.providers() {
             assert_eq!(
                 provider.http_timeouts,
                 Some(ProviderHttpTimeouts::default()),
@@ -76,6 +86,7 @@ fn test_product_configs_include_configured_provider_models() {
             }
         }
         let qwen4 = config
+            .worker
             .llm
             .bailian
             .models
@@ -94,6 +105,7 @@ fn test_product_configs_include_configured_provider_models() {
             .validate_reasoning_effort(Some(ReasoningEffort::Max))
             .is_err());
         let openrouter_models = config
+            .worker
             .llm
             .openrouter
             .models
@@ -105,6 +117,7 @@ fn test_product_configs_include_configured_provider_models() {
         assert!(openrouter_models.contains(&("meta-llama/llama-3.3-70b-instruct:free", 131_072)));
         assert_eq!(
             config
+                .worker
                 .llm
                 .ollama
                 .models

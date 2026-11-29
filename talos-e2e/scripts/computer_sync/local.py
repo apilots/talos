@@ -14,8 +14,8 @@ try:
     env = cluster.config(cluster.server_home, {})
     path = Path(env['TALOS_CONFIG'])
     config = yaml.safe_load(path.read_text())
-    config['gateway']['auth'] = False
-    config['sync'] = {'enabled': False, 'hub_endpoint': f'wss://127.0.0.1:{cluster.rpc_port}/v1/sync'}
+    config["server"]["gateway"]["auth"] = False
+    config["sync"] = {'enabled': False, 'hub_endpoint': f'wss://127.0.0.1:{cluster.rpc_port}/v1/sync'}
     path.write_text(yaml.safe_dump(config, sort_keys=False))
     env['HOME'] = str(cluster.server_home)
     def start():

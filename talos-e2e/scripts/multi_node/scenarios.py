@@ -242,8 +242,8 @@ def workspace(cluster):
     usage = cluster.query('SELECT DISTINCT usage_kind FROM profile_turn_usage WHERE session_id=?', (session,))
     require({('memory',), ('dream',)} <= set(usage), f'Memory model usage not accounted on control plane: {usage}')
     worker_config = yaml.safe_load((cluster.nodes['alice-a']['home'] / 'conf/talos.yaml').read_text())
-    selected = worker_config['agent'].get('inner_model') or {
-        'provider': worker_config['llm']['provider'], 'id': worker_config['llm']['model']}
+    selected = worker_config["worker"]["agent"].get('inner_model') or {
+        'provider': worker_config["worker"]["llm"]["provider"], 'id': worker_config["worker"]["llm"]["model"]}
     recorded = cluster.query(
         "SELECT model_provider,model_id,last_request_id,total_tokens FROM profile_turn_usage WHERE session_id=? AND usage_kind='dream'",
         (session,))

@@ -18,13 +18,13 @@ use tower::ServiceExt;
 async fn runtime(label: &str, owner: NodeProductOwner) -> TalosApplicationRuntime {
     let mut config = Config::default();
     isolate_runtime_workspace(&mut config, label);
-    config.gateway.auth = false;
-    config.storage.connection_string = ":memory:".into();
-    config.llm.anthropic.api_key = None;
-    config.llm.anthropic.models = vec![provider_model(&config.llm.model)];
-    config.storage.files.preview_base_url = Some("https://preview.example.test/".into());
-    config.agent.kernel.plugins.sources.clear();
-    config.agent.kernel.plugins.roots.clear();
+    config.server.gateway.auth = false;
+    config.product.storage.connection_string = ":memory:".into();
+    config.worker.llm.anthropic.api_key = None;
+    config.worker.llm.anthropic.models = vec![provider_model(&config.worker.llm.model)];
+    config.product.storage.files.preview_base_url = Some("https://preview.example.test/".into());
+    config.worker.agent.kernel.plugins.sources.clear();
+    config.worker.agent.kernel.plugins.roots.clear();
     super::mcp_tests::save(&config);
     crate::application_runtime::build_application_runtime_with_policy(
         config,
@@ -711,7 +711,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
             .unwrap();
         let callback =
             reqwest::Url::parse(authorization.headers()["location"].to_str().unwrap()).unwrap();
-        let expected = reqwest::Url::parse(&server.config.cloud.agent_base_url).unwrap();
+        let expected = reqwest::Url::parse(&server.config.common.cloud.agent_base_url).unwrap();
         assert_eq!(callback.host_str(), expected.host_str());
         let mut wrong = callback.clone();
         let pairs: Vec<_> = wrong

@@ -8,11 +8,9 @@ use std::{
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_service::Actor;
 use talos_types::{NodeHealth, NodeInfo};
-const REFRESH_INTERVAL: Duration = Duration::from_secs(5);
-const MAX_AGE: Duration = Duration::from_secs(15);
-const RPC_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(crate) struct ComputerDirectory {
+    policy: talos_config::domains::cloud::ComputerDirectoryPolicy,
     accounts: RwLock<HashMap<String, AccountDirectory>>,
     slots: tokio::sync::Semaphore,
     publish: tokio::sync::Mutex<()>,
@@ -28,11 +26,12 @@ struct Observation {
     at: Instant,
     info: Option<NodeInfo>,
 }
-impl Default for ComputerDirectory {
-    fn default() -> Self {
+impl ComputerDirectory {
+    pub(crate) fn new(policy: talos_config::domains::cloud::ComputerDirectoryPolicy) -> Self {
         Self {
+            policy,
             accounts: RwLock::default(),
-            slots: tokio::sync::Semaphore::new(4),
+            slots: tokio::sync::Semaphore::new(usize::from(policy.max_concurrent_requests)),
             publish: tokio::sync::Mutex::new(()),
         }
     }
@@ -126,7 +125,9 @@ impl ComputerDirectory {
             };
             *info = live.clone();
         }
-        if observed.is_none_or(|value| value.at.elapsed() > MAX_AGE) {
+        if observed.is_none_or(|value| {
+            value.at.elapsed() > Duration::from_secs(u64::from(self.policy.max_age_seconds))
+        }) {
             info.health = NodeHealth::Unknown;
             info.available = false;
             info.lease_expires_at = None;
@@ -200,9 +201,22 @@ pub(crate) async fn maintain(
         host: host.clone(),
         account: actors.borrow().user_id.clone(),
     };
+    let refresh_interval = {
+        let Some(current) = host.upgrade() else {
+            return;
+        };
+        Duration::from_secs(u64::from(
+            current
+                .config
+                .common
+                .cloud
+                .directory
+                .refresh_interval_seconds,
+        ))
+    };
     let mut interval = tokio::time::interval_at(
-        tokio::time::Instant::now() + REFRESH_INTERVAL,
-        REFRESH_INTERVAL,
+        tokio::time::Instant::now() + refresh_interval,
+        refresh_interval,
     );
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -269,15 +283,20 @@ impl ApplicationHost {
         ) {
             // Request start cannot order remote commits. Resolve overlap against
             // Server while publication is serialized, including connection setup.
-            let current = tokio::time::timeout(RPC_TIMEOUT, async {
-                let token = actor.access_token.as_deref().ok_or_else(|| {
-                    TalosError::new(
-                        ErrorCode::Unauthenticated,
-                        "Computer management requires a signed-in account.",
-                    )
-                })?;
-                self.gateway_client().await?.get_node(token, id).await
-            })
+            let current = tokio::time::timeout(
+                Duration::from_secs(u64::from(
+                    self.config.common.cloud.directory.rpc_timeout_seconds,
+                )),
+                async {
+                    let token = actor.access_token.as_deref().ok_or_else(|| {
+                        TalosError::new(
+                            ErrorCode::Unauthenticated,
+                            "Computer management requires a signed-in account.",
+                        )
+                    })?;
+                    self.gateway_client().await?.get_node(token, id).await
+                },
+            )
             .await
             .map_err(|error| {
                 TalosError::from_source(
@@ -367,7 +386,9 @@ impl ApplicationHost {
                 .await
                 .expect("directory semaphore");
             let page = tokio::time::timeout(
-                RPC_TIMEOUT,
+                Duration::from_secs(u64::from(
+                    self.config.common.cloud.directory.rpc_timeout_seconds,
+                )),
                 client.list_computers(
                     verified.access_token.as_deref().expect("verified token"),
                     cursor,

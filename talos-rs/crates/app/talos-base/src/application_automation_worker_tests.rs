@@ -22,17 +22,20 @@ fn config(home: &Path) -> Config {
     paths.ensure_base_dirs().unwrap();
     let mut config = config.with_runtime_paths(paths);
     config.apply_derived_paths();
-    config.gateway.auth = true;
-    config.agent_node.control_plane = None;
-    config.agent_node.runner = None;
+    config.server.gateway.auth = true;
+    config.server.control_plane = None;
+    config.worker.registration = None;
     persist(&config);
     config
 }
 
 fn persist(config: &Config) {
     let mut persisted = serde_json::to_value(config).unwrap();
-    persisted["logging"].as_object_mut().unwrap().remove("file");
-    persisted["storage"]
+    persisted["common"]["logging"]
+        .as_object_mut()
+        .unwrap()
+        .remove("file");
+    persisted["product"]["storage"]
         .as_object_mut()
         .unwrap()
         .remove("connection_string");
@@ -96,19 +99,19 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
         tls_private_key_file: key.clone(),
     };
     let mut owner_config = config(&home.path().join("owner"));
-    owner_config.agent_node.control_plane = Some(control_config.clone());
-    owner_config.agent_node.embedded_worker = false;
-    owner_config.agent.agents = vec![talos_config::AgentDefinitionConfig {
+    owner_config.server.control_plane = Some(control_config.clone());
+    owner_config.server.embedded_worker = false;
+    owner_config.worker.agent.agents = vec![talos_config::AgentDefinitionConfig {
         id: "default".into(),
         name: "Routing identity".into(),
         enabled: false,
         description: None,
         provider: None,
     }];
-    owner_config.agent.inner_model = None;
-    owner_config.llm = Default::default();
-    owner_config.cloud.agent_base_url = format!("https://{ingress}");
-    owner_config.cloud.agent_trusted_ca_file = Some(cert.clone());
+    owner_config.worker.agent.inner_model = None;
+    owner_config.worker.llm = Default::default();
+    owner_config.common.cloud.agent_base_url = format!("https://{ingress}");
+    owner_config.common.cloud.agent_trusted_ca_file = Some(cert.clone());
     persist(&owner_config);
     let runtime = crate::build_application_runtime_with_migration_dir(
         owner_config,
@@ -185,7 +188,7 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
         talos_fs::WriteOptions::default().with_permissions(talos_fs::FilePermissions::unix(0o600)),
     )
     .unwrap();
-    worker_config.agent_node.runner = Some(AgentNodeRunnerConfig {
+    worker_config.worker.registration = Some(AgentNodeRunnerConfig {
         transport: Some(transport),
         node_id: node_id.clone(),
         control_plane_endpoint: endpoint,

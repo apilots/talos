@@ -51,8 +51,11 @@ pub(super) async fn available(runtime: &crate::TalosApplicationRuntime, server: 
 pub(super) fn save(config: &Config) {
     fs::create_dir_all(config.talos_paths().conf_dir).unwrap();
     let mut document = serde_json::to_value(config).unwrap();
-    document["logging"].as_object_mut().unwrap().remove("file");
-    document["storage"]
+    document["common"]["logging"]
+        .as_object_mut()
+        .unwrap()
+        .remove("file");
+    document["product"]["storage"]
         .as_object_mut()
         .unwrap()
         .remove("connection_string");
@@ -116,12 +119,12 @@ fn unreadable_credentials_publish_a_failed_server_status() {
 async fn application_plugin_changes_and_config_reload_publish_after_commit() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "mcp-management");
-    config.gateway.auth = false;
-    config.storage.connection_string = ":memory:".into();
-    config.llm.anthropic.models = vec![provider_model(&config.llm.model)];
-    config.llm.anthropic.api_key = None;
-    config.agent.kernel.plugins.sources.clear();
-    config.agent.kernel.plugins.roots.clear();
+    config.server.gateway.auth = false;
+    config.product.storage.connection_string = ":memory:".into();
+    config.worker.llm.anthropic.models = vec![provider_model(&config.worker.llm.model)];
+    config.worker.llm.anthropic.api_key = None;
+    config.worker.agent.kernel.plugins.sources.clear();
+    config.worker.agent.kernel.plugins.roots.clear();
     save(&config);
     let runtime =
         build_application_runtime_with_migration_dir(config.clone(), &test_migrations_dir())

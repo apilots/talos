@@ -112,7 +112,7 @@ impl ApplicationHost {
         if store.removed_registration_owner()?.is_some() {
             return Ok("embedded".into());
         }
-        let Some(runner) = store.load_agent_node()?.runner else {
+        let Some(runner) = store.load_worker_registration()? else {
             return Ok("embedded".into());
         };
         use talos_store::node::AgentNodeStore;
@@ -144,7 +144,7 @@ impl ApplicationHost {
             return Ok(true);
         }
         let store = YamlConfigStore::new(self.config.source_path());
-        let Some(runner) = store.load_agent_node()?.runner else {
+        let Some(runner) = store.load_worker_registration()? else {
             return Ok(actor.role == talos_auth::UserRole::Admin);
         };
         let node = match self
@@ -187,7 +187,7 @@ impl ApplicationHost {
     ) -> TalosResult<()> {
         let store = YamlConfigStore::new(self.config.source_path());
         if store.removed_registration_owner()?.as_deref() == Some(&actor.user_id) {
-            if let Some(runner) = store.load_agent_node()?.runner {
+            if let Some(runner) = store.load_worker_registration()? {
                 #[cfg(feature = "sync")]
                 let has_alias = self
                     .sync
@@ -258,7 +258,7 @@ impl ApplicationHost {
             .is_none_or(talos_worker::RegisteredWorker::is_finished);
         if (!owner_matches || finished) && self.can_enroll_local_worker(actor).await? {
             let name = std::env::var("TALOS_DESKTOP_HOSTNAME")
-                .unwrap_or_else(|_| self.config.agent.name.clone());
+                .unwrap_or_else(|_| self.config.worker.agent.name.clone());
             let enrollment = super::desktop_worker::WorkerEnrollment {
                 host: self,
                 config: &self.config,

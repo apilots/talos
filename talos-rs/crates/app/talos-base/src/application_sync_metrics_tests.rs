@@ -193,8 +193,8 @@ pub(super) async fn verify(
     actor: &talos_service::Actor,
     gateway_http_port: u16,
 ) {
-    let a_id = &a.config.agent_node.runner.as_ref().unwrap().node_id;
-    let b_id = &b.config.agent_node.runner.as_ref().unwrap().node_id;
+    let a_id = &a.config.worker.registration.as_ref().unwrap().node_id;
+    let b_id = &b.config.worker.registration.as_ref().unwrap().node_id;
     wait_for("authenticated Computer presence observations", async || {
         a.service.sync_metrics(actor).await.is_ok_and(|metrics| {
             [a_id, b_id].iter().all(|id| {

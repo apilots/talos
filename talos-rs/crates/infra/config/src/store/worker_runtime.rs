@@ -20,10 +20,9 @@ impl YamlConfigStore {
         let root_map = root
             .as_mapping_mut()
             .ok_or_else(|| TalosError::internal("Config root is not a YAML mapping."))?;
-        let talos = nested_mapping(root_map, "talos")?;
-        let worker = nested_mapping(talos, "worker")?;
-        let runtime = worker
-            .get_mut("runtime")
+        let server = nested_mapping(root_map, "server")?;
+        let runtime = server
+            .get_mut("managed_workers")
             .and_then(Value::as_mapping_mut)
             .ok_or_else(|| TalosError::internal("The Server runtime configuration is missing."))?;
         let before = previous.connection(next.kind);
@@ -108,7 +107,7 @@ impl YamlConfigStore {
             )?;
         }
         if previous_policy.idle_timeout_seconds != next_policy.idle_timeout_seconds {
-            let policy = nested_mapping(nested_mapping(talos, "server")?, "runtime")?;
+            let policy = nested_mapping(server, "runtime")?;
             set_changed(
                 policy,
                 "idle_timeout_seconds",

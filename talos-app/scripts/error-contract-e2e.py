@@ -100,23 +100,20 @@ def run():
         home = artifacts / name
         home.mkdir()
         config = yaml.safe_load((ROOT / "conf/talos-dev.yaml").read_text())
-        fixture = {
-            "workspaces": {"default_workspace_id": "default", "definitions": [{"workspace_id": "default", "root_prefix": "workspace"}]},
-            "gateway": {"host": "127.0.0.1", "port": gateway_port, "auth": False},
-            "llm": {"provider": "openai", "model": "error-fixture", "openai": {
-                "api_key": "dummy-fixture-key", "base_url": f"http://127.0.0.1:{provider.server_port}/v1",
-                "protocol": "chat", "models": [{"id": "error-fixture", "name": "Error Fixture",
-                    "context_window": 32768, "input": ["text"], "reasoning": False}],
-            }},
-            "agent": {"name": "talos", "inner_model": {"provider": "openai", "id": "error-fixture"}, "kernel": {
-                "plugins": {"sources": [], "roots": []}, "mcp": {"servers": []},
-                "output": {"max_tokens": 1024, "upper_limit": 2048},
-            }},
+        config["server"]["gateway"].update(host="127.0.0.1", port=gateway_port, auth=False)
+        config["worker"]["llm"] = {
+            "provider": "error-fixture", "model": "error-fixture", "custom_providers": {
+                "error-fixture": {"name": "Error fixture", "protocol": "chat",
+                    "api_key": "dummy-fixture-key", "base_url": f"http://127.0.0.1:{provider.server_port}/v1",
+                    "models": [{"id": "error-fixture", "name": "Error Fixture",
+                        "context_window": 32768, "input": ["text"], "reasoning": False}]},
+            },
         }
-        config["gateway"].update(fixture["gateway"])
-        config["llm"] = fixture["llm"]
-        config["agent"]["inner_model"] = fixture["agent"]["inner_model"]
-        config["agent"]["kernel"].update(fixture["agent"]["kernel"])
+        config["worker"]["agent"]["inner_model"] = {"provider": "error-fixture", "id": "error-fixture"}
+        config["worker"]["agent"]["kernel"].update({
+            "plugins": {"sources": [], "roots": []},
+            "output": {"max_tokens": 1024, "upper_limit": 2048},
+        })
         (home / "talos.yaml").write_text(json.dumps(config))
         (home / ".env").write_text("")
         return {"PATH": os.environ["PATH"], "HOME": str(home), "TALOS_HOME": str(home),

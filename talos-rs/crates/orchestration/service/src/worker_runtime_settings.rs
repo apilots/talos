@@ -31,7 +31,7 @@ impl TalosService {
     ) -> TalosResult<WorkerRuntimeSettingsResponse> {
         require_admin(actor)?;
         self.nodes.server()?;
-        let saved = if active.talos.worker.runtime.is_some() {
+        let saved = if active.server.managed_workers.is_some() {
             active.reload()?
         } else {
             active.clone()
@@ -67,8 +67,8 @@ impl TalosService {
                 let saved = load_saved(active)?;
                 let (candidate, inline) = candidate(saved.clone(), request)?;
                 let target_changed = runtime_changed(
-                    active.talos.worker.runtime.as_ref(),
-                    candidate.talos.worker.runtime.as_ref(),
+                    active.server.managed_workers.as_ref(),
+                    candidate.server.managed_workers.as_ref(),
                 );
                 let response = settings(active, &candidate);
                 if target_changed && has_instances {
@@ -86,24 +86,23 @@ impl TalosService {
                     })?;
                     write_pasted_kubeconfig(&active.talos_paths(), reference, &contents)?;
                 }
-                let persisted = if previous != runtime
-                    || saved.talos.server.runtime != candidate.talos.server.runtime
-                {
-                    YamlConfigStore::new(active.source_path()).save_worker_runtime_selection(
-                        previous,
-                        runtime,
-                        &saved.talos.server.runtime,
-                        &candidate.talos.server.runtime,
-                    )
-                } else {
-                    Ok(())
-                };
+                let persisted =
+                    if previous != runtime || saved.server.runtime != candidate.server.runtime {
+                        YamlConfigStore::new(active.source_path()).save_worker_runtime_selection(
+                            previous,
+                            runtime,
+                            &saved.server.runtime,
+                            &candidate.server.runtime,
+                        )
+                    } else {
+                        Ok(())
+                    };
                 if let Err(error) = persisted {
                     // Replacement can succeed before directory sync fails.
                     let pending = active.reload().map_or(true, |disk| {
                         runtime_changed(
-                            active.talos.worker.runtime.as_ref(),
-                            disk.talos.worker.runtime.as_ref(),
+                            active.server.managed_workers.as_ref(),
+                            disk.server.managed_workers.as_ref(),
                         )
                     });
                     return Ok((Err(error), pending));
@@ -137,19 +136,18 @@ fn configured_runtime(config: &Config) -> TalosResult<&WorkerRuntimeConfig> {
         )
     };
     config
-        .talos
-        .worker
-        .runtime
+        .server
+        .managed_workers
         .as_ref()
         .ok_or_else(unconfigured)
 }
 
 fn settings(active: &Config, saved: &Config) -> WorkerRuntimeSettingsResponse {
-    let runtime = saved.talos.worker.runtime.as_ref();
-    let policy = &saved.talos.server.runtime;
-    let restart_required = runtime_changed(active.talos.worker.runtime.as_ref(), runtime)
-        || (runtime.is_some() && &active.talos.server.runtime != policy);
-    let active = active.talos.worker.runtime.as_ref();
+    let runtime = saved.server.managed_workers.as_ref();
+    let policy = &saved.server.runtime;
+    let restart_required = runtime_changed(active.server.managed_workers.as_ref(), runtime)
+        || (runtime.is_some() && &active.server.runtime != policy);
+    let active = active.server.managed_workers.as_ref();
     let backend = |config: &WorkerRuntimeConfig| match config.kind {
         WorkerRuntimeKind::DockerEngine => WorkerRuntimeBackend::DockerEngine,
         WorkerRuntimeKind::Kubernetes => WorkerRuntimeBackend::Kubernetes,
@@ -273,7 +271,7 @@ fn candidate(
     };
     if let Some(edits) = edits {
         if let Some(idle_timeout_seconds) = edits.idle_timeout_seconds {
-            config.talos.server.runtime.idle_timeout_seconds = idle_timeout_seconds;
+            config.server.runtime.idle_timeout_seconds = idle_timeout_seconds;
         }
         if let Some(worker) = edits.worker {
             let connection = WorkerConnectionConfig {
@@ -291,7 +289,7 @@ fn candidate(
             }
         }
     }
-    config.talos.worker.runtime = Some(runtime);
+    config.server.managed_workers = Some(runtime);
     Ok((config, inline))
 }
 
@@ -338,7 +336,8 @@ fn edit_kubernetes(
 
 async fn preflight(active: &Config, candidate: &Config, inline: Option<&str>) -> TalosResult<()> {
     let mut config = active.clone();
-    config.talos = candidate.talos.clone();
+    config.server.managed_workers = candidate.server.managed_workers.clone();
+    config.server.runtime = candidate.server.runtime.clone();
     config.validate_runtime()?;
     let runtime = configured_runtime(candidate)?;
     read_worker_trusted_ca(runtime.connection(runtime.kind).trusted_ca_file.as_deref())?;

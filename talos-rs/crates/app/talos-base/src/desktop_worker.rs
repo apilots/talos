@@ -96,7 +96,7 @@ impl WorkerEnrollment<'_> {
             }
             _ => None,
         };
-        let previous_runner = self.store.load_agent_node()?.runner;
+        let previous_runner = self.store.load_worker_registration()?;
         if recover_node_id.is_some() {
             if let Some(worker) = active.take() {
                 worker.shutdown().await?;
@@ -142,8 +142,8 @@ impl WorkerEnrollment<'_> {
             .as_ref()
             .map(AgentNodeRunnerConfig::transport)
             != config
-                .agent_node
-                .runner
+                .worker
+                .registration
                 .as_ref()
                 .map(AgentNodeRunnerConfig::transport)
         {
@@ -167,8 +167,8 @@ impl WorkerEnrollment<'_> {
                     self.execution,
                     self.rpc.clone(),
                     config
-                        .agent_node
-                        .runner
+                        .worker
+                        .registration
                         .as_ref()
                         .expect("prepared identity"),
                     self.host.product_owner,
@@ -180,12 +180,12 @@ impl WorkerEnrollment<'_> {
                 .await?,
             );
         }
-        let runner = config.agent_node.runner.expect("prepared identity");
+        let runner = config.worker.registration.expect("prepared identity");
         Ok(DesktopWorkerIdentityResponse {
             system_info: self.execution.system_info().clone(),
             node_id: Some(runner.node_id),
             control_plane_endpoint: Some(runner.control_plane_endpoint),
-            control_plane_trusted_ca_pem: control_plane_trusted_ca_pem(&config.cloud)?,
+            control_plane_trusted_ca_pem: control_plane_trusted_ca_pem(&config.common.cloud)?,
         })
     }
 
@@ -205,7 +205,7 @@ impl WorkerEnrollment<'_> {
                         "Log in before enrolling this computer",
                     )
                 })?;
-            if saved.cloud_api_base_url != self.config.cloud.api_base_url {
+            if saved.cloud_api_base_url != self.config.common.cloud.api_base_url {
                 return Err(TalosError::new(
                     ErrorCode::Unauthenticated,
                     "Saved login belongs to another authentication service",
@@ -289,8 +289,8 @@ impl WorkerEnrollment<'_> {
                 "Desktop enrollment requires the configuration in TALOS_HOME/conf/talos.yaml",
             ));
         }
-        let endpoint = config.cloud.agent_base_url.clone();
-        let mut existing = self.store.load_agent_node()?.runner;
+        let endpoint = config.common.cloud.agent_base_url.clone();
+        let mut existing = self.store.load_worker_registration()?;
         let central = self.host.product_owner == talos_types::NodeProductOwner::Server;
         let direct_endpoint = central.then(|| endpoint.clone());
         let mut transport_changed = false;
@@ -416,7 +416,7 @@ impl WorkerEnrollment<'_> {
                 .talos_paths()
                 .conf_dir
                 .join(format!("{}.credential", node.node_id)),
-            trusted_ca_file: config.cloud.agent_trusted_ca_file.clone(),
+            trusted_ca_file: config.common.cloud.agent_trusted_ca_file.clone(),
         });
         if let Some(credential) = credential {
             if credential.node_id != node.node_id {
@@ -449,7 +449,7 @@ impl WorkerEnrollment<'_> {
                 )
                 .await?;
         }
-        config.agent_node.runner = Some(runner);
+        config.worker.registration = Some(runner);
         Ok(config)
     }
 }
@@ -458,7 +458,7 @@ async fn enrollment_gateway(
     config: &Config,
     runner: Option<&AgentNodeRunnerConfig>,
 ) -> TalosResult<AgentNodeClient> {
-    let endpoint = &config.cloud.agent_base_url;
+    let endpoint = &config.common.cloud.agent_base_url;
     if runner.is_some_and(|runner| &runner.control_plane_endpoint != endpoint) {
         return Err(TalosError::new(
             ErrorCode::Conflict,
@@ -467,7 +467,7 @@ async fn enrollment_gateway(
     }
     let ca_file = runner
         .and_then(|runner| runner.trusted_ca_file.as_ref())
-        .or(config.cloud.agent_trusted_ca_file.as_ref());
+        .or(config.common.cloud.agent_trusted_ca_file.as_ref());
     let trust = ca_file
         .map(std::fs::read)
         .transpose()

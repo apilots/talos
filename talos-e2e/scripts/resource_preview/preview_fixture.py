@@ -69,13 +69,13 @@ class PreviewCluster(ContractAuthCluster):
         env = super().config(home, node_config)
         path = Path(env['TALOS_CONFIG'])
         config = yaml.safe_load(path.read_text())
-        config['agent']['inner_model'] = self.model
-        config['storage']['files']['preview_base_url'] = f'http://preview.localhost:{self.http_port}/'
+        config["worker"]["agent"]["inner_model"] = self.model
+        config["product"]["storage"]["files"]["preview_base_url"] = f'http://preview.localhost:{self.http_port}/'
         # Explicit disposable opt-in; product deployment defaults stay unchanged.
         if self.format_opt_ins:
             cases = json.loads((Path(__file__).resolve().parents[2] / 'fixtures/resource-preview/manifest.json').read_text())
-            config['storage']['files']['allowed_mime_types'] = sorted(set(config['storage']['files']['allowed_mime_types']) | {case['mime'] for case in cases})
-        config['llm'].update(provider=self.model['provider'], model=self.model['id'], custom_providers={
+            config["product"]["storage"]["files"]["allowed_mime_types"] = sorted(set(config["product"]["storage"]["files"]["allowed_mime_types"]) | {case['mime'] for case in cases})
+        config["worker"]["llm"].update(provider=self.model['provider'], model=self.model['id'], custom_providers={
             self.model['provider']: {'name': 'Preview acceptance upstream', 'protocol': 'chat',
                 'api_key': 'loopback-fixture', 'base_url': f'http://127.0.0.1:{self.upstream.server_port}/v1',
                 'models': [{'id': self.model['id'], 'name': 'Preview model', 'context_window': 131072,

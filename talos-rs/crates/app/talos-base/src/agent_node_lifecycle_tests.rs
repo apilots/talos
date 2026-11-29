@@ -31,7 +31,7 @@ impl Fixture {
         .await
         .unwrap();
         let store = Arc::new(DatabaseAgentNodeStore::new(&storage));
-        let nodes = AgentNodeService::new(store.clone());
+        let nodes = AgentNodeService::new(store.clone(), std::num::NonZeroU32::new(90).unwrap());
         let sessions = Arc::new(DatabaseSessionStore::new(storage).await.unwrap());
         let publisher = RemoteNodePublisher {
             coordinator_id: uuid::Uuid::new_v4().to_string(),
@@ -215,7 +215,10 @@ async fn outbound_registration_renews_without_publishing_and_preserves_uuid_on_r
     ));
 
     // A new control service uses persisted identity and credentials, but has no live connection.
-    let restarted_nodes = AgentNodeService::new(fixture.store.clone());
+    let restarted_nodes = AgentNodeService::new(
+        fixture.store.clone(),
+        std::num::NonZeroU32::new(90).unwrap(),
+    );
     let restarted_publisher = RemoteNodePublisher {
         coordinator_id: uuid::Uuid::new_v4().to_string(),
         connections: Arc::default(),

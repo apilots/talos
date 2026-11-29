@@ -202,7 +202,7 @@ def capture(playwright, process, endpoint, base, node_id, report, stage):
                 page.evaluate("([id, node]) => { location.hash = '/sessions/' + encodeURIComponent(id) + '?computerId=' + encodeURIComponent(node) }", [additional_session, talo_node])
                 page.get_by_text('TALO_CHAT_OK', exact=True).wait_for(timeout=30000)
                 saved = data(http(base + '/v1/sessions/' + additional_session))['session']
-                assert saved['sessionKind'] == 'talo' and saved['nodeId'] == talo_node
+                assert saved["sessionKind"] == 'talo' and saved["nodeId"] == talo_node
 
                 def completed_additional_turn():
                     turns = data(http(base + '/v1/sessions/' + additional_session + '/history?limit=10'))['data']

@@ -143,7 +143,7 @@ acceptance. Follow the real-model selection contract in
 image-capable DeepSeek model and the lowest supported reasoning setting in the
 normal product model selector (`deepseek-flash`, `light`; verify its
 provider mapping is `low`). Record both the execution Worker's selection and the
-management Server's independent `agent.inner_model` selection; changing the
+management Server's independent `worker.agent.inner_model` selection; changing the
 Session model does not change the auxiliary title/memory model. Keep synthetic
 and real-provider evidence separate. Read and scroll the public `talos.love`
 website, then inspect actual model-generated

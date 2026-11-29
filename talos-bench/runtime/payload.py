@@ -50,7 +50,7 @@ def model_configuration(selected_model, config, dotenv=None, *, reasoning_effort
     provider, separator, model = selected_model.partition(":")
     if not separator or not provider or not model:
         raise ValueError("Select a Talos model as provider:model")
-    configured = yaml.safe_load(Path(config).read_text())["llm"]
+    configured = yaml.safe_load(Path(config).read_text())["worker"]["llm"]
     llm = {"provider": provider, "model": model}
     if provider in configured.get("custom_providers", {}):
         connection = configured["custom_providers"][provider]
