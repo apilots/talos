@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "@/shared/i18n/setup";
 import { ContributorsEmbedView } from "./ContributorsEmbedView";
+
+const external = vi.hoisted(() => vi.fn<() => Promise<void>>());
+vi.mock("@/shared/lib/open-external", () => ({ openExternalUrl: external }));
 
 let mockDesktopBridge: unknown = undefined;
 
@@ -15,6 +18,7 @@ vi.mock("@/shared/api/desktop-client", () => ({
 describe("ContributorsEmbedView", () => {
   afterEach(() => {
     cleanup();
+    external.mockReset();
     mockDesktopBridge = undefined;
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
@@ -149,4 +153,13 @@ describe("ContributorsEmbedView", () => {
     );
     errorSpy.mockRestore();
   });
+  it("uses the existing external-browser capability and reports opening failures", async () => {
+    external.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Unavailable"));
+    render(<ContributorsEmbedView locale="en" uiTheme="dark" />);
+    fireEvent.click(screen.getByRole("link", { name: "Open in browser" }));
+    await waitFor(() => expect(external).toHaveBeenCalledWith("https://talos.love/contributors"));
+    fireEvent.click(screen.getByRole("link", { name: "Open in browser" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Could not open the contributors page in your browser.");
+  });
+
 });
