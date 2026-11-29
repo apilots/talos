@@ -238,3 +238,27 @@ version conflicts. Update Docker defaults when the new release becomes latest.
 If main has not advanced yet, start the next development version in a separate
 commit. Keep the released tag immutable.
 Protocol/data upgrades also follow [Deployment](../../deploy/README.md#data-upgrades-and-rollback).
+
+## Official contributor update notification
+
+After `publish` has completed asset publication and verified the published release
+notes, the `notify-official` job sends a `talos-release` repository dispatch to
+`apilots/talos-official` with `client_payload.release_tag`. The website generates
+a contributor-data/card PR for human review; notification never merges or deploys
+that PR. Install the receiver from `apilots/talos-official#14` on the website's
+`main` branch before relying on this notification.
+
+Set the **Talos repository** Actions secret `TALOS_OFFICIAL_DISPATCH_TOKEN` to a
+fine-grained token with access only to `apilots/talos-official` and **Contents:
+write** (the repository-dispatch endpoint's required permission). The default
+Talos `GITHUB_TOKEN` cannot write to another repository. Do not grant source
+repository write, organization administration, or website deployment permissions.
+Keep token rotation with the repository's other deployment credentials.
+
+A missing token or rejected dispatch fails only the notification job; the already
+published immutable release remains published. After fixing authorization, rerun
+the failed notification job, or manually dispatch **Sync shipped contributor
+credits** on the website with that release tag. Do not rebuild or overwrite the
+release to retry notification. The website receiver is idempotent and preserves
+an existing review PR. Follow its README for the review, translation and merge
+workflow and its separate Cloudflare production build.

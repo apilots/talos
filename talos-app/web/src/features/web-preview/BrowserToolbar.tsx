@@ -50,7 +50,19 @@ export function BrowserToolbar({ source, onRefresh, refreshDisabled, children, s
 }
 
 /** Opaque sandbox: no product origin, top navigation, credentials or Desktop bridge. */
-export function BrowserFrame({ url, title, surface }: { url: string; title: string; surface?: BrowserSurface }) {
+export function BrowserFrame({
+  url,
+  title,
+  surface,
+  sandbox = "allow-scripts allow-forms",
+  allow,
+}: {
+  url: string;
+  title: string;
+  surface?: BrowserSurface;
+  sandbox?: string;
+  allow?: string;
+}) {
   if (surface?.native) return <div ref={surface.element} role="region" aria-label={title} className="relative min-h-0 flex-1 bg-white" />;
-  return <iframe className="min-h-0 flex-1 border-0 bg-white" referrerPolicy="no-referrer" sandbox="allow-scripts allow-forms" src={url} title={title} />;
+  return <iframe allow={allow} className="min-h-0 flex-1 border-0 bg-white" referrerPolicy="no-referrer" sandbox={sandbox} src={url} title={title} />;
 }

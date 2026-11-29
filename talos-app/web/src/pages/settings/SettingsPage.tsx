@@ -4,6 +4,7 @@ import { connectionScope } from "@/shared/store/connection-scope";
 import { useTranslation } from "react-i18next";
 import { Navigate, useParams } from "react-router-dom";
 
+import { ContributorsEmbedView } from "@/features/contributors";
 import {
   SettingsPersonalizationSection,
   SettingsAppearanceSection,
@@ -114,6 +115,10 @@ export function SettingsPage() {
                 setDraft={setDraft}
                 setLocale={setLocale}
               />
+            ) : null}
+
+            {activeSection === "contributors" ? (
+              <ContributorsEmbedView locale={locale} uiTheme={uiTheme} />
             ) : null}
           </div>
         </div>

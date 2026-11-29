@@ -922,3 +922,24 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" > "${published_release}"
           jq -j '.body' "${published_release}" > "${published_body}"
           cmp release-body.md "${published_body}"
+
+  notify-official:
+    name: Notify official website
+    needs: [prepare, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Notify official website of the published release
+        env:
+          GH_TOKEN: ${{ secrets.TALOS_OFFICIAL_DISPATCH_TOKEN }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${GH_TOKEN}" ]]; then
+            echo "::error::Set TALOS_OFFICIAL_DISPATCH_TOKEN with Contents: write on apilots/talos-official to notify the website." >&2
+            exit 1
+          fi
+          jq -n --arg tag "${RELEASE_TAG}" \
+            '{event_type: "talos-release", client_payload: {release_tag: $tag}}' \
+            | gh api --method POST repos/apilots/talos-official/dispatches --input -

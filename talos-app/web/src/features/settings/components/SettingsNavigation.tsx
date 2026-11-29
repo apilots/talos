@@ -2,6 +2,7 @@ import { selectionClasses } from "@/shared/ui/controlStyles";
 import type { LucideIcon } from "lucide-react";
 import {
   ArrowLeft,
+  Award,
   Bot,
   Boxes,
   Brush,
@@ -65,6 +66,10 @@ const advancedNavigation: SettingsNavigationItem[] = [
   { id: "server", icon: ServerCog },
 ];
 
+const aboutNavigation: SettingsNavigationItem[] = [
+  { id: "contributors", icon: Award },
+];
+
 export function SettingsNavigation({ activeSection, canManageConfig, canManageRuntime, canOpenAccount }: SettingsNavigationProps) {
   const { t } = useTranslation(["settings", "common"]);
   const [accountOpenError, setAccountOpenError] = useState(false);
@@ -118,6 +123,13 @@ export function SettingsNavigation({ activeSection, canManageConfig, canManageRu
           canOpenAccount={canOpenAccount}
           items={advancedNavigation.filter((item) => canManageRuntime || item.id !== "runtime")}
           label={t("settings:navigation.advanced")}
+          onAccountClick={openAccount}
+        />
+        <NavigationGroup
+          activeSection={activeSection}
+          canOpenAccount={canOpenAccount}
+          items={aboutNavigation}
+          label={t("settings:navigation.about")}
           onAccountClick={openAccount}
         />
       </nav>

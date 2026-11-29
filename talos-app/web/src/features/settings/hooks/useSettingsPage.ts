@@ -12,7 +12,8 @@ export type SettingsSection =
   | "web-search"
   | "mcp-servers"
   | "runtime"
-  | "server";
+  | "server"
+  | "contributors";
 
 const settingsSections: SettingsSection[] = [
   "profile",
@@ -24,6 +25,7 @@ const settingsSections: SettingsSection[] = [
   "mcp-servers",
   "runtime",
   "server",
+  "contributors",
 ];
 
 export function isSettingsSection(section?: string): section is SettingsSection {
