@@ -46,6 +46,16 @@
         "cli"
       ],
       "checks": []
+    },
+    "exec_image_evidence.sh": {
+      "commands": [
+        "cargo",
+        "protoc"
+      ],
+      "binaries": [
+        "cli"
+      ],
+      "checks": []
     }
   }
 }

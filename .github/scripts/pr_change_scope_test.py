@@ -290,6 +290,15 @@ class ChangeScopeTests(unittest.TestCase):
             task = next(task for task in tasks if '05_cli/exec_unattended.sh' in task['cases'])
             self.assertIn('cli', task['binaries'])
 
+    def test_image_evidence_changes_select_the_real_cli_journey(self):
+        for path in ('talos-rs/crates/action/tools/src/tools/read.rs',
+                     'talos-rs/crates/common/llm/provider/src/protocol_provider.rs',
+                     'talos-rs/apps/tui/src/cli/trajectory.rs',
+                     'talos-e2e/scripts/exec_image_evidence.py'):
+            tasks = plan([path])['categories']['tui']['scenarios']['include']
+            case = next(task for task in tasks if '05_cli/exec_image_evidence.sh' in task['cases'])
+            self.assertIn('cli', case['binaries'])
+
     def test_shared_plugin_cli_fixture_selects_both_worker_consumers(self):
         result = plan(['talos-e2e/scripts/plugin_cli.py'])
         for category, case, binaries in [

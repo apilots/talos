@@ -185,7 +185,8 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
         command = [str(binary), "exec", "--dangerously-skip-permissions",
                    "--model", f"{provider}:{model}", "--trajectory", str(logs / "talos-trajectory.json")]
         if options.include_content:
-            command.extend(("--transcript", str(logs / "talos-transcript.json")))
+            command.extend(("--transcript", str(logs / "talos-transcript.json"),
+                            "--events", str(logs / "talos-events.jsonl")))
         metadata = {
             "model": f"{provider}:{model}",
             "reasoning_effort": model_config.get("reasoning_effort"),

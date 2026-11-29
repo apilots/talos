@@ -146,6 +146,13 @@ refused, and recovers the Session after SIGKILL. Run it with
 `just e2e-case 05_cli/exec_unattended`. The native ARM64 Harbor smoke trial
 is documented in [Talos Agent benchmarks](../talos-bench/README.md).
 
+`05_cli/exec_image_evidence` drives the real CLI with a controlled Chat model.
+It reads a local PNG through the sandbox and File owner, verifies the image bytes
+in the next model request, checks text-only model rejection, archives an HTTP 502
+warning with its request ID, and kills an active CLI process after a completed
+tool call to verify flushed native event evidence. Run it with
+`just e2e-case 05_cli/exec_image_evidence`.
+
 Plugin lifecycle has two secretless entry-point cases. Run
 `just e2e-case 09_app_server/plugin_api_lifecycle` for the Desktop UI's App Server
 API. It covers catalog search, document reads, and Skill and MCP management.

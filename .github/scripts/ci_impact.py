@@ -93,6 +93,7 @@ BROWSER_CASES = (WORKSPACE_CASES['webui'] | WORKSPACE_CASES['desktop']
 RUNNING_TURN_TARGET = 'case:09_app_server/running_turn'
 TUI_TARGET = 'case:08_tui/controlled_chat'
 EXEC_TARGET = 'case:05_cli/exec_unattended'
+IMAGE_EVIDENCE_TARGET = 'case:05_cli/exec_image_evidence'
 PLUGIN_CLI_TARGET = 'case:05_cli/plugin_lifecycle'
 PLUGIN_API_TARGET = 'case:09_app_server/plugin_api_lifecycle'
 MEDIA_OWNERS = ('desktop-media', 'desktop-ipc', 'desktop-server-requests', 'ipc-guard',
@@ -186,7 +187,7 @@ class Impact:
         self.targets['webui'].update(WORKSPACE_CASES['webui'] | {RUNNING_TURN_TARGET})
         for category, cases in PREVIEW_CASES.items():
             self.targets[category].update(cases)
-        self.targets['tui'].update({TUI_TARGET, AUTOMATION_TUI_TARGET, EXEC_TARGET, PLUGIN_CLI_TARGET})
+        self.targets['tui'].update({TUI_TARGET, AUTOMATION_TUI_TARGET, EXEC_TARGET, IMAGE_EVIDENCE_TARGET, PLUGIN_CLI_TARGET})
         self.targets['webui'].add(AUTOMATION_WEB_TARGET)
         self.installer = self.mcp = self.harness = True
 
@@ -243,6 +244,11 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
             owner = rust.owner(path)
             if owner:
                 direct_rust.add(owner)
+                if owner == 'talos-llm-provider' or path.startswith((
+                        'talos-rs/apps/tui/src/cli/',
+                        'talos-rs/crates/action/tools/src/tools/read',
+                        'talos-rs/crates/action/tools/src/runtimes/fs_read')):
+                    result.targets['tui'].add(IMAGE_EVIDENCE_TARGET)
                 if path.startswith('talos-rs/apps/tui/src/cli/'):
                     result.targets['tui'].add(PLUGIN_CLI_TARGET)
                 if owner == 'talos-plugin':
@@ -328,6 +334,9 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
             elif path.startswith('talos-e2e/scenarios/23_browser_container/'):
                 for category, cases in CONTAINER_CASES.items():
                     result.targets[category].update(cases - {OWNER_CONTROLS_TARGET})
+            elif path in ('talos-e2e/scripts/exec_image_evidence.py',
+                          'talos-e2e/scenarios/05_cli/exec_image_evidence.sh'):
+                result.targets['tui'].add(IMAGE_EVIDENCE_TARGET)
             elif path in ('talos-e2e/scripts/exec_unattended.py',
                           'talos-e2e/scenarios/05_cli/exec_unattended.sh'):
                 result.targets['tui'].add(EXEC_TARGET)
@@ -336,7 +345,7 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                         'talos-e2e/scenarios/05_cli/requirements.json'):
                 result.targets['tui'].add(PLUGIN_CLI_TARGET)
                 if path == 'talos-e2e/scenarios/05_cli/requirements.json':
-                    result.targets['tui'].add(EXEC_TARGET)
+                    result.targets['tui'].update({EXEC_TARGET, IMAGE_EVIDENCE_TARGET})
                 if path == 'talos-e2e/scripts/plugin_cli.py':
                     result.targets['desktop'].update(CONTAINER_CASES['desktop'])
             elif path in ('talos-e2e/scripts/plugin_fixture.py',

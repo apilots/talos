@@ -163,6 +163,7 @@ async fn execute_exec_command(
     let trace_file = cmd.trajectory.as_ref().map(File::create_new).transpose()?;
     let transcript_file = cmd.transcript.as_ref().map(File::create_new).transpose()?;
     let mut observation = ExecObservation::new(transcript_file.is_some());
+    observation.journal = cmd.events.as_ref().map(File::create_new).transpose()?;
     let result = execute_turn(client.clone(), cmd, &mut observation).await;
     eprintln!(
         "TALOS_EXEC_METRICS {}",
@@ -345,7 +346,7 @@ async fn render_timeline_events(
                 event.identity.session_id.clone(),
                 event.identity.turn_id.clone(),
             ));
-            observation.record(event);
+            observation.record(event)?;
         }
         match render_event(
             &envelope,

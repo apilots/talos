@@ -8,20 +8,30 @@ from harbor.models.trajectories import (
 )
 from harbor.utils.trajectory_validator import TrajectoryValidator
 
-from payload import cli_log_lines, run_metrics
+from payload import cli_log_lines, interrupted_events, run_metrics
 
 
 def export_atif(logs):
     run = json.loads((logs / "talos-run.json").read_text())
     failed = run["exit_code"] != 0
-    trace = json.loads((logs / "talos-trajectory.json").read_text())
-    transcript = json.loads((logs / "talos-transcript.json").read_text())
+    interrupted = run["exit_code"] is None or run["exit_code"] < 0
+    if interrupted:
+        events = interrupted_events(logs)
+        trace = {"identity": events[0]["identity"]}
+        transcript = [event["payload"]["data"]["block"] for event in events
+                      if event["payload"]["type"] == "messageBlockCompleted"]
+    else:
+        events = []
+        trace = json.loads((logs / "talos-trajectory.json").read_text())
+        transcript = json.loads((logs / "talos-transcript.json").read_text())
     steps = []
     calls = {}
     current = None
 
     for block in transcript:
         kind = block["content"]["type"]
+        if kind not in ("userContent", "toolCall", "toolResult", "assistantText", "reasoning"):
+            continue
         data = block["content"]["data"]
         if kind == "toolResult":
             step = calls[data["callId"]]
@@ -68,13 +78,17 @@ def export_atif(logs):
         raise ValueError(
             "The Talos transcript must start with user content and include agent content on success"
         )
-    usage = (run_metrics(cli_log_lines(logs)) or {}).get("usage", {})
+    metrics = run_metrics(cli_log_lines(logs))
+    if metrics is None:
+        metrics = next((event["payload"]["data"] for event in reversed(events)
+                        if event["payload"]["type"] == "metricsUpdated"), None)
+    usage = (metrics or {}).get("usage", {})
     trajectory = Trajectory(
         session_id=trace["identity"]["sessionId"],
         agent=Agent(name="talos", version=run["version"], model_name=run["model"].replace(":", "/", 1)),
         steps=steps,
         extra={"talos_exit_code": run["exit_code"],
-               "talos_execution_status": "interrupted" if run["exit_code"] is None else "failed"}
+               "talos_execution_status": "interrupted" if interrupted else "failed"}
         if failed else None,
         final_metrics=FinalMetrics(
             total_steps=len(steps),

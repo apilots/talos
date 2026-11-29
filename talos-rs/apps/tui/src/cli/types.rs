@@ -70,6 +70,11 @@ pub(crate) struct ExecCmd {
     #[arg(long, value_name = "FILE", requires = "trajectory")]
     pub(crate) transcript: Option<std::path::PathBuf>,
 
+    /// Append canonical lifecycle, completed-block and usage Agent events as JSONL.
+    /// Content is opt-in; completed lines remain available if the process is killed.
+    #[arg(long, value_name = "FILE")]
+    pub(crate) events: Option<std::path::PathBuf>,
+
     /// Idempotency key forwarded as client_request_id. A repeat returns the original turn.
     #[arg(long)]
     pub(crate) request_id: Option<String>,

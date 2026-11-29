@@ -14,6 +14,7 @@ use talos_sdk::{
 #[derive(Default)]
 pub(super) struct ExecObservation {
     pub(super) metrics: Option<AgentRunMetrics>,
+    pub(super) journal: Option<File>,
     terminal: Option<AgentTurnRef>,
     content: Option<Transcript>,
 }
@@ -32,7 +33,22 @@ impl ExecObservation {
         }
     }
 
-    pub(super) fn record(&mut self, event: &AgentEvent) {
+    pub(super) fn record(&mut self, event: &AgentEvent) -> std::io::Result<()> {
+        if let Some(file) = &mut self.journal {
+            if matches!(
+                event.payload,
+                AgentEventPayload::TurnStarted(_)
+                    | AgentEventPayload::MessageBlockCompleted(_)
+                    | AgentEventPayload::MetricsUpdated(_)
+                    | AgentEventPayload::TurnCompleted(_)
+                    | AgentEventPayload::TurnFailed(_)
+            ) {
+                let mut line = serde_json::to_vec(event)?;
+                line.push(b'\n');
+                file.write_all(&line)?;
+                file.flush()?;
+            }
+        }
         match &event.payload {
             AgentEventPayload::MetricsUpdated(metrics) => self.metrics = Some(metrics.clone()),
             AgentEventPayload::TurnCompleted(_) | AgentEventPayload::TurnFailed(_) => {
@@ -43,6 +59,7 @@ impl ExecObservation {
         if let Some(transcript) = self.content.as_mut() {
             transcript.record(event);
         }
+        Ok(())
     }
 
     pub(super) async fn write_exports(
