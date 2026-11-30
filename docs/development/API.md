@@ -41,7 +41,7 @@ Run the owning generators and update build inputs as described in [Generated art
 ## Execution capture capacity
 
 Sealed execution capture metadata is limited to 1 MiB, and individual execution
-events to 2 MiB. Store admission and protobuf encoding and decoding use the same
-protocol constants. Workers and execution-history consumers must be upgraded
+events to 2 MiB minus the 1 KiB page-envelope reserve. Store admission and
+protobuf encoding and decoding use the same protocol constants. Workers and execution-history consumers must be upgraded
 together to transfer captures above the former 256 KiB boundary. The existing
 2 MiB page bound continues to apply to the complete encoded page.

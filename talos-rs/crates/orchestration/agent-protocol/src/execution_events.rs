@@ -67,8 +67,9 @@ pub struct AgentSessionEventsResult {
 }
 
 pub const MAX_EXECUTION_CAPTURE_BYTES: usize = 1024 * 1024;
-pub const MAX_EXECUTION_EVENT_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_EXECUTION_PAGE_BYTES: usize = 2 * 1024 * 1024;
+// Reserve the page envelope so every admitted event can advance its replay cursor.
+pub const MAX_EXECUTION_EVENT_BYTES: usize = MAX_EXECUTION_PAGE_BYTES - 1024;
 pub const MAX_EXECUTION_PAGE_EVENTS: usize = 256;
 
 /// Complete typed input accepted by the execution owner, including the chosen
