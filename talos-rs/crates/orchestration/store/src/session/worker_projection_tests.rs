@@ -763,3 +763,6 @@ async fn product_goal_binding_does_not_change_the_original_worker_provenance() {
 
 #[path = "worker_projection_rebuild_tests.rs"]
 mod rebuild;
+
+#[path = "agent_execution_query_tests.rs"]
+mod query_tests;
