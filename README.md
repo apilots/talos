@@ -115,13 +115,11 @@ Install the latest terminal release:
 curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh
 ```
 
-The installer detects Linux (x86_64 or arm64) or macOS Apple Silicon, downloads that GitHub release asset, verifies `checksums.txt`, and installs `talos` to `~/.local/bin` without sudo. Follow the printed `PATH` hint when the command is not found yet. Pin a release by setting `TALOS_VERSION` for the installer shell:
-
-```bash
-curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | TALOS_VERSION=0.1.19 sh
-```
-
-Platforms and paths: [TUI installer](deploy/install/README.md).
+The installer supports Linux (x86_64 or arm64) and macOS (Apple Silicon).
+It verifies the release archive against `checksums.txt` and installs the
+`talos` launcher in `~/.local/bin` without sudo. Follow the printed
+`PATH` hint if the command is not found. For system requirements or to
+select a specific TUI version, see the [TUI installer guide](deploy/install/README.md).
 
 ## Quick start
 
