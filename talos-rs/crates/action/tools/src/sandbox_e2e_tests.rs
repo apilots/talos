@@ -127,7 +127,7 @@ async fn dispatch(
 
 #[cfg(unix)]
 #[tokio::test]
-#[ignore = "run through the output_logs E2E case"]
+#[ignore = "https://github.com/apilots/talos/issues/228: run through the output_logs E2E case"]
 async fn worker_tool_path() {
     use crate::WorkerToolEnvironment;
     use std::os::unix::fs::{symlink, PermissionsExt};
@@ -211,7 +211,7 @@ fi
 }
 
 #[tokio::test]
-#[ignore = "run through the output_logs E2E case"]
+#[ignore = "https://github.com/apilots/talos/issues/228: run through the output_logs E2E case"]
 async fn bash_output_logs() {
     let workspace = tempfile::tempdir().unwrap();
     let (sandbox, _) = sandbox();
@@ -463,7 +463,7 @@ fn outside_process_root() -> tempfile::TempDir {
 }
 
 #[tokio::test]
-#[ignore = "run through the sandbox E2E group"]
+#[ignore = "https://github.com/apilots/talos/issues/228: run through the sandbox E2E group"]
 async fn provider_preflight() {
     let root = tempfile::tempdir().expect("workspace must be created");
     let (sandbox, sink) = sandbox();
@@ -500,7 +500,7 @@ async fn provider_preflight() {
 }
 
 #[tokio::test]
-#[ignore = "run through the sandbox E2E group"]
+#[ignore = "https://github.com/apilots/talos/issues/228: run through the sandbox E2E group"]
 async fn process_runtime() {
     let root = tempfile::tempdir().expect("workspace must be created");
     let (sandbox, sink) = sandbox();
@@ -544,7 +544,7 @@ async fn process_runtime() {
 }
 
 #[tokio::test]
-#[ignore = "run through the sandbox E2E group"]
+#[ignore = "https://github.com/apilots/talos/issues/228: run through the sandbox E2E group"]
 async fn bash_terminal_status() {
     let root = tempfile::tempdir().expect("workspace must be created");
     let (sandbox, sink) = sandbox();
@@ -607,7 +607,7 @@ async fn bash_terminal_status() {
 }
 
 #[tokio::test]
-#[ignore = "run through the sandbox E2E group"]
+#[ignore = "https://github.com/apilots/talos/issues/228: run through the sandbox E2E group"]
 async fn process_filesystem() {
     let workspace = tempfile::tempdir().expect("workspace must be created");
     let outside = outside_process_root();
@@ -656,7 +656,7 @@ async fn process_filesystem() {
 
 #[cfg(unix)]
 #[tokio::test]
-#[ignore = "run through the sandbox E2E group"]
+#[ignore = "https://github.com/apilots/talos/issues/228: run through the sandbox E2E group"]
 async fn escape_attempts() {
     let workspace = tempfile::tempdir().expect("workspace must be created");
     let outside = outside_process_root();
@@ -691,7 +691,7 @@ async fn escape_attempts() {
 }
 
 #[tokio::test]
-#[ignore = "run through the sandbox E2E group"]
+#[ignore = "https://github.com/apilots/talos/issues/228: run through the sandbox E2E group"]
 async fn network_policy() {
     let workspace = tempfile::tempdir().expect("workspace must be created");
     let enabled_listener = TcpListener::bind("127.0.0.1:0").expect("listener must bind");
@@ -758,7 +758,7 @@ async fn network_policy() {
 }
 
 #[tokio::test]
-#[ignore = "run through the sandbox E2E group"]
+#[ignore = "https://github.com/apilots/talos/issues/228: run through the sandbox E2E group"]
 async fn file_tools() {
     let workspace = tempfile::tempdir().expect("workspace must be created");
     let outside = tempfile::tempdir().expect("outside root must be created");
@@ -961,7 +961,7 @@ async fn file_tools() {
 }
 
 #[tokio::test]
-#[ignore = "run through the sandbox E2E group"]
+#[ignore = "https://github.com/apilots/talos/issues/228: run through the sandbox E2E group"]
 async fn full_access_control() {
     let workspace = tempfile::tempdir().expect("workspace must be created");
     let outside = tempfile::tempdir().expect("outside root must be created");
@@ -1023,7 +1023,7 @@ async fn full_access_control() {
 }
 
 #[tokio::test]
-#[ignore = "run through the sandbox E2E group"]
+#[ignore = "https://github.com/apilots/talos/issues/228: run through the sandbox E2E group"]
 async fn approve_for_me_risk() {
     let workspace = tempfile::tempdir().expect("workspace must be created");
     let (sandbox, sink) = sandbox();
@@ -1145,7 +1145,7 @@ async fn approve_for_me_risk() {
 }
 
 #[tokio::test]
-#[ignore = "run through the sandbox E2E group"]
+#[ignore = "https://github.com/apilots/talos/issues/228: run through the sandbox E2E group"]
 async fn no_silent_fallback() {
     let workspace = tempfile::tempdir().expect("workspace root must be created");
     let outside = tempfile::tempdir().expect("outside root must be created");

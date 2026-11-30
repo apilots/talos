@@ -289,7 +289,7 @@ async fn process_capture_lock_survives_gc_and_releases_after_crash() {
 }
 
 #[tokio::test]
-#[ignore = "Subprocess fixture invoked by process_capture_lock_survives_gc_and_releases_after_crash"]
+#[ignore = "https://github.com/apilots/talos/issues/230: subprocess fixture invoked by process_capture_lock_survives_gc_and_releases_after_crash"]
 async fn capture_process_fixture() {
     let root = PathBuf::from(std::env::var_os("TALOS_TEST_OUTPUT_LOG_WORKSPACE").unwrap());
     let mut log = writer(&root, settings()).await.unwrap();

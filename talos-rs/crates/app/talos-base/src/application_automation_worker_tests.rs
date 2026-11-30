@@ -51,25 +51,25 @@ fn address() -> std::net::SocketAddr {
 }
 
 #[tokio::test]
-#[ignore = "requires controlled automation model; run 09_app_server/automation_e2e"]
+#[ignore = "https://github.com/apilots/talos/issues/227: requires controlled automation model; 09_app_server/automation_e2e was removed, use 24_automation/01_session_automation"]
 async fn automation_worker_business_direct() {
     run(AgentNodeTransport::Direct, Finish::Complete).await;
 }
 
 #[tokio::test]
-#[ignore = "requires controlled automation model; run 09_app_server/automation_e2e"]
+#[ignore = "https://github.com/apilots/talos/issues/227: requires controlled automation model; 09_app_server/automation_e2e was removed, use 24_automation/01_session_automation"]
 async fn automation_worker_business_outbound() {
     run(AgentNodeTransport::Outbound, Finish::Complete).await;
 }
 
 #[tokio::test]
-#[ignore = "requires controlled automation model; run 24_automation/01_session_automation"]
+#[ignore = "https://github.com/apilots/talos/issues/227: requires controlled automation model; run 24_automation/01_session_automation"]
 async fn automation_worker_business_websocket_interrupt() {
     run(AgentNodeTransport::Outbound, Finish::Interrupt).await;
 }
 
 #[tokio::test]
-#[ignore = "requires controlled automation model; run 24_automation/01_session_automation"]
+#[ignore = "https://github.com/apilots/talos/issues/227: requires controlled automation model; run 24_automation/01_session_automation"]
 async fn automation_worker_business_outbound_survives_owner_shutdown() {
     run(AgentNodeTransport::Outbound, Finish::OwnerShutdown).await;
 }
