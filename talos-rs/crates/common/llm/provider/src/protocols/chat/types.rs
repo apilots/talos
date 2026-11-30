@@ -343,6 +343,8 @@ pub struct ChatCompletionModelBlocks {
     pub reasoning_keys: &'static [&'static str],
     pub segment_after_boundary: bool,
     pub ignore_empty_text: bool,
+    /// Suppress whitespace-only text-alias reasoning deltas without trimming accepted text.
+    pub ignore_whitespace_reasoning: bool,
     pub ignore_reasoning_after_assistant: bool,
     pub reasoning_format: ChatReasoningStreamFormat,
 }
@@ -355,18 +357,7 @@ impl ChatCompletionModelBlocks {
             reasoning_keys: &["reasoning", "reasoning_content"],
             segment_after_boundary: false,
             ignore_empty_text: false,
-            ignore_reasoning_after_assistant: false,
-            reasoning_format: ChatReasoningStreamFormat::TextAliases,
-        }
-    }
-
-    pub fn deepseek() -> Self {
-        Self {
-            provider_name: "DeepSeek".to_string(),
-            item_prefix: "deepseek".to_string(),
-            reasoning_keys: &["reasoning_content"],
-            segment_after_boundary: false,
-            ignore_empty_text: true,
+            ignore_whitespace_reasoning: false,
             ignore_reasoning_after_assistant: false,
             reasoning_format: ChatReasoningStreamFormat::TextAliases,
         }
@@ -379,6 +370,7 @@ impl ChatCompletionModelBlocks {
             reasoning_keys: &[],
             segment_after_boundary: false,
             ignore_empty_text: true,
+            ignore_whitespace_reasoning: false,
             ignore_reasoning_after_assistant: false,
             reasoning_format: ChatReasoningStreamFormat::StructuredDetails,
         }
@@ -391,6 +383,7 @@ impl ChatCompletionModelBlocks {
             reasoning_keys: &["thinking", "reasoning"],
             segment_after_boundary: false,
             ignore_empty_text: true,
+            ignore_whitespace_reasoning: false,
             ignore_reasoning_after_assistant: false,
             reasoning_format: ChatReasoningStreamFormat::TextAliases,
         }

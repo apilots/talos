@@ -145,7 +145,7 @@ fn test_bailian_attachment_validation_accepts_images_and_rejects_files() {
 #[tokio::test]
 async fn test_stream_model_blocks_maps_chat_completion_chunks() {
     let body = concat!(
-        "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"think\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\" think \\n\"}}]}\n\n",
         "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n",
         "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\"\"}}]}}]}\n\n",
         "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\":\\\"/tmp/a\\\"}\"}}]}}]}\n\n",
@@ -187,8 +187,8 @@ async fn test_stream_model_blocks_maps_chat_completion_chunks() {
     assert!(events.iter().any(|event| matches!(
         event,
         ModelBlockStreamEvent::ReasoningCompleted { output }
-            if output.display_text == vec!["think".to_string()]
-                && output.continuation == Some(ReasoningContinuation::Text("think".to_string()))
+            if output.display_text == vec![" think \n".to_string()]
+                && output.continuation == Some(ReasoningContinuation::Text(" think \n".to_string()))
     )));
     assert!(events.iter().any(|event| matches!(
         event,
@@ -370,7 +370,10 @@ async fn test_stream_model_blocks_segments_reasoning_after_tool_boundary() {
 async fn test_stream_model_blocks_ignores_empty_text_chunks() {
     let body = concat!(
         "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\" \"}}]}\n\n",
         "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"\\n\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\" \"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\\n\"}}]}\n\n",
         "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"visible\"}}]}\n\n",
         "data: [DONE]\n\n"
     )
@@ -405,6 +408,19 @@ async fn test_stream_model_blocks_ignores_empty_text_chunks() {
         ModelBlockStreamEvent::BlockDelta { delta: ModelBlockDelta::AssistantText { delta }, .. }
             if delta == "visible"
     )));
+    assert_eq!(
+        events
+            .iter()
+            .filter_map(|event| match event {
+                ModelBlockStreamEvent::BlockDelta {
+                    delta: ModelBlockDelta::AssistantText { delta },
+                    ..
+                } => Some(delta.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
+        vec![" ", "\n", "visible"]
+    );
 }
 
 #[tokio::test]
@@ -774,4 +790,26 @@ fn legacy_budget_models_reject_maximum_effort() {
     assert!(BailianProvider::build_request(request, false)
         .unwrap_err()
         .is_code(ErrorCode::InvalidRequest));
+}
+
+#[tokio::test]
+async fn empty_assistant_content_does_not_open_a_text_block() {
+    let body = concat!(
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"}}]}\n\n",
+        "data: [DONE]\n\n"
+    )
+    .to_string();
+    let base_url = spawn_sse_server(body).await;
+    let provider = BailianProvider::new(BailianConfig::new("test-key").with_base_url(base_url));
+    let events = collect_model_events(
+        provider
+            .stream_model_blocks(ChatRequest::new_user("test", "fixture-model"))
+            .await
+            .expect("stream should start"),
+    )
+    .await;
+    assert!(!events.iter().any(|event| matches!(
+        event, ModelBlockStreamEvent::BlockStarted(started)
+            if started.kind == ModelBlockKind::AssistantText
+    )));
 }

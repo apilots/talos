@@ -2,6 +2,7 @@ use super::{
     ChatCompletionReasoningDetail, ChatCompletionResponseMessage, ChatReasoningContinuationFormat,
 };
 use crate::{ReasoningBlock, ReasoningContinuation, ReasoningEffort, ReasoningOutput};
+use serde_json::Value;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
 type ChatReasoningFields = (
@@ -144,4 +145,43 @@ pub fn reasoning_effort(effort: ReasoningEffort) -> String {
         ReasoningEffort::Max => "max",
     }
     .to_string()
+}
+
+pub fn reasoning_delta(delta: &Value, keys: &[&str]) -> Option<String> {
+    for key in keys {
+        if let Some(value) = delta.get(*key) {
+            match value {
+                Value::String(text) if !text.is_empty() => return Some(text.clone()),
+                Value::Array(items) => {
+                    let mut merged = String::new();
+                    for item in items {
+                        if let Some(text) = item
+                            .get("text")
+                            .and_then(|v| v.as_str())
+                            .or_else(|| item.get("content").and_then(|v| v.as_str()))
+                            .or_else(|| item.as_str())
+                        {
+                            merged.push_str(text);
+                        }
+                    }
+                    if !merged.is_empty() {
+                        return Some(merged);
+                    }
+                }
+                Value::Object(map) => {
+                    if let Some(text) = map
+                        .get("text")
+                        .and_then(|v| v.as_str())
+                        .or_else(|| map.get("content").and_then(|v| v.as_str()))
+                    {
+                        if !text.is_empty() {
+                            return Some(text.to_string());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
 }

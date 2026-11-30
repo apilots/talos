@@ -21,7 +21,7 @@ mod types;
 mod tests;
 
 pub use content::{content_text, tool_calls};
-pub use reasoning::reasoning_effort;
+pub use reasoning::{reasoning_delta, reasoning_effort};
 use reasoning::{reasoning_fields, response_reasoning};
 pub use tool_definitions::tools;
 pub use types::*;
@@ -220,45 +220,6 @@ pub fn chat_response_with_usage<U>(
         finish_reason: choice.finish_reason,
         tool_calls: tool_calls(choice.message.tool_calls),
     })
-}
-
-pub fn reasoning_delta(delta: &Value, keys: &[&str]) -> Option<String> {
-    for key in keys {
-        if let Some(value) = delta.get(*key) {
-            match value {
-                Value::String(text) if !text.is_empty() => return Some(text.clone()),
-                Value::Array(items) => {
-                    let mut merged = String::new();
-                    for item in items {
-                        if let Some(text) = item
-                            .get("text")
-                            .and_then(|v| v.as_str())
-                            .or_else(|| item.get("content").and_then(|v| v.as_str()))
-                            .or_else(|| item.as_str())
-                        {
-                            merged.push_str(text);
-                        }
-                    }
-                    if !merged.is_empty() {
-                        return Some(merged);
-                    }
-                }
-                Value::Object(map) => {
-                    if let Some(text) = map
-                        .get("text")
-                        .and_then(|v| v.as_str())
-                        .or_else(|| map.get("content").and_then(|v| v.as_str()))
-                    {
-                        if !text.is_empty() {
-                            return Some(text.to_string());
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    None
 }
 
 fn reasoning_detail_display(detail: &ChatCompletionReasoningDetail) -> Option<String> {
@@ -667,6 +628,9 @@ pub fn model_blocks_with_usage<U: DeserializeOwned + 'static>(
                         if read_aliases {
                             if let Some(reasoning_delta) = delta_object
                                 .and_then(|delta| reasoning_delta(delta, options.reasoning_keys))
+                                .filter(|delta| {
+                                    !options.ignore_whitespace_reasoning || !delta.trim().is_empty()
+                                })
                             {
                                 if !options.ignore_reasoning_after_assistant
                                     || !has_seen_assistant_text(&state, choice_index)

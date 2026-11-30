@@ -234,11 +234,15 @@ fn chat_replays_reasoning_content_before_tool_calls() {
 #[tokio::test]
 async fn chat_stream_preserves_pre_tool_text_and_reasoning_replay() {
     let body = concat!(
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\" \\n\"}}]}\n\n",
         "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"think\"}}]}\n\n",
         "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\" \"}}]}\n\n",
         "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"again\"}}]}\n\n",
         "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"\\n\"}}]}\n\n",
-        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"我先读取文件。\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\" \"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\\n\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Reading file.\"}}]}\n\n",
         "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call-1\",\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}}]}}]}\n\n",
         "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":2,\"total_tokens\":3}}\n\n",
         "data: [DONE]\n\n"
@@ -267,7 +271,7 @@ async fn chat_stream_preserves_pre_tool_text_and_reasoning_replay() {
         .iter()
         .position(|event| {
             matches!(event, ModelBlockStreamEvent::BlockDelta { delta: ModelBlockDelta::AssistantText { delta }, .. }
-                if delta == "我先读取文件。")
+                if delta == "Reading file.")
         })
         .expect("user-visible progress should stream as assistant text");
     let tool_index = events
@@ -278,6 +282,20 @@ async fn chat_stream_preserves_pre_tool_text_and_reasoning_replay() {
         .expect("the tool call should stream");
     assert!(progress_index < tool_index);
 
+    assert_eq!(
+        events
+            .iter()
+            .filter_map(|event| match event {
+                ModelBlockStreamEvent::BlockDelta {
+                    delta: ModelBlockDelta::AssistantText { delta },
+                    ..
+                } => Some(delta.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
+        vec![" ", "\n", "Reading file."]
+    );
+
     let continuation = events
         .iter()
         .find_map(|event| match event {
@@ -287,17 +305,32 @@ async fn chat_stream_preserves_pre_tool_text_and_reasoning_replay() {
         .expect("reasoning continuation should complete");
     let replay = ChatRequest::builder()
         .model("deepseek-v4-pro")
-        .messages(vec![ChatMessage::assistant_with_tool_calls(
-            "",
-            vec![FunctionCall::new("call-1", "read", serde_json::json!({}))],
-        )
-        .with_reasoning_continuation(continuation)])
+        .messages(vec![
+            ChatMessage::assistant_with_tool_calls(
+                "",
+                vec![FunctionCall::new("call-1", "read", serde_json::json!({}))],
+            )
+            .with_reasoning_continuation(continuation),
+            ChatMessage::tool("call-1", "read", "File contents"),
+        ])
         .build();
-    let replay =
-        DeepSeekProvider::build_chat_request(replay, false).expect("replay request should build");
-    let actual = serde_json::to_value(replay).expect("replay request should serialize");
+    let (base_url, captured) = spawn_response_server(
+        serde_json::json!({"model": "deepseek-v4-pro", "choices": [{"message": {"role": "assistant", "content": "Done"}, "finish_reason": "stop"}]}).to_string(),
+        "application/json",
+    ).await;
+    let provider = DeepSeekProvider::new(DeepSeekConfig::new("test-key").with_base_url(base_url));
+    provider
+        .chat_with_tools(replay)
+        .await
+        .expect("tool continuation should send");
+    let actual = captured
+        .await
+        .expect("tool continuation request should be captured");
 
-    assert_eq!(actual["messages"][0]["reasoning_content"], "think again\n");
+    assert_eq!(
+        actual["messages"][0]["reasoning_content"],
+        " \nthink again\n"
+    );
 }
 
 fn argument_fidelity_request(model: &str) -> ChatRequest {
@@ -566,4 +599,26 @@ async fn empty_reasoning_stream_completes_without_rewriting_tool_arguments() {
         assert_eq!(finish_reason, Some(stop_reason));
         assert_eq!(usage.unwrap().total_tokens, 3);
     }
+}
+
+#[tokio::test]
+async fn empty_assistant_content_does_not_open_a_text_block() {
+    let body = concat!(
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"\"}}]}\n\n",
+        "data: [DONE]\n\n"
+    )
+    .to_string();
+    let (base_url, _) = spawn_sse_server(body).await;
+    let provider = DeepSeekProvider::new(DeepSeekConfig::new("test-key").with_base_url(base_url));
+    let events = collect_events(
+        provider
+            .stream_model_blocks(ChatRequest::new_user("test", "fixture-model"))
+            .await
+            .expect("stream should start"),
+    )
+    .await;
+    assert!(!events.iter().any(|event| matches!(
+        event, ModelBlockStreamEvent::BlockStarted(started)
+            if started.kind == ModelBlockKind::AssistantText
+    )));
 }

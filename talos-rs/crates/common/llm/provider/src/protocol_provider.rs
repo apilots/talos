@@ -401,6 +401,7 @@ impl LlmProvider for ProtocolProvider {
                     reasoning_keys: &["reasoning", "reasoning_content", "thinking"],
                     segment_after_boundary: false,
                     ignore_empty_text: true,
+                    ignore_whitespace_reasoning: false,
                     ignore_reasoning_after_assistant: false,
                     reasoning_format: chat::ChatReasoningStreamFormat::Auto,
                 },
