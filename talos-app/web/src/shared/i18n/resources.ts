@@ -4,6 +4,7 @@ import { timelineResources } from "./timelineResources";
 import { computerResources } from "./computerResources";
 export const defaultLocale = "en" as const;
 import { composerResources } from "./composerResources";
+import { contributorsResources } from "./contributorsResources";
 import { errorResources } from "./errorResources";
 import { filesResources } from "./filesResources";
 import { mcpResources } from "./mcpResources";
@@ -274,12 +275,10 @@ export const resources = {
         "web-search": "Web Search",
         runtime: "Runtime",
         server: "Server",
+        contributors: "Contributors",
       },
-      navigation: {
-        personal: "Personal",
-        extensions: "Extensions",
-        advanced: "Advanced",
-      },
+      navigation: { personal: "Personal", extensions: "Extensions", advanced: "Advanced", about: "About" },
+      contributors: contributorsResources.en,
       profile: {
         edit: "Edit",
         sessions: "Sessions", tokens: "Tokens", messages: "Messages", projects: "Projects", role: "Role",
@@ -767,12 +766,10 @@ export const resources = {
         "web-search": "Web Search",
         runtime: "运行时",
         server: "服务端",
+        contributors: "贡献者",
       },
-      navigation: {
-        personal: "个人",
-        extensions: "扩展",
-        advanced: "高级",
-      },
+      navigation: { personal: "个人", extensions: "扩展", advanced: "高级", about: "关于" },
+      contributors: contributorsResources.zh,
       profile: {
         edit: "Edit",
         sessions: "会话", tokens: "Tokens", messages: "消息", projects: "项目", role: "角色",

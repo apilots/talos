@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import subprocess
 import tarfile
@@ -82,3 +83,44 @@ class RuntimeImageInputTests(unittest.TestCase):
             self.assertTrue(os.access(product / 'bin/talos', os.X_OK))
             self.assertEqual((product / 'bin/talos-server').read_bytes(), b'validated-server')
             self.assertEqual((product / 'conf/talos.yaml').read_bytes(), b'server-config')
+
+
+class OfficialWebsiteDispatchTests(unittest.TestCase):
+    def dispatch_command(self):
+        source = Path('.github/workflows/release.yml').read_text()
+        step = source.split('      - name: Notify official website of the published release\n', 1)[1]
+        return textwrap.dedent(step.split('        run: |\n', 1)[1])
+
+    def test_dispatch_sends_tag_as_json_to_the_fixed_repository(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            gh = root / 'gh'
+            gh.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGS_FILE"\ncat > "$PAYLOAD_FILE"\n')
+            gh.chmod(0o755)
+            env = dict(os.environ, PATH=f'{root}:{os.environ["PATH"]}',
+                       GH_TOKEN='fixture-token', RELEASE_TAG='v0.1.20-1',
+                       ARGS_FILE=str(root / 'args'), PAYLOAD_FILE=str(root / 'payload'))
+            result = subprocess.run(['bash', '-euo', 'pipefail', '-c', self.dispatch_command()],
+                                    env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('repos/apilots/talos-official/dispatches', (root / 'args').read_text())
+            self.assertEqual(json.loads((root / 'payload').read_text()), {
+                'event_type': 'talos-release', 'client_payload': {'release_tag': 'v0.1.20-1'}})
+
+    def test_missing_token_fails_before_dispatch(self):
+        result = subprocess.run(['bash', '-euo', 'pipefail', '-c', self.dispatch_command()],
+                                env=dict(os.environ, GH_TOKEN='', RELEASE_TAG='v0.1.20'),
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('TALOS_OFFICIAL_DISPATCH_TOKEN', result.stderr)
+
+    def test_dispatch_failure_is_not_hidden(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            gh = Path(temporary) / 'gh'
+            gh.write_text('#!/bin/sh\ncat >/dev/null\nexit 17\n')
+            gh.chmod(0o755)
+            result = subprocess.run(['bash', '-euo', 'pipefail', '-c', self.dispatch_command()],
+                                    env=dict(os.environ, PATH=f'{temporary}:{os.environ["PATH"]}',
+                                             GH_TOKEN='fixture-token', RELEASE_TAG='v0.1.20'),
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 17)
