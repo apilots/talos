@@ -58,14 +58,11 @@ from repository conventions.
   perform. Keep only credentials required by an active workflow, such as the
   release workflow's optional R2 publishing credentials.
 
-Every ignored test must link a tracking issue. Rust `#[ignore]` (including
-`#[ignore = "..."]` and `cfg_attr(..., ignore)`) must use the form
-`#[ignore = "https://github.com/apilots/talos/issues/N ..."]`. Unconditional
-frontend skips (`it.skip`, `test.skip`, `describe.skip`, `xit`, `xtest`,
-`xdescribe`) must include that issue URL in the skip string or a nearby
-comment. Conditional gates such as an env-flag `describe.skip` alias, or
-Vitest `skipIf`, are out of scope. `python3 scripts/check_ignored_tests.py`
-enforces this in the repository policy job.
+Keep PR checks deterministic and secretless. Run the full E2E suite locally
+before release, including cases that require real models. If a regression test is disabled
+because of an unresolved problem and has no other execution path, link its
+tracking issue. For intentional exclusions, document the existing test entry
+point or required environment instead.
 
 Every pull request runs lightweight file-policy and change-scope checks.
 Resource-heavy Rust, frontend, and business E2E jobs run only when product

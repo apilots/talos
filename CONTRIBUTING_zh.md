@@ -38,13 +38,8 @@ Talos 默认由 AI Coding Agent 实现代码。人提供产品目标、设计方
 - 不为公开依赖或当前仓库不再执行的跨仓库发布 dispatch 申请、复制或新增 PAT。只保留活跃
   工作流需要的凭据，例如 Release 工作流可选的 R2 发布凭据。
 
-每个被 ignore / skip 的测试都必须链接跟踪 issue。Rust 的 `#[ignore]`（包括
-`#[ignore = "..."]` 和 `cfg_attr(..., ignore)`）必须写成
-`#[ignore = "https://github.com/apilots/talos/issues/N ..."]`。无条件的前端
-skip（`it.skip`、`test.skip`、`describe.skip`、`xit`、`xtest`、`xdescribe`）
-必须在 skip 字符串或邻近注释里带上同一个 issue URL。按环境变量切换的
-`describe.skip` 别名，以及 Vitest 的 `skipIf`，不在此规则范围内。仓库策略
-作业里的 `python3 scripts/check_ignored_tests.py` 会检查这条规则。
+PR 检查应使用确定性用例，不依赖密钥。发版前在本地运行全量 E2E，包括依赖真实模型的场景。
+若回归测试因待修问题停用且没有其他执行路径，请链接跟踪 issue。若是有意不在默认 CI 运行，注明现有测试入口或所需环境。
 
 每个 PR 都会运行轻量的文件策略和变更范围检查。只有对应产品范围内的文件发生变化时，才运行
 耗时较长的 Rust、前端和业务 E2E 任务。仅修改文档、规格说明、Issue 表单或 PR 模板时会跳过

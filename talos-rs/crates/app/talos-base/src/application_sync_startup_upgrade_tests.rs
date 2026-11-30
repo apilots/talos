@@ -62,7 +62,7 @@ async fn complete_turns(
         .is_ok_and(|history| history.data.len() == count && history.next_cursor.is_none())
 }
 #[tokio::test]
-#[ignore = "https://github.com/apilots/talos/issues/229: requires TALOS_SYNC_V1_DATABASE and candidate TALOS_SYNC_BIN; explicit local upgrade acceptance"]
+#[ignore = "requires TALOS_SYNC_V1_DATABASE and candidate TALOS_SYNC_BIN; explicit local upgrade acceptance"]
 async fn upgraded_hub_and_local_replica_continue_from_the_original_cut() {
     let _logging = talos_logging::init().unwrap();
     let directory = tempfile::Builder::new()

@@ -14,7 +14,7 @@ use talos_worker_runtime::{
 use uuid::Uuid;
 
 #[tokio::test]
-#[ignore = "https://github.com/apilots/talos/issues/229: requires a disposable Linux Docker Engine and an installed Worker fixture image"]
+#[ignore = "requires a disposable Linux Docker Engine and an installed Worker fixture image"]
 async fn managed_lifecycle_preserves_home_and_rejects_conflicts() {
     let socket = PathBuf::from(env::var_os("TALO_TEST_DOCKER_SOCKET").expect("Docker test socket"));
     let image = env::var("TALO_TEST_WORKER_IMAGE").expect("locally installed Worker fixture image");
