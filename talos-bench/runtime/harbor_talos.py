@@ -1,7 +1,9 @@
 """Run the Talos CLI inside native Harbor task environments."""
 
+import asyncio
 import os
 from pathlib import Path
+import uuid
 
 from harbor.agents.installed.base import BaseInstalledAgent
 try:
@@ -10,7 +12,7 @@ except ModuleNotFoundError:
     AgentCapabilities = None  # Harbor 0.22 predates the capability declaration.
 
 from atif import export_atif
-from payload import command, populate_usage, resolve_model, upload_payload
+from payload import cancel_command, command, populate_usage, resolve_model, upload_payload
 
 
 class TalosAgent(BaseInstalledAgent):
@@ -49,11 +51,21 @@ class TalosAgent(BaseInstalledAgent):
 
     async def run(self, instruction, environment, context):
         mode = "real" if self.connection else "fixture"
-        await self.exec_as_agent(
-            environment,
-            command(self.environment_logs_dir, mode, instruction, include_content=self.include_content,
-                    capture=self.capture),
-        )
+        run_id = uuid.uuid4().hex
+        try:
+            await self.exec_as_agent(
+                environment,
+                command(self.environment_logs_dir, mode, instruction, include_content=self.include_content,
+                        capture=self.capture, run_id=run_id),
+            )
+        except asyncio.CancelledError:
+            try:
+                async with asyncio.timeout(15):
+                    await self.exec_as_agent(environment, cancel_command(self.environment_logs_dir, run_id),
+                                             timeout_sec=10)
+            except (Exception, asyncio.CancelledError) as error:
+                raise RuntimeError("Could not stop canceled Talos run before verification") from error
+            raise
 
     def populate_context_post_run(self, context):
         populate_usage(self.logs_dir, context)

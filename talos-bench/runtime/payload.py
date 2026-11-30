@@ -36,13 +36,19 @@ async def upload_payload(environment, product, *, connection=None, fixture=None,
         await environment.upload_file(dotenv, f"{REMOTE}/model.env")
 
 
-def command(logs_dir, mode, instruction, *, include_content=False, capture=None):
+def command(logs_dir, mode, instruction, *, include_content=False, capture=None, run_id=None):
     args = ["python3", f"{REMOTE}/run_talos.py"]
     if include_content:
         args.append("--include-content")
     if capture:
         args.extend(("--capture", capture))
+    if run_id:
+        args.extend(("--run-id", run_id))
     return shlex.join([*args, "--", str(logs_dir), mode, instruction])
+
+
+def cancel_command(logs_dir, run_id):
+    return shlex.join(["python3", f"{REMOTE}/run_talos.py", "--stop", "--run-id", run_id, "--", str(logs_dir)])
 
 
 def model_configuration(selected_model, config, dotenv=None, *, reasoning_effort=None):

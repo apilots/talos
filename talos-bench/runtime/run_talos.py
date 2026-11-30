@@ -1,6 +1,7 @@
 """Run Talos in the task directory with a fresh anonymous runtime."""
 
 import argparse
+import ctypes
 from contextlib import nullcontext
 from datetime import datetime
 import hashlib
@@ -10,6 +11,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -19,6 +21,90 @@ import time
 PRODUCT = Path(__file__).resolve().parent
 WORKSPACE = Path.cwd()
 SUBMISSIONS = Path("/logs/artifacts")
+
+
+def cancel_marker(logs, run_id):
+    if not re.fullmatch(r"[0-9a-f]{32}", run_id):
+        raise ValueError("Invalid Bench run ID")
+    return logs / f".cancel-{run_id}"
+
+
+def process_snapshot():
+    processes = {}
+    for path in Path("/proc").glob("[0-9]*/stat"):
+        try:
+            fields = path.read_text().rsplit(")", 1)[1].split()
+            processes[int(path.parent.name)] = (int(fields[1]), int(fields[19]), fields[0])
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+    return processes
+
+
+def stop_run(logs, run_id):
+    """Stop only the tagged runner and its descendants before verification."""
+    logs.mkdir(parents=True, exist_ok=True)
+    cancel_marker(logs, run_id).touch()
+    roots = []
+    script = os.fsencode(Path(__file__).resolve())
+    for pid, identity in process_snapshot().items():
+        try:
+            args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        if b"--" in args:
+            args = args[:args.index(b"--")]
+        if script in args and b"--stop" not in args and b"--run-id" in args:
+            if args[args.index(b"--run-id") + 1] == run_id.encode():
+                roots.append((pid, identity))
+    stopped = []
+    pending = roots[:]
+    deadline = time.monotonic() + 5
+    while True:
+        if not pending:
+            frozen = {(pid, info[1]) for pid, info in stopped}
+            parents = {pid for pid, _ in stopped}
+            pending = [(pid, info) for pid, info in process_snapshot().items()
+                       if info[0] in parents and (pid, info[1]) not in frozen and info[2] != "Z"]
+            if not pending:
+                break
+        pid, identity = pending.pop()
+        current = process_snapshot().get(pid)
+        if current is None or current[1] != identity[1] or current[2] == "Z":
+            continue
+        try:
+            os.kill(pid, signal.SIGSTOP)
+        except ProcessLookupError:
+            continue
+        stopped.append((pid, identity))
+        while True:
+            current = process_snapshot().get(pid)
+            if current is None or current[1] != identity[1] or current[2] in ("T", "t", "Z"):
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"Could not freeze Bench process {pid}")
+            time.sleep(0.01)
+        # Freeze parents before discovering children, including other process groups.
+        pending.extend((child, info) for child, info in process_snapshot().items() if info[0] == pid)
+    for pid, identity in reversed(stopped):
+        current = process_snapshot().get(pid)
+        if current is not None and current[1] == identity[1]:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    while True:
+        current = process_snapshot()
+        alive = [pid for pid, identity in stopped if pid in current
+                 and current[pid][1] == identity[1] and current[pid][2] != "Z"]
+        if not alive:
+            break
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"Bench cancellation left live processes: {alive}")
+        time.sleep(0.02)
+    (logs / "cancellation.json").write_text(json.dumps({
+        "run_id": run_id, "stopped_pids": [pid for pid, _ in stopped],
+        "signal": "SIGKILL", "live_processes": [],
+    }, indent=2) + "\n")
 
 
 def capture_patch(destination, baseline, index):
@@ -259,11 +345,28 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
 def main(*, resources=PRODUCT, observe=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("logs", type=Path)
-    parser.add_argument("mode", choices=("fixture", "real"))
-    parser.add_argument("instruction")
+    parser.add_argument("mode", choices=("fixture", "real"), nargs="?")
+    parser.add_argument("instruction", nargs="?")
+    parser.add_argument("--run-id")
+    parser.add_argument("--stop", action="store_true")
     parser.add_argument("--include-content", action="store_true")
     parser.add_argument("--capture", choices=("patch", "answer"))
     options = parser.parse_args()
+    if options.stop:
+        if not options.run_id:
+            parser.error("--stop requires --run-id")
+        stop_run(options.logs, options.run_id)
+        return 0
+    if options.mode is None or options.instruction is None:
+        parser.error("mode and instruction are required")
+    if options.run_id and cancel_marker(options.logs, options.run_id).exists():
+        return 130
+    if options.run_id:
+        # Keep detached tool descendants owned by this runner for timeout cleanup.
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error))
     if options.mode == "fixture":
         from bench_fixture import model_config
 
