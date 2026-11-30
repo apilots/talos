@@ -24,7 +24,7 @@ impl WorkerHarness {
             &context.session.workspace.workspace_id,
             &context.session.workspace.user_id,
         )?;
-        let catalog = talos_types::resolve_model_catalog(&config.llm);
+        let catalog = talos_types::resolve_model_catalog(&config.worker.llm);
         context.model = catalog
             .into_iter()
             .find(|model| {

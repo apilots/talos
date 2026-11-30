@@ -84,13 +84,13 @@ pub(super) async fn run_topology(scenario: TopologyScenario) {
     discovery.shutdown().await.unwrap();
     let mut gateway_config = config(&directory.path().join("gateway"), &api);
     let rpc = port();
-    gateway_config.agent_node.control_plane = Some(talos_config::AgentNodeControlConfig {
+    gateway_config.server.control_plane = Some(talos_config::AgentNodeControlConfig {
         bind_address: rpc.to_string(),
         tls_certificate_file: cert.clone(),
         tls_private_key_file: key.clone(),
     });
-    gateway_config.cloud.agent_base_url = format!("https://{rpc}");
-    gateway_config.cloud.agent_trusted_ca_file = Some(cert.clone());
+    gateway_config.common.cloud.agent_base_url = format!("https://{rpc}");
+    gateway_config.common.cloud.agent_trusted_ca_file = Some(cert.clone());
     gateway_config.sync.hub_endpoint = format!("wss://{hub_address}/v1/sync");
     gateway_config.sync.trusted_ca_file = Some(cert.clone());
     std::fs::write(
@@ -111,7 +111,7 @@ pub(super) async fn run_topology(scenario: TopologyScenario) {
             },
         },
     };
-    let gateway_http_port = gateway_config.gateway.port;
+    let gateway_http_port = gateway_config.server.gateway.port;
     let server = start_server_after_startup(gateway_config, None, &report)
         .await
         .unwrap();
@@ -153,7 +153,7 @@ pub(super) async fn run_topology(scenario: TopologyScenario) {
                 .with_permissions(talos_fs::FilePermissions::unix(0o600)),
         )
         .unwrap();
-        peer.agent_node.runner = Some(AgentNodeRunnerConfig {
+        peer.worker.registration = Some(AgentNodeRunnerConfig {
             node_id: node.node.node_id,
             transport: Some(AgentNodeTransport::Outbound),
             control_plane_endpoint: endpoint.clone(),
@@ -173,9 +173,16 @@ pub(super) async fn run_topology(scenario: TopologyScenario) {
     }
     let b = peers.pop().unwrap();
     let a = peers.pop().unwrap();
-    let computer = a.config.agent_node.runner.as_ref().unwrap().node_id.clone();
+    let computer = a
+        .config
+        .worker
+        .registration
+        .as_ref()
+        .unwrap()
+        .node_id
+        .clone();
     for peer in [&a, &b] {
-        let node = &peer.config.agent_node.runner.as_ref().unwrap().node_id;
+        let node = &peer.config.worker.registration.as_ref().unwrap().node_id;
         wait_for("Worker registered on G", async || {
             gateway
                 .get_node(TOKEN, node)
@@ -195,8 +202,8 @@ pub(super) async fn run_topology(scenario: TopologyScenario) {
     };
     if matches!(scenario, TopologyScenario::FreshEnrollment) {
         let mut enrollment_config = config(&directory.path().join("desktop-fresh-capture"), &api);
-        enrollment_config.cloud.agent_base_url = endpoint.clone();
-        enrollment_config.cloud.agent_trusted_ca_file = Some(cert.clone());
+        enrollment_config.common.cloud.agent_base_url = endpoint.clone();
+        enrollment_config.common.cloud.agent_trusted_ca_file = Some(cert.clone());
         enrollment_config.sync.hub_endpoint = format!("wss://{hub_address}/v1/sync");
         enrollment_config.sync.trusted_ca_file = Some(cert.clone());
         std::fs::write(
@@ -245,8 +252,8 @@ pub(super) async fn run_topology(scenario: TopologyScenario) {
     assert_eq!(response["error"]["code"], "permissionDenied");
     // A newly signed-in host enrolls its existing Worker, persists its UUID, and resumes with an explicit opt-out.
     let mut late_config = config(&directory.path().join("desktop-late-enrollment"), &api);
-    late_config.cloud.agent_base_url = endpoint.clone();
-    late_config.cloud.agent_trusted_ca_file = Some(cert.clone());
+    late_config.common.cloud.agent_base_url = endpoint.clone();
+    late_config.common.cloud.agent_trusted_ca_file = Some(cert.clone());
     late_config.sync.hub_endpoint = format!("wss://{hub_address}/v1/sync");
     late_config.sync.trusted_ca_file = Some(cert.clone());
     std::fs::write(late_config.source_path(), persisted_config(&late_config)).unwrap();
@@ -269,8 +276,8 @@ pub(super) async fn run_topology(scenario: TopologyScenario) {
     .unwrap();
     status_flow::verify(restore_config, &migration, &actor, &scope).await;
     let mut fresh_config = config(&directory.path().join("desktop-login"), &api);
-    fresh_config.cloud.agent_base_url = endpoint.clone();
-    fresh_config.cloud.agent_trusted_ca_file = Some(cert.clone());
+    fresh_config.common.cloud.agent_base_url = endpoint.clone();
+    fresh_config.common.cloud.agent_trusted_ca_file = Some(cert.clone());
     fresh_config.sync.hub_endpoint = format!("wss://{hub_address}/v1/sync");
     fresh_config.sync.trusted_ca_file = Some(cert.clone());
     fresh_config.sync.enabled = None;
@@ -313,8 +320,8 @@ pub(super) async fn run_topology(scenario: TopologyScenario) {
                 talos_types::WorkspaceInfoRequest {
                     node_id: Some(
                         peer.config
-                            .agent_node
-                            .runner
+                            .worker
+                            .registration
                             .as_ref()
                             .unwrap()
                             .node_id
@@ -337,8 +344,8 @@ pub(super) async fn run_topology(scenario: TopologyScenario) {
             status.local_computer_id.as_deref(),
             Some(
                 peer.config
-                    .agent_node
-                    .runner
+                    .worker
+                    .registration
                     .as_ref()
                     .unwrap()
                     .node_id

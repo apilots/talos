@@ -132,26 +132,28 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
         config = Path(home) / "conf/talos.yaml"
         config.parent.mkdir()
         config.write_text(json.dumps({
-            "gateway": {"host": "127.0.0.1", "port": 8080, "auth": False},
-            "workspaces": {"default_workspace_id": "default", "definitions": [
-                {"workspace_id": "default", "root_prefix": "workspace-talos"},
-            ]},
-            "agent": {
-                "name": "talos",
-                "inner_model": {"provider": provider, "id": model},
-                "kernel": {
-                    "tools": {
-                        "enable_collaboration_tools": collaboration_tools == "1",
-                        "sandbox_policy": {
-                            "user_permission_mode": "ask_for_approval",
-                            "platform": {"linux_helper_executable": str(PRODUCT / "bin/talos-linux-sandbox-launcher")},
+            "common": {"logging": {"level": "warn", "format": "json", "stdout": False}},
+            "server": {"gateway": {"host": "127.0.0.1", "port": 8080, "auth": False}},
+            "worker": {
+                "workspaces": {"default_workspace_id": "default", "definitions": [
+                    {"workspace_id": "default", "root_prefix": "workspace-talos"},
+                ]},
+                "agent": {
+                    "name": "talos",
+                    "inner_model": {"provider": provider, "id": model},
+                    "kernel": {
+                        "tools": {
+                            "enable_collaboration_tools": collaboration_tools == "1",
+                            "sandbox_policy": {
+                                "user_permission_mode": "ask_for_approval",
+                                "platform": {"linux_helper_executable": str(PRODUCT / "bin/talos-linux-sandbox-launcher")},
+                            },
                         },
+                        "plugins": {"sources": []},
                     },
-                    "plugins": {"sources": []},
                 },
+                "llm": llm,
             },
-            "llm": llm,
-            "logging": {"level": "warn", "format": "json", "stdout": False},
         }))
         environment = dict(os.environ, TALOS_HOME=home, TALOS_CONFIG=str(config),
                            TALOS_RESOURCE_DIR=str(resources), TALOS_TUI_NO_BROWSER="1")

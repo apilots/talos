@@ -54,7 +54,7 @@ async fn custom_protocol_sends_session_thinking_controls_without_auth() {
         requests
     });
     let mut config = Config::default();
-    config.llm = serde_json::from_value(serde_json::json!({
+    config.worker.llm = serde_json::from_value(serde_json::json!({
         "provider":"llm-gateway", "model":"model", "custom_providers":{
             "llm-gateway":{"name":"LLM Gateway","protocol":"chat","base_url":url,"models":[{"id":"model","reasoning":true,"request_parameters":{"chat_template_kwargs":{"enable_thinking":true,"other":7}}}]}
         }
@@ -68,6 +68,7 @@ async fn custom_protocol_sends_session_thinking_controls_without_auth() {
         ),
     ] {
         let model = &mut config
+            .worker
             .llm
             .custom_providers
             .get_mut("llm-gateway")
@@ -80,7 +81,7 @@ async fn custom_protocol_sends_session_thinking_controls_without_auth() {
                 .request_parameters
                 .insert("reasoning_effort".into(), serde_json::json!(effort));
         }
-        config.llm.validate_providers().unwrap();
+        config.worker.llm.validate_providers().unwrap();
         let provider = crate::create_llm_provider(&config).unwrap();
         assert_eq!(provider.name(), "llm-gateway");
         if static_effort.is_some() {
@@ -137,7 +138,7 @@ const NATIVE_CONNECTIONS: &[(&str, &str)] = &[
 
 fn native_config(provider: &str, protocol: &str, url: &str) -> Config {
     let mut config = Config::default();
-    config.llm = serde_json::from_value(serde_json::json!({
+    config.worker.llm = serde_json::from_value(serde_json::json!({
         "provider":provider, "model":"model",
         (provider): {"protocol":protocol, "base_url":url, "api_key":"loopback-only-key",
             "http_timeouts":{"connect_secs":1,"response_secs":1,"stream_idle_secs":1,"stream_total_secs":3},
@@ -349,12 +350,12 @@ async fn native_maximum_selections_survive_configuration_and_request_binding() {
             request
         });
         let mut config = native_config(provider_id, protocol, &url);
-        config.llm.model = model_id.to_owned();
+        config.worker.llm.model = model_id.to_owned();
         let selected = match provider_id {
-            "anthropic" => &mut config.llm.anthropic,
-            "bailian" => &mut config.llm.bailian,
-            "deepseek" => &mut config.llm.deepseek,
-            "openrouter" => &mut config.llm.openrouter,
+            "anthropic" => &mut config.worker.llm.anthropic,
+            "bailian" => &mut config.worker.llm.bailian,
+            "deepseek" => &mut config.worker.llm.deepseek,
+            "openrouter" => &mut config.worker.llm.openrouter,
             _ => unreachable!(),
         };
         let model = &mut selected.models[0];
@@ -402,9 +403,9 @@ async fn native_maximum_selections_survive_configuration_and_request_binding() {
 #[tokio::test]
 async fn missing_model_configuration_rejects_model_block_requests() {
     let mut config = Config::default();
-    config.llm.provider = "openai".into();
-    config.llm.model = "missing-model".into();
-    config.llm.openai.api_key = None;
+    config.worker.llm.provider = "openai".into();
+    config.worker.llm.model = "missing-model".into();
+    config.worker.llm.openai.api_key = None;
     let provider = crate::create_llm_provider(&config).unwrap();
     let error = match provider
         .stream_model_blocks(ChatRequest::new_user("hello", "missing-model"))
@@ -433,7 +434,7 @@ async fn native_provider_defaults_preserve_identity_and_protocol() {
         )
         .await;
         let mut config = Config::default();
-        config.llm = serde_json::from_value(serde_json::json!({
+        config.worker.llm = serde_json::from_value(serde_json::json!({
             "provider":name, "model":"model",
             (name): {"api_key":"loopback-only-key", "base_url":url, "models":[{"id":"model"}]}
         }))

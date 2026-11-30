@@ -12,14 +12,14 @@ pub(crate) async fn chat(
 ) -> TalosResult<(ChatResponse, agent_protocol::AgentMemoryModelUsage)> {
     let (model, timezone) = {
         let config = config.read().expect("Worker config lock poisoned");
-        let default = talos_types::resolve_default_model_selection(&config.llm)?;
+        let default = talos_types::resolve_default_model_selection(&config.worker.llm)?;
         (
             talos_types::resolve_inner_model_ref(
-                config.agent.inner_model.as_ref(),
+                config.worker.agent.inner_model.as_ref(),
                 &default.model_ref,
-                &talos_types::resolve_model_catalog(&config.llm),
+                &talos_types::resolve_model_catalog(&config.worker.llm),
             )?,
-            config.timezone.clone(),
+            config.common.timezone.clone(),
         )
     };
     let response = router

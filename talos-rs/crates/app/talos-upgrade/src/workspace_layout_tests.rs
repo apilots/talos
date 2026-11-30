@@ -121,8 +121,8 @@ async fn migrates_only_the_single_legacy_workspace_derived_from_agent_name() {
     let temp = tempfile::tempdir().expect("temp home");
     let paths = TalosPaths::from_home(temp.path().to_path_buf());
     let mut config = test_config(temp.path());
-    config.agent.name = "writer".to_string();
-    config.agent.agents = vec![talos_config::AgentDefinitionConfig {
+    config.worker.agent.name = "writer".to_string();
+    config.worker.agent.agents = vec![talos_config::AgentDefinitionConfig {
         id: "reviewer".to_string(),
         name: "Reviewer".to_string(),
         enabled: true,

@@ -12,8 +12,6 @@ use talos_llm_provider::ChatMessage;
 use talos_memory::{UserWorkspaceMemorySnapshot, UserWorkspaceMemoryUpdate};
 use talos_store::session::SessionTreeIdentity;
 
-const REFLECTION_TIMEOUT: Duration = Duration::from_secs(20);
-const REFLECTION_TEXT_MAX_CHARS: usize = 4_000;
 const MEMORY_TOOL_PUBLIC_NAME: &str = "UserWorkspaceMemoryUpdate";
 const MEMORY_TOOL_INTERNAL_NAME: &str = "user_workspace_memory_update";
 
@@ -115,12 +113,22 @@ impl UserWorkspaceMemoryReflection {
             )
             .context(diagnostic));
         }
+        let (reflection_timeout_seconds, reflection_text_max_chars) = {
+            let config = self
+                .config
+                .read()
+                .expect("Worker configuration lock poisoned");
+            (
+                config.worker.memory.reflection_timeout_seconds,
+                config.worker.memory.reflection_text_max_chars,
+            )
+        };
         let input = MemoryReflectionInput {
             current_memory: prompt_content(&snapshot)?,
-            user_message: truncate_chars(&user_text(messages), REFLECTION_TEXT_MAX_CHARS),
+            user_message: truncate_chars(&user_text(messages), reflection_text_max_chars),
             assistant_response: truncate_chars(
                 &assistant_response(messages),
-                REFLECTION_TEXT_MAX_CHARS,
+                reflection_text_max_chars,
             ),
         };
         let input = serde_json::to_string(&input).map_err(|error| {
@@ -137,15 +145,18 @@ impl UserWorkspaceMemoryReflection {
                 ChatMessage::user(input),
             ],
         );
-        let (response, call_usage) = tokio::time::timeout(REFLECTION_TIMEOUT, call)
-            .await
-            .map_err(|error| {
-                talos_error::TalosError::from_source(
-                    talos_error::ErrorCode::Timeout,
-                    "Memory reflection timed out; the response is still available.",
-                    error,
-                )
-            })??;
+        let (response, call_usage) = tokio::time::timeout(
+            Duration::from_secs(u64::from(reflection_timeout_seconds)),
+            call,
+        )
+        .await
+        .map_err(|error| {
+            talos_error::TalosError::from_source(
+                talos_error::ErrorCode::Timeout,
+                "Memory reflection timed out; the response is still available.",
+                error,
+            )
+        })??;
         usage.push(call_usage);
         let Some(update) = parse_reflection_update(&response.content)? else {
             return Ok(());

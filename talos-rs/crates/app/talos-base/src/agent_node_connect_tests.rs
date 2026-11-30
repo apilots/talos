@@ -257,7 +257,10 @@ async fn worker_reconnect_scenario(transport: talos_config::AgentNodeTransport) 
     assert_eq!(recovered.auth.token, original.auth.token);
     // A restarted control plane retains the DB lease but loses its in-memory
     // publication. The existing heartbeat explicitly requests registration.
-    let nodes = AgentNodeService::new(fixture.store.clone());
+    let nodes = AgentNodeService::new(
+        fixture.store.clone(),
+        std::num::NonZeroU32::new(90).unwrap(),
+    );
     let publisher = RemoteNodePublisher {
         connections: Arc::default(),
         ..fixture.publisher.clone()

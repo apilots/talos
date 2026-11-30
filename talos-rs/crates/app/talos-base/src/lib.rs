@@ -352,7 +352,7 @@ pub fn init_logging(
     options: Option<&TalosServerOptions>,
 ) -> TalosResult<LogGuard> {
     let config = apply_runtime_options(config.clone(), options);
-    talos_logging::init_with_config(config.logging, &config.timezone)
+    talos_logging::init_with_config(config.common.logging, &config.common.timezone)
 }
 
 async fn run_json_rpc_stdio_after_startup(
@@ -361,6 +361,7 @@ async fn run_json_rpc_stdio_after_startup(
 ) -> TalosResult<()> {
     let max_incoming_frame_bytes = usize::try_from(
         config
+            .management
             .storage
             .files
             .limits
@@ -375,7 +376,7 @@ async fn run_json_rpc_stdio_after_startup(
     // cloud identity. A saved node credential alone must not bypass that check.
     let mut runtime_config = config.clone();
     if desktop_host_name.is_some() {
-        runtime_config.agent_node.runner = None;
+        runtime_config.worker.registration = None;
     }
     let runtime = build_application_runtime_after_startup(
         runtime_config,
@@ -396,7 +397,7 @@ async fn run_json_rpc_stdio_after_startup(
     } else {
         None
     };
-    let replay_limit = config.agent.timeline_replay_batch_size.max(1);
+    let replay_limit = config.management.timeline_replay_batch_size.max(1);
     let service = runtime.service.clone();
     let app = Arc::new(
         talos_app_server::TalosApplicationAdapter::new(service.clone(), replay_limit)
@@ -408,7 +409,7 @@ async fn run_json_rpc_stdio_after_startup(
                 service: service.clone(),
                 automation: runtime.automation.clone(),
             }))
-            .with_cloud_api_base_url(config.cloud.api_base_url.clone()),
+            .with_cloud_api_base_url(config.common.cloud.api_base_url.clone()),
     );
     let validator = Arc::new(talos_app_server::AuthServiceCredentialValidator::new(
         runtime.auth_service.clone(),
@@ -425,7 +426,7 @@ async fn run_json_rpc_stdio_after_startup(
         )),
         None => Arc::new(desktop_application::DesktopApplication::new(
             &runtime,
-            config.agent.name.clone(),
+            config.worker.agent.name.clone(),
             app,
             talos_app_server::DesktopHostBridge::new(),
         )),
@@ -439,8 +440,8 @@ async fn run_json_rpc_stdio_after_startup(
                 sync: cfg!(feature = "sync"),
                 relay: cfg!(feature = "relay-client"),
             },
-            auth_enabled: config.gateway.auth,
-            cloud_auth_url: Some(config.cloud.web_base_url.clone()),
+            auth_enabled: config.server.gateway.auth,
+            cloud_auth_url: Some(config.common.cloud.web_base_url.clone()),
             ..talos_app_server::AppServerConfig::default()
         },
         max_incoming_frame_bytes,
@@ -515,13 +516,13 @@ fn apply_runtime_options(mut config: Config, options: Option<&TalosServerOptions
     };
 
     if let Some(host) = &options.host {
-        config.gateway.host = host.clone();
+        config.server.gateway.host = host.clone();
     }
     if let Some(port) = options.port {
-        config.gateway.port = port;
+        config.server.gateway.port = port;
     }
     if let Some(logging_stdout) = options.logging_stdout {
-        config.logging.stdout = logging_stdout;
+        config.common.logging.stdout = logging_stdout;
     }
 
     config

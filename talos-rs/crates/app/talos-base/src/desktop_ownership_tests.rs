@@ -100,8 +100,8 @@ async fn cached_local_requests_check_ownership_independently_of_document_sync() 
     config.sync.enabled = Some(true);
     config.sync.trusted_ca_file = Some(fixture.home.path().join("missing-sync-ca.pem"));
     let credential_path = config
-        .agent_node
-        .runner
+        .worker
+        .registration
         .as_ref()
         .unwrap()
         .credential_file
@@ -258,7 +258,7 @@ async fn cached_local_requests_check_ownership_independently_of_document_sync() 
         );
     }
     assert_eq!(std::fs::read(&credential_path).unwrap(), credential);
-    let runner = restarted.config.agent_node.runner.as_ref().unwrap();
+    let runner = restarted.config.worker.registration.as_ref().unwrap();
     YamlConfigStore::new(restarted.config.source_path())
         .save_node_identity(runner, &replacement.token)
         .unwrap();
@@ -335,7 +335,7 @@ async fn offline_desktop_reads_its_own_session_without_falling_back_for_remote_p
         .agent_id
         .clone();
     record.conf.model_selection =
-        Some(talos_types::resolve_default_model_selection(&fixture.config.llm).unwrap());
+        Some(talos_types::resolve_default_model_selection(&fixture.config.worker.llm).unwrap());
     fixture
         .runtime
         .session_store
@@ -346,7 +346,7 @@ async fn offline_desktop_reads_its_own_session_without_falling_back_for_remote_p
         .with_user_type(UserType::Max)
         .with_access_token("offline");
     let mut host = fixture.host("Offline Desktop");
-    host.config.cloud.agent_base_url = "file:///unavailable-control-plane".into();
+    host.config.common.cloud.agent_base_url = "file:///unavailable-control-plane".into();
 
     let request =
         ClientRequest::decode("session/get", Some(json!({"sessionId":record.id}))).unwrap();
@@ -419,7 +419,7 @@ async fn stdio_reports_the_attached_runtime_managed_worker_capability() {
 
     let fixture = DesktopFixture::new().await;
     let mut host = fixture.host("Desktop");
-    host.config.cloud.agent_base_url = "file:///unavailable-control-plane".into();
+    host.config.common.cloud.agent_base_url = "file:///unavailable-control-plane".into();
     let actor = Actor::regular("owner")
         .with_user_type(UserType::Max)
         .with_access_token("owner");

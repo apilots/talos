@@ -1,23 +1,24 @@
-workspaces:
-  default_workspace_id: default
-  definitions:
-    - workspace_id: default
-      root_prefix: workspace-talos
-agent:
-  name: talos
-gateway:
-  host: 127.0.0.1
-  port: 8080
-  auth: true
-llm:
-  provider: deepseek
-  model: deepseek-v4-flash
-agent_node:
-  runner:
+sync:
+  enabled: false
+worker:
+  registration:
     node_id: ${TALOS_WORKER_NODE_ID}
     control_plane_endpoint: https://talos-server.talos.svc:9443
     credential_file: /home/talos/.talos/conf/node.credential
     trusted_ca_file: /home/talos/.talos/conf/ca.crt
     transport: direct
-sync:
-  enabled: false
+  agent:
+    name: talos
+  llm:
+    provider: deepseek
+    model: deepseek-v4-flash
+  workspaces:
+    default_workspace_id: default
+    definitions:
+      - workspace_id: default
+        root_prefix: workspace-talos
+server:
+  gateway:
+    host: 127.0.0.1
+    port: 8080
+    auth: true

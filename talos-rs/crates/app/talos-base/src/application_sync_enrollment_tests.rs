@@ -27,8 +27,8 @@ pub(super) async fn verify(
                 node_id: Some(
                     target
                         .config
-                        .agent_node
-                        .runner
+                        .worker
+                        .registration
                         .as_ref()
                         .unwrap()
                         .node_id
@@ -49,7 +49,7 @@ pub(super) async fn verify(
     cache
         .store(&talos_auth::CloudSessionCacheEntry {
             schema_version: 2,
-            cloud_api_base_url: config.cloud.api_base_url.clone(),
+            cloud_api_base_url: config.common.cloud.api_base_url.clone(),
             access_token: TOKEN.into(),
             token_type: "Bearer".into(),
             expires_at_ms: Some(now + 120_000),

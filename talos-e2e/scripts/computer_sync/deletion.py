@@ -11,7 +11,7 @@ from turn_helpers import submit, settled, comparable_history
 
 def run(cluster):
     worker = cluster.nodes['Mac-Worker']
-    node = worker['node_id']
+    node = worker["node_id"]
     session = str(uuid.uuid4())
     filename = 'retained-' + uuid.uuid4().hex + '.txt'
     marker = 'DELETION_HISTORY_' + uuid.uuid4().hex
@@ -28,9 +28,9 @@ def run(cluster):
     for host in ('Desktop-B', 'G'):
         wait_for(lambda host=host: comparable_history(cluster.history(host, session)['data']) == comparable_history(history),
                  host + ' identical pre-deletion history')
-    files = list(worker['home'].rglob(filename))
+    files = list(worker["home"].rglob(filename))
     require(len(files) == 1 and files[0].read_text().strip() == marker, 'Real Worker proof file missing')
-    old_credential = (worker['home'] / 'conf/node.credential').read_text().strip()
+    old_credential = (worker["home"] / 'conf/node.credential').read_text().strip()
     print('CASE sync_deletion_real_project_session_and_worker_file PASS', flush=True)
 
     # Disable document Sync on B; its account directory must still track Server deletion.
@@ -38,7 +38,7 @@ def run(cluster):
     b = cluster.desktops['Desktop-B']
     require(cluster.database(b['home'], 'SELECT node_id FROM agent_nodes WHERE node_id = ?', (node,)),
             'Stale management replica did not retain the original registration')
-    cluster.stop(worker['process'])
+    cluster.stop(worker["process"])
     wait_for(lambda: not cluster.manage('alice', 'GetNode', {'node_id': node})['node'].get('available'),
              'Worker offline before owner deletion')
     removed = cluster.desktop('Desktop-A', 'computer/delete', {'nodeId': node})
@@ -81,16 +81,16 @@ def run(cluster):
                 host + ' exposed the removed execution Computer')
         desktop = cluster.desktops[host]
         # Owner-visible registration tombstones map ComputerRegistrationRemoved to resourceExpired.
-        denied_read = desktop['host'].request('fs/directory/read', {'nodeId': node}, desktop['token'])
+        denied_read = desktop["host"].request('fs/directory/read', {'nodeId': node}, desktop["token"])
         require('result' not in denied_read and denied_read.get('error', {}).get('code') == 'resourceExpired',
                 f'{host} removed Worker directory read returned {denied_read!r}')
-        denied_turn = desktop['host'].request('turn/start', {
+        denied_turn = desktop["host"].request('turn/start', {
             'nodeId': node, 'sessionId': session, 'projectId': project['project_id'],
             'input': {'content': [{'type': 'text', 'text': 'Reply REMOVED_COMPUTER_MUST_NOT_EXECUTE.'}]},
             'modelSelection': {'modelRef': {'provider': cluster.model['provider'], 'id': cluster.model['id']},
                                'reasoningEffort': None},
             'userPermissionMode': 'fullAccess',
-        }, desktop['token'])
+        }, desktop["token"])
         require('result' not in denied_turn and denied_turn.get('error', {}).get('code') == 'resourceExpired',
                 f'{host} removed Worker execution returned {denied_turn!r}')
         require(comparable_history(cluster.history(host, session)['data']) == comparable_history(history),
@@ -103,17 +103,17 @@ def run(cluster):
 
     # Restart using exactly the original UUID/config/credential, never a fabricated
     # database mutation. Rejected registration cannot republish an old Computer.
-    worker['process'] = cluster.start_process('Mac-Worker-deleted-restart',
+    worker["process"] = cluster.start_process('Mac-Worker-deleted-restart',
         [os.environ.get('TALOS_E2E_WORKER_BIN', str(ROOT / 'talos-rs/target/debug/talos-worker'))],
-        dict(os.environ, TALOS_HOME=str(worker['home']), TALOS_CONFIG=str(worker['home'] / 'conf/talos.yaml'),
+        dict(os.environ, TALOS_HOME=str(worker["home"]), TALOS_CONFIG=str(worker["home"] / 'conf/talos.yaml'),
              TALOS_RESOURCE_DIR=str(ROOT)))
     rejected = cluster.rpc('AgentNodeControl', 'Register', {
         'auth': {'node_id': node, 'token': old_credential},
         'params': {'deployments': [{'agent_id': 'default'}]}})
     require(rejected.get('failure', {}).get('error', {}).get('code') == 'ERROR_CODE_UNAUTHENTICATED',
             'Old registration credential was accepted after deletion')
-    wait_for(lambda: worker['process'].poll() is not None, 'Old Worker rejected on actual startup')
-    require(worker['process'].returncode != 0, 'Old Worker silently accepted deleted registration')
+    wait_for(lambda: worker["process"].poll() is not None, 'Old Worker rejected on actual startup')
+    require(worker["process"].returncode != 0, 'Old Worker silently accepted deleted registration')
     print('CASE sync_deletion_saved_worker_restart_and_old_credentials_rejected PASS', flush=True)
 
     # Restart a management host with its original DB and saved account, then H.
@@ -135,8 +135,8 @@ def run(cluster):
     cluster.config(home, {})
     path = home / 'conf/talos.yaml'
     config = yaml.safe_load(path.read_text())
-    config['cloud'].update(agent_base_url=f'https://127.0.0.1:{cluster.rpc_port}', agent_trusted_ca_file=str(cluster.cert))
-    config['sync'] = cluster.sync_config()
+    config["common"]["cloud"].update(agent_base_url=f'https://127.0.0.1:{cluster.rpc_port}', agent_trusted_ca_file=str(cluster.cert))
+    config["sync"] = cluster.sync_config()
     path.write_text(yaml.safe_dump(config, sort_keys=False))
     cold = Desktop(cluster, home, 'Desktop-C')
     # Register cleanup ownership before login/assertions can fail.

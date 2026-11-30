@@ -24,6 +24,19 @@ docker compose up -d
 `compose.production.yml` uses an existing external home volume, loopback8080/9443,
 and read-only TLS files for authenticated Computer registration and RPC relay.
 It requires the reviewed runtime configuration and certificates before startup.
+Apply the [configuration/image version rule](../../README.md#configuration-and-image-versions)
+before copying any owned-tree example. The default `v0.1.18` pin requires its own
+release's configuration; this checkout's examples require a packaged `management`
+section. Check the selected image before editing a persistent Home:
+
+~~~bash
+server_image="$(docker compose -f compose.production.yml config --images)"
+docker run --rm --network none --entrypoint cat "$server_image" /opt/talos/conf/talos.yaml | grep '^management:' >/dev/null || {
+  echo 'Select an image with the management schema, or use its matching release examples.' >&2
+  exit 1
+}
+~~~
+
 `talos.yaml.example` lists shared runtime settings and the central TLS listener.
 Both Server and Worker images package the shared `conf/talos-prod.yaml` as
 their default `conf/talos.yaml`;
@@ -34,7 +47,7 @@ proxy routing and acceptance.
 
 Set `TALOS_SERVER_DATA_VOLUME` and `TALOS_SERVER_TLS_DIR` in `.env` to the existing
 deployment resources. With the supplied DockerEngine runtime, use the overlay in
-the next section. For a TLS-only Server, omit `talos.worker.runtime` and run:
+the next section. For a TLS-only Server, omit `server.managed_workers` and run:
 
 ~~~bash
 docker compose -f compose.production.yml config --quiet
@@ -49,7 +62,7 @@ file as `/opt/talos-server/docker-compose.yml`, not the basic profile.
 Talo is an opt-in managed AI assistant. Run Talos Server and its Talo Workers on
 one Linux host with the same Docker Engine. Enable authentication and the
 existing TLS Agent node control plane in the Server configuration. Use
-`talos.worker.runtime` from [the sample configuration](talos.yaml.example).
+`server.managed_workers` from [the sample configuration](talos.yaml.example).
 Set the deployment-specific values in the writable `$TALOS_HOME/conf/talos.yaml`.
 Under `docker_engine.worker`, choose a published Worker image pinned by digest. Set
 `control_plane_endpoint` to the HTTPS Agent ingress reachable from the Worker
@@ -57,7 +70,7 @@ network. The loopback-only ports published by this Compose file are available to
 the host ingress, so the Worker uses the ingress hostname. For a private CA,
 mount its certificate into Server and set `trusted_ca_file`. Set per-Worker CPU,
 memory and shared memory under `docker_engine.resources` and lifecycle timeouts
-under `talos.server.runtime`.
+under `server.runtime`.
 
 Add the managed Worker overlay to the production profile. On the Linux host,
 set `TALOS_DOCKER_GID` in `.env` to the result of
@@ -71,9 +84,9 @@ docker compose -f compose.production.yml -f compose.managed-worker.yml config --
 docker compose -f compose.production.yml -f compose.managed-worker.yml up -d --no-build
 ~~~
 
-Standalone Talos Desktop connects to this Server using `cloud.agent_base_url` in
+Standalone Talos Desktop connects to this Server using `common.cloud.agent_base_url` in
 the Desktop configuration. Set it to the Server's HTTPS product ingress and set
-`cloud.agent_trusted_ca_file` if the ingress uses a private CA. Sign in with the
+`common.cloud.agent_trusted_ca_file` if the ingress uses a private CA. Sign in with the
 same account as Web. Both clients use the Server SDK for Talo. The Server sends
 work to the Worker and relays its remote desktop frames and input.
 
@@ -108,7 +121,7 @@ installing their resources does not change authentication defaults. The embedded
 Worker supports Browser tools, desktop viewing and control through the existing
 same-origin WebSocket endpoint. Its in-process transport reuses the same bounded
 media relay as registered Workers, without Cloud enrollment or a public VNC port.
-With `gateway.auth=false`, the deployment's anonymous identity can view and control
+With `server.gateway.auth=false`, the deployment's anonymous identity can view and control
 only the local embedded desktop. With authentication enabled, viewers need a
 verified local account context; logout closes active media. Registered remote
 Workers continue to require their existing user authorization and live node lease.

@@ -6,17 +6,20 @@ use talos_error::TalosResult;
 use crate::{Config, DatabaseType};
 
 const REQUIRED_CONFIG_PATHS: &[&str] = &[
-    "workspaces.default_workspace_id",
-    "workspaces.definitions",
-    "agent.name",
-    "gateway.host",
-    "gateway.port",
-    "gateway.auth",
-    "llm.provider",
-    "llm.model",
+    "worker.workspaces.default_workspace_id",
+    "worker.workspaces.definitions",
+    "worker.agent.name",
+    "server.gateway.host",
+    "server.gateway.port",
+    "server.gateway.auth",
+    "worker.llm.provider",
+    "worker.llm.model",
 ];
 
-const FORBIDDEN_CONFIG_PATHS: &[&str] = &["logging.file", "storage.connection_string"];
+const FORBIDDEN_CONFIG_PATHS: &[&str] = &[
+    "common.logging.file",
+    "management.storage.connection_string",
+];
 
 pub(crate) fn validate_required_paths(root: &Value) -> TalosResult<()> {
     use talos_error::TalosError;
@@ -83,16 +86,16 @@ pub(crate) fn is_unresolved_placeholder(value: &str) -> bool {
 pub(crate) fn validate_runtime_config(config: &Config) -> TalosResult<()> {
     use talos_error::TalosError;
 
-    crate::parse_timezone(&config.timezone)?;
-    config.llm.validate_providers()?;
+    crate::parse_timezone(&config.common.timezone)?;
+    config.worker.llm.validate_providers()?;
     config.sync.validate()?;
-    config.workspaces.validate(&config.talos_paths())?;
+    config.worker.workspaces.validate(&config.talos_paths())?;
 
-    let profile_retention = &config.automation.profile_usage_retention;
+    let profile_retention = &config.management.automation.profile_usage_retention;
     if profile_retention.cron.trim().is_empty() {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "automation.profile_usage_retention.cron must not be empty".to_string(),
+            "management.automation.profile_usage_retention.cron must not be empty".to_string(),
         ));
     }
     let mut cron = croner::Cron::new(&profile_retention.cron);
@@ -100,33 +103,33 @@ pub(crate) fn validate_runtime_config(config: &Config) -> TalosResult<()> {
     cron.parse().map_err(|error| {
         TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            format!("automation.profile_usage_retention.cron is invalid: {error}"),
+            format!("management.automation.profile_usage_retention.cron is invalid: {error}"),
         )
     })?;
     if profile_retention.retention_days == 0 {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "automation.profile_usage_retention.retention_days must be > 0".to_string(),
+            "management.automation.profile_usage_retention.retention_days must be > 0".to_string(),
         ));
     }
     if profile_retention.batch_size == 0 {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "automation.profile_usage_retention.batch_size must be > 0".to_string(),
+            "management.automation.profile_usage_retention.batch_size must be > 0".to_string(),
         ));
     }
     if profile_retention.max_batches == 0 {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "automation.profile_usage_retention.max_batches must be > 0".to_string(),
+            "management.automation.profile_usage_retention.max_batches must be > 0".to_string(),
         ));
     }
 
-    let memory_maintenance = &config.automation.dream_memory_maintenance;
+    let memory_maintenance = &config.management.automation.dream_memory_maintenance;
     if memory_maintenance.cron.trim().is_empty() {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "automation.dream_memory_maintenance.cron must not be empty".to_string(),
+            "management.automation.dream_memory_maintenance.cron must not be empty".to_string(),
         ));
     }
     let mut cron = croner::Cron::new(&memory_maintenance.cron);
@@ -134,98 +137,120 @@ pub(crate) fn validate_runtime_config(config: &Config) -> TalosResult<()> {
     cron.parse().map_err(|error| {
         TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            format!("automation.dream_memory_maintenance.cron is invalid: {error}"),
+            format!("management.automation.dream_memory_maintenance.cron is invalid: {error}"),
         )
     })?;
     if memory_maintenance.batch_size == 0 {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "automation.dream_memory_maintenance.batch_size must be > 0".to_string(),
+            "management.automation.dream_memory_maintenance.batch_size must be > 0".to_string(),
         ));
     }
     if memory_maintenance.max_batches == 0 {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "automation.dream_memory_maintenance.max_batches must be > 0".to_string(),
+            "management.automation.dream_memory_maintenance.max_batches must be > 0".to_string(),
         ));
     }
 
-    if config.agent.name.trim().is_empty() || is_unresolved_placeholder(&config.agent.name) {
+    if config.worker.agent.name.trim().is_empty()
+        || is_unresolved_placeholder(&config.worker.agent.name)
+    {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "agent.name is empty or unresolved placeholder".to_string(),
+            "worker.agent.name is empty or unresolved placeholder".to_string(),
         ));
     }
-    if let Some(model_ref) = &config.agent.inner_model {
+    if let Some(model_ref) = &config.worker.agent.inner_model {
         let provider = model_ref.provider.trim();
         let model = model_ref.id.trim();
         let configured = !provider.is_empty()
             && !model.is_empty()
             && !is_unresolved_placeholder(provider)
             && !is_unresolved_placeholder(model)
-            && crate::provider_config_for_llm(&config.llm, provider)
+            && crate::provider_config_for_llm(&config.worker.llm, provider)
                 .is_some_and(|config| config.models.iter().any(|entry| entry.id == model));
         if !configured {
             return Err(TalosError::new(
                 talos_error::ErrorCode::ProviderUnavailable,
-                format!("agent.inner_model is not configured: {provider}:{model}"),
+                format!("worker.agent.inner_model is not configured: {provider}:{model}"),
             ));
         }
     }
-    if config.agent.message_queue.max_messages_per_session == 0 {
+    if config.management.message_queue.max_messages_per_session == 0 {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "agent.message_queue.max_messages_per_session must be > 0".to_string(),
+            "management.message_queue.max_messages_per_session must be > 0".to_string(),
         ));
     }
-    if config.agent.kernel.tool_parallelism == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.tool_parallelism must be > 0".to_string(),
-        ));
+    config.worker.agent.kernel.validate("worker.agent.kernel")?;
+    for (index, definition) in config.worker.agent.agents.iter().enumerate() {
+        if let Some(crate::AgentProviderConfig::Kernel { kernel }) = &definition.provider {
+            kernel.validate(&format!("worker.agent.agents[{index}].provider.kernel"))?;
+        }
     }
-    if config.agent.kernel.tool_result_max_bytes == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.tool_result_max_bytes must be > 0".to_string(),
-        ));
+    let directory = &config.common.cloud.directory;
+    if directory.refresh_interval_seconds == 0
+        || directory.rpc_timeout_seconds == 0
+        || directory.max_concurrent_requests == 0
+        || directory.max_age_seconds < directory.refresh_interval_seconds
+    {
+        return Err(TalosError::new(talos_error::ErrorCode::InvalidRequest,
+            "common.cloud.directory requires positive refresh/RPC/concurrency values and max_age_seconds >= refresh_interval_seconds."));
     }
-    if config.agent.kernel.context_compaction_max_bytes == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.context_compaction_max_bytes must be > 0".to_string(),
-        ));
+    for (path, seconds) in [
+        (
+            "management.background_task_drain_timeout_seconds",
+            config.management.background_task_drain_timeout_seconds,
+        ),
+        (
+            "worker.browser_bootstrap_interval_seconds",
+            config.worker.browser_bootstrap_interval_seconds,
+        ),
+        (
+            "worker.memory.reflection_timeout_seconds",
+            config.worker.memory.reflection_timeout_seconds,
+        ),
+    ] {
+        if seconds == 0 {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                format!("{path} must be positive."),
+            ));
+        }
     }
-    config.agent.kernel.tools.environment.validate()?;
-    let logs = &config.agent.kernel.tools.bash.output_log;
-    logs.validate()?;
-    if config.agent.kernel.tools.bash.max_output_bytes < 256
-        || config.agent.kernel.tool_result_max_bytes < 256
+    if config.worker.memory.reflection_text_max_chars == 0
+        || config.worker.memory.reflection_text_max_chars
+            > crate::MemoryConfig::MAX_REFLECTION_TEXT_CHARS
     {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "Tool result and local execution output limits must be at least 256 bytes.",
+            format!(
+                "worker.memory.reflection_text_max_chars must be in 1..={}.",
+                crate::MemoryConfig::MAX_REFLECTION_TEXT_CHARS
+            ),
         ));
     }
-    if config.memory.file_list_default_limit == 0 {
+    if config.worker.memory.file_list_default_limit == 0 {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "memory.file_list_default_limit must be > 0".to_string(),
+            "worker.memory.file_list_default_limit must be > 0".to_string(),
         ));
     }
-    if config.memory.file_list_max_limit == 0 {
+    if config.worker.memory.file_list_max_limit == 0 {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "memory.file_list_max_limit must be > 0".to_string(),
+            "worker.memory.file_list_max_limit must be > 0".to_string(),
         ));
     }
-    if config.memory.file_list_default_limit >= config.memory.file_list_max_limit {
+    if config.worker.memory.file_list_default_limit >= config.worker.memory.file_list_max_limit {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "memory.file_list_default_limit must be < memory.file_list_max_limit".to_string(),
+            "worker.memory.file_list_default_limit must be < memory.file_list_max_limit"
+                .to_string(),
         ));
     }
-    let memory_dirname = config.memory.memory_dirname.as_str();
+    let memory_dirname = config.worker.memory.memory_dirname.as_str();
     let mut memory_components = Path::new(memory_dirname).components();
     if memory_dirname.trim() != memory_dirname
         || !matches!(memory_components.next(), Some(Component::Normal(_)))
@@ -233,366 +258,95 @@ pub(crate) fn validate_runtime_config(config: &Config) -> TalosResult<()> {
     {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "memory.memory_dirname must be one relative directory name".to_string(),
+            "worker.memory.memory_dirname must be one relative directory name".to_string(),
         ));
     }
-    if config.agent.kernel.prompt.bootstrap.max_chars_per_file == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.prompt.bootstrap.max_chars_per_file must be > 0".to_string(),
-        ));
-    }
-    if config.agent.kernel.prompt.window.compaction_buffer_tokens == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.prompt.window.compaction_buffer_tokens must be > 0".to_string(),
-        ));
-    }
-    if config.agent.kernel.compaction.trigger_ratio_percent == 0
-        || config.agent.kernel.compaction.trigger_ratio_percent >= 100
+    if config.server.gateway.host.trim().is_empty()
+        || is_unresolved_placeholder(&config.server.gateway.host)
     {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.trigger_ratio_percent must be in 1..100".to_string(),
+            "server.gateway.host is empty or unresolved placeholder".to_string(),
         ));
     }
-    if config.agent.kernel.compaction.hard_ratio_percent == 0
-        || config.agent.kernel.compaction.hard_ratio_percent > 100
-    {
+    if config.server.gateway.port == 0 {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.hard_ratio_percent must be in 1..=100".to_string(),
+            "server.gateway.port must be > 0".to_string(),
         ));
     }
-    if config.agent.kernel.compaction.trigger_ratio_percent
-        >= config.agent.kernel.compaction.hard_ratio_percent
-    {
-        return Err(TalosError::new(talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.trigger_ratio_percent must be < agent.kernel.compaction.hard_ratio_percent".to_string(),
-        ));
-    }
-    if config.agent.kernel.compaction.recent_messages_keep == 0 {
+    if config.server.gateway.auth && config.common.cloud.api_base_url.trim().is_empty() {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.recent_messages_keep must be > 0".to_string(),
+            "common.cloud.api_base_url must not be empty when gateway.auth=true".to_string(),
         ));
     }
-    if config.agent.kernel.compaction.recent_messages_max_chars == 0 {
+    if config.server.gateway.auth && config.common.cloud.web_base_url.trim().is_empty() {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.recent_messages_max_chars must be > 0".to_string(),
+            "common.cloud.web_base_url must not be empty when gateway.auth=true".to_string(),
         ));
     }
-    if config
-        .agent
-        .kernel
-        .compaction
-        .compacted_recent_messages_max_chars
-        == 0
-    {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.compacted_recent_messages_max_chars must be > 0".to_string(),
-        ));
+    if let Some(control) = &config.server.control_plane {
+        control.validate(&config.server.gateway)?;
     }
-    if config
-        .agent
-        .kernel
-        .compaction
-        .compacted_recent_messages_max_chars
-        > config.agent.kernel.compaction.recent_messages_max_chars
-    {
-        return Err(TalosError::new(talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.compacted_recent_messages_max_chars must be <= agent.kernel.compaction.recent_messages_max_chars".to_string(),
-        ));
+    if let Some(registration) = &config.worker.registration {
+        registration.validate()?;
     }
-    if config
-        .agent
-        .kernel
-        .compaction
-        .compacted_recent_messages_keep
-        == 0
-    {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.compacted_recent_messages_keep must be > 0".to_string(),
-        ));
-    }
-    if config.agent.kernel.compaction.recent_summaries_keep == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.recent_summaries_keep must be > 0".to_string(),
-        ));
-    }
-    if config.agent.kernel.compaction.summary_max_chars == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.summary_max_chars must be > 0".to_string(),
-        ));
-    }
-    if config.agent.kernel.compaction.compacted_summary_max_chars == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.compacted_summary_max_chars must be > 0".to_string(),
-        ));
-    }
-    if config.agent.kernel.compaction.compacted_summary_max_chars
-        > config.agent.kernel.compaction.summary_max_chars
-    {
-        return Err(TalosError::new(talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.compacted_summary_max_chars must be <= agent.kernel.compaction.summary_max_chars".to_string(),
-        ));
-    }
-    if config.agent.kernel.compaction.source_recent_messages_limit == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.source_recent_messages_limit must be > 0".to_string(),
-        ));
-    }
-    if config
-        .agent
-        .kernel
-        .compaction
-        .source_recent_tool_results_limit
-        == 0
-    {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.source_recent_tool_results_limit must be > 0".to_string(),
-        ));
-    }
-    if config.agent.kernel.compaction.tool_output_max_chars == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.tool_output_max_chars must be > 0".to_string(),
-        ));
-    }
-    if config
-        .agent
-        .kernel
-        .compaction
-        .compacted_tool_output_max_chars
-        == 0
-    {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.compacted_tool_output_max_chars must be > 0".to_string(),
-        ));
-    }
-    if config
-        .agent
-        .kernel
-        .compaction
-        .compacted_tool_output_max_chars
-        > config.agent.kernel.compaction.tool_output_max_chars
-    {
-        return Err(TalosError::new(talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.compacted_tool_output_max_chars must be <= agent.kernel.compaction.tool_output_max_chars".to_string(),
-        ));
-    }
-    if config
-        .agent
-        .kernel
-        .compaction
-        .source_recent_tool_exchanges_limit
-        == 0
-    {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.source_recent_tool_exchanges_limit must be > 0".to_string(),
-        ));
-    }
-    if config.agent.kernel.compaction.tool_exchange_max_chars == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.tool_exchange_max_chars must be > 0".to_string(),
-        ));
-    }
-    if config
-        .agent
-        .kernel
-        .compaction
-        .compacted_tool_exchange_max_chars
-        == 0
-    {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.compacted_tool_exchange_max_chars must be > 0".to_string(),
-        ));
-    }
-    if config
-        .agent
-        .kernel
-        .compaction
-        .compacted_tool_exchange_max_chars
-        > config.agent.kernel.compaction.tool_exchange_max_chars
-    {
-        return Err(TalosError::new(talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.compacted_tool_exchange_max_chars must be <= agent.kernel.compaction.tool_exchange_max_chars".to_string(),
-        ));
-    }
-    if config.agent.kernel.compaction.retrieved_memories_keep == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.retrieved_memories_keep must be > 0".to_string(),
-        ));
-    }
-    if config.agent.kernel.compaction.retrieved_memory_max_chars == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.retrieved_memory_max_chars must be > 0".to_string(),
-        ));
-    }
-    if config
-        .agent
-        .kernel
-        .compaction
-        .compacted_retrieved_memory_max_chars
-        == 0
-    {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.compacted_retrieved_memory_max_chars must be > 0".to_string(),
-        ));
-    }
-    if config
-        .agent
-        .kernel
-        .compaction
-        .compacted_retrieved_memory_max_chars
-        > config.agent.kernel.compaction.retrieved_memory_max_chars
-    {
-        return Err(TalosError::new(talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.compaction.compacted_retrieved_memory_max_chars must be <= agent.kernel.compaction.retrieved_memory_max_chars".to_string(),
-        ));
-    }
-    if let Some(model) = config.agent.kernel.compaction.model.as_ref() {
-        if model.trim().is_empty() || is_unresolved_placeholder(model) {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                "agent.kernel.compaction.model is empty or unresolved placeholder".to_string(),
-            ));
-        }
-    }
-    if config.agent.kernel.output.max_tokens == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.output.max_tokens must be > 0".to_string(),
-        ));
-    }
-    if config.agent.kernel.output.upper_limit == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.output.upper_limit must be > 0".to_string(),
-        ));
-    }
-    if config.agent.kernel.output.max_tokens > config.agent.kernel.output.upper_limit {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "agent.kernel.output.max_tokens must be <= agent.kernel.output.upper_limit".to_string(),
-        ));
-    }
-    match &config.agent.kernel.prompt.window.reserved_output_tokens {
-        crate::ReservedOutputPolicy::UseModelDefault => {}
-        crate::ReservedOutputPolicy::Fixed { tokens } => {
-            if *tokens == 0 {
-                return Err(TalosError::new(
-                    talos_error::ErrorCode::InvalidRequest,
-                    "agent.kernel.prompt.window.reserved_output_tokens.fixed.tokens must be > 0"
-                        .to_string(),
-                ));
-            }
-        }
-        crate::ReservedOutputPolicy::Ratio {
-            numerator,
-            denominator,
-        } => {
-            if *numerator == 0 || *denominator == 0 {
-                return Err(TalosError::new(
-                    talos_error::ErrorCode::InvalidRequest,
-                    "agent.kernel.prompt.window.reserved_output_tokens.ratio must be > 0"
-                        .to_string(),
-                ));
-            }
-        }
-    }
-    if config.gateway.host.trim().is_empty() || is_unresolved_placeholder(&config.gateway.host) {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "gateway.host is empty or unresolved placeholder".to_string(),
-        ));
-    }
-    if config.gateway.port == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "gateway.port must be > 0".to_string(),
-        ));
-    }
-    if config.gateway.auth && config.cloud.api_base_url.trim().is_empty() {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "cloud.api_base_url must not be empty when gateway.auth=true".to_string(),
-        ));
-    }
-    if config.gateway.auth && config.cloud.web_base_url.trim().is_empty() {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "cloud.web_base_url must not be empty when gateway.auth=true".to_string(),
-        ));
-    }
-    if config.gateway.auth && config.cloud.auth.introspection_cache_ttl_seconds == 0 {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "cloud.auth.introspection_cache_ttl_seconds must be > 0".to_string(),
-        ));
-    }
-    config.agent_node.validate(&config.gateway)?;
-    config.talos.validate(config)?;
+    config.server.validate(config)?;
 
-    if config.logging.level.trim().is_empty() || is_unresolved_placeholder(&config.logging.level) {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "logging.level is empty or unresolved placeholder".to_string(),
-        ));
-    }
-    if config.logging.format.trim().is_empty() || is_unresolved_placeholder(&config.logging.format)
+    if config.common.logging.level.trim().is_empty()
+        || is_unresolved_placeholder(&config.common.logging.level)
     {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "logging.format is empty or unresolved placeholder".to_string(),
+            "common.logging.level is empty or unresolved placeholder".to_string(),
         ));
     }
-    if config.logging.format != "text" && config.logging.format != "json" {
+    if config.common.logging.format.trim().is_empty()
+        || is_unresolved_placeholder(&config.common.logging.format)
+    {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "logging.format must be one of: text, json".to_string(),
+            "common.logging.format is empty or unresolved placeholder".to_string(),
+        ));
+    }
+    if config.common.logging.format != "text" && config.common.logging.format != "json" {
+        return Err(TalosError::new(
+            talos_error::ErrorCode::InvalidRequest,
+            "common.logging.format must be one of: text, json".to_string(),
         ));
     }
 
-    if config.storage.database_type != DatabaseType::Sqlite {
+    if config.management.storage.database_type != DatabaseType::Sqlite {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
             format!(
                 "unsupported storage.database_type: {}",
-                config.storage.database_type
+                config.management.storage.database_type
             ),
         ));
     }
-    if config.storage.connection_string.trim().is_empty()
-        || is_unresolved_placeholder(&config.storage.connection_string)
+    if config
+        .management
+        .storage
+        .connection_string
+        .trim()
+        .is_empty()
+        || is_unresolved_placeholder(&config.management.storage.connection_string)
     {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "storage.connection_string is empty or unresolved placeholder".to_string(),
+            "management.storage.connection_string is empty or unresolved placeholder".to_string(),
         ));
     }
-    if config.storage.max_connections == 0 {
+    if config.management.storage.max_connections == 0 {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
-            "storage.max_connections must be > 0".to_string(),
+            "management.storage.max_connections must be > 0".to_string(),
         ));
     }
-    config.storage.files.validate()?;
+    config.management.storage.files.validate()?;
 
     Ok(())
 }

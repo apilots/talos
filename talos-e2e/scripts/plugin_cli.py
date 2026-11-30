@@ -111,8 +111,8 @@ def exercise_legacy_browser_upgrade(cli, home):
 def exercise_named_packages(cli, repo, report):
     sources = cli('marketplace', 'list')['sources']
     source = next(item for item in sources if item['location'].get('url') == repo.as_uri())
-    catalog = cli('skill', 'add', f"cli-skill@{source['display_name']}")['install']
-    assert catalog['source']['source_id'] == source['id']
+    catalog = cli('skill', 'add', f"cli-skill@{source["display_name"]}")['install']
+    assert catalog['source']['source_id'] == source["id"]
     skill_file = repo / 'skills/cli-skill/SKILL.md'
     skill_file.write_text(skill_file.read_text().replace('VERSION_TWO', 'VERSION_THREE'))
     git(repo, 'add', '.')

@@ -55,7 +55,9 @@ def tui(env):
     tui_home.mkdir()
     config = tui_home / 'acceptance.json'
     document = json.loads(Path(env['TALOS_CONFIG']).read_text())
-    document['agent_node'] = {}
+    document["server"]["control_plane"] = None
+    document["worker"]["registration"] = None
+    document["server"]["embedded_worker"] = True
     config.write_text(json.dumps(document))
     env = dict(env, TALOS_HOME=str(tui_home), TALOS_CONFIG=str(config))
     master, slave = pty.openpty()
@@ -263,8 +265,8 @@ def run():
     defaults = json.loads((REPORT / 'default-config.json').read_text())
     document = fixture.configure(defaults, home, 8080, model.server_port)
     # Keep the real pinned official source; the shared fixture disables sources for other consumers.
-    document['agent']['kernel']['plugins']['sources'] = defaults['agent']['kernel']['plugins']['sources']
-    document['gateway']['auth'] = False
+    document["worker"]["agent"]["kernel"]["plugins"]["sources"] = defaults['worker']['agent']['kernel']['plugins']['sources']
+    document["server"]["gateway"]["auth"] = False
     config = home / 'acceptance.json'
     config.write_text(json.dumps(document))
     env = dict(os.environ, TALOS_HOME=str(home), TALOS_CONFIG=str(config))

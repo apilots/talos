@@ -5,7 +5,7 @@ use super::*;
 #[tokio::test]
 async fn standalone_direct_worker_cannot_borrow_an_unserved_control_plane_tls_identity() {
     let mut config = Config::default();
-    config.agent_node.control_plane = Some(talos_config::AgentNodeControlConfig {
+    config.server.control_plane = Some(talos_config::AgentNodeControlConfig {
         bind_address: "127.0.0.1:9443".into(),
         tls_certificate_file: "server.crt".into(),
         tls_private_key_file: "server.key".into(),

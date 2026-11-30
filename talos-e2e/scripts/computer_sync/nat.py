@@ -25,12 +25,12 @@ class NatHosts:
         cluster.config(home, {})
         path = home / 'conf/talos.yaml'
         conf = yaml.safe_load(path.read_text())
-        conf['gateway'].update(host='0.0.0.0', port=8080)
+        conf['server']['gateway'].update(host='0.0.0.0', port=8080)
         if name == 'NAT-B':
-            conf['automation']['dream_memory_maintenance'].update(cron='0/15 * * * * *', batch_size=10, max_batches=1)
+            conf["management"]['automation']['dream_memory_maintenance'].update(cron='0/15 * * * * *', batch_size=10, max_batches=1)
         base = '/home/talos/.talos'
         (home / 'conf/ca.crt').write_bytes(cluster.cert.read_bytes())
-        conf['cloud'].update(api_base_url=f'http://host.docker.internal:{cluster.cloud_port}',
+        conf['common']['cloud'].update(api_base_url=f'http://host.docker.internal:{cluster.cloud_port}',
                              agent_base_url=f'https://host.docker.internal:{cluster.rpc_port}', agent_trusted_ca_file=base + '/conf/ca.crt')
         conf['sync'] = {'hub_endpoint': f'wss://host.docker.internal:{cluster.hub_port}/v1/sync', 'trusted_ca_file': base + '/conf/ca.crt'}
         path.write_text(yaml.safe_dump(conf, sort_keys=False))

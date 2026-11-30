@@ -81,8 +81,11 @@ fn port() -> std::net::SocketAddr {
 }
 fn persisted_config(config: &Config) -> Vec<u8> {
     let mut value = serde_json::to_value(config).unwrap();
-    value["logging"].as_object_mut().unwrap().remove("file");
-    value["storage"]
+    value["common"]["logging"]
+        .as_object_mut()
+        .unwrap()
+        .remove("file");
+    value["management"]["storage"]
         .as_object_mut()
         .unwrap()
         .remove("connection_string");
@@ -94,16 +97,16 @@ fn config(home: &Path, api: &str) -> Config {
     let mut config = Config::default().with_runtime_paths(paths);
     config.apply_derived_paths();
     // This topology uses controlled local Sync/Auth/model services, not external MCP servers.
-    config.agent.kernel.tools.enable_mcp_tools = false;
-    config.cloud.api_base_url = api.into();
-    config.gateway.host = "127.0.0.1".into();
-    config.gateway.port = port().port();
-    config.gateway.auth = true;
-    config.llm.provider = "deepseek".into();
-    config.llm.model = "deepseek-chat".into();
-    config.llm.deepseek.base_url = Some(api.into());
-    config.llm.deepseek.api_key = Some("controlled-fixture-key".into());
-    config.llm.deepseek.models = vec![talos_config::ProviderModelConfig {
+    config.worker.agent.kernel.tools.enable_mcp_tools = false;
+    config.common.cloud.api_base_url = api.into();
+    config.server.gateway.host = "127.0.0.1".into();
+    config.server.gateway.port = port().port();
+    config.server.gateway.auth = true;
+    config.worker.llm.provider = "deepseek".into();
+    config.worker.llm.model = "deepseek-chat".into();
+    config.worker.llm.deepseek.base_url = Some(api.into());
+    config.worker.llm.deepseek.api_key = Some("controlled-fixture-key".into());
+    config.worker.llm.deepseek.models = vec![talos_config::ProviderModelConfig {
         reasoning_replay: Default::default(),
         reasoning_efforts: None,
         request_parameters: Default::default(),

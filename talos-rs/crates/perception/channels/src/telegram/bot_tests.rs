@@ -47,7 +47,7 @@ fn test_parse_mode() {
 fn test_enabled_account_ids_reads_multi_account_config() {
     let channel = TelegramChannel::new();
     let mut config = Config::default();
-    config.channels.telegram = TelegramChannelsConfig {
+    config.management.channels.telegram = TelegramChannelsConfig {
         enabled: true,
         token: Some("root-token".to_string()),
         accounts: vec![

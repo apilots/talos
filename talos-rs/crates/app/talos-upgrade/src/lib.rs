@@ -52,12 +52,12 @@ async fn run_startup_upgrades_for_version(
     current_version: &str,
 ) -> TalosResult<StartupUpgradeReport> {
     let started_at = Instant::now();
-    if params.config.storage.database_type != DatabaseType::Sqlite {
+    if params.config.management.storage.database_type != DatabaseType::Sqlite {
         return Err(TalosError::new(
             ErrorCode::InvalidRequest,
             format!(
                 "unsupported storage.database_type: {}",
-                params.config.storage.database_type
+                params.config.management.storage.database_type
             ),
         ));
     }

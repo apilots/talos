@@ -124,7 +124,7 @@ impl SessionService {
     }
 
     pub(crate) fn kernel_timezone(&self) -> String {
-        self.base_config_snapshot().agent.kernel.timezone
+        self.base_config_snapshot().worker.agent.kernel.timezone
     }
 
     pub(crate) async fn session_info(&self, record: &SessionRecord) -> TalosResult<SessionInfo> {
@@ -143,6 +143,7 @@ impl SessionService {
             || {
                 UserPermissionMode::from(
                     &base_config
+                        .worker
                         .agent
                         .kernel
                         .tools

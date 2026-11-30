@@ -13,15 +13,15 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
     let home = tempfile::tempdir().unwrap();
     let mut worker =
         TalosConfig::default().with_runtime_paths(TalosPaths::from_home(home.path().into()));
-    worker.workspaces = WorkspaceConfig {
+    worker.worker.workspaces = WorkspaceConfig {
         default_workspace_id: "pc".into(),
         definitions: vec![
             WorkspaceDefinition::new("pc", "pc-files"),
             WorkspaceDefinition::new("other", "other-files"),
         ],
     };
-    worker.llm.model = "worker-model".into();
-    worker.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
+    worker.worker.llm.model = "worker-model".into();
+    worker.worker.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
         reasoning_replay: Default::default(),
         reasoning_efforts: None,
         request_parameters: Default::default(),
@@ -44,9 +44,10 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
     );
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     crate::test_support::run_test_migrations(storage.pool()).await;
-    let nodes = crate::AgentNodeService::new(Arc::new(
-        talos_store::node::DatabaseAgentNodeStore::new(&storage),
-    ));
+    let nodes = crate::AgentNodeService::new(
+        Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage)),
+        std::num::NonZeroU32::new(90).unwrap(),
+    );
     let actor = crate::Actor::regular("user-1");
     let created = nodes
         .create_node(
@@ -116,7 +117,12 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
         service.session_info(&record).await.unwrap().session_kind,
         talos_types::SessionKind::Standard
     );
-    config.write().unwrap().workspaces.default_workspace_id = "other".into();
+    config
+        .write()
+        .unwrap()
+        .worker
+        .workspaces
+        .default_workspace_id = "other".into();
     let context = service
         .build_agent_context(&record, AgentTurnRef::new(&record.id, "turn-1"))
         .await
@@ -130,6 +136,7 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
     config
         .write()
         .unwrap()
+        .worker
         .workspaces
         .definitions
         .retain(|definition| definition.workspace_id != "pc");

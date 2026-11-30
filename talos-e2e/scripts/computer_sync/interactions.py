@@ -51,7 +51,7 @@ def registration_requires_execution_stream(cluster):
 
 def abandoned_cross_coordinator_admission(cluster, node, session):
     source = cluster.desktops['Desktop-B']
-    peer = cluster.database(source['home'], 'SELECT peer_id FROM sync_identity WHERE singleton = 1')[0][0]
+    peer = cluster.database(source["home"], 'SELECT peer_id FROM sync_identity WHERE singleton = 1')[0][0]
     agent, workspace, user = cluster.database(cluster.desktops['Desktop-A']['home'],
         'SELECT agent_id, workspace_id, COALESCE(workspace_user_id, user_id) FROM sessions WHERE session_key = ?', (session,))[0]
     context = {'agent_id': agent, 'session_id': session, 'workspace_id': workspace, 'user_id': user}
@@ -66,12 +66,12 @@ def abandoned_cross_coordinator_admission(cluster, node, session):
     connect = cluster.channel.stream_stream('/talos.agent.v1.AgentCoordinatorRpc/Connect',
         request_serializer=request_type.SerializeToString, response_deserializer=response_type.FromString)
     stream = connect(iter(sent.get, None), timeout=30,
-                     metadata=(('authorization', 'Bearer ' + source['token']),))
+                     metadata=(('authorization', 'Bearer ' + source["token"]),))
     try:
         require(next(stream).WhichOneof('body') == 'connected', 'B could not open its authenticated Coordinator Connect')
         # Prevent background sharing from masking a failed reservation rollback.
         subprocess.run(['docker', 'stop', '--time', '10', cluster.hub_container], check=True, capture_output=True)
-        source['host'].close()
+        source["host"].close()
         turn = str(uuid.uuid4())
         forbidden = 'abandoned-admission-' + uuid.uuid4().hex
         now = int(time.time() * 1000)
@@ -91,7 +91,7 @@ def abandoned_cross_coordinator_admission(cluster, node, session):
                                 'started_at': now, 'completed_at': now,
                                 'user_content': {'text': 'Use Bash to touch ' + forbidden}}]}}
         sent.put(json_format.ParseDict({'call': {'call_id': 1, 'sequence': 1, 'timeout_ms': 15000,
-            'response_window': 8, 'start': {'auth': {'node_id': node, 'token': source['token']},
+            'response_window': 8, 'start': {'auth': {'node_id': node, 'token': source["token"]},
                                           'params': {'run': params}}}}, request_type()))
         result = json_format.MessageToDict(next(stream), preserving_proto_field_name=True).get('result', {})
         require('admission' in result.get('run', {}), 'B did not receive a real paused Harness admission')
@@ -107,8 +107,8 @@ def abandoned_cross_coordinator_admission(cluster, node, session):
         stream.cancel()
         sent.put(None)
         subprocess.run(['docker', 'start', cluster.hub_container], check=True, capture_output=True)
-        source['host'] = Desktop(cluster, source['home'], 'Desktop-B')
-        source['token'] = source['host'].call('auth/session/read')['session']['access_token']
+        source["host"] = Desktop(cluster, source["home"], 'Desktop-B')
+        source["token"] = source["host"].call('auth/session/read')['session']['access_token']
         user = cluster.desktop('Desktop-B', 'user/current')['user']
         require(user['user_id'] == cluster.users['alice']['user']['user_id'], 'Restarted Desktop-B restored the wrong account')
     wait_for(lambda: cluster.desktop('Desktop-B', 'sync/status')['connection'] == 'connected', 'B synchronization resumed')
@@ -128,16 +128,16 @@ def source_files(cluster):
     cluster.desktop('Desktop-B', 'file/update', {**request, 'tags': ['remote-source-update'], 'metadata': {'source': 'B'}})
     wait_for(lambda: cluster.desktop('Desktop-A', 'file/read', request)['file']['tags'] == ['remote-source-update'], 'File update reached source')
     source = cluster.desktops['Desktop-A']
-    source['host'].close()
+    source["host"].close()
     reader = cluster.desktops['Desktop-B']
     reply = reader['host'].request('file/content', request, reader['token'])
     require(reply.get('error', {}).get('code') == 'serviceUnavailable', 'Offline source bytes must fail explicitly through FileService')
     from cluster import Desktop
-    source['host'] = Desktop(cluster, source['home'], 'Desktop-A')
-    source['token'] = source['host'].call('auth/session/read')['session']['access_token']
+    source["host"] = Desktop(cluster, source["home"], 'Desktop-A')
+    source["token"] = source["host"].call('auth/session/read')['session']['access_token']
     user = cluster.desktop('Desktop-A', 'user/current')['user']
     require(user['user_id'] == cluster.users['alice']['user']['user_id'], 'Restarted Desktop-A restored the wrong account')
-    wait_for(lambda: any(n['nodeId'] == source['node'] and n['available'] for n in cluster.list_nodes('alice')), 'Source Worker Connect restored')
+    wait_for(lambda: any(n['nodeId'] == source["node"] and n['available'] for n in cluster.list_nodes('alice')), 'Source Worker Connect restored')
     wait_for(lambda: cluster.desktop('Desktop-A', 'sync/status')['connection'] == 'connected', 'Source management connection restored')
 
     def recovered_content():

@@ -312,7 +312,8 @@ impl Fixture {
         let auth_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut config = snapshot_config(home.path());
         config.sync.hub_endpoint = "wss://127.0.0.1:9/v1/sync".into();
-        config.cloud.api_base_url = format!("http://{}", auth_listener.local_addr().unwrap());
+        config.common.cloud.api_base_url =
+            format!("http://{}", auth_listener.local_addr().unwrap());
         let auth = tokio::spawn(async move {
             axum::serve(auth_listener, Router::new().route("/v1/auth/introspect", post(|| async {
                 Json(json!({"active":true,
@@ -325,11 +326,14 @@ impl Fixture {
         let cert = home.path().join("gateway.pem");
         std::fs::write(&cert, certificate.cert.pem()).unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        config.cloud.agent_base_url = format!("https://{}", listener.local_addr().unwrap());
-        config.cloud.agent_trusted_ca_file = Some(cert);
+        config.common.cloud.agent_base_url = format!("https://{}", listener.local_addr().unwrap());
+        config.common.cloud.agent_trusted_ca_file = Some(cert);
         let mut persisted = serde_json::to_value(&config).unwrap();
-        persisted["logging"].as_object_mut().unwrap().remove("file");
-        persisted["storage"]
+        persisted["common"]["logging"]
+            .as_object_mut()
+            .unwrap()
+            .remove("file");
+        persisted["management"]["storage"]
             .as_object_mut()
             .unwrap()
             .remove("connection_string");

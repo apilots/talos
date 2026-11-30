@@ -19,7 +19,7 @@ class EnvironmentCluster(WorkspaceCluster):
                 f'The Computer review marker is SKILL_{home.name}.\n')
             path = Path(env['TALOS_CONFIG'])
             config = yaml.safe_load(path.read_text())
-            config['agent']['kernel']['plugins']['roots'] = [
+            config["worker"]["agent"]["kernel"]["plugins"]["roots"] = [
                 {'kind': 'skill', 'path': str(skill.parent), 'read_only': True}]
             path.write_text(yaml.safe_dump(config, sort_keys=False))
         return env
@@ -142,7 +142,7 @@ def environment(cluster):
     for path in ('workspace/docs/soul', 'memory/files', 'skills'):
         failed = http(f'{cluster.url}/v1/{path}?{query}', token=token)
         require(failed.get('error', {}).get('code') == 'serviceUnavailable', 'Offline node used control-plane environment')
-    require((root / 'SOUL.md').read_text() == saved['content'], 'Offline read modified node data')
+    require((root / 'SOUL.md').read_text() == saved["content"], 'Offline read modified node data')
     cluster.start_worker('alice-a')
     wait_for(lambda: cluster.info('alice-a').get('available'), 'same UUID environment restart')
     require(data(http(f'{cluster.url}/v1/workspace/docs/soul?{query}', token=token))['doc'] == saved, 'Restart lost document/version')

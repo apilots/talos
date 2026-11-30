@@ -93,7 +93,7 @@ for index, line in enumerate(lines):
     if stripped == "web_search:":
         in_web_search = True
         continue
-    if in_web_search and stripped and indent <= 6:
+    if in_web_search and stripped and indent <= 8:
         break
     if in_web_search and stripped.startswith("provider:"):
         newline = "\n" if line.endswith("\n") else ""
@@ -101,7 +101,7 @@ for index, line in enumerate(lines):
         target.write_text("".join(lines))
         break
 else:
-    raise SystemExit("missing agent.kernel.tools.web_search.provider")
+    raise SystemExit("missing worker.agent.kernel.tools.web_search.provider")
 PY
   printf '%s\n' "${config_path}"
 }

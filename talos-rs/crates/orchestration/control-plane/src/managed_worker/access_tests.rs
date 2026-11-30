@@ -9,7 +9,10 @@ async fn seeded_service() -> (AgentNodeService, ManagedWorkerRecord) {
         .await
         .unwrap();
     crate::test_support::run_test_migrations(storage.pool()).await;
-    let service = AgentNodeService::new(Arc::new(DatabaseAgentNodeStore::new(&storage)));
+    let service = AgentNodeService::new(
+        Arc::new(DatabaseAgentNodeStore::new(&storage)),
+        std::num::NonZeroU32::new(90).unwrap(),
+    );
     let record = ManagedWorkerRecord {
         instance_id: "instance".into(),
         owner_user_id: "owner".into(),

@@ -48,7 +48,7 @@ pub fn decode_session_context(
     Ok(AgentSessionContext {
         agent_id: value.agent_id,
         session_id: value.session_id,
-        workspace: config.workspaces.resolve(
+        workspace: config.worker.workspaces.resolve(
             &config.talos_paths(),
             &value.workspace_id,
             &value.user_id,

@@ -13,10 +13,26 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "$fixture/home/conf" "$fixture/tls"
-cp "$root/deploy/docker/talos-server/talos.yaml.example" "$fixture/home/conf/talos.yaml"
 cp "$root/deploy/docker/talos-server/compose.production.yml" "$fixture/"
 cp "$root/deploy/docker/talos-server/.env.example" "$fixture/.env"
 image="$(cd "$fixture" && docker compose -f compose.production.yml config --images)"
+# A published binary must use its own shipped schema, not an unreleased checkout's.
+docker run --rm --network none --entrypoint cat "$image" /opt/talos/conf/talos.yaml \
+  > "$fixture/home/conf/talos.yaml"
+python3 - "$fixture/home/conf/talos.yaml" <<'PYCONFIG'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+source = path.read_text()
+marker = "  control_plane: null\n"
+if source.count(marker) != 1:
+    raise SystemExit("Expected one optional control-plane listener in the published template")
+source = source.replace(marker, "  control_plane:\n"
+    "    bind_address: 0.0.0.0:9443\n"
+    "    tls_certificate_file: /run/talos-tls/server.crt\n"
+    "    tls_private_key_file: /run/talos-tls/server.key\n")
+path.write_text(source)
+PYCONFIG
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=Talos-test-CA \
   -addext 'basicConstraints=critical,CA:TRUE' \
   -keyout "$fixture/ca.key" -out "$fixture/tls/ca.crt" >/dev/null 2>&1

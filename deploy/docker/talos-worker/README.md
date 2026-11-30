@@ -5,6 +5,11 @@ management HTTP listener or Sync client. Dispatch and callbacks use outbound
 gRPC Connect to Talos Server with the explicit `transport: direct`
 configuration. The Worker needs no inbound port or public domain.
 
+Read [configuration/image version matching](../../README.md#configuration-and-image-versions)
+before preparing a Home. This checkout's example requires the owned `management`
+schema; the default `v0.1.18` pin must instead use its own release's configuration
+and instructions.
+
 ## Prepare one owned Computer
 
 1. Sign in to Talos Server and use its authenticated Computer creation API to
@@ -16,6 +21,11 @@ configuration. The Worker needs no inbound port or public domain.
 3. Prepare an isolated home and runtime config:
 
    ~~~bash
+   worker_image="$(docker compose config --images)"
+   docker run --rm --network none --entrypoint cat "$worker_image" /opt/talos/conf/talos.yaml | grep '^management:' >/dev/null || {
+     echo 'Select an image with the management schema, or use its matching release examples.' >&2
+     exit 1
+   }
    mkdir -p home/conf
    cp talos.yaml.example home/conf/talos.yaml
    ~~~
@@ -33,7 +43,7 @@ For a private registration endpoint, set `control_plane_endpoint` and
 `trusted_ca_file` in the runtime YAML to that endpoint and its trusted CA. The
 public `https://agent.talos.love` endpoint uses system trust.
 
-The example lists the shared configuration fields. Its required `gateway` section
+The example lists the shared configuration fields. Its required `server.gateway` section
 does not start HTTP in `talos-worker`; management, channel and Sync sections are
 not consumed by this process. Execution tools, model settings and workspace paths
 apply to this Worker. `direct` opens a TLS gRPC bidirectional stream to the
@@ -81,7 +91,7 @@ replacing the container to preserve browser login and explicit pause choices.
 
 The registered Worker does not bind an execution listener. Do not configure
 `agent_node.worker_rpc` or provision a Worker server certificate/private key.
-Keep the Server's TLS identity and the Worker's optional `runner.trusted_ca_file`
+Keep the Server's TLS identity and the Worker's optional `worker.registration.trusted_ca_file`
 when using a private Server CA. Managed-home upgrades remove the retired block;
 remove it explicitly from operator-owned `TALOS_CONFIG` files.
 

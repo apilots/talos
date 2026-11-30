@@ -100,8 +100,8 @@ impl TalosWorker {
                     .read()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .clone();
-                config.llm.provider = model_ref.provider.trim().to_ascii_lowercase();
-                config.llm.model = model_ref.id.clone();
+                config.worker.llm.provider = model_ref.provider.trim().to_ascii_lowercase();
+                config.worker.llm.model = model_ref.id.clone();
                 create_llm_provider(&config)
             },
         )));
@@ -110,8 +110,8 @@ impl TalosWorker {
         let system_info = talos_system_info::collect().await?;
         let sandbox = ToolSandbox::with_runtime_paths(sandbox_runtime_paths(&config));
         let tool_environment = WorkerToolEnvironment::discover(
-            &config.agent.kernel.tools.environment.path_prepend,
-            Path::new(&config.agent.kernel.workspace_dir),
+            &config.worker.agent.kernel.tools.environment.path_prepend,
+            Path::new(&config.worker.agent.kernel.workspace_dir),
         )
         .await;
         let tool_environment = if std::env::var_os("TALOS_WORKER_PACKAGING")
@@ -133,7 +133,8 @@ impl TalosWorker {
         }
         register_core_local_tools(tool_registry.as_ref());
         register_network_tools(tool_registry.as_ref());
-        let collaboration_tools_enabled = config.agent.kernel.tools.enable_collaboration_tools;
+        let collaboration_tools_enabled =
+            config.worker.agent.kernel.tools.enable_collaboration_tools;
         if collaboration_tools_enabled {
             register_subagent_tools(tool_registry.as_ref());
             if let Some(agent_control) = resources.agent_control {
@@ -142,10 +143,10 @@ impl TalosWorker {
         }
 
         let manager = talos_plugin::PluginManager::with_state_store(
-            config.agent.kernel.plugins.clone(),
+            config.worker.agent.kernel.plugins.clone(),
             talos_plugin::PluginStateStore::new(config.talos_paths().talos_home.join("plugins")),
         )
-        .with_max_skill_md_bytes(config.agent.kernel.skills.max_skill_md_bytes);
+        .with_max_skill_md_bytes(config.worker.agent.kernel.skills.max_skill_md_bytes);
         let snapshot = resource_dir
             .as_ref()
             .map(|root| root.join("plugins/apilots-mcps"))
@@ -200,7 +201,7 @@ impl TalosWorker {
                         .expect("worker config lock poisoned");
                     let prepared = prepare_mcp(
                         &mcp_for_changes,
-                        &current.agent.kernel,
+                        &current.worker.agent.kernel,
                         plugins,
                         &credentials_for_changes,
                     )?;
@@ -234,7 +235,7 @@ impl TalosWorker {
             crate::resource_binding::ResourceBindings::new(local_history.clone());
         let mut harnesses = Vec::new();
         let mut providers = Vec::new();
-        for definition in AgentDefinitionLoader::load(&config.agent)? {
+        for definition in AgentDefinitionLoader::load(&config.worker.agent)? {
             if !definition.enabled {
                 continue;
             }
@@ -309,6 +310,7 @@ impl TalosWorker {
                 name: "bash_output_cleanup",
                 interval: std::time::Duration::from_secs(
                     config
+                        .worker
                         .agent
                         .kernel
                         .tools
@@ -323,7 +325,9 @@ impl TalosWorker {
         background_tasks.register(
             talos_guard_task::GuardTaskSpec {
                 name: "official_browser_bootstrap",
-                interval: std::time::Duration::from_secs(300),
+                interval: std::time::Duration::from_secs(u64::from(
+                    config.worker.browser_bootstrap_interval_seconds,
+                )),
                 run_on_start: true,
             },
             OfficialBrowserBootstrap(plugin_manager.clone()),
@@ -428,7 +432,7 @@ impl TalosWorker {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let prepared = prepare_mcp(
             &self.mcp,
-            &config.agent.kernel,
+            &config.worker.agent.kernel,
             self.plugin_manager.mcp_servers()?.servers,
             &self.mcp_credentials,
         )?;
@@ -503,6 +507,7 @@ impl SkillRootsResolver for WorkerSkillRootsResolver {
 
 fn sandbox_runtime_paths(config: &Config) -> SandboxRuntimePaths {
     let configured = config
+        .worker
         .agent
         .kernel
         .tools

@@ -65,7 +65,7 @@ from pathlib import Path
 config = Path("/opt/talos/conf/talos.yaml")
 runner = Path("/tmp/talos-worker-runner.yaml")
 source = config.read_text()
-marker = "  runner: null\n"
+marker = "  registration: null\n"
 if source.count(marker) != 1:
     raise SystemExit("Expected one runner default in the shared template")
 config.write_text(source.replace(marker, runner.read_text()))

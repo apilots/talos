@@ -5,27 +5,6 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 
 use super::network::GatewayConfig;
 
-/// Network configuration for the control plane and a standalone Agent node.
-/// Neither section is required for the existing embedded-only server.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct AgentNodeConfig {
-    /// Assemble a local Worker in Talos Server. Personal products always own one.
-    pub embedded_worker: bool,
-    pub control_plane: Option<AgentNodeControlConfig>,
-    pub runner: Option<AgentNodeRunnerConfig>,
-}
-
-impl Default for AgentNodeConfig {
-    fn default() -> Self {
-        Self {
-            embedded_worker: true,
-            control_plane: None,
-            runner: None,
-        }
-    }
-}
-
 /// TLS listener serving node registration and authenticated management.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -70,41 +49,33 @@ impl AgentNodeRunnerConfig {
     }
 }
 
-impl AgentNodeConfig {
-    /// Reject node network surfaces without authentication and TLS material.
+impl AgentNodeControlConfig {
     pub fn validate(&self, gateway: &GatewayConfig) -> TalosResult<()> {
-        if let Some(control) = &self.control_plane {
-            if !gateway.auth {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "agent_node.control_plane requires gateway.auth=true",
-                ));
-            }
-            if control.bind_address.trim().is_empty()
-                || control.tls_certificate_file.as_os_str().is_empty()
-                || control.tls_private_key_file.as_os_str().is_empty()
-            {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "agent_node.control_plane requires a bind address, TLS identity",
-                ));
-            }
+        if !gateway.auth
+            || self.bind_address.trim().is_empty()
+            || self.tls_certificate_file.as_os_str().is_empty()
+            || self.tls_private_key_file.as_os_str().is_empty()
+        {
+            return Err(TalosError::new(ErrorCode::InvalidRequest,
+                "server.control_plane requires authenticated ingress, a bind address and TLS identity"));
         }
-        if let Some(runner) = &self.runner {
-            if runner.node_id.trim().is_empty()
-                || runner.node_id == "embedded"
-                || !runner.control_plane_endpoint.starts_with("https://")
-                || runner.credential_file.as_os_str().is_empty()
-                || runner
-                    .trusted_ca_file
-                    .as_ref()
-                    .is_some_and(|path| path.as_os_str().is_empty())
-            {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "Agent node runner requires a node ID, HTTPS control endpoint, credential file",
-                ));
-            }
+        Ok(())
+    }
+}
+
+impl AgentNodeRunnerConfig {
+    pub fn validate(&self) -> TalosResult<()> {
+        if self.node_id.trim().is_empty()
+            || self.node_id == "embedded"
+            || !self.control_plane_endpoint.starts_with("https://")
+            || self.credential_file.as_os_str().is_empty()
+            || self
+                .trusted_ca_file
+                .as_ref()
+                .is_some_and(|path| path.as_os_str().is_empty())
+        {
+            return Err(TalosError::new(ErrorCode::InvalidRequest,
+                "Worker registration requires a node ID, HTTPS control endpoint and credential file"));
         }
         Ok(())
     }

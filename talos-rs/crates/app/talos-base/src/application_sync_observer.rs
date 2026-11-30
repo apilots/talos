@@ -76,8 +76,8 @@ impl ApplicationHost {
                             },
                             talos_sync::SyncResourceKey::Computer { computer_id } => {
                                 if let Some(host) = host.upgrade() {
-                                    match talos_config::YamlConfigStore::new(host.config.source_path()).load_agent_node() {
-                                        Ok(node) if node.runner.as_ref().is_some_and(|runner| runner.node_id == computer_id) => host.notify_refresh(&account_id),
+                                    match talos_config::YamlConfigStore::new(host.config.source_path()).load_worker_registration() {
+                                        Ok(node) if node.as_ref().is_some_and(|runner| runner.node_id == computer_id) => host.notify_refresh(&account_id),
                                         Ok(_) => {},
                                         Err(error) => talos_logging::report_error(&error),
                                     }

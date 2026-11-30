@@ -13,17 +13,17 @@ pub async fn run() -> TalosResult<()> {
 }
 
 async fn run_with_config(config: Config) -> TalosResult<()> {
-    if config.agent_node.control_plane.is_some() {
+    if config.server.control_plane.is_some() {
         return Err(TalosError::new(
             ErrorCode::InvalidRequest,
             "Standalone Workers do not serve a control-plane listener",
         ));
     }
-    config.agent_node.validate(&config.gateway)?;
-    config.agent_node.runner.as_ref().ok_or_else(|| {
+    config.validate_runtime()?;
+    config.worker.registration.as_ref().ok_or_else(|| {
         TalosError::new(
             ErrorCode::InvalidRequest,
-            "agent_node.runner is required for talos-worker",
+            "worker.registration is required for talos-worker",
         )
     })?;
     let mut worker = crate::RegisteredWorker::start(config).await?;
@@ -34,7 +34,7 @@ async fn run_with_config(config: Config) -> TalosResult<()> {
 }
 
 fn init_logging(config: &Config) -> TalosResult<talos_logging::LogGuard> {
-    talos_logging::init_with_config(config.logging.clone(), &config.timezone)
+    talos_logging::init_with_config(config.common.logging.clone(), &config.common.timezone)
 }
 
 async fn shutdown_signal() {

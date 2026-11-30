@@ -93,7 +93,7 @@ impl WorkerEnvironmentService {
             )
         })?;
         Ok(crate::SkillsService::new(
-            self.snapshot().agent.kernel.skills,
+            self.snapshot().worker.agent.kernel.skills,
             plugins.clone(),
         ))
     }
@@ -102,7 +102,7 @@ impl WorkerEnvironmentService {
         let mut config = self.snapshot();
         if let Some(id) = &context.workspace_id {
             config.resolve_workspace(id, &context.user_id)?;
-            config.workspaces.default_workspace_id = id.clone();
+            config.worker.workspaces.default_workspace_id = id.clone();
         }
         Ok(config)
     }
@@ -119,7 +119,10 @@ impl WorkerEnvironmentService {
             .clone()
     }
     fn fs(&self) -> FsService {
-        FsService::new(self.snapshot().fs.directory_picker, self.home.clone())
+        FsService::new(
+            self.snapshot().worker.fs.directory_picker,
+            self.home.clone(),
+        )
     }
     fn actor(context: &WorkerEnvironmentContext) -> TalosResult<Actor> {
         if context.user_id.trim().is_empty() {
@@ -268,7 +271,9 @@ impl WorkerEnvironment for WorkerEnvironmentService {
             if let agent_protocol::McpOAuthCallbackTarget::ControlPlaneRelay { uri } =
                 &params.callback_target
             {
-                if uri != &crate::mcp_relay_callback_uri(&self.snapshot().cloud.agent_base_url)? {
+                if uri
+                    != &crate::mcp_relay_callback_uri(&self.snapshot().common.cloud.agent_base_url)?
+                {
                     return Err(TalosError::new(
                         ErrorCode::PermissionDenied,
                         "MCP callback origin is not the configured control plane.",
@@ -524,6 +529,7 @@ impl WorkerEnvironment for WorkerEnvironmentService {
             Ok(WorkspaceInfoResponse {
                 workspace_id: workspace.workspace_id,
                 root_prefix: config
+                    .worker
                     .workspaces
                     .root_prefix(&config.talos_paths(), id)?
                     .to_string_lossy()
@@ -540,8 +546,8 @@ impl WorkerEnvironment for WorkerEnvironmentService {
             Self::actor(&context)?;
             let config = self.snapshot();
             Ok(ModelListResponse {
-                models: resolve_model_catalog(&config.llm),
-                default_model_selection: resolve_default_model_selection(&config.llm)?,
+                models: resolve_model_catalog(&config.worker.llm),
+                default_model_selection: resolve_default_model_selection(&config.worker.llm)?,
             })
         })
     }

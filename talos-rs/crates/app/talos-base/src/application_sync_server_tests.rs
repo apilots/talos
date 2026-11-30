@@ -61,15 +61,15 @@ async fn administrator_claims_direct_server_worker_without_reassigning_it() {
     paths.ensure_base_dirs().unwrap();
     let mut config = Config::default().with_runtime_paths(paths);
     config.apply_derived_paths();
-    config.gateway.auth = true;
-    config.gateway.host = "127.0.0.1".into();
-    config.gateway.port = port().port();
-    config.cloud.api_base_url = api;
-    config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
+    config.server.gateway.auth = true;
+    config.server.gateway.host = "127.0.0.1".into();
+    config.server.gateway.port = port().port();
+    config.common.cloud.api_base_url = api;
+    config.worker.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
         reasoning_replay: Default::default(),
         reasoning_efforts: None,
         request_parameters: Default::default(),
-        id: config.llm.model.clone(),
+        id: config.worker.llm.model.clone(),
         name: "Controlled fixture".into(),
         context_window: 32768,
         reasoning: false,
@@ -84,17 +84,20 @@ async fn administrator_claims_direct_server_worker_without_reassigning_it() {
     std::fs::write(&cert, certificate.cert.pem()).unwrap();
     std::fs::write(&key, certificate.signing_key.serialize_pem()).unwrap();
     let rpc = port();
-    config.agent_node.control_plane = Some(talos_config::AgentNodeControlConfig {
+    config.server.control_plane = Some(talos_config::AgentNodeControlConfig {
         bind_address: rpc.to_string(),
         tls_certificate_file: cert.clone(),
         tls_private_key_file: key,
     });
-    config.cloud.agent_base_url = format!("https://{rpc}");
-    config.cloud.agent_trusted_ca_file = Some(cert.clone());
+    config.common.cloud.agent_base_url = format!("https://{rpc}");
+    config.common.cloud.agent_trusted_ca_file = Some(cert.clone());
     config.sync.enabled = Some(false);
     let mut document = serde_json::to_value(&config).unwrap();
-    document["logging"].as_object_mut().unwrap().remove("file");
-    document["storage"]
+    document["common"]["logging"]
+        .as_object_mut()
+        .unwrap()
+        .remove("file");
+    document["management"]["storage"]
         .as_object_mut()
         .unwrap()
         .remove("connection_string");
@@ -113,7 +116,7 @@ async fn administrator_claims_direct_server_worker_without_reassigning_it() {
         },
     };
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
-    let url = format!("http://127.0.0.1:{}", config.gateway.port);
+    let url = format!("http://127.0.0.1:{}", config.server.gateway.port);
     let mut expected_id: Option<String> = None;
     let mut expected_credential = None;
     for iteration in 0..3 {
@@ -131,7 +134,7 @@ async fn administrator_claims_direct_server_worker_without_reassigning_it() {
         })
         .await;
         let gateway = agent_client::AgentNodeClient::connect(
-            &config.cloud.agent_base_url,
+            &config.common.cloud.agent_base_url,
             agent_client::AgentTlsTrust::Certificate(std::fs::read(&cert).unwrap()),
         )
         .await
@@ -171,7 +174,7 @@ async fn administrator_claims_direct_server_worker_without_reassigning_it() {
                 .await
                 .unwrap();
             assert!(status["data"]["localComputerId"].is_null());
-            assert!(config.reload().unwrap().agent_node.runner.is_none());
+            assert!(config.reload().unwrap().worker.registration.is_none());
         }
         let owner_token = if iteration == 2 {
             OWNER_TOKEN
@@ -219,10 +222,10 @@ async fn administrator_claims_direct_server_worker_without_reassigning_it() {
         assert_eq!(node.owner_user_id.as_deref(), Some("server-admin"));
         assert_eq!(
             node.endpoint.as_deref(),
-            Some(config.cloud.agent_base_url.as_str())
+            Some(config.common.cloud.agent_base_url.as_str())
         );
         let saved = config.reload().unwrap();
-        let runner = saved.agent_node.runner.unwrap();
+        let runner = saved.worker.registration.unwrap();
         assert_eq!(runner.transport(), AgentNodeTransport::Direct);
         let credential = std::fs::read(&runner.credential_file).unwrap();
         if let Some(expected) = &expected_credential {
@@ -364,38 +367,41 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
     paths.ensure_base_dirs().unwrap();
     let mut config = Config::default().with_runtime_paths(paths);
     config.apply_derived_paths();
-    config.gateway.auth = true;
-    config.gateway.host = "127.0.0.1".into();
-    config.gateway.port = port().port();
-    config.cloud.api_base_url = api;
+    config.server.gateway.auth = true;
+    config.server.gateway.host = "127.0.0.1".into();
+    config.server.gateway.port = port().port();
+    config.common.cloud.api_base_url = api;
     config.sync.enabled = Some(false);
-    config.agent_node.embedded_worker = false;
-    config.agent.agents = vec![talos_config::AgentDefinitionConfig {
+    config.server.embedded_worker = false;
+    config.worker.agent.agents = vec![talos_config::AgentDefinitionConfig {
         id: "default".into(),
         name: "Routing identity".into(),
         enabled: false,
         description: None,
         provider: None,
     }];
-    config.agent.inner_model = None;
-    config.llm.anthropic.api_key = None;
-    config.llm.anthropic.models.clear();
+    config.worker.agent.inner_model = None;
+    config.worker.llm.anthropic.api_key = None;
+    config.worker.llm.anthropic.models.clear();
     let certificate = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
     let cert = directory.path().join("server.crt");
     let key = directory.path().join("server.key");
     std::fs::write(&cert, certificate.cert.pem()).unwrap();
     std::fs::write(&key, certificate.signing_key.serialize_pem()).unwrap();
     let rpc = port();
-    config.agent_node.control_plane = Some(talos_config::AgentNodeControlConfig {
+    config.server.control_plane = Some(talos_config::AgentNodeControlConfig {
         bind_address: rpc.to_string(),
         tls_certificate_file: cert.clone(),
         tls_private_key_file: key,
     });
-    config.cloud.agent_base_url = format!("https://{rpc}");
-    config.cloud.agent_trusted_ca_file = Some(cert.clone());
+    config.common.cloud.agent_base_url = format!("https://{rpc}");
+    config.common.cloud.agent_trusted_ca_file = Some(cert.clone());
     let mut document = serde_json::to_value(&config).unwrap();
-    document["logging"].as_object_mut().unwrap().remove("file");
-    document["storage"]
+    document["common"]["logging"]
+        .as_object_mut()
+        .unwrap()
+        .remove("file");
+    document["management"]["storage"]
         .as_object_mut()
         .unwrap()
         .remove("connection_string");
@@ -427,7 +433,7 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
     })
     .await;
     let gateway = agent_client::AgentNodeClient::connect(
-        &config.cloud.agent_base_url,
+        &config.common.cloud.agent_base_url,
         agent_client::AgentTlsTrust::Certificate(std::fs::read(cert).unwrap()),
     )
     .await
@@ -519,7 +525,7 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
     let computers = reqwest::Client::new()
         .get(format!(
             "http://127.0.0.1:{}/v1/computers",
-            config.gateway.port
+            config.server.gateway.port
         ))
         .bearer_auth(ADMIN_TOKEN)
         .send()
@@ -530,7 +536,7 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
     assert_eq!(body["data"]["data"].as_array().unwrap().len(), 1);
     assert_eq!(body["data"]["data"][0]["nodeId"], id);
     let client = reqwest::Client::new();
-    let url = format!("http://127.0.0.1:{}", config.gateway.port);
+    let url = format!("http://127.0.0.1:{}", config.server.gateway.port);
     let status: Value = client
         .get(format!("{url}/v1/sync/status"))
         .bearer_auth(ADMIN_TOKEN)
@@ -610,7 +616,7 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
     assert_eq!(denied.status(), reqwest::StatusCode::FORBIDDEN);
 
     assert!(host.worker_registration.lock().await.is_none());
-    assert!(config.reload().unwrap().agent_node.runner.is_none());
+    assert!(config.reload().unwrap().worker.registration.is_none());
     worker_stop.cancel();
     worker.await.unwrap().unwrap();
     handle.shutdown().await.unwrap();

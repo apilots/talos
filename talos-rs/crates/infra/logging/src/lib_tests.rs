@@ -64,7 +64,8 @@ fn rotation_limits_and_maintained_templates_use_the_same_config() {
             .join(filename);
         let value: serde_yaml::Value =
             serde_yaml::from_str(&fs::read_to_string(path).unwrap()).unwrap();
-        let actual: LoggingConfig = serde_yaml::from_value(value["logging"].clone()).unwrap();
+        let actual: LoggingConfig =
+            serde_yaml::from_value(value["common"]["logging"].clone()).unwrap();
         assert_eq!(
             serde_yaml::to_value(actual).unwrap(),
             serde_yaml::to_value(LoggingConfig::default()).unwrap()

@@ -91,7 +91,7 @@ def media(url,node,container,http,data,wait,report,execute=None):
         snapshot=snapshot or state();owner=snapshot['control']['owner']
         return data(http(url+'/v1/desktop/open',{'nodeId':node,'targetId':'managed','viewerId':viewer,
             'generation':snapshot['control']['generation'],'inputMode':'control' if control else 'readOnly',
-            'controllerId':owner['controllerId'] if control else None,'inputEpoch':snapshot['control']['epoch'] if control else None}))
+            'controllerId':owner["controllerId"] if control else None,'inputEpoch':snapshot['control']['epoch'] if control else None}))
     viewers=[]
     try:
         try:

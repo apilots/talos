@@ -290,7 +290,7 @@ Chat endpoint requiring `reasoning_content` must opt in; do not change replay
 fields globally for unrelated providers.
 
 The built-in OpenAI provider uses Responses. In a hand-managed config, omit
-`llm.openai.protocol` or set it to `responses`. A custom provider can select
+`worker.llm.openai.protocol` or set it to `responses`. A custom provider can select
 the protocol supported by its endpoint.
 
 The default OpenAI catalog includes GPT-6.2 Astra/Sol, GPT-6.1 Sol/Terra,
@@ -408,6 +408,65 @@ images package `talos-prod.yaml` as `conf/talos.yaml`; deployment examples suppl
 their listener, TLS and registration settings using that same schema. Keep every
 writable field in maintained templates: managed upgrades remove keys absent from
 the selected template. Derived paths and private registration state stay outside YAML.
+
+Configuration has one owned tree, shared by every environment and product:
+
+| YAML group | Typed owner | Responsibilities |
+| --- | --- | --- |
+| `common` | `CommonConfig` | Timezone, logging, cloud client endpoints and personal-product directory freshness/request policy. |
+| `management` | `ManagementConfig` | Local/cloud management: Automation maintenance, channels, message queue, command idempotency, replay, shutdown drain and product metadata/attachment storage. Desktop/TUI compose this owner too. |
+| `server` | `ServerConfig` | Authenticated gateway, control-plane TLS, embedded Worker selection, managed Docker/Kubernetes deployment, lifecycle timing and registration lease. |
+| `worker` | `WorkerConfig` | Agent/Harness, model catalog and credentials, tools/sandbox/Skills/MCP, workspaces, Memory, filesystem UI, registration connection and browser bootstrap. |
+| `sync` | Existing `SyncConfig` | Optional personal-device synchronization, independent of registration, routing and execution. |
+
+`server.managed_workers` configures how the Server creates and controls Workers;
+it is not a Worker execution setting. Product metadata and attachments use
+`management.storage` because both local personal products and cloud management own
+these capabilities. The Worker execution database, registration credentials and
+runtime identities remain private/derived; no second YAML persistence model is added.
+
+All profiles expose active serialized defaults. Inactive control-plane TLS,
+registration and managed deployment groups stay `null`, with commented field
+examples and required deployment inputs. An explicit Agent `provider.kernel` uses
+its own typed defaults, including writable `timezone: UTC`; only
+`worker.agent.kernel.timezone` derives from `common.timezone`. Derived
+`common.logging.file` and `management.storage.connection_string` are not writable.
+Internal protocol/security invariants, protected state and retry implementation
+details do not become arbitrary settings. Tunable reflection, registration lease,
+shutdown, directory and browser-bootstrap policies use their owning config.
+The registration lease must exceed the Runner's fixed 30-second credential
+renewal cadence. Reflection text may be reduced within 1..=4000 characters;
+it cannot widen the existing auxiliary-context safety bound. Lifecycle deadlines
+use bounded integer seconds and directory concurrency uses a bounded integer count.
+These lifecycle policies apply on process construction; Worker model/search edits
+continue through the existing live reload path.
+
+Whole-file validation checks schema and pure cross-field consistency. Only enabled
+capabilities open external credentials, executables, listeners or cloud resources.
+Every composition uses the existing Config/ConfigStore and Services; no parallel
+configuration manager, SDK or service is introduced. Root/explicit Agent Kernel
+policies reuse one validator. Server timing is checked even without managed Workers.
+
+Existing configuration API operations retain their semantic typed payloads:
+`llm` and `webSearch` address the selected Worker's `worker.llm` and
+`worker.agent.kernel.tools.web_search`; `sessionMessageSendPolicy` belongs to
+`management.message_queue.default_send_policy` and remains management-owned. Managed
+runtime administration patches `server.managed_workers` and `server.runtime`.
+Writes preserve unrelated owners and keep secrets in the existing env store.
+Normal readers/writers accept only the owned schema; there are no flat-field aliases.
+
+Before strict loading, the existing managed upgrader takes the same configuration
+file lock as settings writes, then relocates flat legacy fields
+into their owners, then aligns template shape, performs the existing safe repairs
+and materializes absent typed defaults inside lists/maps/active optional groups.
+Consistent mixed old/new mappings merge; different leaves, explicit nulls or lists
+fail rather than guessing precedence. Full validation precedes exact-original
+backup and atomic write. A second upgrade is a no-op. Startup logging reuses the
+same in-memory relocation before upgrade; it does not implement another reader.
+The unused legacy `cloud.auth.introspection_cache_ttl_seconds` setting is retired:
+it never controlled the existing authorization protocol and is not repurposed as
+a new security policy. Explicit `TALOS_CONFIG` files remain operator-managed and
+must be converted to the owned tree by their operator rather than silently rewritten.
 
 ## End-to-end tests
 

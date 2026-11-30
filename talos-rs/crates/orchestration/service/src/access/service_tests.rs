@@ -41,12 +41,12 @@ fn recording_session_service(
     store: Arc<RecordingSessionStore>,
 ) -> Arc<crate::session::SessionService> {
     let mut config = TalosConfig::default();
-    config.llm.model = "default".to_string();
-    config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
+    config.worker.llm.model = "default".to_string();
+    config.worker.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
         reasoning_replay: Default::default(),
         reasoning_efforts: None,
         request_parameters: Default::default(),
-        id: config.llm.model.clone(),
+        id: config.worker.llm.model.clone(),
         name: "Default test model".to_string(),
         context_window: 32_768,
         reasoning: false,
@@ -69,8 +69,8 @@ fn recording_access_service(
     let sessions = recording_session_service(store.clone());
     let projects = Arc::new(crate::project::ProjectService::new(store));
     let mut config = TalosConfig::default();
-    config.llm.model = "default".into();
-    config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
+    config.worker.llm.model = "default".into();
+    config.worker.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
         reasoning_replay: Default::default(),
         reasoning_efforts: None,
         request_parameters: Default::default(),

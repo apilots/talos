@@ -17,14 +17,6 @@ fn default_max_messages_per_session() -> u32 {
     10
 }
 
-fn default_timeline_replay_batch_size() -> usize {
-    1_024
-}
-
-fn default_command_idempotency_ttl_hours() -> u32 {
-    24
-}
-
 /// Admission limits shared by all descendants of a primary Session.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -150,21 +142,9 @@ pub struct AgentConfig {
     #[serde(default)]
     pub inner_model: Option<ModelRef>,
 
-    /// Session-scoped in-memory message queue settings.
-    #[serde(default)]
-    pub message_queue: MessageQueueConfig,
-
     /// Admission policy for child Turns, independent of the Agent Provider.
     #[serde(default)]
     pub subagent_admission: SubagentAdmissionConfig,
-
-    /// Maximum canonical events fetched for one replay page.
-    #[serde(default = "default_timeline_replay_batch_size")]
-    pub timeline_replay_batch_size: usize,
-
-    /// Retention period for completed command idempotency facts.
-    #[serde(default = "default_command_idempotency_ttl_hours")]
-    pub command_idempotency_ttl_hours: u32,
 
     /// Default Kernel Provider settings.
     #[serde(default)]
@@ -185,10 +165,7 @@ impl Default for AgentConfig {
             name: default_agent_name(),
             identity: None,
             inner_model: None,
-            message_queue: MessageQueueConfig::default(),
             subagent_admission: SubagentAdmissionConfig::default(),
-            timeline_replay_batch_size: default_timeline_replay_batch_size(),
-            command_idempotency_ttl_hours: default_command_idempotency_ttl_hours(),
             kernel: AgentKernelConfig::default(),
             agents: Vec::new(),
         }

@@ -128,21 +128,22 @@ impl ApplicationHost {
             return Ok(());
         };
         let config = self.config.reload()?;
-        let Some(runner) = config.agent_node.runner else {
+        let Some(runner) = config.worker.registration else {
             return Ok(());
         };
         let certificate = talos_service::read_worker_trusted_ca(
-            runner
-                .trusted_ca_file
-                .as_deref()
-                .or(config.cloud.agent_trusted_ca_file.as_deref()),
+            runner.trusted_ca_file.as_deref().or(config
+                .common
+                .cloud
+                .agent_trusted_ca_file
+                .as_deref()),
         )?;
         let trust = certificate.map_or(
             agent_client::AgentTlsTrust::SystemRoots,
             agent_client::AgentTlsTrust::Certificate,
         );
         *task = Some(crate::relay_host::spawn(
-            config.cloud.agent_base_url,
+            config.common.cloud.agent_base_url,
             trust,
             self.host_id.clone(),
             leases,

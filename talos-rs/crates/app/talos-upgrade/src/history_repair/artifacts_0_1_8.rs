@@ -42,7 +42,7 @@ pub(super) async fn prepare(
         .join("upgrades")
         .join(super::UPGRADE_ID)
         .join("source");
-    for workspace in &context.config.workspaces.definitions {
+    for workspace in &context.config.worker.workspaces.definitions {
         let prefix = context
             .config
             .workspace_root_prefix(&workspace.workspace_id)?;

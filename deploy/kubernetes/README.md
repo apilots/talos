@@ -192,7 +192,7 @@ spec:
 ```
 
 Set the following under
-`talos.worker.runtime.kubernetes` in the initial or persisted configuration.
+`server.managed_workers.kubernetes` in the initial or persisted configuration.
 
 ```yaml
 kubeconfig_path: /var/run/secrets/talos-kubernetes/kubeconfig

@@ -32,9 +32,9 @@ pub(crate) fn test_config_reload_hook(
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
         match trigger {
-            talos_service::ConfigReloadTrigger::Llm(llm) => next.llm = *llm,
+            talos_service::ConfigReloadTrigger::Llm(llm) => next.worker.llm = *llm,
             talos_service::ConfigReloadTrigger::WebSearch(web_search) => {
-                next.agent.kernel.tools.web_search = *web_search;
+                next.worker.agent.kernel.tools.web_search = *web_search;
             }
             talos_service::ConfigReloadTrigger::Explicit => {}
         }
@@ -82,9 +82,10 @@ pub(crate) async fn test_database_stores(
     run_migrations(storage.pool(), &migration_dir)
         .await
         .unwrap();
-    let nodes = talos_service::AgentNodeService::new(Arc::new(
-        talos_store::node::DatabaseAgentNodeStore::new(&storage),
-    ));
+    let nodes = talos_service::AgentNodeService::new(
+        Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage)),
+        std::num::NonZeroU32::new(90).unwrap(),
+    );
     nodes.register_embedded(true).await.unwrap();
     (
         Arc::new(DatabaseSessionStore::new(storage).await.unwrap()),

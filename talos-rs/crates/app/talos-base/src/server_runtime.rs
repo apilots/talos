@@ -29,7 +29,6 @@ pub struct TalosServerRuntime {
 
 // Allow cooperative Worker source/Browser preparation to finish before the
 // execution/product drains, MCP cleanup, and gateway shutdown complete.
-const SERVER_SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_secs(900);
 
 pub async fn run_server() -> TalosResult<()> {
     let _log_guard = startup::prepare_startup(None)?;
@@ -42,7 +41,7 @@ pub async fn run_server() -> TalosResult<()> {
         server_options.webui_dir = resolve_packaged_webui_dir();
         info!(
             "Starting Talos server at {}:{}",
-            config.gateway.host, config.gateway.port
+            config.server.gateway.host, config.server.gateway.port
         );
 
         let server =
@@ -99,7 +98,9 @@ impl TalosServerRuntime {
         TalosServerHandle {
             shutdown_token: self.shutdown_token.clone(),
             lifecycle: self.lifecycle.clone(),
-            wait_timeout: SERVER_SHUTDOWN_WAIT_TIMEOUT,
+            wait_timeout: Duration::from_secs(u64::from(
+                self.host.config.server.runtime.shutdown_wait_seconds,
+            )),
         }
     }
 
@@ -193,6 +194,9 @@ impl TalosServerRuntime {
             &automation,
             &service,
             &lifecycle,
+            Duration::from_secs(u64::from(
+                host.config.management.background_task_drain_timeout_seconds,
+            )),
         )
         .await;
         let registration = match worker_registration.lock().await.take() {
@@ -244,7 +248,7 @@ pub(super) async fn start_server_after_startup(
         application_managed_worker::configure(&config, nodes, runtime.auth_service.clone()).await?;
 
     let node_rpc_server = config
-        .agent_node
+        .server
         .control_plane
         .as_ref()
         .map(|node_config| {
@@ -265,7 +269,13 @@ pub(super) async fn start_server_after_startup(
                     tool_images: agent_node_rpc::NodeToolImageRpc::new(
                         nodes.clone(),
                         runtime.tool_image_store.clone(),
-                        runtime.config.storage.files.limits.max_upload_bytes,
+                        runtime
+                            .config
+                            .management
+                            .storage
+                            .files
+                            .limits
+                            .max_upload_bytes,
                     ),
                 },
             )
@@ -284,8 +294,8 @@ pub(super) async fn start_server_after_startup(
         runtime.event_service.clone(),
         runtime.auth_service.clone(),
         config.clone(),
-        config.gateway.host.clone(),
-        config.gateway.port,
+        config.server.gateway.host.clone(),
+        config.server.gateway.port,
     )
     .with_routes(product_capability_routes(
         talos_types::NodeProductOwner::Server,
@@ -294,7 +304,7 @@ pub(super) async fn start_server_after_startup(
     let auth_disabled = options
         .as_ref()
         .and_then(|value| value.auth_disabled)
-        .unwrap_or(!config.gateway.auth);
+        .unwrap_or(!config.server.gateway.auth);
 
     if auth_disabled {
         http_server = http_server.with_auth_disabled(true);
@@ -331,7 +341,10 @@ pub(super) async fn start_server_after_startup(
         service: runtime.service,
         host: runtime.host,
         coordinator: runtime.coordinator,
-        gateway_url: format!("http://{}:{}", config.gateway.host, config.gateway.port),
+        gateway_url: format!(
+            "http://{}:{}",
+            config.server.gateway.host, config.server.gateway.port
+        ),
         shutdown_token,
         lifecycle: http_server.lifecycle(),
         automation: runtime.automation,

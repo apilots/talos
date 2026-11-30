@@ -7,8 +7,8 @@ use talos_config::{ConfigStore, InMemoryLlmConfigStore, SessionMessageSendPolicy
 use talos_types::{ConfigGetRequest, ConfigPath, ConfigResponse, ConfigUpdateRequest, ConfigValue};
 
 #[tokio::test]
-async fn product_policy_uses_product_store_without_connecting_selected_worker() {
-    let product_store = Arc::new(InMemoryLlmConfigStore::new(Default::default()));
+async fn management_policy_uses_management_store_without_connecting_selected_worker() {
+    let management_store = Arc::new(InMemoryLlmConfigStore::new(Default::default()));
     let (service, _) = test_application(
         Arc::new(TestAgentExecution {
             mode: TestAgentExecutionMode::Accepted,
@@ -16,7 +16,7 @@ async fn product_policy_uses_product_store_without_connecting_selected_worker() 
         configured_test_config(),
     )
     .await;
-    let service = service.with_product_config_store(product_store.clone());
+    let service = service.with_management_config_store(management_store.clone());
     let admin = Actor::regular("member").with_role(talos_auth::UserRole::Admin);
     let response = service
         .update_config(
@@ -35,7 +35,7 @@ async fn product_policy_uses_product_store_without_connecting_selected_worker() 
         }
     );
     assert_eq!(
-        product_store.load_session_message_send_policy().unwrap(),
+        management_store.load_session_message_send_policy().unwrap(),
         SessionMessageSendPolicy::Steer
     );
     let response = service

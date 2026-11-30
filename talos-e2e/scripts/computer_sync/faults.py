@@ -8,11 +8,11 @@ from interactions import shared
 
 def restart_desktop(cluster, name):
     desktop = cluster.desktops[name]
-    desktop['host'].close()
-    desktop['host'] = Desktop(cluster, desktop['home'], name)
-    desktop['token'] = desktop['host'].call('auth/session/read')['session']['access_token']
-    wait_for(lambda: any(n['nodeId'] == desktop['node'] and n['available'] for n in cluster.list_nodes('alice')), 'Restarted Worker Connect restored')
-    wait_for(lambda: cluster.desktop(name, 'sync/status')['localComputerId'] == desktop['node'], 'Saved Computer resumed')
+    desktop["host"].close()
+    desktop["host"] = Desktop(cluster, desktop["home"], name)
+    desktop["token"] = desktop["host"].call('auth/session/read')['session']['access_token']
+    wait_for(lambda: any(n['nodeId'] == desktop["node"] and n['available'] for n in cluster.list_nodes('alice')), 'Restarted Worker Connect restored')
+    wait_for(lambda: cluster.desktop(name, 'sync/status')['localComputerId'] == desktop["node"], 'Saved Computer resumed')
 
 
 def start_rejected(cluster, session, node):
@@ -44,8 +44,8 @@ def clouds(cluster):
     alice = cluster.users['alice']
     user = data(http(cluster.url + '/v1/user', token=alice['access_token']))['user']
     require(user['user_id'] == alice['user']['user_id'], 'Restarted Gateway restored the wrong account')
-    expected = {desktop['node'] for desktop in cluster.desktops.values()}
-    expected.update(worker['node_id'] for worker in cluster.nodes.values() if worker['owner'] == 'alice')
+    expected = {desktop["node"] for desktop in cluster.desktops.values()}
+    expected.update(worker["node_id"] for worker in cluster.nodes.values() if worker["owner"] == 'alice')
 
     def leases_recovered():
         nodes = cluster.list_nodes('alice')

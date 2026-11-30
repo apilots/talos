@@ -12,7 +12,7 @@ fn default_config_resolves_the_local_file_root() {
     let config = Config::default();
 
     assert_eq!(
-        config.storage.files,
+        config.management.storage.files,
         FileStorageConfig {
             preview_base_url: None,
             default: "local".to_string(),
@@ -77,7 +77,7 @@ files:
 #[test]
 fn relative_file_roots_resolve_from_the_talos_data_directory() {
     let mut config = Config::default();
-    config.storage.files.backends.insert(
+    config.management.storage.files.backends.insert(
         "custom".to_string(),
         FileStorageBackendConfig::Fs(FsFileStorageConfig {
             root: PathBuf::from("custom-files"),
@@ -87,7 +87,7 @@ fn relative_file_roots_resolve_from_the_talos_data_directory() {
     config.apply_derived_paths();
 
     assert_eq!(
-        config.storage.files.backends.get("custom"),
+        config.management.storage.files.backends.get("custom"),
         Some(&FileStorageBackendConfig::Fs(FsFileStorageConfig {
             root: config.talos_paths().data_dir.join("custom-files"),
         }))
@@ -97,19 +97,19 @@ fn relative_file_roots_resolve_from_the_talos_data_directory() {
 #[test]
 fn file_storage_rejects_a_missing_default_backend() {
     let mut config = Config::default();
-    config.storage.files.default = "missing".to_string();
+    config.management.storage.files.default = "missing".to_string();
 
     let error = config.validate_runtime().unwrap_err();
 
     assert!(error
         .to_string()
-        .contains("storage.files.default references unknown backend"));
+        .contains("management.storage.files.default references unknown backend"));
 }
 
 #[test]
 fn file_storage_rejects_partial_s3_credentials() {
     let mut config = Config::default();
-    config.storage.files.backends.insert(
+    config.management.storage.files.backends.insert(
         "archive".to_string(),
         FileStorageBackendConfig::S3(S3FileStorageConfig {
             root: None,
@@ -131,7 +131,7 @@ fn file_storage_rejects_partial_s3_credentials() {
 #[test]
 fn file_storage_rejects_s3_root_dot_segments() {
     let mut config = Config::default();
-    config.storage.files.backends.insert(
+    config.management.storage.files.backends.insert(
         "archive".to_string(),
         FileStorageBackendConfig::S3(S3FileStorageConfig {
             root: Some("tenant/../files".to_string()),
@@ -145,27 +145,28 @@ fn file_storage_rejects_s3_root_dot_segments() {
 
     let error = config.validate_runtime().unwrap_err();
 
-    assert!(error
-        .to_string()
-        .contains("storage.files.backends.archive.root must not contain `.` or `..` segments"));
+    assert!(error.to_string().contains(
+        "management.storage.files.backends.archive.root must not contain `.` or `..` segments"
+    ));
 }
 
 #[test]
 fn file_storage_rejects_zero_limits() {
     let mut config = Config::default();
-    config.storage.files.limits.max_files_per_turn = 0;
+    config.management.storage.files.limits.max_files_per_turn = 0;
 
     let error = config.validate_runtime().unwrap_err();
 
     assert!(error
         .to_string()
-        .contains("storage.files.limits.max_files_per_turn must be > 0"));
+        .contains("management.storage.files.limits.max_files_per_turn must be > 0"));
 }
 
 #[test]
 fn file_storage_rejects_mime_types_unknown_to_the_detector() {
     let mut config = Config::default();
     config
+        .management
         .storage
         .files
         .allowed_mime_types
@@ -175,13 +176,13 @@ fn file_storage_rejects_mime_types_unknown_to_the_detector() {
 
     assert!(error
         .to_string()
-        .contains("storage.files.allowed_mime_types contains unsupported MIME"));
+        .contains("management.storage.files.allowed_mime_types contains unsupported MIME"));
 }
 
 #[test]
 fn file_storage_accepts_suffix_and_parser_validated_mime_types() {
     let mut config = Config::default();
-    config.storage.files.allowed_mime_types = BTreeSet::from([
+    config.management.storage.files.allowed_mime_types = BTreeSet::from([
         "application/msword".to_string(),
         "application/vnd.ms-excel".to_string(),
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet".to_string(),

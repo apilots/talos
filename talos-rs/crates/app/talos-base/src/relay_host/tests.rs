@@ -22,7 +22,10 @@ async fn outbound_host_dispatches_the_existing_router_and_streams_both_windows()
     talos_store::migration::run_migrations(storage.pool(), &migrations)
         .await
         .unwrap();
-    let nodes = AgentNodeService::new(Arc::new(DatabaseAgentNodeStore::new(&storage)));
+    let nodes = AgentNodeService::new(
+        Arc::new(DatabaseAgentNodeStore::new(&storage)),
+        std::num::NonZeroU32::new(90).unwrap(),
+    );
     let owner = Actor::regular("relay-host-owner");
     let now = chrono::Utc::now().timestamp();
     let created = nodes

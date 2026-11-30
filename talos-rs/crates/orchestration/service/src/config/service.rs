@@ -34,7 +34,7 @@ impl ConfigService {
         match request.path {
             ConfigPath::Llm => self.config_store.load_llm_read().map(Into::into),
             ConfigPath::WebSearch => self.config_store.load_web_search_read().map(Into::into),
-            ConfigPath::SessionMessageSendPolicy => Err(product_configuration_request()),
+            ConfigPath::SessionMessageSendPolicy => Err(management_configuration_request()),
         }
     }
 
@@ -66,7 +66,7 @@ impl ConfigService {
                 prepared.publish();
                 self.config_store.load_web_search_read().map(Into::into)
             }
-            ConfigValue::SessionMessageSendPolicy(_) => Err(product_configuration_request()),
+            ConfigValue::SessionMessageSendPolicy(_) => Err(management_configuration_request()),
         }
     }
 
@@ -109,10 +109,10 @@ impl ConfigService {
     }
 }
 
-fn product_configuration_request() -> TalosError {
+fn management_configuration_request() -> TalosError {
     TalosError::new(
         talos_error::ErrorCode::InvalidRequest,
-        "Session sending policy must be managed through the product configuration API",
+        "Session sending policy must be managed through the management configuration API",
     )
 }
 

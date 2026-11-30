@@ -31,7 +31,7 @@ pub fn install_database_migrations(
     let paths = config.talos_paths();
     replace_migration_resources_from_candidates(
         &paths,
-        config.storage.database_type,
+        config.management.storage.database_type,
         vec![database_migration_resource_dir()?],
     )
 }
@@ -98,7 +98,7 @@ pub(crate) fn load_config_at(config_path: PathBuf, paths: TalosPaths) -> TalosRe
         )
     })?;
     let mut config = resolve_env_placeholders(config, &runtime_env)?.with_runtime_paths(paths);
-    config.agent.kernel.tools.environment.validate()?;
+    config.worker.agent.kernel.tools.environment.validate()?;
     config.source_path = Some(config_path);
     config.apply_derived_paths();
     config.attach_runtime_env(runtime_env);

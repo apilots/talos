@@ -145,7 +145,7 @@ async fn upgraded_hub_and_local_replica_continue_from_the_original_cut() {
         let mut config = config(&directory.path().join(name), &api);
         config.sync.hub_endpoint = format!("wss://{hub_address}/v1/sync");
         config.sync.trusted_ca_file = Some(cert.clone());
-        config.cloud.agent_base_url = "https://127.0.0.1:9".into();
+        config.common.cloud.agent_base_url = "https://127.0.0.1:9".into();
         std::fs::write(config.source_path(), persisted_config(&config)).unwrap();
         config
     };

@@ -38,17 +38,19 @@ class SyncCluster(Cluster):
         # G is the only Worker registry. H is a separate container and never executes commands.
         config = Path(self.server_env['TALOS_CONFIG'])
         document = yaml.safe_load(config.read_text())
-        document['cloud'].update(agent_base_url=f'https://127.0.0.1:{self.rpc_port}', agent_trusted_ca_file=str(self.cert))
-        document['agent_node']['control_plane']['bind_address'] = f'0.0.0.0:{self.rpc_port}'
-        document['sync'] = self.sync_config()
+        document["common"]["cloud"].update(agent_base_url=f'https://127.0.0.1:{self.rpc_port}', agent_trusted_ca_file=str(self.cert))
+        document["server"]["control_plane"]["bind_address"] = f'0.0.0.0:{self.rpc_port}'
+        document["sync"] = self.sync_config()
         config.write_text(yaml.safe_dump(document, sort_keys=False))
         home = self.root / 'sync'
         home.mkdir()
         (home / 'tls.crt').write_bytes(self.cert.read_bytes())
         (home / 'tls.key').write_bytes(self.key.read_bytes())
         (home / 'config.yaml').write_text(yaml.safe_dump({
-            'listener': {'bind_address': '0.0.0.0:9220', 'certificate_file': '/home/talos/.talos/tls.crt', 'private_key_file': '/home/talos/.talos/tls.key'},
-            'storage': {'backend': 'sqlite', 'path': '/home/talos/.talos/hub.db', 'max_connections': 4, 'busy_timeout_ms': 5000},
+            'listener': {'bind_address': '0.0.0.0:9220', 'certificate_file': '/home/talos/.talos/tls.crt',
+                         'private_key_file': '/home/talos/.talos/tls.key'},
+            'storage': {'backend': 'sqlite', 'path': '/home/talos/.talos/hub.db',
+                        'max_connections': 4, 'busy_timeout_ms': 5000},
             'auth': {'issuer_url': 'http://127.0.0.1:8080', 'timeout_ms': 5000, 'revalidate_interval_ms': 1000},
         }))
         # Only loopback HTTP is permitted by H. Bridge to real Cloud Auth inside
@@ -73,8 +75,8 @@ class SyncCluster(Cluster):
             self.config(home, {})
             path = home / 'conf/talos.yaml'
             document = yaml.safe_load(path.read_text())
-            document['cloud'].update(agent_base_url=f'https://127.0.0.1:{self.rpc_port}', agent_trusted_ca_file=str(self.cert))
-            document['sync'] = self.sync_config()
+            document["common"]["cloud"].update(agent_base_url=f'https://127.0.0.1:{self.rpc_port}', agent_trusted_ca_file=str(self.cert))
+            document["sync"] = self.sync_config()
             path.write_text(yaml.safe_dump(document, sort_keys=False))
             host = Desktop(self, home, name)
             login = host.login('alice')
@@ -103,7 +105,7 @@ class SyncCluster(Cluster):
 
     def desktop(self, name, method, params=None):
         desktop = self.desktops[name]
-        return self.call(desktop['host'], desktop['token'], method, params)
+        return self.call(desktop["host"], desktop["token"], method, params)
 
     def list_nodes(self, user):
         return data(http(self.url + '/v1/computers', token=self.users[user]['access_token']))['data']
@@ -137,10 +139,10 @@ class SyncCluster(Cluster):
         endpoint = f'https://host.docker.internal:{self.rpc_port}' if container else f'https://127.0.0.1:{self.rpc_port}'
         path = home / 'conf/talos.yaml'
         document = yaml.safe_load(path.read_text())
-        document['cloud'].update(api_base_url=f'http://host.docker.internal:{self.cloud_port}' if container else self.cloud_url,
+        document["common"]["cloud"].update(api_base_url=f'http://host.docker.internal:{self.cloud_port}' if container else self.cloud_url,
                                  agent_base_url=endpoint, agent_trusted_ca_file=base + '/conf/tls.crt')
-        document['agent_node'] = {'runner': {'node_id': node, 'control_plane_endpoint': endpoint, 'credential_file': base + '/conf/node.credential',
-                                           'trusted_ca_file': base + '/conf/tls.crt', 'transport': 'direct' if direct else 'outbound'}}
+        document["worker"]["registration"] = {'node_id': node, 'control_plane_endpoint': endpoint, 'credential_file': base + '/conf/node.credential',
+                                           'trusted_ca_file': base + '/conf/tls.crt', 'transport': 'direct' if direct else 'outbound'}
         path.write_text(yaml.safe_dump(document, sort_keys=False))
         record = {'node_id': node, 'owner': owner, 'home': home}
         if container:
@@ -167,7 +169,7 @@ class SyncCluster(Cluster):
                 return {'data': []}
             return data(response)
         desktop = self.desktops[host]
-        response = desktop['host'].request('session/history', {'sessionId': session, 'cursor': None, 'limit': None}, desktop['token'])
+        response = desktop["host"].request('session/history', {'sessionId': session, 'cursor': None, 'limit': None}, desktop["token"])
         if response.get('error', {}).get('code') == 'resourceNotFound':
             return {'data': []}
         require('result' in response, f'Session history failed: {response.get("error", {})}')
@@ -184,5 +186,5 @@ class SyncCluster(Cluster):
                 subprocess.run(['docker', 'logs', container], stdout=log, stderr=subprocess.STDOUT)
             subprocess.run(['docker', 'rm', '--force', container], check=False, capture_output=True)
         for desktop in self.desktops.values():
-            desktop['host'].close()
+            desktop["host"].close()
         super().close()

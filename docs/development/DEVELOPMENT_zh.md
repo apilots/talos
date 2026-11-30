@@ -58,6 +58,20 @@ $TALOS_HOME/logs/talos.log
 Provider secret 保存在 `.env` 中，配置引用对应的 `TALOS_LLM_*_API_KEY` 环境变量。
 仓库默认配置位于 `conf/`，由 Runtime 复制或升级，不直接编辑用户 home 中的文件。
 
+默认、dev、prod 使用同一套配置树和 ConfigStore：`common` 管时区、日志和云端客户端；
+`management` 管本地/云端产品调度、渠道、消息策略、管理数据库和附件；`server` 管认证入口、
+TLS、托管 Worker 部署及生命周期；`worker` 管 Harness、模型、工具、Memory、工作目录和
+注册连接；`sync` 保持独立可选。Desktop/TUI 同样组装产品管理能力，Worker 执行库路径
+继续内部派生。完整结构及纯一致性统一校验，外部资源按启用能力打开。
+
+配置 API 仍复用已有语义操作和路由：模型/搜索交给目标 Worker，发送策略归产品管理，
+托管部署设置归 Server。读取、保存、重载均使用新归属路径，不保留扁平字段别名。
+升级在严格加载前，复用同一文件锁将旧字段迁移到新树；一致的混合配置合并，冲突明确报错。
+完整校验后备份原文再原子写入，重复升级不改写；凭据占位符、模型目录、变体和有效配置保留。
+无消费者的旧 introspection cache 参数清理，不改变认证协议。显式 `TALOS_CONFIG` 仍由
+使用者管理，需要自行按新树转换，不会被静默改写。
+完整归属、策略约束和升级约定见 [Runtime configuration](DEVELOPMENT.md#runtime-configuration)。
+
 CI 的 Rust、Node 和 pnpm 版本统一来自 `.github/release-toolchain.env`。
 `pr-e2e.yml` 负责 PR/main 调度，命名复用工作流分别展示 WebUI、Desktop、TUI、
 Server 内部模块和轻量安装契约。`talos-webui.yml` 与 `talos-desktop.yml` 共享
@@ -109,7 +123,7 @@ fixture/资源、配置及 CI 定义；全仓格式/错误/仓库检查使用更
 ## OpenAI 官方连接
 
 内置 OpenAI Provider 使用 Responses。手动管理配置时，可以省略
-`llm.openai.protocol` 或将其设为 `responses`。自定义 Provider 可选择端点支持的协议。
+`worker.llm.openai.protocol` 或将其设为 `responses`。自定义 Provider 可选择端点支持的协议。
 
 默认目录包含 GPT-6.2 Astra、GPT-6.2 Sol、GPT-6.1 Terra 和 GPT-6 Luna 四个模型。
 费用使用标准短上下文与 30 分钟缓存写入费率。

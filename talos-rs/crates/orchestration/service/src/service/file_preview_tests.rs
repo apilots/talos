@@ -4,7 +4,7 @@ use talos_types::*;
 #[tokio::test]
 async fn registered_preview_keeps_actor_ownership_ranges_and_close_lifecycle() {
     let mut config = TalosConfig::default();
-    config.storage.files.preview_base_url = Some("https://preview.example.com/".into());
+    config.management.storage.files.preview_base_url = Some("https://preview.example.com/".into());
     let (service, _) = test_application(
         Arc::new(TestAgentExecution {
             mode: TestAgentExecutionMode::Accepted,

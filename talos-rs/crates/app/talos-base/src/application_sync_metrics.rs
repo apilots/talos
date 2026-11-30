@@ -30,7 +30,7 @@ impl ApplicationHost {
         )
         .await?;
         metrics.control_plane_peer_id = config
-            .agent_node
+            .server
             .control_plane
             .as_ref()
             .map(|_| self.sync.peer_id().to_owned());

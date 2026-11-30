@@ -39,7 +39,7 @@ async fn test_state_with_config_and_plugin_manager(
     let agent_execution_store = test_agent_execution_store().await;
     let event_service = event_service_from_store(agent_execution_store.clone());
     let config_store: Arc<dyn ConfigStore> =
-        Arc::new(InMemoryLlmConfigStore::new(config.llm.clone()));
+        Arc::new(InMemoryLlmConfigStore::new(config.worker.llm.clone()));
     let (session_store, nodes) = test_session_store().await;
     let memory = talos_service::MemoryService::new(
         config.clone(),
@@ -47,7 +47,11 @@ async fn test_state_with_config_and_plugin_manager(
     )
     .unwrap();
     let project_store = Arc::new(talos_store::project::MockProjectStore::new());
-    let files = test_file_service(project_store.clone(), config.storage.files.clone()).await;
+    let files = test_file_service(
+        project_store.clone(),
+        config.management.storage.files.clone(),
+    )
+    .await;
     let reload_hook = test_config_reload_hook(config.clone());
     let config_service = talos_service::ConfigService::new(
         config_store,

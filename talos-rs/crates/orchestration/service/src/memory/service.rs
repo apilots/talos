@@ -52,7 +52,7 @@ impl MemoryService {
     pub fn new(base_config: TalosConfig, store: Arc<MemoryStore>) -> TalosResult<Self> {
         let resolver = EffectiveWorkspaceResolver::new(base_config.clone());
         let workspace_indexes = resolve_workspace_memory_indexes(&base_config)?;
-        let memory_dirname = base_config.memory.memory_dirname.clone();
+        let memory_dirname = base_config.worker.memory.memory_dirname.clone();
         Ok(Self {
             resolver,
             store,
@@ -105,7 +105,7 @@ impl MemoryService {
         request: MemoryFileListRequest,
     ) -> TalosResult<MemoryFileListResponse> {
         let workspace = self.resolver.resolve_for_actor(actor)?;
-        let config = &workspace.config.memory;
+        let config = &workspace.config.worker.memory;
         let limit = request
             .limit
             .unwrap_or(config.file_list_default_limit)
@@ -190,8 +190,8 @@ impl MemoryService {
         let path = self.memory_file_path(&workspace.config, date);
         let source_date = DreamMemoryDate::parse(&date.file_stem()).map_err(memory_domain_error)?;
         let scope = memory_scope(&workspace);
-        let memory_dirname = workspace.config.memory.memory_dirname.clone();
-        let timezone = parse_timezone(&workspace.config.agent.kernel.timezone)?;
+        let memory_dirname = workspace.config.worker.memory.memory_dirname.clone();
+        let timezone = parse_timezone(&workspace.config.worker.agent.kernel.timezone)?;
         let existing = talos_fs::read_file(&path).await?;
         if existing.as_deref() != Some(request.content.as_str()) {
             ensure_workspace_write_version(existing.as_deref(), &request)?;
@@ -253,7 +253,7 @@ impl MemoryService {
     }
 
     fn memory_dir(&self, config: &TalosConfig) -> PathBuf {
-        resolve_workspace_root(config).join(&config.memory.memory_dirname)
+        resolve_workspace_root(config).join(&config.worker.memory.memory_dirname)
     }
 
     fn memory_file_path(&self, config: &TalosConfig, date: MemoryDate) -> PathBuf {
@@ -284,7 +284,7 @@ impl MemoryService {
                         user_id,
                         source_date,
                         &content,
-                        parse_timezone(&config.agent.kernel.timezone)?,
+                        parse_timezone(&config.worker.agent.kernel.timezone)?,
                     )?,
                     version_token: workspace_revision(&content),
                     updated_at,
@@ -513,8 +513,9 @@ fn memory_scope(workspace: &crate::workspace::EffectiveUserWorkspace) -> MemoryS
 fn resolve_workspace_memory_indexes(
     config: &TalosConfig,
 ) -> TalosResult<Vec<WorkspaceMemoryIndex>> {
-    let timezone = parse_timezone(&config.agent.kernel.timezone)?;
+    let timezone = parse_timezone(&config.worker.agent.kernel.timezone)?;
     config
+        .worker
         .workspaces
         .definitions
         .iter()

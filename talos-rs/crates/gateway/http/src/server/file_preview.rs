@@ -111,6 +111,7 @@ pub(super) async fn resource_delivery(
 fn resource_identity(state: &HttpApiState, request: &Request) -> Option<(String, String)> {
     if let Some(base) = state
         .base_config
+        .management
         .storage
         .files
         .preview_base_url

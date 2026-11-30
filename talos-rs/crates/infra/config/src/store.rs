@@ -31,13 +31,13 @@ const REDACTED_API_KEY: &str = "********";
 /// Implementations must preserve unrelated YAML sections and keep API keys in
 /// the runtime env file instead of the YAML config file.
 pub trait ConfigStore: Send + Sync {
-    /// Read the llm: section from yaml without expanding ${VAR} placeholders.
+    /// Read the worker.llm section from yaml without expanding ${VAR} placeholders.
     fn load_llm_raw(&self) -> TalosResult<LlmConfig>;
 
     /// Read the UI-facing llm config with non-sensitive key status.
     fn load_llm_read(&self) -> TalosResult<LlmConfigRead>;
 
-    /// Replace only the llm: node in the yaml file; all other sections are preserved as-is.
+    /// Replace only the worker.llm node in the yaml file; all other sections are preserved as-is.
     fn save_llm(&self, llm: &LlmConfig) -> TalosResult<LlmConfig>;
 
     /// Read the UI-facing web search config with API keys redacted.
@@ -48,19 +48,19 @@ pub trait ConfigStore: Send + Sync {
     fn save_session_message_send_policy(&self, policy: SessionMessageSendPolicy)
         -> TalosResult<()>;
 
-    /// Replace only agent.kernel.tools.web_search and persist provider API keys to env.
+    /// Replace only worker.agent.kernel.tools.web_search and persist provider API keys to env.
     fn save_web_search(&self, web_search: &WebSearchToolConfig)
         -> TalosResult<WebSearchToolConfig>;
 }
 
 pub trait LlmConfigStore: Send + Sync {
-    /// Read the llm: section from yaml without expanding ${VAR} placeholders.
+    /// Read the worker.llm section from yaml without expanding ${VAR} placeholders.
     fn load_raw(&self) -> TalosResult<LlmConfig>;
 
     /// Read the UI-facing llm config with non-sensitive key status.
     fn load_read(&self) -> TalosResult<LlmConfigRead>;
 
-    /// Replace only the llm: node in the yaml file; all other sections are preserved as-is.
+    /// Replace only the worker.llm node in the yaml file; all other sections are preserved as-is.
     fn save(&self, llm: &LlmConfig) -> TalosResult<LlmConfig>;
 }
 
@@ -178,7 +178,10 @@ impl ConfigStore for YamlConfigStore {
             )
         })?;
 
-        replace_top_level_section(&mut root, "llm", llm_value)?;
+        let root_map = root
+            .as_mapping_mut()
+            .ok_or_else(|| TalosError::internal("Config root is not a mapping."))?;
+        nested_mapping(root_map, "worker")?.insert("llm".into(), llm_value);
 
         let output = serde_yaml::to_string(&root).map_err(|e| {
             TalosError::internal_with_source(
@@ -201,7 +204,7 @@ impl ConfigStore for YamlConfigStore {
 
     fn load_session_message_send_policy(&self) -> TalosResult<SessionMessageSendPolicy> {
         let root = parse_yaml_root(&self.read_config_text()?)?;
-        let value = root["agent"]["message_queue"].get("default_send_policy");
+        let value = root["management"]["message_queue"].get("default_send_policy");
         match value {
             None => Ok(SessionMessageSendPolicy::default()),
             Some(value) => serde_yaml::from_value(value.clone()).map_err(|error| {
@@ -219,8 +222,8 @@ impl ConfigStore for YamlConfigStore {
         let root_map = root
             .as_mapping_mut()
             .ok_or_else(|| TalosError::internal("config file root is not a yaml mapping"))?;
-        let agent = nested_mapping(root_map, "agent")?;
-        let queue = nested_mapping(agent, "message_queue")?;
+        let management = nested_mapping(root_map, "management")?;
+        let queue = nested_mapping(management, "message_queue")?;
         let value = serde_yaml::to_value(policy).map_err(|error| {
             TalosError::internal_with_source(
                 "Failed to serialize session message send policy.",
@@ -356,23 +359,30 @@ impl YamlConfigStore {
         }
     }
 
-    fn lock_path(&self) -> PathBuf {
+    pub(crate) fn lock_path(&self) -> PathBuf {
         self.config_path.with_extension("yaml.config.lock")
     }
 }
 
 fn parse_yaml_root(text: &str) -> TalosResult<serde_yaml::Value> {
-    serde_yaml::from_str(text).map_err(|e| {
-        TalosError::internal_with_source(
-            "failed to parse yaml; technical details were withheld.",
-            e,
+    let value: serde_yaml::Value = serde_yaml::from_str(text).map_err(|error| {
+        TalosError::from_source(
+            talos_error::ErrorCode::InvalidRequest,
+            "Invalid configuration YAML.",
+            error,
         )
-    })
+    })?;
+    let _: crate::Config = serde_yaml::from_value(value.clone()).map_err(|error| {
+        TalosError::from_source(talos_error::ErrorCode::InvalidRequest,
+            "Configuration requires the owned schema. Upgrade the managed configuration before editing its sections.", error)
+    })?;
+    Ok(value)
 }
 
 fn load_llm_from_root_unsanitized(root: &serde_yaml::Value) -> TalosResult<LlmConfig> {
     let llm_node = root
-        .get("llm")
+        .get("worker")
+        .and_then(|worker| worker.get("llm"))
         .cloned()
         .unwrap_or(serde_yaml::Value::Mapping(Default::default()));
 
@@ -388,7 +398,8 @@ fn load_web_search_from_root_unsanitized(
     root: &serde_yaml::Value,
 ) -> TalosResult<WebSearchToolConfig> {
     let web_search_node = root
-        .get("agent")
+        .get("worker")
+        .and_then(|worker| worker.get("agent"))
         .and_then(|agent| agent.get("kernel"))
         .and_then(|kernel| kernel.get("tools"))
         .and_then(|tools| tools.get("web_search"))
@@ -403,22 +414,6 @@ fn load_web_search_from_root_unsanitized(
     })
 }
 
-fn replace_top_level_section(
-    root: &mut serde_yaml::Value,
-    key: &str,
-    value: serde_yaml::Value,
-) -> TalosResult<()> {
-    match root {
-        serde_yaml::Value::Mapping(map) => {
-            map.insert(serde_yaml::Value::String(key.to_string()), value);
-            Ok(())
-        }
-        _ => Err(TalosError::internal(
-            "config file root is not a yaml mapping",
-        )),
-    }
-}
-
 fn replace_web_search_section(
     root: &mut serde_yaml::Value,
     value: serde_yaml::Value,
@@ -426,7 +421,7 @@ fn replace_web_search_section(
     let root_map = root
         .as_mapping_mut()
         .ok_or_else(|| TalosError::internal("config file root is not a yaml mapping"))?;
-    let agent = nested_mapping(root_map, "agent")?;
+    let agent = nested_mapping(nested_mapping(root_map, "worker")?, "agent")?;
     let kernel = nested_mapping(agent, "kernel")?;
     let tools = nested_mapping(kernel, "tools")?;
     tools.insert(serde_yaml::Value::String("web_search".to_string()), value);
