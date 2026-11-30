@@ -107,6 +107,22 @@ talos/
 `-- scripts/        Repository automation
 ```
 
+## Install
+
+Install the latest terminal release:
+
+```bash
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh
+```
+
+The installer detects Linux (x86_64 or arm64) or macOS Apple Silicon, downloads that GitHub release asset, verifies `checksums.txt`, and installs `talos` to `~/.local/bin` without sudo. Follow the printed `PATH` hint when the command is not found yet. Pin a release by setting `TALOS_VERSION` for the installer shell:
+
+```bash
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | TALOS_VERSION=0.1.19 sh
+```
+
+Platforms and paths: [TUI installer](deploy/install/README.md).
+
 ## Quick start
 
 Prerequisites are Rust and Cargo, Node.js 24, pnpm 9.14.4, and `just`. Bootstrap
