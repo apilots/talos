@@ -36,6 +36,8 @@ export TALOS_BENCH_DOTENV=/path/to/talos/.env
 ./talos-bench/run.sh terminal-bench
 ```
 
+For local reproduction of the DeepSeek Arena Chat profile, select `arena:deepseek-flash` and point `TALOS_BENCH_CONFIG` at [arena-deepseek.yaml](../../talos-bench/configs/arena-deepseek.yaml). Its model declares `reasoning_replay: reasoning_content` for tool continuations. Use the same profile to prepare the standalone Arena upload.
+
 The runner transfers the selected provider settings and its single dotenv assignment to the isolated task container. Talos reads them through its usual configuration loader. With the provider key already exported as `OPENAI_API_KEY`, omit the Talos config and dotenv and set `TALOS_BENCH_MODEL=openai:gpt-6.1-terra`. The adapter uses the shipped Talos catalog and its OpenAI Responses connection. `OPENAI_BASE_URL` can override the catalog endpoint.
 
 Pass `--reasoning-effort light|medium|high|xhigh` when the selected model supports that effort. The flag takes precedence over `TALOS_BENCH_REASONING_EFFORT`. With neither setting, the launcher uses the selected model's catalog value. The override applies to the run's model configuration and is recorded in its evidence.
@@ -50,7 +52,7 @@ Use the summary for score and job time, `agent/talos-run.json` for the launch pr
 
 ATIF export retains recorded steps after a nonzero or interrupted CLI exit. A failed first request may contain only the original user step; the exporter never invents assistant content. Failed trajectories carry `talos_exit_code` and `talos_execution_status` in their `extra` metadata. The original launch profile, error and verifier reward remain independent evidence. Successful runs still require agent content.
 
-`agent/provider-http-failures.json` retains allowlisted HTTP and transport failure events from the temporary product log. Each records the protocol, attempt, elapsed time, retry decision and HTTP status or transport failure. The event includes an upstream request ID when present and valid. The launch profile’s `gateway_retries` remains null until collection succeeds, then counts decisions to retry. Cancellation during the wait can prevent a resend. Internal HTTP retries are separate from task reruns and model rounds.
+`agent/provider-logs/` retains the native warning logs outside the disposable Talos home. `agent/provider-http-failures.json` extracts allowlisted send and stream failures, including the protocol, model, HTTP status, valid upstream request ID and retry decision. Custom-protocol stream failures also record configured deadlines, bytes observed, and header/first-byte/last-byte timing. Byte times describe client observation, not remote server execution. These diagnostics do not change timeout or retry policy. Harbor rebuilds the summary from retained logs after interruption; missing raw evidence is not fabricated. The launch profile’s `gateway_retries` remains null when wrapper finalization did not complete.
 
 ## Review a representative selection
 
@@ -70,7 +72,7 @@ An optional product file `workspace-AGENTS.md` seeds the temporary Talos workspa
 
 ## Run FrontierHarness v1.1
 
-Use `frontier-harness@1.1.0` in the model command. Harbor resolves the published Hub dataset by its pinned content digest. The launcher lists 62 selectable IDs. Set `TALOS_BENCH_TASKS` to a comma-separated list of full IDs from the selectable entries. The default is `terminal-bench/log-summary-date-ranges` and records the official verifier result, `/app/summary.csv`, and ATIF for model runs. On ARM64 the launcher builds the upstream Dockerfiles natively. The local summary records the dataset ref, task digest, platform, and paths to the original Harbor outputs.
+Use `frontier-harness@1.1.0` in the model command. Harbor resolves the published Hub dataset by its pinned content digest. The launcher lists 62 selectable IDs. Set `TALOS_BENCH_TASKS` to a comma-separated list of full IDs from the selectable entries. The default is `terminal-bench/log-summary-date-ranges` and records the official verifier result, `/app/summary.csv`, and ATIF for model runs. On ARM64 the launcher builds the upstream Dockerfiles natively. The local summary records the dataset ref, task digest, platform, and paths to the original Harbor outputs. Registry `submission_paths` declares expected outputs; `extra_artifacts` requests native Harbor collection when upstream task metadata omits them. Required files that were never created remain explicitly missing, including after failed or interrupted execution.
 
 For a verifier with a published AMD64-only image, the ARM64 launcher verifies the task digest and removes its verifier image pointer in a disposable copy so Harbor builds the original verifier Dockerfile. Each `provenance/<task>.json` file links the adaptation to its upstream task. The two guest workloads use native AMD64 Docker, including the Runta backend. Use the [batch guide](../../talos-bench/suites/frontier-harness/README.md) for cases that need prepared native images.
 
@@ -190,23 +192,31 @@ See the [suite reference](../../talos-bench/README.md) for current commands and 
 
 ## Runta Arena custom agent
 
-Upload `talos-bench/runtime/arena_agent.py` as the only Python file in an unlisted
+For a configured provider, generate the standalone file with
+`uv run --with pyyaml python talos-bench/runtime/render_arena_agent.py talos-bench/configs/arena-deepseek.yaml > /tmp/arena_agent.py`.
+The renderer includes only the replay policy for the matching protocol and model. Harbor supplies the live connection and credential.
+Upload the generated file (or the generic `talos-bench/runtime/arena_agent.py` for protocol defaults) as the only Python file in an unlisted
 GitHub Gist. Select the custom harness in Runta Evaluations and supply the Gist
 revision link, or paste its source in deployments that expose an inline editor.
 The entry point exports `CustomAgent` and uses Harbor's supplied model connection.
 It supports OpenAI Chat Completions and Responses, including explicit endpoint,
 credential-variable and model overrides. Supported reasoning efforts are `low`,
-`medium`, `high` and `xhigh`; `low` maps to Talos's `light` domain value.
+`medium`, `high`, `xhigh` and `max`; `low` maps to Talos's `light` domain value.
+The Arena entry defaults to `max` and sends a 131,072-token output limit through
+the selected protocol's request parameters.
+`MODEL_INPUTS` explicitly declares the selected model's input capabilities. The
+current vision-capable profile uses `("text", "image")`; set it to `("text",)`
+for a text-only model. This declaration does not add image support to an older
+Talos product: recovery trials must pin a release that implements image Read.
 
-The adapter pins Talos release `v0.1.18`, its product SHA-256 values and the Bench
+The adapter pins Talos release `v0.1.19`, its product SHA-256 values and the Bench
 runtime files from the corresponding source commit. It downloads and verifies the native Linux
 product inside the task during setup. Small runtime files and configuration are
 uploaded through Harbor's environment interface.
 The task environment must be compatible with that release's native Linux binary.
-The currently pinned v0.1.18 Linux product requires glibc 2.38 and cannot run on
-Debian 12's glibc 2.36. Pin a published compatible release and its checksums before
-using this adapter for Debian 12 tasks; the release build baseline is documented
-in the [release workflow](../development/RELEASE.md). The adapter records
+The pinned Linux product supports Debian 12's glibc 2.36 baseline; its native and
+container acceptance matrix is documented in the
+[release workflow](../development/RELEASE.md). The adapter records
 installation output and release provenance in the agent logs.
 No build is performed during a trial. Existing Bench code executes the CLI,
 parses usage and exports the recorded transcript to ATIF.
@@ -219,9 +229,9 @@ participation rules and has its own public evaluation link.
 
 The secretless PR harness runs `python talos-bench/runtime/arena_smoke.py` with
 Harbor 0.25.0 and Docker. It exercises the actual fixed release, installation,
-model connection, `low` effort, a Bash tool call, usage and ATIF through Harbor's
+model connection, default `max` effort, the output limit, a Bash tool call, usage
+and ATIF through Harbor's
 Docker environment. No Rust build or paid model is used. Evidence defaults to a
 new directory under `output/arena/hosted-smoke/`; an explicit `--output` must name
-a new directory. The fixed v0.1.18 smoke uses Ubuntu 24.04 because of that
-release's libc requirement. Portable release acceptance separately exercises the
+a new directory. The fixed-release smoke uses Debian 12. Portable release acceptance separately exercises the
 same new package in the minimum and newer Linux runtime environments.

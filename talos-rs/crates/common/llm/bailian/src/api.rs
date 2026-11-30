@@ -269,6 +269,7 @@ impl LlmProvider for BailianProvider {
                 reasoning_keys: &["reasoning_content", "thinking", "reasoning"],
                 segment_after_boundary: true,
                 ignore_empty_text: true,
+                ignore_whitespace_reasoning: true,
                 ignore_reasoning_after_assistant: true,
                 reasoning_format: chat_protocol::ChatReasoningStreamFormat::TextAliases,
             },

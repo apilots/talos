@@ -1,4 +1,30 @@
 use super::*;
+
+#[test]
+fn request_correlation_accepts_provider_trace_ids_without_relaxing_bounds() {
+    let too_long = "a".repeat(129);
+    for (primary, trace, expected) in [
+        (None, Some("deepseek-trace-1"), Some("deepseek-trace-1")),
+        (Some("primary-1"), Some("trace-1"), Some("primary-1")),
+        (
+            Some("https://private.invalid"),
+            Some("trace-1"),
+            Some("trace-1"),
+        ),
+        (None, Some("https://private.invalid"), None),
+        (None, Some(too_long.as_str()), None),
+    ] {
+        let mut builder = ::http::Response::builder();
+        if let Some(value) = primary {
+            builder = builder.header("x-request-id", value);
+        }
+        if let Some(value) = trace {
+            builder = builder.header("x-ds-trace-id", value);
+        }
+        let response = reqwest::Response::from(builder.body("").unwrap());
+        assert_eq!(crate::http_request_id(&response), expected);
+    }
+}
 use bytes::Bytes;
 use talos_error::{ErrorCode, TalosResult};
 

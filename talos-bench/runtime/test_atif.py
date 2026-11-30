@@ -47,7 +47,17 @@ class FailedAtifTest(unittest.TestCase):
                 {"startedAt": i + 1, "content": {"type": kind, "data": data}}
                 for i, (kind, data) in enumerate(blocks)
             ]))
+            events = [{"identity": {"sessionId": "session", "turnId": "turn"},
+                       "sequence": i + 1, "occurredAt": i + 1,
+                       "payload": {"type": "messageBlockCompleted", "data": {"block": block}}}
+                      for i, block in enumerate(json.loads((logs / "talos-transcript.json").read_text()))]
+            (logs / "talos-events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events) + '{"torn":')
+            (logs / "talos-trajectory.json").write_text("")
+            (logs / "talos-transcript.json").write_text("")
             export_atif(logs)
+            audit = json.loads((logs / "event-journal-status.json").read_text())
+            self.assertEqual(audit["truncated_trailing_bytes"], 8)
+            self.assertFalse(audit["terminal_event_observed"])
             document = json.loads((logs / "trajectory.json").read_text())
             self.assertTrue(TrajectoryValidator().validate(document))
             self.assertEqual(len(document["steps"]), 2)

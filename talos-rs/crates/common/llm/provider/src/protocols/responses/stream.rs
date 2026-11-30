@@ -89,7 +89,7 @@ async fn decode_stream(
     tx: &mpsc::Sender<TalosResult<ModelBlockStreamEvent>>,
 ) -> TalosResult<()> {
     let request_context = crate::error::response_context(&response);
-    let mut stream = response.bytes_stream();
+    let mut stream = crate::http::response_bytes_stream(response);
     let mut decoder = SseLineDecoder::new();
     let mut event_name = None;
     let mut blocks = ResponseBlocks::new(options.item_prefix, contract);

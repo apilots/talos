@@ -3,7 +3,7 @@ use serde_json::Value;
 use talos_error::{TalosError, TalosResult};
 use talos_types::talos::TalosContentItem;
 
-use crate::runtimes::fs_read::{requested_file_system_access, run, ReadFileRequest};
+use crate::runtimes::fs_read::{read_image, requested_file_system_access, run, ReadFileRequest};
 use crate::spec::{ToolBehaviorFlags, ToolResultPolicy};
 use crate::{Tool, ToolContext, ToolOutputPayload};
 use talos_tools_sandbox::{RequestedFileSystemAccess, ToolSandboxOperationKind};
@@ -97,6 +97,28 @@ impl Tool for ReadTool {
         context: ToolContext,
     ) -> TalosResult<ToolOutputPayload> {
         let request = parse_read_request(&input)?;
+        if let Some(image) = read_image(&request, &context).await? {
+            let files = context
+                .image_store()?
+                .save(context.user_id(), vec![image])
+                .await?;
+            let [file] = files.as_slice() else {
+                return Err(TalosError::internal(
+                    "Image storage returned an invalid file count.",
+                ));
+            };
+            let item = TalosContentItem::Image {
+                file_id: file.file_id.clone(),
+                mime_type: file.mime_type.clone(),
+                label: file.original_filename.clone(),
+            };
+            return Ok(ToolOutputPayload::success_with_content_items(
+                serde_json::to_value(&item).map_err(|error| {
+                    TalosError::internal_with_source("Failed to encode image reference.", error)
+                })?,
+                vec![item],
+            ));
+        }
         let result = run(&request, &context).await?;
         let structured = serde_json::to_value(&result).map_err(|err| {
             TalosError::new(

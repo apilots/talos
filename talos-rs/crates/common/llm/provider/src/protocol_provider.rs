@@ -214,6 +214,7 @@ impl ProtocolProvider {
     async fn send(&self, request: ChatRequest, stream: bool) -> TalosResult<Response> {
         let model = request.model.clone();
         let (endpoint, body) = self.body(request, stream)?;
+        let started = std::time::Instant::now();
         let mut response = self
             .clients
             .for_request(stream)
@@ -227,10 +228,40 @@ impl ProtocolProvider {
             .send()
             .await
             .map_err(|error| {
+                let failure = if error.is_timeout() {
+                    "timeout"
+                } else if error.is_connect() {
+                    "connection"
+                } else {
+                    "transport"
+                };
+                tracing::warn!(
+                    event = "transport_failure", provider = %self.name, %model,
+                    protocol = self.protocol.as_str(), stream,
+                    attempt = 1, max_attempts = 1,
+                    elapsed_ms = started.elapsed().as_millis() as u64,
+                    phase = "send", failure, is_connect = error.is_connect(), will_retry = false,
+                    connect_secs = self.clients.timeouts.connect_secs,
+                    stream_idle_secs = self.clients.timeouts.stream_idle_secs,
+                    stream_total_secs = self.clients.timeouts.stream_total_secs,
+                    "Model HTTP request failed without a response"
+                );
                 crate::error::transport_error("Model protocol request", error)
                     .context(format!("provider={} model={model}", self.name))
             })?;
         if response.status().is_success() {
+            if stream {
+                response
+                    .extensions_mut()
+                    .insert(crate::http::StreamDiagnostics {
+                        provider: self.name.clone(),
+                        model: model.clone(),
+                        protocol: self.protocol.as_str(),
+                        started,
+                        headers_received: std::time::Instant::now(),
+                        timeouts: self.clients.timeouts.clone(),
+                    });
+            }
             response
                 .extensions_mut()
                 .insert(crate::error::ModelRequestContext(format!(
@@ -239,6 +270,16 @@ impl ProtocolProvider {
                 )));
             Ok(response)
         } else {
+            tracing::warn!(
+                event = "http_rejection", provider = %self.name, %model,
+                protocol = self.protocol.as_str(), stream,
+                attempt = 1, max_attempts = 1,
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                http_status = response.status().as_u16(),
+                upstream_request_id = crate::error::http_request_id(&response),
+                will_retry = false,
+                "Model HTTP request rejected"
+            );
             Err(
                 crate::error::http_rejection_error("Model protocol", response)
                     .await
@@ -360,6 +401,7 @@ impl LlmProvider for ProtocolProvider {
                     reasoning_keys: &["reasoning", "reasoning_content", "thinking"],
                     segment_after_boundary: false,
                     ignore_empty_text: true,
+                    ignore_whitespace_reasoning: false,
                     ignore_reasoning_after_assistant: false,
                     reasoning_format: chat::ChatReasoningStreamFormat::Auto,
                 },

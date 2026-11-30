@@ -382,7 +382,16 @@ impl LlmProvider for DeepSeekProvider {
         match self.config.protocol {
             DeepSeekProtocol::Chat => Ok(chat_protocol::model_blocks(
                 response,
-                chat_protocol::ChatCompletionModelBlocks::deepseek(),
+                chat_protocol::ChatCompletionModelBlocks {
+                    provider_name: "DeepSeek".to_owned(),
+                    item_prefix: "deepseek".to_owned(),
+                    reasoning_keys: &["reasoning_content"],
+                    segment_after_boundary: false,
+                    ignore_empty_text: true,
+                    ignore_whitespace_reasoning: false,
+                    ignore_reasoning_after_assistant: false,
+                    reasoning_format: chat_protocol::ChatReasoningStreamFormat::TextAliases,
+                },
             )),
             DeepSeekProtocol::Messages => Ok(messages_protocol::model_blocks(
                 response, "DeepSeek", "deepseek",

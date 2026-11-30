@@ -1,5 +1,6 @@
 """Talos product, model configuration, and evidence shared by benchmark runners."""
 
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -112,8 +113,36 @@ def run_metrics(lines):
     return None
 
 
+def interrupted_events(logs_dir):
+    """Read complete native event lines; retain an explicit audit of a torn final write."""
+    raw = (logs_dir / "talos-events.jsonl").read_bytes()
+    lines = raw.splitlines(keepends=True)
+    trailing = len(lines.pop()) if lines and not lines[-1].endswith(b"\n") else 0
+    events = [json.loads(line) for line in lines]
+    if not events:
+        raise ValueError("No completed native event records are available")
+    identity = events[0]["identity"]
+    if any(event["identity"] != identity for event in events):
+        raise ValueError("Native events contain different turn identities")
+    (logs_dir / "event-journal-status.json").write_text(json.dumps({
+        "complete_records": len(events), "truncated_trailing_bytes": trailing,
+        "terminal_event_observed": any(e["payload"]["type"] in ("turnCompleted", "turnFailed") for e in events),
+    }, indent=2) + "\n")
+    return events
+
+
 def populate_usage(logs_dir, context):
+    if (logs_dir / "provider-logs").is_dir():
+        # The standalone Arena entry stages its helpers outside the Python import path.
+        spec = importlib.util.spec_from_file_location("talos_bench_run_talos", Path(__file__).with_name("run_talos.py"))
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        runner.capture_provider_http_failures(None, logs_dir)
     metrics = run_metrics(cli_log_lines(logs_dir))
+    if metrics is None and (logs_dir / "talos-events.jsonl").is_file():
+        events = interrupted_events(logs_dir)
+        metrics = next((event["payload"]["data"] for event in reversed(events)
+                        if event["payload"]["type"] == "metricsUpdated"), None)
     if metrics is not None:
         usage = metrics["usage"]
         context.n_input_tokens = usage["input_tokens"]

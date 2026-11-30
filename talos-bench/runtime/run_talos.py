@@ -48,7 +48,10 @@ def capture_answer(destination, logs):
 
 def capture_provider_http_failures(home, logs):
     failures = []
-    for path in sorted((home / "logs").glob("talos*.log*")):
+    paths = list((logs / "provider-logs").glob("talos*.log*"))
+    if home is not None:
+        paths.extend((home / "logs").glob("talos*.log*"))
+    for path in sorted({path.resolve() for path in paths}):
         if not path.is_file():
             continue
         for line in path.read_text(errors="replace").splitlines():
@@ -56,7 +59,9 @@ def capture_provider_http_failures(home, logs):
                 event = json.loads(line)
             except ValueError:
                 continue
-            if not isinstance(event, dict) or event.get("target") != "talos_llm_openai":
+            if not isinstance(event, dict) or event.get("target") not in (
+                "talos_llm_openai", "talos_llm_provider::protocol_provider", "talos_llm_provider::http",
+            ):
                 continue
             fields = event.get("fields")
             if not isinstance(fields, dict):
@@ -77,10 +82,15 @@ def capture_provider_http_failures(home, logs):
             if recorded_at.tzinfo is None:
                 continue
             protocol = fields.get("protocol")
-            if protocol not in ("Chat", "Responses"):
+            if protocol not in ("chat", "responses", "messages"):
                 continue
             record = {"timestamp": timestamp, "protocol": protocol, "attempt": attempt,
                       "max_attempts": maximum, "elapsed_ms": elapsed}
+            for name in ("provider", "model"):
+                if isinstance(fields.get(name), str):
+                    record[name] = fields[name]
+            if isinstance(fields.get("stream"), bool):
+                record["stream"] = fields["stream"]
             if fields.get("event") == "http_rejection":
                 status, will_retry = fields.get("http_status"), fields.get("will_retry")
                 if type(status) is not int or not 100 <= status <= 599 or type(will_retry) is not bool:
@@ -88,16 +98,28 @@ def capture_provider_http_failures(home, logs):
                 if will_retry and (attempt >= maximum or status not in (502, 503, 504)):
                     continue
                 record.update(http_status=status, will_retry=will_retry)
-                request_id = fields.get("upstream_request_id")
-                if isinstance(request_id, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", request_id):
-                    record["upstream_request_id"] = request_id
-            elif fields.get("event") == "transport_failure":
+            elif fields.get("event") in ("transport_failure", "stream_failure"):
                 failure = fields.get("failure")
                 if failure not in ("timeout", "connection", "transport"):
                     continue
                 record.update(failure=failure, will_retry=False)
+                if fields.get("event") == "stream_failure":
+                    record["phase"] = "stream"
+                    if type(fields.get("http_status")) is int and 100 <= fields["http_status"] <= 599:
+                        record["http_status"] = fields["http_status"]
             else:
                 continue
+            for name in ("response_headers_ms", "first_byte_ms", "last_byte_ms", "idle_ms",
+                         "received_bytes", "connect_secs", "stream_idle_secs", "stream_total_secs"):
+                if type(fields.get(name)) is int and fields[name] >= 0:
+                    record[name] = fields[name]
+            if fields.get("phase") in ("send", "stream"):
+                record["phase"] = fields["phase"]
+            if type(fields.get("is_connect")) is bool:
+                record["is_connect"] = fields["is_connect"]
+            request_id = fields.get("upstream_request_id")
+            if isinstance(request_id, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", request_id):
+                record["upstream_request_id"] = request_id
             failures.append((recorded_at, record))
     failures = [record for _, record in sorted(failures, key=lambda item: item[0])]
     (logs / "provider-http-failures.json").write_text(json.dumps(failures, indent=2) + "\n")
@@ -125,6 +147,10 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
         raise ValueError("TALOS_BENCH_COLLABORATION_TOOLS must be 0 or 1")
     watch = os.environ.get("TALOS_BENCH_DELEGATION_WATCH") == "1" and collaboration_tools == "1"
     with tempfile.TemporaryDirectory(prefix="talos-bench-") as home:
+        # Keep native warning records outside the disposable home for forced-stop collection.
+        durable_logs = logs / "provider-logs"
+        durable_logs.mkdir(exist_ok=True)
+        (Path(home) / "logs").symlink_to(durable_logs.resolve(), target_is_directory=True)
         if secret is not None:
             dotenv = Path(home) / ".env"
             shutil.move(secret, dotenv)
@@ -178,7 +204,8 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
         command = [str(binary), "exec", "--dangerously-skip-permissions",
                    "--model", f"{provider}:{model}", "--trajectory", str(logs / "talos-trajectory.json")]
         if options.include_content:
-            command.extend(("--transcript", str(logs / "talos-transcript.json")))
+            command.extend(("--transcript", str(logs / "talos-transcript.json"),
+                            "--events", str(logs / "talos-events.jsonl")))
         metadata = {
             "model": f"{provider}:{model}",
             "reasoning_effort": model_config.get("reasoning_effort"),

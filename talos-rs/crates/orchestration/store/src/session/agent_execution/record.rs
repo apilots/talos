@@ -91,10 +91,11 @@ pub(crate) async fn load_active_turn(
         .query(
             r#"
             SELECT active.session_id, active.turn_id, active.initial_message_id,
-                   active.state, active.cancellation_request_id, active.last_event_seq, event.payload_json AS active_payload_json,
+                   active.state, active.cancellation_request_id, active.last_event_seq,
+                   (SELECT event.payload_json FROM visible_agent_events AS event
+                    WHERE event.event_seq = active.last_event_seq) AS active_payload_json,
                    active.updated_at
             FROM agent_active_turns AS active
-            LEFT JOIN visible_agent_events AS event ON event.event_seq = active.last_event_seq
             WHERE active.session_id = ?
             "#,
             &[session_id],

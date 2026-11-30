@@ -271,7 +271,18 @@ async fn project_event(
         }
         return Ok(previous);
     }
-    let rows = tx.query("SELECT MAX(sequence) AS tail FROM visible_agent_events WHERE session_id=? AND turn_id=?", &[&event.identity.session_id,&event.identity.turn_id]).await?;
+    // Both projection and rebuild validate this Session in the same transaction.
+    // Its current generation excludes the orphan-history branch of the visibility view.
+    let rows = tx
+        .query(
+            "SELECT sequence AS tail FROM committed_agent_events
+             WHERE session_id=?1 AND history_generation=(
+                 SELECT history_generation FROM sessions WHERE session_key=?1
+             ) AND turn_id=?2
+             ORDER BY sequence DESC LIMIT 1",
+            &[&event.identity.session_id, &event.identity.turn_id],
+        )
+        .await?;
     let tail = rows
         .first()
         .and_then(|row| row.get_i64("tail"))

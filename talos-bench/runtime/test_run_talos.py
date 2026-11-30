@@ -32,6 +32,31 @@ class CaptureAnswerTests(unittest.TestCase):
 
 
 class ProviderRetryEvidenceTests(unittest.TestCase):
+    def test_durable_stream_failure_survives_removal_of_the_runtime_home(self):
+        with TemporaryDirectory() as temporary:
+            logs = Path(temporary)
+            private = logs / "provider-logs"
+            private.mkdir()
+            fields = {"event": "stream_failure", "phase": "stream", "protocol": "chat", "attempt": 1,
+                      "max_attempts": 1, "elapsed_ms": 90300, "failure": "timeout",
+                      "provider": "arena", "model": "test-model", "stream": True,
+                      "will_retry": False, "http_status": 200,
+                      "upstream_request_id": "stream-1", "response_headers_ms": 20,
+                      "first_byte_ms": 30, "last_byte_ms": 300, "idle_ms": 90000,
+                      "received_bytes": 42, "stream_idle_secs": 90,
+                      "stream_total_secs": 900, "connect_secs": 10,
+                      "is_connect": False, "message": "untrusted diagnostic"}
+            event = {"target": "talos_llm_provider::http",
+                     "timestamp": "2026-11-29T00:00:00Z", "fields": fields}
+            (private / "talos.log").write_text(json.dumps(event) + "\n{partial")
+            from payload import populate_usage
+            from types import SimpleNamespace
+
+            populate_usage(logs, SimpleNamespace())
+            record = json.loads((logs / "provider-http-failures.json").read_text())
+            self.assertEqual(record, [{"timestamp": event["timestamp"], **{
+                k: v for k, v in fields.items() if k not in ("event", "message")}}])
+
     def test_retains_retries_and_terminal_failures_without_remote_text(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -39,7 +64,7 @@ class ProviderRetryEvidenceTests(unittest.TestCase):
             private.mkdir(parents=True)
             logs = root / "agent"
             logs.mkdir()
-            fields = {"event": "http_rejection", "protocol": "Responses", "attempt": 5,
+            fields = {"event": "http_rejection", "protocol": "responses", "attempt": 5,
                       "max_attempts": 6, "elapsed_ms": 80, "http_status": 502,
                       "will_retry": True, "upstream_request_id": "req-502", "message": "private diagnostic"}
             retry = {"timestamp": "2026-11-18T00:00:00Z", "target": "talos_llm_openai", "fields": fields}
@@ -47,7 +72,7 @@ class ProviderRetryEvidenceTests(unittest.TestCase):
                         "fields": {**fields, "attempt": 6, "http_status": 504, "will_retry": False,
                                    "upstream_request_id": "https://example.invalid/private"}}
             timeout = {**retry, "timestamp": "2026-11-18T00:00:06.1Z",
-                       "fields": {"event": "transport_failure", "protocol": "Chat", "attempt": 1,
+                       "fields": {"event": "transport_failure", "protocol": "chat", "attempt": 1,
                                   "max_attempts": 6, "elapsed_ms": 120000, "failure": "timeout"}}
             (private / "talos.log.1").write_text(json.dumps(retry) + "\n")
             (private / "talos.log").write_text(json.dumps(terminal) + "\n" + json.dumps(timeout) + "\n{partial")
@@ -55,15 +80,33 @@ class ProviderRetryEvidenceTests(unittest.TestCase):
             preserved = (logs / "provider-http-failures.json").read_text()
             failures = json.loads(preserved)
             self.assertEqual(failures, [
-                {"timestamp": retry["timestamp"], "protocol": "Responses", "attempt": 5,
+                {"timestamp": retry["timestamp"], "protocol": "responses", "attempt": 5,
                  "max_attempts": 6, "elapsed_ms": 80, "http_status": 502,
                  "will_retry": True, "upstream_request_id": "req-502"},
-                {"timestamp": terminal["timestamp"], "protocol": "Responses", "attempt": 6,
+                {"timestamp": terminal["timestamp"], "protocol": "responses", "attempt": 6,
                  "max_attempts": 6, "elapsed_ms": 80, "http_status": 504, "will_retry": False},
-                {"timestamp": timeout["timestamp"], "protocol": "Chat", "attempt": 1,
+                {"timestamp": timeout["timestamp"], "protocol": "chat", "attempt": 1,
                  "max_attempts": 6, "elapsed_ms": 120000, "failure": "timeout", "will_retry": False},
             ])
             self.assertNotIn("private", preserved)
+
+    def test_custom_provider_diagnostics_preserve_request_identity(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "home/logs").mkdir(parents=True)
+            logs = root / "agent"
+            logs.mkdir()
+            fields = {"event": "http_rejection", "protocol": "chat", "attempt": 1,
+                      "max_attempts": 1, "elapsed_ms": 42, "http_status": 502,
+                      "will_retry": False, "provider": "arena", "model": "test-model",
+                      "stream": True, "upstream_request_id": "request-502"}
+            event = {"target": "talos_llm_provider::protocol_provider",
+                     "timestamp": "2026-11-29T00:00:00Z", "fields": fields}
+            (root / "home/logs/talos.log").write_text(json.dumps(event) + "\n")
+            self.assertEqual(capture_provider_http_failures(root / "home", logs), 0)
+            captured = json.loads((logs / "provider-http-failures.json").read_text())
+            self.assertEqual(captured, [{"timestamp": event["timestamp"], **{
+                k: v for k, v in fields.items() if k != "event"}}])
 
     def test_unrelated_or_invalid_records_do_not_become_retry_evidence(self):
         with TemporaryDirectory() as temporary:
@@ -71,7 +114,7 @@ class ProviderRetryEvidenceTests(unittest.TestCase):
             (root / "home/logs").mkdir(parents=True)
             logs = root / "agent"
             logs.mkdir()
-            fields = {"event": "http_rejection", "protocol": "Responses", "attempt": 1,
+            fields = {"event": "http_rejection", "protocol": "responses", "attempt": 1,
                       "max_attempts": 6, "elapsed_ms": 42, "http_status": 502, "will_retry": True}
             original = {"target": "talos_llm_openai", "timestamp": "2026-11-18T00:00:00Z", "fields": fields}
             records = [

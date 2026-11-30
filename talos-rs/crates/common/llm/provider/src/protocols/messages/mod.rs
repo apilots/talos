@@ -237,7 +237,7 @@ pub fn stream(response: reqwest::Response, provider_name: impl Into<String>) -> 
 
     tokio::spawn(async move {
         let request_context = crate::error::response_context(&response);
-        let mut stream = response.bytes_stream();
+        let mut stream = crate::http::response_bytes_stream(response);
         let mut stop_reason: Option<String> = None;
         let mut decoder = SseLineDecoder::new();
         while let Some(chunk_result) =
@@ -348,7 +348,7 @@ pub fn model_blocks(
 
     tokio::spawn(async move {
         let request_context = crate::error::response_context(&response);
-        let mut stream = response.bytes_stream();
+        let mut stream = crate::http::response_bytes_stream(response);
         let mut active_blocks: HashMap<usize, ActiveMessagesBlock> = HashMap::new();
         let mut next_tool_index = 0;
         let mut reasoning_blocks: Vec<(usize, ReasoningBlock)> = Vec::new();

@@ -1,15 +1,32 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from contextlib import redirect_stdout
+import io
 import json
 import tomllib
 import unittest
 from unittest.mock import patch
 
 from prepare_native import PackageTaskId, Packager, copy_with_prepared_images, prepare
-from summarize import write_json
+from summarize import submission_paths, write_json
 
 
 class PreparedTaskTest(unittest.TestCase):
+    def test_failed_case_batch_artifacts_do_not_collide_in_native_harbor(self):
+        from harbor.models.task.artifacts import validate_artifact_entries
+
+        registry = Path(__file__).with_name("registry.json")
+        selected = ",".join("terminal-bench/" + name for name in (
+            "video-processing", "dna-insert", "pytorch-model-cli", "large-scale-text-editing",
+            "model-extraction-relu-logits", "portfolio-optimization", "tune-mjcf",
+        ))
+        output = io.StringIO()
+        with redirect_stdout(output):
+            submission_paths(registry, selected, extra_only=True)
+        self.assertEqual(validate_artifact_entries(
+            output.getvalue().splitlines(), convention_source="/logs/artifacts",
+        ), [])
+
     def test_prepared_images_preserve_service_artifacts_and_other_task_fields(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

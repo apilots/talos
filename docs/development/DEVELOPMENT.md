@@ -267,6 +267,18 @@ claims; do not claim runtime behavior was tested by a Markdown check.
 - Manual validation exercises the complete affected user path with all required services, including frontend and backend when both are needed. Screenshots or logs demonstrate behavior, not just a static page opening.
 - Reuse test helpers and fixtures. Avoid tests of static definitions or negative tests for removed logic. Rust-specific assertions and layout are defined in [Test organization](RUST.md#test-organization).
 
+## Interrupted CLI evidence
+
+`talos exec --events FILE` creates an opt-in JSONL journal of the existing
+`AgentEvent` contract: lifecycle, completed message blocks, and usage updates.
+Each completed record is flushed while the process runs; token deltas are not
+expanded into another event protocol. This file can contain model/tool content
+and needs the same access controls as `--transcript`. A hard termination can
+leave a torn final line; consumers retain complete lines and explicitly record
+the truncated tail. The canonical terminal `--trajectory` contract is unchanged.
+Bench projects interrupted journals into ATIF marked interrupted, preserving
+available usage and leaving unreported usage unknown.
+
 ## Model connection acceptance
 
 The native OpenAI adapter retries HTTP 502, 503 and 504 gateway rejections
@@ -275,6 +287,12 @@ wait after each retryable rejection. Each resend has its own HTTP timeout. The a
 serialized request and final typed error. HTTP rejection warnings record the
 protocol, status, attempt, elapsed time, retry decision and any validated
 upstream request ID. Transport warnings record the failure category.
+Explicit-protocol custom providers also emit HTTP rejection/transport warnings,
+including provider/model identity, protocol, stream mode, status when present,
+elapsed time and a validated upstream request ID. These diagnostics do not add
+retries. Bench retains both native OpenAI and explicit-protocol records using
+the lowercase protocol identifiers emitted by the adapters.
+
 Accepted responses, transport failures, rate-limit rejections and interrupted
 streams retain their existing behavior; emitted model/tool blocks are never
 replayed by this policy.

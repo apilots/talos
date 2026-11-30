@@ -13,7 +13,9 @@ const MAX_LIMIT: usize = 2_000;
 const MAX_LINE_LENGTH: usize = 500;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const TAB_WIDTH: usize = 4;
+mod image;
 mod stream;
+pub(crate) use image::read_image;
 
 fn default_offset() -> usize {
     1

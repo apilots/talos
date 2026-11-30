@@ -226,6 +226,28 @@ fn timeline_event(payload: AgentEventPayload) -> TimelineEvent {
 }
 
 #[test]
+fn exec_event_journal_is_readable_before_terminal_export() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let mut observation = ExecObservation::default();
+    observation.journal = Some(file.reopen().unwrap());
+    let envelope = timeline_event(AgentEventPayload::MetricsUpdated(AgentRunMetrics {
+        usage: TokenUsage {
+            input_tokens: 17,
+            ..Default::default()
+        },
+        ..Default::default()
+    }));
+    let talos_sdk::TimelineEventPayload::Agent(event) = envelope.event else {
+        panic!("agent event expected");
+    };
+    observation.record(&event).unwrap();
+    let written = std::fs::read_to_string(file.path()).unwrap();
+    assert!(written.ends_with('\n'));
+    let saved: AgentEvent = serde_json::from_str(written.trim()).unwrap();
+    assert_eq!(saved, event);
+}
+
+#[test]
 fn plugin_install_keeps_target_commit_and_explicit_install_policy() {
     let cli = Cli::try_parse_from([
         "talos",

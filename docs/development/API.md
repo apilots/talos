@@ -36,3 +36,12 @@ Provider aliases do not imply an independently advertised product level.
 - Explain compatibility effects of removed/renamed fields, defaults, error codes, notification order, and state transitions. Update affected docs, README files, schemas, and examples with API behavior changes.
 
 Run the owning generators and update build inputs as described in [Generated artifacts](DEVELOPMENT.md#generated-artifacts).
+
+
+## Execution capture capacity
+
+Sealed execution capture metadata is limited to 1 MiB, and individual execution
+events to 2 MiB minus the 1 KiB page-envelope reserve. Store admission and
+protobuf encoding and decoding use the same protocol constants. Workers and execution-history consumers must be upgraded
+together to transfer captures above the former 256 KiB boundary. The existing
+2 MiB page bound continues to apply to the complete encoded page.

@@ -785,3 +785,6 @@ mod dream;
 
 #[path = "session_title_tests.rs"]
 mod session_title;
+
+#[path = "capture_capacity_tests.rs"]
+mod capture_capacity_tests;
