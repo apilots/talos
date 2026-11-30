@@ -51,13 +51,13 @@ fn address() -> std::net::SocketAddr {
 }
 
 #[tokio::test]
-#[ignore = "requires controlled automation model; run 09_app_server/automation_e2e"]
+#[ignore = "requires controlled automation model; run 24_automation/01_session_automation"]
 async fn automation_worker_business_direct() {
     run(AgentNodeTransport::Direct, Finish::Complete).await;
 }
 
 #[tokio::test]
-#[ignore = "requires controlled automation model; run 09_app_server/automation_e2e"]
+#[ignore = "requires controlled automation model; run 24_automation/01_session_automation"]
 async fn automation_worker_business_outbound() {
     run(AgentNodeTransport::Outbound, Finish::Complete).await;
 }

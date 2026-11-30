@@ -58,6 +58,12 @@ from repository conventions.
   perform. Keep only credentials required by an active workflow, such as the
   release workflow's optional R2 publishing credentials.
 
+Keep PR checks deterministic and secretless. Run the full E2E suite locally
+before release, including cases that require real models. If a regression test is disabled
+because of an unresolved problem and has no other execution path, link its
+tracking issue. For intentional exclusions, document the existing test entry
+point or required environment instead.
+
 Every pull request runs lightweight file-policy and change-scope checks.
 Resource-heavy Rust, frontend, and business E2E jobs run only when product
 content or the owning build/workflow inputs change. PRs and main pushes use the
