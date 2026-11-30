@@ -82,6 +82,19 @@ talos/
 `-- scripts/        Repository automation
 ```
 
+## 安装
+
+安装最新的 Talos 终端版：
+
+```bash
+curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/latest/download/install.sh | sh
+```
+
+安装脚本支持 Linux（x86_64 或 arm64）和搭载 Apple 芯片的 macOS。
+它会用 `checksums.txt` 校验发布包，并将 `talos` 启动命令安装到
+`~/.local/bin`，无需 sudo。如果找不到命令，请按脚本输出的提示设置
+`PATH`。系统要求和指定版本的安装方法见 [TUI 安装指南](deploy/install/README_zh.md)。
+
 ## 快速开始
 
 前置依赖为 Rust 和 Cargo、Node.js 24、pnpm 9.14.4 以及 `just`。初始化仓库工具和
