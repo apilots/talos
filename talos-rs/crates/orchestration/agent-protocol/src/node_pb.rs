@@ -31,9 +31,17 @@ pub fn encode_auth(auth: NodeAuth) -> pb::NodeAuth {
 
 pub fn decode_register(params: Option<pb::RegisterParams>) -> TalosResult<RegisterParams> {
     let params = params.ok_or_else(invalid_request)?;
-    let mut deployments = Vec::with_capacity(params.deployments.len());
+    Ok(RegisterParams {
+        node_type: decode_node_type(params.r#type.as_deref(), params.product_owner)?,
+        deployments: decode_deployments(params.deployments)?,
+        system_info: params.system_info.map(decode_system_info).transpose()?,
+    })
+}
+
+pub fn decode_deployments(entries: Vec<pb::Deployment>) -> TalosResult<Vec<Deployment>> {
+    let mut deployments = Vec::with_capacity(entries.len());
     let mut ids = HashSet::new();
-    for deployment in params.deployments {
+    for deployment in entries {
         if deployment.agent_id.trim().is_empty() || !ids.insert(deployment.agent_id.clone()) {
             return Err(invalid_request());
         }
@@ -41,11 +49,7 @@ pub fn decode_register(params: Option<pb::RegisterParams>) -> TalosResult<Regist
             agent_id: deployment.agent_id,
         });
     }
-    Ok(RegisterParams {
-        node_type: decode_node_type(params.r#type.as_deref(), params.product_owner)?,
-        deployments,
-        system_info: params.system_info.map(decode_system_info).transpose()?,
-    })
+    Ok(deployments)
 }
 
 pub fn encode_register(params: RegisterParams) -> pb::RegisterParams {
