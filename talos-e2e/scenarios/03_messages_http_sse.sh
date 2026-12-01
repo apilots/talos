@@ -139,6 +139,15 @@ fi
 echo "CASE messages_session_usage_after_non_stream PASS total_tokens=${session_usage_total} context_used_tokens=${context_used_tokens} context_window_tokens=${context_window_tokens}"
 
 generated_title="$(json_get "${session_after_msg_data_json}" "session.title")"
+# Worker title generation can complete after the message response.
+for _ in $(seq 1 30); do
+  if [[ -n "${generated_title}" && "${generated_title}" != "Untitled Session" ]]; then
+    break
+  fi
+  sleep 1
+  title_session_json="$(api_data_json "$(curl -sS --max-time 5 "${GATEWAY_URL}/v1/sessions/${session_id}")")"
+  generated_title="$(json_get "${title_session_json}" "session.title")"
+done
 if [[ -z "${generated_title}" || "${generated_title}" == "Untitled Session" ]]; then
   echo "CASE session_inner_model_title FAIL title=${generated_title}"
   exit 1

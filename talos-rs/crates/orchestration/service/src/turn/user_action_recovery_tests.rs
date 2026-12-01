@@ -92,7 +92,7 @@ async fn product_history_without_worker_facts_cannot_manufacture_a_terminal() {
 }
 
 #[tokio::test]
-async fn released_product_owner_lock_does_not_terminate_a_running_worker() {
+async fn released_node_type_lock_does_not_terminate_a_running_worker() {
     let execution = Arc::new(RecordingAgentExecution::default());
     *execution.hold_running_turn.lock().unwrap() = true;
     let (mut service, events, store, queue) = test_service(execution.clone()).await;

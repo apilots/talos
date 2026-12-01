@@ -23,6 +23,7 @@
       "commands": [
         "docker"
       ],
+      "env": ["TUI_INSTALL_PRODUCT_DIR"],
       "python_modules": []
     }
   }

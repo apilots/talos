@@ -41,7 +41,7 @@ async fn product_ownership_rejects_personal_worker_without_relay_scope() {
         .register(
             &principal,
             agent_protocol::RegisterParams {
-                product_owner: talos_types::NodeProductOwner::Computer,
+                node_type: talos_types::NodeType::Personal,
                 system_info: None,
                 deployments: vec![agent_protocol::Deployment {
                     agent_id: "default".into(),
@@ -152,7 +152,7 @@ async fn permanently_removed_cloud_worker_retains_idle_product_history_and_clean
         .register(
             &principal,
             agent_protocol::RegisterParams {
-                product_owner: talos_types::NodeProductOwner::Server,
+                node_type: talos_types::NodeType::Managed,
                 system_info: None,
                 deployments: vec![agent_protocol::Deployment {
                     agent_id: "default".into(),

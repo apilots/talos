@@ -453,7 +453,7 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
         let row = sqlx::query(&format!(
             "UPDATE agent_nodes SET product_owner = ?, system_info = COALESCE(?, system_info), lease_token_hash = ?, lease_expires_at = ?, last_heartbeat_at = NULL, health = 'unknown', updated_at = ? WHERE node_id = ? AND mode = 'remote' AND status = 'enabled' AND credential_hash = ? AND credential_expires_at > ? AND (product_owner IS NULL OR product_owner = ?) RETURNING {NODE_COLUMNS}"
         ))
-        .bind(product_owner_text(params.product_owner))
+        .bind(stored_node_type(params.node_type))
         .bind(system_info)
         .bind(params.lease_token_hash.as_slice())
         .bind(params.lease_expires_at)
@@ -461,7 +461,7 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
         .bind(&params.node_id)
         .bind(params.expected_credential_hash.as_slice())
         .bind(params.now_at)
-        .bind(product_owner_text(params.product_owner))
+        .bind(stored_node_type(params.node_type))
         .fetch_all(&mut *transaction)
         .await
         .map_err(|error| database_error("register Agent node", error))?;
@@ -605,10 +605,10 @@ fn record_from_row(row: &SqliteRow) -> TalosResult<NodeRecord> {
         .try_get("system_info")
         .map_err(|error| database_error("decode Worker system report", error))?;
     Ok(NodeRecord {
-        product_owner: row
+        node_type: row
             .try_get::<Option<String>, _>("product_owner")
-            .map_err(|error| database_error("decode product ownership", error))?
-            .map(|value| parse_product_owner(&value))
+            .map_err(|error| database_error("decode Worker node type", error))?
+            .map(|value| parse_node_type(&value))
             .transpose()?,
         system_info: system_info
             .map(|value| serde_json::from_str(&value))
@@ -750,19 +750,20 @@ fn is_unique_violation(error: &sqlx::Error) -> bool {
     matches!(error, sqlx::Error::Database(database) if database.is_unique_violation())
 }
 
-fn product_owner_text(owner: talos_types::NodeProductOwner) -> &'static str {
-    match owner {
-        talos_types::NodeProductOwner::Computer => "computer",
-        talos_types::NodeProductOwner::Server => "server",
+// The v0.1.19 database migration owns these stored values.
+fn stored_node_type(node_type: talos_types::NodeType) -> &'static str {
+    match node_type {
+        talos_types::NodeType::Personal => "computer",
+        talos_types::NodeType::Managed => "server",
     }
 }
 
-fn parse_product_owner(value: &str) -> TalosResult<talos_types::NodeProductOwner> {
+fn parse_node_type(value: &str) -> TalosResult<talos_types::NodeType> {
     match value {
-        "computer" => Ok(talos_types::NodeProductOwner::Computer),
-        "server" => Ok(talos_types::NodeProductOwner::Server),
+        "computer" => Ok(talos_types::NodeType::Personal),
+        "server" => Ok(talos_types::NodeType::Managed),
         _ => Err(TalosError::internal(
-            "Persisted Computer product ownership is invalid",
+            "Persisted Worker node type is invalid",
         )),
     }
 }

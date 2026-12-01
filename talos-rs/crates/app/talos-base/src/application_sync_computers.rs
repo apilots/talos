@@ -231,7 +231,7 @@ impl ApplicationHost {
         if info.node_id == "embedded" || actor.auth_disabled {
             return Ok(info);
         }
-        if self.product_owner == talos_types::NodeProductOwner::Computer {
+        if self.node_type == talos_types::NodeType::Personal {
             self.computer_directory.apply(&actor.user_id, &mut info)?;
         }
         if own && info.node_id == local {

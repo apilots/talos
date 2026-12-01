@@ -1,5 +1,6 @@
 """Real Server/Worker fixture; all mutations enter public HTTP/gRPC APIs."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -257,7 +258,7 @@ class Cluster:
         registered = self.rpc('AgentNodeControl', 'Register', {
             'auth': {'node_id': node, 'token': record['credential']['token']},
             'params': {'deployments': [{'agent_id': 'default'}],
-                       'product_owner': 'NODE_PRODUCT_OWNER_SERVER'}})
+                       'type': 'NODE_TYPE_MANAGED'}})
         require('registered' in registered, f'Native registration failed: {registered}')
         stopped = self.rpc('AgentNodeControl', 'Unregister', {
             'auth': {'node_id': node, 'token': registered['registered']['lease_token']}, 'params': {}})
@@ -363,11 +364,15 @@ class Cluster:
                 process.terminate()
             process.communicate(timeout=5)
 
-    def wait_worker_settlement(self, name):
-        markers = self.nodes[name]['home'] / 'data/worker/session-heads'
-        wait_for(lambda: bool(list(markers.glob('*.json'))) and all(
-            (lambda marker: marker['active'] is None and marker['cleanup_confirmed'])(json.loads(path.read_text()))
-            for path in markers.glob('*.json')), 'Worker terminal cursor committed before restart', 40)
+    def wait_worker_settlement(self, name, session_id):
+        marker_name = hashlib.sha256(session_id.encode()).hexdigest() + '.json'
+        marker_path = self.nodes[name]['home'] / 'data/worker/execution-admission' / marker_name
+
+        def settled():
+            marker = json.loads(marker_path.read_text())
+            return marker['active'] is None and marker['cleanup_confirmed']
+
+        wait_for(settled, 'Worker terminal cursor committed before restart', 40)
 
     def verify_file(self, name, filename, marker):
         matches = list(self.nodes[name]['home'].rglob(filename))

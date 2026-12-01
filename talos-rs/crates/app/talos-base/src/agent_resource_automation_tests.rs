@@ -70,7 +70,7 @@ async fn automation_requires_the_exact_registered_worker_invocation() {
         .register(
             &principal,
             agent_protocol::RegisterParams {
-                product_owner: talos_types::NodeProductOwner::Server,
+                node_type: talos_types::NodeType::Managed,
                 deployments: vec![agent_protocol::Deployment {
                     agent_id: "talos".into(),
                 }],

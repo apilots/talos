@@ -374,6 +374,7 @@ exit "${FIXTURE_STATUS}"
         with patch.object(runner.platform, "system", return_value="Linux"), \
              patch.object(runner, "executable", side_effect=lambda name: name in {"docker", "ps"}), \
              patch.object(runner, "probe", side_effect=lambda argv: argv == ["docker", "info"]), \
+             patch.dict(os.environ, {"TUI_INSTALL_PRODUCT_DIR": "dist/products/release"}), \
              contextlib.redirect_stdout(io.StringIO()):
             for case in ["14_sandbox/99_linux_docker.sh", "15_tui_install/02_linux_docker.sh"]:
                 with self.subTest(case=case):

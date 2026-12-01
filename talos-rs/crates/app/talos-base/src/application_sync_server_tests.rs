@@ -452,7 +452,7 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
                 token: created.credential.token,
             },
             params: agent_protocol::RegisterParams {
-                product_owner: talos_types::NodeProductOwner::Computer,
+                node_type: talos_types::NodeType::Personal,
                 deployments: vec![agent_protocol::Deployment {
                     agent_id: "default".into(),
                 }],

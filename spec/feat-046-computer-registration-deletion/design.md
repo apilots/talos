@@ -100,10 +100,7 @@ for local acceptance; contract Auth is selected explicitly and is never a silent
 fallback. Neither mode uses a live account or production registration.
 
 Worker admission, Desktop removal/new enrollment, and two-peer historical CRDT
-imports have owning-package regressions. The multi-process
-`19_computer_sync/09_registration_deletion` local procedure exercises real Auth,
-independent management databases, WSS Sync, stale replica catch-up, old Worker
-restart, management/hub restart and a fresh host's retained-history import. It
-checks read-only database materialization before directory queries can reconcile
-against the central owner. A Store/CRDT regression does not claim that this
-deployment procedure has run.
+imports have owning-package regressions. The retired
+`19_computer_sync/09_registration_deletion` procedure exercised independent
+management databases and WSS Sync. The hosted case and the package regressions
+do not exercise that full cross-control-plane topology.

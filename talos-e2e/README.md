@@ -318,7 +318,6 @@ test; renderer/SDK forwarding remains covered by the controller unit suite.
 It needs no private source or provider credentials. Native
 packaged Desktop plus Server/Web continuation remains a local acceptance using
 real Auth and Sync; controlled fixtures do not replace that product verification.
-The larger `19_computer_sync` topology also remains local acceptance.
 Cross-manager continuation acceptance must send a real model/tool task to its
 pinned Worker, continue the same Session from the receiving manager once its
 terminal history is visible, and verify the exact file effect only on that Worker.
@@ -421,18 +420,6 @@ Caddy (`TALOS_E2E_CADDY_BIN`), Node.js and pnpm dependencies; no model key requi
 The full group also requires funded execution/inner/vision providers. Real
 execution acceptance has resumed after provider funding. See the
 [scenario contract](scenarios/18_computer_workspace/README.md) for scope and evidence.
-
-Multi-control-plane synchronization uses `just e2e-group 19_computer_sync` on a
-Mac with Docker, the pinned public Sync v0.1.6 image, a Cloud fixture executable,
-and the same protobuf/Python/Node prerequisites. The group builds the current Worker
-image and pulls the immutable Sync Release digest without a sibling source checkout.
-It starts isolated real services and checks owner isolation, hardware
-registration, realtime history, same-Computer continuation, offline outbox,
-and restart recovery. Only execution/recovery cases need funded model access;
-registration does not. See the [scenario contract](scenarios/19_computer_sync/README.md).
-The Cloud frontend is not required: the fixture uses real device authorization APIs.
-This complete macOS/Docker/Cloud topology remains local acceptance, separate from
-the secretless hosted PR gate. Its isolated Docker-context regressions run in CI.
 
 ## Evidence and temporary data
 

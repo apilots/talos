@@ -6,7 +6,7 @@ import unittest
 
 from image_context import prepare_context
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 class ImageContextTest(unittest.TestCase):

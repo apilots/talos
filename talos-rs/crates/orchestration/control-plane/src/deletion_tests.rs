@@ -132,7 +132,7 @@ async fn waiting_turn_prevents_deletion_and_failure_restores_worker_admission() 
         .register(
             &principal,
             agent_protocol::RegisterParams {
-                product_owner: talos_types::NodeProductOwner::Server,
+                node_type: talos_types::NodeType::Managed,
                 system_info: None,
                 deployments: vec![agent_protocol::Deployment {
                     agent_id: "default".into(),
@@ -210,7 +210,7 @@ async fn expired_unreachable_publication_can_be_removed_but_busy_worker_cannot()
         .register(
             &principal,
             agent_protocol::RegisterParams {
-                product_owner: talos_types::NodeProductOwner::Server,
+                node_type: talos_types::NodeType::Managed,
                 system_info: None,
                 deployments: vec![agent_protocol::Deployment {
                     agent_id: "default".into(),

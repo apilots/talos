@@ -256,8 +256,7 @@ def execute(task: dict, directory: Path) -> None:
         env = dict(os.environ)
         env['PYTHONPATH'] = os.pathsep.join(filter(None, (
             str(ROOT / 'talos-e2e/scripts'), env.get('PYTHONPATH'))))
-        for directory in ('talos-e2e/tests', 'talos-e2e/scripts/computer_sync',
-                          'talos-e2e/scripts/browser-worker'):
+        for directory in ('talos-e2e/tests', 'talos-e2e/scripts/browser-worker'):
             run(sys.executable, '-m', 'unittest', 'discover', '-s', directory,
                 '-p', '*_test.py', '-v', env=env)
         run(sys.executable, '-m', 'unittest', 'discover', '-s', 'talos-bench/runtime',

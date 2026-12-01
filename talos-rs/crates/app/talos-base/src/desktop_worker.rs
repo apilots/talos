@@ -128,7 +128,7 @@ impl WorkerEnrollment<'_> {
             Ok(config) => config,
             Err(error) => {
                 // A rejected competing central claim cannot stop its current owner's Worker.
-                if self.host.product_owner == talos_types::NodeProductOwner::Computer {
+                if self.host.node_type == talos_types::NodeType::Personal {
                     if let Some(worker) = active.take() {
                         if let Err(cleanup) = worker.shutdown().await {
                             talos_logging::report_error(&cleanup);
@@ -171,7 +171,7 @@ impl WorkerEnrollment<'_> {
                         .runner
                         .as_ref()
                         .expect("prepared identity"),
-                    self.host.product_owner,
+                    self.host.node_type,
                     Some(std::sync::Arc::new(move |error| {
                         talos_logging::report_error(&error);
                         failures.send_replace(Some(error.to_api_error()));
@@ -291,7 +291,7 @@ impl WorkerEnrollment<'_> {
         }
         let endpoint = config.cloud.agent_base_url.clone();
         let mut existing = self.store.load_agent_node()?.runner;
-        let central = self.host.product_owner == talos_types::NodeProductOwner::Server;
+        let central = self.host.node_type == talos_types::NodeType::Managed;
         let direct_endpoint = central.then(|| endpoint.clone());
         let mut transport_changed = false;
         let directory_started = std::time::Instant::now();

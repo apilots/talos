@@ -140,7 +140,7 @@ impl ApplicationHost {
         {
             return Ok(false);
         }
-        if self.product_owner == talos_types::NodeProductOwner::Computer {
+        if self.node_type == talos_types::NodeType::Personal {
             return Ok(true);
         }
         let store = YamlConfigStore::new(self.config.source_path());
@@ -232,7 +232,7 @@ impl ApplicationHost {
             .read()
             .expect("local computer owner lock")
             .clone();
-        if self.product_owner == talos_types::NodeProductOwner::Computer
+        if self.node_type == talos_types::NodeType::Personal
             && previous
                 .as_ref()
                 .is_some_and(|owner| owner != &actor.user_id)

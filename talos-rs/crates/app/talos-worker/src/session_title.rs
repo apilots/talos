@@ -10,6 +10,12 @@ impl WorkerHarness {
         &self,
         params: AgentSessionTitleParams,
     ) -> TalosResult<Option<AgentSessionTitleResult>> {
+        // Concurrent title deliveries share the retained result for this Turn.
+        let _title_guard = self
+            .title_requests
+            .for_node(&params.session.session_id)
+            .write_owned()
+            .await;
         let _guard = self.execution_gate.clone().read_owned().await;
         if let Some(result) = self.history.read_session_title(&params).await? {
             return Ok(Some(result));

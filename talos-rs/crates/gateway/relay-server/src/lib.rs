@@ -115,8 +115,8 @@ impl RelayServer {
     }
 
     async fn require_personal(&self, actor: &Actor, computer: &str) -> TalosResult<()> {
-        if self.inner.nodes.product_owner(actor, computer).await?
-            != Some(talos_types::NodeProductOwner::Computer)
+        if self.inner.nodes.node_type(actor, computer).await?
+            != Some(talos_types::NodeType::Personal)
         {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,

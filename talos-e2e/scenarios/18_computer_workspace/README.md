@@ -87,7 +87,7 @@ Build the standard Worker image from the current checkout before running this
 case; the image is supplied and is never overwritten or removed by the runner:
 
 ```bash
-python3 talos-e2e/scripts/computer_sync/image_context.py . .tmp/output-logs-image/talos
+python3 talos-e2e/scripts/image_context.py . .tmp/output-logs-image/talos
 docker build -f build/worker/Dockerfile -t talos-worker:output-logs-local .tmp/output-logs-image
 TALOS_E2E_WORKER_IMAGE=talos-worker:output-logs-local just e2e-case 18_computer_workspace/12_output_logs
 ```

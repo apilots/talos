@@ -89,12 +89,12 @@ impl AgentNodeService {
     /// Persist the trusted in-process node after composition installs its
     /// Harnesses in Coordinator. No credential or network lease is issued.
     /// Read product authority from the original node Store after account authorization.
-    pub async fn product_owner(
+    pub async fn node_type(
         &self,
         actor: &Actor,
         node_id: &str,
-    ) -> TalosResult<Option<talos_types::NodeProductOwner>> {
-        Ok(self.owned_node(actor, node_id).await?.product_owner)
+    ) -> TalosResult<Option<talos_types::NodeType>> {
+        Ok(self.owned_node(actor, node_id).await?.node_type)
     }
 
     /// Reads the existing durable revocation tombstone without requiring a live node.
@@ -108,16 +108,16 @@ impl AgentNodeService {
 
     /// Checks a persisted execution binding after product authorization has succeeded.
     /// This is an ownership fence, not an authentication or managed-product entitlement API.
-    pub async fn ensure_execution_product_owner(
+    pub async fn ensure_execution_node_type(
         &self,
         node_id: &str,
         user_id: &str,
-        expected: talos_types::NodeProductOwner,
+        expected: talos_types::NodeType,
     ) -> TalosResult<()> {
         let record = self.store.get(node_id).await?.ok_or_else(not_found)?;
         if record.mode != NodeMode::Remote
             || record.owner_user_id.as_deref() != Some(user_id)
-            || record.product_owner != Some(expected)
+            || record.node_type != Some(expected)
         {
             return Err(TalosError::new(
                 ErrorCode::PermissionDenied,
@@ -382,15 +382,15 @@ impl AgentNodeService {
         let now_at = now();
         let node = self.store.get(node_id).await?.ok_or_else(unauthenticated)?;
         if node
-            .product_owner
-            .is_some_and(|owner| owner != params.product_owner)
+            .node_type
+            .is_some_and(|owner| owner != params.node_type)
         {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "Computer product ownership cannot change",
             ));
         }
-        if params.product_owner == talos_types::NodeProductOwner::Computer
+        if params.node_type == talos_types::NodeType::Personal
             && self.is_managed_worker_node(node_id).await?
         {
             return Err(TalosError::new(
@@ -405,7 +405,7 @@ impl AgentNodeService {
         let registered = self
             .store
             .register(RegisterNodeParams {
-                product_owner: params.product_owner,
+                node_type: params.node_type,
                 system_info: params.system_info,
                 node_id: node_id.clone(),
                 expected_credential_hash: *credential_hash,

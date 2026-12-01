@@ -316,7 +316,7 @@ async fn managed_worker_publication_uses_its_lease_while_user_management_stays_r
         .register(
             &principal,
             RegisterParams {
-                product_owner: talos_types::NodeProductOwner::Server,
+                node_type: talos_types::NodeType::Managed,
                 system_info: None,
                 deployments: vec![agent_protocol::Deployment {
                     agent_id: "talos".into(),

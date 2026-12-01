@@ -78,7 +78,7 @@ pub struct TalosService {
         Arc<std::sync::Mutex<std::collections::HashMap<[u8; 32], desktop::ViewerRoute>>>,
     management_host: Arc<std::sync::RwLock<Option<std::sync::Weak<dyn ManagementHost>>>>,
     oauth_relay_origin: String,
-    product_owner: talos_types::NodeProductOwner,
+    node_type: talos_types::NodeType,
     oauth_routes:
         Arc<std::sync::Mutex<std::collections::HashMap<[u8; 32], Arc<mcp_oauth::McpRelayRoute>>>>,
     oauth_capacity: Arc<tokio::sync::Semaphore>,
@@ -213,7 +213,7 @@ impl TalosService {
             management_host: Default::default(),
             native_jobs: Default::default(),
             oauth_relay_origin: base_config.cloud.agent_base_url.clone(),
-            product_owner: talos_types::NodeProductOwner::Server,
+            node_type: talos_types::NodeType::Managed,
             oauth_routes: Arc::default(),
             oauth_capacity: Arc::new(tokio::sync::Semaphore::new(32)),
             desktop_ingress: Default::default(),
@@ -249,10 +249,10 @@ impl TalosService {
     }
 
     /// Product assembly fixes execution ownership and browser callback policy.
-    pub fn with_product_owner(mut self, owner: talos_types::NodeProductOwner) -> Self {
-        self.product_owner = owner;
-        self.access.set_product_owner(owner);
-        self.sessions.set_product_owner(owner);
+    pub fn with_node_type(mut self, owner: talos_types::NodeType) -> Self {
+        self.node_type = owner;
+        self.access.set_node_type(owner);
+        self.sessions.set_node_type(owner);
         self
     }
 

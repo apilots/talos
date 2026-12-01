@@ -83,7 +83,7 @@ impl RegisteredWorker {
         worker: &TalosWorker,
         rpc: Arc<WorkerRpcHost>,
         runner: &AgentNodeRunnerConfig,
-        product_owner: talos_types::NodeProductOwner,
+        node_type: talos_types::NodeType,
         on_failure: Option<Arc<dyn Fn(TalosError) + Send + Sync>>,
     ) -> TalosResult<Self> {
         worker.ensure_execution_host(&rpc)?;
@@ -117,7 +117,7 @@ impl RegisteredWorker {
             credential,
             worker.deployments(),
         )
-        .with_product_owner(product_owner)
+        .with_node_type(node_type)
         .with_system_info(worker.system_info().clone())
         .with_lease_observer(observer);
         Ok(Self::spawn(None, adapter, node, lease_updates, on_failure))
@@ -327,7 +327,7 @@ pub(crate) async fn prepare_registered_worker(
         credential,
         worker.deployments(),
     )
-    .with_product_owner(talos_types::NodeProductOwner::Server)
+    .with_node_type(talos_types::NodeType::Managed)
     .with_system_info(worker.system_info().clone())
     .with_lease_observer(observer);
     Ok((worker, adapter, node, lease_updates))

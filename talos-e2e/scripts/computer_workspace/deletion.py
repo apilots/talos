@@ -110,7 +110,7 @@ def run(cluster):
         page.screenshot(path=str(REPORT / 'computers-removed-en.png'), full_page=True)
         saved = page.evaluate('JSON.parse(localStorage.getItem("talos-web-ui")).state.selectedComputers')
         require('' in saved.values() and old not in saved.values(), 'Deleted selection redirected or remained selected')
-        rejected = cluster.rpc('AgentNodeControl', 'Register', {'auth': {'node_id': old, 'token': records[1]['credential']['token']}, 'params': {'deployments': [{'agent_id': 'default'}], 'product_owner': 'NODE_PRODUCT_OWNER_SERVER'}})
+        rejected = cluster.rpc('AgentNodeControl', 'Register', {'auth': {'node_id': old, 'token': records[1]['credential']['token']}, 'params': {'deployments': [{'agent_id': 'default'}], 'type': 'NODE_TYPE_MANAGED'}})
         require(rejected.get('failure', {}).get('error', {}).get('code') == 'ERROR_CODE_UNAUTHENTICATED', 'Deleted registration credential was accepted')
         require(data(public(cluster, path, 'DELETE'))['nodeId'] == old, 'Deletion retry is not idempotent')
 

@@ -72,9 +72,7 @@ impl TalosService {
             .connect_selected_computer(actor, &requested_node_id)
             .await?;
         let environment = self.access.worker_environment(actor, &node_id).await?;
-        if callback_origin.is_none()
-            && self.product_owner == talos_types::NodeProductOwner::Computer
-        {
+        if callback_origin.is_none() && self.node_type == talos_types::NodeType::Personal {
             return environment
                 .start_mcp_authentication(
                     crate::access::worker_environment_context(actor),

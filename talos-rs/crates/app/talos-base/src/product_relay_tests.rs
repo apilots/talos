@@ -15,7 +15,7 @@ use talos_gateway_http::{HttpServer, ProductRequestRouter, ProductRoute};
 use talos_types::*;
 use tower::ServiceExt;
 
-async fn runtime(label: &str, owner: NodeProductOwner) -> TalosApplicationRuntime {
+async fn runtime(label: &str, owner: NodeType) -> TalosApplicationRuntime {
     let mut config = Config::default();
     isolate_runtime_workspace(&mut config, label);
     config.gateway.auth = false;
@@ -113,8 +113,8 @@ async fn call<T: serde::de::DeserializeOwned>(
 }
 #[tokio::test]
 async fn server_routes_personal_product_and_preview_without_copying_its_business_data() {
-    let server = runtime("relay-server-product", NodeProductOwner::Server).await;
-    let host = runtime("relay-personal-product", NodeProductOwner::Computer).await;
+    let server = runtime("relay-server-product", NodeType::Managed).await;
+    let host = runtime("relay-personal-product", NodeType::Personal).await;
     let actor = talos_auth::Actor::regular("anonymous").with_username(Some("anonymous".into()));
     let created = server
         .node_service
@@ -149,7 +149,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         .register(
             &principal,
             RegisterParams {
-                product_owner: NodeProductOwner::Computer,
+                node_type: NodeType::Personal,
                 deployments: vec![Deployment {
                     agent_id: "default".into(),
                 }],
@@ -853,7 +853,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         .register(
             &cloud_principal,
             RegisterParams {
-                product_owner: NodeProductOwner::Server,
+                node_type: NodeType::Managed,
                 deployments: vec![Deployment {
                     agent_id: "default".into(),
                 }],
