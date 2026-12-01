@@ -7,9 +7,21 @@ storage_class=${2:?Usage: check-quota.sh KUBE_CONTEXT STORAGE_CLASS}
 kube=(kubectl --context "$context" --namespace talos)
 probe="talos-quota-probe-$(openssl rand -hex 5)"
 image=docker.io/openebs/linux-utils:4.6.0
+if [[ "$context" == k3d-* && "$storage_class" == talos-xfs-quota ]]; then
+  if ! docker exec "$context-server-0" awk '
+    $2 == "/var/lib/rancher/k3s/talos-quota" && $3 == "xfs" &&
+      $4 ~ /(^|,)(prjquota|pquota)(,|$)/ { found = 1 }
+    END { exit !found }
+  ' /proc/mounts; then
+    echo "XFS project quota mount is missing. Run k3d-prepare.sh for the test cluster." >&2
+    exit 1
+  fi
+fi
 cleanup() {
-  "${kube[@]}" delete pod "$probe" --ignore-not-found --timeout=120s
-  "${kube[@]}" delete pvc "$probe" --ignore-not-found --timeout=120s
+  local failed=0
+  "${kube[@]}" delete pod "$probe" --ignore-not-found --timeout=120s || failed=1
+  "${kube[@]}" delete pvc "$probe" --ignore-not-found --timeout=120s || failed=1
+  return "$failed"
 }
 trap cleanup EXIT
 
@@ -78,6 +90,7 @@ for ((attempt=0; attempt<90; attempt++)); do
 done
 if [[ "$phase" != Succeeded ]]; then
   "${kube[@]}" describe pod "$probe" >&2
+  "${kube[@]}" describe pvc "$probe" >&2 || true
   "${kube[@]}" logs "$probe" >&2 || true
   exit 1
 fi

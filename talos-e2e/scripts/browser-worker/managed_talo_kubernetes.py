@@ -350,6 +350,14 @@ class Fixture:
         print("PASS personal Worker registration removal preserves Deployment and PVC; re-registration retains Home", flush=True)
 
     def cleanup(self):
+        errors = []
+
+        def delete(*args):
+            try:
+                self.kube("delete", *args, "--ignore-not-found", "--timeout=120s")
+            except (RuntimeError, subprocess.TimeoutExpired) as error:
+                errors.append(str(error))
+
         if "deployment.apps/" + SERVICE in self.created:
             for name in (SERVICE, PERSONAL):
                 log = self.kube("logs", "deployment/" + name, "--all-containers", "--tail=300", check=False)
@@ -359,14 +367,16 @@ class Fixture:
                 name = pod["metadata"]["name"]
                 log = self.kube("logs", name, "--all-containers", "--tail=400", check=False)
                 (REPORT / f"{name}.log").write_text(log)
-            self.kube("delete", "statefulsets,pods,jobs,secrets,pvc", "-l", f"{LABEL}={instance}",
-                      "--ignore-not-found", "--timeout=120s")
+            delete("statefulsets,pods,jobs,secrets", "-l", f"{LABEL}={instance}")
+            delete("pvc", "-l", f"{LABEL}={instance}")
         workloads = [name for name in self.created if name.startswith("deployment.apps/")]
         if workloads:
-            self.kube("delete", *workloads, "--ignore-not-found", "--timeout=120s")
+            delete(*workloads)
         resources = [name for name in self.created if name not in workloads]
         if resources:
-            self.kube("delete", *resources, "--ignore-not-found", "--timeout=120s")
+            delete(*resources)
+        if errors:
+            raise RuntimeError("Kubernetes cleanup failed:\n" + "\n".join(errors))
 
 
 def runtime_request(base, token, method="GET", payload=None, validate=False):
