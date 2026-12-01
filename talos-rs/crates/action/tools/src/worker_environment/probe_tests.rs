@@ -50,10 +50,7 @@ fn selects_only_supported_account_shells() {
         shell_probe(Path::new("/bin/zsh")),
         Some(("-ilc", ZSH_CAPTURE))
     );
-    assert_eq!(
-        shell_probe(Path::new("/bin/bash")),
-        Some(("-lc", BASH_CAPTURE))
-    );
+    assert_eq!(shell_probe(Path::new("/bin/bash")), Some(("-lc", CAPTURE)));
     assert_eq!(shell_probe(Path::new("/bin/sh")), Some(("-lc", CAPTURE)));
     assert_eq!(shell_probe(Path::new("/usr/sbin/nologin")), None);
 }
@@ -147,23 +144,34 @@ async fn times_out_and_stops_descendants_that_inherit_the_capture_pipe() {
 }
 
 #[tokio::test]
-async fn bash_probe_loads_rc_exports_before_capturing_the_environment() {
+async fn bash_probe_preserves_login_profile_initialization_order() {
     let home = tempfile::tempdir().unwrap();
     std::fs::write(
         home.path().join(".bashrc"),
-        "export JAVA_HOME='/fixture/java'\n",
+        "export RC_COUNT=$(( ${RC_COUNT:-0} + 1 ))\nexport JAVA_HOME=/rc/java\n",
     )
     .unwrap();
+    std::fs::write(
+        home.path().join(".bash_profile"),
+        ". \"$HOME/.bashrc\"\nexport JAVA_HOME=/profile/java\n",
+    )
+    .unwrap();
+    let (mode, script) = shell_probe(Path::new("/bin/bash")).unwrap();
+    // Load the fixture profile without depending on the host's system profiles.
+    let script = format!(". \"$HOME/.bash_profile\"\n{script}");
     let mut command = Command::new("/bin/bash");
     command
         .env_clear()
         .env("HOME", home.path())
         .env("PATH", "/usr/bin:/bin")
-        .args(["--noprofile", "-lc", BASH_CAPTURE]);
+        .args(["--noprofile", mode, &script]);
     let variables = capture(command, TIMEOUT).await.unwrap();
     assert_eq!(
-        variables.get("JAVA_HOME").map(String::as_str),
-        Some("/fixture/java")
+        (
+            variables.get("JAVA_HOME").map(String::as_str),
+            variables.get("RC_COUNT").map(String::as_str)
+        ),
+        (Some("/profile/java"), Some("1")),
     );
 }
 

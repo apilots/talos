@@ -22,12 +22,6 @@ const CAPTURE: &str = r#"\command printf '\000talos-worker-environment\000'
 const ZSH_CAPTURE: &str = r#"\builtin printf '\000talos-worker-environment\000'
 /usr/bin/env -0
 \builtin printf '\000talos-worker-environment-end\000'"#;
-const BASH_CAPTURE: &str = r#"if [ -z "${BASH_ENV-}" ] && [ -r "$HOME/.bashrc" ]; then
-  . "$HOME/.bashrc"
-fi
-\command printf '\000talos-worker-environment\000'
-/usr/bin/env -0
-\command printf '\000talos-worker-environment-end\000'"#;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Unavailable {
@@ -86,8 +80,7 @@ fn shell_probe(shell: &Path) -> Option<(&'static str, &'static str)> {
         // for interactive shells even without a TTY; keep its probe a login
         // shell without interactive job control so jobs stay in our group.
         b"zsh" => Some(("-ilc", ZSH_CAPTURE)),
-        b"bash" => Some(("-lc", BASH_CAPTURE)),
-        b"sh" | b"dash" => Some(("-lc", CAPTURE)),
+        b"bash" | b"sh" | b"dash" => Some(("-lc", CAPTURE)),
         _ => None,
     }
 }
