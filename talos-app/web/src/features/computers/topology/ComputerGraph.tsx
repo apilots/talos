@@ -1,230 +1,211 @@
 import type { TalosRuntimeState } from "@talos/sdk-app-server/desktop";
-import { computerStatus } from "../computer-status";
-import { useId } from "react";
-import { useTranslation } from "react-i18next";
-import { ArrowLeftRight, Layers, Laptop, Server } from "lucide-react";
 import type { AppProtocol } from "@talos/sdk-core";
 import {
-  computerPeers,
-  computerSyncState,
-  computerLocalSyncStatus,
-  controlPlanePeer,
-  controlPlaneSyncState,
-  computerPlatform,
-  type ComputerService,
-  type FlowLayer,
-} from "./observations";
-import { syncStateLabel, SyncTopologyState } from "./sync-state";
-import { SyncProgressSummary } from "./SyncProgressSummary";
+  Background, Controls, Handle, MarkerType, Position, ReactFlow, useNodesState,
+  type Edge, type Node, type NodeProps,
+} from "@xyflow/react";
+import { Cloud, Laptop, Layers } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { computerPlatform, computerStatus } from "../computer-model";
+import type { ControlPlaneHealth } from "./control-plane-health";
+import "@xyflow/react/dist/style.css";
 
-export interface ComputerGraphProps {
-  nodes: AppProtocol.NodeInfo[];
+interface ComputerGraphProps {
+  personal: AppProtocol.NodeInfo[];
+  cloud: AppProtocol.NodeInfo[];
   localId?: string;
   localRuntime?: TalosRuntimeState;
-  metrics?: AppProtocol.SyncMetricsResponse;
-  syncEndpoint?: string;
-  syncStatus?: AppProtocol.SyncStatusResponse;
   selectedId?: string;
-  selectedService?: ComputerService;
-  controlPlane: string;
-  directoryAvailable?: boolean;
-  layer: FlowLayer;
+  controlPlaneSelected: boolean;
+  controlPlane?: string;
+  controlPlaneStatus: ControlPlaneHealth["status"];
+  directoryAvailable: boolean;
   onInspect: (id: string) => void;
-  onService: (service: ComputerService) => void;
+  onInspectControlPlane: () => void;
 }
 
+type WorkerGroup = "personal" | "cloud";
+type CardData = {
+  name: string;
+  subtitle: string;
+  label: string;
+  selected: boolean;
+  inspect: () => void;
+  status: string;
+  ready: boolean;
+} & (
+  { kind: "control"; narrow: boolean; offline: boolean }
+  | { kind: WorkerGroup; port: Position }
+);
+type TopologyNode =
+  | Node<CardData, "card">
+  | Node<{ title: string }, "heading">;
+
+function TopologyCard({ data }: NodeProps<Node<CardData, "card">>) {
+  const Icon = data.kind === "control" ? Layers : data.kind === "cloud" ? Cloud : Laptop;
+  return (
+    <>
+      {data.kind === "control" ? (
+        <>
+          <Handle id="personal" type="source" position={data.narrow ? Position.Bottom : Position.Left}
+            style={data.narrow ? { left: "35%" } : undefined} />
+          <Handle id="cloud" type="source" position={data.narrow ? Position.Bottom : Position.Right}
+            style={data.narrow ? { left: "65%" } : undefined} />
+        </>
+      ) : <Handle type="target" position={data.port} />}
+      <button type="button" className={`cmp-node ${data.kind === "control" ? "cmp-plane" : "cmp-device"}`}
+        aria-label={data.label} aria-description={data.status} aria-pressed={data.selected} onClick={data.inspect}>
+        <span className="cmp-node-icon"><Icon size={18} aria-hidden="true" /></span>
+        <span className="cmp-node-copy">
+          <strong title={data.name}>{data.name}</strong>
+          <small title={data.subtitle}>{data.subtitle}</small>
+        </span>
+        <span className="cmp-node-status" title={data.status}>
+          <i className={`cmp-dot ${data.ready ? "is-online" : data.kind === "control" && data.offline ? "is-offline" : ""}`} aria-hidden="true" />
+          {data.status}
+        </span>
+      </button>
+    </>
+  );
+}
+
+function TopologyGroup({ data }: NodeProps<Node<{ title: string }, "heading">>) {
+  return <div className="cmp-graph-group"><h3>{data.title}</h3></div>;
+}
+
+function topologyLayout(narrow: boolean) {
+  return {
+    width: narrow ? 178 : 218,
+    control: { x: narrow ? 109 : 305, y: narrow ? 0 : 94 },
+    columns: { personal: 0, cloud: narrow ? 218 : 610 },
+    headingY: narrow ? 121 : 0,
+    workerY: narrow ? 155 : 34,
+    rowGap: 116,
+  };
+}
+
+const nodeTypes = { card: TopologyCard, heading: TopologyGroup };
+const controlId = "control-plane";
+const fitOptions = { padding: "20px", maxZoom: 1 } as const;
+
 export function ComputerGraph({
-  nodes,
-  localId,
-  localRuntime,
-  metrics,
-  syncEndpoint,
-  syncStatus,
-  selectedId,
-  selectedService,
-  controlPlane,
-  directoryAvailable = true,
-  layer,
-  onInspect,
-  onService,
+  personal, cloud, localId, localRuntime, selectedId, controlPlaneSelected,
+  controlPlane, controlPlaneStatus, directoryAvailable, onInspect, onInspectControlPlane,
 }: ComputerGraphProps) {
   const { t } = useTranslation("computers");
-  const marker = useId().replaceAll(":", "");
-  const height = Math.max(510, nodes.length * 156 + 80);
-  const planeState = controlPlaneSyncState(metrics, syncStatus);
-  const planePeer = controlPlanePeer(metrics);
+  const root = useRef<HTMLDivElement>(null);
+  const [narrow, setNarrow] = useState(() => window.innerWidth < 660);
+  useEffect(() => {
+    if (!root.current) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width) setNarrow(entry.contentRect.width < 660);
+    });
+    observer.observe(root.current);
+    return () => observer.disconnect();
+  }, []);
+  return <div className="cmp-topology" ref={root} role="region" aria-label={t("topologyTitle")}
+    style={{ height: Math.min(560, 320 + Math.max(0, Math.max(personal.length, cloud.length) - 1) * 68 + (narrow ? 60 : 0)) }}>
+    <TopologyCanvas key={narrow ? "narrow" : "wide"} {...{
+      personal, cloud, localId, localRuntime, selectedId, controlPlaneSelected,
+      controlPlane, controlPlaneStatus, directoryAvailable, onInspect, onInspectControlPlane, narrow,
+    }} />
+  </div>;
+}
+
+function TopologyCanvas({
+  personal, cloud, localId, localRuntime, selectedId, controlPlaneSelected,
+  controlPlane, controlPlaneStatus, directoryAvailable, onInspect, onInspectControlPlane, narrow,
+}: ComputerGraphProps & { narrow: boolean }) {
+  const { t } = useTranslation("computers");
+  const [nodes, setNodes, onNodesChange] = useNodesState<TopologyNode>([]);
+  const { nodes: incoming, edges, rowCount } = useMemo(() => {
+    const layout = topologyLayout(narrow);
+    const { width } = layout;
+    const height = 88;
+    const rowCount = Math.max(personal.length, cloud.length);
+    const nodes: TopologyNode[] = [{
+      id: controlId,
+      type: "card",
+      width,
+      height,
+      position: layout.control,
+      data: {
+        kind: "control", narrow, name: "Talos Control Plane", subtitle: controlPlane ?? "—",
+        label: t("inspectService", { name: "Talos Control Plane" }),
+        selected: controlPlaneSelected, inspect: onInspectControlPlane,
+        status: t(controlPlaneStatus), ready: controlPlaneStatus === "online", offline: controlPlaneStatus === "offline",
+      },
+    }];
+    const edges: Edge[] = [];
+    const groups = [{ kind: "personal", workers: personal }, { kind: "cloud", workers: cloud }] as const;
+    for (const { kind, workers } of groups) {
+      const x = layout.columns[kind];
+      const headingId = `group:${kind}`;
+      nodes.push({
+        id: headingId, type: "heading", width, height: 24,
+        position: { x, y: layout.headingY }, draggable: false,
+        data: {
+          title: t(kind === "personal" ? "personalComputers" : "cloudWorkers"),
+        },
+      });
+      workers.forEach((node, index) => {
+        const id = `worker:${node.nodeId}`;
+        const status = computerStatus(node, node.nodeId === localId, localRuntime);
+        const port = narrow ? Position.Top : kind === "personal" ? Position.Right : Position.Left;
+        nodes.push({
+          id, type: "card", width, height, targetPosition: port,
+          position: { x, y: layout.workerY + index * layout.rowGap },
+          data: {
+            kind, name: node.displayName, subtitle: computerPlatform(node) ?? t("systemNotReported"),
+            label: t("inspectComputer", { name: node.displayName }), selected: selectedId === node.nodeId,
+            inspect: () => onInspect(node.nodeId),
+            port,
+            status: `${t(status.label)}${status.remoteDisabled ? ` · ${t("remoteDisabled")}` : ""}`, ready: status.ready,
+          },
+        });
+        const routeKnown = directoryAvailable || node.managedWorkerPhase != null;
+        const linked = routeKnown && status.ready;
+        const marker = { type: MarkerType.ArrowClosed, color: linked ? "var(--cmp-edge)" : "var(--cmp-edge-muted)" };
+        edges.push({
+          id, source: controlId, sourceHandle: kind, target: id, type: "default",
+          className: linked ? "cmp-execution-edge" : "cmp-execution-edge is-offline",
+          markerStart: marker, markerEnd: marker,
+        });
+      });
+    }
+    return { nodes, edges, rowCount };
+  }, [personal, cloud, localId, localRuntime, selectedId, controlPlaneSelected,
+    controlPlane, controlPlaneStatus, directoryAvailable, onInspect, onInspectControlPlane, narrow, t]);
+  useEffect(() => {
+    setNodes((previous) => {
+      const byId = new Map(previous.map((node) => [node.id, node]));
+      return incoming.map((node) => {
+        const existing = byId.get(node.id);
+        if (existing?.type === "card" && node.type === "card" && existing.data.kind !== node.data.kind) {
+          return node;
+        }
+        return existing ? { ...existing, ...node, position: existing.position } : node;
+      });
+    });
+  }, [incoming, setNodes]);
   return (
-    <div
-      className="cmp-canvas-scroll"
-      tabIndex={0}
-      aria-label={t("graphScroll")}
-    >
-      <div className="cmp-world" style={{ height }}>
-        <span className="cmp-column cmp-services-label">
-          {t("infrastructure")}
-        </span>
-        <span className="cmp-column cmp-computers-label">
-          {t("yourComputers")}
-        </span>
-        <svg
-          className="cmp-wires"
-          viewBox={`0 0 840 ${height}`}
-          preserveAspectRatio="none"
-          role="img"
-          aria-label={t("graphLabel")}
-        >
-          <defs>
-            {["execution", "sync"].map((flow) => (
-              <marker
-                key={flow}
-                id={`${marker}-${flow}`}
-                viewBox="0 0 10 10"
-                refX="9"
-                refY="5"
-                markerWidth="5"
-                markerHeight="5"
-                orient="auto-start-reverse"
-              >
-                <path
-                  d="M 0 0 L 10 5 L 0 10 z"
-                  className={`cmp-arrow-${flow}`}
-                />
-              </marker>
-            ))}
-          </defs>
-          {nodes.map((node, index) => {
-            const y = 140 + index * 156;
-            const peers = computerPeers(metrics, node.nodeId);
-            const state = computerSyncState(metrics, node.nodeId, syncStatus);
-            return (
-              <g key={node.nodeId}>
-                {directoryAvailable && layer !== "sync" ? (
-                  <path
-                    data-flow="execution"
-                    data-computer-id={node.nodeId}
-                    d={`M286,125 C375,125 375,${y - 15} 468,${y - 15}`}
-                    className={`cmp-execution-wire ${node.available ? "" : "is-offline"}`}
-                    markerStart={`url(#${marker}-execution)`}
-                    markerEnd={`url(#${marker}-execution)`}
-                  >
-                    <title>{`${node.displayName} · ${t("executionFlow")}`}</title>
-                  </path>
-                ) : null}
-                {layer !== "execution" && (peers.length > 0 || syncStatus?.localComputerId === node.nodeId) ? (
-                  <path
-                    data-flow="sync"
-                    data-computer-id={node.nodeId}
-                    d={`M286,365 C405,365 405,${y + 25} 468,${y + 25}`}
-                    data-sync-state={state}
-                    className={`cmp-sync-wire is-${state}`}
-                    markerStart={`url(#${marker}-sync)`}
-                    markerEnd={`url(#${marker}-sync)`}
-                  >
-                    <title>{`${node.displayName} · ${t(syncStateLabel[state])}`}</title>
-                  </path>
-                ) : null}
-              </g>
-            );
-          })}
-          {layer !== "execution" && metrics?.controlPlanePeerId ? (
-            <path
-              data-flow="sync"
-              data-service="controlPlane"
-              d="M160,184 L160,304"
-              data-sync-state={planeState}
-              className={`cmp-sync-wire is-${planeState}`}
-              markerStart={`url(#${marker}-sync)`}
-              markerEnd={`url(#${marker}-sync)`}
-            >
-              <title>{t(syncStateLabel[planeState])}</title>
-            </path>
-          ) : null}
-        </svg>
-        <button
-          type="button"
-          className={`cmp-service cmp-plane ${selectedService === "controlPlane" ? "is-selected" : ""}`}
-          onClick={() => onService("controlPlane")}
-          aria-label={t("inspectService", { name: "Talos Control Plane" })}
-          aria-pressed={selectedService === "controlPlane"}
-        >
-          <span className="cmp-node-icon">
-            <Layers size={21} />
-          </span>
-          <span>
-            <strong>Talos Control Plane</strong>
-            <small>{controlPlane}</small>
-          </span>
-          <footer>
-            {t("controlPlaneFacts")}
-            <span>{t("fixedService")}</span>
-          </footer>
-        </button>
-        <div className="cmp-service-relation">
-          {metrics?.controlPlanePeerId || planeState === SyncTopologyState.Disabled ? (
-            <>
-              <ArrowLeftRight size={15} />
-              <SyncProgressSummary metrics={metrics} peers={planePeer ? [planePeer] : []}
-                syncStatus={metrics?.controlPlanePeerId === syncStatus?.peerId || planeState === SyncTopologyState.Disabled ? syncStatus : undefined} />
-            </>
-          ) : (
-            <span>{t("controlPlaneSyncUnknown")}</span>
-          )}
-        </div>
-        <button
-          type="button"
-          className={`cmp-service cmp-sync ${selectedService === "sync" ? "is-selected" : ""}`}
-          onClick={() => onService("sync")}
-          aria-label={t("inspectService", { name: "Talos Sync" })}
-          aria-pressed={selectedService === "sync"}
-        >
-          <span className="cmp-node-icon is-sync">
-            <ArrowLeftRight size={21} />
-          </span>
-          <span>
-            <strong>Talos Sync</strong>
-            <small>{planeState === SyncTopologyState.Disabled ? t("syncDisabled") : (syncEndpoint ?? metrics?.endpoint ?? t("unknown"))}</small>
-          </span>
-          <footer>
-            {t("syncFacts")}
-            <span>{t(planeState !== SyncTopologyState.Disabled && !metrics && syncEndpoint ? "lastKnownEndpointShort" : "fixedService")}</span>
-          </footer>
-        </button>
-        {nodes.map((node, index) => {
-          const peers = computerPeers(metrics, node.nodeId);
-          const status = computerStatus(node, node.nodeId === localId, localRuntime);
-          const Icon = node.systemInfo?.os === "macOs" ? Laptop : Server;
-          return (
-            <button
-              key={node.nodeId}
-              type="button"
-              style={{ top: 70 + index * 156 }}
-              className={`cmp-device ${selectedId === node.nodeId ? "is-selected" : ""}`}
-              onClick={() => onInspect(node.nodeId)}
-              aria-label={t("inspectComputer", { name: node.displayName })}
-              aria-pressed={selectedId === node.nodeId}
-            >
-              <span className="cmp-node-icon">
-                <Icon size={21} />
-              </span>
-              <span className="cmp-device-copy">
-                <strong>{node.displayName}</strong>
-                <small>
-                  {computerPlatform(node) ?? t("unknown")}
-                </small>
-              </span>
-              <i className={`cmp-dot ${status.ready ? "is-online" : ""}`} />
-              <footer>
-                <span>{t(status.label)}{status.remoteDisabled ? ` · ${t("remoteDisabled")}` : ""}</span>
-                <SyncProgressSummary metrics={metrics} peers={peers}
-                  syncStatus={computerLocalSyncStatus(metrics, node.nodeId, syncStatus)} />
-              </footer>
-            </button>
-          );
-        })}
-        {nodes.length === 0 ? (
-          <p className="cmp-graph-empty">{t("graphEmpty")}</p>
-        ) : null}
-      </div>
-    </div>
+    <>
+      <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes}
+        onNodesChange={onNodesChange}
+        fitView fitViewOptions={fitOptions} minZoom={0.25} maxZoom={1.5}
+        nodesConnectable={false} elementsSelectable={false} nodesFocusable={false} edgesFocusable={false}
+        nodeDragThreshold={5} deleteKeyCode={null} zoomOnScroll={false} zoomOnDoubleClick={false}
+        ariaLabelConfig={{
+          "controls.ariaLabel": t("graphControls"),
+          "controls.zoomIn.ariaLabel": t("graphZoomIn"),
+          "controls.zoomOut.ariaLabel": t("graphZoomOut"),
+          "controls.fitView.ariaLabel": t("graphFit"),
+        }}>
+        <Background gap={18} size={1} />
+        <Controls showInteractive={false} position="bottom-right" orientation="horizontal" fitViewOptions={fitOptions} />
+      </ReactFlow>
+      {!rowCount ? <p className="cmp-empty">{t("graphEmpty")}</p> : null}
+    </>
   );
 }

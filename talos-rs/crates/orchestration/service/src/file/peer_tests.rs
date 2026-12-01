@@ -2,6 +2,7 @@ use super::super::{FileContent, FilePeerAccess};
 use super::*;
 use agent_protocol::AgentFuture;
 use talos_error::TalosResult;
+use talos_storage::Storage;
 use talos_types::{FileDeleteResponse, FileUpdateResponse};
 
 struct SourceFiles(Arc<TestFiles>);
@@ -56,7 +57,7 @@ impl FilePeerAccess for SourceFiles {
 }
 
 #[tokio::test]
-async fn imported_attachment_uses_source_fileservice_and_never_deletes_a_local_object() {
+async fn retained_remote_attachment_uses_source_fileservice_and_never_deletes_a_local_object() {
     let source = Arc::new(TestFiles::new(|_| {}).await);
     let target = TestFiles::new(|_| {}).await;
     let actor = Actor::regular("file-owner");
@@ -73,74 +74,23 @@ async fn imported_attachment_uses_source_fileservice_and_never_deletes_a_local_o
         .unwrap();
     let (_, source_key) = record.local_location().unwrap();
     let source_key = source_key.to_owned();
-    let sync = Arc::new(
-        talos_sync::TalosSync::open(
-            target.storage.clone(),
-            talos_sync::SyncOptions {
-                hub_endpoint: "wss://sync.example/v1/sync".into(),
-            },
-        )
-        .await
-        .unwrap(),
-    );
-    let binding = sync
-        .bind_account(
-            &talos_auth::RequestIdentity {
-                user_id: actor.user_id.clone(),
-                username: None,
-                role: talos_auth::UserRole::User,
-                user_type: Default::default(),
-                auth_disabled: false,
-                access_token: None,
-            },
-            talos_sync::SyncBindParams {
-                scope: talos_sync::SyncScope {
-                    hub_id: uuid::Uuid::new_v4().to_string(),
-                    account_id: actor.user_id.clone(),
-                },
-                source_user_id: actor.user_id.clone(),
-                computers: vec![],
-            },
-        )
-        .await
-        .unwrap();
-    let adapter = talos_store::sync::StoreSyncAdapter::new(
-        target.storage.clone(),
-        sync,
-        binding.clone(),
-        Arc::new(|_| {
-            Err(talos_error::TalosError::internal(
-                "This file-only fixture has no Sessions.",
-            ))
-        }),
-    );
-    let change = talos_sync::SyncChange::Metadata {
-        before: None,
-        after: Box::new(talos_sync::SyncResourceSnapshot::File(
-            talos_sync::SyncFileSnapshot {
-                file: file.clone(),
-                storage_peer_id: uuid::Uuid::new_v4().to_string(),
-            },
-        )),
-    };
-    let mut tx = talos_storage::Storage::begin_transaction(&*target.storage)
-        .await
-        .unwrap();
-    talos_sync::SyncDataAdapter::apply(
-        &adapter,
-        &mut *tx,
-        &talos_sync::SyncImportBatch {
-            scope: binding.scope,
-            resource: talos_sync::SyncResourceKey::File {
-                file_id: file.file_id.clone(),
-            },
-            version: Default::default(),
-            changes: vec![serde_json::from_value(serde_json::to_value(change).unwrap()).unwrap()],
-        },
-    )
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
+    // Seed the shape persisted by deployed versions for a remote File reference.
+    target.storage.execute(
+        "INSERT INTO files (file_id, owner_user_id, storage_peer_id, original_filename, mime_type, size_bytes, status, metadata_json, created_at, updated_at) VALUES (?, ?, 'source-host', ?, ?, ?, 'ready', ?, ?, ?)",
+        &[&file.file_id, &actor.user_id, &file.original_filename, &file.mime_type,
+            &file.size_bytes.to_string(), &serde_json::to_string(&record.metadata).unwrap(),
+            &file.created_at.to_string(), &file.updated_at.to_string()],
+    ).await.unwrap();
+    for tag in &file.tags {
+        target
+            .storage
+            .execute(
+                "INSERT INTO file_tags (file_id, tag) VALUES (?, ?)",
+                &[&file.file_id, tag],
+            )
+            .await
+            .unwrap();
+    }
     // An unrelated local object with the same name must never be consulted.
     target
         .operator

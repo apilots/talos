@@ -21,7 +21,7 @@ vi.mock("@talos/sdk-app-server/desktop", async (importOriginal) => ({
   createElectronAppServerClient: () => ({ desktop: { workerIdentity:  () => Promise.resolve(({ nodeId: "desktop-local", controlPlaneEndpoint: null, systemInfo: null })) } }),
 }));
 const list = vi.fn();
-const syncStatus = vi.fn();
+const localComputer = vi.fn();
 const readManagedWorker = vi.fn();
 const createManagedWorker = vi.fn();
 const startManagedWorker = vi.fn();
@@ -39,7 +39,7 @@ function show(path = "/files", content: ReactNode = <ComputerHomePage />) {
 
 beforeEach(() => {
   desktop.active = false;
-  syncStatus.mockReset().mockResolvedValue({ localComputerId: null });
+  localComputer.mockReset().mockResolvedValue({ nodeId: null });
   void i18n.changeLanguage("en");
   list.mockReset().mockResolvedValue({ data: topologyNodes, total: 2, nextCursor: null });
   readManagedWorker.mockReset().mockResolvedValue({ enabled: true, instance: null });
@@ -52,13 +52,12 @@ beforeEach(() => {
   });
   setTalosClientFactory(() => ({
     computers: {
-      list, readManagedWorker, createManagedWorker, startManagedWorker, deleteManagedWorker,
+      local: localComputer, list, readManagedWorker, createManagedWorker, startManagedWorker, deleteManagedWorker,
       read: async ({ nodeId }: { nodeId: string }) => nodeId === worker.nodeId
         ? { ...topologyNodes[0], nodeId, displayName: "Talo", managedWorkerPhase: "ready" }
         : topologyNodes.find(node => node.nodeId === nodeId) ?? Promise.reject(new TypeError("Directory unavailable")),
     },
     browser: { operate:  () => Promise.resolve(({ enabled: false, host: "docker", selectedTargetId: null, targets: [], display: { kind: "dockerDesktop", targetId: "managed" }, control: { generation: "gen-1", revision: 1, epoch: 0, owner: { kind: "idle" } } })) },
-    sync: { status: syncStatus },
   }) as unknown as TalosWebClient);
 });
 afterEach(() => { cleanup(); query.clear(); resetTalosClientFactory(); });
@@ -66,7 +65,7 @@ afterEach(() => { cleanup(); query.clear(); resetTalosClientFactory(); });
 it("uses the existing computer rows and selects even an offline computer without changing its status", async () => {
   show();
   expect(await screen.findByRole("heading", { name: "Choose a computer" })).toBeVisible();
-  expect(await screen.findByRole("button", { name: "Studio · Connected" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Studio · Online" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Build Worker · Offline" }));
   expect(useAppStore.getState().selectedComputers[connectionScope(useAppStore.getState().connection)]).toBe("worker-b");
   expect(screen.getByLabelText("Location")).toHaveTextContent("/");
@@ -83,12 +82,12 @@ it.each(["starting", "restarting", "stopped", "error", "ready"] as const)("shows
   expect(screen.getByRole("button", { name: `Studio · ${i18n.t("computers:local")} · ${i18n.t("computers:localRuntime.restarting")} · ${i18n.t("computers:remoteDisabled")}` })).toBeVisible();
 });
 
-it("keeps Web sync-local computers under Server status authority", async () => {
-  syncStatus.mockResolvedValue({ localComputerId: topologyNodes[0].nodeId });
+it("keeps Web host Computers under Server status authority", async () => {
+  localComputer.mockResolvedValue({ nodeId: topologyNodes[0].nodeId });
   useAppStore.getState().setConnection({ workerRuntimeState: { kind: "restarting", message: null } });
   show();
   await waitFor(() => expect(useAppStore.getState().selectedComputers[connectionScope(useAppStore.getState().connection)]).toBe(topologyNodes[0].nodeId));
-  expect(await screen.findByRole("button", { name: "Studio · Connected" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Studio · Online" })).toBeVisible();
   expect(screen.queryByRole("button", { name: /This computer/ })).not.toBeInTheDocument();
 });
 
@@ -131,7 +130,7 @@ it.each([false, true])("hides cached remotes after directory failure while prese
   desktop.active = native;
   useAppStore.getState().setConnection({ workerRuntimeState: { kind: "ready", message: null } });
   show();
-  await screen.findByRole("button", { name: "Studio · Connected" });
+  await screen.findByRole("button", { name: "Studio · Online" });
   const scope = connectionScope(useAppStore.getState().connection);
   list.mockRejectedValue(new TypeError("Offline"));
   await act(async () => { await query.refetchQueries({ queryKey: ["talos", scope, "computers"] }); });
@@ -147,7 +146,7 @@ it.each([false, true])("hides cached remotes after directory failure while prese
   list.mockResolvedValue({ data: topologyNodes, total: 2, nextCursor: null });
   fireEvent.click(screen.getByRole("button", { name: i18n.t("common:retryNow") }));
   await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
-  expect(screen.getByRole("button", { name: "Studio · Connected" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Studio · Online" })).toBeEnabled();
 });
 
 it.each([false, true])("keeps this Desktop selectable when an empty cloud directory fails (cached=%s)", async (cached) => {
@@ -162,7 +161,7 @@ it.each([false, true])("keeps this Desktop selectable when an empty cloud direct
   }
   expect(await screen.findByRole("alert")).toHaveTextContent(i18n.t("computers:networkError"));
   const local = await screen.findByRole("button", { name: /This computer · This computer · Starting…/ });
-  expect(screen.queryByRole("button", { name: "Studio · Connected" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Studio · Online" })).not.toBeInTheDocument();
   fireEvent.click(local);
   expect(useAppStore.getState().selectedComputers[connectionScope(useAppStore.getState().connection)]).toBe("desktop-local");
 });
@@ -177,8 +176,8 @@ it("searches beyond the initial computer list without treating no matches as an 
   expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
   fireEvent.change(search, { target: { value: "office" } });
   await waitFor(() => expect(list).toHaveBeenCalledWith(expect.objectContaining({ query: "office" }), expect.any(AbortSignal)));
-  expect(await screen.findByRole("button", { name: "Remote office · Connected" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Studio · Connected" })).not.toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Remote office · Online" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Studio · Online" })).not.toBeInTheDocument();
   fireEvent.change(search, { target: { value: "no-match" } });
   expect(await screen.findByText("No personal computers found")).toBeVisible();
   expect(screen.getByRole("heading", { name: "Choose a computer" })).toBeVisible();

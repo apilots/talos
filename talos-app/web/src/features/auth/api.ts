@@ -73,8 +73,11 @@ export async function getGatewayHealth(): Promise<HealthResponse> {
   return readGatewayHealth(resolveServerBaseUrl());
 }
 
-async function readGatewayHealth(baseUrl: string): Promise<HealthResponse> {
+export async function readGatewayHealth(baseUrl: string, signal?: AbortSignal): Promise<HealthResponse> {
   const response = await fetch(new URL("/health", baseUrl).toString(), {
+    signal,
+    cache: "no-store",
+    credentials: "omit",
     headers: {
       Accept: "application/json",
     },

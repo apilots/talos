@@ -66,9 +66,7 @@ pub(super) async fn append(
     let persisted_at = chrono::Utc::now().timestamp().to_string();
     let occurred_at = notice.occurred_at.to_string();
     // Existence and insertion share one statement, including concurrent Session deletion.
-    let mut transaction = store
-        .begin_session_transaction(&notice.identity.session_id)
-        .await?;
+    let mut transaction = store.storage.begin_transaction().await?;
     let rows = transaction.query(
         "INSERT INTO agent_events (session_id, turn_id, sequence, occurred_at, persisted_at, payload_json, history_generation)
          SELECT ?1, ?2, NULL, ?3, ?4, ?5, COALESCE((SELECT history_generation FROM sessions WHERE session_key = ?1), 0)
@@ -101,7 +99,7 @@ pub(super) async fn complete_worker_settlement(
             "The notice belongs to another Session.",
         ));
     }
-    let mut transaction = store.begin_session_transaction(&cursor.session_id).await?;
+    let mut transaction = store.storage.begin_transaction().await?;
     let receipt = transaction.query(
         "SELECT e.turn_id FROM worker_event_projection p
          JOIN visible_agent_events e ON e.event_seq=p.product_event_seq

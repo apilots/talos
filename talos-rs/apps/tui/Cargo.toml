@@ -12,8 +12,7 @@ name = "talos"
 path = "src/main.rs"
 
 [features]
-default = ["sync", "relay-client"]
-sync = ["talos-base/sync", "talos-sdk-embedded/sync"]
+default = ["relay-client"]
 relay-client = ["talos-base/relay-client", "talos-sdk-embedded/relay-client"]
 
 [dependencies]

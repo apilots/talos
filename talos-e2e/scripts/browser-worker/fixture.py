@@ -283,7 +283,6 @@ def configure(document, home, http_port, mock_port):
     }}
     document['agent']['inner_model'] = {'provider': MODEL_PROVIDER, 'id': MODEL['id']}
     document['agent']['kernel']['plugins'].update(sources=[], roots=[])
-    document['sync']['enabled'] = False
     home.mkdir(parents=True, exist_ok=True)
     (home / '.env').write_text('')
     return document

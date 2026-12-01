@@ -3,27 +3,13 @@ use std::{collections::HashMap, sync::Arc};
 
 use talos_auth::RequestIdentity;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-#[cfg(feature = "sync")]
-use talos_store::{file::DatabaseFileStore, project::StorageProjectStore};
 use talos_store::{node::DatabaseAgentNodeStore, session::DatabaseSessionStore};
-#[cfg(feature = "sync")]
-use talos_sync::SyncHandle;
 
 pub(crate) struct ApplicationStores {
-    #[cfg(any(feature = "sync", test))]
+    #[cfg(test)]
     pub storage: Arc<dyn talos_storage::Storage>,
     pub sessions: Arc<DatabaseSessionStore>,
-    #[cfg(feature = "sync")]
-    pub projects: Arc<StorageProjectStore>,
     pub nodes: Arc<DatabaseAgentNodeStore>,
-    #[cfg(feature = "sync")]
-    pub files: Arc<DatabaseFileStore>,
-    #[cfg(feature = "sync")]
-    pub handles: tokio::sync::Mutex<HashMap<String, Arc<SyncHandle>>>,
-    #[cfg(feature = "sync")]
-    pub observers: std::sync::Mutex<super::application_sync_observer::SyncObservers>,
-    #[cfg(feature = "sync")]
-    pub credentials: std::sync::RwLock<HashMap<String, talos_sync_sdk::CredentialCallback>>,
 }
 
 pub(crate) struct ApplicationHost {
@@ -38,18 +24,13 @@ pub(crate) struct ApplicationHost {
     #[cfg(feature = "relay-client")]
     pub host_id: String,
     pub node_type: talos_types::NodeType,
-    #[cfg(feature = "sync")]
-    pub sync: Arc<talos_sync::TalosSync>,
     pub stores: Arc<ApplicationStores>,
     pub auth_service: Arc<dyn talos_auth::AuthService>,
     pub service: Arc<talos_service::TalosService>,
-    #[cfg(feature = "sync")]
-    pub event_service: Arc<talos_service::TimelineEventService>,
     pub worker: Option<talos_worker::TalosWorker>,
     pub worker_rpc: Option<Arc<talos_worker::WorkerRpcHost>>,
     pub worker_registration: Arc<tokio::sync::Mutex<Option<talos_worker::RegisteredWorker>>>,
     pub worker_failures: tokio::sync::watch::Sender<Option<talos_error::ApiError>>,
-    pub trusted_local_host: bool,
     pub local_owner: std::sync::RwLock<Option<String>>,
     pub tokens: std::sync::RwLock<
         HashMap<
@@ -58,8 +39,7 @@ pub(crate) struct ApplicationHost {
         >,
     >,
     pub lifecycle: tokio::sync::Mutex<()>,
-    pub background: std::sync::Mutex<super::application_sync_background::RefreshTasks>,
-    pub failures: std::sync::RwLock<HashMap<String, talos_error::ApiError>>,
+    pub background: std::sync::Mutex<super::application_account_refresh::RefreshTasks>,
 }
 
 impl Drop for ApplicationHost {
@@ -68,14 +48,6 @@ impl Drop for ApplicationHost {
         if let Some(task) = self.product_relay.get_mut().take() {
             task.abort();
         }
-        // Resource callbacks also retain the Stores. Break observer captures here
-        // even when the host is dropped without its asynchronous shutdown path.
-        #[cfg(feature = "sync")]
-        self.stores
-            .observers
-            .lock()
-            .expect("Sync observers lock")
-            .drain();
     }
 }
 
@@ -156,27 +128,11 @@ impl ApplicationHost {
         #[cfg(feature = "relay-client")]
         self.stop_product_relay().await;
         self.tokens.write().expect("management tokens lock").clear();
-        #[cfg(feature = "sync")]
-        self.stores.shutdown().await?;
-        Ok(())
-    }
-
-    #[cfg(feature = "sync")]
-    pub(crate) async fn install_account_access(
-        &self,
-        actor: &RequestIdentity,
-        credentials: talos_sync_sdk::CredentialCallback,
-    ) -> TalosResult<()> {
-        self.stores
-            .credentials
-            .write()
-            .expect("Sync credentials lock")
-            .insert(actor.user_id.clone(), credentials.clone());
         Ok(())
     }
 
     pub(crate) fn install_peer_access(&self) {
-        let peer = Arc::new(super::application_sync_files::GatewayPeerAccess {
+        let peer = Arc::new(super::application_remote_resources::GatewayPeerAccess {
             host: self.self_weak.clone(),
             config: self.config.clone(),
         });

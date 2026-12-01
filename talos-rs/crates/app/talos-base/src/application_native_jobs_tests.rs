@@ -143,7 +143,6 @@ impl HostFixture {
         let mut config = Config::default().with_runtime_paths(paths);
         config.apply_derived_paths();
         config.gateway.auth = true;
-        config.sync.enabled = Some(false);
         config.agent.kernel.tools.enable_mcp_tools = false;
         config.automation.dream_memory_maintenance.cron = CRON.into();
         config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {

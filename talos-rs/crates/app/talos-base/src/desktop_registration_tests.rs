@@ -93,7 +93,6 @@ impl DesktopFixture {
         if let Some(cloud_api) = cloud_api {
             config.cloud.api_base_url = cloud_api;
             config.gateway.auth = true;
-            config.sync.enabled = Some(false);
         }
         config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
             reasoning_replay: Default::default(),
@@ -862,7 +861,12 @@ async fn retained_metadata_and_identity_do_not_wait_for_registration_retirement(
             )
             .await
             .unwrap();
-        fixture.runtime.service.sync_status(&actor).await.unwrap();
+        fixture
+            .runtime
+            .service
+            .local_computer(&actor)
+            .await
+            .unwrap();
     })
     .await
     .expect("retained reads must not await registration cleanup");

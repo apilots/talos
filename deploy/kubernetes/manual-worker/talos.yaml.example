@@ -19,5 +19,3 @@ agent_node:
     credential_file: /home/talos/.talos/conf/node.credential
     trusted_ca_file: /home/talos/.talos/conf/ca.crt
     transport: direct
-sync:
-  enabled: false

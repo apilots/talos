@@ -98,7 +98,7 @@ pub(in crate::session) async fn finish_rebuild(
         .first()
         .and_then(|row| row.get_string("session_id"))
         .ok_or_else(|| conflict("Execution view rebuild is no longer current"))?;
-    let mut tx = store.begin_session_transaction(&session_id).await?;
+    let mut tx = store.storage.begin_transaction().await?;
     let rows = tx
         .query(
             "SELECT * FROM worker_projection_rebuilds WHERE request_id=?",

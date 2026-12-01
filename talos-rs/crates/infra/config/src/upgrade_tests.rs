@@ -241,7 +241,6 @@ fn managed_profile_upgrade_preserves_saved_runtime_preferences() {
             (vec!["llm", "provider"], "openai"),
             (vec!["llm", "model"], "gpt-5.4-mini"),
             (vec!["llm", "openai", "protocol"], "chat"),
-            (vec!["sync", "enabled"], "false"),
             (vec!["agent", "identity"], "PERSONA.md"),
             (
                 vec!["agent", "message_queue", "max_messages_per_session"],
@@ -280,7 +279,7 @@ fn managed_profile_upgrade_preserves_saved_runtime_preferences() {
                 "false",
             ),
             (vec!["logging", "timezone"], "UTC"),
-            (vec!["logging", "target_levels"], "{talos_sync::runner: info, loro_internal::oplog::change_store::block_encode: debug}"),
+            (vec!["logging", "target_levels"], "{fixture::http: info, fixture::worker: debug}"),
             (vec!["llm", "ollama", "api_key"], "fixture-provider-key"),
             (vec!["llm", "deepseek", "http_timeouts"], "{connect_secs: 12, response_secs: 180, stream_idle_secs: 150, stream_total_secs: 1200}"),
             (vec!["llm", "openai", "http_timeouts"], "{connect_secs: 11, response_secs: 130, stream_idle_secs: 100, stream_total_secs: 950}"),
@@ -299,7 +298,7 @@ fn managed_profile_upgrade_preserves_saved_runtime_preferences() {
             serde_yaml::to_value(configured_path).unwrap(),
         );
         // A newly introduced nullable setting triggers normalization of a saved home.
-        remove_path_for_test(&mut saved, &["sync", "trusted_ca_file"]);
+        remove_path_for_test(&mut saved, &["cloud", "agent_trusted_ca_file"]);
         let mut expected: Config = serde_yaml::from_value(saved.clone()).unwrap();
         expected.llm.openai.protocol = Some(crate::LlmProtocol::Responses);
         expected.validate_runtime().unwrap();
@@ -411,7 +410,7 @@ fn managed_profiles_preserve_complete_valid_operator_config() {
             ] {
                 remove_path_for_test(&mut saved, &path);
             }
-            remove_path_for_test(&mut saved, &["sync", "trusted_ca_file"]);
+            remove_path_for_test(&mut saved, &["cloud", "agent_trusted_ca_file"]);
             let expected: Config = serde_yaml::from_value(saved.clone()).unwrap();
             expected.validate_runtime().unwrap();
             if variant == "retired-mode" {
@@ -504,7 +503,9 @@ fn managed_profiles_preserve_complete_valid_operator_config() {
                 "{profile}, variant={variant}"
             );
             assert!(
-                report.added_paths.contains(&"sync.trusted_ca_file".into()),
+                report
+                    .added_paths
+                    .contains(&"cloud.agent_trusted_ca_file".into()),
                 "{profile}"
             );
             assert_eq!(
@@ -1040,7 +1041,7 @@ fn managed_profiles_preserve_valid_operator_owned_deepseek_aliases() {
             validate_config_value(&saved, &RuntimeEnv::default()).unwrap();
             let expected_llm = saved["llm"].clone();
             let expected_inner = saved["agent"]["inner_model"].clone();
-            remove_path_for_test(&mut saved, &["sync", "trusted_ca_file"]);
+            remove_path_for_test(&mut saved, &["cloud", "agent_trusted_ca_file"]);
             write_existing(&paths, &saved);
 
             let report = upgrade_default_config_from_template(&paths, &template_path).unwrap();

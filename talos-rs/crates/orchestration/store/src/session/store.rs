@@ -14,17 +14,9 @@ use super::{
 mod dream;
 mod patch;
 mod record;
-mod sync_binding;
 
 #[async_trait]
 pub trait SessionStore: Send + Sync {
-    /// Explicit trusted-host claim; keep the original filesystem namespace and physical Worker.
-    async fn claim_local_history(&self, _user_id: &str) -> TalosResult<()> {
-        Err(TalosError::new(
-            talos_error::ErrorCode::ServiceUnavailable,
-            "Local history claiming is unavailable.",
-        ))
-    }
     async fn insert_session_record(&self, record: &SessionRecord) -> TalosResult<()>;
 
     /// Rejects legacy or imported history before any execution, wakeup, or memory work.
@@ -74,13 +66,6 @@ pub trait SessionStore: Send + Sync {
         Ok(None)
     }
 
-    /// Preserve the bound Worker's synchronized display projection, if shared.
-    async fn get_shared_session_info(
-        &self,
-        _session_id: &str,
-    ) -> TalosResult<Option<talos_types::SessionInfo>> {
-        Ok(None)
-    }
     /// Original filesystem namespace, independently of the current business actor.
     /// A claimed Session may retain its original filesystem namespace.
     /// None means the namespace is the original SessionRecord.user_id.
@@ -156,7 +141,6 @@ pub trait SessionStore: Send + Sync {
 
 pub struct DatabaseSessionStore {
     pub(crate) storage: Arc<dyn Storage>,
-    pub(crate) sync: Arc<crate::capture::StoreCaptureBindings>,
 }
 
 impl DatabaseSessionStore {
@@ -166,10 +150,7 @@ impl DatabaseSessionStore {
     }
 
     pub async fn new(storage: Arc<dyn Storage>) -> TalosResult<Self> {
-        Ok(Self {
-            storage,
-            sync: Default::default(),
-        })
+        Ok(Self { storage })
     }
 
     fn append_tree_scope(
@@ -213,34 +194,6 @@ impl SessionStore for DatabaseSessionStore {
         dream::advance_cursor(self, session_id, expected, next, covers_until_seq).await
     }
 
-    async fn claim_local_history(&self, user_id: &str) -> TalosResult<()> {
-        DatabaseSessionStore::claim_local_history(self, user_id).await
-    }
-
-    async fn get_shared_session_info(
-        &self,
-        session_id: &str,
-    ) -> TalosResult<Option<talos_types::SessionInfo>> {
-        #[cfg(not(feature = "sync"))]
-        {
-            let _ = session_id;
-            Ok(None)
-        }
-        #[cfg(feature = "sync")]
-        {
-            let mut tx = self.storage.begin_read_transaction().await?;
-            let Some(adapter) = self.sync.session(&mut *tx, session_id).await? else {
-                tx.commit().await?;
-                return Ok(None);
-            };
-            let snapshot = adapter
-                .sync
-                .session_snapshot(&mut *tx, &adapter.binding, session_id)
-                .await?;
-            tx.commit().await?;
-            Ok(snapshot.map(|s| s.session))
-        }
-    }
     async fn get_history_cursor(
         &self,
         session_id: &str,
@@ -289,7 +242,7 @@ impl SessionStore for DatabaseSessionStore {
         identity: &talos_agent_api::AgentTurnRef,
         title: &str,
     ) -> TalosResult<bool> {
-        let mut transaction = self.begin_session_transaction(&identity.session_id).await?;
+        let mut transaction = self.storage.begin_transaction().await?;
         let affected = transaction.execute(
             "UPDATE sessions SET title = ? WHERE session_key = ? AND title = ? AND EXISTS (SELECT 1 FROM visible_agent_events WHERE session_id = ? AND turn_id = ? AND sequence IS NOT NULL AND json_extract(payload_json, '$.type') = 'turnCompleted')",
             &[title, &identity.session_id, DEFAULT_SESSION_TITLE, &identity.session_id, &identity.turn_id],
@@ -429,7 +382,7 @@ impl SessionStore for DatabaseSessionStore {
                 Value::Number(serde_json::Number::from(i64::from(record.pinned))),
             ],
         );
-        let mut transaction = self.begin_session_transaction(&record.id).await?;
+        let mut transaction = self.storage.begin_transaction().await?;
         let columns = row.columns.join(", ");
         let values = row
             .values
@@ -678,9 +631,7 @@ impl SessionStore for DatabaseSessionStore {
         &self,
         params: AccumulateSessionUsageParams,
     ) -> TalosResult<Option<SessionRecord>> {
-        let mut transaction = self
-            .begin_session_transaction(params.session_id.as_str())
-            .await?;
+        let mut transaction = self.storage.begin_transaction().await?;
         let Some(mut record) =
             Self::fetch_session_in_transaction(transaction.as_mut(), params.session_id.as_str())
                 .await?
@@ -722,7 +673,7 @@ impl SessionStore for DatabaseSessionStore {
                 error,
             )
         })?;
-        let mut transaction = self.begin_session_transaction(session_id).await?;
+        let mut transaction = self.storage.begin_transaction().await?;
         let affected = transaction
             .execute(
                 "UPDATE sessions SET usage_json = json_set(usage_json, '$.context', json(?)) WHERE session_key = ?",
@@ -772,7 +723,7 @@ impl SessionStore for DatabaseSessionStore {
                 ));
             }
         }
-        let mut transaction = self.begin_session_transaction(session_id).await?;
+        let mut transaction = self.storage.begin_transaction().await?;
         let affected = transaction.execute("UPDATE sessions SET memory_processed_until_event_seq = ? WHERE session_key = ? AND memory_processed_until_event_seq = ?", &[&next_until_seq.to_string(), session_id, &expected_until_seq.to_string()]).await?;
         transaction.commit().await?;
         if affected > 0 {
@@ -797,9 +748,8 @@ impl SessionStore for DatabaseSessionStore {
     }
 
     async fn delete_session_record(&self, session_id: &str) -> TalosResult<bool> {
-        let mut transaction = self.begin_session_transaction(session_id).await?;
+        let mut transaction = self.storage.begin_transaction().await?;
         super::worker_projection::ensure_settled(&mut *transaction, &[session_id]).await?;
-        crate::capture::source::retain_deleted_events(&mut *transaction, &[session_id]).await?;
         let affected = transaction
             .execute("DELETE FROM sessions WHERE session_key = ?", &[session_id])
             .await?;
@@ -814,18 +764,7 @@ impl SessionStore for DatabaseSessionStore {
             .iter()
             .map(|row| row.get_string("session_key").expect("persisted Session ID"))
             .collect();
-        let mut transaction = crate::capture::source::transaction(
-            transaction,
-            self.sync.clone(),
-            session_ids.clone(),
-        )
-        .await?;
         super::worker_projection::ensure_settled(
-            &mut *transaction,
-            &session_ids.iter().map(String::as_str).collect::<Vec<_>>(),
-        )
-        .await?;
-        crate::capture::source::retain_deleted_events(
             &mut *transaction,
             &session_ids.iter().map(String::as_str).collect::<Vec<_>>(),
         )

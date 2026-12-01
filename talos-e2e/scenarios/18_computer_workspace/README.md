@@ -49,9 +49,9 @@ To run registration alone: `just e2e-case 18_computer_workspace/01_registration`
 Registration and all execution/environment slices have passed with real services
 and DeepSeek. Current product UI acceptance launches real Chrome against the central Server.
 Desktop registration is covered by `01_registration`; native local Desktop
-interaction is covered by group 13. Multi-control-plane/Desktop data sharing
-requires the real Sync topology and is covered by the explicitly local group 19,
-not by assuming Desktop directly shares the central Server's business DB.
+interaction is covered by group 13. `13_local_without_cloud` verifies local
+execution and restart with an unregistered embedded Worker.
+
 Earlier packaged Desktop results remain historical evidence in the verification record.
 
 Local smoke uses an isolated copy of DEV YAML with explicit local mode and no

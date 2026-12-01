@@ -80,8 +80,6 @@ Environment values and secrets are never printed. Example:
 
 Use `TALOS_CLOUD_SERVER_BIN`, `TALOS_E2E_CHROME_BIN`, `TALOS_E2E_CADDY_BIN`,
 `TALOS_E2E_WORKER_IMAGE`, and the owning group's documented prerequisites as needed.
-Group19 requires native macOS and the pinned public Sync release; it remains local
-acceptance, so a default full run on an unsupported platform is blocked explicitly.
 Default full runs pass each case's group identity, matching `--group` semantics:
 native sandbox cases are not implicitly repeated in Docker before the dedicated
 Docker case. An explicitly selected standalone sandbox case retains its existing
@@ -109,7 +107,6 @@ Python3.9+ is required for discovery. `--help` requires only Bash.
 | `15` | Release bundle installation and installed TUI startup |
 | `17` | Three Workers: public registration, owner isolation, routing, lease renewal, collaboration and Workspace ownership |
 | `18` | Computer workspace: real Desktop device login, durable UUID, outbound registration and renewal |
-| `19` | Multi-control-plane sync: two native Mac Desktop runtimes, native and Docker Workers, Docker WSS hub, real auth and model tasks |
 | `20` | Native Desktop browser engine and Browser MCP |
 | `21` | Registered/session file previews and real document-format rendering |
 | `22` | Lightweight Web/Desktop workspace tabs, local HTTP and Markdown |
@@ -214,10 +211,6 @@ clearing a search; the homepage has no pagination controls. Run
 `talos-e2e/scripts/computer_workspace/deletion.py` without `--contract-auth` for
 local acceptance with real disposable Cloud Auth (`TALOS_CLOUD_SERVER_BIN`). Both
 modes require Python Playwright and installed Chrome (`TALOS_E2E_CHROME_BIN`).
-This case does not exercise a multi-manager Sync deployment; that topology
-remains local group 19 acceptance, with deletion/history covered separately by
-owning-package two-peer Store/CRDT tests.
-
 `22_workspace_resources/01_resource_tabs` mounts the actual product layout in an isolated
 system Chrome instance against real Server/File APIs. Only upstream Auth is a
 contract fixture. Deterministic local previews cover independent same-URL tabs,
@@ -304,83 +297,19 @@ actual credential enforcement, SIGTERM replacement, exact delivered/history even
 parity, unchanged Computer/Session, a subsequent controlled turn and the original
 unsubscribe handle. It also verifies Cloud-offline local metadata, complete History,
 status, Live subscriptions and idle deletion without additional Cloud requests.
-Set `TALOS_E2E_SYNC_HUB_BIN` to the independent Hub executable to exercise real
-WSS isolation with the same controlled local account and model. The scenario
-stops the Hub, then holds the restarted Hub's SQLite writer with 379 batches in
-the Desktop outbox. Both cases verify local completion, cancellation through
-`turn/interrupt`, closure of the model stream, and a successful following Turn.
-Add `TALOS_E2E_SYNC_STRESS=1` for local acceptance with 12,128 synthetic Timeline
-facts. After the Hub starts acknowledging the original batches, the same
-foreground checks run while some of those batches remain. The backlog must
-clear within 120 seconds of unlocking the Hub.
-This gated scenario replaces the former opt-in real-model Desktop stdio restart
-test; renderer/SDK forwarding remains covered by the controller unit suite.
-It needs no private source or provider credentials. Native
-packaged Desktop plus Server/Web continuation remains a local acceptance using
-real Auth and Sync; controlled fixtures do not replace that product verification.
-Cross-manager continuation acceptance must send a real model/tool task to its
-pinned Worker, continue the same Session from the receiving manager once its
-terminal history is visible, and verify the exact file effect only on that Worker.
-Do not manually change execution markers or require a pre-test Shared wait to
-hide the admission race. A local Linux container plus a physical Mac exercises
-cross-OS execution; report it separately from acceptance on two physical machines. These
-exclusions are explicit and do not claim that the corresponding scenarios passed
-in GitHub CI.
+The scenario starts with an old configuration file and verifies the native
+Computer identity after enrollment and restart.
 
-Computer topology adds representative hosted coverage through the Rust quality
-gate (`talos-sync` HTTPS/auth/retention-independent client checks and the
-protocol/SDK tests) and frontend component/SDK/IPC checks. The committed Metrics v1
-snapshot is checked without a sibling checkout. Real multi-management-host
-presence, HTTP/RPC account isolation and same-Worker continuation are also checked
-locally by the `talos-base` feature `e2e` scenario with an explicit `TALOS_SYNC_BIN`;
-that larger cross-project topology is not claimed as hosted CI acceptance. See
-[Computer topology](../spec/feat-045-computer-topology/design.md).
-
-For generic-protocol recovery, build the independent Sync repository's current
-compatible Hub executable, then run from the Talos root:
+The hosted `09_app_server/computer_deletion` browser case checks the curved
+Computer topology against a real Talos Server and the authorized directory.
+It verifies node drag, edge movement, zoom, and the wide and narrow layouts.
+Frontend component tests cover managed cloud Worker inspection, navigation to
+Talo and stable inspection across search. The native directory suite covers
+owner isolation and mutation reconciliation.
 
 ```sh
-TALOS_SYNC_BIN=/absolute/path/to/talos-sync \
-  just test -p talos-base --features e2e \
-  -E 'test(application_sync_tests::) or test(directory_reads_remain_local)'
+just test -p talos-base --features server -E 'test(connection_tests)'
 ```
-
-This local acceptance starts an actual Hub child process, a TLS Talos Server
-and native management/Worker runtimes with separate homes and databases. Auth
-and model responses are controlled local fixtures; it needs no production
-credentials or paid-model requests. It covers account boundaries, automatic
-enrollment, settings/restart, remote Worker command forwarding, complete History,
-live updates, reset/deletion, offline local reads and pending writes. Its recovery
-extension stops source A and the old Hub, forces B's first migration to fail,
-checks automatic retry into an empty replacement Hub, restores cold C's complete
-history with original identities/timestamps, while the Computer directory comes independently from Server, then verifies
-the following incremental notice and local reads after the replacement Hub stops.
-The recovery fixture includes retained schema-v1 snapshots generated by the published SDK 0.1.7, not a hand-built v1 JSON substitute. It verifies all four native Turns and the following delta. The directory regressions block real TLS Server responses and check local reads, whole-page publication, stale status, account isolation and mutation write-through with Sync disabled. The connection/directory subset also
-holds real TLS rename responses across confirmed deletion, complete-directory removal
-and a newer rename; reverse-order fixtures commit create/rename after an older
-snapshot and verify that the create credential survives. Cache restart acceptance
-stops both local Server and Auth endpoints, then reads the retained owner directory
-and details through the native service using the already established account identity.
-It does not claim a fresh offline login or packaged Desktop cold-start acceptance.
-Automatic enrollment acceptance also starts with an empty local capture association,
-creates a Project before registration, then verifies its baseline and following
-rename are acknowledged by the real Hub. The focused local case is
-`automatic_enrollment_recovers_project_baseline_and_following_increment` with
-`--features e2e` and `TALOS_SYNC_BIN` configured. The hosted subset covers the
-same local baseline/increment capture for an existing handle and a retained binding
-without any Hub, preserves disabled Sync, and checks first discovery and saved
-transport can dial while the Worker Gateway is stalled.
-
-Run this hosted-compatible subset without a Hub:
-
-```sh
-just test -p talos-base -E 'test(connection_tests)'
-```
-
-These native checks do not claim packaged Desktop,
-Docker Worker or two-physical-machine acceptance. The separately pinned Group 19
-image must support the candidate SDK protocol before running that larger group;
-its older public Hub image is not evidence for generic-protocol recovery.
 
 This PR subset keeps representative gated behavior while preventing fork code
 from receiving secrets. Provider-backed and Cloud-fixture acceptance is
@@ -420,6 +349,9 @@ Caddy (`TALOS_E2E_CADDY_BIN`), Node.js and pnpm dependencies; no model key requi
 The full group also requires funded execution/inner/vision providers. Real
 execution acceptance has resumed after provider funding. See the
 [scenario contract](scenarios/18_computer_workspace/README.md) for scope and evidence.
+
+`18_computer_workspace/13_local_without_cloud` covers an unregistered local
+Server. It requires the model configuration used by other execution cases.
 
 ## Evidence and temporary data
 
@@ -539,42 +471,3 @@ The represented duration is fixture data; this test does not wait three hours or
 claim model/runtime endurance. Service/HTTP tests separately verify that a real
 canonical Turn read and the offset subscription agree. The WebUI hosted gate
 selects this case for chat, rendering and Timeline ownership changes.
-
-
-### Existing-Hub and local startup migration
-
-A separate local-only acceptance consumes a prepared released-v1 Hub database
-and the current independent Sync executable. The case is explicitly ignored in
-the hosted set because it requires these cross-project artifacts; invoking it
-without either input fails rather than reporting a simulated pass.
-
-The Sync checkout provides the reproducible old-database producer. Run there:
-
-```sh
-python3 e2e/scripts/prepare_v1_database.py .tmp/source-a-v1.db
-just build -p talos-sync-server
-```
-
-Then run from the Talos root with absolute paths to those outputs:
-
-```sh
-TALOS_SYNC_V1_DATABASE=/absolute/path/to/sync/.tmp/source-a-v1.db \
-TALOS_SYNC_BIN=/absolute/path/to/sync/target/debug/talos-sync \
-  just test -p talos-base --features e2e --run-ignored only \
-  -E 'test(upgraded_hub_and_local_replica_continue_from_the_original_cut)' \
-  --success-output final
-```
-
-The fixture database contains SDK0.1.7 source A's two complete Turns, its Hub
-identity and original SQLx migration ledger. The test copies it to an isolated
-home, starts the upgraded Hub with the Parser-owned mapping profile, and lets
-cold native C restore those two Turns while B is absent. It then starts a local
-B installation containing the original four-Turn v1 checkpoint with only A's
-cut acknowledged. Talos startup upgrades B before authentication; its causal
-suffix extends C to four complete Turns and the next notice. The independent
-Hub service owns the prepared database generator and its migration checks;
-Talos does not replicate the Hub's private DDL.
-
-The existing new-Hub disaster-recovery case remains separate. Its released-v1
-local checkpoint now goes through a real native runtime restart with a released
-installation's task ledger, not conversion inside `bind_account`.

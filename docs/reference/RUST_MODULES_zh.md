@@ -12,7 +12,7 @@
 | Perception | 1 | `talos-channel` |
 | Cognition | 1 | `talos-memory` |
 | Action | 11 | `talos-browser`、`talos-mcp`、`talos-plugin`、`talos-skills`、Tools、Policy、Sandbox SPI 和平台沙箱 |
-| Orchestration | 13 | `agent-pb`、`agent-protocol`、`agent-client`、`talos-agent-api`、`talos-run-control`、`talos-agent-kernel`、`talos-agent-provider-kernel`、`talos-agent`、`talos-store`、`talos-sync`、`talos-service`、`talos-router`、`talos-coordinator` |
+| Orchestration | 12 | `agent-pb`、`agent-protocol`、`agent-client`、`talos-agent-api`、`talos-run-control`、`talos-agent-kernel`、`talos-agent-provider-kernel`、`talos-agent`、`talos-store`、`talos-service`、`talos-router`、`talos-coordinator` |
 | Gateway | 4 | `talos-gateway`、`talos-gateway-http`、`talos-app-protocol`、`talos-app-server` |
 | Application composition | 3 | `talos-base`、`talos-worker`、`talos-upgrade` |
 | Apps and SDKs | 4 | `talos-sdk`、`talos-sdk-embedded`、`talos-app-server-test-client`、`talos-tui` |

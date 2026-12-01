@@ -46,34 +46,19 @@ mod desktop_relay;
 pub use agent_node_rpc::{
     NodeResourceServices, NodeRpcServer, NodeSessionDataRpc, NodeToolImageRpc,
 };
+mod application_account_refresh;
 mod application_automation;
 mod application_computer_directory;
+mod application_computer_identity;
+mod application_computer_retirement;
 mod application_desktop;
 mod application_host;
 #[cfg(feature = "server")]
 mod application_managed_worker;
 mod application_management_host;
+mod application_remote_resources;
 mod application_runtime;
 mod application_storage;
-#[cfg(feature = "sync")]
-mod application_sync;
-mod application_sync_background;
-mod application_sync_computers;
-mod application_sync_deletion;
-#[cfg(feature = "sync")]
-mod application_sync_enrollment;
-mod application_sync_files;
-#[cfg(feature = "sync")]
-mod application_sync_hub_recovery;
-#[cfg(feature = "sync")]
-mod application_sync_management;
-#[cfg(feature = "sync")]
-mod application_sync_metrics;
-#[cfg(feature = "sync")]
-mod application_sync_observer;
-#[cfg(all(test, feature = "e2e", feature = "sync"))]
-#[path = "application_sync_tests.rs"]
-mod application_sync_tests;
 mod desktop_application;
 mod desktop_cloud;
 mod desktop_media;
@@ -83,7 +68,7 @@ mod host_identity;
 #[cfg(feature = "relay-client")]
 mod relay_host;
 #[cfg(all(test, feature = "server"))]
-#[path = "application_sync_server_tests.rs"]
+#[path = "application_server_registration_tests.rs"]
 mod server_registration_tests;
 mod startup;
 mod tool_images;
@@ -145,8 +130,6 @@ pub struct EmbeddedProductServer {
 #[derive(Clone)]
 pub struct TalosApplicationRuntime {
     pub(crate) host: Arc<application_host::ApplicationHost>,
-    #[cfg(all(test, feature = "sync"))]
-    pub(crate) sync: Arc<talos_sync::TalosSync>,
     pub(crate) host_id: String,
     pub(crate) worker: Option<talos_worker::TalosWorker>,
     pub(crate) worker_rpc: Option<Arc<talos_worker::WorkerRpcHost>>,
@@ -177,7 +160,7 @@ pub struct TalosApplicationRuntime {
 }
 
 impl TalosApplicationRuntime {
-    /// Stable management identity shared with authenticated Connect and sync.
+    /// Stable management identity for authenticated Connect and Relay.
     pub fn host_id(&self) -> &str {
         &self.host_id
     }
@@ -436,7 +419,6 @@ async fn run_json_rpc_stdio_after_startup(
         talos_app_server::AppServerConfig {
             desktop_host: desktop_host_bridge,
             capabilities: talos_app_protocol::requests::ServerCapabilities {
-                sync: cfg!(feature = "sync"),
                 relay: cfg!(feature = "relay-client"),
             },
             auth_enabled: config.gateway.auth,
@@ -473,10 +455,7 @@ pub(crate) fn product_capability_routes(owner: talos_types::NodeType) -> axum::R
         "/v1/capabilities",
         axum::routing::get(move || async move {
             axum::Json(talos_types::ApiResponse::success(
-                talos_app_protocol::requests::ServerCapabilities {
-                    sync: cfg!(feature = "sync"),
-                    relay,
-                },
+                talos_app_protocol::requests::ServerCapabilities { relay },
             ))
         }),
     )

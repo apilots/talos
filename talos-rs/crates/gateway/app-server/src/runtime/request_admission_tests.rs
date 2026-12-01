@@ -40,7 +40,7 @@ async fn local_requests_and_desktop_input_remain_authenticated_and_responsive_du
             "desktop/streamSend",
             json!({"streamId":"fixture-stream","dataBase64":"UkZC"}),
         ),
-        ("sync/status", json!(null)),
+        ("computer/local", json!(null)),
         ("session/list", json!({})),
         ("session/get", json!({"sessionId":"s1"})),
         (

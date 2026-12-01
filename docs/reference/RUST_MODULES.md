@@ -13,7 +13,7 @@ than replacing the manifest.
 | Perception | 1 | `talos-channel` |
 | Cognition | 1 | `talos-memory` |
 | Action | 11 | `talos-browser`, `talos-mcp`, `talos-plugin`, `talos-skills`, tools, policy, sandbox SPI, and platform sandboxes |
-| Orchestration | 14 | `agent-pb`, `agent-protocol`, `agent-client`, `talos-agent-api`, `talos-run-control`, `talos-agent-kernel`, `talos-agent-provider-kernel`, `talos-agent`, `talos-store`, `talos-sync`, `talos-control-plane`, `talos-service`, `talos-router`, `talos-coordinator` |
+| Orchestration | 13 | `agent-pb`, `agent-protocol`, `agent-client`, `talos-agent-api`, `talos-run-control`, `talos-agent-kernel`, `talos-agent-provider-kernel`, `talos-agent`, `talos-store`, `talos-control-plane`, `talos-service`, `talos-router`, `talos-coordinator` |
 | Gateway | 5 | `talos-gateway`, `talos-gateway-http`, `talos-app-protocol`, `talos-app-server`, `talos-relay-server` |
 | Application composition | 3 | `talos-base`, `talos-worker`, `talos-upgrade` |
 | Apps and SDKs | 4 | `talos-sdk`, `talos-sdk-embedded`, `talos-app-server-test-client`, `talos-tui` |
@@ -40,9 +40,9 @@ than replacing the manifest.
 
 ## Orchestration and gateways
 
-- `crates/orchestration/store/`: product Store interfaces, always-on change/tombstone capture, optional Sync adapters, and the independent Worker execution schema.
+- `crates/orchestration/store/`: product Store interfaces, durable Worker fact projection, and the independent Worker execution schema.
 - `crates/orchestration/service/`: product-facing application service facade and cursor-based materialization of Worker facts.
-- `crates/orchestration/control-plane/`: account-authorized node registration, leases, directory publication, shared admission protection and managed Worker lifecycle. It does not own Session history or Sync replication.
+- `crates/orchestration/control-plane/`: account-authorized node registration, leases, directory publication, shared admission protection and managed Worker lifecycle.
 - `crates/gateway/relay-server/`: optional, bounded personal-product HTTP transport over outbound WSS. Cloud products enter their Server services directly; the Relay retains no product database.
 - `crates/orchestration/router/` and `coordinator/`: Agent binding and dispatch.
 - `crates/orchestration/agent-api/`: public Agent messages, events and history contracts.
@@ -56,7 +56,7 @@ than replacing the manifest.
 
 ## Composition and entry points
 
-- `crates/app/talos-base/`: shared runtime composition for product binaries and embedded clients. `server` gates cloud authority/listeners; `relay` adds the Server relay, while `relay-client` and `sync` independently compose personal outbound publishing and replication. Personal entry points do not depend on Server implementation libraries.
+- `crates/app/talos-base/`: shared runtime composition for product binaries and embedded clients. `server` gates cloud authority/listeners; `relay` adds the Server relay, while `relay-client` composes personal outbound publishing. Personal entry points do not depend on Server implementation libraries.
 - `crates/app/talos-worker/`: shared Agent execution composition for embedded and standalone hosts.
 - `crates/app/talos-upgrade/`: release upgrade capability.
 - `apps/sdk/` and `apps/sdk-embedded/`: protocol and in-process Rust SDKs.

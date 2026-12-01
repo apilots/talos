@@ -21,8 +21,7 @@ vi.mock("@talos/sdk-app-server/desktop", async (importOriginal) => ({
   ...await importOriginal<typeof import("@talos/sdk-app-server/desktop")>(),
   createElectronAppServerClient: () => ({ desktop: { workerIdentity: desktop.identity } }),
 }));
-const computers = { list: vi.fn(), read: vi.fn() };
-const sync = { status: vi.fn() };
+const computers = { list: vi.fn(), read: vi.fn(), local: vi.fn() };
 beforeEach(() => {
   vi.resetAllMocks();
   desktop.active = false;
@@ -36,9 +35,9 @@ beforeEach(() => {
     },
   });
   computers.list.mockResolvedValue({ data: [], total: 0, nextCursor: null });
-  sync.status.mockResolvedValue({ localComputerId: null });
+  computers.local.mockResolvedValue({ nodeId: null });
   setTalosClientFactory(
-    () => ({ computers, sync }) as unknown as TalosWebClient,
+    () => ({ computers }) as unknown as TalosWebClient,
   );
 });
 afterEach(() => {
@@ -59,7 +58,7 @@ it("allows the owner of an embedded Computer to configure it regardless of host 
     mode: "embedded",
     ownerUserId: "alice",
   });
-  sync.status.mockResolvedValue({ localComputerId: "owned-desktop" });
+  computers.local.mockResolvedValue({ nodeId: "owned-desktop" });
   const query = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -156,7 +155,7 @@ it("does not grant access to the center private Computer", async () => {
     mode: "embedded",
     ownerUserId: null,
   });
-  sync.status.mockResolvedValue({ localComputerId: null });
+  computers.local.mockResolvedValue({ nodeId: null });
   const query = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });

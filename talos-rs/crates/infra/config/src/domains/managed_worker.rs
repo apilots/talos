@@ -5,7 +5,6 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 
 use super::agent_node::{AgentNodeConfig, AgentNodeRunnerConfig};
 use super::network::{GatewayConfig, LlmConfig};
-use super::sync::SyncConfig;
 use crate::{Config, ModelRef, WorkspaceConfig};
 
 #[path = "kubernetes_worker.rs"]
@@ -257,7 +256,6 @@ pub fn managed_worker_seed_config(runner: AgentNodeRunnerConfig) -> TalosResult<
         agent: AgentSeed,
         gateway: GatewayConfig,
         llm: LlmConfig,
-        sync: SyncConfig,
         agent_node: AgentNodeConfig,
     }
 
@@ -270,10 +268,6 @@ pub fn managed_worker_seed_config(runner: AgentNodeRunnerConfig) -> TalosResult<
         },
         gateway: GatewayConfig::default(),
         llm: LlmConfig::default(),
-        sync: SyncConfig {
-            enabled: Some(false),
-            ..Default::default()
-        },
         agent_node: AgentNodeConfig {
             runner: Some(runner),
             ..Default::default()

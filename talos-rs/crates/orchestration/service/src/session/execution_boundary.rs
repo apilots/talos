@@ -181,11 +181,7 @@ impl SessionService {
         &self,
         record: &SessionRecord,
     ) -> TalosResult<String> {
-        Ok(self
-            .session_store
-            .get_shared_session_info(&record.id)
-            .await?
-            .map_or_else(|| record.execution_node_id.clone(), |info| info.node_id))
+        Ok(record.execution_node_id.clone())
     }
 
     pub(crate) fn set_coordinator_id(&self, peer_id: String) {

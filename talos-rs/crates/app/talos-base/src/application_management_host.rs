@@ -1,4 +1,4 @@
-//! Login and configuration policy over the existing synchronization and auth owners.
+//! Login and configuration policy over the existing Worker registration and auth owners.
 use super::application_host::ApplicationHost;
 use agent_protocol::AgentFuture;
 use std::sync::Arc;
@@ -6,21 +6,12 @@ use talos_auth::RequestIdentity;
 use talos_config::YamlConfigStore;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_service::{Actor, ManagementHost};
-#[cfg(not(feature = "sync"))]
-use talos_types::SyncConnectionState;
-use talos_types::{SyncEnableRequest, SyncStatusResponse};
 
 #[derive(Debug)]
 pub(crate) enum RefreshPhase {
     AwaitLifecycle,
     VerifyAccount,
-    #[cfg(feature = "sync")]
-    LocalSettings,
-    #[cfg(feature = "sync")]
-    RestoreSync,
-    #[cfg(feature = "sync")]
-    RestoreSyncAndWorker,
-    ReconcileWorkerAndBinding,
+    ReconcileWorker,
     ObserveWorker,
 }
 
@@ -51,7 +42,6 @@ impl ApplicationHost {
         Ok(credential.token.clone())
     }
 
-    #[cfg(not(feature = "sync"))]
     pub(crate) async fn refresh_account(
         &self,
         actor: &Actor,
@@ -59,7 +49,7 @@ impl ApplicationHost {
     ) -> TalosResult<()> {
         *phase = RefreshPhase::VerifyAccount;
         let verified = self.verified_actor(actor).await?;
-        *phase = RefreshPhase::ReconcileWorkerAndBinding;
+        *phase = RefreshPhase::ReconcileWorker;
         self.attach_signed_in(&verified).await?.map_or(Ok(()), Err)
     }
 
@@ -188,21 +178,6 @@ impl ApplicationHost {
         let store = YamlConfigStore::new(self.config.source_path());
         if store.removed_registration_owner()?.as_deref() == Some(&actor.user_id) {
             if let Some(runner) = store.load_agent_node()?.runner {
-                #[cfg(feature = "sync")]
-                let has_alias = self
-                    .sync
-                    .account_binding(actor)
-                    .await?
-                    .is_some_and(|binding| {
-                        binding
-                            .computers
-                            .iter()
-                            .any(|alias| alias.computer_id == runner.node_id)
-                    });
-                #[cfg(feature = "sync")]
-                if has_alias {
-                    self.stop_account_sync(&actor.user_id).await?;
-                }
                 self.stores
                     .nodes
                     .reconcile_deleted_registration(&runner.node_id, &actor.user_id)
@@ -211,10 +186,6 @@ impl ApplicationHost {
                     .sessions
                     .retire_local_registration(&actor.user_id, &runner.node_id)
                     .await?;
-                #[cfg(feature = "sync")]
-                if let Some(binding) = self.sync.account_binding(actor).await? {
-                    self.install_capture(binding)?;
-                }
             }
         }
         Ok(())
@@ -298,21 +269,10 @@ impl ApplicationHost {
         #[cfg(feature = "relay-client")]
         self.refresh_product_relay().await?;
         self.account_credential(actor)?;
-        #[cfg(feature = "sync")]
-        self.install_account_access(actor, self.credentials(actor)?)
-            .await?;
         Ok(enrollment_error)
     }
 
     pub(crate) async fn stop_account(&self, account_id: &str) -> TalosResult<()> {
-        #[cfg(feature = "sync")]
-        self.stop_account_sync(account_id).await?;
-        #[cfg(feature = "sync")]
-        self.stores
-            .credentials
-            .write()
-            .expect("Sync credentials lock")
-            .remove(account_id);
         self.tokens
             .write()
             .expect("management tokens lock")
@@ -330,64 +290,6 @@ impl ManagementHost for ApplicationHost {
     }
     fn resume_login(&self, actor: &Actor) {
         ApplicationHost::resume_login(self, actor);
-    }
-    #[cfg(feature = "sync")]
-    fn metrics<'a>(
-        &'a self,
-        actor: &'a Actor,
-    ) -> AgentFuture<'a, TalosResult<talos_types::SyncMetricsResponse>> {
-        Box::pin(self.read_metrics(actor))
-    }
-    #[cfg(feature = "sync")]
-    fn status<'a>(&'a self, actor: &'a Actor) -> AgentFuture<'a, TalosResult<SyncStatusResponse>> {
-        Box::pin(self.read_status(actor))
-    }
-
-    #[cfg(feature = "sync")]
-    fn enable<'a>(
-        &'a self,
-        actor: &'a Actor,
-        request: SyncEnableRequest,
-    ) -> AgentFuture<'a, TalosResult<SyncStatusResponse>> {
-        self.enable_replication(actor, request)
-    }
-    #[cfg(feature = "sync")]
-    fn disable<'a>(&'a self, actor: &'a Actor) -> AgentFuture<'a, TalosResult<SyncStatusResponse>> {
-        self.disable_replication(actor)
-    }
-    #[cfg(not(feature = "sync"))]
-    fn metrics<'a>(
-        &'a self,
-        _actor: &'a Actor,
-    ) -> AgentFuture<'a, TalosResult<talos_types::SyncMetricsResponse>> {
-        Box::pin(async { Err(sync_not_assembled()) })
-    }
-    #[cfg(not(feature = "sync"))]
-    fn status<'a>(&'a self, actor: &'a Actor) -> AgentFuture<'a, TalosResult<SyncStatusResponse>> {
-        Box::pin(async move {
-            Ok(SyncStatusResponse {
-                configured_enabled: Some(false),
-                connection: SyncConnectionState::Disabled,
-                peer_id: None,
-                pending_changes: 0,
-                last_acknowledged_at: None,
-                last_error: None,
-                local_computer_id: self.local_computer_for_client(actor).await?,
-                can_claim_local_history: self.trusted_local_host,
-            })
-        })
-    }
-    #[cfg(not(feature = "sync"))]
-    fn enable<'a>(
-        &'a self,
-        _actor: &'a Actor,
-        _request: SyncEnableRequest,
-    ) -> AgentFuture<'a, TalosResult<SyncStatusResponse>> {
-        Box::pin(async { Err(sync_not_assembled()) })
-    }
-    #[cfg(not(feature = "sync"))]
-    fn disable<'a>(&'a self, actor: &'a Actor) -> AgentFuture<'a, TalosResult<SyncStatusResponse>> {
-        self.status(actor)
     }
     fn suspend<'a>(&'a self, actor: &'a Actor) -> AgentFuture<'a, TalosResult<()>> {
         Box::pin(async move {
@@ -423,12 +325,4 @@ impl ManagementHost for ApplicationHost {
     ) -> AgentFuture<'a, TalosResult<talos_types::NodeInfo>> {
         Box::pin(self.computer_view(actor, info))
     }
-}
-
-#[cfg(not(feature = "sync"))]
-fn sync_not_assembled() -> TalosError {
-    TalosError::new(
-        ErrorCode::ServiceUnavailable,
-        "Synchronization is not assembled in this product.",
-    )
 }

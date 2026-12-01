@@ -84,10 +84,14 @@ pub(crate) fn load_config_at(config_path: PathBuf, paths: TalosPaths) -> TalosRe
             err,
         )
     })?;
-    let raw_value: Value = serde_json::to_value(yaml_value).map_err(|err| {
+    let mut raw_value: Value = serde_json::to_value(yaml_value).map_err(|err| {
         TalosError::internal_with_source("failed to convert configuration YAML", err)
     })?;
 
+    // Configs written by a previous release may still contain the retired section.
+    if let Some(root) = raw_value.as_object_mut() {
+        root.remove("sync");
+    }
     validate::validate_required_paths(&raw_value)?;
     validate::validate_forbidden_paths(&raw_value)?;
 
