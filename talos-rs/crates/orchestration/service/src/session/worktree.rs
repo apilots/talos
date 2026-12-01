@@ -74,7 +74,6 @@ impl WorktreeDirective {
         }
         let lower = text.to_ascii_lowercase();
         for prefix in [
-            "/worktree bind ",
             "bind existing worktree ",
             "use existing worktree ",
             "switch to existing worktree ",
@@ -138,7 +137,7 @@ impl WorktreeDirective {
                 .iter()
                 .any(|prefix| action.starts_with(prefix))
             });
-        if first_clause == "/worktree create origin/main" || english || chinese {
+        if english || chinese {
             return Ok(Some(Self::Place(GitPlacement::CreateWorktree {
                 base_ref: Some("refs/remotes/origin/main".into()),
             })));
@@ -257,12 +256,10 @@ impl SessionService {
             .await
     }
 
-    pub(crate) async fn apply_worktree_directive(
+    pub(crate) async fn ensure_git_placement_idle(
         &self,
         record: &SessionRecord,
-        directive: WorktreeDirective,
-        operation_id: uuid::Uuid,
-    ) -> TalosResult<(SessionRecord, PathBuf)> {
+    ) -> TalosResult<()> {
         if !matches!(record.tree_identity, SessionTreeIdentity::Primary)
             || self.has_active_subagent_turn(&record.id).await?
         {
@@ -271,18 +268,16 @@ impl SessionService {
                 "The working directory can only be changed in the main Session after its agents finish.",
             ));
         }
-        self.ensure_worker_idle(record).await?;
-        let placement = match directive {
-            WorktreeDirective::UseWorktree if record.worktree_binding.is_some() => {
-                let directory = self
-                    .resolve_working_directory(record)
-                    .await?
-                    .ok_or_else(missing_checkout)?;
-                return Ok((record.clone(), directory));
-            }
-            WorktreeDirective::UseWorktree => GitPlacement::CreateWorktree { base_ref: None },
-            WorktreeDirective::Place(placement) => placement,
-        };
+        self.ensure_worker_idle(record).await.map(|_| ())
+    }
+
+    pub(crate) async fn apply_git_placement(
+        &self,
+        record: &SessionRecord,
+        placement: GitPlacement,
+        operation_id: uuid::Uuid,
+    ) -> TalosResult<(SessionRecord, PathBuf)> {
+        self.ensure_git_placement_idle(record).await?;
         let directory = self
             .resolve_working_directory(record)
             .await?

@@ -531,11 +531,11 @@ async fn git_context_is_scoped_to_the_project_owner_and_uses_the_session_checkou
         .unwrap();
     service
         .sessions
-        .apply_worktree_directive(
+        .apply_git_placement(
             &session,
-            crate::session::WorktreeDirective::Place(GitPlacement::BindWorktree {
+            GitPlacement::BindWorktree {
                 checkout: linked.clone(),
-            }),
+            },
             uuid::Uuid::new_v4(),
         )
         .await
@@ -665,6 +665,94 @@ async fn failed_branch_creation_keeps_checkout_and_one_terminal_notice_on_retry(
     ));
 }
 
+#[tokio::test]
+async fn implicit_worktree_retry_finishes_the_notice_after_binding() {
+    use crate::turn::StartTurnReservation;
+    use talos_agent_api::{
+        AgentSystemNotice, GitPlacementAction, GitPlacementNotice, GitPlacementStatus,
+        SystemNoticeContent, TimelineSystemNotice,
+    };
+    use talos_store::session::AgentExecutionStore;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let repository = root.join("repository");
+    initialize_repository(&repository);
+    let config = configured_test_config()
+        .with_runtime_paths(talos_config::TalosPaths::from_home(root.join(".talos")));
+    let (service, store) = test_application(
+        Arc::new(TestAgentExecution {
+            mode: TestAgentExecutionMode::Accepted,
+        }),
+        config,
+    )
+    .await;
+    let actor = Actor::regular("worktree-retry-owner");
+    let session_id = "retry-bound-worktree";
+    service
+        .create_session(
+            &actor,
+            create_session_params(session_id, request_source(), Some(repository)),
+        )
+        .await
+        .unwrap();
+    let key = "worktree-retry";
+    let request = start_turn_request(session_id, "Use a worktree to implement the change.");
+    let StartTurnReservation::Ready(prepared) = service
+        .turns
+        .reserve_start_turn(&request, Some(key), std::time::Duration::ZERO)
+        .await
+        .unwrap()
+    else {
+        panic!("The first placement must reserve the Turn");
+    };
+    let operation_id =
+        uuid::Uuid::parse_str(prepared.turn_id.strip_prefix("turn_").unwrap()).unwrap();
+    store
+        .append_timeline_notice(TimelineSystemNotice {
+            identity: AgentTurnRef::new(session_id, &prepared.turn_id),
+            occurred_at: 1,
+            notice: AgentSystemNotice {
+                level: TalosTimelineNoticeLevel::Info,
+                content: SystemNoticeContent::GitPlacement(GitPlacementNotice {
+                    operation_id: operation_id.to_string(),
+                    action: GitPlacementAction::Worktree,
+                    status: GitPlacementStatus::Started,
+                }),
+            },
+        })
+        .await
+        .unwrap();
+    let session = service
+        .access
+        .load_session(&actor, session_id)
+        .await
+        .unwrap();
+    let (_, checkout) = service
+        .sessions
+        .apply_git_placement(
+            &session,
+            GitPlacement::CreateWorktree { base_ref: None },
+            operation_id,
+        )
+        .await
+        .unwrap();
+    store
+        .release_command(prepared.command.unwrap())
+        .await
+        .unwrap();
+
+    service
+        .start_turn(&actor, request_source(), request, Some(key.into()))
+        .await
+        .unwrap();
+    let (notices, _) = git_timeline(&service, session_id).await;
+    assert!(matches!(notices.as_slice(), [
+        GitPlacementStatus::Started,
+        GitPlacementStatus::Succeeded { checkout: Some(path), .. },
+    ] if Some(path.as_str()) == checkout.to_str()));
+}
+
 async fn git_timeline(
     service: &TalosService,
     session_id: &str,
@@ -757,11 +845,11 @@ async fn cli_conversation_rebinds_an_idle_session_to_a_named_checkout_from_selec
         .unwrap();
     service
         .sessions
-        .apply_worktree_directive(
+        .apply_git_placement(
             &old_session,
-            crate::session::WorktreeDirective::Place(GitPlacement::BindWorktree {
+            GitPlacement::BindWorktree {
                 checkout: old_checkout.clone(),
-            }),
+            },
             uuid::Uuid::new_v4(),
         )
         .await

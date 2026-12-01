@@ -4,6 +4,10 @@ use std::path::Path;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{GitPlacement, SessionWorktreeBinding};
 
+pub(crate) fn managed_branch_name(operation_id: uuid::Uuid) -> String {
+    format!("talos/{}", operation_id.simple())
+}
+
 pub(super) async fn place(
     home: &Path,
     directory: &Path,
@@ -38,7 +42,7 @@ pub(super) async fn place(
             Ok(source)
         }
         GitPlacement::CreateWorktree { base_ref } => {
-            let branch = format!("talos/{}", operation_id.simple());
+            let branch = managed_branch_name(operation_id);
             let directory = home.join("worktrees");
             tokio::fs::create_dir_all(&directory)
                 .await

@@ -28,8 +28,8 @@ pub struct SessionHistoryResponse {
     pub data: Vec<SessionHistoryTurn>,
     /// An admission can stop after a placement notice without starting an Agent Turn.
     /// This page carries those notices through its completed Turn replay boundary.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    #[serde(default)]
+    #[ts(optional = nullable)]
     pub placement_notices: Option<Vec<crate::TimelineEvent>>,
     pub next_cursor: Option<String>,
     /// Exclusive Timeline replay boundary for the completed Turns in this page.

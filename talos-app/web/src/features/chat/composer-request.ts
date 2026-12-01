@@ -20,7 +20,7 @@ function isNullableString(value: unknown): value is string | null {
 }
 
 function isGitPlacement(value: unknown): boolean {
-  if (value === undefined) return true;
+  if (value === undefined || value === null) return true;
   if (!isRecord(value)) return false;
   const optionalBase = value.baseRef === undefined || typeof value.baseRef === "string";
   switch (value.kind) {

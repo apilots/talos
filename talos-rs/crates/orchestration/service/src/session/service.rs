@@ -349,13 +349,15 @@ impl SessionService {
         identity: AgentTurnRef,
     ) -> TalosResult<AgentContext> {
         let prepared = self.prepare_execution(record).await?;
-        self.build_prepared_agent_context(&prepared, identity).await
+        self.build_prepared_agent_context(&prepared, identity, /* verified_checkout */ None)
+            .await
     }
 
     pub(crate) async fn build_prepared_agent_context(
         &self,
         prepared: &SessionRecord,
         identity: AgentTurnRef,
+        verified_checkout: Option<PathBuf>,
     ) -> TalosResult<AgentContext> {
         if prepared.id != identity.session_id {
             return Err(TalosError::internal(
@@ -371,7 +373,10 @@ impl SessionService {
             );
         }
         let record = prepared;
-        let working_directory = self.resolve_working_directory(record).await?;
+        let working_directory = match verified_checkout {
+            Some(checkout) => Some(checkout),
+            None => self.resolve_working_directory(record).await?,
+        };
         let info = self.session_info(record).await?;
         let model_selection = info.model_selection;
         let model = self

@@ -156,8 +156,6 @@ message WorktreeBinding {
   string git_directory = 2;
   string git_common_directory = 3;
 }
-message BindWorktreeParams { optional string repository = 1; string checkout = 2; }
-message CreateWorktreeParams { string repository = 1; string operation_id = 2; optional string expected_common_directory = 3; }
 message GitCreateBranch { string name = 1; optional string base_ref = 2; }
 message GitCreateWorktree { optional string base_ref = 1; }
 message PlaceGitCheckoutParams {
@@ -172,11 +170,11 @@ message PlaceGitCheckoutParams {
   }
 }
 message SessionWorktreeRequest {
+  reserved 3, 4;
+  reserved "bind", "create_from_origin_main";
   NodeAuth auth = 1;
   WorkerEnvironmentContext context = 2;
   oneof operation {
-    BindWorktreeParams bind = 3;
-    CreateWorktreeParams create_from_origin_main = 4;
     WorktreeBinding verify = 5;
     PlaceGitCheckoutParams place = 6;
     string inspect_checkout = 7;

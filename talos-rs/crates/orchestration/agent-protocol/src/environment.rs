@@ -25,15 +25,6 @@ pub struct WorkerEnvironmentContext {
 
 /// A checked operation scoped to the Session's execution Worker.
 pub enum WorkerWorktreeRequest {
-    Bind {
-        repository: Option<PathBuf>,
-        checkout: PathBuf,
-    },
-    CreateFromOriginMain {
-        repository: PathBuf,
-        operation_id: uuid::Uuid,
-        expected_common_directory: Option<PathBuf>,
-    },
     Verify(talos_types::SessionWorktreeBinding),
     Place {
         directory: PathBuf,

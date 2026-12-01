@@ -255,7 +255,7 @@ export type SessionHistoryResponse = { data: Array<SessionHistoryTurn>,
  * An admission can stop after a placement notice without starting an Agent Turn.
  * This page carries those notices through its completed Turn replay boundary.
  */
-placementNotices?: Array<TimelineEvent>, nextCursor: string | null,
+placementNotices?: Array<TimelineEvent> | null, nextCursor: string | null,
 /**
  * Exclusive Timeline replay boundary for the completed Turns in this page.
  * Clients must finish pagination before using the final page's boundary.
@@ -538,9 +538,9 @@ export type StartTurnRequest = {
  */
 nodeId?: string, sessionId: string, input: AgentUserInput,
 /**
- * Omitted placement keeps the current checkout and the legacy command hash.
+ * Omitted or null placement keeps the current checkout.
  */
-gitPlacement?: GitPlacement,
+gitPlacement?: GitPlacement | null,
 /**
  * Explicit model selection for this turn; absent means use the session or configured default.
  */

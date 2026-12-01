@@ -50,9 +50,9 @@ pub struct StartTurnRequest {
     pub node_id: Option<String>,
     pub session_id: String,
     pub input: AgentUserInput,
-    /// Omitted placement keeps the current checkout and the legacy command hash.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
+    /// Omitted or null placement keeps the current checkout.
+    #[serde(default)]
+    #[ts(optional = nullable)]
     pub git_placement: Option<GitPlacement>,
     #[serde(default)]
     #[ts(type = "ModelSelection | null")]

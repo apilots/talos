@@ -137,7 +137,7 @@ function ChatHomeForm({
   const gitContext = !isCloud && !gitQuery.error ? gitQuery.data?.checkout : undefined;
   const placement = projectId && gitDraft?.projectId === projectId
     ? gitDraft.placement
-    : projectId && restored?.projectId === projectId ? restored.gitPlacement : undefined;
+    : projectId && restored?.projectId === projectId ? restored.gitPlacement ?? undefined : undefined;
 
   useEffect(() => {
     const defaultSelection = modelCatalog?.defaultModelSelection;

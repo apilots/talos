@@ -9,22 +9,6 @@ pub fn encode_worktree_operation(
     use crate::WorkerWorktreeRequest;
     use pb::session_worktree_request::Operation;
     Ok(match request {
-        WorkerWorktreeRequest::Bind {
-            repository,
-            checkout,
-        } => Operation::Bind(pb::BindWorktreeParams {
-            repository: repository.map(path).transpose()?,
-            checkout: path(checkout)?,
-        }),
-        WorkerWorktreeRequest::CreateFromOriginMain {
-            repository,
-            operation_id,
-            expected_common_directory,
-        } => Operation::CreateFromOriginMain(pb::CreateWorktreeParams {
-            repository: path(repository)?,
-            operation_id: operation_id.to_string(),
-            expected_common_directory: expected_common_directory.map(path).transpose()?,
-        }),
         WorkerWorktreeRequest::Place {
             directory,
             expected_common_directory,

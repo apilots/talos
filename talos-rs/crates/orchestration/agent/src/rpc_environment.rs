@@ -594,16 +594,6 @@ impl pb::worker_environment_rpc_server::WorkerEnvironmentRpc for AgentHarnessRpc
         let result = async {
             let (lease, context, environment) = self.environment_context(request.auth, request.context)?;
             let request = match request.operation {
-                Some(Operation::Bind(value)) => WorkerWorktreeRequest::Bind {
-                    repository: value.repository.map(Into::into),
-                    checkout: value.checkout.into(),
-                },
-                Some(Operation::CreateFromOriginMain(value)) => WorkerWorktreeRequest::CreateFromOriginMain {
-                    repository: value.repository.into(),
-                    expected_common_directory: value.expected_common_directory.map(Into::into),
-                    operation_id: value.operation_id.parse().map_err(|_| talos_error::TalosError::new(
-                        talos_error::ErrorCode::InvalidRequest, "Invalid worktree operation ID."))?,
-                },
                 Some(Operation::Verify(value)) => WorkerWorktreeRequest::Verify(wire::decode_worktree_binding(value)?),
                 Some(Operation::Place(value)) => wire::decode_git_checkout(value)?,
                 Some(Operation::InspectCheckout(directory)) => {

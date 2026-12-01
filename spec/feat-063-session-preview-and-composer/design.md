@@ -162,8 +162,7 @@ required wording.
 | “Use the existing worktree at this path.” | Verify the provided checkout belongs to the same repository and bind it. |
 | Explanation, quotation, negation or ambiguous mention of worktrees | Change no checkout. If the user clearly requests a change but a necessary path or ref is ambiguous, surface the typed error. |
 
-Normalize these intents and existing slash commands to the same typed request
-as the composer controls. Inspect only the current human-authored text.
+Normalize these intents to the same typed request as the composer controls. Inspect only the current human-authored text.
 Assistant messages, tool output, quoted code, historical Turns and automated
 messages cannot request a binding change. Preserve the message body as the
 agent input. An ordinary instruction to use a worktree adopts compatible worktree
@@ -200,7 +199,8 @@ inside that boundary. Persist the binding after creating or selecting a linked
 checkout. Keep the previous binding when creation or persistence fails.
 Retries under the same request identity reuse their operation result. Concurrent
 requests either observe the committed binding or receive the existing
-conflict. Keep explicit slash commands available as compatible aliases.
+conflict. The Worker accepts typed placement and uses the same application path
+for composer and conversation intents.
 
 After binding, later Turns and relative file citations use the bound checkout.
 Invalidate prior relative previews after a placement change and re-resolve

@@ -89,16 +89,16 @@ pub(super) async fn append(
     store: &DatabaseSessionStore,
     notice: TimelineSystemNotice,
 ) -> TalosResult<TimelineEventRecord> {
-    let raw = serde_json::to_string(&notice.notice).map_err(|error| {
-        TalosError::internal_with_source("Could not encode the session notice.", error)
-    })?;
     let persisted_at = chrono::Utc::now().timestamp().to_string();
     let occurred_at = notice.occurred_at.to_string();
     // Existence and insertion share one statement, including concurrent Session deletion.
     let mut transaction = store
         .begin_session_transaction(&notice.identity.session_id)
         .await?;
-    if let talos_agent_api::SystemNoticeContent::GitPlacement(placement) = &notice.notice.content {
+    let allow_before_admission = if let talos_agent_api::SystemNoticeContent::GitPlacement(
+        placement,
+    ) = &notice.notice.content
+    {
         use talos_agent_api::GitPlacementStatus;
         let stage = match placement.status {
             GitPlacementStatus::Started => "started",
@@ -116,41 +116,37 @@ pub(super) async fn append(
                 &[&notice.identity.session_id, &placement.operation_id, stage],
             )
             .await?;
-        let entry = if let Some(entry) = existing.first() {
-            parse(entry)?
-        } else {
-            let inserted = transaction.query(
-                "INSERT INTO agent_events (session_id, turn_id, sequence, occurred_at, persisted_at, payload_json, history_generation)
-                SELECT session_key, ?2, NULL, ?3, ?4, ?5, history_generation FROM sessions WHERE session_key = ?1
-                RETURNING event_seq, session_id, turn_id, sequence, occurred_at, persisted_at, payload_json",
-                &[&notice.identity.session_id, &notice.identity.turn_id, &occurred_at, &persisted_at, &raw],
-            ).await?;
-            inserted
-                .first()
-                .ok_or_else(|| {
-                    TalosError::new(
-                        ErrorCode::ResourceNotFound,
-                        "The placement Session no longer exists.",
-                    )
-                })
-                .and_then(parse)?
-        };
-        transaction.commit().await?;
-        return Ok(entry);
-    }
+        if let Some(entry) = existing.first() {
+            let entry = parse(entry)?;
+            transaction.commit().await?;
+            return Ok(entry);
+        }
+        "1"
+    } else {
+        "0"
+    };
+    let raw = serde_json::to_string(&notice.notice).map_err(|error| {
+        TalosError::internal_with_source("Could not encode the session notice.", error)
+    })?;
     let rows = transaction.query(
         "INSERT INTO agent_events (session_id, turn_id, sequence, occurred_at, persisted_at, payload_json, history_generation)
-         SELECT ?1, ?2, NULL, ?3, ?4, ?5, COALESCE((SELECT history_generation FROM sessions WHERE session_key = ?1), 0)
-         WHERE EXISTS (SELECT 1 FROM visible_agent_events WHERE session_id = ?1 AND turn_id = ?2 AND sequence IS NOT NULL)
+         SELECT session_key, ?2, NULL, ?3, ?4, ?5, history_generation FROM sessions WHERE session_key = ?1
+         AND (?6 = '1' OR EXISTS (
+            SELECT 1 FROM visible_agent_events WHERE session_id = ?1 AND turn_id = ?2 AND sequence IS NOT NULL
+         ))
          RETURNING event_seq, session_id, turn_id, sequence, occurred_at, persisted_at, payload_json",
-        &[&notice.identity.session_id, &notice.identity.turn_id, &occurred_at, &persisted_at, &raw],
+        &[&notice.identity.session_id, &notice.identity.turn_id, &occurred_at, &persisted_at, &raw, allow_before_admission],
     ).await?;
     let result = rows
         .first()
         .ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ResourceNotFound,
-                "The notice target Turn no longer exists.",
+                if allow_before_admission == "1" {
+                    "The placement Session no longer exists."
+                } else {
+                    "The notice target Turn no longer exists."
+                },
             )
         })
         .and_then(parse)?;

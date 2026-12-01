@@ -24,11 +24,11 @@ impl AgentExecutionDriver {
         Ok(())
     }
 
-    pub(in crate::turn) async fn placement_result(
+    pub(in crate::turn) async fn placement_status(
         &self,
         identity: &AgentTurnRef,
     ) -> TalosResult<Option<talos_agent_api::GitPlacementStatus>> {
-        use talos_agent_api::{GitPlacementStatus, TimelineEventPayload};
+        use talos_agent_api::TimelineEventPayload;
         let notices = self
             .event_service
             .turn_notices(std::slice::from_ref(identity), i64::MAX)
@@ -38,11 +38,7 @@ impl AgentExecutionDriver {
             .rev()
             .find_map(|event| match event.event {
                 TimelineEventPayload::SystemNotice(notice) => match notice.notice.content {
-                    SystemNoticeContent::GitPlacement(data)
-                        if data.status != GitPlacementStatus::Started =>
-                    {
-                        Some(data.status)
-                    }
+                    SystemNoticeContent::GitPlacement(data) => Some(data.status),
                     _ => None,
                 },
                 _ => None,

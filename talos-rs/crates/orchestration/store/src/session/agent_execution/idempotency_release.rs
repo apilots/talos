@@ -9,10 +9,11 @@ pub(in crate::session::agent_execution) async fn release(
     validate_lease(&lease)?;
     let mut transaction = store.begin_session_transaction(&lease.session_id).await?;
     // A Git placement can commit before Agent admission. Keep its original Turn
-    // identity and command hash so a retry can recover the durable notice.
+    // identity and hash. The reserved-row constraint requires a positive
+    // expiration, so use the first millisecond of the epoch to release it.
     if lease.command == IdempotentCommand::TurnSubmission {
         let retained = transaction.query(
-            "UPDATE agent_command_idempotency SET lease_expires_at = 0
+            "UPDATE agent_command_idempotency SET lease_expires_at = 1
              WHERE session_id = ?1 AND command = ?2 AND idempotency_key = ?3
                AND status = 'reserved' AND lease_id = ?4
                AND EXISTS (

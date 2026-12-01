@@ -20,30 +20,45 @@ impl TurnService {
     ) -> TalosResult<AgentContext> {
         let sessions = &self.execution.sessions;
         let session = sessions.prepare_execution(session).await?;
-        match self.execution.placement_result(&identity).await? {
+        let resume_creation = match self.execution.placement_status(&identity).await? {
             Some(GitPlacementStatus::Failed { error }) => return Err(error.into()),
             Some(GitPlacementStatus::Succeeded { .. }) => {
                 return sessions
-                    .build_prepared_agent_context(&session, identity)
+                    .build_prepared_agent_context(
+                        &session, identity, /* verified_checkout */ None,
+                    )
                     .await;
             }
-            Some(GitPlacementStatus::Started) | None => {}
-        }
-        let creation = match &directive {
-            WorktreeDirective::Place(GitPlacement::CreateBranch { name, .. }) => {
+            Some(GitPlacementStatus::Started) => true,
+            None => false,
+        };
+        let placement = match directive {
+            WorktreeDirective::Place(placement) => placement,
+            WorktreeDirective::UseWorktree
+                if resume_creation || session.worktree_binding.is_none() =>
+            {
+                GitPlacement::CreateWorktree { base_ref: None }
+            }
+            WorktreeDirective::UseWorktree => {
+                sessions.ensure_git_placement_idle(&session).await?;
+                return sessions
+                    .build_prepared_agent_context(
+                        &session, identity, /* verified_checkout */ None,
+                    )
+                    .await;
+            }
+        };
+        let creation = match &placement {
+            GitPlacement::CreateBranch { name, .. } => {
                 Some((GitPlacementAction::Branch, name.clone()))
             }
-            WorktreeDirective::Place(GitPlacement::CreateWorktree { .. }) => Some((
+            GitPlacement::CreateWorktree { .. } => Some((
                 GitPlacementAction::Worktree,
-                format!("talos/{}", operation_id.simple()),
+                crate::fs::worktree::managed_branch_name(operation_id),
             )),
-            WorktreeDirective::UseWorktree if session.worktree_binding.is_none() => Some((
-                GitPlacementAction::Worktree,
-                format!("talos/{}", operation_id.simple()),
-            )),
-            _ => None,
+            GitPlacement::CheckoutBranch { .. } | GitPlacement::BindWorktree { .. } => None,
         };
-        if let Some((action, _)) = &creation {
+        if let Some((action, _)) = creation.as_ref().filter(|_| !resume_creation) {
             self.execution
                 .publish_placement_notice(notice(
                     &identity,
@@ -54,7 +69,7 @@ impl TurnService {
                 .await?;
         }
         let applied = sessions
-            .apply_worktree_directive(&session, directive, operation_id)
+            .apply_git_placement(&session, placement, operation_id)
             .await;
         if let Some((action, branch)) = creation {
             let status = match &applied {
@@ -79,9 +94,9 @@ impl TurnService {
                 talos_logging::report_error(&error);
             }
         }
-        let (updated, _) = applied?;
+        let (updated, checkout) = applied?;
         sessions
-            .build_prepared_agent_context(&updated, identity)
+            .build_prepared_agent_context(&updated, identity, Some(checkout))
             .await
     }
 }

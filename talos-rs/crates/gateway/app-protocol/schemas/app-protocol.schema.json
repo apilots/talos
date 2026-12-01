@@ -13188,6 +13188,7 @@
           ]
         },
         "placementNotices": {
+          "default": null,
           "description": "An admission can stop after a placement notice without starting an Agent Turn. This page carries those notices through its completed Turn replay boundary.",
           "items": {
             "$ref": "#/definitions/TimelineEvent"
@@ -14275,7 +14276,8 @@
               "type": "null"
             }
           ],
-          "description": "Omitted placement keeps the current checkout and the legacy command hash."
+          "default": null,
+          "description": "Omitted or null placement keeps the current checkout."
         },
         "input": {
           "$ref": "#/definitions/AgentUserInput"
