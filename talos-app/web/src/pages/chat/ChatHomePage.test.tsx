@@ -61,19 +61,45 @@ describe("ChatHomePage", () => {
     });
   });
 
-  it.each(["ready", "sleeping"] as const)("submits Add commands from Home through a %s Talo", async (phase) => {
+  it.each(["ready", "sleeping"] as const)("dispatches through a %s Talo's reserved Session and goes to its main page", async (phase) => {
     computer.phase = phase;
+    useAppStore.setState({
+      activeProjectId: "project-1",
+      composerDrafts: {
+        [JSON.stringify(["test-scope", "embedded", "home"])]: "Local draft",
+        [JSON.stringify(["test-scope", "talo", "home"])]: "5m Check CI",
+      },
+    });
     const commandCatalog = vi.fn().mockResolvedValue({ data: [{ mode: "goal" }, { mode: "loop" }] });
     setTalosClientFactory(() => ({ turns: { start: startTurn }, automation: { commandCatalog } }) as unknown as TalosWebClient);
-    render(<MemoryRouter initialEntries={[{ pathname: "/", state: { initialDraft: "5m Check CI" } }]}><Routes>
+    render(<MemoryRouter><Routes>
       <Route path="/" element={<ChatHomePage />} />
-      <Route path="/sessions/:sessionId" element={<LocationStateProbe />} />
+      <Route path="/talo" element={<div>Follow Talo progress</div>} />
     </Routes></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: "Switch to Cloud Talo" }));
     await waitFor(() => expect(screen.getByTestId("composer-automation")).toHaveTextContent("goal, loop"));
     fireEvent.click(screen.getByRole("button", { name: "Send Loop" }));
-    await waitFor(() => expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({
-      nodeId: "talo", input: { content: [{ type: "skillSelection", name: "loop", path: "" }, { type: "text", text: "5m Check CI" }] },
-    })));
+    expect(await screen.findByText("Follow Talo progress")).toBeInTheDocument();
+    const request: unknown = startTurn.mock.calls[0][0];
+    expect(request).toMatchObject({
+      nodeId: "talo", sessionId: "reserved-talo-session",
+      input: { content: [{ type: "skillSelection", name: "loop", path: "" }, { type: "text", text: "5m Check CI" }] },
+    });
+    expect(request).not.toHaveProperty("projectId");
+    expect(request).not.toHaveProperty("currentDirectory");
+    expect(request).not.toHaveProperty("gitPlacement");
+    expect(useAppStore.getState().composerDrafts[JSON.stringify(["test-scope", "embedded", "home"])]).toBe("Local draft");
+  });
+
+  it("keeps Cloud Talo visible and disabled when the worker is unavailable", async () => {
+    composer.real = true;
+    render(<MemoryRouter><ChatHomePage /></MemoryRouter>);
+    const trigger = screen.getByRole("button", { name: "Computer Local" });
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    const cloud = await screen.findByRole("menuitem", { name: "Cloud Talo" });
+    expect(cloud).toHaveAttribute("aria-disabled", "true");
+    fireEvent.keyDown(cloud, { key: "Escape" });
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 
   it("does not navigate back when a protected-Skill lookup resolves after leaving Home", async () => {

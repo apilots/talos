@@ -8,6 +8,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 import {
   ChatComposer,
+  type ComposerComputerTarget,
   generateSessionId,
   restoreComposerRequest,
   createInitialTurnRequest,
@@ -24,7 +25,7 @@ import {
   useModelsQuery,
   useProjectsView,
 } from "@/features/chat";
-import { useComputers, useManagedWorkerStatus, useProductScope } from "@/features/computers";
+import { taloHasConversation, useComputers, useManagedWorkerStatus, useProductScope } from "@/features/computers";
 import { useAppStore } from "@/shared/store/app-store";
 import { resolveProjectView, UNBOUND_PROJECT_ID } from "@/shared/types/domain";
 import type {
@@ -43,33 +44,55 @@ interface HomeLocationState {
 export function ChatHomePage() {
   const computers = useComputers();
   const scope = useProductScope();
-  const draftKey = JSON.stringify([scope, computers.selectedId, "home"]);
-  return <ChatHomeForm key={draftKey} {...{ computers, scope, draftKey }} />;
+  const { status } = useManagedWorkerStatus();
+  const instance = status.data?.instance;
+  const cloud = taloHasConversation(instance) ? instance : undefined;
+  const cloudAvailable = Boolean(status.isEnabled && !status.error && status.data?.enabled &&
+    (cloud?.phase === "ready" || cloud?.phase === "sleeping"));
+  const [target, setTarget] = useState<ComposerComputerTarget>("local");
+  const isCloud = target === "cloudTalo";
+  const nodeId = isCloud ? cloud?.nodeId : computers.selectedId;
+  const canSend = isCloud ? cloudAvailable : Boolean(computers.selected?.available);
+  const draftKey = JSON.stringify([scope, nodeId, "home"]);
+  return <ChatHomeForm
+    key={draftKey}
+    {...{ canSend, cloudAvailable, draftKey, nodeId, scope, target }}
+    cloudSessionId={isCloud ? cloud?.conversationSessionId : undefined}
+    localNodeId={computers.selectedId}
+    onTargetChange={setTarget}
+  />;
 }
 
-function ChatHomeForm({ computers, scope, draftKey }: {
-  computers: ReturnType<typeof useComputers>; scope: string; draftKey: string;
-}) {
+interface HomeFormProps {
+  canSend: boolean;
+  cloudAvailable: boolean;
+  cloudSessionId?: string;
+  draftKey: string;
+  localNodeId?: string;
+  nodeId?: string;
+  onTargetChange: (target: ComposerComputerTarget) => void;
+  scope: string;
+  target: ComposerComputerTarget;
+}
+
+function ChatHomeForm({
+  canSend, cloudAvailable, cloudSessionId, draftKey, localNodeId, nodeId, onTargetChange, scope, target,
+}: HomeFormProps) {
+  const isCloud = target === "cloudTalo";
   const { t } = useTranslation(["chat"]);
   const navigate = useNavigate();
   const location = useLocation();
   const locationState = location.state as HomeLocationState | null;
-  const { data: modelCatalog } = useModelsQuery();
+  const { data: modelCatalog } = useModelsQuery(nodeId);
   const models = modelCatalog?.models;
-  const projectsView = useProjectsView();
+  const projectsView = useProjectsView(localNodeId);
   const createProject = useCreateProjectMutation();
   const projects = projectsView.projects;
   const activeProjectId = projectsView.activeProjectId;
   const setActiveProjectId = projectsView.setActiveProjectId;
-  const { status: managedStatus } = useManagedWorkerStatus();
-  const instance = managedStatus.data?.instance;
-  const managedPhase = instance?.nodeId === computers.selectedId
-    ? instance.phase : computers.selected?.managedWorkerPhase;
-  const canSend = managedPhase == null
-    ? computers.selected?.available
-    : managedPhase === "ready" || managedPhase === "sleeping";
   const [restored] = useState<StartTurnRequest | undefined>(() => {
     const pending = useAppStore.getState().composerRequests[draftKey];
+    if (isCloud && pending?.sessionId !== cloudSessionId) return undefined;
     return pending ? restoreComposerRequest(pending.body) : undefined;
   });
   const restoredFileIds = useMemo(() => restored?.input.content.flatMap(item => item.type === "file" ? [item.fileId] : []) ?? [], [restored]);
@@ -82,8 +105,8 @@ function ChatHomeForm({ computers, scope, draftKey }: {
   const ownerRef = useRef<typeof admission | undefined>(admission);
   ownerRef.current = admission;
   useEffect(() => { ownerRef.current = admission; return () => { ownerRef.current = undefined; }; }, [admission]);
-  const commands = useQuery({ queryKey: ["talos", scope, "automation-commands", computers.selectedId],
-    queryFn: async () => (await getTalosClient({ nodeId: computers.selectedId })).automation.commandCatalog({}),
+  const commands = useQuery({ queryKey: ["talos", scope, "automation-commands", nodeId],
+    queryFn: async () => (await getTalosClient({ nodeId })).automation.commandCatalog({}),
     enabled: canSend, staleTime: Infinity });
   const savedDraft = useAppStore((state) => state.composerDrafts[draftKey] ?? "");
   const saveDraft = useAppStore((state) => state.saveComposerDraft);
@@ -108,10 +131,10 @@ function ChatHomeForm({ computers, scope, draftKey }: {
   }, [modelCatalog, selectedModel]);
 
   useEffect(() => {
-    if (projectOverride === undefined && activeProject && activeProject.id !== activeProjectId) {
+    if (!isCloud && projectOverride === undefined && activeProject && activeProject.id !== activeProjectId) {
       setActiveProjectId(activeProject.id);
     }
-  }, [activeProject, activeProjectId, projectOverride, setActiveProjectId]);
+  }, [activeProject, activeProjectId, isCloud, projectOverride, setActiveProjectId]);
 
   useEffect(() => {
     if (!locationState?.initialDraft) {
@@ -128,21 +151,27 @@ function ChatHomeForm({ computers, scope, draftKey }: {
   ) {
     if (!canSend) return;
     const revision = edits.current;
-    const pending = useAppStore.getState().composerRequests[admission.draftKey];
-    const sessionId = pending?.sessionId ?? generateSessionId();
+    const savedRequest = useAppStore.getState().composerRequests[admission.draftKey];
+    const pending = isCloud && savedRequest?.sessionId !== cloudSessionId ? undefined : savedRequest;
+    const sessionId = cloudSessionId ?? pending?.sessionId ?? generateSessionId();
     let request: StartTurnRequest;
     if (pending) request = restoreComposerRequest(pending.body);
     else {
-      const prepared = await prepareAutomationMessage(initialPrompt ?? "", mode, computers.selectedId, managedPhase != null);
+      const prepared = await prepareAutomationMessage(initialPrompt ?? "", mode, nodeId, isCloud);
       if (ownerRef.current !== admission) return;
       if (prepared.kind === "management") throw automationRequestError("chatRequired");
       request = createInitialTurnRequest(sessionId, prepared.prompt.trim(), {
-        nodeId: computers.selectedId, skillSelection: prepared.skillSelection,
+        nodeId, skillSelection: prepared.skillSelection,
         fileIds: attachments.map(file => file.fileId),
         modelSelection: modelSelectionForRef(models, selectedModel, selectedReasoningLevel),
-        userPermissionMode: permissionMode, project: activeProject,
+        userPermissionMode: permissionMode, project: isCloud ? undefined : activeProject,
       });
-      if (projectOverride !== undefined) request.projectId = projectOverride;
+      if (!isCloud && projectOverride !== undefined) request.projectId = projectOverride;
+    }
+    if (isCloud) {
+      delete request.projectId;
+      delete request.currentDirectory;
+      delete request.gitPlacement;
     }
     const submission = pending ?? { sessionId, body: JSON.stringify(request), requestId: generateSessionId() };
     if (edits.current === revision) useAppStore.getState().saveComposerRequest(admission.draftKey, submission);
@@ -154,7 +183,7 @@ function ChatHomeForm({ computers, scope, draftKey }: {
       current.saveComposerRequest(admission.draftKey);
       if (current.composerDrafts[admission.draftKey] === initialPrompt) saveDraft(admission.draftKey, "");
     }
-    if (ownerRef.current === admission) void navigate(sessionPath(sessionId, request.nodeId));
+    if (ownerRef.current === admission) void navigate(isCloud ? "/talo" : sessionPath(sessionId, request.nodeId));
   }
 
   async function handleCreateProject(input: string | { directory: string; name?: string }) {
@@ -190,9 +219,10 @@ function ChatHomeForm({ computers, scope, draftKey }: {
           initialFileIds={restoredFileIds}
           initialMode={restoredMode === "goal" || restoredMode === "loop" ? restoredMode : undefined}
           onInputChange={editSubmission}
-          nodeId={computers.selectedId}
+          nodeId={nodeId}
+          computerPicker={{ target, cloudAvailable, onChange: onTargetChange }}
           automationCommands={commands.data?.data}
-          activeProjectId={projectOverride === undefined ? activeProject?.id ?? activeProjectId : selectedProjectId}
+          activeProjectId={isCloud ? UNBOUND_PROJECT_ID : projectOverride === undefined ? activeProject?.id ?? activeProjectId : selectedProjectId}
           disabled={!canSend}
           draft={draft}
           isStreaming={false}
@@ -217,7 +247,7 @@ function ChatHomeForm({ computers, scope, draftKey }: {
           selectedModel={selectedModel ? modelRefKey(selectedModel) : undefined}
           reasoningLevel={selectedReasoningLevel}
           supportedAttachmentKinds={supportedAttachmentKinds(selectedModelInfo)}
-          showProjectSelector
+          showProjectSelector={!isCloud}
         />
       </div>
     </div>

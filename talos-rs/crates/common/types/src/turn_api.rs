@@ -63,10 +63,10 @@ pub struct StartTurnRequest {
     /// Permission override used only when this request creates a missing session.
     pub user_permission_mode: Option<UserPermissionMode>,
     #[serde(default)]
-    #[ts(type = "string | null")]
+    #[ts(optional = nullable)]
     pub project_id: Option<String>,
     #[serde(default)]
-    #[ts(type = "string | null")]
+    #[ts(optional = nullable, type = "string | null")]
     pub current_directory: Option<PathBuf>,
     #[serde(default)]
     #[ts(type = "string | null")]

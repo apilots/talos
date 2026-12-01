@@ -1,5 +1,5 @@
 import { selectionClasses } from "@/shared/ui/controlStyles";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronDown, FolderOpen, FolderPlus, Plus, Search, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -17,6 +17,7 @@ interface ComposerProjectContextProps {
   onProjectChange: (projectId: string) => void;
   projects: ProjectView[];
   showProjectSelector: boolean;
+  leadingControl?: ReactNode;
 }
 
 export function ComposerProjectContext({
@@ -26,6 +27,7 @@ export function ComposerProjectContext({
   onProjectChange,
   projects,
   showProjectSelector,
+  leadingControl,
 }: ComposerProjectContextProps) {
   const { t } = useTranslation(["chat", "common"]);
   const [open, setOpen] = useState(false);
@@ -67,6 +69,7 @@ export function ComposerProjectContext({
     <>
       <div className="mx-3 border-t border-border/50">
         <div className="flex flex-wrap items-center gap-1">
+          {leadingControl}
           {collapsible ? (
             <button
               className="flex items-center gap-2 py-2.5 text-[12px] text-muted outline-none transition hover:text-ink focus:outline-none"

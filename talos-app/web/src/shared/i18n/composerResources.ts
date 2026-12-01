@@ -1,5 +1,11 @@
 export const composerResources = {
   en: {
+    composerComputer: {
+      label: "Computer",
+      target: "Computer {{name}}",
+      local: "Local",
+      cloudTalo: "Cloud Talo",
+    },
     gitPlacement: {
       branchStarted: "Creating branch…",
       worktreeStarted: "Creating worktree…",
@@ -153,6 +159,12 @@ export const composerResources = {
     queuedMessage: "Queued message",
   },
   zh: {
+    composerComputer: {
+      label: "\u7535\u8111",
+      target: "\u7535\u8111 {{name}}",
+      local: "\u672c\u673a",
+      cloudTalo: "Cloud Talo",
+    },
     gitPlacement: {
       branchStarted: "\u6b63\u5728\u521b\u5efa\u5206\u652f\u2026",
       worktreeStarted: "\u6b63\u5728\u521b\u5efa worktree\u2026",

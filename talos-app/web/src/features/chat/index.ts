@@ -40,3 +40,5 @@ export {
 export { isContextCompactionRunning, type ChatContextCompactionItem } from "./timeline-state";
 
 export { restoreComposerRequest } from "./composer-request";
+
+export type { ComposerComputerTarget } from "./components/ComposerComputerPicker";

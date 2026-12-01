@@ -9,6 +9,7 @@ import { Panel } from "@/shared/ui/Panel";
 import { reasoningLevelForEffort } from "../model-selection";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerAttachments } from "./ComposerAttachments";
+import { ComposerComputerPicker } from "./ComposerComputerPicker";
 import { ComposerCompactContext } from "./ComposerCompactContext";
 import { ComposerAutomationMode } from "./ComposerAutomationMode";
 import { ComposerRunControls } from "./ComposerRunControls";
@@ -55,6 +56,7 @@ export function ChatComposer({
   reasoningLevel: configuredReasoningLevel,
   onReasoningLevelChange,
   showProjectSelector = true,
+  computerPicker,
   compact = false,
   supportedAttachmentKinds = EMPTY_ATTACHMENT_KINDS,
   messageQueue,
@@ -255,12 +257,8 @@ export function ChatComposer({
         </div>
 
         <ComposerProjectContext
-          activeProjectId={activeProjectId}
-          compact={compact}
-          onCreateProject={onCreateProject}
-          onProjectChange={onProjectChange}
-          projects={projects}
-          showProjectSelector={showProjectSelector}
+          {...{ activeProjectId, compact, onCreateProject, onProjectChange, projects, showProjectSelector }}
+          leadingControl={computerPicker ? <ComposerComputerPicker {...computerPicker} /> : undefined}
         />
       </Panel>
     </div>

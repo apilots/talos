@@ -24,7 +24,8 @@ export function restoreComposerRequest(body: string): StartTurnRequest {
   const value: unknown = JSON.parse(body);
   if (!isRecord(value) || typeof value.sessionId !== "string"
     || !(value.nodeId === undefined || typeof value.nodeId === "string")
-    || !isNullableString(value.projectId) || !isNullableString(value.currentDirectory)
+    || !(value.projectId === undefined || isNullableString(value.projectId))
+    || !(value.currentDirectory === undefined || isNullableString(value.currentDirectory))
     || !isNullableString(value.clientRequestId)
     || !isNullableEnum(value.userPermissionMode, permissionModes)
     || !isRecord(value.input) || !Array.isArray(value.input.content)) {

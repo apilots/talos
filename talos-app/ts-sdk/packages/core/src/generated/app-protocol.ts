@@ -528,7 +528,7 @@ modelSelection: ModelSelection | null,
 /**
  * Permission override used only when this request creates a missing session.
  */
-userPermissionMode: UserPermissionMode | null, projectId: string | null, currentDirectory: string | null, clientRequestId: string | null, };
+userPermissionMode: UserPermissionMode | null, projectId?: string | null, currentDirectory?: string | null, clientRequestId: string | null, };
 
 export type StartTurnResponse = { requestId: string, messageId: string | null, sessionId: string, turnId: string, status: TurnCommandStatus, };
 
