@@ -88,14 +88,16 @@ controls retain their current layout. Add **Computer** and a three-dot
 the bottom row.
 The settings button appears for a confirmed Git project and uses an accessible
 name that identifies it. The new Computer and Git menus anchor to their controls
-and open upward when the composer is near the viewport bottom. Reuse the
+and open upward when the composer is near the viewport bottom. **Branch**
+remains visible in both modes. The branch-creation footer appears below the
+scrollable list in branch mode and remains reachable when search has no matches. Reuse the
 existing project picker UI and directory dialogs.
 
 | Control or state | Expected interaction |
 | --- | --- |
 | Computer | Desktop presents **Local** and the actor's **Cloud Talo** when these are available as authorized choices. On Web, only a genuinely available authorized server Computer can appear, with a label that identifies it as such. An unavailable selection has a visible state and blocks submission. An eligible sleeping Cloud Talo follows its existing wake path. |
 | Project | Reuse **ComposerProjectContext** and **ProjectDirectoryDialog** with their existing UI and actions. Supply the selected Computer's project list and directory operations. Changes clear Git placement for the prior project. |
-| Git project, New worktree off | Use the current Session or project directory. Display the worktree switch in Additional settings. |
+| Git project, New worktree off | **Branch** opens searchable local branches and checks out the selected one in the current directory on send. The list footer offers **Create and checkout new branch…**. Enter a branch name and keep the selected branch as its base. Confirming the name stages the choice for the next send. The default remains the active checkout. |
 | Git project, New worktree on | On send, create a new named branch in a linked worktree under the execution Computer's `~/.talos/worktrees/<id>` and bind it to this Session before running the Turn. **Branch** chooses the base. It starts from the current checkout and lets the user choose a local or remote-tracking branch. The current commit is the default when HEAD is detached. |
 | Plain directory, no project, capability unknown | Hide Additional settings. When repository capability or ref verification fails, show the owning error and preserve the draft. |
 | Existing Git Session | Use the same worktree entry while idle, including when the Session is already on a branch or bound to a worktree. Show its bound Computer, project and checkout. Enabling **New worktree** creates a new checkout and replaces the active Session binding on the next send. The previous checkout remains available. |
@@ -140,32 +142,44 @@ Normalize these intents and existing slash commands to the same typed request
 as the composer controls. Inspect only the current human-authored text.
 Assistant messages, tool output, quoted code, historical Turns and automated
 messages cannot request a binding change. Preserve the message body as the
-agent input. An ordinary instruction to use a worktree adopts the explicit
-composer selection if both are present. Conflicting explicit refs or
-create/bind requests fail with a typed conflict.
+agent input. An ordinary instruction to use a worktree adopts compatible worktree
+settings from the composer. Conflicting explicit refs or branch and worktree
+operations fail with a typed conflict.
 
-### One binding operation before execution
+### One placement operation before execution
 
-Extend the existing start-Turn operation with an optional typed worktree
-request. The Session and Worker reuse their worktree operations and persisted
-binding. The Worker verifies the current checkout or explicitly selected full
-ref in the same repository. A create operation always allocates a new named
-branch and worktree together. Use the owning execution Worker's OS home for
+Extend start-Turn with an optional typed Git placement covering checkout of an
+existing local branch, creation and checkout of a named branch, creation of a
+linked worktree, or binding of an existing worktree. The Session and Worker reuse
+their placement ownership and persisted binding. The Worker verifies the current
+checkout or explicitly selected full ref in the same repository.
+
+Branch mode runs in the Session's active checkout, using the project directory
+for a new Session. An already bound worktree remains the active directory.
+A new branch uses the displayed base, and the Worker validates its name and
+availability. Checkout conflicts, including local changes that Git cannot carry
+or a branch checked out elsewhere, return typed errors before the Turn. Keep
+the draft and preserve existing files and checkouts. Branch placement creates
+no linked checkout. Changes to a shared project checkout are visible to other
+Sessions using that directory.
+
+Worktree creation allocates a new named branch and linked checkout together. Use the owning execution Worker's OS home for
 `~/.talos/worktrees/<id>` and assign a collision-safe name for each operation.
 Omission of an explicit base uses the Session's active checkout HEAD, including
 when it is detached. The original branch, checkout and uncommitted edits stay
 intact. Previously saved worktree bindings continue to use their stored paths.
 
 Apply the operation during idle primary-Session admission, before building
-the agent execution context. Revalidate repository identity and the current
-binding inside that boundary. Persist one current binding after creation and
-verification. Keep the previous binding when creation or persistence fails.
+the agent execution context. Revalidate repository identity and checkout state
+inside that boundary. Persist the binding after creating or selecting a linked
+checkout. Keep the previous binding when creation or persistence fails.
 Retries under the same request identity reuse their operation result. Concurrent
 requests either observe the committed binding or receive the existing
 conflict. Keep explicit slash commands available as compatible aliases.
 
 After binding, later Turns and relative file citations use the bound checkout.
-Invalidate prior relative previews and re-resolve them on refresh. Absolute
+Invalidate prior relative previews after a placement change and re-resolve
+them on refresh, including after changing branches in the same directory. Absolute
 file references keep resolving independently of the binding. For example,
 after switching an existing Session to a new worktree, the Turn and
 `./README.md` use the new checkout. An absolute file path in the original
@@ -193,6 +207,10 @@ HTTP, SDK and Worker transport as applicable.
 - Verify that the existing project picker receives the selected Computer's
   projects and that browsing and creating directories use that same Computer.
   Retain the owning regression coverage for existing picker and dialog behavior.
+- Verify branch mode selects existing local refs, creates and checks out a
+  named branch on send, handles a name collision and checkout conflict, and
+  reuses the active directory. Cover footer visibility during search and its
+  absence in worktree base selection.
 - Verify initial binding and rebinding in idle Git Sessions through composer
   settings and ordinary human messages. Cover English and Chinese instructions
   after the task description, existing paths, reuse versus explicit new,
@@ -220,4 +238,6 @@ Git Sessions, including rebinding when the user asks for a new worktree.
 Explicit natural-language worktree instructions enter the same flow. A new
 worktree creates a named branch by default. The current checkout is the default
 base and the owning Worker's `~/.talos/worktrees/<id>` is the destination.
-Computer switches restore the target Computer's draft and pending request.
+With the toggle off, branch selection and branch creation use the active checkout.
+Both composer modes apply on send. Computer switches restore the target
+Computer's draft and pending request.
