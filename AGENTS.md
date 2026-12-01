@@ -42,7 +42,7 @@ For unfamiliar ownership, consult the relevant entry in [Rust modules](docs/refe
 ## Validation and completion
 
 - Before opening a PR, have an independent subagent review the diff with no conversation history (`fork_turns="none"`). The primary agent verifies its findings and decides which changes to make.
-- Keep one self-review HTML report per task under the repository-root ignored `output/` directory. Revise or rewrite the same file at the same path on every iteration. At handoff, link the report and its evidence. Use concise text and relevant diagrams or screenshots to explain findings, fixes, verification, and remaining limits.
+- Keep one self-review HTML report per task under the repository-root ignored `output/` directory. Revise or rewrite the same file at the same path on every iteration. At handoff, link the report and its evidence. Follow the HTML report rules below.
 - Keep actual self-test, review and acceptance records in the repository-root ignored `output/` directory, including result tables, verification-only Markdown, logs, screenshots and issue observations. Use `.tmp/` for disposable scratch files. Do not commit these records under specs or deployment documentation, including concise copies of the same results.
 - Tracked specs and documentation own designs, contracts, reusable verification procedures and deployment/acceptance checklists. Summarize actual commands, results, limitations and blockers in PR evidence; link to PRs rather than ignored local reports when a durable reference is needed.
 - For complex work, divide the task-owned `IMPLEMENTATION_PLAN.md` into stages with a goal, acceptance criteria and checks for each. Update status, actual results and the next action at stage or scope changes. Mark a stage complete once its criteria and checks pass. After an interruption, read the plan and current diff, then resume at the first unfinished stage.
@@ -51,6 +51,14 @@ For unfamiliar ownership, consult the relevant entry in [Rust modules](docs/refe
 - Review the requested diff for missing behavior and unnecessary code, fixtures, conversions, or workarounds. Remove obsolete paths introduced or replaced by the change; leave no TODO without an associated issue or plan. Preserve unrelated user work.
 - Do not disable tests, lint, or hooks to pass checks. Report unavailable verification and its impact rather than claiming completion. If user input is required, finish independent authorized work and present the concrete unresolved decision.
 - Preserve focus intent in application layouts: initial render, page refresh and passive responsive changes must not focus navigation or drawer toggles merely because `document.activeElement` is `body`, or open a narrow modal from a persisted wide-layout preference. Restore focus only when a user-driven close or hidden/removed focused surface requires it, and do not steal focus already moved elsewhere. Keep keyboard focus-visible indicators. When changing drawer/modal lifecycle, cover initial and refreshed pages plus genuine close/Escape focus recovery in the owning regression and representative browser scenario.
+
+## HTML self-review reports
+
+- Write reviewer-facing report labels and explanations in Chinese unless the user requests another language. This report-specific requirement takes precedence over English-only implementation documentation conventions.
+- Design for quick visual review. Use relevant diagrams, screenshots, and before/after comparisons to communicate findings and fixes.
+- Keep the main view focused on the outcome, important evidence, verification status, and remaining limits. Use short labels and compact tables. Add prose only when a visual or label would leave a material ambiguity.
+- Put detailed commands, raw logs, long test summaries, and investigation history behind evidence links or collapsed details.
+- Inspect the rendered report at desktop and narrow widths before handoff, and correct clipping, overlap, and unreadable text.
 
 ## E2E quality gates
 
