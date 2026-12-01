@@ -84,7 +84,7 @@ pub struct KernelAgentProvider {
     pub(crate) user_workspace_memory_reader: Arc<dyn UserWorkspaceMemoryReader>,
     pub(crate) attachment_reader: Arc<dyn AttachmentReader>,
     resource_resolver: Option<KernelResourceResolver>,
-    tool_executor: Arc<dyn ToolExecutorPort>,
+    pub(crate) tool_executor: Arc<dyn ToolExecutorPort>,
     capabilities: AgentCapabilities,
 }
 

@@ -133,10 +133,6 @@ impl SessionStore for MockSessionStore {
             SessionRecordPatch::Pinned(pinned) => {
                 record.pinned = pinned;
             }
-            SessionRecordPatch::Worktree(binding) => {
-                record.worktree_binding = Some(binding);
-                record.last_activity = params.last_activity;
-            }
         }
         Ok(Some(record))
     }

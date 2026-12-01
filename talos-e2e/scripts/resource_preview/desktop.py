@@ -36,11 +36,16 @@ def exercise_worktree(page, token, home, model):
     })['project']
     session = f'sess_{uuid4().hex}'
     ModelReply.text = f'Inspect `NOTES.md` or [Worktree plan](<{plan}>)\n\n[Outside file](<{outside}>)'
+    bind_prompt = f'Bind existing worktree `{worktree}`, then open the worktree plan.'
+    ModelReply.tool_plans[bind_prompt] = [
+        ('ToolSearch', {'query': 'worktree'}),
+        ('worktree', {'action': 'bind', 'checkout': str(worktree)}),
+    ]
     invoke(page, token, 'turn/start', {
         'nodeId': node, 'sessionId': session, 'projectId': project['project_id'],
         'currentDirectory': None, 'clientRequestId': str(uuid4()),
         'modelSelection': {'modelRef': model, 'reasoningEffort': None},
-        'input': {'content': [{'type': 'text', 'text': f'Bind existing worktree `{worktree}`, then open the worktree plan.'}]},
+        'input': {'content': [{'type': 'text', 'text': bind_prompt}]},
     })
     page.goto(page.url.split('#', 1)[0] + '#/sessions/' + session)
     workspace = page.get_by_role('dialog', name='Right workspace', exact=True)

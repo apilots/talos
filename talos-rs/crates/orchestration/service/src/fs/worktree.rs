@@ -1,5 +1,4 @@
 //! Node-local verification and creation of a checkout for a Session.
-use agent_protocol::WorkerWorktreeRequest;
 use std::path::Path;
 use std::time::Duration;
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -7,47 +6,13 @@ use talos_types::SessionWorktreeBinding;
 use tokio::{fs, process::Command};
 
 #[path = "worktree_placement.rs"]
-mod placement;
-pub(crate) use placement::managed_branch_name;
+pub(super) mod placement;
 
 #[path = "worktree_context.rs"]
 mod context;
 pub(crate) use context::inspect;
 
-pub(crate) async fn resolve(
-    home: &Path,
-    request: WorkerWorktreeRequest,
-) -> TalosResult<SessionWorktreeBinding> {
-    match request {
-        WorkerWorktreeRequest::Place {
-            directory,
-            expected_common_directory,
-            operation_id,
-            placement,
-        } => {
-            placement::place(
-                home,
-                &directory,
-                expected_common_directory.as_deref(),
-                operation_id,
-                placement,
-            )
-            .await
-        }
-        WorkerWorktreeRequest::Verify(expected) => {
-            let binding = linked_checkout(&expected.checkout_root).await?;
-            if expected != binding {
-                return Err(TalosError::new(
-                    ErrorCode::Conflict,
-                    "The Session worktree no longer matches the bound Git checkout.",
-                ));
-            }
-            Ok(binding)
-        }
-    }
-}
-
-async fn linked_checkout(checkout: &Path) -> TalosResult<SessionWorktreeBinding> {
+pub(super) async fn linked_checkout(checkout: &Path) -> TalosResult<SessionWorktreeBinding> {
     let binding = git_identity(checkout).await?;
     let git_file = binding.checkout_root.join(".git");
     if binding.git_directory.parent()
@@ -78,7 +43,7 @@ async fn linked_checkout(checkout: &Path) -> TalosResult<SessionWorktreeBinding>
     Ok(binding)
 }
 
-async fn git_identity(path: &Path) -> TalosResult<SessionWorktreeBinding> {
+pub(super) async fn git_identity(path: &Path) -> TalosResult<SessionWorktreeBinding> {
     if !path.is_absolute() {
         return Err(TalosError::new(
             ErrorCode::InvalidRequest,
@@ -117,7 +82,7 @@ async fn git_identity(path: &Path) -> TalosResult<SessionWorktreeBinding> {
     })
 }
 
-async fn git(directory: &Path, arguments: &[&str]) -> TalosResult<String> {
+pub(super) async fn git(directory: &Path, arguments: &[&str]) -> TalosResult<String> {
     let mut command = Command::new("git");
     command
         .current_dir(directory)

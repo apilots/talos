@@ -390,7 +390,7 @@ async fn test_services_with_config(config: TalosConfig) -> TestServices {
         delegate: recording_coordinator.clone(),
     });
     let (coordinator, journal) = crate::test_worker::durable_with_store(
-        crate::test_support::with_environment(coordinator, config.clone()),
+        crate::test_support::with_environment(coordinator, config.clone()).await,
     )
     .await;
     let sessions = Arc::new(SessionService::new(

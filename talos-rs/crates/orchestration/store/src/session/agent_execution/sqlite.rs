@@ -264,8 +264,12 @@ impl AgentExecutionStore for DatabaseSessionStore {
         super::idempotency::reserve(self, reservation).await
     }
 
-    async fn release_command(&self, lease: CommandLease) -> TalosResult<()> {
-        super::idempotency::release(self, lease).await
+    async fn release_command(
+        &self,
+        lease: CommandLease,
+        disposition: super::CommandRelease,
+    ) -> TalosResult<()> {
+        super::idempotency::release(self, lease, disposition).await
     }
 
     async fn begin_cancellation(

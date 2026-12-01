@@ -22,8 +22,8 @@ export function systemNoticeMessage(notice: AppProtocol.AgentSystemNotice): stri
 
 function gitPlacementMessage({ action, status }: AppProtocol.GitPlacementNotice): string {
   switch (status.kind) {
-    case "started": return i18n.t(action === "branch" ? "chat:gitPlacement.branchStarted" : "chat:gitPlacement.worktreeStarted");
-    case "succeeded": return i18n.t(status.checkout ? "chat:gitPlacement.worktreeSucceeded" : "chat:gitPlacement.branchSucceeded", {
+    case "started": return i18n.t(`chat:gitPlacement.${action}Started`);
+    case "succeeded": return i18n.t(`chat:gitPlacement.${action}Succeeded`, {
       branch: status.branch, checkout: status.checkout,
     });
     case "failed": return apiErrorMessage(status.error);

@@ -1,120 +1,48 @@
+//! Forward Session checkout requests to the owning Worker.
 use super::SessionService;
-use agent_protocol::WorkerWorktreeRequest;
-use std::path::PathBuf;
-use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::session::{
-    PatchSessionParams, SessionRecord, SessionRecordPatch, SessionTreeIdentity,
-};
-use talos_types::{GitPlacement, SessionWorktreeBinding};
+use talos_error::TalosResult;
+use talos_store::session::SessionRecord;
+use talos_types::{WorktreeCommand, WorktreeRequest};
 
 impl SessionService {
-    pub(super) async fn verify_worktree(
+    pub(crate) async fn worktree_updates(
         &self,
         record: &SessionRecord,
-        binding: SessionWorktreeBinding,
-    ) -> TalosResult<SessionWorktreeBinding> {
-        self.worktree_operation(record, WorkerWorktreeRequest::Verify(binding))
-            .await
-    }
-
-    pub(crate) async fn ensure_git_placement_idle(
-        &self,
-        record: &SessionRecord,
-    ) -> TalosResult<()> {
-        if !matches!(record.tree_identity, SessionTreeIdentity::Primary)
-            || self.has_active_subagent_turn(&record.id).await?
-        {
-            return Err(TalosError::new(
-                ErrorCode::ActiveTurnRunning,
-                "The working directory can only be changed in the main Session after its agents finish.",
-            ));
-        }
-        self.ensure_worker_idle(record).await.map(|_| ())
-    }
-
-    pub(crate) async fn apply_git_placement(
-        &self,
-        record: &SessionRecord,
-        placement: GitPlacement,
-        operation_id: uuid::Uuid,
-    ) -> TalosResult<(SessionRecord, PathBuf)> {
-        self.ensure_git_placement_idle(record).await?;
-        let directory = self
-            .resolve_working_directory(record)
-            .await?
-            .ok_or_else(missing_checkout)?;
-        let bind_checkout = matches!(
-            placement,
-            GitPlacement::CreateWorktree { .. } | GitPlacement::BindWorktree { .. }
-        );
-        let binding = self
-            .worktree_operation(
-                record,
-                WorkerWorktreeRequest::Place {
-                    directory: directory.clone(),
-                    expected_common_directory: record
-                        .worktree_binding
-                        .as_ref()
-                        .map(|binding| binding.git_common_directory.clone()),
-                    operation_id,
-                    placement,
-                },
-            )
-            .await?;
-        if !bind_checkout {
-            return Ok((record.clone(), directory));
-        }
-        self.persist_worktree(record, binding).await
-    }
-
-    async fn persist_worktree(
-        &self,
-        record: &SessionRecord,
-        binding: SessionWorktreeBinding,
-    ) -> TalosResult<(SessionRecord, PathBuf)> {
-        if record
-            .worktree_binding
-            .as_ref()
-            .is_some_and(|previous| previous.git_common_directory != binding.git_common_directory)
-        {
-            return Err(TalosError::authorization_denied());
-        }
-        let checkout_root = binding.checkout_root.clone();
-        let updated = self
-            .session_store
-            .patch_session(PatchSessionParams {
-                session_id: record.id.clone(),
-                change: SessionRecordPatch::Worktree(binding),
-                last_activity: chrono::Utc::now()
-                    .timestamp_millis()
-                    .try_into()
-                    .unwrap_or_default(),
-            })
-            .await?
-            .ok_or_else(|| {
-                TalosError::new(ErrorCode::ResourceNotFound, "The Session no longer exists.")
-            })?;
-        Ok((updated, checkout_root))
-    }
-
-    async fn worktree_operation(
-        &self,
-        record: &SessionRecord,
-        request: WorkerWorktreeRequest,
-    ) -> TalosResult<SessionWorktreeBinding> {
+        command: WorktreeCommand,
+        operation_id: String,
+    ) -> TalosResult<agent_protocol::WorktreeUpdateStream> {
+        let directory = self.resolve_unbound_directory(record).await?;
         self.worker_environment(&record.execution_node_id, &record.user_id)
             .await?
-            .session_worktree(
+            .worktree(
                 Self::environment_context(&record.user_id, Some(record.workspace_id.clone())),
-                request,
+                WorktreeRequest {
+                    session_id: record.id.clone(),
+                    operation_id,
+                    directory,
+                    caller: None,
+                    command,
+                },
             )
             .await
     }
-}
 
-fn missing_checkout() -> TalosError {
-    TalosError::new(
-        ErrorCode::InvalidRequest,
-        "Select a Git project or provide its working directory.",
-    )
+    pub(crate) async fn worker_worktree_binding(
+        &self,
+        record: &SessionRecord,
+    ) -> TalosResult<Option<talos_types::SessionWorktreeBinding>> {
+        use futures_util::StreamExt;
+        let mut updates = self
+            .worktree_updates(record, WorktreeCommand::Read, String::new())
+            .await?;
+        while let Some(update) = updates.next().await {
+            if let talos_types::WorktreeUpdate::Completed(result) = update? {
+                return Ok(result.binding);
+            }
+        }
+        Err(talos_error::TalosError::new(
+            talos_error::ErrorCode::ServiceUnavailable,
+            "Worker checkout resolution ended without a result.",
+        ))
+    }
 }

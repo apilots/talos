@@ -154,10 +154,21 @@ impl AgentHarnessRpcAdapter {
             Call::ResolveSkills(value) => unary!(value, resolve_skills, ResolveSkills),
             Call::WorkspaceInfo(value) => unary!(value, get_workspace_info, WorkspaceInfo),
             Call::ListModels(value) => unary!(value, list_worker_models, ListModels),
-            Call::GitCheckout(value) => unary!(value, git_checkout, GitCheckout),
-            Call::SessionWorktree(value) => {
-                unary!(value, session_worktree, SessionWorktree)
+            Call::WorktreeOperation(value) => {
+                if requests.next().await.transpose()?.is_some() {
+                    return Err(status_from_error(invalid_request()));
+                }
+                let updates = self
+                    .worktree_operation(Request::new(*value))
+                    .await?
+                    .into_inner();
+                Ok(Box::pin(
+                    updates.map(|update| {
+                        update.map(|update| Reply::WorktreeOperation(Box::new(update)))
+                    }),
+                ) as RpcStream<Reply>)
             }
+            Call::GitCheckout(value) => unary!(value, git_checkout, GitCheckout),
             Call::PreviewResource(value) => {
                 unary!(value, preview_resource, PreviewResource)
             }

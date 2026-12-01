@@ -705,9 +705,10 @@ async fn test_application_with_worker_storage(
         execution: agent_execution,
         delegate: coordinator,
     });
+    let default_environment = environment.is_none();
     let coordinator = match environment {
         Some(environment) => crate::test_support::with_worker_environment(coordinator, environment),
-        None => crate::test_support::with_environment(coordinator, config.clone()),
+        None => crate::test_support::with_environment(coordinator, config.clone()).await,
     };
     let (durable, journal) = crate::test_worker::durable_with_store_and_fault(
         coordinator.clone(),
@@ -720,10 +721,29 @@ async fn test_application_with_worker_storage(
         }),
     )
     .await;
+    let worker_owner = durable.clone();
     let coordinator = if fault_injected_worker {
         coordinator
     } else {
         durable
+    };
+    let coordinator = if default_environment {
+        crate::test_support::with_retained_worker_environment(
+            coordinator,
+            Arc::new(
+                crate::WorkerEnvironmentService::new(
+                    Arc::new(std::sync::RwLock::new(config.clone())),
+                    Some(std::env::temp_dir()),
+                )
+                .with_worktrees(Arc::new(crate::WorkerWorktreeService::new(
+                    journal.clone(),
+                    config.talos_paths().talos_home.clone(),
+                ))),
+            ),
+            worker_owner,
+        )
+    } else {
+        coordinator
     };
     let service = TalosService::new(
         coordinator,

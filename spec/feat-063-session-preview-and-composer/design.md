@@ -147,34 +147,67 @@ uses its bound checkout. Discovery reads existing refs without fetching a
 remote. The Composer searches the returned branches and uses their full ref
 identities for base selection.
 
-### Worktree intent from conversation
+### Worker-owned entrypoints
 
-The existing Session worktree owner recognizes explicit instructions in the
-current human-authored message, including an instruction after the task
-description. Support ordinary English and Chinese phrasing without a required
-slash command, prefix or base branch. Examples below describe intent, not
-required wording.
+The composer and the model share one Worker-local operation owner and durable
+execution database. Server authorizes and routes the original Session request,
+forwards the structured command to the owning Worker API, and projects returned
+Worker notices into the Timeline. Worker owns Git validation, occupancy,
+operation recovery, checkout binding and removal. These operations do not call
+back into Server business APIs.
 
-| User intent | Effect on the same Session |
+Selecting New worktree in the composer uses the programmatic path. The Worker
+creates and binds the checkout before admitting the requested development Turn.
+The existing branch mode also uses that structured path.
+
+### Conversational worktree operations
+
+Register a built-in tool named `worktree` as deferred in the existing tool catalog.
+The model discovers it with ToolSearch and calls it before editing when a user
+requests worktree development. The tool accepts a tagged action with these
+operations.
+
+| Action | Effect |
 | --- | --- |
-| “Implement this in a new worktree.” | Create a linked worktree and bind it before running the requested Turn. If a prior worktree is bound, create from its current checkout by default and replace that binding. |
-| “Use a worktree to implement this.” | Reuse the Session's existing valid worktree. With no binding, create and bind one from the current checkout. |
-| “Use the existing worktree at this path.” | Verify the provided checkout belongs to the same repository and bind it. |
-| Explanation, quotation, negation or ambiguous mention of worktrees | Change no checkout. If the user clearly requests a change but a necessary path or ref is ambiguous, surface the typed error. |
+| `list` | List worktrees in the current repository, their branches and Session owners. |
+| `create` | Allocate a new named branch and linked checkout, optionally from a selected base, and bind the current Session. |
+| `bind` | Verify the supplied linked checkout belongs to the same repository and bind it when available. |
+| `remove` | Remove an unoccupied, clean linked checkout. Preserve its branch unless `deleteBranch` is explicit. |
 
-Normalize these intents to the same typed request as the composer controls. Inspect only the current human-authored text.
-Assistant messages, tool output, quoted code, historical Turns and automated
-messages cannot request a binding change. Preserve the message body as the
-agent input. An ordinary instruction to use a worktree adopts compatible worktree
-settings from the composer. Conflicting explicit refs or branch and worktree
-operations fail with a typed conflict.
+Session, user, Turn and tool-call identities come from the trusted invocation.
+The model supplies only operation arguments. Conversational operations run in
+the current Turn through the native Worker capability. The Worker verifies that
+the caller owns that active Turn. Model interpretation replaces all server-side
+natural-language detection, including phrase lists, negation matching, Markdown
+scanning and quoted-text parsing.
+
+After a successful binding, each subsequent tool dispatch resolves both its
+working directory and sandbox roots from the Worker binding. Admission of a new
+Turn also resolves the latest Worker checkout. The mutation boundary excludes
+parallel tool execution and programmatic admission while changing a checkout.
+Tool progress and results follow the existing execution Timeline.
+
+### Occupancy and removal
+
+The Worker execution store is authoritative. Checkout ownership is unique by
+canonical filesystem path within this Worker. A persisted Session binding owns
+the checkout even when that Session is idle. The same Session may reuse its own
+checkout. A different Session receives a typed conflict. Bind and remove share
+the operation boundary so a checkout cannot be claimed while removal is in
+progress. A successful rebind releases the old path as part of the binding
+commit. Session retirement releases ownership in the same Worker transaction.
+
+Removal rejects a checkout bound to any Session, including the current one.
+Switch or release that binding before removing it. Git protects uncommitted
+and untracked content. Removal has no force option. The branch is retained by
+default. Explicit branch deletion uses Git's safe deletion behavior and reports
+any remaining conflict.
 
 ### One placement operation before execution
 
 Extend start-Turn with an optional typed Git placement covering checkout of an
 existing local branch, creation and checkout of a named branch, creation of a
-linked worktree, or binding of an existing worktree. The Session and Worker reuse
-their placement ownership and persisted binding. The Worker verifies the current
+linked worktree, or binding of an existing worktree. The Worker reuses its execution store for placement ownership and persisted bindings. The Worker verifies the current
 checkout or explicitly selected full ref in the same repository.
 
 Branch mode runs in the Session's active checkout, using the project directory
@@ -193,18 +226,21 @@ Omission of an explicit base uses the Session's active checkout HEAD, including
 when it is detached. The original branch, checkout and uncommitted edits stay
 intact. Previously saved worktree bindings continue to use their stored paths.
 
-Apply the operation during idle primary-Session admission, before building
-the agent execution context. Revalidate repository identity and checkout state
-inside that boundary. Persist the binding after creating or selecting a linked
-checkout. Keep the previous binding when creation or persistence fails.
+Apply composer placement during idle Session admission before development
+execution. Tool operations use the current trusted Turn at a serial tool
+boundary. Revalidate repository identity and checkout state on the Worker.
+Persist the selected binding and the successful operation receipt atomically.
+Keep the previous binding when creation or persistence fails.
 Retries under the same request identity reuse the committed placement result.
 Linked checkout creation can also recover the same operation-owned directory
 if Git succeeded before the result was recorded. If named branch creation is
 interrupted before its result is recorded and the branch already exists, Git
 returns a conflict. The user can select the existing branch and send again.
 Concurrent requests either observe the committed binding or receive the existing
-conflict. The Worker accepts typed placement and uses the same application path
-for composer and conversation intents.
+conflict. The Worker accepts typed operations and uses the same application path
+for composer requests and model tool calls. Retried tool calls retain the
+original Turn and call identity. A new Turn may reuse a provider call identifier
+without replaying an earlier Turn's worktree operation.
 
 After binding, later Turns and relative file citations use the bound checkout.
 Invalidate prior relative previews after a placement change and re-resolve
@@ -266,10 +302,10 @@ Timeline continue through their current paths.
   reuses the active directory. Cover footer visibility during search and its
   absence in worktree base selection.
 - Verify initial binding and rebinding in idle Git Sessions through composer
-  settings and ordinary human messages. Cover English and Chinese instructions
-  after the task description, existing paths, reuse versus explicit new,
-  quoted and negated mentions, matching and conflicting settings, current
-  checkout and explicit bases, stale refs and concurrent sends. Verify that
+  settings and controlled model tool calls. Verify deferred discovery, existing
+  paths, current-owner reuse, occupied-checkout conflicts, current checkout and
+  explicit bases, stale refs and concurrent sends. Verify the next tool writes
+  into the new checkout in the same Turn with the corresponding sandbox roots. Verify that
   default creation allocates a fresh named branch and a linked checkout under
   the Worker's home. An unchanged retry creates one branch and worktree.
   Verify the original checkout stays intact and that Turn execution and the

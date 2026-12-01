@@ -47,6 +47,7 @@ mod user_action_resume;
 
 #[path = "service/git_placement.rs"]
 mod git_placement;
+pub(crate) use git_placement::WorkerPlacementAccepted;
 
 const TURN_SUBMISSION_LEASE_MS: i64 = 30_000;
 
@@ -469,13 +470,13 @@ impl TurnService {
         }
 
         let identity = AgentTurnRef::new(&session_id, &turn_id);
-        let human_message = submission.origin.is_none() && submission.retry_of_message_id.is_none();
         let submitted_at = command_lease.as_ref().map_or_else(
             || chrono::Utc::now().timestamp(),
             |command| command.created_at / 1_000,
         );
         let profile_context = self.profile_turn_context(&session, request_id.clone());
 
+        let mut placement_completed = false;
         let prepare = async {
             let sessions = &self.execution.sessions;
             let session = sessions.load_record(&session_id).await?.ok_or_else(|| {
@@ -484,35 +485,19 @@ impl TurnService {
                     "The Session no longer exists.",
                 )
             })?;
-            let git_placement = crate::session::resolve_git_placement(
-                &session,
-                &submission.input,
-                submission.git_placement,
-                human_message,
-            )?;
+            let git_placement = submission.git_placement;
             let input = super::completed_agent_user_input(
                 &turn_id,
                 &message_id,
                 submission.input,
                 submitted_at,
             )?;
-            let worktree = match git_placement {
-                Some(placement) => {
-                    let operation_id = turn_id
-                        .strip_prefix("turn_")
-                        .and_then(|id| Uuid::parse_str(id).ok())
-                        .ok_or_else(|| {
-                            TalosError::internal(
-                                "Git placement requires an allocated Turn identity.",
-                            )
-                        })?;
-                    Some((placement, operation_id))
-                }
-                None => None,
-            };
-            let context = if let Some((placement, operation_id)) = worktree {
-                self.prepare_placement(&session, identity.clone(), placement, operation_id)
-                    .await?
+            let context = if let Some(placement) = git_placement {
+                let context = self
+                    .prepare_placement(&session, identity.clone(), placement)
+                    .await?;
+                placement_completed = true;
+                context
             } else {
                 sessions
                     .build_agent_context(&session, identity.clone())
@@ -545,11 +530,29 @@ impl TurnService {
                 submission.origin,
                 subagent_limit,
             )
-            .await;
+            .await
+            .map_err(|error| {
+                if placement_completed {
+                    WorkerPlacementAccepted::mark(error)
+                } else {
+                    error
+                }
+            });
         let completion = match execution_result {
             Ok(completion) => completion,
             Err(error) => {
-                if !agent_protocol::AgentAdmissionUnconfirmed::contains(&error) {
+                if crate::turn::WorkerPlacementAccepted::contains(&error) {
+                    if let Some(command) = command_lease.take() {
+                        if let Err(release_error) = self
+                            .execution
+                            .execution_store
+                            .release_command(command, talos_store::session::CommandRelease::Retain)
+                            .await
+                        {
+                            talos_logging::report_error(&release_error);
+                        }
+                    }
+                } else if !agent_protocol::AgentAdmissionUnconfirmed::contains(&error) {
                     self.release_command(command_lease.take()).await;
                 }
                 return Err(error);
@@ -728,7 +731,7 @@ impl TurnService {
         if let Err(error) = self
             .execution
             .execution_store
-            .release_command(command)
+            .release_command(command, talos_store::session::CommandRelease::Discard)
             .await
         {
             error!(error = %error, "failed to release uncommitted idempotency lease");

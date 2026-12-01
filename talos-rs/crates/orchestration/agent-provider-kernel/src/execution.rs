@@ -24,6 +24,26 @@ pub(crate) async fn execute(
     mut turn: SessionTurnParams,
 ) -> AgentResult<SessionTurnResult> {
     let provider = &session.provider;
+    let tool_context = provider.tool_executor.build_context(
+        turn.context.session.session_id.clone(),
+        turn.context.session.workspace.user_id.clone(),
+        Some(provider.effective_kernel_config(&turn.context).into()),
+    );
+    if let Some(control) = tool_context.worktree_control() {
+        let owner = match &turn.context.tree_identity {
+            talos_types::SessionTreeIdentity::Primary => &turn.context.session.session_id,
+            talos_types::SessionTreeIdentity::Subagent {
+                tree_root_session_id,
+                ..
+            } => tree_root_session_id,
+        };
+        if let Some(checkout) = control
+            .current_checkout(&turn.context.session.workspace.user_id, owner)
+            .await?
+        {
+            turn.context.working_directory = Some(checkout);
+        }
+    }
     let capture = crate::trajectory::Capture::new(
         turn.context.identity(),
         turn.continuation.is_some(),

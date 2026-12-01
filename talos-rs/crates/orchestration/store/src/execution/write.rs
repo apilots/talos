@@ -342,6 +342,18 @@ impl WorkerExecutionStore {
                 .await
                 .map_err(database_error)?;
         }
+        if retire {
+            sqlx::query("DELETE FROM worktree_bindings WHERE session_id=?")
+                .bind(&session.session_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+            sqlx::query("DELETE FROM worktree_operations WHERE session_id=?")
+                .bind(&session.session_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+        }
         sqlx::query("UPDATE sessions SET generation = generation + ?, memory_processed_until = 0, retired = ? WHERE session_id = ?").bind(generation_increment).bind(i64::from(retire)).bind(&session.session_id).execute(&mut *tx).await.map_err(database_error)?;
         tx.commit().await.map_err(database_error)
     }

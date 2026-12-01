@@ -47,6 +47,7 @@ impl Default for ToolPolicy {
                 "TodoWrite".to_string(),
                 "AskUserQuestion".to_string(),
                 "automation".to_string(),
+                "worktree".to_string(),
                 "spawn_agent".to_string(),
                 "send_message".to_string(),
                 "followup_task".to_string(),

@@ -104,6 +104,8 @@ async fn execution_survives_restart_with_only_execution_domain_tables() {
             "sessions",
             "turn_admissions",
             "turn_checkpoints",
+            "worktree_bindings",
+            "worktree_operations",
         ]
     );
 }

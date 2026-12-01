@@ -733,11 +733,14 @@ async fn test_service_with_storage(
     let store = Arc::new(DatabaseSessionStore::new(storage).await.unwrap());
     let event_service = Arc::new(TimelineEventService::new(store.clone()));
     let config = test_config();
-    let sessions = Arc::new(crate::test_support::session_service(
-        store.clone(),
-        Arc::new(MockProjectStore::new()),
-        config.clone(),
-    ));
+    let sessions = Arc::new(
+        crate::test_support::session_service(
+            store.clone(),
+            Arc::new(MockProjectStore::new()),
+            config.clone(),
+        )
+        .await,
+    );
     let message_queue =
         SessionMessageQueueService::new(10).expect("queue service should initialize");
     let coordinator: Arc<dyn AgentCoordinator> = Arc::new(RecordingExecutionCoordinator {

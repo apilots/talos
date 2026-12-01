@@ -13,6 +13,7 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::*;
 
 pub struct WorkerEnvironmentService {
+    worktrees: Option<Arc<crate::WorkerWorktreeService>>,
     config: Arc<RwLock<Config>>,
     preview_roots: crate::fs::preview::PreviewRoots,
     home: Option<PathBuf>,
@@ -27,6 +28,7 @@ impl WorkerEnvironmentService {
     /// The Worker passes its live configuration and host home at composition.
     pub fn new(config: Arc<RwLock<Config>>, home: Option<PathBuf>) -> Self {
         Self {
+            worktrees: None,
             config,
             preview_roots: Default::default(),
             home,
@@ -36,6 +38,10 @@ impl WorkerEnvironmentService {
             config_service: None,
             browser: None,
         }
+    }
+    pub fn with_worktrees(mut self, worktrees: Arc<crate::WorkerWorktreeService>) -> Self {
+        self.worktrees = Some(worktrees);
+        self
     }
     #[must_use]
     pub fn with_user_workspace_memory(
@@ -587,14 +593,20 @@ impl WorkerEnvironment for WorkerEnvironmentService {
             crate::fs::worktree::inspect(&directory).await
         })
     }
-    fn session_worktree(
+    fn worktree(
         &self,
         context: WorkerEnvironmentContext,
-        request: agent_protocol::WorkerWorktreeRequest,
-    ) -> AgentFuture<'_, TalosResult<SessionWorktreeBinding>> {
+        request: talos_types::WorktreeRequest,
+    ) -> AgentFuture<'_, TalosResult<agent_protocol::WorktreeUpdateStream>> {
         Box::pin(async move {
             Self::actor(&context)?;
-            crate::fs::worktree::resolve(&self.snapshot().talos_paths().talos_home, request).await
+            let service = self.worktrees.as_ref().ok_or_else(|| {
+                talos_error::TalosError::new(
+                    talos_error::ErrorCode::ServiceUnavailable,
+                    "Worker worktree operations are unavailable.",
+                )
+            })?;
+            Ok(service.execute(context.user_id, request))
         })
     }
     fn project_status(

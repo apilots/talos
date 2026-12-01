@@ -704,6 +704,7 @@ async fn runtime_carries_session_workspace_and_project_into_sandbox_environment(
     let registry = ToolRegistry::new();
 
     let context = build_tool_context(&execution_context, &registry, "call-1", None)
+        .await
         .expect("tool context should be built");
     let environment = context
         .sandbox_environment()
@@ -1069,4 +1070,56 @@ async fn test_streaming_scheduler_limits_parallel_safe_tools() {
             ),
         ]
     );
+}
+
+#[tokio::test]
+async fn checkout_change_updates_later_tool_directory_and_sandbox_roots() {
+    struct Checkout(std::sync::RwLock<PathBuf>);
+    impl talos_tools::WorktreeControl for Checkout {
+        fn execute(
+            &self,
+            _: String,
+            _: talos_types::WorktreeRequest,
+        ) -> talos_tools::WorktreeUpdateStream {
+            unreachable!("This regression observes checkout snapshots before dispatch.");
+        }
+        fn current_checkout<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a str,
+        ) -> talos_tools::CheckoutFuture<'a> {
+            Box::pin(async move { Ok(Some(self.0.read().unwrap().clone())) })
+        }
+    }
+    let directory = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir(&directory).unwrap();
+    let root = directory.canonicalize().unwrap();
+    let workspace = root.join("workspace");
+    let original = root.join("original");
+    let linked = root.join("linked");
+    for path in [&workspace, &original, &linked] {
+        std::fs::create_dir(path).unwrap();
+    }
+    let mut execution = test_execution_context();
+    execution.kernel_config = Arc::new(AgentKernelConfig {
+        workspace_dir: workspace.to_string_lossy().into_owned(),
+        ..Default::default()
+    });
+    execution.project_root = Some(original.clone());
+    let checkout = Arc::new(Checkout(std::sync::RwLock::new(original.clone())));
+    let registry = ToolRegistry::new();
+    registry.set_worktree_control(checkout.clone());
+    let before = build_tool_context(&execution, &registry, "before", None)
+        .await
+        .unwrap();
+    assert_eq!(before.project_root(), Some(original.clone()));
+    *checkout.0.write().unwrap() = linked.clone();
+    let after = build_tool_context(&execution, &registry, "after", None)
+        .await
+        .unwrap();
+    assert_eq!(after.project_root(), Some(linked.clone()));
+    let roots = &after.sandbox_environment().unwrap().workspace_roots;
+    assert!(roots.iter().any(|path| path.as_path() == linked));
+    assert!(!roots.iter().any(|path| path.as_path() == original));
+    std::fs::remove_dir_all(root).unwrap();
 }

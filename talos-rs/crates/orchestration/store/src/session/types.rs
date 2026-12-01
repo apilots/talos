@@ -105,7 +105,6 @@ pub enum SessionRecordPatch {
         pinned: Option<bool>,
     },
     Pinned(bool),
-    Worktree(talos_types::SessionWorktreeBinding),
 }
 
 /// Token delta accumulated into the latest persisted Session usage.

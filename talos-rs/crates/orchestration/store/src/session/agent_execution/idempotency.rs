@@ -3,7 +3,7 @@ use talos_storage::{Row, StorageTransaction};
 use talos_types::TurnCommandStatus;
 
 use super::{
-    execution_conflict, CommandLease, CommandReservation, IdempotencyRecord,
+    execution_conflict, CommandLease, CommandRelease, CommandReservation, IdempotencyRecord,
     IdempotencyReservation, IdempotentCommand,
 };
 use crate::session::DatabaseSessionStore;

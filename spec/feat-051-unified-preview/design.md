@@ -112,14 +112,14 @@ in one Project may point to different linked checkouts.
 
 Current Git placement and file-access behavior is specified in
 [FEAT-063](../feat-063-session-preview-and-composer/design.md).
-The shared Turn admission path recognizes direct human requests such as
-`Create a new worktree from origin/main` or
-`Bind existing worktree /absolute/checkout` in Desktop, Web, and TUI.
-The Worker creates a named branch in a linked checkout under its Talos home
-using the selected or current ref. Binding an existing checkout validates its
-Git registration and common repository. Paths with spaces may be quoted.
+Composer placement invokes the Worker programmatically before Turn execution.
+Conversational requests use model interpretation and the deferred native
+`worktree` tool, discovered through ToolSearch. There is no server-side message
+parser. The Worker creates a named branch in a linked checkout under its Talos
+home using the selected or current ref. Binding an existing checkout validates
+its Git registration, common repository and exclusive Session ownership.
 
-The Session persists the canonical checkout and its Git registration identity.
+The Worker persists the Session's canonical checkout and Git registration identity.
 A subsequent Turn or relative preview validates the binding on the same Worker.
 A missing checkout fails with a working-directory error for relative paths.
 Changing the binding invalidates relative grants for the prior checkout. Shell directory changes leave the

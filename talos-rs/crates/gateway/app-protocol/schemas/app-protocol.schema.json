@@ -8076,13 +8076,15 @@
     "GitPlacementAction": {
       "enum": [
         "branch",
-        "worktree"
+        "worktree",
+        "bind",
+        "remove"
       ],
       "type": "string"
     },
     "GitPlacementNotice": {
       "additionalProperties": false,
-      "description": "Product notice for a Git creation performed during Turn admission.",
+      "description": "Worker facts are projected into the existing product Timeline.",
       "properties": {
         "action": {
           "$ref": "#/definitions/GitPlacementAction"

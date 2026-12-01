@@ -21,6 +21,10 @@ export const composerResources = {
     gitPlacement: {
       branchStarted: "Creating branch…",
       worktreeStarted: "Creating worktree…",
+      bindStarted: "Binding worktree…",
+      removeStarted: "Removing worktree…",
+      bindSucceeded: "Bound worktree at {{checkout}}.",
+      removeSucceeded: "Removed worktree.",
       branchSucceeded: "Created branch {{branch}}.",
       worktreeSucceeded: "Created worktree at {{checkout}} on branch {{branch}}.",
     },
@@ -192,6 +196,10 @@ export const composerResources = {
     gitPlacement: {
       branchStarted: "\u6b63\u5728\u521b\u5efa\u5206\u652f\u2026",
       worktreeStarted: "\u6b63\u5728\u521b\u5efa worktree\u2026",
+      bindStarted: "\u6b63\u5728\u7ed1\u5b9a worktree\u2026",
+      removeStarted: "\u6b63\u5728\u5220\u9664 worktree\u2026",
+      bindSucceeded: "\u5df2\u7ed1\u5b9a {{checkout}}\u3002",
+      removeSucceeded: "\u5df2\u5220\u9664 worktree\u3002",
       branchSucceeded: "\u5df2\u521b\u5efa\u5206\u652f {{branch}}\u3002",
       worktreeSucceeded: "\u5df2\u5728 {{checkout}} \u521b\u5efa worktree\uff0c\u5206\u652f\u4e3a {{branch}}\u3002",
     },

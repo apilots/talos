@@ -52,47 +52,63 @@ fn preview_conversion_contract_preserves_chunk_and_document_results() {
 
 #[test]
 fn git_placement_retains_identity_and_full_base_through_worker_wire() {
-    use crate::WorkerWorktreeRequest;
-    use pb::session_worktree_request::Operation;
+    use crate::environment_worktree_operation_pb::*;
     use prost::Message;
-    use talos_types::GitPlacement;
-    let directory = std::path::PathBuf::from("/repository/worktree");
-    let common = std::path::PathBuf::from("/repository/.git");
-    let operation_id = uuid::Uuid::new_v4();
-    let placement = GitPlacement::CreateWorktree {
-        base_ref: Some("refs/remotes/origin/feature".into()),
+    use talos_types::*;
+    let request = WorktreeRequest {
+        session_id: "session".into(),
+        operation_id: "operation".into(),
+        directory: Some("/repository/worktree".into()),
+        caller: Some(AgentCaller {
+            session_id: "session".into(),
+            turn_id: "turn".into(),
+            agent_id: "agent".into(),
+        }),
+        command: WorktreeCommand::Place {
+            placement: GitPlacement::CreateWorktree {
+                base_ref: Some("refs/remotes/origin/feature".into()),
+            },
+        },
     };
-    let request = encode_worktree_operation(WorkerWorktreeRequest::Place {
-        directory: directory.clone(),
-        expected_common_directory: Some(common.clone()),
-        operation_id,
-        placement: placement.clone(),
-    })
-    .unwrap();
-    let envelope = pb::SessionWorktreeRequest {
-        operation: Some(request),
-        ..Default::default()
+    let encoded = encode_worktree_request(request.clone()).unwrap();
+    let encoded = pb::WorkerWorktreeOperation::decode(encoded.encode_to_vec().as_slice()).unwrap();
+    assert_eq!(decode_worktree_request(encoded).unwrap(), request);
+}
+
+#[test]
+fn worktree_results_preserve_binding_occupancy_and_removal_flags() {
+    use crate::environment_worktree_operation_pb::*;
+    use prost::Message;
+    use talos_types::*;
+    let request = WorktreeRequest {
+        session_id: "session".into(),
+        operation_id: "remove".into(),
+        directory: None,
+        caller: None,
+        command: WorktreeCommand::Remove {
+            checkout: "/linked".into(),
+            delete_branch: true,
+        },
     };
-    let envelope = pb::SessionWorktreeRequest::decode(envelope.encode_to_vec().as_slice()).unwrap();
-    let Some(Operation::Place(encoded)) = envelope.operation else {
-        panic!("Git placement must survive the Worker envelope");
+    let encoded = encode_worktree_request(request.clone()).unwrap();
+    let encoded = pb::WorkerWorktreeOperation::decode(encoded.encode_to_vec().as_slice()).unwrap();
+    assert_eq!(decode_worktree_request(encoded).unwrap(), request);
+    let result = WorktreeUpdate::Completed(WorktreeResult {
+        binding: Some(SessionWorktreeBinding {
+            checkout_root: "/linked".into(),
+            git_common_directory: "/repo/.git".into(),
+            git_directory: "/repo/.git/worktrees/linked".into(),
+        }),
+        worktrees: vec![WorktreeEntry {
+            checkout: "/linked".into(),
+            branch: Some("refs/heads/feature".into()),
+            session_id: Some("session".into()),
+        }],
+    });
+    let encoded = pb::WorktreeOperationResponse {
+        update: Some(encode_worktree_update(result.clone()).unwrap()),
     };
-    let WorkerWorktreeRequest::Place {
-        directory: routed_directory,
-        expected_common_directory,
-        operation_id: routed_operation_id,
-        placement: routed_placement,
-    } = decode_worktree_placement(encoded).unwrap()
-    else {
-        panic!("Git placement must decode as a typed operation");
-    };
-    assert_eq!(
-        (
-            routed_directory,
-            expected_common_directory,
-            routed_operation_id,
-            routed_placement
-        ),
-        (directory, Some(common), operation_id, placement)
-    );
+    let encoded =
+        pb::WorktreeOperationResponse::decode(encoded.encode_to_vec().as_slice()).unwrap();
+    assert_eq!(decode_worktree_update(encoded).unwrap(), result);
 }

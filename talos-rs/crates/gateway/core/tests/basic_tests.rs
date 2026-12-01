@@ -180,6 +180,10 @@ async fn test_worker_coordinator(
                     Arc::new(std::sync::RwLock::new(config.clone())),
                     Some(std::env::temp_dir()),
                 )
+                .with_worktrees(Arc::new(talos_service::WorkerWorktreeService::new(
+                    journal.clone(),
+                    config.talos_paths().talos_home.clone(),
+                )))
                 .with_config_service(settings),
             ),
         )

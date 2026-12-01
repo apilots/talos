@@ -14,7 +14,7 @@ use talos_types::{
     WorkspaceDocWriteResponse, WorkspaceInfoResponse,
 };
 
-use agent_protocol::{AgentFuture, AgentResult, WorkerWorktreeRequest};
+use agent_protocol::{AgentFuture, AgentResult};
 
 use agent_protocol::{environment_pb as wire, WorkerEnvironment, WorkerEnvironmentContext};
 impl AgentHarnessRpcAdapter {
@@ -583,6 +583,44 @@ impl pb::worker_environment_rpc_server::WorkerEnvironmentRpc for AgentHarnessRpc
             }),
         }))
     }
+    type WorktreeOperationStream = RpcStream<pb::WorktreeOperationResponse>;
+
+    async fn worktree_operation(
+        &self,
+        request: Request<pb::WorktreeOperationRequest>,
+    ) -> Result<Response<Self::WorktreeOperationStream>, Status> {
+        use agent_protocol::environment_worktree_operation_pb as worktree_wire;
+        let request = request.into_inner();
+        let (lease, context, environment) = self
+            .environment_context(request.auth, request.context)
+            .map_err(status_from_error)?;
+        let params = worktree_wire::decode_worktree_request(
+            request
+                .params
+                .ok_or_else(|| status_from_error(wire::invalid()))?,
+        )
+        .map_err(status_from_error)?;
+        let updates = environment
+            .worktree(context, params)
+            .await
+            .map_err(status_from_error)?;
+        let output = leased_worktree_updates(lease, updates).map(|update| {
+            let update = update.and_then(worktree_wire::encode_worktree_update);
+            Ok(pb::WorktreeOperationResponse {
+                update: Some(match update {
+                    Ok(update) => update,
+                    Err(error) => {
+                        talos_logging::report_error(&error);
+                        pb::worktree_operation_response::Update::Failure(error_pb::encode_failure(
+                            &error,
+                        ))
+                    }
+                }),
+            })
+        });
+        Ok(Response::new(Box::pin(output)))
+    }
+
     async fn git_checkout(
         &self,
         request: Request<pb::GitCheckoutRequest>,
@@ -598,36 +636,6 @@ impl pb::worker_environment_rpc_server::WorkerEnvironmentRpc for AgentHarnessRpc
         Ok(Response::new(pb::GitCheckoutResponse {
             result: Some(match result {
                 Ok(value) => Outcome::CheckoutResult(value),
-                Err(error) => {
-                    talos_logging::report_error(&error);
-                    Outcome::Failure(error_pb::encode_failure(&error))
-                }
-            }),
-        }))
-    }
-
-    async fn session_worktree(
-        &self,
-        request: Request<pb::SessionWorktreeRequest>,
-    ) -> Result<Response<pb::SessionWorktreeResponse>, Status> {
-        use agent_protocol::WorkerWorktreeRequest;
-        use pb::session_worktree_request::Operation;
-        use pb::session_worktree_response::Result as Outcome;
-        let request = request.into_inner();
-        let result = async {
-            let (lease, context, environment) = self.environment_context(request.auth, request.context)?;
-            let request = match request.operation {
-                Some(Operation::Verify(value)) => WorkerWorktreeRequest::Verify(wire::decode_worktree_binding(value)?),
-                Some(Operation::Place(value)) => wire::decode_worktree_placement(value)?,
-                None => return Err(talos_error::TalosError::new(talos_error::ErrorCode::InvalidRequest, "Missing worktree operation.")),
-            };
-            let operation = environment.session_worktree(context, request);
-            let value = tokio::select! { biased; _ = lease.ended() => return Err(unauthenticated()), value = operation => value? };
-            wire::encode_worktree_binding(value).map(Outcome::Binding)
-        }.await;
-        Ok(Response::new(pb::SessionWorktreeResponse {
-            result: Some(match result {
-                Ok(value) => value,
                 Err(error) => {
                     talos_logging::report_error(&error);
                     Outcome::Failure(error_pb::encode_failure(&error))
@@ -737,8 +745,49 @@ impl WorkerEnvironment for LocalEnvironment {
     local_environment!(preview_resource, (params: talos_types::WorkerPreviewRequest), talos_types::WorkerPreviewResponse, false);
     local_environment!(read_directory, (params: FsDirectoryReadRequest), FsDirectorySnapshot, false);
     local_environment!(create_directory, (params: FsDirectoryCreateRequest), FsDirectoryCreateResponse, false);
+    fn worktree(
+        &self,
+        context: WorkerEnvironmentContext,
+        request: talos_types::WorktreeRequest,
+    ) -> AgentFuture<'_, AgentResult<agent_protocol::WorktreeUpdateStream>> {
+        Box::pin(async move {
+            let (lease, context, environment) = self.adapter.environment_context(
+                Some(node_pb::encode_auth(self.auth.clone())),
+                Some(wire::encode_context(context)),
+            )?;
+            let updates = environment.worktree(context, request).await?;
+            Ok(leased_worktree_updates(lease, updates))
+        })
+    }
     local_environment!(git_checkout, (directory: PathBuf), talos_types::GitCheckoutResponse, false);
-    local_environment!(session_worktree, (request: WorkerWorktreeRequest), talos_types::SessionWorktreeBinding, false);
     local_environment!(project_status, (directory: PathBuf), ProjectStatus, false);
     local_environment!(validate_project_directory, (directory: PathBuf), PathBuf, false);
+}
+
+fn leased_worktree_updates(
+    lease: Lease,
+    mut updates: agent_protocol::WorktreeUpdateStream,
+) -> agent_protocol::WorktreeUpdateStream {
+    let (sender, receiver) = tokio::sync::mpsc::channel(4);
+    tokio::spawn(async move {
+        loop {
+            let update = tokio::select! {
+                biased;
+                _ = lease.ended() => {
+                    let _ = sender.send(Err(unauthenticated())).await;
+                    break;
+                }
+                update = updates.next() => update,
+            };
+            match update {
+                Some(update) => {
+                    if sender.send(update).await.is_err() {
+                        break;
+                    }
+                }
+                None => break,
+            }
+        }
+    });
+    Box::pin(tokio_stream::wrappers::ReceiverStream::new(receiver))
 }

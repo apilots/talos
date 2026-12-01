@@ -24,27 +24,6 @@ impl AgentExecutionDriver {
         Ok(())
     }
 
-    pub(in crate::turn) async fn placement_status(
-        &self,
-        identity: &AgentTurnRef,
-    ) -> TalosResult<Option<talos_agent_api::GitPlacementStatus>> {
-        use talos_agent_api::TimelineEventPayload;
-        let notices = self
-            .event_service
-            .turn_notices(std::slice::from_ref(identity), i64::MAX)
-            .await?;
-        Ok(notices
-            .into_iter()
-            .rev()
-            .find_map(|event| match event.event {
-                TimelineEventPayload::SystemNotice(notice) => match notice.notice.content {
-                    SystemNoticeContent::GitPlacement(data) => Some(data.status),
-                    _ => None,
-                },
-                _ => None,
-            }))
-    }
-
     /// Completion and delivery owners report once, then publish the safe notice.
     /// Persistence failure is a separate diagnostic; never fabricate a durable cursor.
     pub(in crate::turn) async fn report_warning(&self, identity: &AgentTurnRef, error: TalosError) {

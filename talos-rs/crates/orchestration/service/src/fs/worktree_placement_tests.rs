@@ -1,6 +1,6 @@
 use super::*;
 
-pub(in crate::fs::worktree) async fn repository(path: &Path) {
+pub(in crate::fs) async fn repository(path: &Path) {
     tokio::fs::create_dir_all(path).await.unwrap();
     git(path, &["init", "--initial-branch=main", "--template="])
         .await

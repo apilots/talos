@@ -41,6 +41,7 @@ pub mod turn_api;
 pub mod usage;
 pub mod user_action;
 mod worker_runtime_settings;
+mod worktree;
 
 pub use agent_input::*;
 pub use auth_api::*;
@@ -75,6 +76,7 @@ pub use turn_api::*;
 pub use usage::*;
 pub use user_action::*;
 pub use worker_runtime_settings::*;
+pub use worktree::*;
 
 #[cfg(test)]
 #[path = "types_tests.rs"]

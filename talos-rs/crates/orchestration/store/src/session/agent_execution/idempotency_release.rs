@@ -5,27 +5,20 @@ use super::{validate_lease, CommandLease, DatabaseSessionStore, IdempotentComman
 pub(in crate::session::agent_execution) async fn release(
     store: &DatabaseSessionStore,
     lease: CommandLease,
+    disposition: super::CommandRelease,
 ) -> TalosResult<()> {
     validate_lease(&lease)?;
     let mut transaction = store.begin_session_transaction(&lease.session_id).await?;
-    // Keep the command identity once placement starts, but let its next
-    // caller acquire the reservation immediately.
-    if lease.command == IdempotentCommand::TurnSubmission {
+    if disposition == super::CommandRelease::Retain {
         let now = chrono::Utc::now().timestamp_millis().to_string();
-        let retained = transaction.query(
-            "UPDATE agent_command_idempotency SET lease_expires_at = min(lease_expires_at, CAST(?6 AS INTEGER))
-             WHERE session_id = ?1 AND command = ?2 AND idempotency_key = ?3
-               AND status = 'reserved' AND lease_id = ?4
-               AND EXISTS (
-                   SELECT 1 FROM visible_agent_events WHERE session_id = ?1 AND turn_id = ?5
-                   AND placement_stage = 'started'
-               ) RETURNING turn_id",
-            &[&lease.session_id, lease.command.as_str(), &lease.idempotency_key, &lease.lease_id, &lease.turn_id, &now],
+        transaction.execute(
+            "UPDATE agent_command_idempotency SET lease_expires_at=min(lease_expires_at,CAST(?5 AS INTEGER))
+             WHERE session_id=?1 AND command=?2 AND idempotency_key=?3
+               AND status='reserved' AND lease_id=?4",
+            &[&lease.session_id, lease.command.as_str(), &lease.idempotency_key, &lease.lease_id, &now],
         ).await?;
-        if !retained.is_empty() {
-            transaction.commit().await?;
-            return Ok(());
-        }
+        transaction.commit().await?;
+        return Ok(());
     }
     let query = match lease.command {
         IdempotentCommand::TurnSubmission => {

@@ -26,8 +26,10 @@ behavior also retain their owning component tests.
 The Desktop composer case uses a Git project whose main and fixture branches
 contain different Markdown. It checks branch switching and named branch
 creation, selects the main ref as a linked worktree base, then rebinds the same
-Session with a direct conversation request. The previous checkout remains usable.
-Timeline creation notices survive reload. Open relative previews follow the
+Session through controlled ToolSearch and native `worktree` calls. A subsequent
+`Write` in the same Turn must create its file in the new checkout and leave the
+previous checkout intact. Programmatic Timeline creation notices survive reload,
+and conversational operations use the existing tool Timeline. Open relative previews follow the
 active checkout, and the absolute file outside the Project remains accessible.
 The browser fixture exercises ordinary OS-readable files. Native protected-folder
 consent and a real managed Cloud Talo deployment remain local acceptance.

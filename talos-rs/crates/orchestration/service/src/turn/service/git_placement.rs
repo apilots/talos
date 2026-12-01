@@ -1,13 +1,13 @@
-//! Timeline notices for Git creation share the admitted Turn identity.
+//! Project Worker-owned placement updates into the existing Session Timeline.
 use super::TurnService;
 use agent_protocol::AgentContext;
-use talos_agent_api::{
-    AgentSystemNotice, AgentTurnRef, GitPlacementAction, GitPlacementNotice, GitPlacementStatus,
-    SystemNoticeContent, TimelineSystemNotice,
-};
-use talos_error::TalosResult;
+use futures_util::StreamExt;
+use talos_agent_api::{AgentSystemNotice, AgentTurnRef, SystemNoticeContent, TimelineSystemNotice};
+use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::session::SessionRecord;
-use talos_types::{GitPlacement, TalosTimelineNoticeLevel};
+use talos_types::{
+    GitPlacement, GitPlacementStatus, TalosTimelineNoticeLevel, WorktreeCommand, WorktreeUpdate,
+};
 
 impl TurnService {
     pub(super) async fn prepare_placement(
@@ -15,104 +15,93 @@ impl TurnService {
         session: &SessionRecord,
         identity: AgentTurnRef,
         placement: GitPlacement,
-        operation_id: uuid::Uuid,
     ) -> TalosResult<AgentContext> {
         let sessions = &self.execution.sessions;
-        let session = sessions.prepare_execution(session).await?;
-        let resume_creation = match self.execution.placement_status(&identity).await? {
-            Some(GitPlacementStatus::Failed { error }) => return Err(error.into()),
-            Some(GitPlacementStatus::Succeeded { .. }) => {
-                return sessions
-                    .build_prepared_agent_context(
-                        &session, identity, /* verified_checkout */ None,
-                    )
-                    .await;
-            }
-            Some(GitPlacementStatus::Started) => true,
-            None => false,
-        };
-        // An unqualified request to use a worktree can resolve to the binding
-        // already written by this operation on its previous attempt.
-        let placement = if resume_creation && matches!(placement, GitPlacement::BindWorktree { .. })
-        {
-            GitPlacement::CreateWorktree { base_ref: None }
-        } else {
-            placement
-        };
-        let creation = match &placement {
-            GitPlacement::CreateBranch { name, .. } => {
-                Some((GitPlacementAction::Branch, name.clone()))
-            }
-            GitPlacement::CreateWorktree { .. } => Some((
-                GitPlacementAction::Worktree,
-                crate::fs::worktree::managed_branch_name(operation_id),
-            )),
-            GitPlacement::CheckoutBranch { .. } | GitPlacement::BindWorktree { .. } => None,
-        };
-        if let Some((action, _)) = creation.as_ref().filter(|_| !resume_creation) {
-            self.execution
-                .publish_placement_notice(notice(
-                    &identity,
-                    operation_id,
-                    *action,
-                    GitPlacementStatus::Started,
-                ))
-                .await?;
-        }
-        let applied = sessions
-            .apply_git_placement(&session, placement, operation_id)
-            .await;
-        if let Some((action, branch)) = creation {
-            let status = match &applied {
-                Ok((_, directory)) => GitPlacementStatus::Succeeded {
-                    branch,
-                    checkout: (action == GitPlacementAction::Worktree)
-                        .then(|| directory.to_string_lossy().into_owned()),
-                },
-                Err(error) => GitPlacementStatus::Failed {
-                    error: error.to_api_error(),
-                },
-            };
-            if let Err(error) = self
-                .execution
-                .publish_placement_notice(notice(&identity, operation_id, action, status))
-                .await
-            {
-                let error = error.context("Persist a Git placement result notice.");
-                if applied.is_ok() {
-                    return Err(error);
+        let mut updates = sessions
+            .worktree_updates(
+                session,
+                WorktreeCommand::Place { placement },
+                identity.turn_id.clone(),
+            )
+            .await?;
+        let mut accepted = false;
+        let result = async {
+            while let Some(update) = updates.next().await {
+                match update? {
+                    WorktreeUpdate::Notice(notice) => {
+                        accepted = true;
+                        let level = if matches!(notice.status, GitPlacementStatus::Failed { .. }) {
+                            TalosTimelineNoticeLevel::Error
+                        } else {
+                            TalosTimelineNoticeLevel::Info
+                        };
+                        self.execution
+                            .publish_placement_notice(TimelineSystemNotice {
+                                identity: identity.clone(),
+                                occurred_at: chrono::Utc::now().timestamp(),
+                                notice: AgentSystemNotice {
+                                    level,
+                                    content: SystemNoticeContent::GitPlacement(notice),
+                                },
+                            })
+                            .await?;
+                    }
+                    WorktreeUpdate::Completed(result) => {
+                        let session = sessions.prepare_execution(session).await?;
+                        return sessions
+                            .build_prepared_agent_context(
+                                &session,
+                                identity,
+                                result.binding.map(|binding| binding.checkout_root),
+                            )
+                            .await;
+                    }
                 }
-                talos_logging::report_error(&error);
             }
+            Err(TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Worker placement ended without its result.",
+            ))
         }
-        let (updated, checkout) = applied?;
-        sessions
-            .build_prepared_agent_context(&updated, identity, Some(checkout))
-            .await
+        .await;
+        result.map_err(|error| {
+            if accepted {
+                WorkerPlacementAccepted::mark(error)
+            } else {
+                error
+            }
+        })
     }
 }
 
-fn notice(
-    identity: &AgentTurnRef,
-    operation_id: uuid::Uuid,
-    action: GitPlacementAction,
-    status: GitPlacementStatus,
-) -> TimelineSystemNotice {
-    let level = if matches!(&status, GitPlacementStatus::Failed { .. }) {
-        TalosTimelineNoticeLevel::Error
-    } else {
-        TalosTimelineNoticeLevel::Info
-    };
-    TimelineSystemNotice {
-        identity: identity.clone(),
-        occurred_at: chrono::Utc::now().timestamp(),
-        notice: AgentSystemNotice {
-            level,
-            content: SystemNoticeContent::GitPlacement(GitPlacementNotice {
-                operation_id: operation_id.to_string(),
-                action,
-                status,
-            }),
-        },
+/// A received Worker fact prevents rollback of its original product command.
+#[derive(Debug)]
+pub(crate) struct WorkerPlacementAccepted(TalosError);
+
+impl WorkerPlacementAccepted {
+    pub(super) fn mark(error: TalosError) -> TalosError {
+        let source = error.clone();
+        error.with_source(Self(source))
+    }
+
+    pub(crate) fn contains(error: &TalosError) -> bool {
+        let mut source = std::error::Error::source(error);
+        while let Some(current) = source {
+            if current.is::<Self>() {
+                return true;
+            }
+            source = current.source();
+        }
+        false
+    }
+}
+impl std::fmt::Display for WorkerPlacementAccepted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Worker placement was persisted before product admission.")
+    }
+}
+impl std::error::Error for WorkerPlacementAccepted {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
     }
 }

@@ -99,6 +99,7 @@ pub struct ToolContext {
     kernel_config: Option<Arc<AgentKernelConfig>>,
     agent_control: Option<Arc<dyn AgentControl>>,
     automation_control: Option<Arc<dyn AutomationControl>>,
+    worktree_control: Option<Arc<dyn crate::WorktreeControl>>,
     memory_reader: Option<Arc<dyn MemoryReader>>,
     image_store: Option<Arc<dyn crate::ToolImageStore>>,
     browser_uploads: Vec<talos_types::ToolInputFile>,
@@ -145,6 +146,7 @@ impl ToolContext {
             kernel_config,
             agent_control: None,
             automation_control: None,
+            worktree_control: None,
             memory_reader: None,
             image_store: None,
             browser_uploads: Vec::new(),
@@ -204,6 +206,14 @@ impl ToolContext {
 
     pub(crate) fn is_parallel_execution(&self) -> bool {
         self.parallel_execution
+    }
+
+    pub fn with_worktree_control(mut self, control: Arc<dyn crate::WorktreeControl>) -> Self {
+        self.worktree_control = Some(control);
+        self
+    }
+    pub fn worktree_control(&self) -> Option<Arc<dyn crate::WorktreeControl>> {
+        self.worktree_control.clone()
     }
 
     /// Attaches the application-owned child Session control port.

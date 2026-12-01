@@ -190,36 +190,7 @@ pub enum SystemNoticeContent {
     GitPlacement(GitPlacementNotice),
 }
 
-/// Product notice for a Git creation performed during Turn admission.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[ts(rename_all = "camelCase")]
-pub struct GitPlacementNotice {
-    pub operation_id: String,
-    pub action: GitPlacementAction,
-    pub status: GitPlacementStatus,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-pub enum GitPlacementAction {
-    Branch,
-    Worktree,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-#[ts(tag = "kind", rename_all = "camelCase")]
-pub enum GitPlacementStatus {
-    Started,
-    Succeeded {
-        branch: String,
-        checkout: Option<String>,
-    },
-    Failed {
-        error: talos_error::ApiError,
-    },
-}
+pub use talos_types::{GitPlacementAction, GitPlacementNotice, GitPlacementStatus};
 
 /// Nonfatal prompt assembly outcome, kept in execution order. The reviewed
 /// English message serves clients without localization; warning fields own UI

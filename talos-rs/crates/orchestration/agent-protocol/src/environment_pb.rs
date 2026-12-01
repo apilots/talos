@@ -19,7 +19,7 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::*;
 pub use worktree::{
     decode_git_checkout_result, decode_worktree_binding, decode_worktree_placement,
-    encode_git_checkout_result, encode_worktree_binding, encode_worktree_operation,
+    encode_git_checkout_result, encode_worktree_binding, encode_worktree_placement,
 };
 
 pub fn invalid() -> TalosError {

@@ -209,6 +209,24 @@ async fn open_test_application(database: &std::path::Path) -> TalosService {
             .await
             .unwrap(),
     );
+    let worker = Arc::new(
+        talos_store::execution::WorkerExecutionStore::open(
+            &database.with_extension("worker.sqlite"),
+        )
+        .await
+        .unwrap(),
+    );
+    let config = configured_test_config();
+    let environment = Arc::new(
+        crate::WorkerEnvironmentService::new(
+            Arc::new(std::sync::RwLock::new(config.clone())),
+            Some(std::env::temp_dir()),
+        )
+        .with_worktrees(Arc::new(crate::WorkerWorktreeService::new(
+            worker,
+            config.talos_paths().talos_home.clone(),
+        ))),
+    );
     let (service, _) = test_application_with_storage(
         Arc::new(TestAgentExecution {
             mode: TestAgentExecutionMode::Accepted,
@@ -219,8 +237,8 @@ async fn open_test_application(database: &std::path::Path) -> TalosService {
             compaction_usage: TokenUsage::default(),
             compaction_error: None,
         }),
-        configured_test_config(),
-        None,
+        config,
+        Some(environment),
         storage,
     )
     .await;
@@ -228,7 +246,7 @@ async fn open_test_application(database: &std::path::Path) -> TalosService {
 }
 
 #[tokio::test]
-async fn conversation_worktree_binding_survives_reopen_and_scopes_preview() {
+async fn worker_worktree_binding_survives_reopen_and_scopes_preview() {
     let temp = tempfile::tempdir().unwrap();
     let base = temp.path().canonicalize().unwrap();
     let repository = base.join("repository");
@@ -283,10 +301,12 @@ async fn conversation_worktree_binding_survives_reopen_and_scopes_preview() {
         .start_turn(
             &actor,
             request_source(),
-            start_turn_request(
-                session_id,
-                &format!("Bind existing worktree `{}`", unrelated_worktree.display()),
-            ),
+            StartTurnRequest {
+                git_placement: Some(GitPlacement::BindWorktree {
+                    checkout: unrelated_worktree.clone(),
+                }),
+                ..start_turn_request(session_id, "Inspect plan.md.")
+            },
             None,
         )
         .await
@@ -304,10 +324,12 @@ async fn conversation_worktree_binding_survives_reopen_and_scopes_preview() {
         .start_turn(
             &actor,
             request_source(),
-            start_turn_request(
-                session_id,
-                &format!("Bind existing worktree `{}`", checkout.display()),
-            ),
+            StartTurnRequest {
+                git_placement: Some(GitPlacement::BindWorktree {
+                    checkout: checkout.clone(),
+                }),
+                ..start_turn_request(session_id, "Inspect plan.md.")
+            },
             None,
         )
         .await
@@ -340,10 +362,10 @@ async fn conversation_worktree_binding_survives_reopen_and_scopes_preview() {
     );
     assert_eq!(
         reopened
-            .get_session(&actor, session_id)
+            .sessions
+            .resolve_working_directory(&record)
             .await
             .unwrap()
-            .current_directory
             .as_deref(),
         Some(checkout.as_path()),
     );

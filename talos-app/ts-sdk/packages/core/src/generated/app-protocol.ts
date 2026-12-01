@@ -1269,7 +1269,7 @@ export type TimelineEventPayload = { "type": "agent", "data": AgentEvent } | { "
 
 export type TimelineSystemNotice = { identity: AgentTurnRef, occurredAt: number, notice: AgentSystemNotice, };
 
-export type GitPlacementAction = "branch" | "worktree";
+export type GitPlacementAction = "branch" | "worktree" | "bind" | "remove";
 
 export type GitPlacementStatus = { "kind": "started" } | { "kind": "succeeded", branch: string, checkout: string | null, } | { "kind": "failed", error: ApiError, };
 

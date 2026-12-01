@@ -9,6 +9,7 @@ import "environment_skills.proto";
 import "environment_memory.proto";
 import "harness.proto";
 import "types.proto";
+import "resources.proto";
 message WorkerEnvironmentContext {
   string user_id = 1;
   optional string username = 2;
@@ -159,9 +160,6 @@ message WorktreeBinding {
 message GitCreateBranch { string name = 1; optional string base_ref = 2; }
 message GitCreateWorktree { optional string base_ref = 1; }
 message PlaceGitCheckoutParams {
-  string directory = 1;
-  optional string expected_common_directory = 2;
-  string operation_id = 3;
   oneof placement {
     string checkout_branch = 4;
     GitCreateBranch create_branch = 5;
@@ -169,18 +167,28 @@ message PlaceGitCheckoutParams {
     string bind_worktree = 7;
   }
 }
-message SessionWorktreeRequest {
-  reserved 3, 4;
-  reserved "bind", "create_from_origin_main";
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  oneof operation {
-    WorktreeBinding verify = 5;
-    PlaceGitCheckoutParams place = 6;
+message WorkerWorktreeOperation {
+  string session_id = 1;
+  string operation_id = 2;
+  optional string directory = 3;
+  AgentCaller caller = 4;
+  oneof action {
+    bool read = 5;
+    bool list = 6;
+    PlaceGitCheckoutParams place = 7;
+    RemoveWorktree remove = 8;
   }
 }
-message SessionWorktreeResponse {
-  oneof result { WorktreeBinding binding = 1; Failure failure = 2; }
+message RemoveWorktree { string checkout = 1; bool delete_branch = 2; }
+message WorktreeOperationRequest {
+  NodeAuth auth = 1;
+  WorkerEnvironmentContext context = 2;
+  WorkerWorktreeOperation params = 3;
+}
+message WorktreeEntry { string checkout = 1; optional string branch = 2; optional string session_id = 3; }
+message WorktreeResult { WorktreeBinding binding = 1; repeated WorktreeEntry worktrees = 2; }
+message WorktreeOperationResponse {
+  oneof update { GitPlacementNotice notice = 1; WorktreeResult completed = 2; Failure failure = 3; }
 }
 enum GitBranchKind {
   GIT_BRANCH_KIND_UNSPECIFIED = 0;
@@ -419,8 +427,8 @@ service WorkerEnvironmentRpc {
   rpc ReadDirectory(ReadDirectoryRequest) returns (ReadDirectoryResponse);
   rpc CreateDirectory(CreateDirectoryRequest) returns (CreateDirectoryResponse);
   rpc GetProjectStatus(GetProjectStatusRequest) returns (GetProjectStatusResponse);
+  rpc WorktreeOperation(WorktreeOperationRequest) returns (stream WorktreeOperationResponse);
   rpc GitCheckout(GitCheckoutRequest) returns (GitCheckoutResponse);
-  rpc SessionWorktree(SessionWorktreeRequest) returns (SessionWorktreeResponse);
   rpc ValidateProjectDirectory(ValidateProjectDirectoryRequest) returns (ValidateProjectDirectoryResponse);
 }
 

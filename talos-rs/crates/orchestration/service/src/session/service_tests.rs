@@ -177,10 +177,6 @@ impl SessionStore for RecordingSessionStore {
             SessionRecordPatch::Pinned(pinned) => {
                 stored.pinned = pinned;
             }
-            SessionRecordPatch::Worktree(binding) => {
-                stored.worktree_binding = Some(binding);
-                stored.last_activity = params.last_activity;
-            }
         }
         Ok(Some(stored.clone()))
     }
@@ -340,7 +336,8 @@ async fn agent_context_is_built_once_from_session_authorities() {
         Arc::new(MockSessionStore::new()),
         Arc::new(MockProjectStore::new().with_project(project_record("project-1", "user-1"))),
         config,
-    );
+    )
+    .await;
     let mut session = service
         .create_session(create_session_params(source(), "agent-1", None))
         .await
@@ -396,7 +393,8 @@ async fn create_session_without_selection_uses_global_default() {
         Arc::new(MockSessionStore::new()),
         Arc::new(MockProjectStore::new()),
         base_config,
-    );
+    )
+    .await;
     let session = service
         .create_session(create_session_params(source(), "default", None))
         .await
@@ -420,7 +418,8 @@ async fn create_session_persists_configured_default_reasoning_effort() {
         Arc::new(MockSessionStore::new()),
         Arc::new(MockProjectStore::new()),
         config,
-    );
+    )
+    .await;
 
     let session = service
         .create_session(create_session_params(source(), "default", None))
@@ -446,7 +445,8 @@ async fn create_session_resolves_configured_permission_mode() {
         Arc::new(MockSessionStore::new()),
         Arc::new(MockProjectStore::new()),
         config,
-    );
+    )
+    .await;
 
     let session = service
         .create_session(create_session_params(source(), "default", None))
@@ -476,7 +476,8 @@ async fn create_session_permission_override_wins_over_configured_default() {
         Arc::new(MockSessionStore::new()),
         Arc::new(MockProjectStore::new()),
         config,
-    );
+    )
+    .await;
     let mut params = create_session_params(source(), "default", None);
     params.conf = Some(SessionConf {
         model_selection: None,
@@ -610,7 +611,8 @@ async fn create_session_persists_one_model_selection_in_conf() {
         store.clone(),
         Arc::new(MockProjectStore::new()),
         base_config,
-    );
+    )
+    .await;
     let mut params = create_session_params(source(), "default", None);
     params.conf = Some(SessionConf {
         model_selection: Some(ModelSelection::without_reasoning(ModelRef {
@@ -641,7 +643,8 @@ async fn existing_session_keeps_persisted_selection_when_default_changes() {
     let base_config = config_with_model("anthropic", "old-default");
     let store = Arc::new(RecordingSessionStore::default());
     let mut service =
-        crate::test_support::session_service(store, Arc::new(MockProjectStore::new()), base_config);
+        crate::test_support::session_service(store, Arc::new(MockProjectStore::new()), base_config)
+            .await;
 
     let original = service
         .create_session(create_session_params(source(), "default", None))
@@ -663,7 +666,8 @@ async fn existing_session_keeps_persisted_selection_when_default_changes() {
     service.coordinator = crate::test_support::with_environment(
         Arc::new(crate::test_support::NoopAgentCoordinator),
         reloaded_config,
-    );
+    )
+    .await;
 
     let reloaded = service
         .load_record(&original.id)
@@ -684,7 +688,8 @@ async fn session_without_explicit_model_selection_is_rejected_without_writing() 
         store.clone(),
         Arc::new(MockProjectStore::new()),
         config_with_model("anthropic", "current-model"),
-    );
+    )
+    .await;
     service
         .create_session(create_session_params(source(), "default", None))
         .await
@@ -715,7 +720,8 @@ async fn create_session_preserves_required_default_workspace_binding() {
         Arc::new(MockSessionStore::new()),
         Arc::new(MockProjectStore::new()),
         config_with_model("anthropic", "claude-3-5-sonnet"),
-    );
+    )
+    .await;
 
     let session = service
         .create_session(CreateSessionParams {
@@ -742,7 +748,8 @@ async fn create_session_uses_a_non_default_configured_workspace_definition() {
         Arc::new(MockSessionStore::new()),
         Arc::new(MockProjectStore::new()),
         config,
-    );
+    )
+    .await;
 
     let session = service
         .create_session(CreateSessionParams {
@@ -768,7 +775,8 @@ async fn create_session_rejects_an_empty_workspace_binding() {
         Arc::new(MockSessionStore::new()),
         Arc::new(MockProjectStore::new()),
         config_with_model("anthropic", "claude-3-5-sonnet"),
-    );
+    )
+    .await;
 
     let error = service
         .create_session(CreateSessionParams {
@@ -789,7 +797,8 @@ async fn create_session_persists_an_optional_owned_project_binding() {
         store.clone(),
         Arc::new(projects),
         config_with_model("anthropic", "claude-3-5-sonnet"),
-    );
+    )
+    .await;
     let mut params = create_session_params(source(), "default", None);
     params.project_id = Some("project-1".to_string());
 
@@ -810,7 +819,8 @@ async fn create_session_rejects_missing_or_cross_user_project_bindings() {
         store.clone(),
         Arc::new(projects),
         config_with_model("anthropic", "claude-3-5-sonnet"),
-    );
+    )
+    .await;
 
     for project_id in ["missing", "project-1"] {
         let mut params = create_session_params(source(), "default", None);
@@ -828,7 +838,8 @@ async fn reset_clears_the_complete_session_history_summary() {
         store.clone(),
         Arc::new(MockProjectStore::new()),
         config_with_model("anthropic", "current-model"),
-    );
+    )
+    .await;
     let session = service
         .create_session(create_session_params(source(), "default", None))
         .await
@@ -874,7 +885,8 @@ async fn model_selection_change_preserves_usage() {
         store.clone(),
         Arc::new(MockProjectStore::new()),
         config,
-    );
+    )
+    .await;
     let session = service
         .create_session(create_session_params(source(), "default", None))
         .await
@@ -914,7 +926,8 @@ async fn compaction_usage_preserves_the_measured_context_snapshot() {
         store.clone(),
         Arc::new(MockProjectStore::new()),
         config_with_model("anthropic", "current-model"),
-    );
+    )
+    .await;
     let session = service
         .create_session(create_session_params(source(), "default", None))
         .await
@@ -958,7 +971,8 @@ async fn ordinary_delete_rejects_a_subagent_session() {
         store.clone(),
         Arc::new(MockProjectStore::new()),
         config_with_model("anthropic", "current-model"),
-    );
+    )
+    .await;
     let child = service
         .create_subagent_session(
             create_session_params(source(), "default", None),
@@ -998,7 +1012,8 @@ async fn existing_control_plane_workspace_is_not_an_implicit_working_directory()
         Arc::new(MockSessionStore::new()),
         Arc::new(MockProjectStore::new()),
         config,
-    );
+    )
+    .await;
     let session = service
         .create_session(create_session_params(source(), "agent-1", None))
         .await

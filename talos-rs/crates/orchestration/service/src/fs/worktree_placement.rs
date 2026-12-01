@@ -8,7 +8,7 @@ pub(crate) fn managed_branch_name(operation_id: uuid::Uuid) -> String {
     format!("talos/{}", operation_id.simple())
 }
 
-pub(super) async fn place(
+pub(crate) async fn place(
     home: &Path,
     directory: &Path,
     expected_common_directory: Option<&Path>,
@@ -147,4 +147,4 @@ async fn mutate(directory: &Path, operation: &[&str]) -> TalosResult<()> {
 
 #[cfg(test)]
 #[path = "worktree_placement_tests.rs"]
-pub(super) mod tests;
+pub(in crate::fs) mod tests;

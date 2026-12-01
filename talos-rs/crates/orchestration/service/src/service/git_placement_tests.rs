@@ -99,17 +99,14 @@ async fn git_context_is_scoped_to_the_project_owner_and_uses_the_session_checkou
         .load_session(&actor, session_id)
         .await
         .unwrap();
-    service
-        .sessions
-        .apply_git_placement(
-            &session,
-            GitPlacement::BindWorktree {
-                checkout: linked.clone(),
-            },
-            uuid::Uuid::new_v4(),
-        )
-        .await
-        .unwrap();
+    place(
+        &service,
+        &session,
+        GitPlacement::BindWorktree {
+            checkout: linked.clone(),
+        },
+    )
+    .await;
     let context = service
         .read_git_checkout(
             &actor,
@@ -236,116 +233,152 @@ async fn failed_branch_creation_keeps_checkout_and_one_terminal_notice_on_retry(
 }
 
 #[tokio::test]
-async fn placement_conflict_discards_the_new_session_without_a_timeline() {
-    let temp = tempfile::tempdir().unwrap();
-    let repository = temp.path().canonicalize().unwrap().join("repository");
-    initialize_repository(&repository);
-    let (service, _) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
-        configured_test_config(),
-    )
-    .await;
-    let actor = Actor::regular("placement-conflict-owner");
-    let session_id = "placement-conflict-new";
-    let mut request = start_turn_request(session_id, "Use a new worktree.");
-    request.current_directory = Some(repository);
-    request.git_placement = Some(GitPlacement::CheckoutBranch {
-        name: "main".into(),
-    });
-    let error = service
-        .start_turn(&actor, request_source(), request, None)
-        .await
-        .unwrap_err();
-    assert!(error.is_code(talos_error::ErrorCode::Conflict));
-    assert!(service
-        .get_session(&actor, session_id)
-        .await
-        .unwrap_err()
-        .is_code(talos_error::ErrorCode::ResourceNotFound));
-}
-
-#[tokio::test]
-async fn implicit_worktree_retry_finishes_the_notice_after_binding() {
+async fn worker_receipt_recovers_a_missing_product_result_notice() {
     use talos_agent_api::GitPlacementStatus;
     use talos_storage::Storage;
 
+    for stage in ["started", "finished"] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let repository = root.join("repository");
+        initialize_repository(&repository);
+        let config = configured_test_config()
+            .with_runtime_paths(talos_config::TalosPaths::from_home(root.join(".talos")));
+        let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+        let (service, _) = test_application_with_storage(
+            Arc::new(TestAgentExecution {
+                mode: TestAgentExecutionMode::Accepted,
+            }),
+            Arc::new(TestAgentCoordinator {
+                cancel_mode: TestCancelMode::Cancelled,
+                cancelled_turn_ids: Arc::new(Mutex::new(Vec::new())),
+                compaction_usage: TokenUsage::default(),
+                compaction_error: None,
+            }),
+            config,
+            None,
+            storage.clone(),
+        )
+        .await;
+        storage
+            .execute(
+                &format!(
+                    "CREATE TRIGGER fail_placement_result BEFORE INSERT ON agent_events
+         WHEN NEW.placement_stage = '{stage}'
+         BEGIN SELECT RAISE(FAIL, 'placement result unavailable'); END"
+                ),
+                &[],
+            )
+            .await
+            .unwrap();
+        let actor = Actor::regular("worktree-retry-owner");
+        let session_id = "retry-bound-worktree";
+        if stage == "finished" {
+            service
+                .create_session(
+                    &actor,
+                    create_session_params(session_id, request_source(), Some(repository.clone())),
+                )
+                .await
+                .unwrap();
+        }
+        let key = "worktree-retry";
+        let mut request = start_turn_request(session_id, "Implement the change.");
+        request.current_directory = Some(repository.clone());
+        request.git_placement = Some(GitPlacement::CreateWorktree { base_ref: None });
+        service
+            .start_turn(&actor, request_source(), request.clone(), Some(key.into()))
+            .await
+            .unwrap_err();
+        let checkout = service
+            .read_git_checkout(
+                &actor,
+                GitCheckoutRequest {
+                    source: GitCheckoutSource::Session {
+                        session_id: session_id.into(),
+                    },
+                },
+            )
+            .await
+            .unwrap()
+            .checkout
+            .expect("the first attempt bound its worktree")
+            .checkout_root;
+        assert_ne!(checkout, repository.to_str().unwrap());
+        storage
+            .execute("DROP TRIGGER fail_placement_result", &[])
+            .await
+            .unwrap();
+
+        service
+            .start_turn(&actor, request_source(), request, Some(key.into()))
+            .await
+            .unwrap();
+        let (notices, _) = git_timeline(&service, session_id).await;
+        assert!(matches!(notices.as_slice(), [
+        GitPlacementStatus::Started,
+        GitPlacementStatus::Succeeded { checkout: Some(path), .. },
+    ] if path == &checkout));
+    }
+}
+
+#[tokio::test]
+async fn failed_agent_admission_retries_the_committed_worktree_without_allocating_another() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let repository = root.join("repository");
     initialize_repository(&repository);
     let config = configured_test_config()
         .with_runtime_paths(talos_config::TalosPaths::from_home(root.join(".talos")));
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    let (service, _) = test_application_with_storage(
+    let (service, _) = test_application(
         Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
-        Arc::new(TestAgentCoordinator {
-            cancel_mode: TestCancelMode::Cancelled,
-            cancelled_turn_ids: Arc::new(Mutex::new(Vec::new())),
-            compaction_usage: TokenUsage::default(),
-            compaction_error: None,
+            mode: TestAgentExecutionMode::StartFailed,
         }),
         config,
-        None,
-        storage.clone(),
     )
     .await;
-    storage
-        .execute(
-            "CREATE TRIGGER fail_placement_result BEFORE INSERT ON agent_events
-         WHEN NEW.placement_stage = 'finished'
-         BEGIN SELECT RAISE(FAIL, 'placement result unavailable'); END",
-            &[],
-        )
-        .await
-        .unwrap();
-    let actor = Actor::regular("worktree-retry-owner");
-    let session_id = "retry-bound-worktree";
-    service
-        .create_session(
-            &actor,
-            create_session_params(session_id, request_source(), Some(repository.clone())),
-        )
-        .await
-        .unwrap();
-    let key = "worktree-retry";
-    let request = start_turn_request(session_id, "Use a worktree to implement the change.");
-    service
-        .start_turn(&actor, request_source(), request.clone(), Some(key.into()))
-        .await
-        .unwrap_err();
-    let checkout = service
-        .read_git_checkout(
-            &actor,
-            GitCheckoutRequest {
-                source: GitCheckoutSource::Session {
-                    session_id: session_id.into(),
+    let actor = Actor::regular("worktree-owner");
+    let mut request = start_turn_request("worktree-admission-retry", "Implement the change.");
+    request.current_directory = Some(repository.clone());
+    request.git_placement = Some(GitPlacement::CreateWorktree { base_ref: None });
+    let mut first_checkout = None;
+    for _ in 0..2 {
+        service
+            .start_turn(
+                &actor,
+                request_source(),
+                request.clone(),
+                Some("placement-retry".into()),
+            )
+            .await
+            .unwrap_err();
+        let checkout = service
+            .read_git_checkout(
+                &actor,
+                GitCheckoutRequest {
+                    source: GitCheckoutSource::Session {
+                        session_id: request.session_id.clone(),
+                    },
                 },
-            },
-        )
-        .await
-        .unwrap()
-        .checkout
-        .expect("the first attempt bound its worktree")
-        .checkout_root;
-    assert_ne!(checkout, repository.to_str().unwrap());
-    storage
-        .execute("DROP TRIGGER fail_placement_result", &[])
-        .await
-        .unwrap();
-
-    service
-        .start_turn(&actor, request_source(), request, Some(key.into()))
-        .await
-        .unwrap();
-    let (notices, _) = git_timeline(&service, session_id).await;
-    assert!(matches!(notices.as_slice(), [
-        GitPlacementStatus::Started,
-        GitPlacementStatus::Succeeded { checkout: Some(path), .. },
-    ] if path == &checkout));
+            )
+            .await
+            .unwrap()
+            .checkout
+            .unwrap()
+            .checkout_root;
+        if let Some(first) = &first_checkout {
+            assert_eq!(&checkout, first);
+        } else {
+            first_checkout = Some(checkout);
+        }
+    }
+    assert_eq!(
+        git(&repository, &["worktree", "list", "--porcelain"])
+            .matches("worktree ")
+            .count(),
+        2
+    );
+    assert_eq!(git_timeline(&service, &request.session_id).await.0.len(), 2);
 }
 
 async fn git_timeline(
@@ -379,7 +412,7 @@ async fn git_timeline(
 }
 
 #[tokio::test]
-async fn cli_conversation_rebinds_an_idle_session_to_a_named_checkout_from_selected_ref() {
+async fn typed_request_rebinds_an_idle_session_to_a_named_checkout_from_selected_ref() {
     let temp = tempfile::tempdir().unwrap();
     let base = temp.path().canonicalize().unwrap();
     let remote = base.join("remote");
@@ -438,21 +471,18 @@ async fn cli_conversation_rebinds_an_idle_session_to_a_named_checkout_from_selec
         .load_session(&actor, session_id)
         .await
         .unwrap();
-    service
-        .sessions
-        .apply_git_placement(
-            &old_session,
-            GitPlacement::BindWorktree {
-                checkout: old_checkout.clone(),
-            },
-            uuid::Uuid::new_v4(),
-        )
-        .await
-        .unwrap();
-    let request = start_turn_request(
-        session_id,
-        "Create a new worktree from origin/main, then open plan.md.",
-    );
+    place(
+        &service,
+        &old_session,
+        GitPlacement::BindWorktree {
+            checkout: old_checkout.clone(),
+        },
+    )
+    .await;
+    let mut request = start_turn_request(session_id, "Open plan.md.");
+    request.git_placement = Some(GitPlacement::CreateWorktree {
+        base_ref: Some("refs/remotes/origin/main".into()),
+    });
     service
         .start_turn(&actor, source, request, None)
         .await
@@ -462,7 +492,12 @@ async fn cli_conversation_rebinds_an_idle_session_to_a_named_checkout_from_selec
         .load_session(&actor, session_id)
         .await
         .unwrap();
-    let binding = record.worktree_binding.unwrap();
+    let binding = service
+        .sessions
+        .worker_worktree_binding(&record)
+        .await
+        .unwrap()
+        .unwrap();
     assert!(binding
         .checkout_root
         .starts_with(talos_home.join("worktrees")));
@@ -529,4 +564,24 @@ async fn registered_office_preview_rejects_an_unavailable_selected_worker() {
     assert!(result
         .unwrap_err()
         .is_code(talos_error::ErrorCode::ResourceNotFound));
+}
+
+async fn place(
+    service: &TalosService,
+    session: &talos_store::session::SessionRecord,
+    placement: GitPlacement,
+) {
+    use futures_util::StreamExt;
+    let mut updates = service
+        .sessions
+        .worktree_updates(
+            session,
+            WorktreeCommand::Place { placement },
+            uuid::Uuid::new_v4().to_string(),
+        )
+        .await
+        .unwrap();
+    while let Some(update) = updates.next().await {
+        update.unwrap();
+    }
 }

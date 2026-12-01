@@ -9,6 +9,7 @@ use agent_protocol::{
     WorkerEnvironmentContext, WorkerPluginChange, WorkerPluginInstall, WorkerPluginPrepared,
     WorkerPluginUpdate,
 };
+use futures_util::StreamExt;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::*;
@@ -667,6 +668,68 @@ impl WorkerEnvironment for AgentEnvironmentClient {
             )
         })
     }
+    fn worktree(
+        &self,
+        context: WorkerEnvironmentContext,
+        request: talos_types::WorktreeRequest,
+    ) -> AgentFuture<
+        '_,
+        TalosResult<
+            futures_util::stream::BoxStream<'static, TalosResult<talos_types::WorktreeUpdate>>,
+        >,
+    > {
+        Box::pin(async move {
+            use agent_protocol::environment_worktree_operation_pb as worktree_wire;
+            let request = pb::WorktreeOperationRequest {
+                auth: Some(node_pb::encode_auth(self.auth.clone())),
+                context: Some(wire::encode_context(context)),
+                params: Some(worktree_wire::encode_worktree_request(request)?),
+            };
+            let updates: futures_util::stream::BoxStream<
+                'static,
+                TalosResult<pb::WorktreeOperationResponse>,
+            > = match &self.transport {
+                HarnessTransport::Direct(channel) => {
+                    let response =
+                        pb::worker_environment_rpc_client::WorkerEnvironmentRpcClient::new(
+                            channel.clone(),
+                        )
+                        .worktree_operation(Request::new(request))
+                        .await
+                        .map_err(crate::decode_rpc_status)?;
+                    Box::pin(
+                        response
+                            .into_inner()
+                            .map(|update| update.map_err(crate::decode_rpc_status)),
+                    )
+                }
+                HarnessTransport::Outbound(connection) => {
+                    let stream = connection
+                        .invoke(
+                            tokio_stream::once(pb::worker_rpc_call::Request::WorktreeOperation(
+                                Box::new(request),
+                            )),
+                            120_000,
+                            RequestMode::Streaming,
+                        )
+                        .await
+                        .map_err(crate::decode_rpc_status)?;
+                    Box::pin(stream.stream.map(|reply| {
+                        match reply.map_err(crate::decode_rpc_status)? {
+                            pb::worker_rpc_result::Response::WorktreeOperation(update) => {
+                                Ok(*update)
+                            }
+                            _ => Err(wire::invalid()),
+                        }
+                    }))
+                }
+            };
+            Ok(Box::pin(
+                updates.map(|update| update.and_then(worktree_wire::decode_worktree_update)),
+            ) as futures_util::stream::BoxStream<'static, _>)
+        })
+    }
+
     fn git_checkout(
         &self,
         context: WorkerEnvironmentContext,
@@ -685,28 +748,6 @@ impl WorkerEnvironment for AgentEnvironmentClient {
                 git_checkout_response,
                 CheckoutResult,
                 decode_git_checkout_result
-            )
-        })
-    }
-
-    fn session_worktree(
-        &self,
-        context: WorkerEnvironmentContext,
-        request: agent_protocol::WorkerWorktreeRequest,
-    ) -> AgentFuture<'_, TalosResult<talos_types::SessionWorktreeBinding>> {
-        Box::pin(async move {
-            invoke!(
-                self,
-                session_worktree,
-                SessionWorktree,
-                pb::SessionWorktreeRequest {
-                    auth: Some(node_pb::encode_auth(self.auth.clone())),
-                    context: Some(wire::encode_context(context)),
-                    operation: Some(wire::encode_worktree_operation(request)?)
-                },
-                session_worktree_response,
-                Binding,
-                decode_worktree_binding
             )
         })
     }

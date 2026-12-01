@@ -105,7 +105,11 @@ impl AgentExecutionStore for RecordingAgentExecutionStore {
         Err(out_of_scope())
     }
 
-    async fn release_command(&self, _lease: CommandLease) -> TalosResult<()> {
+    async fn release_command(
+        &self,
+        _lease: CommandLease,
+        _disposition: talos_store::session::CommandRelease,
+    ) -> TalosResult<()> {
         Err(out_of_scope())
     }
 

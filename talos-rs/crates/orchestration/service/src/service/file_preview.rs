@@ -133,10 +133,12 @@ impl TalosService {
                         SessionPreviewScope::Absolute,
                     )
                 } else {
-                    (
-                        self.sessions.resolve_working_directory(&session).await?,
-                        SessionPreviewScope::Relative(session.worktree_binding),
-                    )
+                    let binding = self.sessions.worker_worktree_binding(&session).await?;
+                    let directory = match &binding {
+                        Some(binding) => Some(binding.checkout_root.clone()),
+                        None => self.sessions.resolve_unbound_directory(&session).await?,
+                    };
+                    (directory, SessionPreviewScope::Relative(binding))
                 };
                 let root = directory.unwrap_or(saved.workspace.root);
                 let resource = environment
@@ -369,13 +371,14 @@ impl TalosService {
         scope: &SessionPreviewScope,
     ) -> TalosResult<()> {
         let session = self.access.load_session(actor, session_id).await?;
-        if matches!(scope, SessionPreviewScope::Relative(authorized)
-            if authorized.as_ref() != session.worktree_binding.as_ref())
-        {
-            return Err(TalosError::new(
-                ErrorCode::PermissionDenied,
-                "The Session working directory changed. Open the file again.",
-            ));
+        if let SessionPreviewScope::Relative(authorized) = scope {
+            let current = self.sessions.worker_worktree_binding(&session).await?;
+            if *authorized != current {
+                return Err(TalosError::new(
+                    ErrorCode::PermissionDenied,
+                    "The Session working directory changed. Open the file again.",
+                ));
+            }
         }
         Ok(())
     }
