@@ -130,7 +130,6 @@ impl ComputerDirectory {
             info.health = NodeHealth::Unknown;
             info.available = false;
             info.lease_expires_at = None;
-            info.last_heartbeat_at = None;
         }
         Ok(())
     }

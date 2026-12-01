@@ -182,27 +182,9 @@ impl TalosApplicationAdapter {
             | ClientRequestParams::DesktopWorkerEnroll(_) => {
                 Err(ApiError::new(ErrorCode::InvalidRequest))
             }
-            ClientRequestParams::SyncMetrics(_) => to_value(
+            ClientRequestParams::ComputerLocal(_) => to_value(
                 self.app
-                    .sync_metrics(actor)
-                    .await
-                    .map_err(talos_error_to_api_error)?,
-            ),
-            ClientRequestParams::SyncStatus(_) => to_value(
-                self.app
-                    .sync_status(actor)
-                    .await
-                    .map_err(talos_error_to_api_error)?,
-            ),
-            ClientRequestParams::SyncEnable(params) => to_value(
-                self.app
-                    .enable_sync(actor, params)
-                    .await
-                    .map_err(talos_error_to_api_error)?,
-            ),
-            ClientRequestParams::SyncDisable(_) => to_value(
-                self.app
-                    .disable_sync(actor)
+                    .local_computer(actor)
                     .await
                     .map_err(talos_error_to_api_error)?,
             ),

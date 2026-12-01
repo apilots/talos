@@ -1,29 +1,18 @@
 //! Management-host product controls; business ownership remains in the original Services.
 use crate::Actor;
 use agent_protocol::AgentFuture;
-use std::sync::{Arc, Weak};
+use std::sync::Weak;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_types::{SyncEnableRequest, SyncStatusResponse};
+use talos_types::LocalComputerResponse;
 
 /// Installed by the management host. Pure Worker processes do not implement this port.
-/// Credentials are verified by the original AuthService, never by sync metadata.
+/// Credentials are verified by the original AuthService, using the current account.
 pub trait ManagementHost: Send + Sync {
     /// Resume the account's owned lifecycle after startup/login authentication.
     /// Snapshot reads must not initialize or repair remote resources.
     fn resume(&self, actor: &Actor);
     /// Explicit login may reuse a credential that was suspended on this host.
     fn resume_login(&self, actor: &Actor);
-    fn metrics<'a>(
-        &'a self,
-        actor: &'a Actor,
-    ) -> AgentFuture<'a, TalosResult<talos_types::SyncMetricsResponse>>;
-    fn status<'a>(&'a self, actor: &'a Actor) -> AgentFuture<'a, TalosResult<SyncStatusResponse>>;
-    fn enable<'a>(
-        &'a self,
-        actor: &'a Actor,
-        request: SyncEnableRequest,
-    ) -> AgentFuture<'a, TalosResult<SyncStatusResponse>>;
-    fn disable<'a>(&'a self, actor: &'a Actor) -> AgentFuture<'a, TalosResult<SyncStatusResponse>>;
     fn suspend<'a>(&'a self, actor: &'a Actor) -> AgentFuture<'a, TalosResult<()>>;
     fn connect_computer<'a>(
         &'a self,
@@ -53,7 +42,7 @@ impl super::TalosService {
         if let Some(host) = self
             .management_host
             .read()
-            .expect("sync management lock")
+            .expect("management host lock")
             .as_ref()
             .and_then(Weak::upgrade)
         {
@@ -64,7 +53,7 @@ impl super::TalosService {
         if let Some(host) = self
             .management_host
             .read()
-            .expect("sync management lock")
+            .expect("management host lock")
             .as_ref()
             .and_then(Weak::upgrade)
         {
@@ -73,25 +62,7 @@ impl super::TalosService {
     }
     /// A weak port prevents the host's resource callbacks retaining their own Service.
     pub fn set_management_host(&self, host: Weak<dyn ManagementHost>) {
-        *self.management_host.write().expect("sync management lock") = Some(host);
-    }
-    fn sync_host(&self) -> TalosResult<Arc<dyn ManagementHost>> {
-        self.management_host
-            .read()
-            .expect("sync management lock")
-            .as_ref()
-            .and_then(Weak::upgrade)
-            .ok_or_else(|| {
-                TalosError::new(
-                    ErrorCode::ServiceUnavailable,
-                    "Management synchronization is unavailable.",
-                )
-            })
-    }
-    /// The host verifies explicit local consent before calling this original Store operation.
-    pub async fn claim_local_history(&self, user_id: &str) -> TalosResult<()> {
-        let _guard = self.execution_gate.for_node("embedded").write_owned().await;
-        self.sessions.claim_local_history(user_id).await
+        *self.management_host.write().expect("management host lock") = Some(host);
     }
     pub(crate) async fn session_for_client(
         &self,
@@ -102,7 +73,7 @@ impl super::TalosService {
             let host = self
                 .management_host
                 .read()
-                .expect("sync management lock")
+                .expect("management host lock")
                 .as_ref()
                 .and_then(Weak::upgrade);
             if let Some(host) = host {
@@ -122,7 +93,7 @@ impl super::TalosService {
             let host = self
                 .management_host
                 .read()
-                .expect("sync management lock")
+                .expect("management host lock")
                 .as_ref()
                 .and_then(Weak::upgrade);
             if let Some(host) = host {
@@ -133,25 +104,21 @@ impl super::TalosService {
         }
         Ok(info)
     }
-    pub async fn sync_metrics(
-        &self,
-        actor: &Actor,
-    ) -> TalosResult<talos_types::SyncMetricsResponse> {
-        self.sync_host()?.metrics(actor).await
+    /// Report only the current host identity authorized for this caller.
+    pub async fn local_computer(&self, actor: &Actor) -> TalosResult<LocalComputerResponse> {
+        let host = self
+            .management_host
+            .read()
+            .expect("management host lock")
+            .as_ref()
+            .and_then(Weak::upgrade);
+        let node_id = match host {
+            Some(host) => host.local_computer(actor).await?,
+            None => None,
+        };
+        Ok(LocalComputerResponse { node_id })
     }
-    pub async fn sync_status(&self, actor: &Actor) -> TalosResult<SyncStatusResponse> {
-        self.sync_host()?.status(actor).await
-    }
-    pub async fn enable_sync(
-        &self,
-        actor: &Actor,
-        request: SyncEnableRequest,
-    ) -> TalosResult<SyncStatusResponse> {
-        self.sync_host()?.enable(actor, request).await
-    }
-    pub async fn disable_sync(&self, actor: &Actor) -> TalosResult<SyncStatusResponse> {
-        self.sync_host()?.disable(actor).await
-    }
+
     pub async fn list_computers(
         &self,
         actor: &Actor,
@@ -160,7 +127,7 @@ impl super::TalosService {
         let host = self
             .management_host
             .read()
-            .expect("sync management lock")
+            .expect("management host lock")
             .as_ref()
             .and_then(Weak::upgrade);
         let excluded = match &host {
@@ -198,7 +165,7 @@ impl super::TalosService {
         let host = self
             .management_host
             .read()
-            .expect("sync management lock")
+            .expect("management host lock")
             .as_ref()
             .and_then(Weak::upgrade);
         let node_id = match host {
@@ -218,7 +185,7 @@ impl super::TalosService {
         let host = self
             .management_host
             .read()
-            .expect("sync management lock")
+            .expect("management host lock")
             .as_ref()
             .and_then(Weak::upgrade);
         // Directory inspection must work offline and never opens an execution connection.
@@ -256,7 +223,7 @@ impl super::TalosService {
         let host = self
             .management_host
             .read()
-            .expect("sync management lock")
+            .expect("management host lock")
             .as_ref()
             .and_then(Weak::upgrade);
         match host {
@@ -264,11 +231,11 @@ impl super::TalosService {
             None => Ok(info),
         }
     }
-    pub async fn suspend_account_sync(&self, actor: &Actor) -> TalosResult<()> {
+    pub async fn suspend_account_host(&self, actor: &Actor) -> TalosResult<()> {
         let host = self
             .management_host
             .read()
-            .expect("sync management lock")
+            .expect("management host lock")
             .as_ref()
             .and_then(Weak::upgrade);
         if let Some(host) = host {
@@ -298,7 +265,7 @@ impl super::TalosService {
         let host = self
             .management_host
             .read()
-            .expect("sync management lock")
+            .expect("management host lock")
             .as_ref()
             .and_then(Weak::upgrade);
         let node_id = match host {

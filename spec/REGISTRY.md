@@ -37,13 +37,13 @@ This file owns spec ID allocation. Update it in the same change that creates, ar
 | feat-048 | [Custom provider connections and model selection](feat-048-custom-llm-providers/design.md) | implemented |
 | fix-009 | [Bounded tool results and Bash output logs](fix-009-bash-output-logs/design.md) | active |
 | fix-008 | [MCP exit cleanup on Darwin](fix-008-mcp-exit-cleanup/design.md) | implemented |
-| fix-007 | [Log noise and Sync ACK overhead](fix-007-log-sync-overhead/design.md) | implemented |
+| fix-007 | [Log noise and Sync ACK overhead](fix-007-log-sync-overhead/design.md) | retired with Sync |
 | feat-047 | [Built-in browser MCP and Docker Worker desktop](feat-047-browser-computer-desktop/design.md) | active |
 | feat-046 | [Computer registration deletion](feat-046-computer-registration-deletion/design.md) | implemented |
 | feat-045 | [Computer topology](feat-045-computer-topology/design.md) | implemented — [review and acceptance evidence](https://github.com/apilots/talos/pull/28) |
 | feat-042 | `feat-042-distributed-agent-execution` | implemented |
 | feat-043 | `feat-043-computer-workspace` | implemented |
-| feat-044 | [Talos integration](feat-044-talos-sync/design.md); [independent Sync](https://github.com/apilots/talos-sync/blob/2009733813c9a5416a8b1530580809af1385ec75/spec/feat-044-talos-sync/design.md) | implemented — [acceptance](feat-044-talos-sync/verification-account-sdk.md) |
+| feat-044 | [Talos integration](feat-044-talos-sync/design.md); [independent Sync](https://github.com/apilots/talos-sync/blob/2009733813c9a5416a8b1530580809af1385ec75/spec/feat-044-talos-sync/design.md) | retired — [acceptance](feat-044-talos-sync/verification-account-sdk.md) |
 
 ## Reserved IDs
 

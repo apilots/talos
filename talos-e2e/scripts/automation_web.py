@@ -416,7 +416,7 @@ def run(home):
         user = data(http(origin + '/v1/user', token=AUTH_TOKEN))['user']
         assert user['user_id'] == 'user-1' and user['role'] == 'admin', user
         computer_id = wait_for_enrolled_computer(
-            lambda: data(http(origin + '/v1/sync/status', token=AUTH_TOKEN))['localComputerId'],
+            lambda: data(http(origin + '/v1/computers/local', token=AUTH_TOKEN))['nodeId'],
             'Administrator-owned local Worker enrollment',
         )
         project_directory = home / 'admission-project'

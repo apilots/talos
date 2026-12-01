@@ -26,9 +26,8 @@
   font-weight: 600;
   letter-spacing: -0.9px;
 }
-.cmp-page-heading h1 > span,
-.cmp-sync-text {
-  color: rgb(var(--color-sync));
+.cmp-page-heading h1 > span {
+  color: rgb(var(--color-brand));
 }
 .cmp-page-heading p,
 .cmp-muted {
@@ -60,15 +59,6 @@
   font-size: 20px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
-}
-.cmp-controls {
-  margin-bottom: 23px;
-}
-.cmp-controls > section {
-  margin-bottom: 10px;
-}
-.cmp-controls > div {
-  margin: 0;
 }
 .cmp-notice {
   border: 1px solid rgb(var(--color-border));
@@ -164,199 +154,113 @@
   font-size: 13px;
   font-weight: 600;
 }
-.cmp-flow-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+.cmp-topology {
+  --cmp-edge: rgb(var(--color-muted) / 0.8);
+  --cmp-edge-muted: rgb(var(--color-muted) / 0.52);
 }
-.cmp-flow-buttons button {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  border: 1px solid transparent;
-  padding: 5px 8px;
+.cmp-topology .react-flow {
+  --xy-background-color: rgb(var(--color-card));
+  --xy-background-pattern-dots-color: rgb(var(--color-muted) / 0.2);
+  --xy-controls-button-background-color: rgb(var(--color-card));
+  --xy-controls-button-background-color-hover: rgb(var(--color-selected) / var(--selected-opacity));
+  --xy-controls-button-color: rgb(var(--color-ink));
+  --xy-controls-button-border-color: rgb(var(--color-border));
+  --xy-controls-box-shadow: none;
+}
+.cmp-topology .react-flow__controls {
+  border: 1px solid rgb(var(--color-border));
   border-radius: 6px;
-  font-size: 10px;
-  color: rgb(var(--color-muted));
 }
-.cmp-flow-buttons button[aria-pressed="true"] {
-  color: rgb(var(--color-ink));
-  background: rgb(var(--color-selected) / var(--selected-opacity));
-  border-color: rgb(var(--color-selected-border));
-}
-.cmp-flow-key {
-  width: 13px;
-  border-top: 1px solid rgb(var(--color-muted));
-}
-.cmp-flow-key.is-sync {
-  border-top: 1px dashed rgb(var(--color-sync-path));
-}
-.cmp-canvas-scroll {
-  overflow: auto;
-  max-height: 690px;
-  background-image: radial-gradient(
-    rgb(var(--color-border) / 0.5) 0.7px,
-    transparent 0.7px
-  );
-  background-size: 18px 18px;
-  border-radius: 0;
-}
-.cmp-world {
-  position: relative;
-  min-width: 780px;
-}
-.cmp-column {
-  position: absolute;
-  top: 25px;
-  font-size: 10px;
-  color: rgb(var(--color-muted));
-  letter-spacing: 0.5px;
-}
-.cmp-services-label {
-  left: 4%;
-}
-.cmp-computers-label {
-  left: 56%;
-}
-.cmp-wires {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
+.cmp-topology .react-flow__handle {
+  opacity: 0;
   pointer-events: none;
 }
-.cmp-wires > g > path,
-.cmp-wires > path {
-  fill: none;
-  stroke-width: 1.3;
+.cmp-topology .react-flow__node-card {
+  cursor: grab;
 }
-.cmp-execution-wire {
-  stroke: rgb(var(--color-muted));
+.cmp-topology .react-flow__node-card.dragging {
+  cursor: grabbing;
 }
-.cmp-arrow-execution {
-  fill: rgb(var(--color-muted));
+.cmp-topology .cmp-node {
+  cursor: inherit;
 }
-.cmp-execution-wire.is-offline {
-  stroke-dasharray: 3 5;
-  opacity: 0.55;
-}
-.cmp-sync-wire {
-  stroke: rgb(var(--color-sync-path));
-  stroke-dasharray: 4 6;
-}
-.cmp-arrow-sync {
-  fill: rgb(var(--color-sync-path));
-}
-.cmp-sync-wire.is-syncing {
-  animation: cmp-flow 2s linear infinite;
-}
-.cmp-service,
-.cmp-device {
-  position: absolute;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  height: 110px;
-  padding: 16px 17px 36px;
-  border: 1px solid rgb(var(--color-border));
-  border-radius: 10px;
-  background: rgb(var(--color-card));
-  text-align: left;
-  box-shadow: none;
-}
-.cmp-service {
-  left: 4%;
-  width: 30%;
-}
-.cmp-plane {
-  top: 70px;
-}
-.cmp-sync {
-  top: 310px;
-}
-.cmp-service > span:nth-child(2),
-.cmp-device-copy {
-  min-width: 0;
-  flex: 1;
-}
-.cmp-service strong,
-.cmp-device strong {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.cmp-graph-group {
+  color: rgb(var(--color-muted));
   font-size: 12px;
+  line-height: 20px;
+}
+.cmp-graph-group h3 {
   font-weight: 600;
 }
-.cmp-service small,
-.cmp-device small {
-  display: block;
-  font-size: 10px;
-  color: rgb(var(--color-muted));
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  margin-top: 5px;
+.cmp-execution-edge .react-flow__edge-path {
+  stroke: var(--cmp-edge);
+  stroke-width: 1.5;
+}
+.cmp-execution-edge.is-offline .react-flow__edge-path {
+  stroke: var(--cmp-edge-muted);
+  stroke-dasharray: 4 4;
+}
+.cmp-node {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  padding: 10px;
+  border: 1px solid rgb(var(--color-border));
+  border-radius: 9px;
+  background: rgb(var(--color-card));
+  text-align: start;
+}
+.cmp-plane {
+  border-color: rgb(var(--color-brand) / 0.46);
+  background: rgb(var(--color-surface));
 }
 .cmp-node-icon {
   display: grid;
   place-items: center;
-  flex: none;
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  background: rgb(var(--color-surface));
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
   color: rgb(var(--color-muted));
+  background: rgb(var(--color-hover) / var(--hover-opacity));
 }
-.cmp-node-icon.is-sync {
-  color: rgb(var(--color-sync));
-  background: rgb(var(--color-sync) / 0.05);
+.cmp-plane .cmp-node-icon {
+  color: rgb(var(--color-brand));
+  background: rgb(var(--color-brand) / 0.12);
 }
-.cmp-service footer,
-.cmp-device footer {
-  position: absolute;
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  left: 17px;
-  right: 17px;
-  bottom: 12px;
-  font-size: 9px;
+.cmp-node-copy > *,
+.cmp-node-status {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cmp-node-copy strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+.cmp-node-copy small,
+.cmp-node-status {
   color: rgb(var(--color-muted));
+  font-size: 10px;
 }
-.cmp-service footer > span {
-  font-size: 8px;
+.cmp-node-status {
+  grid-column: 1 / -1;
 }
-.cmp-service-relation {
-  position: absolute;
-  top: 220px;
-  left: 23%;
-  width: 28%;
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  font-size: 9px;
-  line-height: 1.7;
-  color: rgb(var(--color-muted));
+.cmp-node-status .cmp-dot {
+  margin-inline-end: 6px;
+  vertical-align: 1px;
 }
-.cmp-service-relation > svg {
-  color: rgb(var(--color-sync-path));
-  flex-shrink: 0;
+.cmp-node[aria-pressed="true"],
+.cmp-node:hover {
+  border-color: rgb(var(--color-brand));
 }
-.cmp-device {
-  left: 56%;
-  width: 39%;
-  height: 140px;
-  padding-bottom: 80px;
-}
-.cmp-device.is-selected,
-.cmp-service.is-selected {
-  border-color: rgb(var(--color-selected-border));
-  box-shadow: none;
-}
-.cmp-device:not(.is-selected):hover,
-.cmp-service:not(.is-selected):hover {
-  border-color: rgb(var(--color-muted) / 0.6);
+.cmp-node[aria-pressed="true"] {
+  --cmp-selection: rgb(var(--color-selected) / var(--selected-opacity));
+  background-image: linear-gradient(var(--cmp-selection), var(--cmp-selection));
 }
 .cmp-dot {
   display: inline-block;
@@ -369,14 +273,8 @@
 .cmp-dot.is-online {
   background: rgb(var(--color-success));
 }
-.cmp-graph-empty {
-  position: absolute;
-  top: 130px;
-  left: 56%;
-  width: 39%;
-  text-align: center;
-  font-size: 12px;
-  color: rgb(var(--color-muted));
+.cmp-dot.is-offline {
+  background: rgb(var(--color-danger));
 }
 .cmp-canvas-footer {
   display: flex;
@@ -388,16 +286,6 @@
   font-size: 10px;
   color: rgb(var(--color-muted));
   line-height: 1.7;
-}
-.cmp-canvas-footer details {
-  max-width: 320px;
-}
-.cmp-canvas-footer summary {
-  cursor: pointer;
-  white-space: nowrap;
-}
-.cmp-canvas-footer details p {
-  margin-top: 10px;
 }
 .cmp-registration-actions {
   display: grid;
@@ -445,26 +333,11 @@
 .cmp-inspector-actions > button {
   width: 100%;
 }
-.cmp-peer-details {
-  margin-top: 24px;
-}
-.cmp-peer-details h3 {
-  margin-bottom: 12px;
-  font-size: 12px;
-  font-weight: 600;
-}
-.cmp-peer {
-  border: 1px solid rgb(var(--color-border));
-  padding: 12px;
-  border-radius: 8px;
-  margin-bottom: 10px;
-}
 .cmp-mono {
   font-family: var(--font-mono, monospace);
   font-size: 9px;
   overflow-wrap: anywhere;
 }
-.cmp-peer dl > div,
 .cmp-facts > div {
   display: grid;
   grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
@@ -473,31 +346,26 @@
   padding: 7px 0;
   font-size: 10px;
 }
-.cmp-peer dt,
 .cmp-facts dt {
   min-width: 0;
   overflow-wrap: anywhere;
   color: rgb(var(--color-muted));
 }
-.cmp-peer dd,
 .cmp-facts dd {
   min-width: 0;
   overflow-wrap: anywhere;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.cmp-footnote {
-  font-size: 10px;
-  color: rgb(var(--color-muted));
-  line-height: 1.8;
-  margin: 13px 0;
+.cmp-facts dd .cmp-inline-status {
+  justify-content: flex-end;
 }
 .cmp-table-scroll {
   overflow: auto;
 }
 .cmp-table {
   width: 100%;
-  min-width: 680px;
+  min-width: 470px;
   border-collapse: collapse;
   text-align: left;
   font-size: 11px;
@@ -544,15 +412,9 @@
   color: rgb(var(--color-brand));
 }
 .cmp-page button:focus-visible,
-.cmp-page summary:focus-visible,
-.cmp-page .cmp-canvas-scroll:focus-visible {
+.cmp-page summary:focus-visible {
   outline: 2px solid rgb(var(--color-brand));
   outline-offset: 3px;
-}
-@keyframes cmp-flow {
-  to {
-    stroke-dashoffset: -20;
-  }
 }
 @media (max-width: 1200px) {
   .cmp-content {
@@ -572,9 +434,6 @@
   }
   .cmp-inspector {
     max-width: 100%;
-  }
-  .cmp-canvas-scroll {
-    max-height: 570px;
   }
 }
 @media (max-width: 600px) {
@@ -618,74 +477,9 @@
   .cmp-panel-heading {
     align-items: start;
   }
-  .cmp-flow-buttons {
-    gap: 2px;
-  }
-  .cmp-world {
-    min-width: 760px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cmp-sync-wire.is-syncing {
-    animation: none;
-  }
 }
 
-.cmp-mobile-hint {
-  display: none;
-  padding: 10px 16px;
-  color: rgb(var(--color-muted));
-  font-size: 10px;
-  line-height: 1.7;
-}
-@media (max-width: 980px) {
-  .cmp-mobile-hint {
-    display: block;
-  }
-}
-
-/* Synchronization state never changes execution availability. */
-.cmp-sync-wire.is-unknown,
-.cmp-sync-wire.is-disabled { opacity: 0.3; }
-.cmp-sync-wire.is-disconnected { stroke: rgb(var(--color-muted)); opacity: 0.6; }
-.cmp-sync-wire.is-conflict,
-.cmp-sync-wire.is-error { stroke: rgb(var(--color-danger)); }
-.cmp-sync-status.is-conflict,
-.cmp-sync-status.is-error { color: rgb(var(--color-danger)); }
-.cmp-sync-status.is-idle,
-.cmp-sync-status.is-syncing { color: rgb(var(--color-sync-path)); }
-
-.cmp-segments button:not([aria-pressed="true"]):hover,
-.cmp-flow-buttons button:not([aria-pressed="true"]):hover {
+.cmp-segments button:not([aria-pressed="true"]):hover {
   color: rgb(var(--color-ink));
   background: rgb(var(--color-hover) / var(--hover-opacity));
-}
-
-/* Shared durable download and upload facts stay separate from activity. */
-.cmp-sync-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 10px;
-  line-height: 1.5;
-  font-variant-numeric: tabular-nums;
-}
-.cmp-sync-progress {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: 12px;
-  row-gap: 2px;
-  color: rgb(var(--color-muted));
-}
-.cmp-peer-details > .cmp-sync-summary {
-  margin-bottom: 12px;
-}
-.cmp-device footer {
-  flex-direction: column;
-  gap: 4px;
-  font-size: 10px;
-}
-.cmp-device .cmp-sync-progress {
-  flex-direction: column;
-  gap: 1px;
 }

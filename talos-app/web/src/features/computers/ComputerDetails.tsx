@@ -1,4 +1,5 @@
 import type { AppProtocol } from "@talos/sdk-core";
+import { computerPlatform } from "./computer-model";
 import { useTranslation } from "react-i18next";
 
 /** Read-only Computer metadata. Management actions remain owned by the page. */
@@ -7,7 +8,7 @@ export function ComputerDetails({ node, controlPlane }: { node: AppProtocol.Node
   const info = node.systemInfo;
   const timestamp = (value: number | null) => value ? new Date(value * 1_000).toLocaleString(i18n.language) : undefined;
   const rows: [string, string | number | undefined | null][] = [
-    ["system", info ? (info.osVersion ?? (info.os === "macOs" ? "macOS" : "Linux")) : undefined],
+    ["system", computerPlatform(node)],
     ["architecture", info?.architecture], ["hostname", info?.hostname], ["processor", info?.cpuModel],
     ["cpuCount", info?.logicalCpuCount || undefined],
     ["memory", info?.memoryBytes ? `${(info.memoryBytes / 1024 ** 3).toLocaleString(i18n.language, { maximumFractionDigits: 1 })} GiB` : undefined],

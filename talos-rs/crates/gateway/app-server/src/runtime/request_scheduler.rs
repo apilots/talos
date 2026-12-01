@@ -69,7 +69,7 @@ impl RequestClass {
             ClientMethod::SessionDelete | ClientMethod::ProjectDelete => Self::Deletion,
             ClientMethod::EventSubscribe
             | ClientMethod::EventUnsubscribe
-            | ClientMethod::SyncStatus
+            | ClientMethod::ComputerLocal
             | ClientMethod::DesktopWorkerIdentity
             | ClientMethod::AuthSessionRead
             | ClientMethod::SessionList

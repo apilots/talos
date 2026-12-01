@@ -29,6 +29,7 @@
     "@talos/sdk-browser": "workspace:*",
     "@talos/sdk-core": "workspace:*",
     "@tanstack/react-query": "^5.76.1",
+    "@xyflow/react": "^12",
     "clsx": "^2.1.1",
     "i18next": "^26.0.5",
     "lucide-react": "^0.511.0",
@@ -61,7 +62,7 @@
     "tailwindcss": "^3.4.17",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",
-    "vitest": "^3.1.2",
-    "vite-plugin-static-copy": "4.1.1"
+    "vite-plugin-static-copy": "4.1.1",
+    "vitest": "^3.1.2"
   }
 }

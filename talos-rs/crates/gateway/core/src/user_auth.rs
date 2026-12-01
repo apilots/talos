@@ -22,7 +22,7 @@ impl ServiceGateway {
             .account
             .logout_with_request(actor, request)
             .await?;
-        self.service.suspend_account_sync(actor).await?;
+        self.service.suspend_account_host(actor).await?;
         self.service.invalidate_mcp_callbacks(actor);
         Ok(AuthLogoutResponse { success: true })
     }
@@ -88,7 +88,7 @@ impl ServiceGateway {
             .session
         {
             self.service
-                .suspend_account_sync(&Actor::regular(session.user.user_id))
+                .suspend_account_host(&Actor::regular(session.user.user_id))
                 .await?;
         }
         self.service.account.clear_auth_session(request)?;

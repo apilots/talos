@@ -2,8 +2,6 @@ export type { PayloadRef, TrajectoryCapabilitiesResponse, TrajectoryReadTurnRequ
 export type {
   FilePreviewDocument, FilePreviewDocumentUnavailable, FilePreviewSource, FilePreviewMetadata, FilePreviewPrepareRequest, FilePreviewDescriptor, FilePreviewReadRequest, FilePreviewContent, FilePreviewCloseRequest, FilePreviewCloseResponse,
   BrowserRequest, BrowserOperation, BrowserSnapshot, BrowserTarget, BrowserReadiness, BrowserControlState, BrowserDisplayCapability, DesktopViewGrant, DesktopOpenRequest, BrowserInputMode,
-  SyncMetricsResponse, SyncPeerMetrics, SyncMetadataCounts,
-  SyncEnableRequest, SyncStatusResponse, SyncConnectionState,
   ComputerListRequest,
   ComputerListResponse,
   NodeInfo,

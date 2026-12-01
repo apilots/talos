@@ -1,104 +1,45 @@
 import { useTranslation } from "react-i18next";
-import type { AppProtocol } from "@talos/sdk-core";
-import { controlPlanePeer, controlPlaneSyncState, type ComputerService } from "./observations";
-import { observationsFresh, SyncTopologyState } from "./sync-state";
-import { SyncPeerDetails } from "./SyncPeerDetails";
+import type { ControlPlaneHealth } from "./control-plane-health";
 
-export function ComputerServiceDetails({
-  service,
-  metrics,
-  syncEndpoint,
-  controlPlane,
-  syncStatus,
-}: {
-  service: ComputerService;
-  metrics?: AppProtocol.SyncMetricsResponse;
-  syncEndpoint?: string;
-  controlPlane: string;
-  syncStatus?: AppProtocol.SyncStatusResponse;
+export function ComputerServiceDetails({ controlPlane, health }: {
+  controlPlane?: string;
+  health: ControlPlaneHealth;
 }) {
   const { t, i18n } = useTranslation("computers");
-  const peer = controlPlanePeer(metrics);
-  const currentMetrics = observationsFresh(metrics) ? metrics : undefined;
-  const syncDisabled = controlPlaneSyncState(metrics, syncStatus) === SyncTopologyState.Disabled;
+  const { reported, status, lastSuccessfulCheck } = health;
+  const serverTime = reported?.timestamp ? Date.parse(reported.timestamp) : NaN;
+  const formatTime = (time: number) => new Date(time).toLocaleString(i18n.language);
   return (
     <>
       <div className="cmp-inspector-heading">
         <span className="cmp-eyebrow">{t("fixedService")}</span>
-        <h2>{service === "sync" ? "Talos Sync" : "Talos Control Plane"}</h2>
-        <p className="cmp-muted">
-          {t(service === "sync" ? "syncFacts" : "controlPlaneFacts")}
-        </p>
+        <h2>Talos Control Plane</h2>
+        <p className="cmp-muted">{t("controlPlaneFacts")}</p>
       </div>
       <dl className="cmp-facts">
         <div>
-          <dt>{t(service === "sync" && syncDisabled ? "state" : "endpoint")}</dt>
+          <dt>{t("state")}</dt>
           <dd>
-            {service === "sync"
-              ? (syncDisabled ? t("syncDisabled") : (syncEndpoint ?? metrics?.endpoint ?? t("unknown")))
-              : controlPlane}
+            <span className="cmp-inline-status" role="status">
+              <i className={`cmp-dot is-${status}`} aria-hidden="true" />
+              {t(status)}
+            </span>
           </dd>
         </div>
+        <div>
+          <dt>{t("endpoint")}</dt>
+          <dd>{controlPlane ?? "—"}</dd>
+        </div>
+        {reported?.service ? <div><dt>{t("reportedService")}</dt><dd>{reported.service}</dd></div> : null}
+        {typeof reported?.auth_enabled === "boolean" ? (
+          <div><dt>{t("authentication")}</dt><dd>{t(reported.auth_enabled ? "authenticationEnabled" : "disabled")}</dd></div>
+        ) : null}
+        {reported?.cloud_auth_url ? <div><dt>{t("cloudAuthEndpoint")}</dt><dd>{reported.cloud_auth_url}</dd></div> : null}
+        {Number.isFinite(serverTime) ? <div><dt>{t("serverTime")}</dt><dd>{formatTime(serverTime)}</dd></div> : null}
+        {status === "offline" && lastSuccessfulCheck ? (
+          <div><dt>{t("lastSuccessfulCheck")}</dt><dd>{formatTime(lastSuccessfulCheck)}</dd></div>
+        ) : null}
       </dl>
-      {syncDisabled ? (
-        service === "controlPlane" ? <p className="cmp-footnote">{t("syncDisabled")}</p> : null
-      ) : metrics ? (
-        <p className="cmp-footnote">
-          {t("lastObserved", {
-            time: new Date(metrics.observedAt * 1000).toLocaleTimeString(
-              i18n.language,
-            ),
-          })}
-        </p>
-      ) : (
-        <p className="cmp-footnote">{t(service === "sync" && syncEndpoint ? "lastKnownEndpoint" : "syncUnknown")}</p>
-      )}
-      {service === "controlPlane" && !syncDisabled ? (
-        <SyncPeerDetails
-          peers={peer ? [peer] : []}
-          metrics={metrics}
-          syncStatus={
-            metrics?.controlPlanePeerId && metrics.controlPlanePeerId === syncStatus?.peerId
-              ? syncStatus
-              : undefined
-          }
-        />
-      ) : service === "sync" ? (
-        <>
-          <h3 className="mb-3 mt-6 text-sm font-medium">
-            {t("resourceCounts")}
-          </h3>
-          <dl className="cmp-facts">
-            {(["projects", "sessions", "files"] as const).map(
-              (key) => (
-                <div key={key}>
-                  <dt>{t(`sync${key[0].toUpperCase()}${key.slice(1)}`)}</dt>
-                  <dd>
-                    {currentMetrics?.metadata[key].toLocaleString(i18n.language) ??
-                      "—"}
-                  </dd>
-                </div>
-              ),
-            )}
-          </dl>
-          {currentMetrics ? (
-            <p className="cmp-footnote">
-              {t("peersWithCount", { count: currentMetrics.peers.length })}
-            </p>
-          ) : null}
-          {currentMetrics ? (
-            <p className="cmp-footnote">
-              {t("unmappedPeers", {
-                count: currentMetrics.peers.filter(
-                  (value) => value.computerIds.length === 0,
-                ).length,
-              })}
-            </p>
-          ) : null}
-        </>
-      ) : null}
-      {service === "sync" && metrics && !currentMetrics ? <p className="cmp-footnote">{t("observationsExpired")}</p> : null}
-      <p className="cmp-footnote">{t("flowHelpText")}</p>
     </>
   );
 }

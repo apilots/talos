@@ -267,29 +267,7 @@ describe("authenticated Desktop restart recovery", () => {
     } finally { secondReady.reject(new Error("Stopped.")); thirdReady.resolve(thirdResponse); await request; await controller.close(); report.mockRestore(); vi.useRealTimers(); }
   });
 
-  it("does not let a delayed session read rebind the previous account after another login", async () => {
-    const initial = authenticatedBridge();
-    const controller = new DesktopAppServerController({ desktopHost: true, bridgeFactory: () => initial.bridge });
-    await controller.connect();
-    const snapshot = await initial.bridge.invoke<AppProtocol.AuthSessionReadResponse>("auth/session/read", {});
-    const read = deferred<AppProtocol.AuthSessionReadResponse>();
-    const entered = deferred<void>();
-    const invoke = initial.requests.getMockImplementation()!;
-    initial.requests.mockImplementation(async <T>(method: AppProtocol.ClientMethod, params: unknown, options?: { actorCredentials?: AppProtocol.ActorCredentials | null }): Promise<T> => {
-      if (method === "auth/session/read") { entered.resolve(); return read.promise as Promise<T>; }
-      if (method === "auth/login/status") return { status: "authenticated", access_token: "bob-token", user: { user_id: "bob" } } as T;
-      return invoke(method, params, options) as Promise<T>;
-    });
-    const stale = controller.invoke("auth/session/read", {});
-    try {
-      await entered.promise;
-      await controller.invoke("auth/login/status", { login_id: "bob-login" });
-      read.resolve(snapshot);
-      await stale;
-      const bindings = initial.requests.mock.calls.filter(([method]) => method === "sync/status");
-      expect(bindings).toEqual([]);
-    } finally { read.resolve(snapshot); await stale; await controller.close(); }
-  });
+
 
 });
 

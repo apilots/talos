@@ -1,17 +1,13 @@
 import type { TalosRuntimeState } from "@talos/sdk-app-server/desktop";
-import { computerStatus } from "../computer-status";
 import { useTranslation } from "react-i18next";
 import type { AppProtocol } from "@talos/sdk-core";
-import { observationsFresh } from "./sync-state";
-import { SyncProgressSummary } from "./SyncProgressSummary";
-import { computerPeers, computerPlatform, computerLocalSyncStatus } from "./observations";
+import { computerPlatform } from "../computer-model";
+import { computerStatus } from "../computer-model";
 
 interface Props {
   nodes: AppProtocol.NodeInfo[];
   localId?: string;
   localRuntime?: TalosRuntimeState;
-  metrics?: AppProtocol.SyncMetricsResponse;
-  syncStatus?: AppProtocol.SyncStatusResponse;
   selectedId?: string;
   onInspect: (id: string) => void;
 }
@@ -20,8 +16,6 @@ export function ComputerTopologyList({
   nodes,
   localId,
   localRuntime,
-  metrics,
-  syncStatus,
   selectedId,
   onInspect,
 }: Props) {
@@ -31,21 +25,15 @@ export function ComputerTopologyList({
       <table className="cmp-table">
         <thead>
           <tr>
-            <th>Computer</th>
+            <th>{t("computerName")}</th>
             <th>{t("system")}</th>
             <th>{t("executionFlow")}</th>
-            <th>{t("syncTitle")}</th>
-            <th>{t("lastActivity")}</th>
+            <th>{t("heartbeat")}</th>
           </tr>
         </thead>
         <tbody>
           {nodes.map((node) => {
-            const peers = computerPeers(metrics, node.nodeId);
             const status = computerStatus(node, node.nodeId === localId, localRuntime);
-            const activity = (observationsFresh(metrics) ? peers : []).flatMap((peer) =>
-              peer.lastActivityAt === null ? [] : [peer.lastActivityAt],
-            );
-            const last = activity.length ? Math.max(...activity) : null;
             return (
               <tr
                 key={node.nodeId}
@@ -63,7 +51,7 @@ export function ComputerTopologyList({
                   <small className="cmp-mono">{node.nodeId}</small>
                 </td>
                 <td>
-                  {computerPlatform(node) ?? t("unknown")}
+                  {computerPlatform(node) ?? t("systemNotReported")}
                 </td>
                 <td>
                   <span className="cmp-inline-status">
@@ -73,12 +61,10 @@ export function ComputerTopologyList({
                     {t(status.label)}{status.remoteDisabled ? ` · ${t("remoteDisabled")}` : ""}
                   </span>
                 </td>
-                <td><SyncProgressSummary metrics={metrics} peers={peers}
-                  syncStatus={computerLocalSyncStatus(metrics, node.nodeId, syncStatus)} /></td>
                 <td>
-                  {last === null
+                  {node.lastHeartbeatAt === null
                     ? "—"
-                    : new Date(last * 1000).toLocaleTimeString(i18n.language)}
+                    : new Date(node.lastHeartbeatAt * 1000).toLocaleString(i18n.language)}
                 </td>
               </tr>
             );

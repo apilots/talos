@@ -10,8 +10,7 @@ name = "talos-server"
 path = "src/main.rs"
 
 [features]
-default = ["sync", "relay"]
-sync = ["talos-base/sync"]
+default = ["relay"]
 relay = ["talos-base/relay"]
 
 [dependencies]

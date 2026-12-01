@@ -15,6 +15,7 @@ struct ResolverFixture {
     _home: tempfile::TempDir,
     nodes: Arc<DatabaseAgentNodeStore>,
     sessions: Arc<DatabaseSessionStore>,
+    storage: Arc<SqliteStorage>,
     coordinator: Arc<CoordinatorImpl>,
     environment: Arc<talos_service::WorkerEnvironmentService>,
     resolver: ApplicationAutomationSkillResolver,
@@ -35,7 +36,7 @@ impl ResolverFixture {
         .await
         .unwrap();
         let nodes = Arc::new(DatabaseAgentNodeStore::new(&storage));
-        let sessions = Arc::new(DatabaseSessionStore::new(storage).await.unwrap());
+        let sessions = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
         let now = chrono::Utc::now().timestamp();
         nodes
             .create(CreateNodeParams {
@@ -138,6 +139,7 @@ impl ResolverFixture {
             _home: home,
             nodes,
             sessions,
+            storage,
             coordinator,
             environment,
             resolver,
@@ -261,11 +263,14 @@ async fn automation_skill_resolver_accepts_claimed_original_namespace_and_keeps_
         .insert_session_record(&record)
         .await
         .unwrap();
-    fixture
-        .sessions
-        .claim_local_history("user-1")
-        .await
-        .unwrap();
+    // A previous release could transfer business ownership while retaining the original filesystem namespace.
+    talos_storage::Storage::execute(
+        fixture.storage.as_ref(),
+        "UPDATE sessions SET workspace_user_id = user_id, user_id = 'user-1' WHERE session_key = ?",
+        &[&record.id],
+    )
+    .await
+    .unwrap();
     let claimed = fixture
         .sessions
         .get_session_record(&record.id)

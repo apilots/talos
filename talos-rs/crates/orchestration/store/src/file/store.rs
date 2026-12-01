@@ -62,44 +62,13 @@ pub trait FileStore: Send + Sync {
 /// SQLite-backed file repository.
 pub struct DatabaseFileStore {
     storage: talos_storage::SqliteStorage,
-    sync: std::sync::Arc<crate::capture::StoreCaptureBindings>,
 }
 
 impl DatabaseFileStore {
     pub fn new(storage: &talos_storage::SqliteStorage) -> Self {
         Self {
             storage: storage.clone(),
-            sync: Default::default(),
         }
-    }
-
-    #[cfg(feature = "sync")]
-    pub fn with_sync(self, sync: std::sync::Arc<crate::sync::StoreSyncAdapter>) -> Self {
-        self.sync.install(sync).expect("initial Store sync binding");
-        self
-    }
-    /// Install a host-verified binding after login; existing transactions keep
-    /// their original association until they commit.
-    #[cfg(feature = "sync")]
-    pub fn install_sync(
-        &self,
-        adapter: std::sync::Arc<crate::sync::StoreSyncAdapter>,
-    ) -> TalosResult<()> {
-        self.sync.install(adapter)
-    }
-
-    async fn begin_write(
-        &self,
-        file_id: &str,
-    ) -> TalosResult<crate::capture::SqliteCaptureTransaction> {
-        crate::capture::SqliteCaptureTransaction::begin(
-            &self.storage,
-            self.sync.clone(),
-            vec![crate::capture::ResourceKey::File {
-                file_id: file_id.into(),
-            }],
-        )
-        .await
     }
 
     async fn load_records<'a>(
@@ -180,7 +149,7 @@ impl FileStore for DatabaseFileStore {
             )
         })?;
         let size_bytes = record.size_bytes.map(size_to_i64).transpose()?;
-        let mut transaction = self.begin_write(&record.file_id).await?;
+        let mut transaction = self.storage.write_transaction().await?;
         let query = if record.project_id.is_some() {
             sqlx::query(
                 r#"
@@ -312,7 +281,7 @@ impl FileStore for DatabaseFileStore {
     }
 
     async fn mark_ready(&self, update: FileReadyUpdate) -> TalosResult<bool> {
-        let mut transaction = self.begin_write(&update.file_id).await?;
+        let mut transaction = self.storage.write_transaction().await?;
         let result = sqlx::query(
             "UPDATE files SET mime_type = ?, size_bytes = ?, status = 'ready', updated_at = ? WHERE file_id = ? AND status = 'uploading'",
         )
@@ -332,7 +301,7 @@ impl FileStore for DatabaseFileStore {
         key: &FileOwnerKey,
         update: FileRecordUpdate,
     ) -> TalosResult<Option<FileRecord>> {
-        let mut transaction = self.begin_write(&key.file_id).await?;
+        let mut transaction = self.storage.write_transaction().await?;
         let metadata_json = update
             .metadata
             .as_ref()
@@ -389,7 +358,7 @@ impl FileStore for DatabaseFileStore {
         key: &FileOwnerKey,
         updated_at: i64,
     ) -> TalosResult<Option<FileRecord>> {
-        let mut transaction = self.begin_write(&key.file_id).await?;
+        let mut transaction = self.storage.write_transaction().await?;
         sqlx::query(
             "UPDATE files SET status = 'deleting', updated_at = ? WHERE file_id = ? AND owner_user_id = ? AND status = 'ready'",
         )
@@ -407,7 +376,7 @@ impl FileStore for DatabaseFileStore {
     }
 
     async fn delete_file_record(&self, file_id: &str) -> TalosResult<()> {
-        let mut transaction = self.begin_write(file_id).await?;
+        let mut transaction = self.storage.write_transaction().await?;
         sqlx::query("DELETE FROM files WHERE file_id = ? AND status IN ('uploading', 'deleting')")
             .bind(file_id)
             .execute(&mut *transaction)

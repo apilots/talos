@@ -3,7 +3,7 @@ import { Check, Laptop, Monitor } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { TalosRuntimeState } from "@talos/sdk-app-server/desktop";
 import type { AppProtocol } from "@talos/sdk-core";
-import { computerStatus } from "./computer-status";
+import { computerStatus } from "./computer-model";
 
 export function ComputerItem({ node, local = false, localRuntime, selected = false, compact = false, onSelect }: {
   node: AppProtocol.NodeInfo; local?: boolean; localRuntime?: TalosRuntimeState; selected?: boolean; compact?: boolean; onSelect: () => void;

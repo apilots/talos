@@ -63,10 +63,10 @@ Server. Registration does not replace the management runtime or its data.
 After persisting the Worker credential, Desktop publishes the Server-confirmed
 registration through the existing Computer directory before exposing its UUID.
 Rust stdio and embedded clients initialize the existing host registration lifecycle
-after verified login or cached-session restoration, including when Sync is disabled.
+after verified login or cached-session restoration.
 Remote dispatch stays inside `agent-client`; credentials never reach the renderer.
 The production UI requires sign-in. Anonymous development keeps local execution
-without registering a fictitious cloud node. Sync opt-out remains independent.
+without registering a cloud node.
 Shared generated types and parity tests keep the browser and Desktop facades aligned.
 For a Server-owned cloud Agent, each client calls the owning Talos Server's
 authenticated product API through the same TypeScript SDK. Personal Talo uses
@@ -75,16 +75,13 @@ Server dispatches execution to its Worker. Web sends HTTP/SSE directly and
 Electron uses its configured Server endpoint and TLS trust. Desktop media has
 a separate connection through the Server that carries Worker frames and viewer
 input. The Server-issued conversation ID identifies the owner for later requests.
-An existing conversation retains its persisted `sessionKind` across Sync and
-account tier changes. Upgrade uses managed ownership known to that host; a Desktop
-projection accepts the Server's `talo` classification for the same Worker binding
-when Sync supplies it. The Talos Parser owns this application field; generic Sync
-transports its Header and opaque metadata. Upgrade publishes known managed
-ownership through the existing metadata collector. Desktop routes `talo` sessions to the owning Server. A Server-confirmed canonical
-conversation ID takes precedence over an older local `standard` projection, including
-cached details, while its Sync classification is still in transit. For a
-`standard` session it uses its local record when available, or the Server that
-holds the session when it has not synced. Sidebar selection does not change this route. If its owner cannot be resolved, an attempted send preserves the draft
+An existing conversation retains its persisted `sessionKind` across account tier
+changes. Upgrade publishes known managed ownership through the existing metadata
+collector. Desktop routes `talo` sessions to the owning Server. A Server-confirmed
+canonical conversation ID takes precedence over older cached local details. For a
+`standard` session Desktop uses its local record when available, or the Server
+that owns the saved Session. Sidebar selection does not change this route. If its
+owner cannot be resolved, an attempted send preserves the draft
 and surfaces the error. Only an explicit new chat takes the selected Computer as
 its target. Server-issued routing IDs may be cached in memory. The Server owns
 the Turn and any durable Goal or Loop across Desktop restarts. After admission, clients
@@ -189,53 +186,28 @@ shutdown. On stdin EOF the server cancels pending remote inventory reads and
 metadata deletions, withdraws connection-owned media, and cancels owned Turns.
 Accepted local queries can still return their replies. An in-flight admission
 that returns after EOF also cancels its Turn before application drain.
-Session deletion rejects locally observed active parent/child Turns, including
-synced activity, and bounds Worker
+Session deletion rejects locally observed active parent/child Turns and bounds Worker
 connection setup, verification/cleanup and admission-lock acquisition to two seconds.
 Cold remote deletion establishes authenticated execution access inside that preflight;
 metadata and History reads never establish it. Desktop restores login and reads its
 local Worker identity/cache independently of registration. The native host resumes
 one owned account supervisor from the saved login at startup, successful login,
 or authenticated account restoration. That supervisor verifies credentials,
-registers/reconnects the Worker and starts or reuses the account's existing
-`SyncHandle`. A saved document binding restores H before Worker registration RPC,
-so Gateway outages cannot delay that account's synchronization transport.
-After successful initialization the supervisor waits for credential changes,
-local Computer imports, Worker registration state changes or the local
-management connection ending. Repeated restoration of unchanged credentials is
-coalesced without another initialization. Only failed initialization/recovery
-retries after five seconds; healthy accounts do not poll Auth or Gateway.
-The SyncHandle owns Hub reconnection, while the registered Worker owns its lease
-renewal and transport recovery. Neither lifecycle needs UI polling.
-Later authentication refreshes its credentials without creating another
-supervisor or replacing the handle. Desktop does not use status queries to enroll.
-Account maintenance, Sync transport and import observer tasks record their start
-and stop through Talos logging; handled execution failures use the existing
-single-owner diagnostic report, without logging credentials.
+and registers or reconnects the Worker. Healthy accounts reuse verified context
+and wait for credential or Worker lifecycle changes. The registered Worker owns
+lease renewal and transport recovery.
 
-`sync/status` returns a local account-scoped snapshot of configuration, connection
-observations, pending changes, errors and Computer identity. It neither starts
-maintenance nor takes the registration lifecycle lock or retires registrations.
-Login suspension and host shutdown cancel the supervisor before tearing down
-connections. Account lifecycle mutations pause concurrent resumes until cancellation
-and mutation complete. Late responses with a suspended credential cannot undo logout;
-a new credential or explicit successful login resumes the same owner. Sync import/recovery
-observers are owned alongside each handle and are aborted and joined before its
-shutdown. Registration retirement runs in account maintenance, never in local identity
-mapping or import notification processing. Explicit Sync enable/disable remain lifecycle mutations. Polling only
-observes asynchronous enrollment or failure; an initial enabled account reports
-`connecting` until a connection observation is available. Transport authentication
-remains required. Graceful shutdown cancels account maintenance before closing
-transports; process termination relies on socket closure and peer liveness expiry,
-with the durable binding restored at the next authenticated startup.
+`computer/local` and `GET /v1/computers/local` return the current host's
+embedded Worker identity when it is visible to the authenticated caller. The
+request is read-only and works independently of account maintenance and
+registration retirement. Logout and shutdown cancel account maintenance before
+closing credentials, connections and directory state.
 
 An unavailable Worker is not evidence of idleness: failed verification preserves
 the records and explains that idle execution could not be confirmed.
-The durable Store deletion and Sync capture occur only after successful preflight,
+The durable Store deletion occurs only after successful preflight,
 outside that timeout. UI completion updates retained list caches immediately and
-does not wait for background list reconciliation. Sync recovery runs alongside
-import notifications and is triggered by connection transitions, not ordinary
-pending-count updates.
+does not wait for background list reconciliation.
 
 The Web/Desktop transcript drains every history page on entry before subscribing
 to unfinished execution. `lastStableEventId` is the opaque exclusive event cursor
@@ -288,8 +260,7 @@ jobs, including maintenance of historical data. Desktop delegates cloud Computer
 lifecycle to the configured Server used by Web. Personal Talo browser controls and media use that same authenticated Server and viewer ticket. The native renderer receives frames through its existing IPC bridge.
 When opening a registered remote Computer, Desktop verifies its directory
 identity at the Gateway. After the owner connection is admitted, Desktop can
-record the public Computer metadata locally so the execution route also works
-before Sync imports that Computer.
+record the public Computer metadata locally for later execution routing.
 
 Project listing is a metadata read: Web queries its Server, and Desktop reads
 ordinary Computer projects from its local store and known managed Computer
@@ -316,8 +287,8 @@ retire subscription contexts; retired backend events are ignored. Original
 renderer unsubscribe handles continue to resolve after backend replacement.
 Subscriptions accept initial replay events before the subscribe response resumes;
 only delivered events advance their cursor, never an unconsumed high-water mark.
-Authenticated Desktop startup restores the existing host lifecycle through
-`sync/status`, using the current login credential for enrollment and owner binding.
+Authenticated Desktop startup resumes the host lifecycle using the current
+login credential for enrollment and owner binding.
 Sign-out retires subscriptions immediately and waits only for the backend
 handshake, never pending replay. Recovery completion and auth callbacks affect
 only their current bridge/account generation; a retired recovery cannot clear
@@ -459,9 +430,9 @@ only together with an authorized product workspace management path.
 ## Computer selection and execution ownership
 
 `features/computers` owns the independent rail, full paginated search, selection
-and management view. Both clients use `sync/status.localComputerId` to identify
-the connected management host's own Worker. On Desktop this is its local Computer;
-on Web it is the Server's embedded Worker, not the browser's physical machine.
+and management view. Desktop reads its Worker identity through the native
+`desktop/workerIdentity` bridge. Web uses the authorized Server
+`GET /v1/computers/local` response to identify the Server's embedded Worker.
 Ordinary accounts on a shared center do not see the center's private embedded
 Worker. An authorized local Worker is selected by default; otherwise the saved
 selection or an explicit Computer selection applies.
@@ -494,10 +465,18 @@ uses the Session's bound Computer policy and queues if no policy is available.
 `ComputerDetails` presents the canonical `NodeInfo.systemInfo` report together
 with existing owner, identity, heartbeat and registration metadata. The Worker
 collects it once through `talos-system-info::collect()`, and the original Node
-registration/store/sync paths carry that typed object. Missing optional hardware
-stays unavailable. The report never decides permissions, identity or availability.
-Computer management and synchronization controls stay on the dedicated right-hand
+registration and Store paths carry that typed object. Missing optional hardware
+stays unavailable. The last reported hardware and heartbeat remain visible
+when a registered Worker goes offline. Lease state and current health determine
+availability independently of these historical observations.
+Computer management controls stay on the dedicated right-hand
 page; the business sidebar only shows the selected Computer and its resources.
+
+The topology and Control Plane inspector share a read-only probe of the
+configured Server's public `GET /health`. Desktop sends it through its native
+Server transport and uses the configured trust settings. The inspector keeps
+the last successful observation when the endpoint becomes unavailable. Worker
+availability continues to use directory observations and local runtime state.
 
 
 The native Browser backend scopes its current page and element references to the

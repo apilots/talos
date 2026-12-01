@@ -182,7 +182,7 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
         let mut tx = self.begin_write().await?;
         if let ManagedWorkerWrite::Suspend = write {
             super::managed_worker::ensure_node_has_no_active_turn(&mut tx, &record.node_id).await?;
-            sqlx::query("UPDATE agent_nodes SET status = 'disabled', lease_token_hash = NULL, lease_expires_at = NULL, last_heartbeat_at = NULL, health = 'unknown', updated_at = ? WHERE node_id = ?")
+            sqlx::query("UPDATE agent_nodes SET status = 'disabled', lease_token_hash = NULL, lease_expires_at = NULL, health = 'unknown', updated_at = ? WHERE node_id = ?")
                 .bind(record.operation_at)
                 .bind(&record.node_id)
                 .execute(&mut *tx)
@@ -451,7 +451,7 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
             })?;
         let mut transaction = self.begin_write().await?;
         let row = sqlx::query(&format!(
-            "UPDATE agent_nodes SET product_owner = ?, system_info = COALESCE(?, system_info), lease_token_hash = ?, lease_expires_at = ?, last_heartbeat_at = NULL, health = 'unknown', updated_at = ? WHERE node_id = ? AND mode = 'remote' AND status = 'enabled' AND credential_hash = ? AND credential_expires_at > ? AND (product_owner IS NULL OR product_owner = ?) RETURNING {NODE_COLUMNS}"
+            "UPDATE agent_nodes SET product_owner = ?, system_info = COALESCE(?, system_info), lease_token_hash = ?, lease_expires_at = ?, health = 'unknown', updated_at = ? WHERE node_id = ? AND mode = 'remote' AND status = 'enabled' AND credential_hash = ? AND credential_expires_at > ? AND (product_owner IS NULL OR product_owner = ?) RETURNING {NODE_COLUMNS}"
         ))
         .bind(stored_node_type(params.node_type))
         .bind(system_info)
@@ -508,7 +508,7 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
     async fn unregister(&self, lease: LeaseCheck) -> TalosResult<()> {
         let _writer = self.storage.lock_writer().await;
         let changed = sqlx::query(
-            "UPDATE agent_nodes SET lease_token_hash = NULL, lease_expires_at = NULL, last_heartbeat_at = NULL, health = 'unknown', updated_at = ? WHERE node_id = ? AND lease_token_hash = ? AND lease_expires_at > ?",
+            "UPDATE agent_nodes SET lease_token_hash = NULL, lease_expires_at = NULL, health = 'unknown', updated_at = ? WHERE node_id = ? AND lease_token_hash = ? AND lease_expires_at > ?",
         )
         .bind(lease.now_at)
         .bind(&lease.node_id)
@@ -528,13 +528,11 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
         let status = status_text(params.status);
         let disabled = i64::from(params.status == NodeStatus::Disabled);
         let row = sqlx::query(&format!(
-            "UPDATE agent_nodes SET display_name = ?, endpoint = ?, status = ?, lease_token_hash = CASE WHEN endpoint IS NOT ? OR ? = 1 THEN NULL ELSE lease_token_hash END, lease_expires_at = CASE WHEN endpoint IS NOT ? OR ? = 1 THEN NULL ELSE lease_expires_at END, last_heartbeat_at = CASE WHEN endpoint IS NOT ? OR ? = 1 THEN NULL ELSE last_heartbeat_at END, health = CASE WHEN endpoint IS NOT ? OR ? = 1 THEN 'unknown' ELSE health END, updated_at = ? WHERE node_id = ? AND mode = 'remote' RETURNING {NODE_COLUMNS}"
+            "UPDATE agent_nodes SET display_name = ?, endpoint = ?, status = ?, lease_token_hash = CASE WHEN endpoint IS NOT ? OR ? = 1 THEN NULL ELSE lease_token_hash END, lease_expires_at = CASE WHEN endpoint IS NOT ? OR ? = 1 THEN NULL ELSE lease_expires_at END, health = CASE WHEN endpoint IS NOT ? OR ? = 1 THEN 'unknown' ELSE health END, updated_at = ? WHERE node_id = ? AND mode = 'remote' RETURNING {NODE_COLUMNS}"
         ))
         .bind(&params.display_name)
         .bind(&params.endpoint)
         .bind(status)
-        .bind(&params.endpoint)
-        .bind(disabled)
         .bind(&params.endpoint)
         .bind(disabled)
         .bind(&params.endpoint)
@@ -554,7 +552,7 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
     async fn rotate_credential(&self, params: RotateCredentialParams) -> TalosResult<NodeRecord> {
         let _writer = self.storage.lock_writer().await;
         let row = sqlx::query(&format!(
-            "UPDATE agent_nodes SET credential_hash = ?, credential_expires_at = ?, lease_token_hash = NULL, lease_expires_at = NULL, last_heartbeat_at = NULL, health = 'unknown', updated_at = ? WHERE node_id = ? AND mode = 'remote' RETURNING {NODE_COLUMNS}"
+            "UPDATE agent_nodes SET credential_hash = ?, credential_expires_at = ?, lease_token_hash = NULL, lease_expires_at = NULL, health = 'unknown', updated_at = ? WHERE node_id = ? AND mode = 'remote' RETURNING {NODE_COLUMNS}"
         ))
         .bind(params.hash.as_slice())
         .bind(params.expires_at)
@@ -583,10 +581,10 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
         let mut transaction = self.begin_write().await?;
         let disabled = params.status == NodeStatus::Disabled;
         let row = sqlx::query(&format!(
-            "UPDATE agent_nodes SET status = ?, lease_token_hash = CASE WHEN ? THEN NULL ELSE lease_token_hash END, lease_expires_at = CASE WHEN ? THEN NULL ELSE lease_expires_at END, last_heartbeat_at = CASE WHEN ? THEN NULL ELSE last_heartbeat_at END, health = CASE WHEN ? THEN 'unknown' ELSE health END, updated_at = ? WHERE node_id = ? AND mode = 'remote' RETURNING {NODE_COLUMNS}"
+            "UPDATE agent_nodes SET status = ?, lease_token_hash = CASE WHEN ? THEN NULL ELSE lease_token_hash END, lease_expires_at = CASE WHEN ? THEN NULL ELSE lease_expires_at END, health = CASE WHEN ? THEN 'unknown' ELSE health END, updated_at = ? WHERE node_id = ? AND mode = 'remote' RETURNING {NODE_COLUMNS}"
         ))
         .bind(status_text(params.status))
-        .bind(disabled).bind(disabled).bind(disabled).bind(disabled)
+        .bind(disabled).bind(disabled).bind(disabled)
         .bind(params.now_at).bind(params.node_id)
         .fetch_optional(&mut *transaction).await
         .map_err(|error| database_error("set Agent node status", error))?;

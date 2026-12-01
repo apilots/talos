@@ -20,8 +20,7 @@ Install it with `brew install protobuf` on macOS or
 `sudo apt-get install protobuf-compiler` on Debian/Ubuntu before running the
 Rust checks. The Docker builder and source-build CI provision it explicitly.
 
-Rust product builds consume the public `talos-cloud-sdk = "=0.1.3"` and
-`talos-sync-sdk` registry packages; no adjacent Cloud source checkout is used.
+Rust product builds consume the public `talos-cloud-sdk = "=0.1.3"` registry package.
 Isolated authentication E2E scenarios launch a configured Cloud fixture binary,
 selected with `TALOS_CLOUD_SERVER_BIN` or found as `cloud-server` on `PATH`.
 Public PR checks use secretless scenarios; provider-backed checks run only through

@@ -16,6 +16,7 @@ pub(super) fn routes() -> axum::Router<Arc<HttpApiState>> {
             "/v1/computers",
             get(list_computers_handler).post(create_computer_handler),
         )
+        .route("/v1/computers/local", get(local_computer_handler))
         .route(
             "/v1/computers/managed-worker",
             get(read_managed_worker_handler).post(create_managed_worker_handler),
@@ -52,6 +53,18 @@ pub(super) fn routes() -> axum::Router<Arc<HttpApiState>> {
             "/v1/computers/:node_id/credential",
             post(rotate_computer_credential_handler),
         )
+}
+
+async fn local_computer_handler(
+    State(state): State<Arc<HttpApiState>>,
+    actor: axum::extract::Extension<RequestIdentity>,
+) -> Result<JsonResponse<talos_types::LocalComputerResponse>, ApiError> {
+    state
+        .app
+        .local_computer(&shared_actor(&actor.0))
+        .await
+        .map(api_success)
+        .map_err(ApiError::from_talos_error)
 }
 
 pub(super) async fn list_computers_handler(

@@ -23,8 +23,7 @@ resource permissions. An external HTTP header or JSON field cannot install this
 extension. Original Bearer and Cookie headers are not forwarded.
 
 Talos Server is the trusted authentication delegate for this TLS-protected
-transport. This is not an end-to-end encryption protocol. Optional Sync and its
-original encryption/wire protocol are separate capabilities.
+transport and can read relayed requests and responses.
 
 ## Delivery and lifetime
 

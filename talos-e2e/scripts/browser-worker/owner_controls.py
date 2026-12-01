@@ -46,7 +46,6 @@ def start_server(stack, directory):
         'bind_address': '0.0.0.0:9443', 'tls_certificate_file': '/fixture/tls.crt',
         'tls_private_key_file': '/fixture/tls.key',
     }
-    profile['sync']['hub_endpoint'] = 'wss://127.0.0.1:9/v1/sync'
     (directory / 'talos.yaml').write_text(yaml.safe_dump(profile))
     name = 'talos-owner-controls-' + uuid.uuid4().hex[:10]
 
@@ -172,7 +171,6 @@ class Desktop:
     def __init__(self, stack, home, issuer, ingress, cert):
         profile = config(home, 8080, int(issuer.rsplit(':', 1)[1]))
         profile['cloud'].update(agent_base_url=ingress, agent_trusted_ca_file=str(cert))
-        profile['sync']['hub_endpoint'] = 'wss://127.0.0.1:9/v1/sync'
         path = home / 'conf/talos.yaml'
         path.parent.mkdir()
         path.write_text(yaml.safe_dump(profile))
@@ -292,7 +290,6 @@ def main():
 
         admin = Desktop(stack, directory / 'desktop-admin', issuer, ingress, cert)
         admin.login('Administrator', 'admin')
-        assert admin.call('sync/status')['connection'] == 'disabled'
         def cached_computer():
             rows = admin.call('computer/list', {})['data']
             return next((row for row in rows if row['nodeId'] == computer), None)
@@ -310,7 +307,6 @@ def main():
         assert code == 200 and data(response)['displayName'] == server_name
         wait(lambda: cached_computer()['displayName'] == server_name,
              'Periodic directory refresh after a direct Server rename')
-        assert admin.call('sync/status')['connection'] == 'disabled'
         print('CASE no_sync_directory_and_bidirectional_rename_refresh PASS', flush=True)
         binding = controls(computer,
             lambda: admin.call('builtinJob/list', {'computerId': computer}),
@@ -348,9 +344,8 @@ def main():
         assert not checked_jobs(admin.call('builtinJob/list', {'computerId': computer}), computer)['paused']
 
         def standard_computer():
-            status = qa.call('sync/status')
-            assert status['connection'] == 'disabled'
-            node = status['localComputerId']
+            status = qa.call('computer/local')
+            node = status['nodeId']
             owned = data(http(web + '/v1/computers', token=QA_TOKEN))['data']
             return node if node not in (None, 'embedded') and any(
                 row['nodeId'] == node and row['available'] for row in owned) else None
