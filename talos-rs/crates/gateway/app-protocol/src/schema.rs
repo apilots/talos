@@ -347,6 +347,12 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::ProjectStatusState>());
     output.push_str(&export::<talos_types::ProjectUnavailableReason>());
     output.push_str(&export::<talos_types::ProjectPatch>());
+    output.push_str(&export::<talos_types::GitCheckoutRequest>());
+    output.push_str(&export::<talos_types::GitCheckoutSource>());
+    output.push_str(&export::<talos_types::GitCheckoutResponse>());
+    output.push_str(&export::<talos_types::GitCheckoutContext>());
+    output.push_str(&export::<talos_types::GitBranchRef>());
+    output.push_str(&export::<talos_types::GitBranchKind>());
     output.push_str(&export::<talos_types::FsDirectoryReadRequest>());
     output.push_str(&export::<talos_types::FsDirectoryReadResponse>());
     output.push_str(&export::<talos_types::FsDirectoryCreateRequest>());
@@ -354,6 +360,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::FsDirectoryEntry>());
     output.push_str(&export::<talos_types::FsEntryKind>());
     output.push_str(&export::<talos_types::FsDirectoryCreateResponse>());
+    output.push_str(&export::<talos_types::GitPlacement>());
     output.push_str(&export::<talos_types::StartTurnRequest>());
     output.push_str(&export::<talos_types::StartTurnResponse>());
     output.push_str(&export::<talos_types::RetryTurnRequest>());
@@ -612,6 +619,9 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_agent_api::TimelineEvent>());
     output.push_str(&export::<talos_agent_api::TimelineEventPayload>());
     output.push_str(&export::<talos_agent_api::TimelineSystemNotice>());
+    output.push_str(&export::<talos_agent_api::GitPlacementAction>());
+    output.push_str(&export::<talos_agent_api::GitPlacementStatus>());
+    output.push_str(&export::<talos_agent_api::GitPlacementNotice>());
     output.push_str(&export::<talos_agent_api::SystemNoticeContent>());
     output.push_str(&export::<talos_agent_api::PromptWarningNotice>());
     output.push_str(&export::<talos_agent_api::PromptWarning>());

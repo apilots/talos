@@ -88,6 +88,16 @@ impl AgentExecutionStore for RecordingAgentExecutionStore {
         Ok(Vec::new())
     }
 
+    async fn list_unadmitted_placement_notices(
+        &self,
+        _session_id: &str,
+        _after_event_seq: i64,
+        _through_event_seq: i64,
+        _high_water: i64,
+    ) -> TalosResult<Vec<TimelineEventRecord>> {
+        Ok(Vec::new())
+    }
+
     async fn reserve_command(
         &self,
         _reservation: CommandReservation,
@@ -95,7 +105,11 @@ impl AgentExecutionStore for RecordingAgentExecutionStore {
         Err(out_of_scope())
     }
 
-    async fn release_command(&self, _lease: CommandLease) -> TalosResult<()> {
+    async fn release_command(
+        &self,
+        _lease: CommandLease,
+        _disposition: talos_store::session::CommandRelease,
+    ) -> TalosResult<()> {
         Err(out_of_scope())
     }
 

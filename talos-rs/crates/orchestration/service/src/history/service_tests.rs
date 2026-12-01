@@ -463,6 +463,48 @@ async fn publish_warning(
 }
 
 #[tokio::test]
+async fn failed_git_placement_survives_later_completed_turns_and_pagination() {
+    use talos_agent_api::{
+        AgentSystemNotice, GitPlacementAction, GitPlacementNotice, GitPlacementStatus,
+        SystemNoticeContent, TimelineSystemNotice,
+    };
+    let (store, history, _) = fixture().await;
+    let session = "placement-history";
+    commit_completed_turn(store.as_ref(), AgentTurnRef::new(session, "first"), "1").await;
+    let failed = history
+        .event_service
+        .publish_notice(TimelineSystemNotice {
+            identity: AgentTurnRef::new(session, "unadmitted"),
+            occurred_at: 14,
+            notice: AgentSystemNotice {
+                level: talos_types::TalosTimelineNoticeLevel::Error,
+                content: SystemNoticeContent::GitPlacement(GitPlacementNotice {
+                    operation_id: "placement-failure".into(),
+                    action: GitPlacementAction::Branch,
+                    status: GitPlacementStatus::Failed {
+                        error: talos_error::ApiError::new(talos_error::ErrorCode::Conflict),
+                    },
+                }),
+            },
+        })
+        .await
+        .unwrap();
+    // While the failure is later than stable history, recovery owns its replay.
+    assert!(history.read(session, None, Some(1)).await.unwrap().data[0]
+        .preceding_notices
+        .is_empty());
+    commit_completed_turn(store.as_ref(), AgentTurnRef::new(session, "later"), "2").await;
+    let first = history.read(session, None, Some(1)).await.unwrap();
+    assert!(first.data[0].preceding_notices.is_empty());
+    let later = history
+        .read(session, first.next_cursor.as_deref(), Some(1))
+        .await
+        .unwrap();
+    assert_eq!(later.data[0].preceding_notices, vec![failed]);
+    assert!(later.data[0].notices.is_empty());
+}
+
+#[tokio::test]
 async fn history_cursor_keeps_a_fixed_high_water_mark() {
     let (store, history, _) = fixture().await;
     commit_completed_turn(

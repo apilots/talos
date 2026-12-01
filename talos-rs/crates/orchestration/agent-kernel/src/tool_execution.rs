@@ -121,12 +121,24 @@ pub trait ToolExecutor: Send + Sync {
 
 pub struct SequentialToolExecutor;
 
-fn build_tool_context(
+async fn build_tool_context(
     execution_context: &ToolExecutionContext,
     registry: &dyn ToolExecutorPort,
     call_id: &str,
     progress_emitter: Option<ToolProgressEmitter>,
 ) -> TalosResult<talos_tools::ToolContext> {
+    let mut execution_context = execution_context.clone();
+    let initial = registry.build_context(
+        execution_context.session_id.clone(),
+        execution_context.user_id.clone(),
+        Some(execution_context.kernel_config.clone()),
+    );
+    if let Some(control) = initial.worktree_control() {
+        let checkout = control
+            .current_checkout(&execution_context.user_id, &execution_context.session_id)
+            .await?;
+        execution_context.project_root = checkout.or(execution_context.project_root);
+    }
     let workspace_roots = execution_context
         .workspace_roots()
         .map(|root| {
@@ -156,12 +168,7 @@ fn build_tool_context(
             )
         })?
         .with_readable_roots(readable_roots);
-    let ctx = registry
-        .build_context(
-            execution_context.session_id.clone(),
-            execution_context.user_id.clone(),
-            Some(execution_context.kernel_config.clone()),
-        )
+    let ctx = initial
         .with_browser_uploads(execution_context.browser_uploads.clone())
         .with_turn_id(execution_context.turn_id.clone())
         .with_agent_id(execution_context.agent_id.clone())
@@ -259,7 +266,8 @@ async fn execute_single_tool_call(
         registry.as_ref(),
         &call.call_id,
         progress_emitter,
-    );
+    )
+    .await;
     let result: ToolDispatchResult<ToolDispatchOutcome> = async {
         let tool_context = tool_context.map_err(ToolDispatchFailure::from)?;
         let tool_context = if scheduling_class == ToolSchedulingClass::ParallelSafe {

@@ -28,8 +28,9 @@ pub use message::{
     AgentAssistantText, AgentAssistantTextPhase, AgentContextCompaction, AgentExecutionSummary,
     AgentMessage, AgentMessageBlock, AgentMessageBlockContent, AgentMessageBlockStatus,
     AgentMessageRole, AgentMessageStatus, AgentReasoning, AgentSystemNotice, AgentToolCall,
-    AgentToolCallArguments, AgentToolProgress, AgentToolResult, PromptWarning, PromptWarningFile,
-    PromptWarningNotice, SystemNoticeContent,
+    AgentToolCallArguments, AgentToolProgress, AgentToolResult, GitPlacementAction,
+    GitPlacementNotice, GitPlacementStatus, PromptWarning, PromptWarningFile, PromptWarningNotice,
+    SystemNoticeContent,
 };
 pub use run::{AgentRunFailure, AgentRunOutput, AgentRunResult};
 pub use talos_types::{AgentMediaSource, AgentTurnRef, AgentUserContent, AgentUserInput};

@@ -3,10 +3,14 @@ use talos_storage::{Row, StorageTransaction};
 use talos_types::TurnCommandStatus;
 
 use super::{
-    execution_conflict, CommandLease, CommandReservation, IdempotencyRecord,
+    execution_conflict, CommandLease, CommandRelease, CommandReservation, IdempotencyRecord,
     IdempotencyReservation, IdempotentCommand,
 };
 use crate::session::DatabaseSessionStore;
+
+#[path = "idempotency_release.rs"]
+mod command_release;
+pub(super) use command_release::release;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StoredStatus {
@@ -115,50 +119,6 @@ pub(super) async fn reserve(
     .await?;
     transaction.commit().await?;
     Ok(IdempotencyReservation::Reserved(lease))
-}
-
-pub(super) async fn release(store: &DatabaseSessionStore, lease: CommandLease) -> TalosResult<()> {
-    validate_lease(&lease)?;
-    let mut transaction = store.storage.begin_transaction().await?;
-    let query = match lease.command {
-        IdempotentCommand::TurnSubmission => {
-            r#"
-            DELETE FROM agent_command_idempotency
-            WHERE session_id = ? AND command = ? AND idempotency_key = ?
-              AND status = 'reserved' AND lease_id = ?
-              AND NOT EXISTS (
-                  SELECT 1 FROM visible_agent_events
-                  WHERE session_id = ? AND turn_id = ? AND sequence = 1
-              )
-            "#
-        }
-        IdempotentCommand::TurnInput => {
-            r#"
-            DELETE FROM agent_command_idempotency
-            WHERE session_id = ? AND command = ? AND idempotency_key = ?
-              AND status = 'reserved' AND lease_id = ?
-            "#
-        }
-    };
-    let params = match lease.command {
-        IdempotentCommand::TurnSubmission => vec![
-            lease.session_id.as_str(),
-            lease.command.as_str(),
-            lease.idempotency_key.as_str(),
-            lease.lease_id.as_str(),
-            lease.session_id.as_str(),
-            lease.turn_id.as_str(),
-        ],
-        IdempotentCommand::TurnInput => vec![
-            lease.session_id.as_str(),
-            lease.command.as_str(),
-            lease.idempotency_key.as_str(),
-            lease.lease_id.as_str(),
-        ],
-    };
-    transaction.execute(query, &params).await?;
-    transaction.commit().await?;
-    Ok(())
 }
 
 async fn load(

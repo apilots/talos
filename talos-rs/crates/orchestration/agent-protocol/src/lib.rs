@@ -56,7 +56,7 @@ pub use run::{
     AgentRunIntent, AgentRunParams, AgentRunSettlement, AgentRunSettlementReceiver,
 };
 
-pub use environment::{WorkerEnvironment, WorkerEnvironmentContext, WorkerWorktreeRequest};
+pub use environment::{WorkerEnvironment, WorkerEnvironmentContext};
 pub use environment_plugin_changes::{
     WorkerPluginChange, WorkerPluginInstall, WorkerPluginPrepared, WorkerPluginUpdate,
 };
@@ -95,3 +95,7 @@ pub enum ManagedDispatch {
     Waking,
     Deferred,
 }
+
+pub mod environment_worktree_operation_pb;
+
+pub use environment::WorktreeUpdateStream;

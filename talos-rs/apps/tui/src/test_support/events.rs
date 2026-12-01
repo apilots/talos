@@ -51,6 +51,7 @@ pub(crate) fn completed_history_response(
     SessionHistoryResponse {
         data: vec![SessionHistoryTurn {
             automation_input: None,
+            preceding_notices: Vec::new(),
             notices: vec![],
             identity: AgentTurnRef::new("sess-test", "turn-history"),
             result: AgentRunResult::Completed(AgentRunOutput {

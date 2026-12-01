@@ -14,7 +14,9 @@ mod history;
 mod read;
 mod session_title;
 pub(crate) mod supplement_merge;
+mod worktree;
 mod write;
+pub use worktree::{WorktreeOperationRecord, WorktreeRemoval};
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./src/execution/migrations/sqlite");
 

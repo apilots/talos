@@ -74,7 +74,7 @@ export function buildBlocksFromHistorySnapshot(response: SessionHistoryResponse 
   for (const turn of response?.data ?? []) {
     const built = buildTurnBlocks({
       automationInput: turn.automationInput,
-      identity: turn.identity, messages: turn.result.result.messages, notices: turn.notices,
+      identity: turn.identity, messages: turn.result.result.messages, notices: turn.notices, precedingNotices: turn.precedingNotices,
       metrics: toChatTurnMetrics(turn.result.result.metrics, turn.result.status === "completed" ? "completed" : "failed"),
       error: turn.result.status === "failed" ? turn.result.result.failure.error : undefined,
     });
@@ -86,12 +86,18 @@ export function buildBlocksFromHistorySnapshot(response: SessionHistoryResponse 
   return result;
 }
 
-function buildTurnBlocks({ identity, messages, metrics, notices, error, automationInput, live = false }: {
+function historyNoticeBlock(envelope: TimelineEvent): Extract<ChatRenderBlock, { kind: "notice" }> {
+  const { event } = parseTimelineEvent(envelope);
+  if (event.type !== "systemNotice") throw new Error("Invalid history notice.");
+  return { id: `notice-${envelope.eventId}`, kind: "notice", notice: event.data.notice, live: false };
+}
+
+function buildTurnBlocks({ identity, messages, metrics, notices, precedingNotices = [], error, automationInput, live = false }: {
   automationInput?: import("@talos/sdk-browser").AutomationInputOrigin | null;
   identity: ActiveTurnSnapshot["identity"]; messages: AgentMessage[];
-  metrics: ChatTurnMetrics; notices: TimelineEvent[]; error?: AgentTurnFailed["error"]; live?: boolean;
+  metrics: ChatTurnMetrics; notices: TimelineEvent[]; precedingNotices?: TimelineEvent[]; error?: AgentTurnFailed["error"]; live?: boolean;
 }): ChatTimelineBuildResult {
-  const blocks: ChatRenderBlock[] = [];
+  const blocks: ChatRenderBlock[] = precedingNotices.map(historyNoticeBlock);
   const inputItems: ChatTimelineBuildResult["inputItems"] = [];
   const messageIds = new Set<string>();
   let inputIndex = 0;
@@ -180,11 +186,7 @@ function buildTurnBlocks({ identity, messages, metrics, notices, error, automati
       live,
     });
   }
-  for (const envelope of notices) {
-    const { event } = parseTimelineEvent(envelope);
-    if (event.type !== "systemNotice") throw new Error("Invalid history notice.");
-    blocks.push({ id: `notice-${envelope.eventId}`, kind: "notice", notice: event.data.notice, live: false });
-  }
+  blocks.push(...notices.map(historyNoticeBlock));
   return { blocks, inputItems, messageIds };
 }
 
@@ -338,7 +340,12 @@ export function restoreActiveTurn(sessionId: string, snapshot: ActiveTurnSnapsho
     const accumulator = eventAccumulator(sessionId);
     accumulator.restore(snapshot);
     const metrics = toChatTurnMetrics(snapshot.metrics, "running");
-    const content = buildTurnBlocks({ ...snapshot, metrics, live: true });
+    const precedingNotices = snapshot.notices.filter(({ event }) =>
+      event.type === "systemNotice" && event.data.notice.content.type === "gitPlacement");
+    const content = buildTurnBlocks({
+      ...snapshot, metrics, live: true, precedingNotices,
+      notices: snapshot.notices.filter((notice) => !precedingNotices.includes(notice)),
+    });
     const previous = new Map(current?.blocks.map((block) => [block.id, block]));
     const restored = content.blocks.map((block) => {
       const known = previous.get(block.id);

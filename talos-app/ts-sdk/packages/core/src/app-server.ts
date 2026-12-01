@@ -497,6 +497,10 @@ export class AppServerClient {
     return this.deleteProject({ project_id: projectId });
   }
 
+  readGitCheckout(params: AppProtocol.GitCheckoutRequest): Promise<AppProtocol.GitCheckoutResponse> {
+    return this.transport.request("git/checkout/read", params);
+  }
+
   readFsDirectory(params: AppProtocol.FsDirectoryReadRequest = { path: null }): Promise<FsDirectoryReadResponse> {
     return this.transport.request("fs/directory/read", params);
   }

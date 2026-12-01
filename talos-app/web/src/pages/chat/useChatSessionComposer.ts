@@ -16,6 +16,7 @@ import {
   reasoningLevelForModel,
   supportedAttachmentKinds,
   useConfiguredSessionModelSelection,
+  useComposerGitPlacement,
   useUpdateSessionModelMutation,
   type ChatComposerProps,
   type useChatSession,
@@ -110,8 +111,19 @@ export function useChatSessionComposer({
     queryFn: async () => (await getTalosClient({ nodeId })).automation.commandCatalog({}),
     enabled: !session && Boolean(nodeId), staleTime: Infinity });
 
+  const git = useComposerGitPlacement({
+    scope,
+    nodeId,
+    sessionId: session ? sessionId : undefined,
+    draftOwner: owner,
+    enabled: Boolean(!managedTalo && !taloConversation && session?.projectId && canSend),
+    disabled: !canSend || Boolean(chat.activeTurnId || chat.pendingUserAction),
+  });
+
   const props: ChatComposerProps = {
     nodeId,
+    gitSettings: git.settings,
+    gitReadError: git.errorMessage,
     disabled: !canSend,
     attachmentsDisabled: !canSend && !stageOfflineAttachments,
     automation: session ? automation : undefined,
@@ -224,9 +236,11 @@ export function useChatSessionComposer({
         else await chat.sendTurn(options);
         return;
       }
-      return prepared.prompt !== text
-        ? chat.sendTurn(fileOptions, prepared.prompt)
-        : chat.sendTurn(fileOptions);
+      const gitPlacement = git.requestPlacement();
+      const options = gitPlacement ? { ...fileOptions, gitPlacement } : fileOptions;
+      if (prepared.prompt !== text) await chat.sendTurn(options, prepared.prompt);
+      else await chat.sendTurn(options);
+      if (gitPlacement) git.clearSubmitted();
     },
     permissionMode: permissionMode.value,
     permissionModeDisabled: permissionMode.disabled,

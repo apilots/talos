@@ -15,6 +15,7 @@ from fixture import data, http, free_port, require, wait_for
 
 class ModelReply(BaseHTTPRequestHandler):
     text = 'Preview acceptance response.'
+    tool_plans = {}
 
     def log_message(self, *_args):
         pass
@@ -42,10 +43,29 @@ class ModelReply(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(encoded)
             return
-        chunks = [
-            {'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': self.text}, 'finish_reason': None}]},
-            {'choices': [{'index': 0, 'delta': {}, 'finish_reason': 'stop'}]},
-        ]
+        messages = request.get('messages', [])
+        user_index = next((index for index in range(len(messages) - 1, -1, -1)
+                           if messages[index].get('role') == 'user'), -1)
+        user_text = str(messages[user_index].get('content', '')) if user_index >= 0 else ''
+        plan = next((steps for prompt, steps in self.tool_plans.items() if prompt in user_text), [])
+        completed = sum(message.get('role') == 'tool' for message in messages[user_index + 1:])
+        if completed < len(plan):
+            name, arguments = plan[completed]
+            available = {tool.get('function', {}).get('name') for tool in request.get('tools', [])}
+            if name not in available:
+                raise AssertionError(f'Expected model tool {name} in {available}')
+            chunks = [
+                {'choices': [{'index': 0, 'delta': {'role': 'assistant', 'tool_calls': [{
+                    'index': 0, 'id': f'preview-tool-{completed}', 'type': 'function',
+                    'function': {'name': name, 'arguments': json.dumps(arguments)},
+                }]}, 'finish_reason': None}]},
+                {'choices': [{'index': 0, 'delta': {}, 'finish_reason': 'tool_calls'}]},
+            ]
+        else:
+            chunks = [
+                {'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': self.text}, 'finish_reason': None}]},
+                {'choices': [{'index': 0, 'delta': {}, 'finish_reason': 'stop'}]},
+            ]
         body = ''.join('data: ' + json.dumps({'id': 'preview-acceptance', 'object': 'chat.completion.chunk',
             'created': int(time.time()), 'model': 'preview-model', **chunk}) + '\n\n' for chunk in chunks) + 'data: [DONE]\n\n'
         encoded = body.encode()

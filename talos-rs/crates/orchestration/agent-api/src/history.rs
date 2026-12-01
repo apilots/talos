@@ -13,6 +13,8 @@ pub struct SessionHistoryTurn {
     pub automation_input: Option<talos_types::AutomationInputOrigin>,
     pub identity: AgentTurnRef,
     pub result: AgentRunResult,
+    /// Pre-admission notices in Timeline order, including failed earlier submissions.
+    pub preceding_notices: Vec<crate::TimelineEvent>,
     /// Product notices do not alter execution results or Provider continuation state.
     pub notices: Vec<crate::TimelineEvent>,
     #[ts(type = "number")]

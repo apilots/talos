@@ -4707,6 +4707,24 @@
           "properties": {
             "method": {
               "enum": [
+                "git/checkout/read"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/GitCheckoutRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "fs/directory/read"
               ],
               "type": "string"
@@ -7857,6 +7875,240 @@
         "nodeId"
       ],
       "type": "object"
+    },
+    "GitCheckoutRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "$ref": "#/definitions/GitCheckoutSource"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "type": "object"
+    },
+    "GitCheckoutSource": {
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "project"
+              ],
+              "type": "string"
+            },
+            "project_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "project_id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "session"
+              ],
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "session_id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "GitPlacement": {
+      "description": "Selects Git placement on the Session's execution Worker before a Turn.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "checkoutBranch"
+              ],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "base_ref": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "enum": [
+                "createBranch"
+              ],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "base_ref": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "enum": [
+                "createWorktree"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "checkout": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "bindWorktree"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "checkout",
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "GitPlacementAction": {
+      "enum": [
+        "checkout",
+        "branch",
+        "worktree",
+        "bind",
+        "remove"
+      ],
+      "type": "string"
+    },
+    "GitPlacementNotice": {
+      "additionalProperties": false,
+      "description": "Worker facts are projected into the existing product Timeline.",
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/GitPlacementAction"
+        },
+        "operationId": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/GitPlacementStatus"
+        }
+      },
+      "required": [
+        "action",
+        "operationId",
+        "status"
+      ],
+      "type": "object"
+    },
+    "GitPlacementStatus": {
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "started"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "checkout": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "enum": [
+                "succeeded"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "branch",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "error": {
+              "$ref": "#/definitions/ApiError"
+            },
+            "kind": {
+              "enum": [
+                "failed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "error",
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "GoalAction": {
       "oneOf": [
@@ -12932,6 +13184,13 @@
           },
           "type": "array"
         },
+        "precedingNotices": {
+          "description": "Pre-admission notices in Timeline order, including failed earlier submissions.",
+          "items": {
+            "$ref": "#/definitions/TimelineEvent"
+          },
+          "type": "array"
+        },
         "result": {
           "$ref": "#/definitions/AgentRunResult"
         }
@@ -12941,6 +13200,7 @@
         "completedEventSeq",
         "identity",
         "notices",
+        "precedingNotices",
         "result"
       ],
       "type": "object"
@@ -13961,6 +14221,18 @@
             "null"
           ]
         },
+        "gitPlacement": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GitPlacement"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Omitted or null placement keeps the current checkout."
+        },
         "input": {
           "$ref": "#/definitions/AgentUserInput"
         },
@@ -14534,6 +14806,24 @@
             "type": {
               "enum": [
                 "promptWarning"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
+              "$ref": "#/definitions/GitPlacementNotice"
+            },
+            "type": {
+              "enum": [
+                "gitPlacement"
               ],
               "type": "string"
             }

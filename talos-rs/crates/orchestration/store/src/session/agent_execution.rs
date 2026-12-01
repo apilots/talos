@@ -69,6 +69,13 @@ pub struct CommandReservation {
 }
 
 /// Exact lease that a named Store transaction must compare before committing a command.
+/// Actual durable effects determine whether a failed command can be retried.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandRelease {
+    Discard,
+    Retain,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommandLease {
     /// True only when the Store transferred an expired original reservation.
@@ -283,6 +290,15 @@ pub trait AgentExecutionStore: Send + Sync {
         through_event_seq: i64,
     ) -> TalosResult<Vec<TimelineEventRecord>>;
 
+    /// Read pre-admission placement notices between completed Turn boundaries.
+    async fn list_unadmitted_placement_notices(
+        &self,
+        session_id: &str,
+        after_event_seq: i64,
+        through_event_seq: i64,
+        high_water: i64,
+    ) -> TalosResult<Vec<TimelineEventRecord>>;
+
     /// Reserve, replay, repair, or reclaim one idempotent product command.
     async fn reserve_command(
         &self,
@@ -290,7 +306,11 @@ pub trait AgentExecutionStore: Send + Sync {
     ) -> TalosResult<IdempotencyReservation>;
 
     /// Release an uncommitted lease after a pre-admission failure.
-    async fn release_command(&self, lease: CommandLease) -> TalosResult<()>;
+    async fn release_command(
+        &self,
+        lease: CommandLease,
+        disposition: CommandRelease,
+    ) -> TalosResult<()>;
 
     /// Record one cancellation request for an exact observed active Turn.
     async fn begin_cancellation(

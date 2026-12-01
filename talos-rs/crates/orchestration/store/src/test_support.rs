@@ -173,7 +173,6 @@ pub(crate) fn test_session_record(session_id: &str) -> talos_store::session::Ses
         usage: talos_types::SessionUsage::default(),
         conf: talos_types::SessionConf::default(),
         project_id: None,
-        worktree_binding: None,
         current_directory: None,
         pinned: false,
     }

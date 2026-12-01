@@ -296,11 +296,11 @@ async fn test_submit_input_sends_model_and_directory_after_first_turn() {
 }
 
 #[tokio::test]
-async fn worktree_command_is_submitted_to_shared_turn_admission() {
+async fn worktree_request_is_submitted_to_shared_turn_admission() {
     let client = Arc::new(MockGatewayClient::new());
     let mut app = TuiApp::new_with_gateway_client(client.clone());
     app.initialize_session().await;
-    let message = "/worktree bind /tmp/linked-checkout";
+    let message = "Bind existing worktree /tmp/linked-checkout";
     app.input_buffer = message.to_string();
     app.cursor_index = message.len();
 

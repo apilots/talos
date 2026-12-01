@@ -1,157 +1,18 @@
 //! Node-local verification and creation of a checkout for a Session.
-use agent_protocol::WorkerWorktreeRequest;
 use std::path::Path;
 use std::time::Duration;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::SessionWorktreeBinding;
 use tokio::{fs, process::Command};
 
-pub(crate) async fn resolve(request: WorkerWorktreeRequest) -> TalosResult<SessionWorktreeBinding> {
-    match request {
-        WorkerWorktreeRequest::Bind {
-            repository,
-            checkout,
-        } => {
-            let binding = linked_checkout(&checkout).await?;
-            if let Some(repository) = repository {
-                let source = git_identity(&repository).await?;
-                if source.git_common_directory != binding.git_common_directory {
-                    return Err(TalosError::authorization_denied());
-                }
-            }
-            Ok(binding)
-        }
-        WorkerWorktreeRequest::CreateFromOriginMain {
-            repository,
-            operation_id,
-            expected_common_directory,
-        } => {
-            create(
-                &repository,
-                operation_id,
-                expected_common_directory.as_deref(),
-            )
-            .await
-        }
-        WorkerWorktreeRequest::Verify(expected) => {
-            let binding = linked_checkout(&expected.checkout_root).await?;
-            if expected != binding {
-                return Err(TalosError::new(
-                    ErrorCode::Conflict,
-                    "The Session worktree no longer matches the bound Git checkout.",
-                ));
-            }
-            Ok(binding)
-        }
-    }
-}
+#[path = "worktree_placement.rs"]
+pub(super) mod placement;
 
-async fn create(
-    repository: &Path,
-    operation_id: uuid::Uuid,
-    expected_common_directory: Option<&Path>,
-) -> TalosResult<SessionWorktreeBinding> {
-    let source = git_identity(repository).await?;
-    if expected_common_directory.is_some_and(|expected| expected != source.git_common_directory) {
-        return Err(TalosError::authorization_denied());
-    }
-    let entries = git(
-        &source.checkout_root,
-        &["worktree", "list", "--porcelain", "-z"],
-    )
-    .await?;
-    let primary = entries
-        .split('\0')
-        .next()
-        .and_then(|field| field.strip_prefix("worktree "))
-        .ok_or_else(|| TalosError::internal("Git did not return the primary checkout."))?;
-    let primary = git_identity(Path::new(primary)).await?;
-    if source.git_common_directory != primary.git_common_directory
-        || primary.git_common_directory != primary.git_directory
-    {
-        return Err(TalosError::authorization_denied());
-    }
-    let parent = primary.checkout_root.parent().ok_or_else(|| {
-        TalosError::new(
-            ErrorCode::InvalidRequest,
-            "The repository has no parent directory for worktrees.",
-        )
-    })?;
-    let directory = parent.join(".worktrees");
-    match fs::create_dir(&directory).await {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(error) => return Err(path_error(error)),
-    }
-    if !fs::symlink_metadata(&directory)
-        .await
-        .map_err(path_error)?
-        .is_dir()
-    {
-        return Err(TalosError::authorization_denied());
-    }
-    let checkout = directory.join(format!("talos-{}", operation_id.simple()));
-    match fs::symlink_metadata(&checkout).await {
-        Ok(metadata) => {
-            if !metadata.is_dir() {
-                return Err(TalosError::authorization_denied());
-            }
-            let binding = linked_checkout(&checkout).await?;
-            if binding.checkout_root != checkout
-                || binding.git_common_directory != source.git_common_directory
-            {
-                return Err(TalosError::authorization_denied());
-            }
-            return Ok(binding);
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(path_error(error)),
-    }
-    git(
-        &source.checkout_root,
-        &[
-            "fetch",
-            "--no-tags",
-            "--no-recurse-submodules",
-            "--no-write-fetch-head",
-            "origin",
-            "+refs/heads/main:refs/remotes/origin/main",
-        ],
-    )
-    .await?;
-    let commit = git(
-        &source.checkout_root,
-        &["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"],
-    )
-    .await?;
-    let destination = checkout.to_str().ok_or_else(|| {
-        TalosError::new(
-            ErrorCode::InvalidRequest,
-            "The worktree path must be valid UTF-8.",
-        )
-    })?;
-    git(
-        &source.checkout_root,
-        &[
-            "-c",
-            "core.hooksPath=/dev/null",
-            "worktree",
-            "add",
-            "--detach",
-            "--",
-            destination,
-            commit.trim_end(),
-        ],
-    )
-    .await?;
-    let binding = linked_checkout(&checkout).await?;
-    if binding.git_common_directory != source.git_common_directory {
-        return Err(TalosError::authorization_denied());
-    }
-    Ok(binding)
-}
+#[path = "worktree_context.rs"]
+mod context;
+pub(crate) use context::inspect;
 
-async fn linked_checkout(checkout: &Path) -> TalosResult<SessionWorktreeBinding> {
+pub(super) async fn linked_checkout(checkout: &Path) -> TalosResult<SessionWorktreeBinding> {
     let binding = git_identity(checkout).await?;
     let git_file = binding.checkout_root.join(".git");
     if binding.git_directory.parent()
@@ -182,7 +43,7 @@ async fn linked_checkout(checkout: &Path) -> TalosResult<SessionWorktreeBinding>
     Ok(binding)
 }
 
-async fn git_identity(path: &Path) -> TalosResult<SessionWorktreeBinding> {
+pub(super) async fn git_identity(path: &Path) -> TalosResult<SessionWorktreeBinding> {
     if !path.is_absolute() {
         return Err(TalosError::new(
             ErrorCode::InvalidRequest,
@@ -221,7 +82,7 @@ async fn git_identity(path: &Path) -> TalosResult<SessionWorktreeBinding> {
     })
 }
 
-async fn git(directory: &Path, arguments: &[&str]) -> TalosResult<String> {
+pub(super) async fn git(directory: &Path, arguments: &[&str]) -> TalosResult<String> {
     let mut command = Command::new("git");
     command
         .current_dir(directory)
@@ -241,7 +102,6 @@ async fn git(directory: &Path, arguments: &[&str]) -> TalosResult<String> {
         })?;
     if !output.status.success() {
         let message = match arguments.first() {
-            Some(&"fetch") => "Could not fetch main from the origin remote.",
             Some(&"-c") => "Could not create the Git worktree.",
             _ => "Could not resolve a Git checkout on the execution Worker.",
         };

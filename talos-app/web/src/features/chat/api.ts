@@ -76,10 +76,40 @@ export function generateSessionId() {
 interface InitialTurnOptions {
   skillSelection?: { name: string; path: string };
   nodeId?: string;
+  gitPlacement?: StartTurnRequest["gitPlacement"];
   fileIds?: string[];
   modelSelection?: ModelSelection;
   project?: ProjectView;
   userPermissionMode?: UserPermissionMode;
+}
+
+type ComposerInputOptions = Omit<InitialTurnOptions, "project" | "gitPlacement">;
+
+function composerTurnRequest(
+  sessionId: string,
+  text: string,
+  options: ComposerInputOptions = {},
+): StartTurnRequest {
+  const content: AgentUserContent[] = [
+    ...(options.skillSelection ? [{ type: "skillSelection" as const, ...options.skillSelection }] : []),
+    ...(text ? [{ type: "text" as const, text }] : []),
+    ...(options.fileIds ?? []).map((fileId) => ({ type: "file" as const, fileId })),
+  ];
+  const input: AgentUserInput = { content };
+  return {
+    sessionId, nodeId: options.nodeId, input,
+    modelSelection: options.modelSelection ?? null,
+    userPermissionMode: options.userPermissionMode ?? null,
+    clientRequestId: null,
+  };
+}
+
+export function createTaloConversationTurnRequest(
+  sessionId: string,
+  text: string,
+  options: ComposerInputOptions = {},
+): StartTurnRequest {
+  return composerTurnRequest(sessionId, text, options);
 }
 
 export function createInitialTurnRequest(
@@ -87,24 +117,12 @@ export function createInitialTurnRequest(
   text: string,
   options: InitialTurnOptions = {},
 ): StartTurnRequest {
-  const fileIds = options.fileIds ?? [];
-  const content: AgentUserContent[] = [
-    ...(options.skillSelection ? [{ type: "skillSelection" as const, ...options.skillSelection }] : []),
-    ...(text ? [{ type: "text" as const, text }] : []),
-    ...fileIds.map((fileId) => ({ type: "file" as const, fileId })),
-  ];
-  const input: AgentUserInput = { content };
   return {
+    ...composerTurnRequest(sessionId, text, options),
     nodeId: options.nodeId ?? options.project?.nodeId,
-    sessionId,
-    input,
-    modelSelection: options.modelSelection ?? null,
-    userPermissionMode: options.userPermissionMode ?? null,
-    projectId: options.project && !isUnboundProject(options.project.id)
-      ? options.project.id
-      : null,
+    ...(options.gitPlacement ? { gitPlacement: options.gitPlacement } : {}),
+    projectId: options.project && !isUnboundProject(options.project.id) ? options.project.id : null,
     currentDirectory: null,
-    clientRequestId: null,
   };
 }
 

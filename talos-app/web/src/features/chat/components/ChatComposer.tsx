@@ -27,8 +27,7 @@ import { ComposerCommandResponse } from "./command-response";
 
 export function ChatComposer({
   draft, initialMode, initialFileIds, onInputChange,
-  nodeId,
-  automationCommands,
+  nodeId, automationCommands,
   onDraftChange,
   onSend,
   onCommand,
@@ -55,6 +54,7 @@ export function ChatComposer({
   reasoningLevel: configuredReasoningLevel,
   onReasoningLevelChange,
   showProjectSelector = true,
+  computerPicker, gitReadError, gitSettings,
   compact = false,
   supportedAttachmentKinds = EMPTY_ATTACHMENT_KINDS,
   messageQueue,
@@ -149,6 +149,7 @@ export function ChatComposer({
           status={commandStatus}
         />
       ) : null}
+      {gitReadError ? <p role="status" className="mb-2 text-xs text-danger">{gitReadError}</p> : null}
       <Panel className="overflow-visible rounded-[22px] border-border bg-card p-0 shadow-none">
         {messageQueue || automation ? <WaitingMessages controller={messageQueue} automation={automation} /> : null}
         {sendError ? <p role="alert" className="px-5 pt-3 text-xs text-danger">{apiErrorMessage(sendError)}</p> : null}
@@ -255,12 +256,8 @@ export function ChatComposer({
         </div>
 
         <ComposerProjectContext
-          activeProjectId={activeProjectId}
-          compact={compact}
-          onCreateProject={onCreateProject}
-          onProjectChange={onProjectChange}
-          projects={projects}
-          showProjectSelector={showProjectSelector}
+          {...{ activeProjectId, compact, computerPicker, gitSettings, onCreateProject, onProjectChange, projects, showProjectSelector }}
+          gitPlacementBusy={isBusy || submitting}
         />
       </Panel>
     </div>

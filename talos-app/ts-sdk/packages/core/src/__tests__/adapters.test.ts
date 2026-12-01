@@ -180,3 +180,29 @@ describe("prompt warning ingress", () => {
     expect(() => parseTimelineEvent(event(invalid))).toThrow("Invalid Talos prompt warning.");
   });
 });
+
+
+describe("Git placement notice ingress", () => {
+  it.each([{ action: ["bind"] }, { action: "toString" }, { action: "unknown" }])("rejects malformed or unknown actions: $action", ({ action }) => {
+    const event = { event: { type: "systemNotice", data: { identity: { sessionId: "s", turnId: "t" }, notice: {
+      level: "info", content: { type: "gitPlacement", data: {
+        operationId: "operation", action, status: { kind: "started" },
+      } },
+    } } } };
+    expect(() => parseTimelineEvent(event)).toThrow("Invalid Talos Git placement notice.");
+  });
+
+  it.each(["branch", "worktree", "bind", "remove", "checkout"])("accepts %s in live and retained Timeline events", (action) => {
+    const notice = { level: "info", content: { type: "gitPlacement", data: {
+      operationId: "operation", action, status: { kind: "succeeded", branch: "main", checkout: "/linked" },
+    } } };
+    const event = { event: { type: "systemNotice", data: { identity: { sessionId: "s", turnId: "t" }, notice } } };
+    expect(parseTimelineEvent(JSON.parse(JSON.stringify(event)))).toEqual(event);
+    const retained = { event: { type: "agent", data: {
+      identity: { sessionId: "s", turnId: "t" }, payload: { type: "messageBlockCompleted", data: {
+        block: { content: { type: "systemNotice", data: notice } },
+      } },
+    } } };
+    expect(parseTimelineEvent(JSON.parse(JSON.stringify(retained)))).toEqual(retained);
+  });
+});

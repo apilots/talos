@@ -137,6 +137,7 @@ pub struct ToolRegistry {
     router: ToolRouter,
     policy_checker: ToolPolicyChecker,
     agent_control: DashMap<&'static str, Arc<dyn AgentControl>>,
+    worktree_control: DashMap<&'static str, Arc<dyn crate::WorktreeControl>>,
     automation_control: DashMap<&'static str, Arc<dyn AutomationControl>>,
     mcp_manager: DashMap<&'static str, Arc<McpConnectionManager>>,
     image_store: DashMap<&'static str, Arc<dyn crate::ToolImageStore>>,
@@ -407,6 +408,7 @@ impl ToolRegistry {
             policy_checker: ToolPolicyChecker::new(policy),
             agent_control: DashMap::new(),
             automation_control: DashMap::new(),
+            worktree_control: DashMap::new(),
             memory_reader: DashMap::new(),
             mcp_manager: DashMap::new(),
             image_store: DashMap::new(),
@@ -660,6 +662,10 @@ impl ToolRegistry {
         kernel_config: Option<Arc<AgentKernelConfig>>,
     ) -> ToolContext {
         let ctx = ToolContext::new_with_kernel_config(session_id, user_id, kernel_config);
+        let ctx = match self.worktree_control.get("default") {
+            Some(control) => ctx.with_worktree_control(control.value().clone()),
+            None => ctx,
+        };
         let ctx = match self.image_store.get("default") {
             Some(store) => ctx.with_image_store(store.value().clone()),
             None => ctx,
@@ -719,7 +725,11 @@ impl ToolRegistry {
         }
     }
 
-    /// Configures the application-owned child Session control port.
+    /// Configures the Worker-local worktree owner.
+    pub fn set_worktree_control(&self, control: Arc<dyn crate::WorktreeControl>) {
+        self.worktree_control.insert("default", control);
+    }
+
     pub fn set_agent_control(&self, control: Arc<dyn AgentControl>) {
         self.agent_control.insert("default", control);
     }

@@ -187,7 +187,10 @@ pub enum SystemNoticeContent {
     Text(String),
     Error(talos_error::ApiError),
     PromptWarning(PromptWarningNotice),
+    GitPlacement(GitPlacementNotice),
 }
+
+pub use talos_types::{GitPlacementAction, GitPlacementNotice, GitPlacementStatus};
 
 /// Nonfatal prompt assembly outcome, kept in execution order. The reviewed
 /// English message serves clients without localization; warning fields own UI
@@ -251,6 +254,11 @@ impl AgentSystemNotice {
             SystemNoticeContent::Text(message) => message,
             SystemNoticeContent::Error(error) => &error.message,
             SystemNoticeContent::PromptWarning(notice) => &notice.message,
+            SystemNoticeContent::GitPlacement(notice) => match &notice.status {
+                GitPlacementStatus::Started => "Creating a Git checkout.",
+                GitPlacementStatus::Succeeded { .. } => "Git checkout is ready.",
+                GitPlacementStatus::Failed { error } => &error.message,
+            },
         }
     }
 }

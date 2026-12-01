@@ -79,3 +79,7 @@ mod error_tests;
 #[cfg(test)]
 #[path = "event_generation_tests.rs"]
 mod event_generation_tests;
+
+#[cfg(test)]
+#[path = "migration_worktree_tests.rs"]
+mod worktree_tests;

@@ -49,3 +49,78 @@ fn preview_conversion_contract_preserves_chunk_and_document_results() {
         );
     }
 }
+
+#[test]
+fn git_placement_retains_identity_and_full_base_through_worker_wire() {
+    use crate::environment_worktree_operation_pb::*;
+    use prost::Message;
+    use talos_types::*;
+    let request = WorktreeRequest {
+        session_id: "session".into(),
+        operation_id: "operation".into(),
+        directory: Some("/repository/worktree".into()),
+        caller: Some(AgentCaller {
+            session_id: "session".into(),
+            turn_id: "turn".into(),
+            agent_id: "agent".into(),
+        }),
+        command: WorktreeCommand::Place {
+            placement: GitPlacement::CreateWorktree {
+                base_ref: Some("refs/remotes/origin/feature".into()),
+            },
+        },
+    };
+    let encoded = encode_worktree_request(request.clone()).unwrap();
+    let encoded = pb::WorkerWorktreeOperation::decode(encoded.encode_to_vec().as_slice()).unwrap();
+    assert_eq!(decode_worktree_request(encoded).unwrap(), request);
+}
+
+#[test]
+fn worktree_results_preserve_binding_occupancy_and_removal_flags() {
+    use crate::environment_worktree_operation_pb::*;
+    use prost::Message;
+    use talos_types::*;
+    let request = WorktreeRequest {
+        session_id: "session".into(),
+        operation_id: "remove".into(),
+        directory: None,
+        caller: None,
+        command: WorktreeCommand::Remove {
+            checkout: "/linked".into(),
+            delete_branch: true,
+        },
+    };
+    let encoded = encode_worktree_request(request.clone()).unwrap();
+    let encoded = pb::WorkerWorktreeOperation::decode(encoded.encode_to_vec().as_slice()).unwrap();
+    assert_eq!(decode_worktree_request(encoded).unwrap(), request);
+    let result = WorktreeUpdate::Completed(WorktreeResult {
+        binding: Some(SessionWorktreeBinding {
+            checkout_root: "/linked".into(),
+            git_common_directory: "/repo/.git".into(),
+            git_directory: "/repo/.git/worktrees/linked".into(),
+        }),
+        worktrees: vec![WorktreeEntry {
+            checkout: "/linked".into(),
+            branch: Some("refs/heads/feature".into()),
+            session_id: Some("session".into()),
+        }],
+    });
+    for result in [
+        result,
+        WorktreeUpdate::Notice(GitPlacementNotice {
+            operation_id: "checkout".into(),
+            action: GitPlacementAction::Checkout,
+            status: GitPlacementStatus::Succeeded {
+                branch: "main".into(),
+                checkout: None,
+            },
+        }),
+    ] {
+        let encoded = pb::WorktreeOperationResponse {
+            update: Some(encode_worktree_update(result.clone()).unwrap()),
+        };
+        let encoded =
+            pb::WorktreeOperationResponse::decode(encoded.encode_to_vec().as_slice()).unwrap();
+        assert_eq!(decode_worktree_update(encoded).unwrap(), result);
+    }
+}

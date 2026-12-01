@@ -1,4 +1,6 @@
 mod automation_control;
+mod worktree_control;
+pub use worktree_control::{CheckoutFuture, WorktreeControl, WorktreeUpdateStream};
 mod image;
 pub use automation_control::{AutomationControl, AutomationControlFuture};
 pub use image::ToolImageStore;
@@ -74,6 +76,7 @@ pub mod tools {
     pub mod user_workspace_memory_update;
     pub mod web_fetch;
     pub mod web_search;
+    pub mod worktree;
     pub mod write;
 }
 
@@ -110,6 +113,7 @@ pub fn register_core_local_tools(registry: &ToolRegistry) {
     registry.register(Arc::new(TodoWriteTool));
     registry.register(Arc::new(AskUserQuestionTool));
     registry.register(Arc::new(AutomationTool));
+    registry.register(Arc::new(tools::worktree::WorktreeTool));
 }
 
 pub fn register_network_tools(registry: &ToolRegistry) {

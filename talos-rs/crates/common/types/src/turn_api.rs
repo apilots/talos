@@ -5,6 +5,40 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use ts_rs::TS;
 
+/// Selects Git placement on the Session's execution Worker before a Turn.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum GitPlacement {
+    CheckoutBranch {
+        name: String,
+    },
+    CreateBranch {
+        name: String,
+        #[serde(default)]
+        #[ts(optional)]
+        base_ref: Option<String>,
+    },
+    CreateWorktree {
+        #[serde(default)]
+        #[ts(optional)]
+        base_ref: Option<String>,
+    },
+    BindWorktree {
+        #[ts(type = "string")]
+        checkout: PathBuf,
+    },
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 /// Request payload used by clients to start a turn in a session.
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -16,6 +50,10 @@ pub struct StartTurnRequest {
     pub node_id: Option<String>,
     pub session_id: String,
     pub input: AgentUserInput,
+    /// Omitted or null placement keeps the current checkout.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub git_placement: Option<GitPlacement>,
     #[serde(default)]
     #[ts(type = "ModelSelection | null")]
     /// Explicit model selection for this turn; absent means use the session or configured default.
@@ -25,10 +63,10 @@ pub struct StartTurnRequest {
     /// Permission override used only when this request creates a missing session.
     pub user_permission_mode: Option<UserPermissionMode>,
     #[serde(default)]
-    #[ts(type = "string | null")]
+    #[ts(optional = nullable)]
     pub project_id: Option<String>,
     #[serde(default)]
-    #[ts(type = "string | null")]
+    #[ts(optional = nullable, type = "string | null")]
     pub current_directory: Option<PathBuf>,
     #[serde(default)]
     #[ts(type = "string | null")]

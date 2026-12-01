@@ -31,9 +31,9 @@ function DocumentScroll({ resourcePath, position, onPositionChange, children }: 
   }}>{children}</div>;
 }
 /** One resource view for every shell and source. Document transforms use the same descriptor/read/resource URL contract as source files. */
-export function FilePreview({ source, owner = {}, connectionKey, instanceKey, position, onPositionChange }: { source: FilePreviewSource; owner?: { sessionId?: string; nodeId?: string }; connectionKey: string; instanceKey: string; position?: FilePreviewPosition; onPositionChange?: (position: FilePreviewPosition | undefined) => void }) {
+export function FilePreview({ source, owner = {}, connectionKey, instanceKey, checkoutKey, resolvingCheckout, position, onPositionChange }: { source: FilePreviewSource; owner?: { sessionId?: string; nodeId?: string }; connectionKey: string; instanceKey: string; checkoutKey?: string; resolvingCheckout?: boolean; position?: FilePreviewPosition; onPositionChange?: (position: FilePreviewPosition | undefined) => void }) {
   const { t } = useTranslation("files");
-  const preview = useFilePreview(source, connectionKey, instanceKey, owner);
+  const preview = useFilePreview(source, connectionKey, instanceKey, owner, checkoutKey, resolvingCheckout);
   const descriptor = preview.descriptor;
   const document = descriptor?.document;
   const resourcePath = document?.kind === "pdf" ? document.resourcePath : descriptor?.entryPath;
@@ -67,15 +67,16 @@ export function FilePreview({ source, owner = {}, connectionKey, instanceKey, po
     return path === undefined ? reference : getTalosClient().files.preview.resourceUrl(descriptor, path);
   }, [descriptor, resourcePath]);
   const sessionId = source.kind === "sessionPath" ? source.sessionId : null;
+  const sourcePath = source.kind === "sessionPath" ? source.path : undefined;
   const openLink = useCallback(async (reference: string) => {
     if (!isLocalFileReference(reference) || /^file:\/\//i.test(reference)) { await openResourceLink(reference, owner.nodeId); return; }
-    const citation = parseFilePreviewReference(reference, { fromPath: resourcePath });
+    const citation = parseFilePreviewReference(reference, { fromPath: sourcePath });
     const path = resourcePath ? citation.path : undefined;
     if (path !== undefined) {
       if (sessionId !== null) await openResource({ kind: "sessionFile", sessionId, path, ...(citation.line ? { position: { kind: "text", resourcePath: null, line: citation.line, encoding: "utf-8" } as const } : {}) });
       else throw new Error("This registered file has no adjacent file source.");
     } else await openResourceLink(reference, owner.nodeId);
-  }, [resourcePath, sessionId, owner.nodeId]);
+  }, [resourcePath, sessionId, sourcePath, owner.nodeId]);
   const imageSessionId = sessionId ?? owner.sessionId;
   const renderFileImage = useCallback((id: string, label: string) => <DocumentImage fileId={id} label={label} scope={connectionKey} instanceKey={instanceKey} sessionId={imageSessionId} nodeId={owner.nodeId} />, [connectionKey, instanceKey, imageSessionId, owner.nodeId]);
   const loading = <p role="status" className="px-6 py-8 text-sm text-muted">{t("preview.loading")}</p>;

@@ -238,6 +238,29 @@ def run(cluster):
             part = data(http(cluster.url + '/v1/file-previews/read', {'previewId': grant['previewId'], 'resourcePath': grant['entryPath'], 'offset': 0, 'limit': 4096}, cluster.users['alice']['access_token']))
             require(base64.b64decode(part['dataBase64']) == (root / 'reports/report.html').read_bytes(), 'Outbound Worker file bytes changed')
             data(http(cluster.url + '/v1/file-previews/close', {'previewId': grant['previewId']}, cluster.users['alice']['access_token']))
+            outside = root.parent / 'outside-preview.md'
+            outside.write_text('# Outside outbound Workspace')
+            grant = data(http(cluster.url + '/v1/file-previews', {'source': {'kind': 'sessionPath', 'sessionId': outbound_session, 'path': str(outside)}}, cluster.users['alice']['access_token']))
+            part = data(http(cluster.url + '/v1/file-previews/read', {'previewId': grant['previewId'], 'resourcePath': grant['entryPath'], 'offset': 0, 'limit': 4096}, cluster.users['alice']['access_token']))
+            require(base64.b64decode(part['dataBase64']) == outside.read_bytes(), 'Outbound Worker could not preview a file outside its Workspace')
+            data(http(cluster.url + '/v1/file-previews/close', {'previewId': grant['previewId']}, cluster.users['alice']['access_token']))
+            # The same outbound Worker inspects an authorized Project and returns full refs.
+            git_project = root / 'git-branch-fixture'
+            git_project.mkdir()
+            subprocess.run(['git', 'init', '--quiet', '--template=', '--initial-branch=main', str(git_project)], check=True)
+            subprocess.run(['git', '-C', str(git_project), '-c', 'user.name=Talos Test',
+                '-c', 'user.email=talos@example.test', '-c', 'commit.gpgsign=false',
+                'commit', '--quiet', '--allow-empty', '-m', 'Initial'], check=True)
+            token = cluster.users['alice']['access_token']
+            project = data(http(cluster.url + '/v1/projects', {
+                'nodeId': outbound, 'name': 'Outbound Git fixture', 'directory': str(git_project),
+            }, token))['project']
+            catalog = data(http(cluster.url + '/v1/git/checkout/read', {
+                'source': {'kind': 'project', 'projectId': project['project_id']},
+            }, token))['checkout']
+            require(catalog['currentBranch'] == 'refs/heads/main' and catalog['branches'] == [
+                {'fullRef': 'refs/heads/main', 'name': 'main', 'kind': 'local'},
+            ], 'Outbound Git checkout catalog did not round-trip the branch identity')
             def upload_format(case):
                 file_id = upload(page, case['name'], 'application/octet-stream', (FIXTURES / case['name']).read_bytes(), expected_mime=case['mime'])
                 return {'fileId': file_id, 'mimeType': case['mime']}

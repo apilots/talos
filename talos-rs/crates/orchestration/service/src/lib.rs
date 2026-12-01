@@ -82,6 +82,7 @@ pub use workspace::{EffectiveUserWorkspace, EffectiveWorkspaceResolver};
 pub use workspace_docs::WorkspaceDocService;
 
 mod worker_environment;
+pub use fs::WorkerWorktreeService;
 pub use worker_environment::WorkerEnvironmentService;
 #[cfg(feature = "control-plane")]
 mod worker_runtime_settings;

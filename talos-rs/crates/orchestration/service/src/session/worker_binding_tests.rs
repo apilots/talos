@@ -37,10 +37,19 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
     let config = Arc::new(RwLock::new(worker));
     let coordinator = with_worker_environment(
         Arc::new(NoopAgentCoordinator),
-        Arc::new(crate::WorkerEnvironmentService::new(
-            config.clone(),
-            Some(home.path().into()),
-        )),
+        Arc::new(
+            crate::WorkerEnvironmentService::new(config.clone(), Some(home.path().into()))
+                .with_worktrees(Arc::new(crate::WorkerWorktreeService::new(
+                    Arc::new(
+                        talos_store::execution::WorkerExecutionStore::open(
+                            &home.path().join("worker.sqlite"),
+                        )
+                        .await
+                        .unwrap(),
+                    ),
+                    home.path().into(),
+                ))),
+        ),
     );
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     crate::test_support::run_test_migrations(storage.pool()).await;
@@ -161,7 +170,8 @@ async fn project_binding_rejects_another_worker_before_session_is_persisted() {
         Arc::new(talos_store::session::MockSessionStore::new()),
         Arc::new(MockProjectStore::new().with_project(project)),
         TalosConfig::default(),
-    );
+    )
+    .await;
     let result = service
         .create_session(CreateSessionParams {
             session_id: Some("session-1".into()),

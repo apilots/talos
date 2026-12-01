@@ -178,6 +178,23 @@ impl AgentExecutionStore for DatabaseSessionStore {
         super::notice::list(self, identities, through_event_seq).await
     }
 
+    async fn list_unadmitted_placement_notices(
+        &self,
+        session_id: &str,
+        after_event_seq: i64,
+        through_event_seq: i64,
+        high_water: i64,
+    ) -> TalosResult<Vec<super::TimelineEventRecord>> {
+        super::notice::unadmitted_placements(
+            self,
+            session_id,
+            after_event_seq,
+            through_event_seq,
+            high_water,
+        )
+        .await
+    }
+
     async fn reserve_command(
         &self,
         reservation: CommandReservation,
@@ -185,8 +202,12 @@ impl AgentExecutionStore for DatabaseSessionStore {
         super::idempotency::reserve(self, reservation).await
     }
 
-    async fn release_command(&self, lease: CommandLease) -> TalosResult<()> {
-        super::idempotency::release(self, lease).await
+    async fn release_command(
+        &self,
+        lease: CommandLease,
+        disposition: super::CommandRelease,
+    ) -> TalosResult<()> {
+        super::idempotency::release(self, lease, disposition).await
     }
 
     async fn begin_cancellation(

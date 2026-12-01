@@ -279,6 +279,10 @@ export function parseTimelineEvent(value: unknown): TimelineEvent {
   return record;
 }
 
+const gitPlacementActions: Record<import("./generated/app-protocol").GitPlacementAction, true> = {
+  branch: true, worktree: true, bind: true, remove: true, checkout: true,
+};
+
 function validateSystemNotice(notice: import("./generated/app-protocol").AgentSystemNotice): void {
   if (!notice || !["info", "warning", "error"].includes(notice.level)) throw new Error("Invalid Talos notice level.");
   if (notice.content?.type === "error") {
@@ -294,6 +298,20 @@ function validateSystemNotice(notice: import("./generated/app-protocol").AgentSy
       || (warning.type === "dynamicSectionsDropped" && validCount(warning.count))
     );
     if (typeof data?.message !== "string" || !validWarning) throw new Error("Invalid Talos prompt warning.");
+  } else if (notice.content?.type === "gitPlacement") {
+    const data = notice.content.data;
+    const status = data?.status;
+    if (typeof data?.operationId !== "string" || typeof data.action !== "string" || !Object.hasOwn(gitPlacementActions, data.action) || !status) {
+      throw new Error("Invalid Talos Git placement notice.");
+    }
+    if (status.kind === "failed") {
+      decodeApiError(status.error);
+    } else if (status.kind !== "started" && (
+      status.kind !== "succeeded" || typeof status.branch !== "string" ||
+      !(status.checkout === null || typeof status.checkout === "string")
+    )) {
+      throw new Error("Invalid Talos Git placement status.");
+    }
   } else if (notice.content?.type !== "text" || typeof notice.content.data !== "string") {
     throw new Error("Invalid Talos notice content.");
   }
