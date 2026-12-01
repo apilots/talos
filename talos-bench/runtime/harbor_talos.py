@@ -67,6 +67,11 @@ class TalosAgent(BaseInstalledAgent):
                 raise RuntimeError("Could not stop canceled Talos run before verification") from error
             raise
 
+    def _classify_exec_error(self, command, result):
+        if result.return_code == os.EX_OSERR:
+            return RuntimeError("Could not clean up Talos descendants before verification")
+        return super()._classify_exec_error(command, result)
+
     def populate_context_post_run(self, context):
         populate_usage(self.logs_dir, context)
 

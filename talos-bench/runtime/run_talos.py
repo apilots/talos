@@ -57,6 +57,8 @@ def stop_run(logs, run_id):
             if args[args.index(b"--run-id") + 1] == run_id.encode():
                 roots.append((pid, identity))
     stopped = stop_processes(roots)
+    if (logs / f".cleanup-failed-{run_id}").exists():
+        raise RuntimeError("The Talos runner lost ownership of its descendants during cleanup")
     (logs / "cancellation.json").write_text(json.dumps({
         "run_id": run_id, "stopped_pids": [pid for pid, _ in stopped],
         "signal": "SIGKILL", "live_processes": [],
@@ -389,7 +391,13 @@ def main(*, resources=PRODUCT, observe=None):
         if options.run_id:
             # The stop request can arrive after the CLI returns. Reap adopted
             # descendants while the runner still owns them.
-            stop_processes([], owner=os.getpid())
+            try:
+                stop_processes([], owner=os.getpid())
+            except (OSError, RuntimeError) as error:
+                try:
+                    (options.logs / f".cleanup-failed-{options.run_id}").touch()
+                finally:
+                    raise SystemExit(os.EX_OSERR) from error
 
 
 if __name__ == "__main__":

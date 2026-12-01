@@ -184,6 +184,29 @@ class HarborCancellationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads((logs / 'talos-run.json').read_text())['exit_code'], 0)
         self.assertFalse((logs / 'cancellation.json').exists())
 
+    async def test_owner_cleanup_failure_is_not_a_gradable_agent_exit(self):
+        runner = self.product / 'run_talos.py'
+        source = runner.read_text()
+        runner.write_text(source.replace(
+            'if __name__ == "__main__":',
+            '''original_stop = stop_processes
+def stop_processes(roots, *, owner=None):
+    if owner is not None:
+        raise PermissionError("fixture cleanup denied")
+    return original_stop(roots)
+if __name__ == "__main__":''',
+        ))
+        logs = self.root / 'owner-cleanup-failed'
+        with self.assertRaisesRegex(RuntimeError, 'clean up.*before verification') as error:
+            await self.agent(logs).run('normal', self.environment, SimpleNamespace())
+        self.assertIs(type(error.exception), RuntimeError)
+        markers = list(logs.glob('.cleanup-failed-*'))
+        self.assertEqual(len(markers), 1)
+        run_id = markers[0].name.removeprefix('.cleanup-failed-')
+        result = await self.environment.exec(cancel_command(logs, run_id))
+        self.assertNotEqual(result.return_code, 0)
+        self.assertFalse((logs / 'cancellation.json').exists())
+
     async def test_cleanup_failure_aborts_instead_of_entering_verification(self):
         entered = asyncio.Event()
 
