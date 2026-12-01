@@ -54,6 +54,13 @@ ATIF export retains recorded steps after a nonzero or interrupted CLI exit. A fa
 
 `agent/provider-logs/` retains the native warning logs outside the disposable Talos home. `agent/provider-http-failures.json` extracts allowlisted send and stream failures, including the protocol, model, HTTP status, valid upstream request ID and retry decision. Custom-protocol stream failures also record configured deadlines, bytes observed, and header/first-byte/last-byte timing. Byte times describe client observation, not remote server execution. These diagnostics do not change timeout or retry policy. Harbor rebuilds the summary from retained logs after interruption; missing raw evidence is not fabricated. The launch profile’s `gateway_retries` remains null when wrapper finalization did not complete.
 
+The current Harbor Bench adapter stops a canceled invocation and its tool descendants
+before shared verification. It tags each invocation separately and adopts orphaned
+tool processes in the Linux runner; other invocations remain untouched. Forced stops
+retain the original timeout and interrupted evidence, with `agent/cancellation.json`
+recording cleanup. Cleanup failure aborts verification rather than grading alongside
+live computation. Task deadlines and HTTP retry settings are unchanged.
+
 ## Review a representative selection
 
 Generate one HTML report per versioned suite from its registry and saved runs. The report includes every selected task and each archived attempt with the chosen model. It links the original score, verifier logs, trace, token usage, and submissions. A scored zero and an incomplete attempt have separate statuses. Use `--reasoning-effort` to restrict the report to the exact recorded effort. Use repeated `--task` arguments when the registry also contains tasks outside the selection.
