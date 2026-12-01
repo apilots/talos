@@ -269,6 +269,11 @@ pub trait WorkerEnvironment: Send + Sync {
         context: WorkerEnvironmentContext,
         params: FsDirectoryCreateRequest,
     ) -> AgentFuture<'_, AgentResult<FsDirectoryCreateResponse>>;
+    fn git_checkout(
+        &self,
+        context: WorkerEnvironmentContext,
+        directory: PathBuf,
+    ) -> AgentFuture<'_, AgentResult<talos_types::GitCheckoutResponse>>;
     fn session_worktree(
         &self,
         context: WorkerEnvironmentContext,

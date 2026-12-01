@@ -19,6 +19,19 @@ function isNullableString(value: unknown): value is string | null {
   return value === null || typeof value === "string";
 }
 
+function isGitPlacement(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!isRecord(value)) return false;
+  const optionalBase = value.baseRef === undefined || typeof value.baseRef === "string";
+  switch (value.kind) {
+    case "checkoutBranch": return typeof value.name === "string";
+    case "createBranch": return typeof value.name === "string" && optionalBase;
+    case "createWorktree": return optionalBase;
+    case "bindWorktree": return typeof value.checkout === "string";
+    default: return false;
+  }
+}
+
 /** Restore only the input variants produced by the new-chat composer. */
 export function restoreComposerRequest(body: string): StartTurnRequest {
   const value: unknown = JSON.parse(body);
@@ -26,6 +39,7 @@ export function restoreComposerRequest(body: string): StartTurnRequest {
     || !(value.nodeId === undefined || typeof value.nodeId === "string")
     || !(value.projectId === undefined || isNullableString(value.projectId))
     || !(value.currentDirectory === undefined || isNullableString(value.currentDirectory))
+    || !isGitPlacement(value.gitPlacement)
     || !isNullableString(value.clientRequestId)
     || !isNullableEnum(value.userPermissionMode, permissionModes)
     || !isRecord(value.input) || !Array.isArray(value.input.content)) {

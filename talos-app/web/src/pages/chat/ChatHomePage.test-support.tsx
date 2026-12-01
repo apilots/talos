@@ -85,7 +85,7 @@ beforeEach(() => {
   startTurn.mockReset().mockResolvedValue({ turnId: "turn-1", messageId: "message-1" });
   computer.phase = undefined;
   composer.real = false; composer.nextSession = 0;
-  setTalosClientFactory(() => ({ turns: { start: startTurn }, automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [] }) } }) as unknown as TalosWebClient);
+  setTalosClientFactory(() => ({ turns: { start: startTurn }, fs: { gitCheckout: vi.fn().mockResolvedValue({ checkout: null }) }, automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [] }) } }) as unknown as TalosWebClient);
 
   const storage = new Map<string, string>();
   useAppStore.persist.setOptions({

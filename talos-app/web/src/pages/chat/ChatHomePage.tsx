@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { automationRequestError, prepareAutomationMessage } from "@/features/automation";
 import { getTalosClient } from "@/shared/api/client";
+import { apiErrorMessage, userVisibleError } from "@/shared/i18n/apiErrorMessage";
 import { sessionPath } from "@/shared/api/session-route";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -22,6 +23,7 @@ import {
   reasoningLevelForEffort,
   reasoningLevelForModel,
   useCreateProjectMutation,
+  useComposerGitContext,
   useModelsQuery,
   useProjectsView,
 } from "@/features/chat";
@@ -29,6 +31,7 @@ import { taloHasConversation, useComputers, useManagedWorkerStatus, useProductSc
 import { useAppStore } from "@/shared/store/app-store";
 import { resolveProjectView, UNBOUND_PROJECT_ID } from "@/shared/types/domain";
 import type {
+  AppProtocol,
   AutomationMode,
   FileInfo,
   ModelRef,
@@ -36,6 +39,8 @@ import type {
   UserPermissionMode,
 } from "@talos/sdk-browser";
 import type { ReasoningLevel } from "@/shared/types/ui";
+
+type GitDraft = { projectId: string; placement?: AppProtocol.GitPlacement };
 
 interface HomeLocationState {
   initialDraft?: string;
@@ -50,6 +55,7 @@ export function ChatHomePage() {
   const cloudAvailable = Boolean(status.isEnabled && !status.error && status.data?.enabled &&
     (cloud?.phase === "ready" || cloud?.phase === "sleeping"));
   const [target, setTarget] = useState<ComposerComputerTarget>("local");
+  const [gitDrafts, setGitDrafts] = useState<Record<string, GitDraft | undefined>>({});
   const isCloud = target === "cloudTalo";
   const nodeId = isCloud ? cloud?.nodeId : computers.selectedId;
   const canSend = isCloud ? cloudAvailable : Boolean(computers.selected?.available);
@@ -59,6 +65,8 @@ export function ChatHomePage() {
     {...{ canSend, cloudAvailable, draftKey, nodeId, scope, target }}
     cloudSessionId={isCloud ? cloud?.conversationSessionId : undefined}
     localNodeId={computers.selectedId}
+    gitDraft={gitDrafts[draftKey]}
+    onGitDraftChange={(draft) => setGitDrafts((current) => ({ ...current, [draftKey]: draft }))}
     onTargetChange={setTarget}
   />;
 }
@@ -68,6 +76,8 @@ interface HomeFormProps {
   cloudAvailable: boolean;
   cloudSessionId?: string;
   draftKey: string;
+  gitDraft?: GitDraft;
+  onGitDraftChange: (draft?: GitDraft) => void;
   localNodeId?: string;
   nodeId?: string;
   onTargetChange: (target: ComposerComputerTarget) => void;
@@ -76,7 +86,7 @@ interface HomeFormProps {
 }
 
 function ChatHomeForm({
-  canSend, cloudAvailable, cloudSessionId, draftKey, localNodeId, nodeId, onTargetChange, scope, target,
+  canSend, cloudAvailable, cloudSessionId, draftKey, gitDraft, localNodeId, nodeId, onGitDraftChange, onTargetChange, scope, target,
 }: HomeFormProps) {
   const isCloud = target === "cloudTalo";
   const { t } = useTranslation(["chat"]);
@@ -121,6 +131,13 @@ function ChatHomeForm({
     () => resolveProjectView(projects, selectedProjectId),
     [selectedProjectId, projects],
   );
+
+  const projectId = activeProject?.id !== UNBOUND_PROJECT_ID ? activeProject?.id : undefined;
+  const gitQuery = useComposerGitContext({ scope, nodeId, projectId, enabled: !isCloud && canSend });
+  const gitContext = !isCloud && !gitQuery.error ? gitQuery.data?.checkout : undefined;
+  const placement = projectId && gitDraft?.projectId === projectId
+    ? gitDraft.placement
+    : projectId && restored?.projectId === projectId ? restored.gitPlacement : undefined;
 
   useEffect(() => {
     const defaultSelection = modelCatalog?.defaultModelSelection;
@@ -167,6 +184,10 @@ function ChatHomeForm({
         userPermissionMode: permissionMode, project: isCloud ? undefined : activeProject,
       });
       if (!isCloud && projectOverride !== undefined) request.projectId = projectOverride;
+      if (!isCloud && placement) {
+        if (gitQuery.error) throw gitQuery.error;
+        request.gitPlacement = placement;
+      }
     }
     if (isCloud) {
       delete request.projectId;
@@ -182,6 +203,7 @@ function ChatHomeForm({
     if (current.composerRequests[admission.draftKey]?.requestId === submission.requestId) {
       current.saveComposerRequest(admission.draftKey);
       if (current.composerDrafts[admission.draftKey] === initialPrompt) saveDraft(admission.draftKey, "");
+      if (!isCloud && edits.current === revision) onGitDraftChange();
     }
     if (ownerRef.current === admission) void navigate(isCloud ? "/talo" : sessionPath(sessionId, request.nodeId));
   }
@@ -193,7 +215,7 @@ function ChatHomeForm({
 
   function handleProjectChange(projectId: string) {
     if (projectId === selectedProjectId) return;
-    editSubmission(); setProjectOverride(undefined); setActiveProjectId(projectId);
+    editSubmission(); onGitDraftChange(); setProjectOverride(undefined); setActiveProjectId(projectId);
   }
 
   function handlePermissionModeChange(mode: UserPermissionMode) {
@@ -214,6 +236,11 @@ function ChatHomeForm({
         <h1 className="mb-8 text-center text-[26px] font-semibold tracking-tight text-ink">
           {t("chat:startPromptTitle")}
         </h1>
+        {!isCloud && gitQuery.error ? (
+          <p role="status" className="mb-2 text-xs text-danger">
+            {apiErrorMessage(userVisibleError(gitQuery.error, t("gitSettings.readFailed")))}
+          </p>
+        ) : null}
         <ChatComposer
           key={draftKey}
           initialFileIds={restoredFileIds}
@@ -221,6 +248,10 @@ function ChatHomeForm({
           onInputChange={editSubmission}
           nodeId={nodeId}
           computerPicker={{ target, cloudAvailable, onChange: onTargetChange }}
+          gitSettings={gitContext && projectId ? {
+            context: gitContext, placement,
+            onChange: (choice) => { editSubmission(); onGitDraftChange({ projectId, placement: choice }); },
+          } : undefined}
           automationCommands={commands.data?.data}
           activeProjectId={isCloud ? UNBOUND_PROJECT_ID : projectOverride === undefined ? activeProject?.id ?? activeProjectId : selectedProjectId}
           disabled={!canSend}

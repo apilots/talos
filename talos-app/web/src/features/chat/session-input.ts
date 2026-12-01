@@ -3,6 +3,7 @@ import type {
   AgentUserInput,
   AutomationMode,
   ModelSelection,
+  StartTurnRequest,
   UserPermissionMode,
 } from "@talos/sdk-browser";
 
@@ -10,6 +11,7 @@ import type { ProjectView } from "@/shared/types/ui";
 
 export interface SendTextOptions {
   nodeId?: string;
+  gitPlacement?: StartTurnRequest["gitPlacement"];
   modelSelection?: ModelSelection;
   userPermissionMode?: UserPermissionMode;
   project?: ProjectView;

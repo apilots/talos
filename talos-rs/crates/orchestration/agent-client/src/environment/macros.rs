@@ -9,7 +9,7 @@ macro_rules! result_value {
     };
 }
 macro_rules! invoke {
-    ($client:expr, $method:ident, $call:ident, $request:expr, $result:ident, $variant:ident, $decode:ident $(, $boxed:ident)?) => {{
+    ($client:expr, $method:ident, $call:ident, $request:expr, $result:ident, $variant:ident, $decode:ident $(, $boxed:ident)? $(; $unexpected:ident)?) => {{
         if $client.is_closed() {
             return Err(crate::connection_writer::closed());
         }
@@ -66,6 +66,7 @@ macro_rules! invoke {
         match response.result.ok_or_else(wire::invalid)? {
             pb::$result::Result::$variant(value) => wire::$decode(result_value!($($boxed,)? value)),
             pb::$result::Result::Failure(failure) => Err(error_pb::decode_failure(result_value!($($boxed,)? failure))?),
+            $(pb::$result::Result::$unexpected(_) => Err(wire::invalid()),)?
         }
     }};
 }

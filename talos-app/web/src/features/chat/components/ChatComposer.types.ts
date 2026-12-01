@@ -12,6 +12,7 @@ import type {
 } from "@/shared/types/ui";
 import type { ComposerSessionCommandId } from "./composer-input/composer-suggestions";
 import type { ComposerAttachmentKind } from "./useComposerAttachments";
+import type { ComposerGitSettingsProps } from "./ComposerGitSettings";
 import type { ComposerComputerPickerProps } from "./ComposerComputerPicker";
 import type { ComposerModelOption } from "../model-selection";
 import type {
@@ -70,6 +71,7 @@ export interface ChatComposerProps {
   onReasoningLevelChange?: (level: ReasoningLevel) => void;
   showProjectSelector?: boolean;
   computerPicker?: ComposerComputerPickerProps;
+  gitSettings?: ComposerGitSettingsProps;
   compact?: boolean;
   supportedAttachmentKinds?: ComposerAttachmentKind[];
   messageQueue?: MessageQueueController;

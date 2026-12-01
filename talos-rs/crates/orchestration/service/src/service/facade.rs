@@ -49,6 +49,8 @@ mod interrupt;
 #[path = "mcp_oauth.rs"]
 mod mcp_oauth;
 pub use mcp_oauth::McpPersonalCallback;
+#[path = "git_checkout.rs"]
+mod git_checkout;
 #[path = "maintenance.rs"]
 mod maintenance;
 #[path = "message_queue.rs"]

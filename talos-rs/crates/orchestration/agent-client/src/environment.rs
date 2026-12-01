@@ -667,6 +667,30 @@ impl WorkerEnvironment for AgentEnvironmentClient {
             )
         })
     }
+    fn git_checkout(
+        &self,
+        context: WorkerEnvironmentContext,
+        directory: PathBuf,
+    ) -> AgentFuture<'_, TalosResult<talos_types::GitCheckoutResponse>> {
+        Box::pin(async move {
+            invoke!(
+                self,
+                session_worktree,
+                SessionWorktree,
+                pb::SessionWorktreeRequest {
+                    auth: Some(node_pb::encode_auth(self.auth.clone())),
+                    context: Some(wire::encode_context(context)),
+                    operation: Some(pb::session_worktree_request::Operation::InspectCheckout(
+                        wire::path(directory)?
+                    ))
+                },
+                session_worktree_response,
+                CheckoutResult,
+                decode_git_checkout_result; Binding
+            )
+        })
+    }
+
     fn session_worktree(
         &self,
         context: WorkerEnvironmentContext,
@@ -684,7 +708,7 @@ impl WorkerEnvironment for AgentEnvironmentClient {
                 },
                 session_worktree_response,
                 Binding,
-                decode_worktree_binding
+                decode_worktree_binding; CheckoutResult
             )
         })
     }

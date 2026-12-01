@@ -6,6 +6,7 @@ from uuid import uuid4
 from preview_fixture import ModelReply, PreviewCluster
 from desktop_resources import run, native_pages, invoke
 from fixture import REPORT, data, require, wait_for
+from git_composer import exercise_git_composer
 from format_matrix import FIXTURES, exercise_formats
 from web import HTML, PNG
 from resources import settle_workspace
@@ -114,6 +115,8 @@ def exercise(page, token, destination, markdown, endpoint, *, model):
         expect(page.get_by_role('menuitem', name='Safari', exact=True)).to_be_visible()
     page.screenshot(path=str(REPORT / 'native-target-menu.png'), full_page=True)
     page.keyboard.press('Escape')
+    identity = data(page.evaluate('async () => window.talos.workerIdentity()'))
+    exercise_git_composer(page, token, home, model, identity['nodeId'])
     exercise_worktree(page, token, home, model)
     page.goto(page.url.split('#', 1)[0] + '#/files')
     expect(page.get_by_role('button', name='Upload', exact=True)).to_be_visible(timeout=45_000)
@@ -124,7 +127,7 @@ def exercise(page, token, destination, markdown, endpoint, *, model):
     formats = exercise_formats(page, upload_format, native_pages=native_pages)
     return {'formatsVerified': len(formats), 'genericHtml': True, 'filesImageRightPane': True,
             'desktopLinkOpensEmbeddedTab': True, 'osDefaultApplicationRenderingVerified': False,
-            'createdTurn': True, 'worktreePreview': True, 'outsideWorktreePreview': True,
+            'createdTurn': True, 'composerGitPlacement': True, 'worktreePreview': True, 'outsideWorktreePreview': True,
             'missingWorktreeReported': True}
 
 

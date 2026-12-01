@@ -138,9 +138,14 @@ and keep the Local draft and its choices available when switching back. The
 Cloud Talo conversation continues to show task progress through its existing
 Timeline.
 
-The selected Worker verifies Git capability and provides searchable full ref
-identities using the authorized project. Project detection uses the actual
-checkout and supports nested project paths.
+The Worker that owns the selected Project or Session verifies Git capability and
+returns the active checkout and full local and remote-tracking branch refs.
+The request selects an authorized Project or Session by identity. The Service
+resolves its saved Computer and directory. A plain directory returns no Git
+context. Nested projects use their enclosing checkout, and an existing Session
+uses its bound checkout. Discovery reads existing refs without fetching a
+remote. The Composer searches the returned branches and uses their full ref
+identities for base selection.
 
 ### Worktree intent from conversation
 

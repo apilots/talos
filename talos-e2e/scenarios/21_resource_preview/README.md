@@ -5,7 +5,8 @@ server-detected JSON/source MIME, CodeMirror text previews, archive metadata/dow
 download bytes, session-message image thumbnails that open the original image in
 a dialog on click, and non-image attachments in their session's right-workspace tabs,
 file references, Web link routing, session/Files tab restoration, retained HTML
-state, refresh, and narrow modal menu/reload behavior. It also covers the same 31 fixtures through sessionPath prepare/read, a real session presentation render, direct/outbound Worker file reads including an outbound absolute path outside its Workspace, relative/root-relative HTML assets through a configured preview origin, source-line/encoding controls and real Office→PDF rendering with reading-position restoration. Auth and model upstreams
+state, refresh, and narrow modal menu/reload behavior. It also covers the same 31 fixtures through sessionPath prepare/read, a real session presentation render, direct/outbound Worker file reads including an outbound absolute path outside its Workspace, a Git branch catalog from the
+project-owning outbound Worker, relative/root-relative HTML assets through a configured preview origin, source-line/encoding controls and real Office→PDF rendering with reading-position restoration. Auth and model upstreams
 are controlled loopback fixtures; product services, history and storage remain real.
 
 `02_desktop_preview` reuses the production main/preload/app-server harness and
@@ -21,6 +22,15 @@ refreshing its relative file reports the missing directory, while refreshing
 the main-checkout file still succeeds. Live Computer media remains covered by
 group 23 Browser Worker scenarios; Computer lifecycle and original session image
 behavior also retain their owning component tests.
+
+The Desktop composer case uses a Git project whose main and fixture branches
+contain different Markdown. It checks branch switching and named branch
+creation, selects the main ref as a linked worktree base, then rebinds the same
+Session with a direct conversation request. The previous checkout remains usable.
+Timeline creation notices survive reload. Open relative previews follow the
+active checkout, and the absolute file outside the Project remains accessible.
+The browser fixture exercises ordinary OS-readable files. Native protected-folder
+consent and a real managed Cloud Talo deployment remain local acceptance.
 
 Group 22 independently owns workspace tab, geometry, collapse and host-close focus
 regressions; group 20 owns native Browser/MCP. Group 21 does not replay those

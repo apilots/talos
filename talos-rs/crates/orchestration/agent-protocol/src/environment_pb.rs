@@ -18,8 +18,8 @@ use std::path::PathBuf;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::*;
 pub use worktree::{
-    decode_git_checkout, decode_worktree_binding, encode_worktree_binding,
-    encode_worktree_operation,
+    decode_git_checkout, decode_git_checkout_result, decode_worktree_binding,
+    encode_git_checkout_result, encode_worktree_binding, encode_worktree_operation,
 };
 
 pub fn invalid() -> TalosError {

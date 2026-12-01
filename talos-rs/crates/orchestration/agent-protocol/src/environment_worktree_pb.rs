@@ -101,3 +101,59 @@ pub fn decode_worktree_binding(
         git_common_directory: value.git_common_directory.into(),
     })
 }
+
+pub fn encode_git_checkout_result(
+    value: talos_types::GitCheckoutResponse,
+) -> pb::GitCheckoutResult {
+    use talos_types::GitBranchKind;
+    pb::GitCheckoutResult {
+        checkout: value.checkout.map(|checkout| pb::GitCheckoutContext {
+            current_branch: checkout.current_branch,
+            checkout_root: checkout.checkout_root,
+            branches: checkout
+                .branches
+                .into_iter()
+                .map(|branch| pb::GitBranchRef {
+                    full_ref: branch.full_ref,
+                    name: branch.name,
+                    kind: match branch.kind {
+                        GitBranchKind::Local => pb::GitBranchKind::Local,
+                        GitBranchKind::RemoteTracking => pb::GitBranchKind::RemoteTracking,
+                    } as i32,
+                })
+                .collect(),
+        }),
+    }
+}
+
+pub fn decode_git_checkout_result(
+    value: pb::GitCheckoutResult,
+) -> TalosResult<talos_types::GitCheckoutResponse> {
+    use talos_types::{GitBranchKind, GitBranchRef, GitCheckoutContext, GitCheckoutResponse};
+    let Some(checkout) = value.checkout else {
+        return Ok(GitCheckoutResponse { checkout: None });
+    };
+    let branches = checkout
+        .branches
+        .into_iter()
+        .map(|branch| {
+            let kind = match pb::GitBranchKind::try_from(branch.kind).map_err(|_| invalid())? {
+                pb::GitBranchKind::Local => GitBranchKind::Local,
+                pb::GitBranchKind::RemoteTracking => GitBranchKind::RemoteTracking,
+                pb::GitBranchKind::Unspecified => return Err(invalid()),
+            };
+            Ok(GitBranchRef {
+                full_ref: branch.full_ref,
+                name: branch.name,
+                kind,
+            })
+        })
+        .collect::<TalosResult<Vec<_>>>()?;
+    Ok(GitCheckoutResponse {
+        checkout: Some(GitCheckoutContext {
+            current_branch: checkout.current_branch,
+            checkout_root: checkout.checkout_root,
+            branches,
+        }),
+    })
+}

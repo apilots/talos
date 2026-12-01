@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { skipToken, useQuery } from "@tanstack/react-query";
-import type { FilePreviewDescriptor, FilePreviewSource } from "@talos/sdk-core";
+import type { AppProtocol, FilePreviewDescriptor, FilePreviewSource } from "@talos/sdk-core";
+import { sessionCheckoutKey } from "@/shared/api/product-queries";
 import { getTalosClient } from "@/shared/api/client";
 
 /** The mounted workspace tab owns the grant. Switching sessions keeps it alive;
@@ -11,6 +12,20 @@ export function useFilePreview(source: FilePreviewSource, scope: string, instanc
   const sessionId = source.kind === "sessionPath" ? source.sessionId : owner.sessionId;
   const nodeId = source.kind === "file" ? source.nodeId ?? owner.nodeId : undefined;
   const path = source.kind === "sessionPath" ? source.path : null;
+  const relative = path !== null && !/^(?:[\\/]|[a-z]:[\\/]|file:)/i.test(path);
+  const observedCheckout = useQuery<AppProtocol.GitCheckoutResponse>({
+    queryKey: sessionCheckoutKey(scope, relative ? sessionId : undefined),
+    queryFn: skipToken,
+    enabled: false,
+  }).data?.checkout;
+  const checkout = observedCheckout ? JSON.stringify([observedCheckout.checkoutRoot, observedCheckout.currentBranch]) : undefined;
+  const lastCheckout = useRef(checkout);
+  useEffect(() => {
+    if (lastCheckout.current !== undefined && checkout !== undefined && lastCheckout.current !== checkout) {
+      setRevision((value) => value + 1);
+    }
+    lastCheckout.current = checkout;
+  }, [checkout]);
   const key = JSON.stringify([scope, instanceKey, fileId, sessionId, path, nodeId, revision]);
   const [state, setState] = useState<{ key: string; descriptor?: FilePreviewDescriptor; error?: unknown }>();
   useEffect(() => {

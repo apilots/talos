@@ -416,6 +416,13 @@ impl Gateway for ServiceGateway {
         ServiceGateway::delete_project(self, actor, request).await
     }
 
+    async fn read_git_checkout(
+        &self,
+        actor: &Actor,
+        request: GitCheckoutRequest,
+    ) -> TalosResult<GitCheckoutResponse> {
+        self.service.read_git_checkout(actor, request).await
+    }
     async fn read_fs_directory(
         &self,
         actor: &Actor,

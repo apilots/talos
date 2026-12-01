@@ -4761,6 +4761,24 @@
           "properties": {
             "method": {
               "enum": [
+                "git/checkout/read"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/GitCheckoutRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "fs/directory/read"
               ],
               "type": "string"
@@ -7911,6 +7929,58 @@
         "nodeId"
       ],
       "type": "object"
+    },
+    "GitCheckoutRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "$ref": "#/definitions/GitCheckoutSource"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "type": "object"
+    },
+    "GitCheckoutSource": {
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "project"
+              ],
+              "type": "string"
+            },
+            "project_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "project_id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "session"
+              ],
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "session_id"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "GitPlacement": {
       "description": "Selects Git placement on the Session's execution Worker before a Turn.",

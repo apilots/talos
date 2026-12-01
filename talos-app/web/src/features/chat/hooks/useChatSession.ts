@@ -197,6 +197,9 @@ export function useChatSession(
         throw new TalosApiError({ code: AppProtocol.ErrorCode.Conflict, message: "Context is compacting. Wait for it to finish before sending.", localization: null });
       }
       if (!retryAdmission && (activeTurnId || isStreaming)) {
+        if (options?.gitPlacement) {
+          throw new TalosApiError({ code: AppProtocol.ErrorCode.ActiveTurnRunning, message: "Wait for the current Turn before changing the Git checkout.", localization: null });
+        }
         const input = buildQueuedInput(text, options);
         if (
           activeTurnId && !isCancelling && !streamState?.pendingUserAction &&
@@ -224,6 +227,7 @@ export function useChatSession(
               skillSelection: options.skillSelection,
               modelSelection: options.modelSelection,
               project: options.project,
+              gitPlacement: options.gitPlacement,
               userPermissionMode: options.userPermissionMode,
             },
           )

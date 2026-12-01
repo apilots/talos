@@ -76,6 +76,7 @@ export function generateSessionId() {
 interface InitialTurnOptions {
   skillSelection?: { name: string; path: string };
   nodeId?: string;
+  gitPlacement?: StartTurnRequest["gitPlacement"];
   fileIds?: string[];
   modelSelection?: ModelSelection;
   project?: ProjectView;
@@ -98,6 +99,7 @@ export function createInitialTurnRequest(
     nodeId: options.nodeId ?? options.project?.nodeId,
     sessionId,
     input,
+    ...(options.gitPlacement ? { gitPlacement: options.gitPlacement } : {}),
     modelSelection: options.modelSelection ?? null,
     userPermissionMode: options.userPermissionMode ?? null,
     projectId: options.project && !isUnboundProject(options.project.id)

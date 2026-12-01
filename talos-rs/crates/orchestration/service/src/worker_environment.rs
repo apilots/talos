@@ -577,6 +577,16 @@ impl WorkerEnvironment for WorkerEnvironmentService {
                 .await
         })
     }
+    fn git_checkout(
+        &self,
+        context: WorkerEnvironmentContext,
+        directory: PathBuf,
+    ) -> AgentFuture<'_, TalosResult<GitCheckoutResponse>> {
+        Box::pin(async move {
+            Self::actor(&context)?;
+            crate::fs::worktree::inspect(&directory).await
+        })
+    }
     fn session_worktree(
         &self,
         context: WorkerEnvironmentContext,

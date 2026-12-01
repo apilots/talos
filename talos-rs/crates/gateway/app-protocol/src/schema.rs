@@ -356,6 +356,12 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::ProjectStatusState>());
     output.push_str(&export::<talos_types::ProjectUnavailableReason>());
     output.push_str(&export::<talos_types::ProjectPatch>());
+    output.push_str(&export::<talos_types::GitCheckoutRequest>());
+    output.push_str(&export::<talos_types::GitCheckoutSource>());
+    output.push_str(&export::<talos_types::GitCheckoutResponse>());
+    output.push_str(&export::<talos_types::GitCheckoutContext>());
+    output.push_str(&export::<talos_types::GitBranchRef>());
+    output.push_str(&export::<talos_types::GitBranchKind>());
     output.push_str(&export::<talos_types::FsDirectoryReadRequest>());
     output.push_str(&export::<talos_types::FsDirectoryReadResponse>());
     output.push_str(&export::<talos_types::FsDirectoryCreateRequest>());

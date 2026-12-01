@@ -11,6 +11,9 @@ export const managedWorkerKey = (scope: string) => ["talos", scope, "managed-wor
 export const sessionDetailKey = (scope: string, id: string, computerId = sessionRouteComputer(id)) =>
   computerId ? ["talos", scope, "session", id, computerId] as const : ["talos", scope, "session", id] as const;
 
+export const sessionCheckoutKey = (scope: string, sessionId?: string) =>
+  ["talos", scope, "git-checkout", "session", sessionId] as const;
+
 /** Reuse display metadata only when the existing cache identifies one product. */
 function cachedSessionComputer(queries: QueryClient, scope: string, sessionId: string): string | undefined {
   const computers = new Set(queries.getQueriesData<SessionDetail>({

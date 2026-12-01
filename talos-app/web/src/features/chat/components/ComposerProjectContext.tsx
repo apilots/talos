@@ -1,5 +1,5 @@
 import { selectionClasses } from "@/shared/ui/controlStyles";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronDown, FolderOpen, FolderPlus, Plus, Search, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -10,6 +10,9 @@ import { describeProjectDirectory, isUnboundProject } from "@/shared/types/domai
 import type { ProjectView } from "@/shared/types/ui";
 import { filterComposerProjects } from "./ChatComposer.utils";
 
+import { ComposerComputerPicker, type ComposerComputerPickerProps } from "./ComposerComputerPicker";
+import { ComposerGitSettings, type ComposerGitSettingsProps } from "./ComposerGitSettings";
+
 interface ComposerProjectContextProps {
   activeProjectId: string;
   compact: boolean;
@@ -17,7 +20,9 @@ interface ComposerProjectContextProps {
   onProjectChange: (projectId: string) => void;
   projects: ProjectView[];
   showProjectSelector: boolean;
-  leadingControl?: ReactNode;
+  computerPicker?: ComposerComputerPickerProps;
+  gitSettings?: ComposerGitSettingsProps;
+  gitPlacementBusy?: boolean;
 }
 
 export function ComposerProjectContext({
@@ -27,7 +32,7 @@ export function ComposerProjectContext({
   onProjectChange,
   projects,
   showProjectSelector,
-  leadingControl,
+  computerPicker, gitSettings, gitPlacementBusy,
 }: ComposerProjectContextProps) {
   const { t } = useTranslation(["chat", "common"]);
   const [open, setOpen] = useState(false);
@@ -69,7 +74,7 @@ export function ComposerProjectContext({
     <>
       <div className="mx-3 border-t border-border/50">
         <div className="flex flex-wrap items-center gap-1">
-          {leadingControl}
+          {computerPicker ? <ComposerComputerPicker {...computerPicker} /> : null}
           {collapsible ? (
             <button
               className="flex items-center gap-2 py-2.5 text-[12px] text-muted outline-none transition hover:text-ink focus:outline-none"
@@ -86,6 +91,7 @@ export function ComposerProjectContext({
               <ChevronDown className={cn("shrink-0 transition-transform", open && "rotate-180")} size={13} />
             </button>
           ) : null}
+          {gitSettings ? <ComposerGitSettings {...gitSettings} disabled={gitSettings.disabled || gitPlacementBusy} /> : null}
         </div>
       </div>
 

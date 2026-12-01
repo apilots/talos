@@ -468,6 +468,99 @@ async fn conversation_worktree_binding_survives_reopen_and_scopes_preview() {
 }
 
 #[tokio::test]
+async fn git_context_is_scoped_to_the_project_owner_and_uses_the_session_checkout() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let repo = root.join("repository");
+    let linked = root.join("linked");
+    initialize_repository(&repo);
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "feature/linked",
+            linked.to_str().unwrap(),
+        ],
+    );
+    let (service, _) = test_application(
+        Arc::new(TestAgentExecution {
+            mode: TestAgentExecutionMode::Accepted,
+        }),
+        configured_test_config(),
+    )
+    .await;
+    let actor = Actor::regular("git-owner");
+    let project = service
+        .create_project(
+            &actor,
+            ProjectCreateRequest {
+                node_id: None,
+                name: "Git project".into(),
+                directory: repo.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    let project_request = GitCheckoutRequest {
+        source: GitCheckoutSource::Project {
+            project_id: project.project_id.clone(),
+        },
+    };
+    assert!(service
+        .read_git_checkout(&Actor::regular("stranger"), project_request.clone())
+        .await
+        .is_err());
+    let context = service
+        .read_git_checkout(&actor, project_request)
+        .await
+        .unwrap()
+        .checkout
+        .unwrap();
+    assert_eq!(context.current_branch.as_deref(), Some("refs/heads/main"));
+    let session_id = "git-context-session";
+    let mut create = create_session_params(session_id, request_source(), None);
+    create.project_id = Some(project.project_id);
+    service.create_session(&actor, create).await.unwrap();
+    let session = service
+        .access
+        .load_session(&actor, session_id)
+        .await
+        .unwrap();
+    service
+        .sessions
+        .apply_worktree_directive(
+            &session,
+            crate::session::WorktreeDirective::Place(GitPlacement::BindWorktree {
+                checkout: linked.clone(),
+            }),
+            uuid::Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let context = service
+        .read_git_checkout(
+            &actor,
+            GitCheckoutRequest {
+                source: GitCheckoutSource::Session {
+                    session_id: session_id.into(),
+                },
+            },
+        )
+        .await
+        .unwrap()
+        .checkout
+        .unwrap();
+    assert_eq!(context.checkout_root, linked.to_str().unwrap());
+    assert_eq!(
+        context.current_branch.as_deref(),
+        Some("refs/heads/feature/linked")
+    );
+}
+
+#[tokio::test]
 async fn requested_branch_placement_updates_the_session_checkout_on_send() {
     let temp = tempfile::tempdir().unwrap();
     let repository = temp.path().canonicalize().unwrap().join("repository");

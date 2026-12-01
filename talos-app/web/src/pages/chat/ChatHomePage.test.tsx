@@ -222,7 +222,11 @@ describe("ChatHomePage", () => {
     const file = { fileId: "server-file", originalFilename: "report.png", mimeType: "image/png", sizeBytes: 8,
       scope: { type: "personal" as const }, tags: [], metadata: {}, createdAt: 1, updatedAt: 1 };
     const sent: Array<{ key: string | null; body: string }> = [];
-    const request = vi.fn<typeof fetch>( (_url, init) => {
+    const request = vi.fn<typeof fetch>((url, init) => {
+      const address = typeof url === "string" ? url : url instanceof URL ? url.href : url.url;
+      if (address.endsWith("/v1/git/checkout/read")) {
+        return Promise.resolve(Response.json({ status: "success", data: { checkout: null } }));
+      }
       sent.push({ key: new Headers(init?.headers).get("idempotency-key"), body: (typeof init?.body === "string" ? init.body : (() => { throw new Error("Expected a JSON request body."); })()) });
       if (sent.length === 1) return Promise.reject(new TypeError("Server response lost after admission"));
       return Promise.resolve(Response.json({ status: "success", data: { turnId: "turn-1", messageId: "message-1" } }));

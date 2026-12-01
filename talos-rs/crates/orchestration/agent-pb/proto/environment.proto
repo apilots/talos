@@ -179,10 +179,29 @@ message SessionWorktreeRequest {
     CreateWorktreeParams create_from_origin_main = 4;
     WorktreeBinding verify = 5;
     PlaceGitCheckoutParams place = 6;
+    string inspect_checkout = 7;
   }
 }
 message SessionWorktreeResponse {
-  oneof result { WorktreeBinding binding = 1; Failure failure = 2; }
+  oneof result { WorktreeBinding binding = 1; Failure failure = 2; GitCheckoutResult checkout_result = 3; }
+}
+enum GitBranchKind {
+  GIT_BRANCH_KIND_UNSPECIFIED = 0;
+  GIT_BRANCH_KIND_LOCAL = 1;
+  GIT_BRANCH_KIND_REMOTE_TRACKING = 2;
+}
+message GitBranchRef {
+  string full_ref = 1;
+  string name = 2;
+  GitBranchKind kind = 3;
+}
+message GitCheckoutContext {
+  optional string current_branch = 1;
+  repeated GitBranchRef branches = 2;
+  string checkout_root = 3;
+}
+message GitCheckoutResult {
+  optional GitCheckoutContext checkout = 1;
 }
 message ValidateProjectDirectoryRequest {
   NodeAuth auth = 1;

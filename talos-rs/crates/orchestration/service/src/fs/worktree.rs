@@ -9,6 +9,10 @@ use tokio::{fs, process::Command};
 #[path = "worktree_placement.rs"]
 mod placement;
 
+#[path = "worktree_context.rs"]
+mod context;
+pub(crate) use context::inspect;
+
 pub(crate) async fn resolve(
     home: &Path,
     request: WorkerWorktreeRequest,

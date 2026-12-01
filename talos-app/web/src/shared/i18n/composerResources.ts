@@ -1,5 +1,17 @@
 export const composerResources = {
   en: {
+    gitSettings: {
+      title: "Additional settings",
+      newWorktree: "New worktree",
+      branch: "Branch",
+      currentCheckout: "Current checkout",
+      search: "Search branches",
+      noBranches: "No branches found",
+      readFailed: "Git branches could not be read.",
+      createBranch: "Create and checkout new branch…",
+      branchName: "New branch name",
+      stageBranch: "Use new branch",
+    },
     composerComputer: {
       label: "Computer",
       target: "Computer {{name}}",
@@ -159,6 +171,18 @@ export const composerResources = {
     queuedMessage: "Queued message",
   },
   zh: {
+    gitSettings: {
+      title: "\u9644\u52a0\u8bbe\u7f6e",
+      newWorktree: "\u65b0\u5efa worktree",
+      branch: "\u5206\u652f",
+      currentCheckout: "\u5f53\u524d checkout",
+      search: "\u641c\u7d22\u5206\u652f",
+      readFailed: "\u65e0\u6cd5\u8bfb\u53d6 Git \u5206\u652f\u3002",
+      noBranches: "\u672a\u627e\u5230\u5206\u652f",
+      createBranch: "\u521b\u5efa\u5e76\u5207\u6362\u5230\u65b0\u5206\u652f\u2026",
+      branchName: "\u65b0\u5206\u652f\u540d",
+      stageBranch: "\u4f7f\u7528\u65b0\u5206\u652f",
+    },
     composerComputer: {
       label: "\u7535\u8111",
       target: "\u7535\u8111 {{name}}",

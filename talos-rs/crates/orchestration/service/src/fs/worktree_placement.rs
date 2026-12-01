@@ -159,4 +159,4 @@ async fn mutate(
 
 #[cfg(test)]
 #[path = "worktree_placement_tests.rs"]
-mod tests;
+pub(super) mod tests;

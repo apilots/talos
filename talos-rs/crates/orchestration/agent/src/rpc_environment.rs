@@ -606,15 +606,20 @@ impl pb::worker_environment_rpc_server::WorkerEnvironmentRpc for AgentHarnessRpc
                 },
                 Some(Operation::Verify(value)) => WorkerWorktreeRequest::Verify(wire::decode_worktree_binding(value)?),
                 Some(Operation::Place(value)) => wire::decode_git_checkout(value)?,
+                Some(Operation::InspectCheckout(directory)) => {
+                    let call = environment.git_checkout(context, directory.into());
+                    let value = tokio::select! { biased; _ = lease.ended() => return Err(unauthenticated()), value = call => value? };
+                    return Ok(Outcome::CheckoutResult(wire::encode_git_checkout_result(value)));
+                }
                 None => return Err(talos_error::TalosError::new(talos_error::ErrorCode::InvalidRequest, "Missing worktree operation.")),
             };
             let operation = environment.session_worktree(context, request);
             let value = tokio::select! { biased; _ = lease.ended() => return Err(unauthenticated()), value = operation => value? };
-            wire::encode_worktree_binding(value)
+            wire::encode_worktree_binding(value).map(Outcome::Binding)
         }.await;
         Ok(Response::new(pb::SessionWorktreeResponse {
             result: Some(match result {
-                Ok(value) => Outcome::Binding(value),
+                Ok(value) => value,
                 Err(error) => {
                     talos_logging::report_error(&error);
                     Outcome::Failure(error_pb::encode_failure(&error))
@@ -724,6 +729,7 @@ impl WorkerEnvironment for LocalEnvironment {
     local_environment!(preview_resource, (params: talos_types::WorkerPreviewRequest), talos_types::WorkerPreviewResponse, false);
     local_environment!(read_directory, (params: FsDirectoryReadRequest), FsDirectorySnapshot, false);
     local_environment!(create_directory, (params: FsDirectoryCreateRequest), FsDirectoryCreateResponse, false);
+    local_environment!(git_checkout, (directory: PathBuf), talos_types::GitCheckoutResponse, false);
     local_environment!(session_worktree, (request: WorkerWorktreeRequest), talos_types::SessionWorktreeBinding, false);
     local_environment!(project_status, (directory: PathBuf), ProjectStatus, false);
     local_environment!(validate_project_directory, (directory: PathBuf), PathBuf, false);

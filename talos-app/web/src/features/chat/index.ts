@@ -42,3 +42,4 @@ export { isContextCompactionRunning, type ChatContextCompactionItem } from "./ti
 export { restoreComposerRequest } from "./composer-request";
 
 export type { ComposerComputerTarget } from "./components/ComposerComputerPicker";
+export { useComposerGitContext } from "./hooks/useComposerGitContext";

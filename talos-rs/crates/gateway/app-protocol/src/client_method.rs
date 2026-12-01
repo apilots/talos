@@ -112,6 +112,8 @@ pub enum ClientMethod {
     ProjectPatch,
     #[serde(rename = "project/delete")]
     ProjectDelete,
+    #[serde(rename = "git/checkout/read")]
+    GitCheckoutRead,
     #[serde(rename = "fs/directory/read")]
     FsDirectoryRead,
     #[serde(rename = "fs/directory/create")]
@@ -307,6 +309,7 @@ impl ClientMethod {
             Self::ProjectRead => "project/read",
             Self::ProjectPatch => "project/patch",
             Self::ProjectDelete => "project/delete",
+            Self::GitCheckoutRead => "git/checkout/read",
             Self::FsDirectoryRead => "fs/directory/read",
             Self::FsDirectoryCreate => "fs/directory/create",
             Self::TurnStart => "turn/start",
@@ -444,6 +447,7 @@ impl FromStr for ClientMethod {
             "project/read" => Ok(Self::ProjectRead),
             "project/patch" => Ok(Self::ProjectPatch),
             "project/delete" => Ok(Self::ProjectDelete),
+            "git/checkout/read" => Ok(Self::GitCheckoutRead),
             "fs/directory/read" => Ok(Self::FsDirectoryRead),
             "fs/directory/create" => Ok(Self::FsDirectoryCreate),
             "turn/start" => Ok(Self::TurnStart),

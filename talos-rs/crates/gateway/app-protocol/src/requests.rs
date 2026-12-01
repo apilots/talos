@@ -10,21 +10,22 @@ use talos_types::{
     AuthLogoutRequest, AuthSessionClearRequest, AuthSessionReadRequest, ConfigDeleteRequest,
     ConfigGetRequest, ConfigReloadRequest, ConfigUpdateRequest, EventUnsubscribeRequest,
     FileDeleteRequest, FileListRequest, FileReadRequest, FileUpdateRequest, FileUploadRequest,
-    FsDirectoryCreateRequest, FsDirectoryReadRequest, MemoryFileListRequest, MemoryFileReadRequest,
-    MemoryFileWriteRequest, MemoryGetRequest, MemorySearchRequest, MessageQueueAddRequest,
-    MessageQueueDeleteRequest, MessageQueueListRequest, MessageQueueReorderRequest,
-    MessageQueueStartRequest, MessageQueueUpdateRequest, ModelListRequest, PluginDisableRequest,
-    PluginEnableRequest, PluginInstallRequest, PluginListRequest, PluginReadRequest,
-    PluginSearchRequest, PluginSourceAddRequest, PluginSourceListRequest,
-    PluginSourceRefreshRequest, PluginSourceRemoveRequest, PluginUninstallRequest,
-    PluginUpdateRequest, ProfileReadRequest, ProjectCreateRequest, ProjectDeleteRequest,
-    ProjectListRequest, ProjectPatchRequest, ProjectReadRequest, RecoverTimelineRequest,
-    RetryTurnRequest, SessionActiveTurnRequest, SessionClearRequest, SessionCloseRequest,
-    SessionCompactRequest, SessionDeleteRequest, SessionGetRequest, SessionHistoryRequest,
-    SessionListRequest, SessionPatchRequest, SessionRebuildViewRequest, SkillsListRequest,
-    SkillsReadRequest, SkillsRefreshRequest, SkillsResolveRequest, SkillsSuggestRequest,
-    StartTurnRequest, SubscribeTimelineRequest, UserCurrentRequest, WorkspaceDocListRequest,
-    WorkspaceDocReadRequest, WorkspaceDocWriteRequest, WorkspaceInfoRequest,
+    FsDirectoryCreateRequest, FsDirectoryReadRequest, GitCheckoutRequest, MemoryFileListRequest,
+    MemoryFileReadRequest, MemoryFileWriteRequest, MemoryGetRequest, MemorySearchRequest,
+    MessageQueueAddRequest, MessageQueueDeleteRequest, MessageQueueListRequest,
+    MessageQueueReorderRequest, MessageQueueStartRequest, MessageQueueUpdateRequest,
+    ModelListRequest, PluginDisableRequest, PluginEnableRequest, PluginInstallRequest,
+    PluginListRequest, PluginReadRequest, PluginSearchRequest, PluginSourceAddRequest,
+    PluginSourceListRequest, PluginSourceRefreshRequest, PluginSourceRemoveRequest,
+    PluginUninstallRequest, PluginUpdateRequest, ProfileReadRequest, ProjectCreateRequest,
+    ProjectDeleteRequest, ProjectListRequest, ProjectPatchRequest, ProjectReadRequest,
+    RecoverTimelineRequest, RetryTurnRequest, SessionActiveTurnRequest, SessionClearRequest,
+    SessionCloseRequest, SessionCompactRequest, SessionDeleteRequest, SessionGetRequest,
+    SessionHistoryRequest, SessionListRequest, SessionPatchRequest, SessionRebuildViewRequest,
+    SkillsListRequest, SkillsReadRequest, SkillsRefreshRequest, SkillsResolveRequest,
+    SkillsSuggestRequest, StartTurnRequest, SubscribeTimelineRequest, UserCurrentRequest,
+    WorkspaceDocListRequest, WorkspaceDocReadRequest, WorkspaceDocWriteRequest,
+    WorkspaceInfoRequest,
 };
 
 #[path = "client_method.rs"]
@@ -144,6 +145,8 @@ pub enum ClientRequestParams {
     ProjectPatch(ProjectPatchRequest),
     #[serde(rename = "project/delete")]
     ProjectDelete(ProjectDeleteRequest),
+    #[serde(rename = "git/checkout/read")]
+    GitCheckoutRead(GitCheckoutRequest),
     #[serde(rename = "fs/directory/read")]
     FsDirectoryRead(FsDirectoryReadRequest),
     #[serde(rename = "fs/directory/create")]
@@ -439,6 +442,9 @@ impl ClientRequest {
             ClientMethod::ProjectDelete => {
                 ClientRequestParams::ProjectDelete(decode(params_value)?)
             }
+            ClientMethod::GitCheckoutRead => {
+                ClientRequestParams::GitCheckoutRead(decode(params_value)?)
+            }
             ClientMethod::FsDirectoryRead => {
                 ClientRequestParams::FsDirectoryRead(decode(params_value)?)
             }
@@ -730,6 +736,7 @@ impl ClientRequestParams {
             Self::ProjectRead(..) => ClientMethod::ProjectRead,
             Self::ProjectPatch(..) => ClientMethod::ProjectPatch,
             Self::ProjectDelete(..) => ClientMethod::ProjectDelete,
+            Self::GitCheckoutRead(..) => ClientMethod::GitCheckoutRead,
             Self::FsDirectoryRead(..) => ClientMethod::FsDirectoryRead,
             Self::FsDirectoryCreate(..) => ClientMethod::FsDirectoryCreate,
             Self::TurnStart(..) => ClientMethod::TurnStart,
