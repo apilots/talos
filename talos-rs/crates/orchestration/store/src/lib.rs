@@ -7,10 +7,6 @@ pub mod profile;
 pub mod project;
 pub mod session;
 
-pub(crate) mod capture;
-#[cfg(feature = "sync")]
-pub mod sync;
-
 pub mod execution;
 
 #[cfg(test)]

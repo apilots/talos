@@ -12,7 +12,7 @@ impl DatabaseSessionStore {
         session_id: &str,
         cleared_at: u64,
     ) -> TalosResult<bool> {
-        let mut transaction = self.begin_session_transaction(session_id).await?;
+        let mut transaction = self.storage.begin_transaction().await?;
         let active = transaction
             .query(
                 "SELECT 1 AS active FROM agent_active_turns WHERE session_id = ? LIMIT 1",
@@ -47,12 +47,6 @@ impl DatabaseSessionStore {
                 &[session_id],
             )
             .await?;
-        crate::capture::source::retire_history(
-            &mut *transaction,
-            session_id,
-            /*deleted*/ false,
-        )
-        .await?;
         let usage_json = Self::build_usage_json(&SessionUsage::default())?;
         let cleared_at = cleared_at.to_string();
         let affected = transaction
@@ -85,9 +79,7 @@ impl DatabaseSessionStore {
         &self,
         params: PatchSessionParams,
     ) -> TalosResult<Option<SessionRecord>> {
-        let mut transaction = self
-            .begin_session_transaction(params.session_id.as_str())
-            .await?;
+        let mut transaction = self.storage.begin_transaction().await?;
         if !matches!(params.change, SessionRecordPatch::Pinned(_)) {
             let active = transaction
                 .query(

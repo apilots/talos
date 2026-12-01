@@ -124,68 +124,6 @@ impl AgentExecutionStore for DatabaseSessionStore {
         super::supplement::read_payload(self, identity, payload_id).await
     }
 
-    #[cfg(feature = "sync")]
-    async fn get_shared_active_turn(
-        &self,
-        session_id: &str,
-    ) -> TalosResult<Option<talos_agent_api::TimelineActiveTurn>> {
-        let mut tx = self.storage.begin_read_transaction().await?;
-        let Some(adapter) = self.sync.session(&mut *tx, session_id).await? else {
-            tx.commit().await?;
-            return Ok(None);
-        };
-        let rows = tx.query(
-            "SELECT event_seq, session_id, turn_id, sequence, occurred_at, persisted_at, payload_json
-             FROM committed_agent_events WHERE session_id = ?1
-               AND history_generation = COALESCE((SELECT history_generation FROM sessions WHERE session_key = ?1), 0)
-               AND sequence IS NOT NULL ORDER BY event_seq DESC LIMIT 1",
-            &[session_id],
-        ).await?;
-        let Some(row) = rows.first() else {
-            tx.commit().await?;
-            return Ok(None);
-        };
-        let last = parse_event_record(row)?;
-        if last.payload.is_terminal() {
-            tx.commit().await?;
-            return Ok(None);
-        }
-        let metadata = adapter
-            .sync
-            .active_turn_metadata(&mut *tx, adapter.binding(), &last.identity)
-            .await?;
-        let key =
-            crate::sync::session::key_at(&adapter, &mut *tx, session_id, last.event_seq).await?;
-        let (state, updated_at) = match metadata.filter(|meta| {
-            Some(&meta.last_event) == key.as_ref()
-                && meta.state != talos_agent_api::ActiveTurnState::Cancelling
-        }) {
-            Some(meta) => (meta.state, meta.updated_at),
-            None => (
-                if matches!(
-                    last.payload,
-                    talos_agent_api::AgentEventPayload::WaitingForInput(_)
-                ) {
-                    talos_agent_api::ActiveTurnState::WaitingForInput
-                } else {
-                    talos_agent_api::ActiveTurnState::Running
-                },
-                last.persisted_at,
-            ),
-        };
-        let initial_message = tx.query("SELECT json_extract(payload_json, '$.data.messageId') AS message_id FROM visible_agent_events WHERE session_id = ? AND turn_id = ? AND json_extract(payload_json, '$.type') = 'messageCompleted' AND json_extract(payload_json, '$.data.role') = 'user' ORDER BY sequence LIMIT 1", &[session_id, &last.identity.turn_id]).await?.first().and_then(|r| r.get_string("message_id"));
-        tx.commit().await?;
-        Ok(Some(talos_agent_api::TimelineActiveTurn {
-            automation_input: None,
-            identity: last.identity,
-            initial_message_id: initial_message,
-            cancellation_requested: false,
-            state,
-            last_event_id: talos_types::TimelineEventId::from_seq(last.event_seq).to_string(),
-            updated_at,
-        }))
-    }
-
     async fn append_timeline_notice(
         &self,
         notice: talos_agent_api::TimelineSystemNotice,

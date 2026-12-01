@@ -55,20 +55,6 @@ impl YamlConfigStore {
         Ok(())
     }
 
-    pub fn load_sync(&self) -> TalosResult<crate::SyncConfig> {
-        decode_section(&parse_yaml_root(&self.read_config_text()?)?, "sync")
-    }
-
-    /// Persist only the user sync choice under the existing configuration lock.
-    pub fn save_sync_enabled(&self, enabled: bool) -> TalosResult<()> {
-        let _lock = talos_fs::std_fs().with_file_lock(&self.lock_path())?;
-        let mut root = parse_yaml_root(&self.read_config_text()?)?;
-        let mut sync: crate::SyncConfig = decode_section(&root, "sync")?;
-        sync.enabled = Some(enabled);
-        set_section(&mut root, "sync", &sync)?;
-        self.write_host_root(&root)
-    }
-
     /// Read private recovery state; never infer it from a lock file's existence.
     pub fn node_enrollment_pending(&self) -> TalosResult<bool> {
         let _lock = talos_fs::std_fs().with_file_lock(&self.lock_path())?;

@@ -5,7 +5,6 @@ mod auth_session;
 mod automation;
 mod computers;
 mod errors;
-mod sync;
 
 mod desktop;
 #[cfg(test)]
@@ -236,7 +235,6 @@ impl HttpServer {
                 get(read_directory_handler).post(create_directory_handler),
             )
             .merge(computers::routes())
-            .merge(sync::routes())
             .merge(worker_runtime::routes())
             .route(
                 "/v1/trajectory/capabilities",

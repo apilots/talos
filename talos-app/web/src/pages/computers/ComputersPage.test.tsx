@@ -124,11 +124,10 @@ it.for(["en", "zh-CN"])("keeps only the local Computer after an initial director
   const error = new TalosApiError({ code: AppProtocol.ErrorCode.Timeout, message: "Request timed out", localization: null });
   mocks.list.mockReturnValue({ data: undefined, error, refetch: retry, hasNextPage: false });
   mocks.computers.mockReturnValue({ scope: "fixture", localId: "manager-a", localNode: topologyNodes[0], nodes: topologyNodes.slice(0, 1), total: 1, list: { error }, select: mocks.select });
-  const { container } = await show(locale);
+  await show(locale);
   const labels = computerResources[locale as keyof typeof computerResources];
   expect(screen.getByRole("alert")).toHaveTextContent(labels.networkError);
   expect(screen.getByRole("alert")).toHaveClass("text-danger");
-  expect(container.querySelectorAll("[data-flow=execution]")).toHaveLength(0);
   expect(screen.queryByRole("button", { name: locale === "en" ? "Inspect Build Worker" : "查看 Build Worker 的详情" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: locale === "en" ? "Inspect Studio" : "查看 Studio 的详情" })).toBeVisible();
   expect(screen.queryByRole("button", { name: /More/ })).not.toBeInTheDocument();
@@ -183,4 +182,41 @@ it.each(["loading", "error"])("keeps an unavailable account total unknown during
   expect(overview.querySelector("strong")).toHaveTextContent("—");
   fireEvent.change(screen.getByRole("textbox", { name: "搜索 Computer" }), { target: { value: "worker" } });
   expect(screen.queryByText(/找到 \d/)).not.toBeInTheDocument();
+});
+
+it("inspects the control plane and opens a managed Worker in Talo", async () => {
+  const cloud = { ...topologyNodes[0], nodeId: "talo", displayName: "Cloud Talo", managedWorkerPhase: "sleeping" as const, available: false };
+  mocks.managed.mockReturnValue({ status: { isEnabled: true, data: { enabled: true, instance: { nodeId: cloud.nodeId } } } });
+  mocks.read.mockImplementation((id?: string) => ({ data: [cloud, ...topologyNodes].find((node) => node.nodeId === id) }));
+  await show();
+  expect(screen.getByRole("heading", { name: "Personal computers" })).toBeVisible();
+  const control = screen.getByRole("button", { name: "Inspect Talos Control Plane" });
+  expect(screen.getByRole("heading", { name: "Cloud workers" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Inspect Build Worker" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Inspect Cloud Talo" })).toHaveTextContent(computerResources.en.talo.phase.sleeping);
+  fireEvent.click(control);
+  expect(screen.getByRole("heading", { name: "Talos Control Plane" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Inspect Cloud Talo" }));
+  expect(screen.getByRole("heading", { name: "Cloud Talo" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Open computer" }));
+  await screen.findByText("Talo opened");
+  expect(mocks.select).not.toHaveBeenCalled();
+});
+
+it("keeps the inspected Computer and its original actions when search filters the graph", async () => {
+  mocks.list.mockImplementation((query: string) => ({
+    data: { pages: [{ data: query ? topologyNodes.slice(0, 1) : topologyNodes, total: query ? 1 : 2 }] },
+    hasNextPage: false,
+  }));
+  await show();
+  fireEvent.click(screen.getByRole("button", { name: "Inspect Build Worker" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Search computers" }), { target: { value: "Studio" } });
+  const inspector = within(screen.getByRole("complementary", { name: "Manage computers" }));
+  expect(inspector.getByRole("heading", { name: "Build Worker" })).toBeVisible();
+  expect(inspector.getByRole("button", { name: "Open computer" })).toBeVisible();
+  expect(inspector.getByRole("textbox", { name: "Rename" })).toBeVisible();
+  expect(inspector.getByText("Node ID")).toBeVisible();
+  expect(inspector.getByText("worker-b")).toBeVisible();
+  expect(inspector.getByRole("button", { name: "Remove registration" })).toBeVisible();
+  expect(mocks.select).not.toHaveBeenCalled();
 });

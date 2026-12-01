@@ -6,9 +6,7 @@ Build from the Talos repository root:
 just docker-worker-build talos-worker:local
 ```
 
-Cloud authentication and synchronization SDK/types dependencies use their public
-Cargo registry versions; no adjacent private source checkout, Sync bundle or
-named Docker context is required. The image contains only `talos-worker`, the
+Cloud authentication uses the public Cargo registry SDK. The image contains only `talos-worker`, the
 existing Linux sandbox launcher, built-in Browser MCP, managed Chromium and its
 Browser Use driver, Xvfb/Openbox/x11vnc, tint2, xterm, PCManFM, fonts and runtime
 tools; it contains no Server, WebUI, build target directory or provider secrets.

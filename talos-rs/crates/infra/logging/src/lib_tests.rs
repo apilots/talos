@@ -3,7 +3,7 @@ use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[test]
-fn codec_noise_is_precise_and_explicitly_enableable() {
+fn target_overrides_leave_other_targets_and_product_reports_visible() {
     for (name, level) in [("quiet", LogLevel::Warn), ("diagnostic", LogLevel::Info)] {
         let path = temp_log_path(name);
         let mut config = LoggingConfig {
@@ -11,19 +11,18 @@ fn codec_noise_is_precise_and_explicitly_enableable() {
             stdout: false,
             ..Default::default()
         };
-        config.target_levels.insert(
-            "loro_internal::oplog::change_store::block_encode".into(),
-            level,
-        );
+        config
+            .target_levels
+            .insert("fixture::transport".into(), level);
         // Target overrides cannot silence a product handling-owner report.
         config
             .target_levels
             .insert("talos::diagnostic".into(), LogLevel::Off);
         let (dispatch, guard) = build_dispatch(&config, "UTC").unwrap();
         tracing::dispatcher::with_default(&dispatch, || {
-            tracing::info!(target: "loro_internal::oplog::change_store::block_encode", "codec-info");
-            tracing::warn!(target: "loro_internal::oplog::change_store::block_encode", "codec-warning");
-            tracing::info!(target: "talos_sync::runner", "transport-started");
+            tracing::info!(target: "fixture::transport", "transport-info");
+            tracing::warn!(target: "fixture::transport", "transport-warning");
+            tracing::info!(target: "fixture::connection", "connection-started");
             report_error(&talos_error::TalosError::new(
                 talos_error::ErrorCode::ActiveTurnRunning,
                 "protected-turn",
@@ -32,14 +31,14 @@ fn codec_noise_is_precise_and_explicitly_enableable() {
         drop(dispatch);
         drop(guard);
         let text = fs::read_to_string(&path).unwrap();
-        assert_eq!(text.contains("codec-info"), name == "diagnostic");
+        assert_eq!(text.contains("transport-info"), name == "diagnostic");
         for expected in [
-            "codec-warning",
-            "transport-started",
+            "transport-warning",
+            "connection-started",
             "protected-turn",
             "backtrace",
         ] {
-            assert!(text.contains(expected));
+            assert!(text.contains(expected), "missing log entry: {expected}");
         }
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }

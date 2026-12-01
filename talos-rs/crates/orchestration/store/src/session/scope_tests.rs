@@ -232,7 +232,7 @@ async fn active_subagent_turn_check_uses_one_tree_query() {
 }
 
 #[tokio::test]
-async fn delete_session_tree_removes_runtime_rows_but_retains_pending_facts() {
+async fn delete_session_tree_removes_runtime_rows_and_history() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     run_migrations(storage.pool(), &test_migrations_dir())
         .await
@@ -298,7 +298,7 @@ async fn delete_session_tree_removes_runtime_rows_but_retains_pending_facts() {
             counts[0].get_i64("idempotency_keys"),
             counts[0].get_i64("command_revisions"),
         ),
-        (Some(0), Some(2), Some(0), Some(0), Some(2))
+        (Some(0), Some(0), Some(0), Some(0), Some(0))
     );
     assert_eq!(
         storage

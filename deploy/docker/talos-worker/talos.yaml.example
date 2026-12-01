@@ -49,12 +49,6 @@ cloud:
     introspection_cache_ttl_seconds: 300
   web_base_url: https://cloud.talos.love
 
-# Pure Workers do not run Sync.
-sync:
-  enabled: false
-  hub_endpoint: wss://sync.talos.love/v1/sync
-  trusted_ca_file: null
-
 fs:
   directory_picker:
     enabled: true

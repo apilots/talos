@@ -79,10 +79,10 @@ it.each([true, false])("uses Desktop-only runtime authority consistently in rail
   });
   mocks.list.mockReturnValue({ data: { pages: [{ data: [node], total: 1 }] } });
   await show();
-  const name = desktop ? "Studio · This computer · Restarting…" : "Studio · Connected";
+  const name = desktop ? "Studio · This computer · Restarting…" : "Studio · Online";
   expect(screen.getByRole("button", { name })).toHaveAttribute("title", name);
   fireEvent.click(screen.getByRole("button", { name: "All computers" }));
-  expect(within(screen.getByRole("dialog")).getByRole("button", { name })).toHaveTextContent(desktop ? "Restarting…" : "Connected");
+  expect(within(screen.getByRole("dialog")).getByRole("button", { name })).toHaveTextContent(desktop ? "Restarting…" : "Online");
 });
 
 it("leaves sidebar presentation to application navigation", async () => {

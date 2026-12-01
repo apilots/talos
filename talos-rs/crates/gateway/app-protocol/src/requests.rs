@@ -66,14 +66,8 @@ pub enum ClientRequestParams {
     DesktopWorkerIdentity(#[ts(type = "null")] Option<()>),
     #[serde(rename = "desktop/workerEnroll")]
     DesktopWorkerEnroll(talos_types::DesktopWorkerEnrollParams),
-    #[serde(rename = "sync/status")]
-    SyncStatus(#[ts(type = "null")] Option<()>),
-    #[serde(rename = "sync/metrics")]
-    SyncMetrics(#[ts(type = "null")] Option<()>),
-    #[serde(rename = "sync/enable")]
-    SyncEnable(talos_types::SyncEnableRequest),
-    #[serde(rename = "sync/disable")]
-    SyncDisable(#[ts(type = "null")] Option<()>),
+    #[serde(rename = "computer/local")]
+    ComputerLocal(#[ts(type = "null")] Option<()>),
     #[serde(rename = "computer/list")]
     ComputerList(talos_types::ComputerListRequest),
     #[serde(rename = "computer/read")]
@@ -308,9 +302,7 @@ impl ClientRequest {
         let params_value = params.unwrap_or_else(|| match method_kind {
             ClientMethod::DesktopWorkerIdentity
             | ClientMethod::TrajectoryCapabilities
-            | ClientMethod::SyncMetrics
-            | ClientMethod::SyncStatus
-            | ClientMethod::SyncDisable => serde_json::Value::Null,
+            | ClientMethod::ComputerLocal => serde_json::Value::Null,
             _ => serde_json::Value::Object(Default::default()),
         });
         let params = match method_kind {
@@ -352,10 +344,9 @@ impl ClientRequest {
             ClientMethod::DesktopWorkerEnroll => {
                 ClientRequestParams::DesktopWorkerEnroll(decode(params_value)?)
             }
-            ClientMethod::SyncMetrics => ClientRequestParams::SyncMetrics(decode(params_value)?),
-            ClientMethod::SyncStatus => ClientRequestParams::SyncStatus(decode(params_value)?),
-            ClientMethod::SyncEnable => ClientRequestParams::SyncEnable(decode(params_value)?),
-            ClientMethod::SyncDisable => ClientRequestParams::SyncDisable(decode(params_value)?),
+            ClientMethod::ComputerLocal => {
+                ClientRequestParams::ComputerLocal(decode(params_value)?)
+            }
             ClientMethod::ComputerList => ClientRequestParams::ComputerList(decode(params_value)?),
             ClientMethod::ComputerRead => ClientRequestParams::ComputerRead(decode(params_value)?),
             ClientMethod::ComputerCreate => {
@@ -648,7 +639,6 @@ pub struct ServerInfo {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerCapabilities {
-    pub sync: bool,
     pub relay: bool,
 }
 
@@ -691,10 +681,7 @@ impl ClientRequestParams {
             Self::DesktopStreamClose(..) => ClientMethod::DesktopStreamClose,
             Self::DesktopWorkerIdentity(..) => ClientMethod::DesktopWorkerIdentity,
             Self::DesktopWorkerEnroll(..) => ClientMethod::DesktopWorkerEnroll,
-            Self::SyncStatus(..) => ClientMethod::SyncStatus,
-            Self::SyncMetrics(..) => ClientMethod::SyncMetrics,
-            Self::SyncEnable(..) => ClientMethod::SyncEnable,
-            Self::SyncDisable(..) => ClientMethod::SyncDisable,
+            Self::ComputerLocal(..) => ClientMethod::ComputerLocal,
             Self::ComputerList(..) => ClientMethod::ComputerList,
             Self::ComputerRead(..) => ClientMethod::ComputerRead,
             Self::ComputerCreate(..) => ClientMethod::ComputerCreate,

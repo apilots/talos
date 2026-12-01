@@ -3,7 +3,8 @@ import { Laptop } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { createElectronAppServerClient, type TalosRuntimeState } from "@talos/sdk-app-server/desktop";
-import { computerStatus } from "../computer-status";
+import { computerStatus } from "../computer-model";
+import { mergeLocalComputer } from "../computer-model";
 import type { AppProtocol } from "@talos/sdk-core";
 import { getTalosClient } from "@/shared/api/client";
 import { getDesktopBridge } from "@/shared/api/desktop-client";
@@ -14,9 +15,7 @@ import { useComputer, useProductScope } from "../hooks";
 import { ComputerDirectoryError } from "../ComputerDirectoryError";
 import { ComputerDetails } from "../ComputerDetails";
 import { ComputerDesktopButton, inspectorActionButtonClassName } from "../ComputerDesktop";
-import { SyncPeerDetails } from "./SyncPeerDetails";
 import { ComputerRegistrationActions } from "./ComputerRegistrationActions";
-import { computerPeers, computerLocalSyncStatus } from "./observations";
 
 interface Props {
   nodeId: string;
@@ -25,8 +24,6 @@ interface Props {
   listedNode?: AppProtocol.NodeInfo;
   localRuntime?: TalosRuntimeState;
   controlPlane: string;
-  metrics?: AppProtocol.SyncMetricsResponse;
-  syncStatus?: AppProtocol.SyncStatusResponse;
   onOpen: (id: string) => void;
   onDeleted: () => void;
 }
@@ -39,8 +36,6 @@ export function ComputerInspector({
   listedNode,
   localRuntime,
   controlPlane,
-  metrics,
-  syncStatus,
   onOpen,
   onDeleted,
 }: Props) {
@@ -50,7 +45,7 @@ export function ComputerInspector({
   const queries = useQueryClient();
   const local = nodeId === localId && localNode?.nodeId === nodeId;
   const directoryNode = query.error || query.isPlaceholderData ? undefined : query.data;
-  const node = local ? { ...localNode, ...directoryNode, available: localNode.available, systemInfo: localNode.systemInfo } : query.data;
+  const node = local ? mergeLocalComputer(localNode, directoryNode) : query.data;
   const connection = useAppStore((state) => state.connection);
   const [name, setName] = useState("");
   useEffect(() => {
@@ -87,7 +82,6 @@ export function ComputerInspector({
         {t("common:loading")}
       </p>
     );
-  const peers = computerPeers(metrics, node.nodeId);
   const phase = node.managedWorkerPhase;
   const status = computerStatus(node, local, localRuntime);
   const personal =
@@ -120,11 +114,6 @@ export function ComputerInspector({
         </Button>
         <ComputerDesktopButton nodeId={node.nodeId} online={node.available} />
       </div>
-      <SyncPeerDetails
-        peers={peers}
-        metrics={metrics}
-        syncStatus={computerLocalSyncStatus(metrics, node.nodeId, syncStatus)}
-      />
       <ComputerDetails node={node} controlPlane={controlPlane} />
       {personal ? (
         <div className="mt-5 space-y-3">

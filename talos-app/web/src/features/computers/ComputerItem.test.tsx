@@ -17,11 +17,11 @@ async function show(locale: "en" | "zh-CN", props: Partial<React.ComponentProps<
   return render(<I18nextProvider i18n={i18n}><ComputerItem node={topologyNodes[0]} onSelect={vi.fn()} {...props} /></I18nextProvider>);
 }
 
-const runtimes = ["ready", "starting", "restarting", "stopped", "error", "unknown"] as const;
+const runtimes = ["ready", "starting", "restarting", "stopped", "error"] as const;
 for (const locale of ["en", "zh-CN"] as const) {
   it.each(runtimes)(`shows Desktop runtime %s instead of directory availability (${locale})`, async (kind) => {
     const labels = computerResources[locale];
-    const localRuntime: TalosRuntimeState | undefined = kind === "unknown" ? undefined : { kind, message: null };
+    const localRuntime: TalosRuntimeState = { kind, message: null };
     const onSelect = vi.fn();
     const { container } = await show(locale, {
       local: true, localRuntime, onSelect,
@@ -50,8 +50,13 @@ for (const locale of ["en", "zh-CN"] as const) {
   });
 }
 
+it.each([true, false])("reports Worker availability when Desktop runtime events are unavailable (%s)", async (available) => {
+  await show("en", { local: true, node: { ...topologyNodes[0], available } });
+  expect(screen.getByRole("button", { name: `Studio · This computer · ${available ? "Online" : "Offline"}` })).toBeVisible();
+});
+
 it.each([
-  { available: true, status: "enabled", managedWorkerPhase: null, label: "Connected" },
+  { available: true, status: "enabled", managedWorkerPhase: null, label: "Online" },
   { available: false, status: "enabled", managedWorkerPhase: null, label: "Offline" },
   { available: false, status: "disabled", managedWorkerPhase: null, label: computerResources.en.remoteDisabled },
   { available: false, status: "enabled", managedWorkerPhase: "sleeping", label: computerResources.en.talo.phase.sleeping },

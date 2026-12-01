@@ -140,8 +140,8 @@ pub trait GatewayClient: Send {
         request: talos_types::BuiltinJobControlRequest,
     ) -> TalosResult<talos_types::BuiltinJobInfo>;
 
-    /// Reads current-account Sync observations without enabling sync or exposing credentials.
-    async fn sync_metrics(&mut self) -> TalosResult<talos_types::SyncMetricsResponse>;
+    /// Reads the authorized identity of the current gateway’s embedded Worker.
+    async fn local_computer(&mut self) -> TalosResult<talos_types::LocalComputerResponse>;
 
     /// Lists caller-owned Computers and the shared embedded Computer, including offline metadata.
     async fn list_computers(

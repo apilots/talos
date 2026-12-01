@@ -10,9 +10,7 @@ pub(super) async fn begin(
     store: &DatabaseSessionStore,
     identity: &talos_agent_api::AgentTurnRef,
 ) -> TalosResult<AgentCancellationAdmission> {
-    let mut transaction = store
-        .begin_session_transaction(&identity.session_id)
-        .await?;
+    let mut transaction = store.storage.begin_transaction().await?;
     let active = load_active_turn(transaction.as_mut(), &identity.session_id)
         .await?
         .ok_or_else(|| execution_conflict("active Agent Turn does not exist"))?;
@@ -52,9 +50,7 @@ pub(super) async fn restore(
     admission: AgentCancellationAdmission,
 ) -> TalosResult<AgentActiveTurnRecord> {
     let identity = &admission.active_turn.identity;
-    let mut transaction = store
-        .begin_session_transaction(&identity.session_id)
-        .await?;
+    let mut transaction = store.storage.begin_transaction().await?;
     let affected = transaction.execute(
         "UPDATE agent_active_turns SET cancellation_request_id=NULL WHERE session_id=? AND turn_id=? AND cancellation_request_id=?",
         &[&identity.session_id, &identity.turn_id, &admission.request_id],

@@ -23,8 +23,7 @@ vi.mock("@talos/sdk-app-server/desktop", async (importOriginal) => ({
   createElectronAppServerClient: () => ({ desktop: { workerIdentity: desktop.identity } }),
 }));
 
-const computers = { list: vi.fn(), read: vi.fn() };
-const sync = { status: vi.fn() };
+const computers = { list: vi.fn(), read: vi.fn(), local: vi.fn() };
 const rows: AppProtocol.NodeInfo[] = Array.from({ length: 21 }, (_, index) => ({
   ...topologyNodes[index % topologyNodes.length], nodeId: `computer-${index}`,
 }));
@@ -68,8 +67,8 @@ beforeEach(() => {
   computers.read.mockImplementation(({ nodeId }: { nodeId: string }) =>
     Promise.resolve(rows.find((node) => node.nodeId === nodeId) ?? { ...topologyNodes[0], nodeId }),
   );
-  sync.status.mockResolvedValue({ localComputerId: null });
-  setTalosClientFactory(() => ({ computers, sync }) as unknown as TalosWebClient);
+  computers.local.mockResolvedValue({ nodeId: null });
+  setTalosClientFactory(() => ({ computers }) as unknown as TalosWebClient);
 });
 afterEach(() => {
   cleanup();

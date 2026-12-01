@@ -5,7 +5,6 @@ import type { PropsWithChildren } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   useComputers,
-  useAccountSyncMetrics,
   useComputer,
 } from "./hooks";
 import { AppProtocol, TalosApiError } from "@talos/sdk-core";
@@ -25,8 +24,7 @@ vi.mock("@talos/sdk-app-server/desktop", async (importOriginal) => ({
   ...await importOriginal<typeof import("@talos/sdk-app-server/desktop")>(),
   createElectronAppServerClient: () => ({ desktop: { workerIdentity: desktop.identity } }),
 }));
-const computers = { list: vi.fn(), read: vi.fn() };
-const sync = { status: vi.fn(), metrics: vi.fn() };
+const computers = { list: vi.fn(), read: vi.fn(), local: vi.fn() };
 const nodes = ["server-worker", "desktop-worker"].map((nodeId) => ({ nodeId }));
 function show() {
   const client = new QueryClient({
@@ -51,12 +49,12 @@ beforeEach(() => {
     },
   });
   computers.list.mockResolvedValue({ data: nodes, total: 2, nextCursor: null });
-  sync.status.mockResolvedValue({ localComputerId: null });
+  computers.local.mockResolvedValue({ nodeId: null });
   computers.read.mockImplementation(({ nodeId }: { nodeId: string }) =>
     Promise.resolve(nodes.find((node) => node.nodeId === nodeId) ?? { nodeId }),
   );
   setTalosClientFactory(
-    () => ({ computers, sync }) as unknown as TalosWebClient,
+    () => ({ computers }) as unknown as TalosWebClient,
   );
 });
 afterEach(() => {
@@ -64,7 +62,7 @@ afterEach(() => {
   resetTalosClientFactory();
 });
 it("selects the connected Server's own Worker as local in Web and keeps another Computer remote", async () => {
-  sync.status.mockResolvedValue({ localComputerId: "server-worker" });
+  computers.local.mockResolvedValue({ nodeId: "server-worker" });
   const { result } = show();
   await waitFor(() => expect(result.current.selectedId).toBe("server-worker"));
   expect(result.current.localId).toBe("server-worker");
@@ -72,8 +70,41 @@ it("selects the connected Server's own Worker as local in Web and keeps another 
   await waitFor(() => expect(result.current.selectedId).toBe("desktop-worker"));
   expect(result.current.localId).toBe("server-worker");
 });
+it("waits for the initial directory before reading host identity once", async () => {
+  let release!: (page: { data: typeof nodes; total: number; nextCursor: null }) => void;
+  computers.list.mockReturnValue(new Promise((resolve) => { release = resolve; }));
+  computers.local.mockResolvedValue({ nodeId: "server-worker" });
+  const { result } = show();
+  await waitFor(() => expect(computers.list).toHaveBeenCalledOnce());
+  expect(computers.local).not.toHaveBeenCalled();
+
+  act(() => { release({ data: nodes, total: 2, nextCursor: null }); });
+  await waitFor(() => expect(result.current.serverWorkerId).toBe("server-worker"));
+  expect(computers.local).toHaveBeenCalledOnce();
+});
+
+it("reads host identity when the loaded directory is empty", async () => {
+  computers.list.mockResolvedValue({ data: [], total: 0, nextCursor: null });
+  show();
+  await waitFor(() => expect(computers.local).toHaveBeenCalledOnce());
+});
+
+it("refreshes host identity on directory membership changes rather than heartbeat refreshes", async () => {
+  computers.local.mockResolvedValue({ nodeId: "server-worker" });
+  const { result } = show();
+  await waitFor(() => expect(result.current.serverWorkerId).toBe("server-worker"));
+  const identityReads = computers.local.mock.calls.length;
+  await act(async () => { await result.current.list.refetch(); });
+  expect(computers.local).toHaveBeenCalledTimes(identityReads);
+
+  computers.local.mockResolvedValue({ nodeId: "new-server-worker" });
+  computers.list.mockResolvedValue({ data: [...nodes, { nodeId: "new-server-worker" }], total: 3, nextCursor: null });
+  await act(async () => { await result.current.list.refetch(); });
+  await waitFor(() => expect(result.current.serverWorkerId).toBe("new-server-worker"));
+});
+
 it("does not inject a shared Server's private Worker into another account's Computer list", async () => {
-  sync.status.mockResolvedValue({ localComputerId: null });
+  computers.local.mockResolvedValue({ nodeId: null });
   const { result } = show();
   await waitFor(() => expect(result.current.nodes).toHaveLength(2));
   expect(result.current.localId).toBeUndefined();
@@ -83,11 +114,12 @@ it("does not inject a shared Server's private Worker into another account's Comp
 
 it("uses Desktop process identity rather than the Server Worker as this computer", async () => {
   desktop.active = true;
-  sync.status.mockResolvedValue({ localComputerId: "server-worker" });
+  computers.local.mockResolvedValue({ nodeId: "server-worker" });
   const { result } = show();
   await waitFor(() => expect(result.current.localId).toBe("desktop-worker"));
   await waitFor(() => expect(result.current.selectedId).toBe("desktop-worker"));
   expect(desktop.identity).toHaveBeenCalled();
+  expect(computers.local).not.toHaveBeenCalled();
   expect(result.current.nodes.map((node) => node.nodeId)).toEqual(["desktop-worker", "server-worker"]);
 });
 
@@ -119,7 +151,7 @@ it("reads details from the Server without filling them from a cached directory r
 });
 
 it("preserves selection but withdraws remote detail after a cloud timeout", async () => {
-  sync.status.mockResolvedValue({ localComputerId: null });
+  computers.local.mockResolvedValue({ nodeId: null });
   const scope = connectionScope(useAppStore.getState().connection);
   useAppStore.getState().selectComputer(scope, "server-worker");
   computers.read.mockRejectedValue(new TalosApiError({ code: "timeout", message: "Timeout", localization: null }));
@@ -152,74 +184,6 @@ it("clears a remote selection only on an authoritative Server directory miss", a
   await waitFor(() => expect(result.current.selectedId).toBe(""));
 });
 
-it("removes cached private metrics immediately when authentication ends", async () => {
-  sync.metrics.mockResolvedValue({ endpoint: "https://private-sync.example", peers: [{ peerId: "private-peer" }] });
-  const query = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  const { result } = renderHook(useAccountSyncMetrics, {
-    wrapper: ({ children }: PropsWithChildren) => (
-      <QueryClientProvider client={query}>{children}</QueryClientProvider>
-    ),
-  });
-  await waitFor(() =>
-    expect(result.current.data?.peers[0].peerId).toBe("private-peer"),
-  );
-  act(() =>
-    { useAppStore.setState({
-      connection: {
-        ...useAppStore.getState().connection,
-        authStatus: "logged_out",
-      },
-    }); },
-  );
-  expect(result.current.data).toBeUndefined();
-  expect(result.current.enabled).toBe(false);
-  expect(result.current.endpoint).toBeUndefined();
-});
-
-it("keeps a late previous-account metrics reply out of the current account view", async () => {
-  let finishAlice!: (value: unknown) => void;
-  let finishBob!: (value: unknown) => void;
-  sync.metrics
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finishAlice = resolve;
-        }),
-    )
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finishBob = resolve;
-        }),
-    );
-  const query = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  const { result } = renderHook(useAccountSyncMetrics, {
-    wrapper: ({ children }: PropsWithChildren) => (
-      <QueryClientProvider client={query}>{children}</QueryClientProvider>
-    ),
-  });
-  await waitFor(() => expect(sync.metrics).toHaveBeenCalledTimes(1));
-  act(() =>
-    { useAppStore.setState({
-      connection: { ...useAppStore.getState().connection, userId: "bob" },
-    }); },
-  );
-  expect(result.current.data).toBeUndefined();
-  await waitFor(() => expect(sync.metrics).toHaveBeenCalledTimes(2));
-  await act(() => Promise.resolve(finishBob({ peers: [{ peerId: "bob-peer" }] })));
-  await waitFor(() =>
-    expect(result.current.data?.peers[0].peerId).toBe("bob-peer"),
-  );
-  await act(() =>
-    Promise.resolve(finishAlice({ peers: [{ peerId: "alice-private-peer" }] })),
-  );
-  expect(result.current.data?.peers[0].peerId).toBe("bob-peer");
-});
-
 it("preserves a local UUID selection while Desktop identity is pending", async () => {
   desktop.active = true;
   let finish!: (value: { nodeId: string }) => void;
@@ -243,29 +207,4 @@ it("preserves live local registration fields outside the loaded directory page",
   await waitFor(() => expect(result.current.selected?.displayName).toBe("Registered local"));
   expect(result.current.selected).toMatchObject({ ownerUserId: "alice", mode: "remote", status: "disabled" });
   expect(result.current.quickNodes[0]).toMatchObject({ displayName: "Registered local", status: "disabled" });
-});
-
-it("retains only the scoped endpoint after a failed refetch and replaces it on recovery", async () => {
-  sync.metrics.mockResolvedValue({ endpoint: "https://sync-a.example", peers: [{ peerId: "live-peer" }] });
-  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const { result } = renderHook(useAccountSyncMetrics, { wrapper: ({ children }: PropsWithChildren) =>
-    <QueryClientProvider client={query}>{children}</QueryClientProvider> });
-  await waitFor(() => expect(result.current.endpoint).toBe("https://sync-a.example"));
-  sync.metrics.mockRejectedValue(new Error("Connection refused"));
-  await act(async () => { await query.refetchQueries(); });
-  await waitFor(() => expect(result.current.error).toBeTruthy());
-  expect(result.current.endpoint).toBe("https://sync-a.example");
-  expect(result.current.data).toBeUndefined();
-  sync.metrics.mockResolvedValue({ endpoint: "https://sync-b.example", peers: [] });
-  await act(async () => { await query.refetchQueries(); });
-  await waitFor(() => expect(result.current.endpoint).toBe("https://sync-b.example"));
-  expect(result.current.data?.peers).toEqual([]);
-  // A different host/account starts without the previous endpoint even on failure.
-  sync.metrics.mockRejectedValue(new Error("New scope unavailable"));
-  act(() => { useAppStore.setState({ connection: { ...useAppStore.getState().connection, controlPlaneEndpoint: "https://other-host.example" } }); });
-  expect(result.current.endpoint).toBeUndefined();
-  await waitFor(() => expect(result.current.error).toBeTruthy());
-  expect(result.current.endpoint).toBeUndefined();
-  act(() => { useAppStore.setState({ connection: { ...useAppStore.getState().connection, userId: "bob" } }); });
-  expect(result.current.endpoint).toBeUndefined();
 });

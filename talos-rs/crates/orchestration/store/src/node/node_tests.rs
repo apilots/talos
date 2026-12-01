@@ -166,6 +166,17 @@ async fn registration_survives_restart_and_stale_tokens_cannot_change_new_lease(
         })
         .await
         .unwrap();
+    nodes
+        .heartbeat(HeartbeatNodeParams {
+            lease: LeaseCheck {
+                node_id: "laptop-1".into(),
+                token_hash: first_lease,
+                now_at: 15,
+            },
+            health: NodeHealth::Healthy,
+        })
+        .await
+        .unwrap();
     drop(nodes);
     drop(storage);
 
@@ -180,7 +191,7 @@ async fn registration_survives_restart_and_stale_tokens_cannot_change_new_lease(
         .expect("registration report persisted");
     assert_eq!(report.cpu_model.as_deref(), Some("Apple M2 Pro"));
 
-    nodes
+    let renewed = nodes
         .register(RegisterNodeParams {
             node_type: talos_types::NodeType::Managed,
             system_info: None,
@@ -192,6 +203,8 @@ async fn registration_survives_restart_and_stale_tokens_cannot_change_new_lease(
         })
         .await
         .unwrap();
+    assert_eq!(renewed.last_heartbeat_at, Some(15));
+    assert_eq!(renewed.health, NodeHealth::Unknown);
     let stale = LeaseCheck {
         node_id: "laptop-1".into(),
         token_hash: first_lease,
@@ -214,7 +227,21 @@ async fn registration_survives_restart_and_stale_tokens_cannot_change_new_lease(
         .await
         .unwrap();
     assert_eq!(current.health, NodeHealth::Healthy);
-    assert_eq!(current.system_info, Some(report));
+    assert_eq!(current.system_info.as_ref(), Some(&report));
+
+    nodes
+        .unregister(LeaseCheck {
+            node_id: "laptop-1".into(),
+            token_hash: second_lease,
+            now_at: 35,
+        })
+        .await
+        .unwrap();
+    let offline = nodes.get("laptop-1").await.unwrap().unwrap();
+    assert_eq!(offline.last_heartbeat_at, Some(30));
+    assert_eq!(offline.system_info, Some(report));
+    assert_eq!(offline.health, NodeHealth::Unknown);
+    assert_eq!(offline.lease_token_hash, None);
 
     let updated = nodes
         .update(UpdateNodeParams {
@@ -227,6 +254,7 @@ async fn registration_survives_restart_and_stale_tokens_cannot_change_new_lease(
         .await
         .unwrap();
     assert_eq!(updated.lease_token_hash, None);
+    assert_eq!(updated.last_heartbeat_at, Some(30));
     assert_eq!(
         nodes
             .get("laptop-1")

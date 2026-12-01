@@ -90,7 +90,7 @@ pub(super) async fn project(
             },
         });
     }
-    let mut tx = store.begin_session_transaction(&params.session_id).await?;
+    let mut tx = store.storage.begin_transaction().await?;
     let (generation, current) = projection_state(tx.as_mut(), &params).await?;
     let mut output = Vec::new();
     for fact in &params.page.events {

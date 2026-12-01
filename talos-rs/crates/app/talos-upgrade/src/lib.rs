@@ -14,8 +14,6 @@ mod execution_metrics;
 mod history_repair_0_1_8;
 mod preparation;
 mod runner;
-#[cfg(feature = "sync")]
-mod sync_replicas;
 mod workspace_layout;
 
 pub use database_migration::DatabaseMigrationReport;
@@ -104,8 +102,6 @@ async fn run_startup_upgrades_for_version(
         workspace_layout::upgrade_task(),
         history_repair_0_1_8::upgrade_task(),
         execution_metrics::upgrade_task(),
-        #[cfg(feature = "sync")]
-        sync_replicas::upgrade_task(params.storage.clone()),
     ];
     let paths = params.config.talos_paths();
     let context = runner::UpgradeContext {
@@ -122,15 +118,7 @@ async fn run_startup_upgrades_for_version(
                     "Inspect upgrade installation state failed.",
                     error,
                 )
-            })?
-        || sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM sync_documents) OR EXISTS(SELECT 1 FROM sync_outbox)",
-        )
-        .fetch_one(params.storage.pool())
-        .await
-        .map_err(|error| {
-            TalosError::internal_with_source("Inspect retained synchronization replicas.", error)
-        })?;
+            })?;
     let product = runner::ProductUpgradeRunner::for_version(
         params.config,
         params.storage.pool(),
@@ -140,8 +128,6 @@ async fn run_startup_upgrades_for_version(
     )?
     .run()
     .await?;
-    #[cfg(feature = "sync")]
-    talos_sync::TalosSync::require_upgraded_replicas(params.storage.as_ref()).await?;
     tracing::info!(report = ?product, "product upgrade task phase completed");
     let workspace_task_deferred = product
         .deferred

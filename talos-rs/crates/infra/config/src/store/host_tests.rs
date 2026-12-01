@@ -95,27 +95,6 @@ fn failed_credential_save_keeps_uuid_for_recovery() {
 }
 
 #[test]
-fn sync_opt_out_survives_restart_without_changing_worker_or_endpoints() {
-    let home = tempfile::tempdir().unwrap();
-    let path = home.path().join("talos.yaml");
-    std::fs::write(&path, "timezone: Asia/Shanghai\nsync:\n  hub_endpoint: wss://127.0.0.1:9220/v1/sync\ncloud:\n  agent_base_url: https://127.0.0.1:9210\n").unwrap();
-    let store = YamlConfigStore::new(path.clone());
-    assert_eq!(store.load_sync().unwrap().enabled, None);
-    store.save_sync_enabled(false).unwrap();
-    let reopened = YamlConfigStore::new(path.clone());
-    assert_eq!(reopened.load_sync().unwrap().enabled, Some(false));
-    assert_eq!(
-        reopened.load_sync().unwrap().hub_endpoint,
-        "wss://127.0.0.1:9220/v1/sync"
-    );
-    reopened.save_sync_enabled(true).unwrap();
-    let root: serde_yaml::Value =
-        serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    assert_eq!(root["cloud"]["agent_base_url"], "https://127.0.0.1:9210");
-    assert_eq!(reopened.load_sync().unwrap().enabled, Some(true));
-}
-
-#[test]
 fn concurrent_creation_and_retry_after_rejection_do_not_duplicate_enrollment() {
     let home = tempfile::tempdir().unwrap();
     let conf = home.path().join("conf");

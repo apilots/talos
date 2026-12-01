@@ -57,10 +57,6 @@ impl DesktopApplication {
         .await?;
         #[cfg(feature = "relay-client")]
         self.host.refresh_product_relay().await?;
-        #[cfg(feature = "sync")]
-        if let Some(actor) = request_actor {
-            self.host.refresh_enrolled_capture(actor).await?;
-        }
         Ok(identity)
     }
 }

@@ -6,6 +6,29 @@ import { DESKTOP_CLOUD_ORIGIN } from "@talos/sdk-app-server/desktop";
 import type { DesktopAppServerController } from "./app-server-controller";
 import { controlPlaneFetch } from "./control-plane";
 
+it("reads public health through the configured Desktop Server transport", async () => {
+  const server = createServer((request, response) => {
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify({ method: request.method, path: request.url, authorization: request.headers.authorization ?? null }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("The local Server did not bind a TCP port.");
+    const invoke = vi.fn().mockResolvedValue({ controlPlaneEndpoint: `http://127.0.0.1:${address.port}` });
+    const transport = controlPlaneFetch({ invoke } as unknown as DesktopAppServerController);
+    const endpoint = `${DESKTOP_CLOUD_ORIGIN}/health`;
+    const response = await transport(endpoint, { headers: { Authorization: "Bearer fixture" } });
+    expect(await response.json()).toEqual({ method: "GET", path: "/health", authorization: null });
+    await expect(transport(endpoint, { method: "POST" })).rejects.toThrow("Invalid Desktop control-plane resource.");
+    await expect(transport(`${endpoint}/extra`)).rejects.toThrow("Invalid Desktop control-plane resource.");
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+});
+
 it("reports the encoded bytes delivered through the fixed Desktop Server transport", async () => {
   let receivedBytes = 0;
   let receivedFile = "";

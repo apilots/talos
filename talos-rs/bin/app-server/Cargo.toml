@@ -10,8 +10,7 @@ name = "app-server"
 path = "src/main.rs"
 
 [features]
-default = ["sync", "relay-client"]
-sync = ["talos-base/sync"]
+default = ["relay-client"]
 relay-client = ["talos-base/relay-client"]
 
 [dependencies]

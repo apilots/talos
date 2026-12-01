@@ -9,6 +9,7 @@ import { withManagementTimeout } from "@/shared/api/desktop-product-owner";
 import { managedWorkerKey } from "@/shared/api/product-queries";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
+import { mergeLocalComputer } from "./computer-model";
 
 export function useProductScope() {
   return useAppStore((state) => connectionScope(state.connection));
@@ -21,23 +22,18 @@ export function useEnvironmentKey() {
 export function useSelectedComputerId() {
   return useAppStore((state) => state.selectedComputers[connectionScope(state.connection)]);
 }
-export function useSyncStatus() {
+/** Read the authorized Web host identity independently of Desktop. */
+function useWebHostComputerId() {
   const scope = useProductScope();
   const auth = useAppStore((state) => state.connection.authStatus);
-  return useQuery({ queryKey: ["talos", scope, "sync"], queryFn: () => getTalosClient().sync.status(),
-    enabled: auth === "authenticated" || auth === "open", refetchInterval: 5_000, retry: false });
-}
-
-export function useAccountSyncMetrics() {
-  const scope = useProductScope();
-  const auth = useAppStore((state) => state.connection.authStatus);
-  const enabled = auth === "authenticated";
-  const query = useQuery({ queryKey: ["talos", scope, "sync-metrics"],
-    queryFn: () => getTalosClient().sync.metrics(), enabled, refetchInterval: 5_000, retry: false });
-  // Query data is already keyed by account and management host. Retain identity
-  // only: a failed observation must never keep stale peers or counts live.
-  return { ...query, data: enabled && !query.error ? query.data : undefined,
-    endpoint: enabled ? query.data?.endpoint : undefined, enabled };
+  const directory = useComputerList();
+  const membership = directory.data?.pages.flatMap((page) => page.data.map((node) => node.nodeId)).sort().join(",");
+  return useQuery({
+    queryKey: ["talos", scope, "web-host-computer", membership],
+    queryFn: async () => (await (await getTalosClient({ service: "server" })).computers.local()).nodeId,
+    enabled: !getDesktopBridge() && membership !== undefined && (auth === "authenticated" || auth === "open"),
+    retry: false,
+  }).data ?? undefined;
 }
 
 export function useComputerList(query = "") {
@@ -110,24 +106,23 @@ export function useComputers() {
   const select = useAppStore((state) => state.selectComputer);
   const bridge = getDesktopBridge();
   const { nodeId: desktopId, runtime, identity } = useLocalComputer();
-  const sync = useSyncStatus();
+  const webHostId = useWebHostComputerId();
   // Desktop identity is local process state, not a replicated Computer directory.
-  const localId = bridge ? desktopId ?? "embedded" : sync.data?.localComputerId ?? undefined;
+  const localId = bridge ? desktopId ?? "embedded" : webHostId;
   const list = useComputerList();
   // This local observation is not cached as a directory record and grants no
-  // registration/ownership rights. Hardware and readiness always come from Desktop.
+  // registration/ownership rights. Desktop owns readiness and its current hardware report.
   const directoryLocal = !list.error
     ? list.data?.pages.flatMap((page) => page.data).find((node) => node.nodeId === localId)
     : undefined;
-  const local: AppProtocol.NodeInfo | undefined = bridge && localId ? {
+  const local: AppProtocol.NodeInfo | undefined = bridge && localId ? mergeLocalComputer({
     nodeId: localId, displayName: t("local"), mode: "embedded", endpoint: null,
     status: "enabled", health: "unknown", leaseExpiresAt: null, lastHeartbeatAt: null,
     createdAt: 0, updatedAt: 0, ownerUserId: null,
     credentialExpiresAt: null,
-    ...directoryLocal,
     available: runtime?.kind === "ready",
     systemInfo: identity.data?.systemInfo ?? null,
-  } : undefined;
+  }, directoryLocal) : undefined;
   const directoryNodes = list.data?.pages.flatMap((page) => page.data) ?? [];
   const nodes = local
     ? [local, ...directoryNodes.filter((node) => node.nodeId !== localId)]
@@ -167,23 +162,23 @@ export function useComputers() {
   const selectedNode = selectedIsManaged
     ? undefined
     : selectedId === localId && local
-      ? { ...local, ...(!list.error ? selected.data : undefined), available: local.available, systemInfo: local.systemInfo }
+      ? mergeLocalComputer(local, !list.error ? selected.data : undefined)
       : list.data ? selected.data : undefined;
   const effectiveSelectedId = selectedIsManaged ? "" : selectedId;
   const quickNodes = [...new Map([selectedNode, ...nodes.filter((node) => node.nodeId !== selectedNode?.nodeId)]
     .filter((node): node is AppProtocol.NodeInfo => node != null && node.managedWorkerPhase == null && (!managedNodeId || node.nodeId !== managedNodeId))
     .map((node) => [node.nodeId, node])).values()]
     .sort((a, b) => Number(b.nodeId === localId) - Number(a.nodeId === localId)).slice(0, 3);
-  return { scope, selectedId: effectiveSelectedId, selected: selectedNode, localId, localNode: local, nodes, quickNodes,
+  return { scope, selectedId: effectiveSelectedId, selected: selectedNode, localId, serverWorkerId: webHostId, localNode: local, nodes, quickNodes,
     total: list.data?.pages[0]?.total ?? nodes.length, list, runtime, identity,
-    error: list.error ?? selected.error ?? identity.error, sync,
+    error: list.error ?? selected.error ?? identity.error,
     select: (nodeId: string) => select(scope, nodeId),
   };
 }
 export function useCanManageComputer() {
   const nodeId = useSelectedComputerId();
   const query = useComputer(nodeId);
-  const local = useSyncStatus();
+  const webHostId = useWebHostComputerId();
   const desktop = useLocalComputer();
   const data = query.data;
   const connection = useAppStore((state) => state.connection);
@@ -198,5 +193,5 @@ export function useCanManageComputer() {
   // Only the backend's current-host identity grants access to an unregistered
   // local Worker. Deployment mode is not an ownership or authorization proof.
   if (data.nodeId !== "embedded") return false;
-  return connection.authStatus === "open" || connection.authRole === "admin" || local.data?.localComputerId === "embedded";
+  return connection.authStatus === "open" || connection.authRole === "admin" || webHostId === "embedded";
 }

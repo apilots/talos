@@ -33,7 +33,6 @@ def prepare(template, destination, port):
     config["agent"]["inner_model"] = {"provider": PROVIDER, "id": MODEL}
     config["agent"]["kernel"]["tools"]["enable_mcp_tools"] = False
     config["gateway"]["auth"] = False
-    config["sync"] = {**config.get("sync", {}), "enabled": False}
     config.setdefault("cloud", {})["api_base_url"] = f"http://127.0.0.1:{port}"
     config["cloud"]["agent_base_url"] = "https://127.0.0.1:9"
     config["automation"]["dream_memory_maintenance"]["cron"] = "0 0 0 1 1 *"
