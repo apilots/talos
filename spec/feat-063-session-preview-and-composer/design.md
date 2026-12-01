@@ -4,13 +4,12 @@ Status: draft
 
 ## Outcome
 
-Open an explicitly referenced file on the Session's local Desktop Computer in
-the existing right-side Preview, whether the file lives in a repository,
-worktree, or another location readable by that Worker process. Give a new chat
-a Computer, project and Git checkout choice directly below the existing
-composer. The working directory determines relative paths and the initial agent
-directory. File access follows the Session's saved Computer and its access
-policy.
+Open any regular file readable by the Session's execution filesystem in the
+existing right-side Preview. The Session's Workspace, project and worktree
+determine the starting directory for relative paths. Absolute paths open on the
+same Computer, including locations outside those directories. Give a new chat
+a Computer and a Git worktree binding entry below the existing composer,
+alongside the current project picker.
 
 ## Current behavior
 
@@ -21,7 +20,8 @@ policy.
 | Root enforcement | [The Worker](../../talos-rs/crates/orchestration/service/src/fs/preview.rs) pins a [root directory](../../talos-rs/crates/common/fs/src/rooted.rs). A path outside that root or an escaping symlink is denied. A file in the original checkout is outside a sibling worktree. This is an explicit [FEAT-051 contract](../feat-051-unified-preview/design.md#p2-r1--sources-and-owned-reads-t1t6) and part of [E2E group 21](../../talos-e2e/scenarios/21_resource_preview/README.md). |
 | Discovering references | [Message link opening](../../talos-app/web/src/shared/lib/open-resource.ts) sends recognized Markdown file links and path citations to the same right-side Preview. Inline code uses heuristics. Paths with spaces can use explicit Markdown links, and ordinary text remains ordinary text. |
 | Composer placement | [ChatComposer](../../talos-app/web/src/features/chat/components/ChatComposer.tsx) already has a project row below the text and run controls. [New Chat](../../talos-app/web/src/pages/chat/ChatHomePage.tsx) gets its Computer from the rail and scopes its draft and pending request accordingly. `useComputers` keeps managed Talo separate from the generic selection, so the draft needs the canonical personal-Talo identity from its existing owner. |
-| Git creation | [The worktree directive](../../talos-rs/crates/orchestration/service/src/session/worktree.rs) is parsed from a human message. [The Worker](../../talos-rs/crates/orchestration/service/src/fs/worktree.rs) fetches `origin/main` and creates a detached worktree. [StartTurnRequest](../../talos-rs/crates/common/types/src/turn_api.rs) carries node, project and directory, with no typed Git placement. |
+| Project picker | [ComposerProjectContext](../../talos-app/web/src/features/chat/components/ComposerProjectContext.tsx) owns search, selection and the add menu. The [project directory dialog](../../talos-app/web/src/features/projects/components/ProjectDirectoryDialog.tsx) owns browsing, folder creation and project registration. |
+| Git creation | The [Session worktree owner](../../talos-rs/crates/orchestration/service/src/session/worktree.rs) parses a small set of leading human-message forms. The [Turn service](../../talos-rs/crates/orchestration/service/src/turn/service.rs) already applies the resulting worktree binding before constructing the execution context. [The Worker](../../talos-rs/crates/orchestration/service/src/fs/worktree.rs) fetches `origin/main` and creates a detached worktree. [StartTurnRequest](../../talos-rs/crates/common/types/src/turn_api.rs) carries node, project and directory, with no typed Git placement. |
 
 ### Format coverage
 
@@ -40,56 +40,65 @@ Files upload admission is a separate policy. No new format renderer is proposed.
 
 ## Preview access
 
-- For a verified local Desktop Session, a deliberate file open may read a regular
-  file anywhere the owning local Worker's OS identity can read it. Absolute
-  paths and local `file://` paths resolve on that Computer. Relative paths start
-  at the saved Session working directory, including explicit parent references.
-  The inline citation parser keeps current heuristics for clickable code.
-- Resolve explicit absolute paths independently of the project/worktree
-  directory. This permits opening an existing local file even when the old
-  checkout disappeared. Resolve relative paths against the verified checkout
-  and report the unavailable working directory when it is missing.
-- Authorize the expansion in existing product composition using the trusted
-  Desktop main/App Server path and the actual saved local Worker identity.
-  Reuse actor/session checks. Browser Web, shared Server access and Talo or
-  outbound Sessions continue under their authorized directory boundaries in
-  this draft. A Desktop client viewing such a Session follows the same rule.
-- Preserve current in-root document assets and resource-style relative paths.
-  A deliberate open outside the authorized directory issues a short-lived grant
-  for that exact file. Pin the opened file and give the resource origin its
-  opaque entry identifier. A renderer request can fetch that file and generated
-  derivatives. Adjacent paths, directory listing and other host reads require
-  separate authority. An explicit Markdown document link can open its target in
-  a separate tab using the original document location, including for relative
-  links. Out-of-root HTML displays the entry with its existing isolation. Any
-  missing adjacent assets can be explained in the viewer.
-- Follow OS read permissions and accept regular files. Validate the opened
-  handle against replacement races and resolve an explicitly selected symlink
-  on its owning Computer before granting its target. Preserve one-MiB range
-  reads, expiry, current actor checks and revocation. Use existing localized
-  errors for missing, denied, offline and unsupported cases. Resource delivery
-  retains isolated rendering and cannot authorize additional paths.
-- Right-workspace layout, native Open in behavior, agent permission mode,
-  attachments, and Files upload remain under their current owners. Clicking
-  Preview does not attach bytes to a prompt or change any working directory.
+- A normal file open in the right workspace immediately starts read-only
+  Preview. Talos adds no approval step or directory allowlist. The Worker
+  opens any regular file the Session's execution filesystem identity can read,
+  including sibling repositories and paths outside its Workspace, project and
+  worktree. OS file permissions apply.
+- Resolve absolute paths and local `file://` links on the saved execution
+  Computer, independently of whether a former checkout still exists. Resolve
+  relative paths, including explicit parent segments, from the current saved
+  Session working directory. With a bound worktree, `./README.md` opens a file
+  in that checkout. An absolute path outside the worktree still opens on the
+  same Computer. Resolve symlinks with the same filesystem identity
+  and use the open handle to keep reads consistent with the selected file.
+- Desktop and Web route through the owning Session. A Local Session reads the
+  local execution filesystem. A Cloud Talo Session reads its Worker filesystem,
+  including locations outside project directories visible in that runtime. Use the
+  authorized actor/Session and the Worker's execution identity and mounts. A
+  gateway or relay delegates to that Worker. When the owning Worker is
+  unavailable, return its typed error without reading on another machine.
+- For a Local Session in native Desktop, make the actual read-only open
+  under the installed app's OS identity. Keep the existing right-side tab loading while the system
+  handles a native prompt. When the OS authorizes the read, finish the same
+  Preview automatically. The application presents no permission preflight or
+  custom approval dialog. When the OS refuses a read without a prompt, or
+  the user declines the system prompt, report the final open failure within
+  the existing tab. macOS prompts in system-managed locations such as
+  [Documents](https://developer.apple.com/documentation/bundleresources/information-property-list/nsdocumentsfolderusagedescription).
+  [OS permissions and ACLs](https://developer.apple.com/documentation/security/accessing-files-from-the-macos-app-sandbox)
+  may return a final error without offering consent.
+- Keep the existing Preview prepare/read/close lifecycle, transient resource
+  IDs, bounded range reads and isolated rendering. A resource ID is delivery
+  state created automatically as part of an open, with no user approval or
+  permission change. Keep browser assets in the document's existing isolated
+  resource context. The embedded document cannot invoke the general Session
+  path reader. A file link clicked from a Preview follows the same direct-open
+  flow, with relative document links resolved against the source file location.
+- Use the existing localized tab status for missing files, final open failures
+  and unsupported formats. Keep Files upload, agent permissions,
+  attachments, and native Open in under their current owners. Preview is a read
+  operation and leaves the Session working directory as saved.
 
 ## Composer interaction
 
 The editor and existing attachment, permission, model, effort and send
-controls retain their current layout. Replace the project-only bottom row
-with **Computer**, **Project** and a three-dot **Additional settings** button.
+controls retain their current layout. Add **Computer** and a three-dot
+**Additional settings** button alongside the existing **Project** control in
+the bottom row.
 The settings button appears for a confirmed Git project and uses an accessible
-name that identifies it. Each popup is anchored to its bottom-row control and
-opens upward when the composer is near the viewport bottom.
+name that identifies it. The new Computer and Git menus anchor to their controls
+and open upward when the composer is near the viewport bottom. Reuse the
+existing project picker UI and directory dialogs.
 
 | Control or state | Expected interaction |
 | --- | --- |
-| Computer | Desktop presents **Local** and the actor's **Talo** when these are available as authorized choices. On Web, only a genuinely available authorized server Computer can appear, with a label that identifies it as such. An unavailable selection has a visible state and blocks submission. An eligible sleeping Talo follows its existing wake path. |
-| Project | Reuse the searchable list and project-management entry, filtered by the selected Computer and product scope. Include **No project**. Changes clear Git placement for the prior project. |
-| Git project, New branch off | The **Branch** picker defaults to the project's current checkout and lists local refs. Selecting another existing local branch uses its registered checkout when it lies within the actor's authorized project scope. Otherwise the Worker creates an isolated linked checkout for an unoccupied local branch. An inaccessible checkout or a concurrent Git occupancy conflict produces a typed error. A detached project can still use **Current checkout**. |
-| Git project, New branch on | **Base branch** lists local and remote-tracking refs, with the selected local branch as the initial base. A detached checkout requires an explicit base ref. The first submitted Turn creates a named branch in a new worktree, using an automatically assigned name tied to the Session. Choosing a base leaves both the project checkout and the base ref untouched. |
-| Plain directory, no project, capability unknown | Hide the settings button. When repo capability or ref verification fails, show the owning error and preserve the draft. |
-| Established Session | Render bound Computer/project as read-only context if the existing composer shows placement. Keep checkout identity visible through existing Session status. Existing textual worktree commands retain their current behavior. |
+| Computer | Desktop presents **Local** and the actor's **Cloud Talo** when these are available as authorized choices. On Web, only a genuinely available authorized server Computer can appear, with a label that identifies it as such. An unavailable selection has a visible state and blocks submission. An eligible sleeping Cloud Talo follows its existing wake path. |
+| Project | Reuse **ComposerProjectContext** and **ProjectDirectoryDialog** with their existing UI and actions. Supply the selected Computer's project list and directory operations. Changes clear Git placement for the prior project. |
+| Git project, New worktree off | Use the current Session or project directory. Display the worktree switch in Additional settings. |
+| Git project, New worktree on | On send, create a new named branch in a linked worktree under the execution Computer's `~/.talos/worktrees/<id>` and bind it to this Session before running the Turn. **Branch** chooses the base. It starts from the current checkout and lets the user choose a local or remote-tracking branch. The current commit is the default when HEAD is detached. |
+| Plain directory, no project, capability unknown | Hide Additional settings. When repository capability or ref verification fails, show the owning error and preserve the draft. |
+| Existing Git Session | Use the same worktree entry while idle, including when the Session is already on a branch or bound to a worktree. Show its bound Computer, project and checkout. Enabling **New worktree** creates a new checkout and replaces the active Session binding on the next send. The previous checkout remains available. |
 
 On a draft Computer change, open the target context's existing per-Computer
 draft and restore the source draft when returning. Project options are scoped
@@ -101,28 +110,66 @@ control, and narrow settings allow inline ref search inside the same popover.
 
 ## Admission and ownership
 
-Use the existing Computer and personal-Talo bindings, project access and
-Worker environment. A new Home chat on Talo uses a new Session ID and the owning Server route.
+Use the existing Computer and managed Talo bindings, project access and Worker
+environment. A new Home chat on Cloud Talo uses a new Session ID and the owning
+Server route.
 The [reserved Talo conversation](../feat-054-managed-talo/design.md#73-talo-专属对话)
-retains its existing project-free binding. A sleeping Talo can wake through the
+retains its existing project-free binding. A sleeping Cloud Talo can wake through the
 existing lifecycle when the user selects a project that needs Git inspection.
 The selected Worker verifies Git capability and provides searchable full ref
 identities using the authorized project. Project detection
 uses the actual checkout and support for nested project paths. The client
 never guesses Git presence from directory names.
 
-Add one typed, optional Git placement to the existing first-Turn request.
-Its variants identify an existing local branch or a new branch based on a typed
-ref. An omitted value uses the saved or default checkout. Existing callers and
-text commands retain that default. Validate placement against the actor,
-selected Worker, authorized project, repository identity and advertised ref.
-Use the full ref and verify it on the Worker for that request. No implicit
-fetch or branch switch occurs during draft selection. Perform placement on
-first-Turn admission, before executing agent input. Use the existing request
-identity for retries and persist the real Session worktree binding. Retries must
-reuse or clean up only the resources created by the same admission attempt.
-Reject a new placement on existing sessions. If an explicit placement and a
-text worktree directive occur in the same initial request, report the conflict.
+### Worktree intent from conversation
+
+The existing Session worktree owner recognizes explicit instructions in the
+current human-authored message, including an instruction after the task
+description. Support ordinary English and Chinese phrasing without a required
+slash command, prefix or base branch. Examples below describe intent, not
+required wording.
+
+| User intent | Effect on the same Session |
+| --- | --- |
+| “Implement this in a new worktree.” | Create a linked worktree and bind it before running the requested Turn. If a prior worktree is bound, create from its current checkout by default and replace that binding. |
+| “Use a worktree to implement this.” | Reuse the Session's existing valid worktree. With no binding, create and bind one from the current checkout. |
+| “Use the existing worktree at this path.” | Verify the provided checkout belongs to the same repository and bind it. |
+| Explanation, quotation, negation or ambiguous mention of worktrees | Change no checkout. If the user clearly requests a change but a necessary path or ref is ambiguous, surface the typed error. |
+
+Normalize these intents and existing slash commands to the same typed request
+as the composer controls. Inspect only the current human-authored text.
+Assistant messages, tool output, quoted code, historical Turns and automated
+messages cannot request a binding change. Preserve the message body as the
+agent input. An ordinary instruction to use a worktree adopts the explicit
+composer selection if both are present. Conflicting explicit refs or
+create/bind requests fail with a typed conflict.
+
+### One binding operation before execution
+
+Extend the existing start-Turn operation with an optional typed worktree
+request. The Session and Worker reuse their worktree operations and persisted
+binding. The Worker verifies the current checkout or explicitly selected full
+ref in the same repository. A create operation always allocates a new named
+branch and worktree together. Use the owning execution Worker's OS home for
+`~/.talos/worktrees/<id>` and assign a collision-safe name for each operation.
+Omission of an explicit base uses the Session's active checkout HEAD, including
+when it is detached. The original branch, checkout and uncommitted edits stay
+intact. Previously saved worktree bindings continue to use their stored paths.
+
+Apply the operation during idle primary-Session admission, before building
+the agent execution context. Revalidate repository identity and the current
+binding inside that boundary. Persist one current binding after creation and
+verification. Keep the previous binding when creation or persistence fails.
+Retries under the same request identity reuse their operation result. Concurrent
+requests either observe the committed binding or receive the existing
+conflict. Keep explicit slash commands available as compatible aliases.
+
+After binding, later Turns and relative file citations use the bound checkout.
+Invalidate prior relative previews and re-resolve them on refresh. Absolute
+file references keep resolving independently of the binding. For example,
+after switching an existing Session to a new worktree, the Turn and
+`./README.md` use the new checkout. An absolute file path in the original
+checkout or in Downloads still opens on the same execution Computer.
 
 Keep the current preview Service, Worker range I/O, isolated delivery, SDK and
 UI contracts. The Service owns access policy. The Worker owns file handles,
@@ -132,27 +179,45 @@ HTTP, SDK and Worker transport as applicable.
 
 ## Verification strategy
 
-- Extend existing directory and Session Preview coverage for outside files,
-  sibling worktrees, missing former worktrees, symlinks, exact-file grant
-  scope, revocation and cross-Computer denial. Preserve the registered-file and
-  format matrix scenarios. Update the negative expectation in group 21's
-  Desktop case while preserving the boundary for Web and remote Sessions.
-- Verify Git selection against a local fixture with local and remote-tracking
-  refs, a non-Git project, a detached checkout, an occupied branch and a stale
-  ref. Send the request twice under one request ID and confirm one named branch
-  and checkout. Confirm an existing session retains its selected Worker and
-  project through refresh.
+- Extend Session Preview coverage for files outside both Workspace and project,
+  sibling worktrees, absolute paths after a former checkout disappears,
+  symlinks, OS permission errors, mismatched Session ownership and wrong-Worker
+  routing. Exercise a normal open without an approval step on Local and a
+  representative Web/Worker route. Keep embedded document resource requests
+  isolated from the authenticated Session path operation. Preserve the
+  registered-file and format matrix scenarios in E2E group 21. Exercise the
+  first access to a protected macOS folder with the packaged app in local
+  acceptance. Verify that OS approval completes the original tab and that
+  denial leaves an inline failure. Use deterministic hosted checks for ordinary
+  outside-path opens and final OS errors.
+- Verify that the existing project picker receives the selected Computer's
+  projects and that browsing and creating directories use that same Computer.
+  Retain the owning regression coverage for existing picker and dialog behavior.
+- Verify initial binding and rebinding in idle Git Sessions through composer
+  settings and ordinary human messages. Cover English and Chinese instructions
+  after the task description, existing paths, reuse versus explicit new,
+  quoted and negated mentions, matching and conflicting settings, current
+  checkout and explicit bases, stale refs and concurrent sends. Verify that
+  default creation allocates a fresh named branch and a linked checkout under
+  the Worker's home. An unchanged retry must create one branch and worktree. Verify the original checkout is
+  preserved and that Turn execution and the right-side relative Preview both
+  use the new checkout after refresh.
 - Exercise a hosted first-Turn run with representative Composer and Preview
-  behavior through real services. If full Local/Talo topology needs a local
+  behavior through real services. If full Local/Cloud Talo topology needs a local
   fixture, report that acceptance separately and keep representative gated
   coverage. Verify keyboard focus and popup positioning on wide/narrow Web and
   Desktop.
 
 ## Review decisions
 
-1. Confirm host-wide access starts with trusted local Desktop. A broader Talo
-   policy needs its own mapping between the actor and filesystem identity.
-2. Confirm the two Git modes, including an isolated checkout for a selected
-   existing branch and a Session-assigned name for a fresh branch.
-3. Confirm draft ownership when switching Computers. Each Computer restores
-   its own draft and pending request.
+The owner has confirmed immediate read-only Preview for OS-readable files outside
+the Workspace and project, **Cloud Talo** as the Computer label, and reuse of the
+existing project selector without a separate UI design. The worktree toggle
+is the Session binding entry and creates a linked checkout when enabled.
+
+The current design applies this binding on send in new and existing idle
+Git Sessions, including rebinding when the user asks for a new worktree.
+Explicit natural-language worktree instructions enter the same flow. A new
+worktree creates a named branch by default. The current checkout is the default
+base and the owning Worker's `~/.talos/worktrees/<id>` is the destination.
+Computer switches restore the target Computer's draft and pending request.
