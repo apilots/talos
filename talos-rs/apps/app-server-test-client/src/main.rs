@@ -131,35 +131,14 @@ async fn replay(client: &mut AppServerClient) -> Result<()> {
     eprintln!("replay collect initial events");
     let initial_events =
         collect_until_terminal(client, &initial_subscription.subscription_id).await?;
-    let replayable_initial_events: Vec<_> = initial_events
-        .iter()
-        .filter(|event| is_replayable_event(event))
-        .cloned()
-        .collect();
-    let first_event_id = replayable_initial_events
-        .first()
-        .map(|event| event.event_id.clone())
-        .ok_or_else(|| anyhow!("expected initial events before replay"))?;
     eprintln!("replay event.subscribe replay");
     let replay = subscribe_events_with_limit(client, &session_id, initial_events.len() + 8).await?;
     eprintln!("replay collect replay events");
-    let replay_events = collect_events(
-        client,
-        &replay.subscription_id,
-        replayable_initial_events.len(),
-    )
-    .await?;
-    if replay_events.len() != replayable_initial_events.len() {
-        return Err(anyhow!(
-            "replay event count mismatch: initial={} replay={}",
-            replayable_initial_events.len(),
-            replay_events.len()
-        ));
+    let mut replay_events = Vec::with_capacity(initial_events.len());
+    for _ in 0..initial_events.len() {
+        replay_events.push(next_subscription_event(client, &replay.subscription_id).await?);
     }
-    if replay_events.first().map(|event| event.event_id.as_str()) != Some(first_event_id.as_str()) {
-        return Err(anyhow!("replay did not start from first persisted event"));
-    }
-    assert_matching_event_sequence(&replayable_initial_events, &replay_events)
+    assert_matching_event_sequence(&initial_events, &replay_events)
 }
 
 async fn multi_subscriber(client: &mut AppServerClient) -> Result<()> {
@@ -456,12 +435,12 @@ async fn start_turn(client: &mut AppServerClient, session_id: &str) -> Result<()
 
 async fn collect_until_terminal(
     client: &mut AppServerClient,
-    _subscription_id: &str,
+    subscription_id: &str,
 ) -> Result<Vec<TimelineEvent>> {
     tokio::time::timeout(std::time::Duration::from_secs(180), async {
         let mut events = Vec::new();
         loop {
-            let event = next_event_with_timeout(client).await?;
+            let event = next_subscription_event(client, subscription_id).await?;
             let terminal = is_terminal_event(&event);
             events.push(event);
             if terminal {
@@ -473,30 +452,20 @@ async fn collect_until_terminal(
     .map_err(|_| anyhow!("timed out waiting for terminal event"))?
 }
 
-async fn collect_events(
+async fn next_subscription_event(
     client: &mut AppServerClient,
-    _subscription_id: &str,
-    expected_count: usize,
-) -> Result<Vec<TimelineEvent>> {
-    let mut events = Vec::new();
-    for _ in 0..expected_count.saturating_add(16).max(64) {
-        let event = next_event_with_timeout(client).await?;
-        events.push(event);
-        if events.len() >= expected_count {
-            return Ok(events);
+    subscription_id: &str,
+) -> Result<TimelineEvent> {
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            let notification = client.next_notification().await?;
+            if notification.subscription_id == subscription_id {
+                return Ok(notification.event);
+            }
         }
-    }
-    Err(anyhow!(
-        "timed out waiting for {expected_count} events; got {}",
-        events.len()
-    ))
-}
-
-async fn next_event_with_timeout(client: &mut AppServerClient) -> Result<TimelineEvent> {
-    tokio::time::timeout(std::time::Duration::from_secs(30), client.next_event())
-        .await
-        .map_err(|_| anyhow!("timed out waiting for app-server event"))?
-        .map_err(Into::into)
+    })
+    .await
+    .map_err(|_| anyhow!("timed out waiting for event from subscription {subscription_id}"))?
 }
 
 async fn collect_two_subscriptions_until_terminal(
@@ -611,10 +580,6 @@ fn is_terminal_event(event: &TimelineEvent) -> bool {
         event.event.agent_event().map(|event| &event.payload),
         Some(AgentEventPayload::TurnCompleted(_) | AgentEventPayload::TurnFailed(_))
     )
-}
-
-fn is_replayable_event(_event: &TimelineEvent) -> bool {
-    true
 }
 
 fn ensure_turn_event_flow(events: &[TimelineEvent]) -> Result<()> {

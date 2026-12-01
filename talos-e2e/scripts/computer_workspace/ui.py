@@ -247,7 +247,7 @@ def run(cluster):
 
         cluster.stop(remote['process'])
         wait_for(lambda: not data(public(cluster, f'/v1/computers/{remote_id}'))['available'], 'Worker disconnected')
-        navigate('a', f'/sessions/{remote_session}')
+        navigate('a', f'/sessions/{remote_session}?computerId={remote_id}')
         driver.wait_final('a', 'SECOND_WORKER_OK')
         driver.call('a', 'wait', expression='Boolean(document.querySelector("textarea:disabled"))')
         require(data(public(cluster, f'/v1/sessions/{remote_session}'))['session']['nodeId'] == remote_id, 'Offline history retargeted')

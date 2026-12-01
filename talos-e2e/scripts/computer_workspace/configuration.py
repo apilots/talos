@@ -24,6 +24,8 @@ def configuration(cluster):
     passed('each_owner_manages_personal_worker_configuration')
 
     before_server = Path(cluster.server_env['TALOS_CONFIG']).read_bytes()
+    worker_env = a['home'] / '.env'
+    original_env = worker_env.read_bytes()
     marker = 'MODEL_' + uuid.uuid4().hex
     value = deepcopy(original['config'])
     secret = 'unused-provider-' + uuid.uuid4().hex
@@ -35,7 +37,7 @@ def configuration(cluster):
     expected['openai']['api_key'] = updated['config']['openai'].get('api_key')
     require(updated['config'] == expected, 'Configuration RPC changed canonical fields')
     require(secret not in json.dumps(updated), 'Configuration read exposed the stored provider secret')
-    require(secret in (a['home'] / '.env').read_text(), 'Provider secret was not saved on selected Worker')
+    require(secret in worker_env.read_text(), 'Provider secret was not saved on selected Worker')
     require(secret not in (cluster.server_home / '.env').read_text(), 'Provider secret was copied to control plane')
     catalog = data(http(f'{cluster.url}/v1/models?{qa}', token=token))
     require(any(model['name'] == marker for model in catalog['models']), 'Committed model metadata was not published on Worker')
@@ -44,6 +46,9 @@ def configuration(cluster):
     require(Path(cluster.server_env['TALOS_CONFIG']).read_bytes() == before_server, 'Control-plane configuration was modified')
     require(not any(model['name'] == marker for model in data(http(f'{cluster.url}/v1/models?{qb}', token=token))['models']), 'Configuration leaked to another Worker')
     passed('config_commit_and_runtime_publication_are_node_local')
+    # Restore the fixture's real credentials before issuing any model calls.
+    worker_env.write_bytes(original_env)
+    data(http(f'{cluster.url}/v1/config/reload?{qa}', {}, token))
 
     search = data(http(f'{cluster.url}/v1/config/webSearch?{qa}', token=token))['config']
     config_path = Path(a['env']['TALOS_CONFIG'])
@@ -74,6 +79,10 @@ def configuration(cluster):
     require(other_events[-1]['payload']['type'] == 'turnCompleted', 'Other Computer could not execute')
     events = cluster.events('alice', session, ack['turnId'], 90)
     require(events[-1]['payload']['type'] == 'turnCompleted', 'Active execution did not settle')
+    wait_for(lambda: cluster.query(
+        'SELECT 1 FROM worker_event_projection p JOIN visible_agent_events e ON e.event_seq=p.product_event_seq '
+        'WHERE p.session_id=? AND e.turn_id=? AND p.settlement_applied_at IS NOT NULL',
+        (session, ack['turnId'])), 'Active Turn settlement applied before configuration reload', seconds=30)
     data(http(f'{cluster.url}/v1/config/reload?{qa}', {}, token))
     passed('active_node_rejects_reload_while_other_node_commits_and_executes')
 
