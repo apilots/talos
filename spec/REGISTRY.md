@@ -15,7 +15,7 @@ This file owns spec ID allocation. Update it in the same change that creates, ar
 
 | ID | Directory | Status |
 | --- | --- | --- |
-| feat-063 | [Session file access and composer placement](feat-063-session-preview-and-composer/design.md) | draft |
+| feat-063 | [Session file access and composer placement](feat-063-session-preview-and-composer/design.md) | active |
 | feat-062 | [Worker outbound WebSocket](feat-062-worker-outbound-websocket/design.md) | implemented |
 | refactor-047 | [Embedded Worker library calls](refactor-047-embedded-worker-library/design.md) | implemented |
 | refactor-046 | [Talos 产品架构与数据归属](refactor-046-worker-session-execution/design.md) | draft |

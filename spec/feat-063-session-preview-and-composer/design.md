@@ -1,6 +1,6 @@
 # Session file access and composer placement
 
-Status: draft
+Status: active
 
 ## Outcome
 
@@ -8,8 +8,19 @@ Open any regular file readable by the Session's execution filesystem in the
 existing right-side Preview. The Session's Workspace, project and worktree
 determine the starting directory for relative paths. Absolute paths open on the
 same Computer, including locations outside those directories. Give a new chat
-a Computer and a Git worktree binding entry below the existing composer,
-alongside the current project picker.
+a Computer selector and Git placement below the existing composer, alongside
+the current project picker. The composer supports in-place branch development
+and an independent worktree bound to the same Session.
+
+## Scope and ownership
+
+FEAT-063 extends the Session path source described in
+[FEAT-051](../feat-051-unified-preview/design.md). The existing product preview
+contract owns format dispatch and resource lifecycle. Git placement belongs to
+the existing Session admission flow and execution Worker. Existing project
+components own project search, selection and registration. File upload, agent
+permission modes, project management and document renderers have their own
+contracts.
 
 ## Current behavior
 
@@ -90,8 +101,8 @@ The settings button appears for a confirmed Git project and uses an accessible
 name that identifies it. The new Computer and Git menus anchor to their controls
 and open upward when the composer is near the viewport bottom. **Branch**
 remains visible in both modes. The branch-creation footer appears below the
-scrollable list in branch mode and remains reachable when search has no matches. Reuse the
-existing project picker UI and directory dialogs.
+scrollable list in branch mode and remains reachable when search has no matches.
+Reuse the existing project picker UI and directory dialogs.
 
 | Control or state | Expected interaction |
 | --- | --- |
@@ -163,7 +174,8 @@ the draft and preserve existing files and checkouts. Branch placement creates
 no linked checkout. Changes to a shared project checkout are visible to other
 Sessions using that directory.
 
-Worktree creation allocates a new named branch and linked checkout together. Use the owning execution Worker's OS home for
+Worktree creation allocates a new named branch and linked checkout together.
+Use the owning execution Worker's OS home for
 `~/.talos/worktrees/<id>` and assign a collision-safe name for each operation.
 Omission of an explicit base uses the Session's active checkout HEAD, including
 when it is detached. The original branch, checkout and uncommitted edits stay
@@ -179,8 +191,8 @@ conflict. Keep explicit slash commands available as compatible aliases.
 
 After binding, later Turns and relative file citations use the bound checkout.
 Invalidate prior relative previews after a placement change and re-resolve
-them on refresh, including after changing branches in the same directory. Absolute
-file references keep resolving independently of the binding. For example,
+them on refresh, including after changing branches in the same directory.
+Absolute file references keep resolving independently of the binding. For example,
 after switching an existing Session to a new worktree, the Turn and
 `./README.md` use the new checkout. An absolute file path in the original
 checkout or in Downloads still opens on the same execution Computer.
@@ -217,27 +229,23 @@ HTTP, SDK and Worker transport as applicable.
   quoted and negated mentions, matching and conflicting settings, current
   checkout and explicit bases, stale refs and concurrent sends. Verify that
   default creation allocates a fresh named branch and a linked checkout under
-  the Worker's home. An unchanged retry must create one branch and worktree. Verify the original checkout is
-  preserved and that Turn execution and the right-side relative Preview both
-  use the new checkout after refresh.
+  the Worker's home. An unchanged retry creates one branch and worktree.
+  Verify the original checkout stays intact and that Turn execution and the
+  right-side relative Preview both use the new checkout after refresh.
 - Exercise a hosted first-Turn run with representative Composer and Preview
   behavior through real services. If full Local/Cloud Talo topology needs a local
   fixture, report that acceptance separately and keep representative gated
   coverage. Verify keyboard focus and popup positioning on wide/narrow Web and
   Desktop.
 
-## Review decisions
+## Implementation risks
 
-The owner has confirmed immediate read-only Preview for OS-readable files outside
-the Workspace and project, **Cloud Talo** as the Computer label, and reuse of the
-existing project selector without a separate UI design. The worktree toggle
-is the Session binding entry and creates a linked checkout when enabled.
-
-The current design applies this binding on send in new and existing idle
-Git Sessions, including rebinding when the user asks for a new worktree.
-Explicit natural-language worktree instructions enter the same flow. A new
-worktree creates a named branch by default. The current checkout is the default
-base and the owning Worker's `~/.talos/worktrees/<id>` is the destination.
-With the toggle off, branch selection and branch creation use the active checkout.
-Both composer modes apply on send. Computer switches restore the target
-Computer's draft and pending request.
+- Browser media and isolated document resources have distinct access paths.
+  Exercise full Session routing and embedded resource isolation together when
+  widening the Session path read.
+- Git checkout can change files shared by Sessions using the same checkout.
+  Test occupied branches, dirty state, concurrent admission and retry behavior
+  with actual Git fixtures. Worktree mode provides a separate checkout.
+- Interactive OS consent depends on the packaged app identity and local OS
+  state. Its acceptance requires the packaged macOS scenario in addition to
+  hosted deterministic read cases.
