@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -352,21 +353,29 @@ class Fixture:
     def cleanup(self):
         errors = []
 
+        def capture_logs(resource, filename, lines):
+            log = self.kube("logs", resource, "--all-containers", f"--tail={lines}", check=False)
+            (REPORT / filename).write_text(log)
+
         def delete(*args):
             try:
                 self.kube("delete", *args, "--ignore-not-found", "--timeout=120s")
-            except (RuntimeError, subprocess.TimeoutExpired) as error:
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
                 errors.append(str(error))
 
         if "deployment.apps/" + SERVICE in self.created:
             for name in (SERVICE, PERSONAL):
-                log = self.kube("logs", "deployment/" + name, "--all-containers", "--tail=300", check=False)
-                (REPORT / f"{name}-kubernetes.log").write_text(log)
+                try:
+                    capture_logs("deployment/" + name, f"{name}-kubernetes.log", 300)
+                except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+                    print(f"Could not collect logs for deployment/{name}: {error}", file=sys.stderr)
         for instance in self.instances:
-            for pod in self.items("pods", f"{LABEL}={instance}"):
-                name = pod["metadata"]["name"]
-                log = self.kube("logs", name, "--all-containers", "--tail=400", check=False)
-                (REPORT / f"{name}.log").write_text(log)
+            try:
+                for pod in self.items("pods", f"{LABEL}={instance}"):
+                    name = pod["metadata"]["name"]
+                    capture_logs(name, f"{name}.log", 400)
+            except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError) as error:
+                print(f"Could not collect logs for instance {instance}: {error}", file=sys.stderr)
             delete("statefulsets,pods,jobs,secrets", "-l", f"{LABEL}={instance}")
             delete("pvc", "-l", f"{LABEL}={instance}")
         workloads = [name for name in self.created if name.startswith("deployment.apps/")]
@@ -494,7 +503,13 @@ def run(files, preflight):
                     fixture.personal()
                 exercise(fixture.base, fixture.instances, fixture.worker_model, fixture.faults, fixture.observed,
                          None if RECOVERY else fixture.restart)
-    finally:
+    except BaseException as failure:
+        try:
+            fixture.cleanup()
+        except Exception as cleanup_error:
+            failure.add_note(str(cleanup_error))
+        raise
+    else:
         fixture.cleanup()
 
 

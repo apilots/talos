@@ -18,10 +18,13 @@ if [[ "$context" == k3d-* && "$storage_class" == talos-xfs-quota ]]; then
   fi
 fi
 cleanup() {
-  local failed=0
+  local status=$? failed=0
   "${kube[@]}" delete pod "$probe" --ignore-not-found --timeout=120s || failed=1
   "${kube[@]}" delete pvc "$probe" --ignore-not-found --timeout=120s || failed=1
-  return "$failed"
+  if (( status == 0 )); then
+    status=$failed
+  fi
+  exit "$status"
 }
 trap cleanup EXIT
 
