@@ -139,6 +139,8 @@ async fn worker_tool_path() {
     std::fs::write(
         &rg,
         r#"#!/bin/sh
+[ "$JAVA_HOME" = "/fixture/java" ] || exit 22
+[ "${CLIENT_SECRET-unset}" = "unset" ] || exit 23
 if [ "$1" = "--version" ]; then
     printf '%s\n' 'configured rg fixture'
 else
@@ -162,7 +164,14 @@ fi
     .unwrap();
     std::fs::set_permissions(&installed_command, std::fs::Permissions::from_mode(0o700)).unwrap();
     let inherited = std::env::join_paths([implicit, alias, installed.path().to_owned()]).unwrap();
-    let worker = WorkerToolEnvironment::assemble(&[bin], None, Some(&inherited));
+    let worker = WorkerToolEnvironment::from_discovery(
+        &[bin],
+        std::collections::BTreeMap::from([
+            ("JAVA_HOME".into(), "/fixture/java".into()),
+            ("CLIENT_SECRET".into(), "private".into()),
+        ]),
+        Some(&inherited),
+    );
     let (sandbox, audit) = sandbox();
     let tools = registry(sandbox).with_worker_environment(worker);
     let ctx = || {

@@ -18,7 +18,6 @@ import {
   parseTalosJson,
 } from "@talos/sdk-core";
 
-const PASSTHROUGH_ENV_KEYS = new Set(["HOME", "PATH", "SHELL", "TMPDIR", "USER"]);
 const APP_SERVER_ERROR_CODE_VALUES = new Set<number>(
   Object.values(AppProtocol.AppServerErrorCode),
 );
@@ -485,13 +484,19 @@ export function createStdioAppServerClient(options: AppServerClientOptions) {
   return new StdioAppServerClient(options);
 }
 
+// Preserve the executing host's runtime environment without forwarding unrelated credentials.
 export function filterAppServerEnvironment(baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
     if (value === undefined) {
       continue;
     }
-    if (key.startsWith("TALOS_") || PASSTHROUGH_ENV_KEYS.has(key)) {
+    const segments = key.toUpperCase().split("_");
+    const sensitive = segments.some((segment) =>
+      ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "CREDENTIALS"].includes(segment))
+      || segments.some((segment, index) =>
+        (segment === "API" || segment === "ACCESS") && segments[index + 1] === "KEY");
+    if (key.startsWith("TALOS_") || !sensitive) {
       env[key] = value;
     }
   }

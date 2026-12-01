@@ -1,6 +1,6 @@
-//! Worker-owned executable search path for the local Bash and Grep tools.
+//! Worker-owned account environment and executable paths for local Bash and Grep.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -12,31 +12,49 @@ use talos_tools_sandbox::AbsolutePathBuf;
 mod ripgrep;
 pub(crate) use ripgrep::RipgrepRecovery;
 
-/// Immutable executable search path for one executing Worker. Construct at Worker
+/// Immutable account environment for one executing Worker. Construct at Worker
 /// startup from trusted operator configuration, not from an invocation or client.
 #[derive(Clone)]
 pub struct WorkerToolEnvironment {
     configured: Vec<PathBuf>,
     implicit: Vec<PathBuf>,
+    variables: Arc<BTreeMap<String, String>>,
     packaged_ripgrep: bool,
     ripgrep_recovery: Option<Arc<RipgrepRecovery>>,
 }
 
 impl WorkerToolEnvironment {
-    /// Probe the Worker account once and merge its PATH with configured and inherited entries.
+    /// Capture the Worker account exports once and merge its PATH with trusted entries.
     /// Probe failures use only the configured and inherited entries; no global state is changed.
     pub async fn discover(configured: &[PathBuf], workspace_root: &Path) -> Self {
         let inherited = env::var_os("PATH");
-        let result = probe::discover_path(inherited.as_deref(), workspace_root).await;
+        let result = probe::discover_environment(inherited.as_deref(), workspace_root).await;
         match &result {
-            Ok(_) => tracing::info!(os = env::consts::OS, "Worker tool PATH discovered"),
-            Err(reason) => tracing::info!(
+            Ok(variables) => tracing::info!(
+                os = env::consts::OS,
+                variable_count = variables.len(),
+                "Worker tool environment discovered"
+            ),
+            Err(reason) => tracing::warn!(
                 os = env::consts::OS,
                 ?reason,
-                "Worker tool PATH discovery unavailable; using configured and inherited entries"
+                "Worker tool environment discovery unavailable; using configured and inherited entries"
             ),
         }
-        Self::assemble(configured, result.ok().as_deref(), inherited.as_deref())
+        Self::from_discovery(configured, result.unwrap_or_default(), inherited.as_deref())
+    }
+
+    pub(crate) fn from_discovery(
+        configured: &[PathBuf],
+        variables: BTreeMap<String, String>,
+        inherited: Option<&OsStr>,
+    ) -> Self {
+        let discovered = variables.get("PATH").map(OsStr::new);
+        let mut environment = Self::assemble(configured, discovered, inherited);
+        environment.variables = Arc::new(talos_tools_sandbox::filter_inherited_tool_environment(
+            variables,
+        ));
+        environment
     }
 
     pub(crate) fn inherited() -> Self {
@@ -61,6 +79,7 @@ impl WorkerToolEnvironment {
                 .flat_map(env::split_paths)
                 .filter(valid)
                 .collect(),
+            variables: Arc::new(BTreeMap::new()),
             packaged_ripgrep: false,
             ripgrep_recovery: None,
         }
@@ -129,9 +148,15 @@ impl WorkerToolEnvironment {
         // Some shells search the working directory when PATH is empty.
         #[cfg(unix)]
         if path.is_empty() {
-            return ToolSearchPath("/dev/null".into());
+            return ToolSearchPath {
+                path: "/dev/null".into(),
+                variables: self.variables.clone(),
+            };
         }
-        ToolSearchPath(path)
+        ToolSearchPath {
+            path,
+            variables: self.variables.clone(),
+        }
     }
 }
 
@@ -148,11 +173,23 @@ fn outside_workspace(path: &Path, roots: &[AbsolutePathBuf]) -> bool {
         })
 }
 
-pub(crate) struct ToolSearchPath(String);
+pub(crate) struct ToolSearchPath {
+    path: String,
+    variables: Arc<BTreeMap<String, String>>,
+}
 
 impl ToolSearchPath {
     pub(crate) fn as_str(&self) -> &str {
-        &self.0
+        &self.path
+    }
+
+    pub(crate) fn apply_environment(&self, environment: &mut BTreeMap<String, String>) {
+        environment.extend(
+            self.variables
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone())),
+        );
+        environment.insert("PATH".to_owned(), self.path.clone());
     }
 
     pub(crate) fn resolve(&self, program: &str) -> Option<PathBuf> {
@@ -199,13 +236,12 @@ mod probe;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod probe {
-    use super::{OsStr, Path};
-    use std::ffi::OsString;
+    use super::{BTreeMap, OsStr, Path};
 
-    pub(super) async fn discover_path(
+    pub(super) async fn discover_environment(
         _: Option<&OsStr>,
         _: &Path,
-    ) -> Result<OsString, &'static str> {
+    ) -> Result<BTreeMap<String, String>, &'static str> {
         Err("unsupported_os")
     }
 }

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::ffi::{CStr, OsStr, OsString};
 use std::mem::MaybeUninit;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -5,17 +6,28 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use talos_tools_sandbox::ToolProcessTerminationTarget;
+use talos_tools_sandbox::{filter_inherited_tool_environment, ToolProcessTerminationTarget};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 use super::{is_executable, ToolEnvironmentConfig, WorkerToolEnvironment};
 
-const TIMEOUT: Duration = Duration::from_secs(3);
-const MAX_OUTPUT: u64 = 64 * 1024;
-const FRAME: &[u8] = b"\0talos-worker-path\0";
-const CAPTURE: &str = r#"\command printf '\000talos-worker-path\000%s\000' "${PATH-}""#;
-const ZSH_CAPTURE: &str = r#"\builtin printf '\000talos-worker-path\000%s\000' "${PATH-}""#;
+const TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_OUTPUT: u64 = 256 * 1024;
+const FRAME: &[u8] = b"\0talos-worker-environment\0";
+const END_FRAME: &[u8] = b"\0talos-worker-environment-end\0";
+const CAPTURE: &str = r#"\command printf '\000talos-worker-environment\000'
+/usr/bin/env -0
+\command printf '\000talos-worker-environment-end\000'"#;
+const ZSH_CAPTURE: &str = r#"\builtin printf '\000talos-worker-environment\000'
+/usr/bin/env -0
+\builtin printf '\000talos-worker-environment-end\000'"#;
+const BASH_CAPTURE: &str = r#"if [ -z "${BASH_ENV-}" ] && [ -r "$HOME/.bashrc" ]; then
+  . "$HOME/.bashrc"
+fi
+\command printf '\000talos-worker-environment\000'
+/usr/bin/env -0
+\command printf '\000talos-worker-environment-end\000'"#;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Unavailable {
@@ -26,7 +38,7 @@ pub(super) enum Unavailable {
     OutputLimit,
     Timeout,
     ShellExit,
-    InvalidPath,
+    InvalidEnvironment,
 }
 
 struct Account {
@@ -35,10 +47,10 @@ struct Account {
     name: OsString,
 }
 
-pub(super) async fn discover_path(
+pub(super) async fn discover_environment(
     inherited: Option<&OsStr>,
     workspace_root: &Path,
-) -> Result<OsString, Unavailable> {
+) -> Result<BTreeMap<String, String>, Unavailable> {
     let account = tokio::time::timeout(TIMEOUT, tokio::task::spawn_blocking(worker_account))
         .await
         .map_err(|_| Unavailable::Timeout)?
@@ -54,6 +66,11 @@ pub(super) async fn discover_path(
         .args([mode, script])
         .current_dir("/")
         .env_clear()
+        .envs(filter_inherited_tool_environment(
+            std::env::vars_os().filter_map(|(key, value)| {
+                Some((key.into_string().ok()?, value.into_string().ok()?))
+            }),
+        ))
         .env("HOME", account.home)
         .env("SHELL", &account.shell)
         .env("USER", &account.name)
@@ -69,7 +86,8 @@ fn shell_probe(shell: &Path) -> Option<(&'static str, &'static str)> {
         // for interactive shells even without a TTY; keep its probe a login
         // shell without interactive job control so jobs stay in our group.
         b"zsh" => Some(("-ilc", ZSH_CAPTURE)),
-        b"bash" | b"sh" | b"dash" => Some(("-lc", CAPTURE)),
+        b"bash" => Some(("-lc", BASH_CAPTURE)),
+        b"sh" | b"dash" => Some(("-lc", CAPTURE)),
         _ => None,
     }
 }
@@ -116,7 +134,10 @@ impl Drop for ProbeProcessGroup {
     }
 }
 
-async fn capture(mut command: Command, timeout: Duration) -> Result<OsString, Unavailable> {
+async fn capture(
+    mut command: Command,
+    timeout: Duration,
+) -> Result<BTreeMap<String, String>, Unavailable> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -155,7 +176,7 @@ async fn capture(mut command: Command, timeout: Duration) -> Result<OsString, Un
         {
             return Err(Unavailable::ShellExit);
         }
-        parse_path(&bytes)
+        parse_environment(&bytes)
     })
     .await;
     drop(group);
@@ -167,26 +188,65 @@ async fn capture(mut command: Command, timeout: Duration) -> Result<OsString, Un
     result.map_err(|_| Unavailable::Timeout)?
 }
 
-fn parse_path(bytes: &[u8]) -> Result<OsString, Unavailable> {
+fn parse_environment(bytes: &[u8]) -> Result<BTreeMap<String, String>, Unavailable> {
     let mut frames = bytes
         .windows(FRAME.len())
         .enumerate()
-        .filter_map(|(i, window)| (window == FRAME).then_some(i + FRAME.len()));
-    let start = frames.next().ok_or(Unavailable::InvalidPath)?;
+        .filter_map(|(index, window)| (window == FRAME).then_some(index + FRAME.len()));
+    let start = frames.next().ok_or(Unavailable::InvalidEnvironment)?;
     if frames.next().is_some() {
-        return Err(Unavailable::InvalidPath);
+        return Err(Unavailable::InvalidEnvironment);
     }
-    let rest = &bytes[start..];
-    let end = rest
-        .iter()
-        .position(|byte| *byte == 0)
-        .ok_or(Unavailable::InvalidPath)?;
-    let path = OsStr::from_bytes(&rest[..end]);
+    let mut endings = bytes[start..]
+        .windows(END_FRAME.len())
+        .enumerate()
+        .filter_map(|(index, window)| (window == END_FRAME).then_some(start + index));
+    let end = endings.next().ok_or(Unavailable::InvalidEnvironment)?;
+    if endings.next().is_some() {
+        return Err(Unavailable::InvalidEnvironment);
+    }
+    let mut variables = BTreeMap::new();
+    let payload = bytes[start..end]
+        .strip_suffix(&[0])
+        .ok_or(Unavailable::InvalidEnvironment)?;
+    for record in payload.split(|byte| *byte == 0) {
+        let separator = record
+            .iter()
+            .position(|byte| *byte == b'=')
+            .ok_or(Unavailable::InvalidEnvironment)?;
+        let Ok(key) = std::str::from_utf8(&record[..separator]) else {
+            continue;
+        };
+        let value = &record[separator + 1..];
+        let value = if key == "PATH" {
+            let entries = std::env::split_paths(OsStr::from_bytes(value))
+                .filter(|entry| ToolEnvironmentConfig::is_valid_path_entry(entry));
+            std::env::join_paths(entries)
+                .map_err(|_| Unavailable::InvalidEnvironment)?
+                .into_string()
+                .map_err(|_| Unavailable::InvalidEnvironment)?
+        } else {
+            let Ok(value) = std::str::from_utf8(value) else {
+                continue;
+            };
+            value.to_owned()
+        };
+        if key.is_empty() || variables.insert(key.to_owned(), value).is_some() {
+            return Err(Unavailable::InvalidEnvironment);
+        }
+    }
+    let path = variables
+        .get("PATH")
+        .ok_or(Unavailable::InvalidEnvironment)?;
     if !std::env::split_paths(path).any(|entry| ToolEnvironmentConfig::is_valid_path_entry(&entry))
     {
-        return Err(Unavailable::InvalidPath);
+        return Err(Unavailable::InvalidEnvironment);
     }
-    Ok(path.to_owned())
+    // Process identity and working-directory state belong to each new child.
+    for key in ["PWD", "OLDPWD", "SHLVL", "_"] {
+        variables.remove(key);
+    }
+    Ok(filter_inherited_tool_environment(variables))
 }
 
 #[cfg(test)]

@@ -57,7 +57,7 @@ pub(crate) fn process_environment(path: &ToolSearchPath) -> BTreeMap<String, Str
         filter_inherited_tool_environment(env::vars_os().filter_map(|(name, value)| {
             Some((name.into_string().ok()?, value.into_string().ok()?))
         }));
-    environment.insert("PATH".to_string(), path.as_str().to_string());
+    path.apply_environment(&mut environment);
     environment
 }
 

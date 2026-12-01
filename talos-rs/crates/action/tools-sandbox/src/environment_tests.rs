@@ -8,6 +8,9 @@ fn inherited_tool_environment_excludes_sensitive_values() {
         ("TALOS_LLM_ANTHROPIC_API_KEY", "secret-api-key"),
         ("TALOS_CLOUD_API_TOKEN", "secret-token"),
         ("CLIENT_SECRET", "secret-client-value"),
+        ("DATABASE_PASSWORD", "private"),
+        ("AWS_ACCESS_KEY_ID", "private"),
+        ("GOOGLE_APPLICATION_CREDENTIALS", "private"),
         ("TOKENIZERS_PARALLELISM", "false"),
     ]);
 
@@ -19,4 +22,37 @@ fn inherited_tool_environment_excludes_sensitive_values() {
             ("TOKENIZERS_PARALLELISM".to_string(), "false".to_string()),
         ])
     );
+}
+
+#[test]
+fn sandbox_environment_preserves_toolchains_and_rejects_startup_injection() {
+    for name in [
+        "JAVA_HOME",
+        "GOPROXY",
+        "NVM_DIR",
+        "PYENV_ROOT",
+        "CARGO_HOME",
+        "LC_ALL",
+    ] {
+        assert!(allowed_sandbox_environment(name), "{name}");
+    }
+    for name in [
+        "CLIENT_SECRET",
+        "API_KEY",
+        "github_token",
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+        "DYLD_INSERT_LIBRARIES",
+        "_RLD_LIST",
+        "BASH_ENV",
+        "ENV",
+        "SHELLOPTS",
+        "BASHOPTS",
+        "BASH_FUNC_command%%",
+        "ZDOTDIR",
+        "GCONV_PATH",
+        "GLIBC_TUNABLES",
+    ] {
+        assert!(!allowed_sandbox_environment(name), "{name}");
+    }
 }

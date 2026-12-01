@@ -10,6 +10,7 @@ use talos_sandbox_spi::{
 use talos_types::UserPermissionMode;
 use tempfile::TempDir;
 
+use crate::environment::allowed_sandbox_environment;
 use crate::facade::{
     map_provider_error, TalosSandboxError, ToolSandboxDiagnostics, ToolSandboxEnforcement,
     ToolSandboxProviderDiagnostic, ToolSandboxProviderStatus,
@@ -349,22 +350,6 @@ impl SandboxExecutionCompiler {
             private_tmp,
         })
     }
-}
-
-fn allowed_sandbox_environment(name: &str) -> bool {
-    matches!(
-        name,
-        "PATH"
-            | "HOME"
-            | "USER"
-            | "LOGNAME"
-            | "SHELL"
-            | "TMPDIR"
-            | "LANG"
-            | "TERM"
-            | "COLORTERM"
-            | "xcrun_nocache"
-    ) || name.starts_with("LC_")
 }
 
 fn compile_command(

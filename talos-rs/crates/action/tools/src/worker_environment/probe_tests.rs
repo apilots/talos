@@ -1,18 +1,46 @@
 use super::*;
 
+fn fixture_frame(payload: &[u8]) -> Vec<u8> {
+    [
+        b"startup\n".as_slice(),
+        FRAME,
+        payload,
+        END_FRAME,
+        b"logout\n",
+    ]
+    .concat()
+}
+
 #[test]
-fn parser_accepts_noise_but_rejects_missing_duplicate_and_invalid_frames() {
+fn parser_accepts_noise_and_filters_credentials_and_process_state() {
+    let frame = fixture_frame(b"PATH=/one:/two\0JAVA_HOME=/java\0MULTILINE=first\nsecond=value\0API_KEY=private\0PWD=/\0SHLVL=2\0");
     assert_eq!(
-        parse_path(b"startup\n\0talos-worker-path\0/one:/two\0logout\n"),
-        Ok(OsString::from("/one:/two"))
+        parse_environment(&frame),
+        Ok(BTreeMap::from([
+            ("PATH".into(), "/one:/two".into()),
+            ("JAVA_HOME".into(), "/java".into()),
+            ("MULTILINE".into(), "first\nsecond=value".into()),
+        ]))
     );
+}
+
+#[test]
+fn parser_rejects_missing_duplicate_and_incomplete_frames() {
+    let mut duplicate = fixture_frame(b"PATH=/one\0");
+    duplicate.extend(fixture_frame(b"PATH=/two\0"));
     for malformed in [
-        &b"PATH=/one"[..],
-        b"\0talos-worker-path\0/one",
-        b"\0talos-worker-path\0:relative\0",
-        b"\0talos-worker-path\0/one\0\0talos-worker-path\0/two\0",
+        b"PATH=/one".to_vec(),
+        [FRAME, b"PATH=/one\0"].concat(),
+        fixture_frame(b"PATH=:relative\0"),
+        fixture_frame(b"PATH=/one"),
+        fixture_frame(b"PATH=/one\0PATH=/two\0"),
+        fixture_frame(b"PATH=/one\0broken\0"),
+        duplicate,
     ] {
-        assert_eq!(parse_path(malformed), Err(Unavailable::InvalidPath));
+        assert_eq!(
+            parse_environment(&malformed),
+            Err(Unavailable::InvalidEnvironment)
+        );
     }
 }
 
@@ -22,7 +50,10 @@ fn selects_only_supported_account_shells() {
         shell_probe(Path::new("/bin/zsh")),
         Some(("-ilc", ZSH_CAPTURE))
     );
-    assert_eq!(shell_probe(Path::new("/bin/bash")), Some(("-lc", CAPTURE)));
+    assert_eq!(
+        shell_probe(Path::new("/bin/bash")),
+        Some(("-lc", BASH_CAPTURE))
+    );
     assert_eq!(shell_probe(Path::new("/bin/sh")), Some(("-lc", CAPTURE)));
     assert_eq!(shell_probe(Path::new("/usr/sbin/nologin")), None);
 }
@@ -39,7 +70,7 @@ async fn fixed_capture_works_without_an_executable_printf_on_path() {
     command.env("PATH", "/fixture");
     assert_eq!(
         capture(command, TIMEOUT).await,
-        Ok(OsString::from("/fixture"))
+        Ok(BTreeMap::from([("PATH".into(), "/fixture".into())]))
     );
 }
 
@@ -52,6 +83,11 @@ async fn zsh_login_probe_reads_disposable_profile_under_sparse_path() {
         "export PATH='/discovered-fixture:/inherited-fixture'\n",
     )
     .unwrap();
+    std::fs::write(
+        home.path().join(".zshrc"),
+        "export JAVA_HOME='/fixture/java'\nexport CLIENT_SECRET='private'\n",
+    )
+    .unwrap();
     let mut command = Command::new("/bin/zsh");
     command
         .env_clear()
@@ -61,10 +97,16 @@ async fn zsh_login_probe_reads_disposable_profile_under_sparse_path() {
         .env("TERM", "dumb")
         .env("PATH", "/inherited-fixture")
         .args(["-ilc", ZSH_CAPTURE]);
+    let variables = capture(command, TIMEOUT).await.unwrap();
     assert_eq!(
-        capture(command, TIMEOUT).await,
-        Ok(OsString::from("/discovered-fixture:/inherited-fixture"))
+        variables.get("PATH").map(String::as_str),
+        Some("/discovered-fixture:/inherited-fixture")
     );
+    assert_eq!(
+        variables.get("JAVA_HOME").map(String::as_str),
+        Some("/fixture/java")
+    );
+    assert!(!variables.contains_key("CLIENT_SECRET"));
 }
 
 #[tokio::test]
@@ -102,4 +144,38 @@ async fn times_out_and_stops_descendants_that_inherit_the_capture_pipe() {
     );
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(!marker.exists());
+}
+
+#[tokio::test]
+async fn bash_probe_loads_rc_exports_before_capturing_the_environment() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join(".bashrc"),
+        "export JAVA_HOME='/fixture/java'\n",
+    )
+    .unwrap();
+    let mut command = Command::new("/bin/bash");
+    command
+        .env_clear()
+        .env("HOME", home.path())
+        .env("PATH", "/usr/bin:/bin")
+        .args(["--noprofile", "-lc", BASH_CAPTURE]);
+    let variables = capture(command, TIMEOUT).await.unwrap();
+    assert_eq!(
+        variables.get("JAVA_HOME").map(String::as_str),
+        Some("/fixture/java")
+    );
+}
+
+#[test]
+fn non_utf8_exports_and_path_entries_do_not_discard_usable_paths() {
+    assert_eq!(
+        parse_environment(&fixture_frame(
+            b"PATH=/one:/invalid-\xff:/two\0INVALID=\xff\0JAVA_HOME=/java\0"
+        )),
+        Ok(BTreeMap::from([
+            ("PATH".into(), "/one:/two".into()),
+            ("JAVA_HOME".into(), "/java".into()),
+        ]))
+    );
 }

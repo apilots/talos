@@ -85,3 +85,33 @@ fn no_usable_paths_never_searches_the_working_directory_or_default_paths() {
         .unwrap();
     assert!(status.success());
 }
+
+#[cfg(unix)]
+#[test]
+fn discovered_exports_reach_tool_children_and_configured_path_keeps_precedence() {
+    let worker = WorkerToolEnvironment::from_discovery(
+        &["/configured".into()],
+        BTreeMap::from([
+            ("PATH".into(), "/discovered".into()),
+            ("JAVA_HOME".into(), "/fixture/java".into()),
+            ("GOPROXY".into(), "https://proxy.invalid".into()),
+            ("CLIENT_SECRET".into(), "private".into()),
+        ]),
+        Some(OsStr::new("/inherited")),
+    );
+    let path = worker.search_path(&[]);
+    let environment = crate::runtimes::process_environment(&path);
+    let output = std::process::Command::new("/bin/sh")
+        .env_clear()
+        .envs(environment)
+        .args([
+            "-c",
+            "printf '%s\n' \"$JAVA_HOME\" \"$GOPROXY\" \"$PATH\" \"${CLIENT_SECRET-unset}\"",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "/fixture/java\nhttps://proxy.invalid\n/configured:/discovered:/inherited\nunset\n"
+    );
+}
