@@ -74,11 +74,20 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
             talos_plugin::PluginStateStore::new(home.path().join("plugins")),
         ),
     );
+    let execution_store = Arc::new(
+        talos_store::execution::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
+            .await
+            .unwrap(),
+    );
     let environment: Arc<dyn WorkerEnvironment> = Arc::new(
         talos_service::WorkerEnvironmentService::new(
             Arc::new(std::sync::RwLock::new(config.clone())),
             Some(home.path().into()),
         )
+        .with_worktrees(Arc::new(talos_service::WorkerWorktreeService::new(
+            execution_store,
+            config.talos_paths().talos_home.clone(),
+        )))
         .with_memory_service(memory)
         .with_plugin_manager(plugins),
     );
