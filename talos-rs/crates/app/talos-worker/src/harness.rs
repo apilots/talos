@@ -1,6 +1,5 @@
 use agent_protocol::*;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::Arc;
 use std::time::Duration;
 use talos_memory::{MemoryScope, UserWorkspaceMemoryUpdate};
 use talos_service::UserWorkspaceMemoryService;
@@ -14,7 +13,7 @@ pub(crate) struct WorkerHarness {
     pub execution_gate: Arc<tokio::sync::RwLock<()>>,
     pub model_router: Arc<dyn talos_llm_provider::LlmProviderRouter>,
     pub history: Arc<talos_store::execution::WorkerExecutionStore>,
-    pub title_requests: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
+    pub title_requests: NodeAdmissionGates,
     pub workspace_memory: Arc<UserWorkspaceMemoryService>,
     pub browser: Arc<talos_browser::BrowserRuntime>,
 }

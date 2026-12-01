@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use agent_pb as pb;
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_types::NodeType;
 
 use crate::{
     CreateNodeRequest, CreatedNode, Deployment, GetNodeRequest, HeartbeatParams, HeartbeatResult,
@@ -32,7 +33,11 @@ pub fn encode_auth(auth: NodeAuth) -> pb::NodeAuth {
 pub fn decode_register(params: Option<pb::RegisterParams>) -> TalosResult<RegisterParams> {
     let params = params.ok_or_else(invalid_request)?;
     Ok(RegisterParams {
-        node_type: decode_node_type(params.r#type.as_deref(), params.product_owner)?,
+        node_type: match pb::NodeType::try_from(params.r#type) {
+            Ok(pb::NodeType::Personal) => NodeType::Personal,
+            Ok(pb::NodeType::Managed) => NodeType::Managed,
+            Ok(pb::NodeType::Unspecified) | Err(_) => return Err(invalid_request()),
+        },
         deployments: decode_deployments(params.deployments)?,
         system_info: params.system_info.map(decode_system_info).transpose()?,
     })
@@ -54,11 +59,10 @@ pub fn decode_deployments(entries: Vec<pb::Deployment>) -> TalosResult<Vec<Deplo
 
 pub fn encode_register(params: RegisterParams) -> pb::RegisterParams {
     pb::RegisterParams {
-        product_owner: match params.node_type {
-            talos_types::NodeType::Personal => pb::NodeProductOwner::Computer as i32,
-            talos_types::NodeType::Managed => pb::NodeProductOwner::Server as i32,
+        r#type: match params.node_type {
+            NodeType::Personal => pb::NodeType::Personal as i32,
+            NodeType::Managed => pb::NodeType::Managed as i32,
         },
-        r#type: Some(params.node_type.as_str().into()),
         system_info: params.system_info.map(encode_system_info),
         deployments: params
             .deployments
@@ -68,25 +72,6 @@ pub fn encode_register(params: RegisterParams) -> pb::RegisterParams {
             })
             .collect(),
     }
-}
-
-fn decode_node_type(value: Option<&str>, legacy: i32) -> TalosResult<talos_types::NodeType> {
-    use talos_types::NodeType;
-
-    let legacy = match pb::NodeProductOwner::try_from(legacy) {
-        Ok(pb::NodeProductOwner::Computer) => Some(NodeType::Personal),
-        Ok(pb::NodeProductOwner::Server) => Some(NodeType::Managed),
-        Ok(pb::NodeProductOwner::Unspecified) => None,
-        Err(_) => return Err(invalid_request()),
-    };
-    let Some(value) = value else {
-        return legacy.ok_or_else(invalid_request);
-    };
-    let node_type = NodeType::try_from(value).map_err(|()| invalid_request())?;
-    if legacy.is_some_and(|legacy| legacy != node_type) {
-        return Err(invalid_request());
-    }
-    Ok(node_type)
 }
 
 pub fn decode_health(value: i32) -> TalosResult<NodeHealth> {

@@ -39,47 +39,10 @@ fn managed_worker_phases_round_trip_without_losing_directory_control_state() {
 }
 
 #[test]
-fn registration_accepts_short_node_types_and_old_worker_clients() {
-    use talos_types::NodeType;
-
-    for (name, node_type, legacy) in [
-        (
-            "personal",
-            NodeType::Personal,
-            pb::NodeProductOwner::Computer,
-        ),
-        ("managed", NodeType::Managed, pb::NodeProductOwner::Server),
-    ] {
-        for request in [
-            pb::RegisterParams {
-                r#type: Some(name.into()),
-                ..Default::default()
-            },
-            pb::RegisterParams {
-                product_owner: legacy as i32,
-                ..Default::default()
-            },
-        ] {
-            let params = decode_register(Some(request)).unwrap();
-            assert_eq!(params.node_type, node_type);
-            let wire = encode_register(params);
-            assert_eq!(wire.r#type.as_deref(), Some(name));
-            assert_eq!(wire.product_owner, legacy as i32);
-        }
-    }
-}
-
-#[test]
-fn registration_rejects_missing_invalid_or_conflicting_node_type() {
-    for (name, legacy) in [
-        (None, 0),
-        (Some(""), 2),
-        (Some("server"), 0),
-        (Some("personal"), 2),
-    ] {
+fn registration_rejects_unspecified_or_unknown_node_type() {
+    for node_type in [0, 3] {
         let error = decode_register(Some(pb::RegisterParams {
-            r#type: name.map(str::to_owned),
-            product_owner: legacy,
+            r#type: node_type,
             ..Default::default()
         }))
         .unwrap_err();

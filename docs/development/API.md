@@ -22,11 +22,12 @@ Use when changing public DTOs, wire contracts, or integration behavior. Apply th
 
 ## Worker registration
 
-New registration requests send `params.type` as `personal` for a Worker owned
-by a personal Talos Computer or `managed` for a Worker managed by Talos Server.
-This type stays fixed across re-registration. Node mode still describes how a
-Worker is attached, as `embedded` or `remote`. Existing Worker binaries can
-continue registering with their legacy field during an upgrade.
+Registration uses the `NodeType` enum in `params.type`. A personal Talos Computer
+uses `NODE_TYPE_PERSONAL` and a Worker managed by Talos Server uses
+`NODE_TYPE_MANAGED`. The declaration stays fixed across re-registration.
+Node mode still describes attachment as `embedded` or `remote`. Upgrade the
+Server and its Workers together. Registration messages are exchanged over gRPC.
+Database migrations handle persisted state during upgrade.
 
 ## Model reasoning effort
 

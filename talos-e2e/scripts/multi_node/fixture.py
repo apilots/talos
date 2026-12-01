@@ -258,7 +258,7 @@ class Cluster:
         registered = self.rpc('AgentNodeControl', 'Register', {
             'auth': {'node_id': node, 'token': record['credential']['token']},
             'params': {'deployments': [{'agent_id': 'default'}],
-                       'type': 'managed'}})
+                       'type': 'NODE_TYPE_MANAGED'}})
         require('registered' in registered, f'Native registration failed: {registered}')
         stopped = self.rpc('AgentNodeControl', 'Unregister', {
             'auth': {'node_id': node, 'token': registered['registered']['lease_token']}, 'params': {}})

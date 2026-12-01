@@ -356,7 +356,7 @@ Server 提供授权入口和选路，模型凭证沿实际节点的配置/凭证
 ## 实现落点与传输约束
 
 - Server 控制面库为 crates/orchestration/control-plane，Relay 库为 crates/gateway/relay-server；talos-base 通过 server、relay、relay-client、sync 按产品入口分别装配。talos-service 的 product feature 仅组合产品能力，control-plane feature 显式装入 Server 管理实现；独立 Worker 复用基础节点服务而不装入完整产品服务。
-- NodeProductOwner 在既有注册契约中明确 Computer/Server 归属；权限与路由不从监听端口、载体或运行阶段推断。HostId 沿用原持久身份，Sync 只引用该值。
+- The registration `NodeType` enum declares personal or managed authority. Transport and runtime state do not determine permissions or routing. HostId retains its existing persistent identity and Sync references that value.
 - Relay 复用产品 HTTP Router，不要求个人 Host 监听 HTTP。每流使用 64 KiB 分块、8 帧信用窗口、最多 64 并发流；控制/交互/文件/媒体分 lane，单流背压不得阻塞 socket 读取。SDK 文件方法仅可通过传输提示降级至 File lane，不能提升到 Control，提示不会进入产品授权。
 - Relay socket 独立检测存活：15 秒 Ping，30 秒 Pong/写入超时；节点租约续期不替代产品 socket 活性。网络恢复复用现有租约及 Host 生命周期，不建立第二套注册或持久重放队列。
 - 文件来源按认证账号与有效连接内的稳定 HostId 解析，重复活跃别名拒绝；Server 自身 HostId 直接进入本机产品文件 API，不要求装配 Relay。源文件范围读取复用现有 typed offset/limit 接口与上限，不修改 Sync wire。

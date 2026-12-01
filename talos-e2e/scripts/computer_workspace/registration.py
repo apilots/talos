@@ -262,7 +262,7 @@ def run(cluster):
         require(credential.read_text() != secrets[0], 'Explicit recovery did not rotate credential')
         secrets.append(credential.read_text())
         rejected = cluster.rpc('AgentNodeControl', 'Register', {
-            'auth': {'node_id': node_id, 'token': secrets[0]}, 'params': {'type': 'personal'}})
+            'auth': {'node_id': node_id, 'token': secrets[0]}, 'params': {'type': 'NODE_TYPE_PERSONAL'}})
         require(rejected.get('failure', {}).get('error', {}).get('code') == 'ERROR_CODE_UNAUTHENTICATED',
                 'Rotated registration credential was accepted')
         proof('computer_disable_enable_credential_recovery', registered(cluster, node_id))
