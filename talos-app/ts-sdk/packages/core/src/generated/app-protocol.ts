@@ -250,12 +250,7 @@ export type TrajectoryPayloadEncoding = "utf8Json";
 
 export type SessionHistoryRequest = { sessionId: string, cursor: string | null, limit: number | null, };
 
-export type SessionHistoryResponse = { data: Array<SessionHistoryTurn>,
-/**
- * An admission can stop after a placement notice without starting an Agent Turn.
- * This page carries those notices through its completed Turn replay boundary.
- */
-placementNotices?: Array<TimelineEvent> | null, nextCursor: string | null,
+export type SessionHistoryResponse = { data: Array<SessionHistoryTurn>, nextCursor: string | null,
 /**
  * Exclusive Timeline replay boundary for the completed Turns in this page.
  * Clients must finish pagination before using the final page's boundary.
@@ -268,6 +263,10 @@ export type SessionHistoryTurn = {
  * Exact admitted automation Input; later User Steer messages remain ordinary.
  */
 automationInput: AutomationInputOrigin | null, identity: AgentTurnRef, result: AgentRunResult,
+/**
+ * Pre-admission notices in Timeline order, including failed earlier submissions.
+ */
+precedingNotices: Array<TimelineEvent>,
 /**
  * Product notices do not alter execution results or Provider continuation state.
  */

@@ -197,8 +197,12 @@ Apply the operation during idle primary-Session admission, before building
 the agent execution context. Revalidate repository identity and checkout state
 inside that boundary. Persist the binding after creating or selecting a linked
 checkout. Keep the previous binding when creation or persistence fails.
-Retries under the same request identity reuse their operation result. Concurrent
-requests either observe the committed binding or receive the existing
+Retries under the same request identity reuse the committed placement result.
+Linked checkout creation can also recover the same operation-owned directory
+if Git succeeded before the result was recorded. If named branch creation is
+interrupted before its result is recorded and the branch already exists, Git
+returns a conflict. The user can select the existing branch and send again.
+Concurrent requests either observe the committed binding or receive the existing
 conflict. The Worker accepts typed placement and uses the same application path
 for composer and conversation intents.
 

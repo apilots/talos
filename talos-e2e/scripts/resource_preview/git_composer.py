@@ -97,7 +97,7 @@ def exercise_git_composer(page, token, home, model, node):
     expect(workspace.get_by_role('heading', name='Main branch notes')).to_be_visible()
 
     expect(settings).to_be_enabled(timeout=45_000)
-    send('Implement this in a new worktree.')
+    send('Implement this in a new worktree. Do not change the public API.')
     expect(page.get_by_text(re.compile(r'^Created worktree at '))).to_have_count(2, timeout=45_000)
     second = invoke(page, token, 'git/checkout/read', source)['checkout']
     require(first['checkoutRoot'] != second['checkoutRoot'], 'Explicit worktree request did not rebind the same Session')

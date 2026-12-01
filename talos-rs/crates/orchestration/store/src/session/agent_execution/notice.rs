@@ -68,7 +68,7 @@ pub(super) async fn unadmitted_placements(
         "SELECT n.event_seq, n.session_id, n.turn_id, n.sequence, n.occurred_at, n.persisted_at, n.payload_json
          FROM visible_agent_events n
          WHERE n.session_id = ?1 AND n.event_seq > ?2 AND n.event_seq <= ?3
-           AND n.sequence IS NULL AND json_extract(n.payload_json, '$.content.type') = 'gitPlacement'
+           AND n.sequence IS NULL
            AND NOT EXISTS (
                SELECT 1 FROM visible_agent_events a WHERE a.session_id = n.session_id
                AND a.turn_id = n.turn_id AND a.sequence = 1 AND a.event_seq <= ?4
@@ -95,25 +95,25 @@ pub(super) async fn append(
     let mut transaction = store
         .begin_session_transaction(&notice.identity.session_id)
         .await?;
-    let allow_before_admission = if let talos_agent_api::SystemNoticeContent::GitPlacement(
-        placement,
-    ) = &notice.notice.content
-    {
-        use talos_agent_api::GitPlacementStatus;
-        let stage = match placement.status {
-            GitPlacementStatus::Started => "started",
-            GitPlacementStatus::Succeeded { .. } => "succeeded",
-            GitPlacementStatus::Failed { .. } => "failed",
-        };
+    let stage = match &notice.notice.content {
+        talos_agent_api::SystemNoticeContent::GitPlacement(placement) => {
+            Some(match placement.status {
+                talos_agent_api::GitPlacementStatus::Started => "started",
+                talos_agent_api::GitPlacementStatus::Succeeded { .. }
+                | talos_agent_api::GitPlacementStatus::Failed { .. } => "finished",
+            })
+        }
+        talos_agent_api::SystemNoticeContent::Text(_)
+        | talos_agent_api::SystemNoticeContent::Error(_)
+        | talos_agent_api::SystemNoticeContent::PromptWarning(_) => None,
+    };
+    if let Some(stage) = stage {
         let query = "SELECT event_seq, session_id, turn_id, sequence, occurred_at, persisted_at, payload_json
-            FROM visible_agent_events WHERE session_id = ?1 AND sequence IS NULL
-            AND json_extract(payload_json, '$.content.type') = 'gitPlacement'
-            AND json_extract(payload_json, '$.content.data.operationId') = ?2
-            AND json_extract(payload_json, '$.content.data.status.kind') = ?3 LIMIT 1";
+            FROM visible_agent_events WHERE session_id = ?1 AND turn_id = ?2 AND placement_stage = ?3";
         let existing = transaction
             .query(
                 query,
-                &[&notice.identity.session_id, &placement.operation_id, stage],
+                &[&notice.identity.session_id, &notice.identity.turn_id, stage],
             )
             .await?;
         if let Some(entry) = existing.first() {
@@ -121,28 +121,25 @@ pub(super) async fn append(
             transaction.commit().await?;
             return Ok(entry);
         }
-        "1"
-    } else {
-        "0"
-    };
+    }
     let raw = serde_json::to_string(&notice.notice).map_err(|error| {
         TalosError::internal_with_source("Could not encode the session notice.", error)
     })?;
     let rows = transaction.query(
-        "INSERT INTO agent_events (session_id, turn_id, sequence, occurred_at, persisted_at, payload_json, history_generation)
-         SELECT session_key, ?2, NULL, ?3, ?4, ?5, history_generation FROM sessions WHERE session_key = ?1
-         AND (?6 = '1' OR EXISTS (
+        "INSERT INTO agent_events (session_id, turn_id, sequence, occurred_at, persisted_at, payload_json, history_generation, placement_stage)
+         SELECT session_key, ?2, NULL, ?3, ?4, ?5, history_generation, NULLIF(?6, '') FROM sessions WHERE session_key = ?1
+         AND (?6 <> '' OR EXISTS (
             SELECT 1 FROM visible_agent_events WHERE session_id = ?1 AND turn_id = ?2 AND sequence IS NOT NULL
          ))
          RETURNING event_seq, session_id, turn_id, sequence, occurred_at, persisted_at, payload_json",
-        &[&notice.identity.session_id, &notice.identity.turn_id, &occurred_at, &persisted_at, &raw, allow_before_admission],
+        &[&notice.identity.session_id, &notice.identity.turn_id, &occurred_at, &persisted_at, &raw, stage.unwrap_or_default()],
     ).await?;
     let result = rows
         .first()
         .ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ResourceNotFound,
-                if allow_before_admission == "1" {
+                if stage.is_some() {
                     "The placement Session no longer exists."
                 } else {
                     "The notice target Turn no longer exists."

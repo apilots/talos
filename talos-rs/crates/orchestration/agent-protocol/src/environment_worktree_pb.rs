@@ -40,7 +40,7 @@ pub fn encode_worktree_operation(
     })
 }
 
-pub fn decode_git_checkout(
+pub fn decode_worktree_placement(
     value: pb::PlaceGitCheckoutParams,
 ) -> TalosResult<crate::WorkerWorktreeRequest> {
     use pb::place_git_checkout_params::Placement;

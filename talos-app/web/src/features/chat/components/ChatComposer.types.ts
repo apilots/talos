@@ -71,6 +71,7 @@ export interface ChatComposerProps {
   onReasoningLevelChange?: (level: ReasoningLevel) => void;
   showProjectSelector?: boolean;
   computerPicker?: ComposerComputerPickerProps;
+  gitReadError?: string;
   gitSettings?: ComposerGitSettingsProps;
   compact?: boolean;
   supportedAttachmentKinds?: ComposerAttachmentKind[];

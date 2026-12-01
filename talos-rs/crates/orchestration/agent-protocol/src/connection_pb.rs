@@ -71,6 +71,7 @@ pub fn auth(request: &pb::worker_rpc_call::Request) -> Option<&pb::NodeAuth> {
         WorkspaceInfo,
         ListModels,
         PreviewResource,
+        GitCheckout,
         SessionWorktree,
         ReadDirectory,
         CreateDirectory,

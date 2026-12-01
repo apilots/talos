@@ -469,33 +469,11 @@ impl TurnService {
         }
 
         let identity = AgentTurnRef::new(&session_id, &turn_id);
-        let worktree_directive = match crate::session::WorktreeDirective::resolve(
-            &session,
-            &submission.input,
-            submission.git_placement,
-            submission.origin.is_none() && submission.retry_of_message_id.is_none(),
-        ) {
-            Ok(directive) => directive,
-            Err(error) => {
-                self.release_command(command_lease.take()).await;
-                return Err(error);
-            }
-        };
-        let input = match super::completed_agent_user_input(
-            &turn_id,
-            &message_id,
-            submission.input,
-            command_lease.as_ref().map_or_else(
-                || chrono::Utc::now().timestamp(),
-                |command| command.created_at / 1_000,
-            ),
-        ) {
-            Ok(input) => input,
-            Err(error) => {
-                self.release_command(command_lease.take()).await;
-                return Err(error);
-            }
-        };
+        let human_message = submission.origin.is_none() && submission.retry_of_message_id.is_none();
+        let submitted_at = command_lease.as_ref().map_or_else(
+            || chrono::Utc::now().timestamp(),
+            |command| command.created_at / 1_000,
+        );
         let profile_context = self.profile_turn_context(&session, request_id.clone());
 
         let prepare = async {
@@ -506,8 +484,20 @@ impl TurnService {
                     "The Session no longer exists.",
                 )
             })?;
-            let worktree = match worktree_directive {
-                Some(directive) => {
+            let git_placement = crate::session::resolve_git_placement(
+                &session,
+                &submission.input,
+                submission.git_placement,
+                human_message,
+            )?;
+            let input = super::completed_agent_user_input(
+                &turn_id,
+                &message_id,
+                submission.input,
+                submitted_at,
+            )?;
+            let worktree = match git_placement {
+                Some(placement) => {
                     let operation_id = turn_id
                         .strip_prefix("turn_")
                         .and_then(|id| Uuid::parse_str(id).ok())
@@ -516,12 +506,12 @@ impl TurnService {
                                 "Git placement requires an allocated Turn identity.",
                             )
                         })?;
-                    Some((directive, operation_id))
+                    Some((placement, operation_id))
                 }
                 None => None,
             };
-            let context = if let Some((directive, operation_id)) = worktree {
-                self.prepare_placement(&session, identity.clone(), directive, operation_id)
+            let context = if let Some((placement, operation_id)) = worktree {
+                self.prepare_placement(&session, identity.clone(), placement, operation_id)
                     .await?
             } else {
                 sessions

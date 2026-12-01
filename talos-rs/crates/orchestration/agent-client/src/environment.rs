@@ -675,18 +675,16 @@ impl WorkerEnvironment for AgentEnvironmentClient {
         Box::pin(async move {
             invoke!(
                 self,
-                session_worktree,
-                SessionWorktree,
-                pb::SessionWorktreeRequest {
+                git_checkout,
+                GitCheckout,
+                pb::GitCheckoutRequest {
                     auth: Some(node_pb::encode_auth(self.auth.clone())),
                     context: Some(wire::encode_context(context)),
-                    operation: Some(pb::session_worktree_request::Operation::InspectCheckout(
-                        wire::path(directory)?
-                    ))
+                    directory: wire::path(directory)?,
                 },
-                session_worktree_response,
+                git_checkout_response,
                 CheckoutResult,
-                decode_git_checkout_result; Binding
+                decode_git_checkout_result
             )
         })
     }
@@ -708,7 +706,7 @@ impl WorkerEnvironment for AgentEnvironmentClient {
                 },
                 session_worktree_response,
                 Binding,
-                decode_worktree_binding; CheckoutResult
+                decode_worktree_binding
             )
         })
     }

@@ -150,6 +150,9 @@ pub trait SessionStore: Send + Sync {
 
     async fn delete_session_record(&self, session_id: &str) -> TalosResult<bool>;
 
+    /// Discards a just-created Session only while it has no durable work.
+    async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool>;
+
     /// Deletes one Primary Session and every Session in its Agent tree.
     async fn delete_session_tree(&self, tree_root_session_id: &str) -> TalosResult<bool>;
 }
@@ -803,6 +806,17 @@ impl SessionStore for DatabaseSessionStore {
         let affected = transaction
             .execute("DELETE FROM sessions WHERE session_key = ?", &[session_id])
             .await?;
+        transaction.commit().await?;
+        Ok(affected > 0)
+    }
+
+    async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool> {
+        let mut transaction = self.begin_session_transaction(session_id).await?;
+        let query = "DELETE FROM sessions WHERE session_key = ?1 AND worktree_binding_json IS NULL
+            AND NOT EXISTS (SELECT 1 FROM visible_agent_events WHERE session_id = ?1)
+            AND NOT EXISTS (SELECT 1 FROM sessions AS child
+                            WHERE child.tree_root_session_id = ?1 AND child.session_key <> ?1)";
+        let affected = transaction.execute(query, &[session_id]).await?;
         transaction.commit().await?;
         Ok(affected > 0)
     }

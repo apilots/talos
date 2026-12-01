@@ -327,6 +327,10 @@ impl SessionStore for RecordingSessionStore {
         Ok(records.len() != len_before)
     }
 
+    async fn discard_unstarted_session(&self, _session_id: &str) -> TalosResult<bool> {
+        unreachable!("This fixture does not discard Sessions.")
+    }
+
     async fn delete_session_tree(&self, tree_root_session_id: &str) -> TalosResult<bool> {
         self.delete_session_record(tree_root_session_id).await
     }

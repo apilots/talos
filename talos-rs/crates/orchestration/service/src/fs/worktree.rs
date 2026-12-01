@@ -118,14 +118,6 @@ async fn git_identity(path: &Path) -> TalosResult<SessionWorktreeBinding> {
 }
 
 async fn git(directory: &Path, arguments: &[&str]) -> TalosResult<String> {
-    git_with_reflog(directory, arguments, None).await
-}
-
-async fn git_with_reflog(
-    directory: &Path,
-    arguments: &[&str],
-    reflog_action: Option<&str>,
-) -> TalosResult<String> {
     let mut command = Command::new("git");
     command
         .current_dir(directory)
@@ -133,14 +125,10 @@ async fn git_with_reflog(
         .env_remove("GIT_COMMON_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
-        .env_remove("GIT_REFLOG_ACTION")
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .args(arguments);
-    if let Some(action) = reflog_action {
-        command.env("GIT_REFLOG_ACTION", action);
-    }
     let output = tokio::time::timeout(Duration::from_secs(30), command.output())
         .await
         .map_err(|_| TalosError::new(ErrorCode::Timeout, "The Git worktree operation timed out."))?

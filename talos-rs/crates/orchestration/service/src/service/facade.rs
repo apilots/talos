@@ -375,21 +375,6 @@ impl TalosService {
                 "The Talo conversation does not accept Git placement.",
             ));
         }
-        let placement_requested = !managed_conversation
-            && (matches!(
-                request.git_placement,
-                Some(
-                    talos_types::GitPlacement::CreateBranch { .. }
-                        | talos_types::GitPlacement::CreateWorktree { .. }
-                )
-            ) || matches!(
-                crate::session::WorktreeDirective::from_input(&request.input),
-                Ok(Some(
-                    crate::session::WorktreeDirective::Place(
-                        talos_types::GitPlacement::CreateWorktree { .. }
-                    ) | crate::session::WorktreeDirective::UseWorktree
-                ))
-            ));
         if let Some(node) = conversation_node.or(request.node_id.take()) {
             request.node_id = Some(self.connect_selected_computer(actor, &node).await?);
         }
@@ -481,19 +466,24 @@ impl TalosService {
                 return Err(error);
             }
         };
-        let rollback_session = (creating_session && !managed_conversation && !placement_requested)
-            .then(|| session.clone());
+        let rollback_session = creating_session && !managed_conversation;
         // The original Turn admission acquires its own shared execution guard.
         drop(admission);
         let result = self
             .turns
             .submit_start_turn(session, request, prepared)
             .await;
-        if let (Some(session), Err(error)) = (rollback_session, &result) {
+        if let (true, Err(error)) = (rollback_session, &result) {
             if agent_protocol::AgentAdmissionUnconfirmed::contains(error) {
                 return result;
             }
-            if let Err(error) = self.sessions.delete_session(session).await {
+            if let Err(error) = self
+                .turns
+                .run_when_session_idle(&session_id, || {
+                    self.sessions.discard_unstarted_session(&session_id)
+                })
+                .await
+            {
                 tracing::error!(
                     session_id = %session_id,
                     error = %error,

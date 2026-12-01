@@ -31,9 +31,9 @@ function DocumentScroll({ resourcePath, position, onPositionChange, children }: 
   }}>{children}</div>;
 }
 /** One resource view for every shell and source. Document transforms use the same descriptor/read/resource URL contract as source files. */
-export function FilePreview({ source, owner = {}, connectionKey, instanceKey, position, onPositionChange }: { source: FilePreviewSource; owner?: { sessionId?: string; nodeId?: string }; connectionKey: string; instanceKey: string; position?: FilePreviewPosition; onPositionChange?: (position: FilePreviewPosition | undefined) => void }) {
+export function FilePreview({ source, owner = {}, connectionKey, instanceKey, checkoutKey, resolvingCheckout, position, onPositionChange }: { source: FilePreviewSource; owner?: { sessionId?: string; nodeId?: string }; connectionKey: string; instanceKey: string; checkoutKey?: string; resolvingCheckout?: boolean; position?: FilePreviewPosition; onPositionChange?: (position: FilePreviewPosition | undefined) => void }) {
   const { t } = useTranslation("files");
-  const preview = useFilePreview(source, connectionKey, instanceKey, owner);
+  const preview = useFilePreview(source, connectionKey, instanceKey, owner, checkoutKey, resolvingCheckout);
   const descriptor = preview.descriptor;
   const document = descriptor?.document;
   const resourcePath = document?.kind === "pdf" ? document.resourcePath : descriptor?.entryPath;

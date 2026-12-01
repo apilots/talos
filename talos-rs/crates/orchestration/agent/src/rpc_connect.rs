@@ -154,6 +154,7 @@ impl AgentHarnessRpcAdapter {
             Call::ResolveSkills(value) => unary!(value, resolve_skills, ResolveSkills),
             Call::WorkspaceInfo(value) => unary!(value, get_workspace_info, WorkspaceInfo),
             Call::ListModels(value) => unary!(value, list_worker_models, ListModels),
+            Call::GitCheckout(value) => unary!(value, git_checkout, GitCheckout),
             Call::SessionWorktree(value) => {
                 unary!(value, session_worktree, SessionWorktree)
             }

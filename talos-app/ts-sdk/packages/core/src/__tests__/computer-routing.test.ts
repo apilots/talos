@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { TalosClient } from "../client";
 import { AppServerClient } from "../app-server";
 import type { HttpAdapter, StreamAdapter } from "../adapters";
-import type { ManagedWorkerResponse, StartTurnRequest } from "../generated/app-protocol";
+import type { ManagedWorkerResponse } from "../generated/app-protocol";
 import { RecordingTransport } from "./app-server.fixture";
 
 describe("Computer routing through both client transports", () => {
@@ -32,27 +32,6 @@ describe("Computer routing through both client transports", () => {
       { source: { kind: "file", fileId: "report", nodeId: "worker-c" } },
       { source: { kind: "sessionPath", sessionId: "saved", path: "report.docx" } },
     ]);
-  });
-
-  it("preserves Git placement in HTTP and App Server Turn submissions", async () => {
-    const placement: StartTurnRequest = {
-      sessionId: "current",
-      nodeId: "worker-b",
-      input: { content: [{ type: "text", text: "Implement the change." }] },
-      modelSelection: null,
-      userPermissionMode: null,
-      projectId: "project",
-      currentDirectory: null,
-      clientRequestId: "placement-request",
-      gitPlacement: { kind: "createWorktree", baseRef: "refs/remotes/origin/feature" },
-    };
-    const request = vi.fn<HttpAdapter["request"]>().mockResolvedValue({});
-    const client = new TalosClient({ request: request as HttpAdapter["request"] }, noopStreamAdapter(), "https://talos.test");
-    const transport = new RecordingTransport();
-    await client.turns.start(placement);
-    await new AppServerClient(transport).startTurn(placement);
-    expect(JSON.parse(request.mock.calls[0][1]!.body as string)).toEqual(placement);
-    expect(transport.requests).toEqual([{ method: "turn/start", params: placement }]);
   });
 
   it("uses the same saved checkout selector in both transports", async () => {

@@ -72,8 +72,7 @@ it("restores placement notices before the next agent output", () => {
       } },
     } },
   });
-  history.placementNotices = [placement(3, "unadmitted")];
-  history.data[0].notices = [placement(4, "turn-1")];
+  history.data[0].precedingNotices = [placement(3, "unadmitted"), placement(4, "turn-1")];
   const { blocks } = buildBlocksFromHistorySnapshot(history);
   expect(blocks.slice(0, 2).map((block) => block.id)).toEqual(["notice-ev_3", "notice-ev_4"]);
   render(createElement(MessageList, { blocks, emptyTitle: "Empty", emptyDetail: "" }));

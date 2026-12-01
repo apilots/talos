@@ -1,5 +1,5 @@
 //! Applies typed branch and worktree placement on the execution Worker.
-use super::{git, git_identity, git_with_reflog, linked_checkout, path_error};
+use super::{git, git_identity, linked_checkout, path_error};
 use std::path::Path;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{GitPlacement, SessionWorktreeBinding};
@@ -24,21 +24,13 @@ pub(super) async fn place(
         GitPlacement::CheckoutBranch { name } => {
             validate_branch(root, &name).await?;
             commit_for(root, Some(&format!("refs/heads/{name}"))).await?;
-            mutate(root, &["switch", "--no-guess", "--", &name], None).await?;
+            mutate(root, &["switch", "--no-guess", "--", &name]).await?;
             Ok(source)
         }
         GitPlacement::CreateBranch { name, base_ref } => {
             validate_branch(root, &name).await?;
-            let marker = format!("talos placement {}", operation_id.simple());
-            let active = git(root, &["branch", "--show-current"]).await?;
-            if active.trim_end() == name {
-                let latest = git(root, &["reflog", "show", "-1", "--format=%gs", "HEAD"]).await?;
-                if latest.trim_end() == marker {
-                    return Ok(source);
-                }
-            }
             let commit = commit_for(root, base_ref.as_deref()).await?;
-            mutate(root, &["switch", "-c", &name, "--", &commit], Some(&marker)).await?;
+            mutate(root, &["switch", "-c", &name, "--", &commit]).await?;
             Ok(source)
         }
         GitPlacement::CreateWorktree { base_ref } => {
@@ -72,7 +64,6 @@ pub(super) async fn place(
                     mutate(
                         root,
                         &["worktree", "add", "-b", &branch, "--", path, &commit],
-                        None,
                     )
                     .await?;
                     linked_checkout(&checkout).await?
@@ -140,17 +131,10 @@ async fn commit_for(directory: &Path, base: Option<&str>) -> TalosResult<String>
     .map(|commit| commit.trim_end().into())
 }
 
-async fn mutate(
-    directory: &Path,
-    operation: &[&str],
-    reflog_action: Option<&str>,
-) -> TalosResult<()> {
+async fn mutate(directory: &Path, operation: &[&str]) -> TalosResult<()> {
     let mut args = vec!["-c", "core.hooksPath=/dev/null"];
-    if reflog_action.is_some() {
-        args.extend(["-c", "core.logAllRefUpdates=always"]);
-    }
     args.extend(operation);
-    match git_with_reflog(directory, &args, reflog_action).await {
+    match git(directory, &args).await {
         Ok(_) => Ok(()),
         Err(error) if error.is_code(ErrorCode::InvalidRequest) => Err(TalosError::from_source(
             ErrorCode::Conflict,

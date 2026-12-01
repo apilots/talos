@@ -21,7 +21,9 @@ mod environment;
 
 #[path = "worktree.rs"]
 mod worktree;
-pub(crate) use worktree::WorktreeDirective;
+#[path = "worktree_intent.rs"]
+mod worktree_intent;
+pub(crate) use worktree_intent::resolve_git_placement;
 
 #[path = "execution_boundary.rs"]
 mod execution_boundary;
@@ -537,6 +539,12 @@ impl SessionService {
                     format!("Session {session_id} was not found."),
                 )
             })
+    }
+
+    pub(crate) async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool> {
+        self.session_store
+            .discard_unstarted_session(session_id)
+            .await
     }
 
     pub(crate) async fn delete_session(&self, record: SessionRecord) -> TalosResult<bool> {

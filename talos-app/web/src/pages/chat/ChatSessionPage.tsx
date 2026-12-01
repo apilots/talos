@@ -240,7 +240,6 @@ export function ChatSessionContent({ sessionId, talo }: {
       </div> : null}
       <div className={view === "conversation" ? "mt-4 shrink-0" : "hidden"}>
         <div className="mx-auto w-full max-w-[920px] px-7 pb-5">
-          {sessionComposer.gitReadError ? <p role="status" className="mb-2 text-xs text-danger">{sessionComposer.gitReadError}</p> : null}
           <ChatComposer
             key={JSON.stringify([scope, sessionId])}
             {...sessionComposer.props}

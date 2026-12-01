@@ -3,10 +3,8 @@ import { automationRequestError, prepareAutomationMessage } from "@/features/aut
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useProductScope } from "@/features/computers";
-import { apiErrorMessage, userVisibleError } from "@/shared/i18n/apiErrorMessage";
-import { useTranslation } from "react-i18next";
 import { getTalosClient } from "@/shared/api/client";
-import type { AppProtocol, ModelListResponse, ModelRef, SessionInfo } from "@talos/sdk-browser";
+import type { ModelListResponse, ModelRef, SessionInfo } from "@talos/sdk-browser";
 
 import {
   modelInfoForRef,
@@ -18,7 +16,7 @@ import {
   reasoningLevelForModel,
   supportedAttachmentKinds,
   useConfiguredSessionModelSelection,
-  useComposerGitContext,
+  useComposerGitPlacement,
   useUpdateSessionModelMutation,
   type ChatComposerProps,
   type useChatSession,
@@ -56,8 +54,6 @@ export function useChatSessionComposer({
   stageOfflineAttachments,
   taloConversation = false,
 }: UseChatSessionComposerOptions) {
-  const { t } = useTranslation("chat");
-  const [stagedGit, setStagedGit] = useState<{ owner: string; placement?: AppProtocol.GitPlacement }>();
   const [draftModel, setDraftModel] = useState<ModelRef>();
   const [draftReasoningLevel, setDraftReasoningLevel] = useState<ReasoningLevel>();
   const [draftProjectId, setDraftProjectId] = useState<string>();
@@ -115,22 +111,19 @@ export function useChatSessionComposer({
     queryFn: async () => (await getTalosClient({ nodeId })).automation.commandCatalog({}),
     enabled: !session && Boolean(nodeId), staleTime: Infinity });
 
-  const git = useComposerGitContext({
+  const git = useComposerGitPlacement({
     scope,
     nodeId,
     sessionId: session ? sessionId : undefined,
+    draftOwner: owner,
     enabled: Boolean(!managedTalo && !taloConversation && session?.projectId && canSend),
+    disabled: !canSend || Boolean(chat.activeTurnId || chat.pendingUserAction),
   });
-  const gitPlacement = stagedGit?.owner === owner ? stagedGit?.placement : undefined;
-  const gitContext = git.error ? undefined : git.data?.checkout;
 
   const props: ChatComposerProps = {
     nodeId,
-    gitSettings: gitContext && !taloConversation && !managedTalo ? {
-      context: gitContext, placement: gitPlacement, showCheckout: true,
-      disabled: !canSend || Boolean(chat.activeTurnId || chat.pendingUserAction),
-      onChange: (placement) => setStagedGit({ owner, placement }),
-    } : undefined,
+    gitSettings: git.settings,
+    gitReadError: git.errorMessage,
     disabled: !canSend,
     attachmentsDisabled: !canSend && !stageOfflineAttachments,
     automation: session ? automation : undefined,
@@ -243,13 +236,11 @@ export function useChatSessionComposer({
         else await chat.sendTurn(options);
         return;
       }
-      if (gitPlacement && git.error) throw git.error;
+      const gitPlacement = git.requestPlacement();
       const options = gitPlacement ? { ...fileOptions, gitPlacement } : fileOptions;
       if (prepared.prompt !== text) await chat.sendTurn(options, prepared.prompt);
       else await chat.sendTurn(options);
-      if (gitPlacement) {
-        setStagedGit((current) => current?.owner === owner && current.placement === gitPlacement ? undefined : current);
-      }
+      if (gitPlacement) git.clearSubmitted();
     },
     permissionMode: permissionMode.value,
     permissionModeDisabled: permissionMode.disabled,
@@ -264,8 +255,6 @@ export function useChatSessionComposer({
 
   return {
     boundProject,
-    gitReadError: !managedTalo && !taloConversation && git.error
-      ? apiErrorMessage(userVisibleError(git.error, t("gitSettings.readFailed"))) : undefined,
     clearConfirmation: {
       clearing: sessionCommands.clearing,
       error: sessionCommands.clearError,

@@ -83,29 +83,6 @@ async fn new_worktree_has_a_named_branch_under_worker_home_and_reuses_operation(
 }
 
 #[tokio::test]
-async fn named_branch_retries_only_its_own_successful_worker_operation() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap();
-    let repo = root.join("repo");
-    repository(&repo).await;
-    let operation = uuid::Uuid::new_v4();
-    let placement = GitPlacement::CreateBranch {
-        name: "feature/retry".into(),
-        base_ref: Some("refs/heads/main".into()),
-    };
-    place(&root, &repo, None, operation, placement.clone())
-        .await
-        .unwrap();
-    place(&root, &repo, None, operation, placement.clone())
-        .await
-        .unwrap();
-    let err = place(&root, &repo, None, uuid::Uuid::new_v4(), placement)
-        .await
-        .unwrap_err();
-    assert!(err.is_code(ErrorCode::Conflict));
-}
-
-#[tokio::test]
 async fn branch_checkout_refuses_occupied_branches_without_switching_directory() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();

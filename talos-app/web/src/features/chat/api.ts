@@ -83,30 +83,46 @@ interface InitialTurnOptions {
   userPermissionMode?: UserPermissionMode;
 }
 
+type ComposerInputOptions = Omit<InitialTurnOptions, "project" | "gitPlacement">;
+
+function composerTurnRequest(
+  sessionId: string,
+  text: string,
+  options: ComposerInputOptions = {},
+): StartTurnRequest {
+  const content: AgentUserContent[] = [
+    ...(options.skillSelection ? [{ type: "skillSelection" as const, ...options.skillSelection }] : []),
+    ...(text ? [{ type: "text" as const, text }] : []),
+    ...(options.fileIds ?? []).map((fileId) => ({ type: "file" as const, fileId })),
+  ];
+  const input: AgentUserInput = { content };
+  return {
+    sessionId, nodeId: options.nodeId, input,
+    modelSelection: options.modelSelection ?? null,
+    userPermissionMode: options.userPermissionMode ?? null,
+    clientRequestId: null,
+  };
+}
+
+export function createTaloConversationTurnRequest(
+  sessionId: string,
+  text: string,
+  options: ComposerInputOptions = {},
+): StartTurnRequest {
+  return composerTurnRequest(sessionId, text, options);
+}
+
 export function createInitialTurnRequest(
   sessionId: string,
   text: string,
   options: InitialTurnOptions = {},
 ): StartTurnRequest {
-  const fileIds = options.fileIds ?? [];
-  const content: AgentUserContent[] = [
-    ...(options.skillSelection ? [{ type: "skillSelection" as const, ...options.skillSelection }] : []),
-    ...(text ? [{ type: "text" as const, text }] : []),
-    ...fileIds.map((fileId) => ({ type: "file" as const, fileId })),
-  ];
-  const input: AgentUserInput = { content };
   return {
+    ...composerTurnRequest(sessionId, text, options),
     nodeId: options.nodeId ?? options.project?.nodeId,
-    sessionId,
-    input,
     ...(options.gitPlacement ? { gitPlacement: options.gitPlacement } : {}),
-    modelSelection: options.modelSelection ?? null,
-    userPermissionMode: options.userPermissionMode ?? null,
-    projectId: options.project && !isUnboundProject(options.project.id)
-      ? options.project.id
-      : null,
+    projectId: options.project && !isUnboundProject(options.project.id) ? options.project.id : null,
     currentDirectory: null,
-    clientRequestId: null,
   };
 }
 
@@ -229,7 +245,6 @@ export async function getSessionHistory(sessionId: string, computerId?: string) 
   while (history.nextCursor) {
     const page = await client.sessions.history({ sessionId, cursor: history.nextCursor, limit: null });
     history.data.push(...page.data);
-    if (page.placementNotices?.length) (history.placementNotices ??= []).push(...page.placementNotices);
     history.nextCursor = page.nextCursor;
     history.lastStableEventId = page.lastStableEventId;
   }

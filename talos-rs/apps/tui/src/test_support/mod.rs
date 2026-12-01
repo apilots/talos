@@ -696,7 +696,6 @@ impl GatewayClient for MockGatewayClient {
         let data = self.state.lock().unwrap().session_history_turns.clone();
         Ok(SessionHistoryResponse {
             data,
-            placement_notices: None,
             next_cursor: None,
             last_stable_event_id: None,
         })

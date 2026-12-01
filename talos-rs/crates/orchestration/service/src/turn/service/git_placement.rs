@@ -1,6 +1,5 @@
 //! Timeline notices for Git creation share the admitted Turn identity.
 use super::TurnService;
-use crate::session::WorktreeDirective;
 use agent_protocol::AgentContext;
 use talos_agent_api::{
     AgentSystemNotice, AgentTurnRef, GitPlacementAction, GitPlacementNotice, GitPlacementStatus,
@@ -15,7 +14,7 @@ impl TurnService {
         &self,
         session: &SessionRecord,
         identity: AgentTurnRef,
-        directive: WorktreeDirective,
+        placement: GitPlacement,
         operation_id: uuid::Uuid,
     ) -> TalosResult<AgentContext> {
         let sessions = &self.execution.sessions;
@@ -32,21 +31,13 @@ impl TurnService {
             Some(GitPlacementStatus::Started) => true,
             None => false,
         };
-        let placement = match directive {
-            WorktreeDirective::Place(placement) => placement,
-            WorktreeDirective::UseWorktree
-                if resume_creation || session.worktree_binding.is_none() =>
-            {
-                GitPlacement::CreateWorktree { base_ref: None }
-            }
-            WorktreeDirective::UseWorktree => {
-                sessions.ensure_git_placement_idle(&session).await?;
-                return sessions
-                    .build_prepared_agent_context(
-                        &session, identity, /* verified_checkout */ None,
-                    )
-                    .await;
-            }
+        // An unqualified request to use a worktree can resolve to the binding
+        // already written by this operation on its previous attempt.
+        let placement = if resume_creation && matches!(placement, GitPlacement::BindWorktree { .. })
+        {
+            GitPlacement::CreateWorktree { base_ref: None }
+        } else {
+            placement
         };
         let creation = match &placement {
             GitPlacement::CreateBranch { name, .. } => {

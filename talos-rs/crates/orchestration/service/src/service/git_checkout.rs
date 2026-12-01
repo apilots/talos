@@ -16,7 +16,7 @@ impl TalosService {
             }
             GitCheckoutSource::Session { session_id } => {
                 let session = self.access.load_session(actor, &session_id).await?;
-                if session.session_kind != SessionKind::Standard || session.project_id.is_none() {
+                if session.session_kind != SessionKind::Standard {
                     return Ok(GitCheckoutResponse { checkout: None });
                 }
                 let Some(directory) = self.sessions.resolve_working_directory(&session).await?

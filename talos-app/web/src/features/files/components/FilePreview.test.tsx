@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { useState } from "react";
-import { sessionCheckoutKey } from "@/shared/api/product-queries";
 import type { FilePreviewPosition } from "@/shared/store/workspace-window";
 import "@/shared/i18n/setup";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { resolvePreviewResourcePath, TalosApiError, type AppProtocol, type FilePreviewDescriptor, type FilePreviewSource } from "@talos/sdk-core";
+import { resolvePreviewResourcePath, TalosApiError, type FilePreviewDescriptor, type FilePreviewSource } from "@talos/sdk-core";
 import { FilePreview } from "./FilePreview";
 
 const api = vi.hoisted(() => ({ prepare: vi.fn(), content: vi.fn(), readBytes: vi.fn(), close: vi.fn(), resourceUrl: vi.fn(), openResource: vi.fn(), download: vi.fn() }));
@@ -19,13 +18,11 @@ const descriptor: FilePreviewDescriptor = { previewId: "preview", entryPath: "Re
   metadata: { name: "Review.md", mimeType: "text/markdown", sizeBytes: 20 }, expiresAt: 9999999999 };
 const clients: QueryClient[] = [];
 const source: FilePreviewSource = { kind: "file", fileId: "notes" };
-function setup(resource = source, initialCheckout?: AppProtocol.GitCheckoutResponse) {
+function setup(resource = source, checkoutKey?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); clients.push(client);
-  if (initialCheckout && resource.kind === "sessionPath") {
-    client.setQueryData(sessionCheckoutKey("alice", resource.sessionId), initialCheckout);
-  }
-  const view = render(<QueryClientProvider client={client}><FilePreview source={resource} instanceKey="session-one" connectionKey="alice" /></QueryClientProvider>);
-  return { ...view, client };
+  const preview = (key?: string) => <QueryClientProvider client={client}><FilePreview source={resource} instanceKey="session-one" connectionKey="alice" checkoutKey={key} /></QueryClientProvider>;
+  const view = render(preview(checkoutKey));
+  return { ...view, client, setCheckout: (key: string) => view.rerender(preview(key)) };
 }
 beforeEach(() => {
   vi.resetAllMocks();
@@ -52,16 +49,14 @@ it("renders through one prepared resource and releases its grant when the tab cl
 it.each([["plan.md", 2], ["/outside/plan.md", 1]] as const)(
   "updates a preview after checkout changes according to its path %s",
   async (path, expectedPrepares) => {
-    const view = setup({ kind: "sessionPath", sessionId: "session-1", path }, {
-      checkout: { checkoutRoot: "/repo", currentBranch: "refs/heads/main", branches: [] },
-    });
+    const view = setup({ kind: "sessionPath", sessionId: "session-1", path }, "main");
     await screen.findByRole("heading", { name: "Product" });
-    const key = sessionCheckoutKey("alice", "session-1");
     expect(api.prepare).toHaveBeenCalledTimes(1);
-    act(() => {
-      view.client.setQueryData(key, { checkout: { checkoutRoot: "/repo", currentBranch: "refs/heads/feature", branches: [] } });
+    await act(async () => {
+      view.setCheckout("feature");
+      await Promise.resolve();
     });
-    await waitFor(() => expect(api.prepare).toHaveBeenCalledTimes(expectedPrepares));
+    expect(api.prepare).toHaveBeenCalledTimes(expectedPrepares);
   },
 );
 

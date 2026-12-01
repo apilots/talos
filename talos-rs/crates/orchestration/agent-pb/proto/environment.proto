@@ -177,11 +177,10 @@ message SessionWorktreeRequest {
   oneof operation {
     WorktreeBinding verify = 5;
     PlaceGitCheckoutParams place = 6;
-    string inspect_checkout = 7;
   }
 }
 message SessionWorktreeResponse {
-  oneof result { WorktreeBinding binding = 1; Failure failure = 2; GitCheckoutResult checkout_result = 3; }
+  oneof result { WorktreeBinding binding = 1; Failure failure = 2; }
 }
 enum GitBranchKind {
   GIT_BRANCH_KIND_UNSPECIFIED = 0;
@@ -197,6 +196,14 @@ message GitCheckoutContext {
   optional string current_branch = 1;
   repeated GitBranchRef branches = 2;
   string checkout_root = 3;
+}
+message GitCheckoutRequest {
+  NodeAuth auth = 1;
+  WorkerEnvironmentContext context = 2;
+  string directory = 3;
+}
+message GitCheckoutResponse {
+  oneof result { GitCheckoutResult checkout_result = 1; Failure failure = 2; }
 }
 message GitCheckoutResult {
   optional GitCheckoutContext checkout = 1;
@@ -412,6 +419,7 @@ service WorkerEnvironmentRpc {
   rpc ReadDirectory(ReadDirectoryRequest) returns (ReadDirectoryResponse);
   rpc CreateDirectory(CreateDirectoryRequest) returns (CreateDirectoryResponse);
   rpc GetProjectStatus(GetProjectStatusRequest) returns (GetProjectStatusResponse);
+  rpc GitCheckout(GitCheckoutRequest) returns (GitCheckoutResponse);
   rpc SessionWorktree(SessionWorktreeRequest) returns (SessionWorktreeResponse);
   rpc ValidateProjectDirectory(ValidateProjectDirectoryRequest) returns (ValidateProjectDirectoryResponse);
 }

@@ -194,6 +194,10 @@ impl SessionStore for MockSessionStore {
         Ok(true)
     }
 
+    async fn discard_unstarted_session(&self, _session_id: &str) -> TalosResult<bool> {
+        unreachable!("This fixture does not discard Sessions.")
+    }
+
     async fn delete_session_tree(&self, _tree_root_session_id: &str) -> TalosResult<bool> {
         Ok(true)
     }

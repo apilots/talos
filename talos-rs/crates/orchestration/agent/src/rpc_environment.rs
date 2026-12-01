@@ -583,6 +583,29 @@ impl pb::worker_environment_rpc_server::WorkerEnvironmentRpc for AgentHarnessRpc
             }),
         }))
     }
+    async fn git_checkout(
+        &self,
+        request: Request<pb::GitCheckoutRequest>,
+    ) -> Result<Response<pb::GitCheckoutResponse>, Status> {
+        use pb::git_checkout_response::Result as Outcome;
+        let request = request.into_inner();
+        let result = async {
+            let (lease, context, environment) = self.environment_context(request.auth, request.context)?;
+            let operation = environment.git_checkout(context, request.directory.into());
+            let value = tokio::select! { biased; _ = lease.ended() => return Err(unauthenticated()), value = operation => value? };
+            Ok(wire::encode_git_checkout_result(value))
+        }.await;
+        Ok(Response::new(pb::GitCheckoutResponse {
+            result: Some(match result {
+                Ok(value) => Outcome::CheckoutResult(value),
+                Err(error) => {
+                    talos_logging::report_error(&error);
+                    Outcome::Failure(error_pb::encode_failure(&error))
+                }
+            }),
+        }))
+    }
+
     async fn session_worktree(
         &self,
         request: Request<pb::SessionWorktreeRequest>,
@@ -595,12 +618,7 @@ impl pb::worker_environment_rpc_server::WorkerEnvironmentRpc for AgentHarnessRpc
             let (lease, context, environment) = self.environment_context(request.auth, request.context)?;
             let request = match request.operation {
                 Some(Operation::Verify(value)) => WorkerWorktreeRequest::Verify(wire::decode_worktree_binding(value)?),
-                Some(Operation::Place(value)) => wire::decode_git_checkout(value)?,
-                Some(Operation::InspectCheckout(directory)) => {
-                    let call = environment.git_checkout(context, directory.into());
-                    let value = tokio::select! { biased; _ = lease.ended() => return Err(unauthenticated()), value = call => value? };
-                    return Ok(Outcome::CheckoutResult(wire::encode_git_checkout_result(value)));
-                }
+                Some(Operation::Place(value)) => wire::decode_worktree_placement(value)?,
                 None => return Err(talos_error::TalosError::new(talos_error::ErrorCode::InvalidRequest, "Missing worktree operation.")),
             };
             let operation = environment.session_worktree(context, request);

@@ -302,7 +302,6 @@ async fn history_does_not_load_a_long_running_turn() {
         empty,
         talos_agent_api::SessionHistoryResponse {
             data: Vec::new(),
-            placement_notices: None,
             next_cursor: None,
             last_stable_event_id: None,
         }
@@ -491,20 +490,17 @@ async fn failed_git_placement_survives_later_completed_turns_and_pagination() {
         .await
         .unwrap();
     // While the failure is later than stable history, recovery owns its replay.
-    assert!(history
-        .read(session, None, Some(1))
-        .await
-        .unwrap()
-        .placement_notices
-        .is_none());
+    assert!(history.read(session, None, Some(1)).await.unwrap().data[0]
+        .preceding_notices
+        .is_empty());
     commit_completed_turn(store.as_ref(), AgentTurnRef::new(session, "later"), "2").await;
     let first = history.read(session, None, Some(1)).await.unwrap();
-    assert!(first.placement_notices.is_none());
+    assert!(first.data[0].preceding_notices.is_empty());
     let later = history
         .read(session, first.next_cursor.as_deref(), Some(1))
         .await
         .unwrap();
-    assert_eq!(later.placement_notices, Some(vec![failed]));
+    assert_eq!(later.data[0].preceding_notices, vec![failed]);
     assert!(later.data[0].notices.is_empty());
 }
 

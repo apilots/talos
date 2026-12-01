@@ -13186,17 +13186,6 @@
             "string",
             "null"
           ]
-        },
-        "placementNotices": {
-          "default": null,
-          "description": "An admission can stop after a placement notice without starting an Agent Turn. This page carries those notices through its completed Turn replay boundary.",
-          "items": {
-            "$ref": "#/definitions/TimelineEvent"
-          },
-          "type": [
-            "array",
-            "null"
-          ]
         }
       },
       "required": [
@@ -13238,6 +13227,13 @@
           },
           "type": "array"
         },
+        "precedingNotices": {
+          "description": "Pre-admission notices in Timeline order, including failed earlier submissions.",
+          "items": {
+            "$ref": "#/definitions/TimelineEvent"
+          },
+          "type": "array"
+        },
         "result": {
           "$ref": "#/definitions/AgentRunResult"
         }
@@ -13247,6 +13243,7 @@
         "completedEventSeq",
         "identity",
         "notices",
+        "precedingNotices",
         "result"
       ],
       "type": "object"

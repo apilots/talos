@@ -1140,6 +1140,8 @@ mod destruction_settlement_tests;
 
 #[path = "file_preview_tests.rs"]
 mod file_preview_tests;
+#[path = "git_placement_tests.rs"]
+mod git_placement_tests;
 #[path = "plugin_preparation_tests.rs"]
 mod plugin_preparation_tests;
 

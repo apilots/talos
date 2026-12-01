@@ -82,7 +82,7 @@ fn git_placement_retains_identity_and_full_base_through_worker_wire() {
         expected_common_directory,
         operation_id: routed_operation_id,
         placement: routed_placement,
-    } = decode_git_checkout(encoded).unwrap()
+    } = decode_worktree_placement(encoded).unwrap()
     else {
         panic!("Git placement must decode as a typed operation");
     };
