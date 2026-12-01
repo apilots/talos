@@ -248,6 +248,50 @@ channels:
 llm:
   provider: "deepseek"
   model: "deepseek-flash"
+  # https://docs.baseten.co/inference/model-apis/overview
+  custom_providers:
+    baseten:
+      name: Baseten
+      protocol: chat
+      base_url: https://inference.baseten.co/v1
+      api_key: ${TALOS_LLM_CUSTOM_BASETEN_API_KEY}
+      models:
+        - id: deepseek-ai/DeepSeek-V4.1-Flash-1017
+          name: DeepSeek V4.1 Flash 1017
+          context_window: 1048576
+          input: [text, image]
+          reasoning: true
+          reasoning_effort: high
+          reasoning_efforts: [light, medium, high, xhigh, max]
+          reasoning_replay: reasoning_content
+        - id: zai-org/GLM-5.3
+          name: GLM 5.3
+          context_window: 1048576
+          input: [text, image]
+          reasoning: true
+          reasoning_effort: high
+          reasoning_efforts: [light, high, max]
+        - id: zai-org/GLM-5.3-Flash
+          name: GLM 5.3 Flash
+          context_window: 1048576
+          input: [text, image]
+          reasoning: true
+          reasoning_effort: high
+          reasoning_efforts: [light, high, max]
+        - id: moonshotai/Kimi-K3
+          name: Kimi K3
+          context_window: 1048576
+          input: [text, image]
+          reasoning: true
+          reasoning_effort: max
+          reasoning_efforts: [light, high, max]
+        - id: meta-models/muse-spark-open
+          name: Muse Spark Open
+          context_window: 1048576
+          input: [text, image]
+          reasoning: true
+          reasoning_effort: xhigh
+          reasoning_efforts: [light, medium, high, xhigh]
   # Optional custom Provider example. Comments only; this endpoint is not usable.
   # Keep llm.provider, llm.model and agent.inner_model unchanged until configured.
   # custom_providers:

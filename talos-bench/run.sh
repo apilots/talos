@@ -7,7 +7,7 @@ if [[ $# -eq 1 && "$1" == --list ]]; then
   exec uv run --python 3.12 python "$bench_dir/summarize.py" list "$bench_dir/suites"
 fi
 usage() {
-  echo 'Usage: talos-bench/run.sh [suite[@version]] [--backend local|runta] [--reasoning-effort light|medium|high|xhigh]'
+  echo 'Usage: talos-bench/run.sh [suite[@version]] [--backend local|runta] [--config YAML] [--provider ID] [--model ID] [--base-url URL] [--reasoning-effort light|medium|high|xhigh|max]'
   echo '       talos-bench/run.sh --list'
 }
 selector=
@@ -16,16 +16,19 @@ reasoning_effort="${TALOS_BENCH_REASONING_EFFORT:-}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --help|-h) usage; exit 0 ;;
-    --backend|--reasoning-effort)
+    --backend|--reasoning-effort|--config|--provider|--model|--base-url)
       if [[ $# -lt 2 || -z "$2" || "$2" == -* ]]; then
         echo "Missing value for $1" >&2
         exit 1
       fi
-      if [[ "$1" == --backend ]]; then
-        backend="$2"
-      else
-        reasoning_effort="$2"
-      fi
+      case "$1" in
+        --backend) backend="$2" ;;
+        --reasoning-effort) reasoning_effort="$2" ;;
+        --config) export TALOS_BENCH_CONFIG="$2" ;;
+        --provider) export TALOS_BENCH_PROVIDER="$2" ;;
+        --model) export TALOS_BENCH_MODEL="$2" ;;
+        --base-url) export TALOS_BENCH_BASE_URL="$2" ;;
+      esac
       shift
       ;;
     -*)
@@ -47,13 +50,9 @@ case "$backend" in
   *) echo "Unknown benchmark backend: $backend" >&2; exit 1 ;;
 esac
 case "$reasoning_effort" in
-  ''|light|medium|high|xhigh) ;;
+  ''|light|medium|high|xhigh|max) ;;
   *) echo "Unknown Talos reasoning effort: $reasoning_effort" >&2; exit 1 ;;
 esac
-if [[ -n "$reasoning_effort" && -z "${TALOS_BENCH_MODEL:-}" ]]; then
-  echo 'Select TALOS_BENCH_MODEL to override reasoning effort.' >&2
-  exit 1
-fi
 export TALOS_BENCH_REASONING_EFFORT="$reasoning_effort"
 selector="${selector:-${TALOS_BENCH_SUITE:-terminal-bench}}"
 suite="${selector%%@*}"
@@ -89,13 +88,14 @@ set --
 uv_args=(--python 3.12 --from "$package")
 mode=fixture
 repeats="${TALOS_BENCH_REPEATS:-1}"
+connection_options="${TALOS_BENCH_MODEL:-}${TALOS_BENCH_CONFIG:-}${TALOS_BENCH_DOTENV:-}${TALOS_BENCH_PROVIDER:-}${TALOS_BENCH_BASE_URL:-}$reasoning_effort"
 if [[ ! "$repeats" =~ ^[1-9][0-9]*$ ]]; then
   echo 'TALOS_BENCH_REPEATS must be a positive integer.' >&2
   exit 1
 fi
 case "${TALOS_BENCH_ORACLE:-0}" in
   1)
-    if [[ -n "${TALOS_BENCH_MODEL:-}" ]]; then
+    if [[ -n "$connection_options" ]]; then
       echo 'Select either the oracle or a configured model.' >&2
       exit 1
     fi
@@ -104,17 +104,26 @@ case "${TALOS_BENCH_ORACLE:-0}" in
   0) ;;
   *) echo 'TALOS_BENCH_ORACLE must be 0 or 1.' >&2; exit 1 ;;
 esac
-if [[ -n "${TALOS_BENCH_MODEL:-}" ]]; then
-  if [[ -n "${TALOS_BENCH_CONFIG:-}${TALOS_BENCH_DOTENV:-}" ]]; then
-    model_config="${TALOS_BENCH_CONFIG:-}"
-    model_dotenv="${TALOS_BENCH_DOTENV:-}"
-    if [[ ! -r "$model_config" || ! -r "$model_dotenv" ]]; then
-      echo 'Provide both a readable TALOS_BENCH_CONFIG and TALOS_BENCH_DOTENV.' >&2
-      exit 1
+if [[ -n "$connection_options" ]]; then
+  if [[ -n "${TALOS_BENCH_CONFIG:-}${TALOS_BENCH_DOTENV:-}${TALOS_BENCH_PROVIDER:-}${TALOS_BENCH_BASE_URL:-}" ||
+        "${TALOS_BENCH_MODEL:-}" != *:* ]]; then
+    if [[ -n "${TALOS_BENCH_MODEL:-}" ]]; then
+      set -- --agent-kwarg "talos_model=$TALOS_BENCH_MODEL"
     fi
-    set -- --agent-kwarg "talos_model=$TALOS_BENCH_MODEL" \
-      --agent-kwarg "talos_config=$(cd "$(dirname "$model_config")" && pwd)/$(basename "$model_config")" \
-      --agent-kwarg "talos_dotenv=$(cd "$(dirname "$model_dotenv")" && pwd)/$(basename "$model_dotenv")"
+    for option in talos_config talos_dotenv; do
+      if [[ "$option" == talos_config ]]; then
+        path="${TALOS_BENCH_CONFIG:-}"
+      else
+        path="${TALOS_BENCH_DOTENV:-}"
+      fi
+      if [[ -n "$path" ]]; then
+        if [[ ! -r "$path" ]]; then
+          echo "Cannot read $option: $path" >&2
+          exit 1
+        fi
+        set -- "$@" --agent-kwarg "$option=$(cd "$(dirname "$path")" && pwd)/$(basename "$path")"
+      fi
+    done
   else
     set -- --model "${TALOS_BENCH_MODEL%%:*}/${TALOS_BENCH_MODEL#*:}"
   fi
@@ -142,7 +151,7 @@ if [[ "$backend" == runta ]]; then
     echo 'Select an OpenAI catalog model with TALOS_BENCH_MODEL for Runta.' >&2
     exit 1
   fi
-  if [[ -n "${TALOS_BENCH_CONFIG:-}${TALOS_BENCH_DOTENV:-}${TALOS_BENCH_PRODUCT:-}" ]]; then
+  if [[ -n "${TALOS_BENCH_CONFIG:-}${TALOS_BENCH_DOTENV:-}${TALOS_BENCH_PRODUCT:-}${TALOS_BENCH_PROVIDER:-}${TALOS_BENCH_BASE_URL:-}" ]]; then
     echo 'Runta uses the checkpoint product catalog and a named Runta secret.' >&2
     exit 1
   fi

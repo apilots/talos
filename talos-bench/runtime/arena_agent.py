@@ -1,12 +1,14 @@
 """Standalone Runta Arena entry point using the released Talos Bench runtime."""
 
 import asyncio
+from dataclasses import replace
 import hashlib
 import importlib.util
 import json
 from pathlib import Path
 import sys
 import shlex
+import shutil
 from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 
@@ -17,9 +19,10 @@ from harbor.models.model_api_format import ModelApiFormat
 
 
 VERSION = "0.1.19"
-# Match the selected Arena model; use ("text",) for a text-only model.
-MODEL_REPLAY = {}
-MODEL_INPUTS = ("text", "image")
+DEFAULT_PROVIDER = "deepseek"
+# The renderer pins the catalog and shared resolver for a standalone upload.
+CONFIG_SOURCE = None
+CONFIG_FILES = {}
 SOURCE = "d8ff8a7278f482602ce35dbad77ee1e122c17996"
 RELEASE_ROOT = f"https://github.com/apilots/talos/releases/download/v{VERSION}"
 SOURCE_ROOT = f"https://raw.githubusercontent.com/apilots/talos/{SOURCE}/talos-bench/runtime"
@@ -28,7 +31,6 @@ PRODUCTS = {
     "aarch64": ("arm64", "79db86dbf116583b04fe142bd44e2c45648d8e2ef029b3d5ef218140237a5a61"),
 }
 RUNTIME_FILES = {
-    "payload.py": "558b49c06b2525bb1e8b6d1f3a8a107b285399328950c561bbf158f0538f7f97",
     "run_talos.py": "2a8c904fc5dc77ba547d9f11628fe43c2b2bfa21095c6c5c96ed078a36a95ab9",
     "atif.py": "3b7152af2ca6228d4dd7476db0f97bfc57d16a95813075d7226ee387b2bc1e0f",
     "delegation_watch.py": "0efeef5f6ad066bb04c355188a4cbe335af6c038355eeb967e235b333a3ba4e6",
@@ -53,6 +55,17 @@ def download(url, destination, expected_sha256, limit):
 def prepare_runtime(directory):
     for name, checksum in RUNTIME_FILES.items():
         download(f"{SOURCE_ROOT}/{name}", directory / name, checksum, 128 * 1024)
+    if CONFIG_SOURCE:
+        root = f"https://raw.githubusercontent.com/apilots/talos/{CONFIG_SOURCE}"
+        for name, checksum in CONFIG_FILES.items():
+            download(f"{root}/{name}", directory / Path(name).name, checksum, 512 * 1024)
+    else:
+        source = Path(__file__).resolve()
+        catalog = source.parent.parent.parent / "conf/talos.yaml"
+        if not catalog.is_file():
+            raise RuntimeError("Render the standalone Arena adapter with a pinned Talos configuration")
+        shutil.copyfile(catalog, directory / "talos.yaml")
+        shutil.copyfile(source.with_name("payload.py"), directory / "payload.py")
     return directory
 
 
@@ -82,54 +95,44 @@ def load_payload(product):
     return module
 
 
-def talos_connection(connection, effort):
-    formats = {ModelApiFormat.OPENAI_CHAT_COMPLETIONS: ("chat", "max_tokens"),
-               ModelApiFormat.OPENAI_RESPONSES: ("responses", "max_output_tokens")}
-    if connection.model_api_format not in formats:
-        raise ValueError("Talos Arena supports OpenAI Chat Completions and Responses")
-    if not connection.model_id or not connection.api_key or not connection.execution_base_url:
-        raise ValueError("Talos Arena requires a model, API credential and endpoint")
-    protocol, limit = formats[connection.model_api_format]
-    model = {"id": connection.model_id, "name": connection.model_id,
-             "context_window": 128000, "input": list(MODEL_INPUTS),
-             "request_parameters": {limit: 131072}}
-    if replay := MODEL_REPLAY.get((protocol, connection.model_id)):
-        model["reasoning_replay"] = replay
-    if effort is not None:
-        efforts = {"low": "light", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}
-        if effort not in efforts:
-            raise ValueError("Talos Arena supports low, medium, high, xhigh and max reasoning effort")
-        model.update(reasoning=True, reasoning_effort=efforts[effort],
-                     reasoning_efforts=[efforts[effort]])
-    llm = {"provider": "arena", "model": connection.model_id, "custom_providers": {"arena": {
-        "name": "Runta Arena",
-        "api_key": "${TALOS_LLM_OPENAI_API_KEY}",
-        "base_url": connection.execution_base_url,
-        "protocol": protocol, "models": [model]}}}
-    quoted = json.dumps(connection.api_key).replace("$", r"\$")
-    return llm, f"TALOS_LLM_OPENAI_API_KEY={quoted}"
+def talos_connection(payload, catalog, connection, provider, effort):
+    if connection.model_api_format != ModelApiFormat.OPENAI_CHAT_COMPLETIONS:
+        raise ValueError("Talos Arena requires Chat Completions")
+    if not connection.api_key:
+        raise ValueError("Talos Arena requires an API credential from Harbor")
+    return payload.model_configuration(
+        connection.model_id, catalog, provider=provider,
+        reasoning_effort="light" if effort == "low" else effort,
+        base_url=connection.execution_base_url, api_key=connection.api_key,
+        protocol="chat")
 
 
 class CustomAgent(BaseAgent):
     capabilities = AgentCapabilities(base_url=True, reasoning_effort=True, atif=True)
     MODEL_CONNECTION = ModelConnectionSpec(
-        default_provider="openai",
-        inject_default_base_url=True,
+        default_provider=DEFAULT_PROVIDER,
         agent_provider_access=ProviderAccess(
-            api_key_candidate_names=["OPENAI_API_KEY"],
-            base_url_candidate_names=["OPENAI_BASE_URL", "OPENAI_API_BASE"]),
-        supported_api_formats=[ModelApiFormat.OPENAI_CHAT_COMPLETIONS, ModelApiFormat.OPENAI_RESPONSES],
+            api_key_candidate_names=[],
+            base_url_candidate_names=[]),
+        supported_api_formats=[ModelApiFormat.OPENAI_CHAT_COMPLETIONS],
         default_api_format_by_provider={"default": ModelApiFormat.OPENAI_CHAT_COMPLETIONS},
     )
 
-    def __init__(self, *args, reasoning_effort=None, **kwargs):
-        if reasoning_effort is None:
-            reasoning_effort = "max"
-        super().__init__(*args, reasoning_effort=reasoning_effort, **kwargs)
+    def __init__(self, *args, provider=None, reasoning_effort=None, **kwargs):
+        self.provider = provider if provider is not None else DEFAULT_PROVIDER
+        super().__init__(*args, provider=self.provider, reasoning_effort=reasoning_effort, **kwargs)
         self.effort = reasoning_effort
         self._directory = None
         self.product = None
         self.payload = None
+
+    @classmethod
+    def resolve_model_connection_config(cls, model_name, resolve_env, *, kwargs=None, spec=None, **options):
+        provider = (kwargs or {}).get("provider")
+        if provider is not None:
+            spec = replace(spec or cls.MODEL_CONNECTION, default_provider=provider)
+        return super().resolve_model_connection_config(
+            model_name, resolve_env, kwargs=kwargs, spec=spec, **options)
 
     @staticmethod
     def name():
@@ -147,7 +150,8 @@ class CustomAgent(BaseAgent):
         self._directory = TemporaryDirectory(prefix="talos-arena-")
         self.product = await asyncio.to_thread(prepare_runtime, Path(self._directory.name))
         self.payload = load_payload(self.product)
-        connection = talos_connection(self.model_connection, self.effort)
+        connection = talos_connection(self.payload, self.product / "talos.yaml",
+                                      self.model_connection, self.provider, self.effort)
         result = await environment.exec(
             "command -v python3 >/dev/null && test -s /etc/ssl/certs/ca-certificates.crt",
             user="root")
@@ -171,15 +175,21 @@ class CustomAgent(BaseAgent):
         dotenv.touch(mode=0o600)
         dotenv.write_text(credential + "\n")
         await environment.upload_file(config, f"{self.payload.REMOTE}/model.json")
-        await environment.upload_file(dotenv, f"{self.payload.REMOTE}/model.env")
-        dotenv.unlink()
+        try:
+            await environment.upload_file(dotenv, f"{self.payload.REMOTE}/model.env")
+        finally:
+            dotenv.unlink()
+        settings = (llm.get("custom_providers") or llm)[llm["provider"]]
+        model = next(item for item in settings["models"] if item["id"] == llm["model"])
         (self.logs_dir / "arena-provenance.json").write_text(json.dumps({
             "version": VERSION, "source": SOURCE, "machine": machine,
             "product_sha256": PRODUCTS[machine][1], "runtime_sha256": RUNTIME_FILES,
-            "model": self.model_connection.model_id,
+            "provider": llm["provider"], "model": llm["model"],
+            "config_source": CONFIG_SOURCE, "config_sha256": hashlib.sha256(
+                (self.product / "talos.yaml").read_bytes()).hexdigest(),
+            "payload_sha256": hashlib.sha256((self.product / "payload.py").read_bytes()).hexdigest(),
             "api_format": str(self.model_connection.model_api_format),
-            "reasoning_effort": self.effort,
-            "max_output_tokens": 131072,
+            "reasoning_effort": model.get("reasoning_effort"),
         }, indent=2) + "\n")
 
     async def run(self, instruction, environment, context):

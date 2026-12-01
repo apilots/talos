@@ -28,7 +28,7 @@ REFERENCE_HOSTS = {"6863f438a500a4b36aab0f24": {"engineersnetwork.org"}}
 
 def model_connection(catalog):
     return resolve_model(
-        catalog, None, os.environ["TALOS_BENCH_MODEL"],
+        catalog, None, os.environ.get("TALOS_BENCH_MODEL"),
         os.environ.get("TALOS_BENCH_CONFIG"), os.environ.get("TALOS_BENCH_DOTENV"),
     )
 

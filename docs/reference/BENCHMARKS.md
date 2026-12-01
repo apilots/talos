@@ -36,11 +36,21 @@ export TALOS_BENCH_DOTENV=/path/to/talos/.env
 ./talos-bench/run.sh terminal-bench
 ```
 
-For local reproduction of the DeepSeek Arena Chat profile, select `arena:deepseek-flash` and point `TALOS_BENCH_CONFIG` at [arena-deepseek.yaml](../../talos-bench/configs/arena-deepseek.yaml). Its model declares `reasoning_replay: reasoning_content` for tool continuations. Use the same profile to prepare the standalone Arena upload.
+The local launcher also accepts `--config YAML`, `--provider ID`, `--model ID`,
+`--base-url URL`, and `--reasoning-effort light|medium|high|xhigh|max`.
+Use `--model provider:model` to select both, or use a model ID within the
+selected provider. Omitted values come from the catalog. If you change only
+the provider, the launcher selects its first declared model.
 
-The runner transfers the selected provider settings and its single dotenv assignment to the isolated task container. Talos reads them through its usual configuration loader. With the provider key already exported as `OPENAI_API_KEY`, omit the Talos config and dotenv and set `TALOS_BENCH_MODEL=openai:gpt-6.1-terra`. The adapter uses the shipped Talos catalog and its OpenAI Responses connection. `OPENAI_BASE_URL` can override the catalog endpoint.
+```bash
+./talos-bench/run.sh frontier-harness@1.1.0 --config conf/talos.yaml \
+  --provider deepseek --model deepseek-flash --reasoning-effort max
+```
 
-Pass `--reasoning-effort light|medium|high|xhigh` when the selected model supports that effort. The flag takes precedence over `TALOS_BENCH_REASONING_EFFORT`. With neither setting, the launcher uses the selected model's catalog value. The override applies to the run's model configuration and is recorded in its evidence.
+Set the selected provider's key in the environment or use `TALOS_BENCH_DOTENV`.
+The runner forwards one credential to the task, using the YAML's placeholder
+name. With neither `--reasoning-effort` nor `TALOS_BENCH_REASONING_EFFORT`, the
+selected model's catalog effort applies. The catalog file stays intact.
 
 Use `TALOS_BENCH_AGENT_ENV` with one `KEY=VALUE` per line for non-secret agent runtime options. The launcher passes these options through Harbor or Pier's `--agent-env` to the Talos process. Provider credentials use the configured dotenv path.
 
@@ -228,7 +238,7 @@ task prompt into the evaluation form.
 Use an authenticated Runta organization with runtime credit and an API-key model
 provider. Prepare the provider's endpoint, credential and supported API format
 in Runta **Secrets**; keep the key out of Git, YAML uploads and Gists. Generating
-the adapter locally requires Python 3.12/`uv`; creating a Gist with the commands
+the adapter locally requires Python 3 and Git. Creating a Gist with the commands
 below also requires an authenticated GitHub CLI with Gist access.
 
 The checked-in adapter currently pins release **v0.1.19**, runtime source
@@ -252,8 +262,8 @@ print(json.dumps(pins, indent=2))
 PY
 ```
 
-Record all four identities for a run: release version, selected native archive
-hash, runtime source/hashes, and the Gist revision created below. `setup()`
+Record the release version, native archive hash, runtime and catalog
+source/hashes, and the Gist revision for each run. `setup()`
 checks the downloaded archive and installed version; runtime downloads are also
 hash-checked. The task needs native Linux amd64 or arm64, compatible libc,
 Python 3 and CA certificates, plus network access for the pinned downloads and
@@ -270,55 +280,28 @@ cleanup automatically. No product build occurs during an Arena trial.
 
 ### Select and prepare one adapter file
 
-Choose one of these commands from the repository root. Both produce the single
-file `output/arena-upload/custom_agent.py`.
-
-For a connection whose model follows the adapter's protocol defaults:
-
-```bash
-mkdir -p output/arena-upload
-cp talos-bench/runtime/arena_agent.py output/arena-upload/custom_agent.py
-```
-
-For an explicitly configured Chat replay policy, use the existing renderer.
-The checked-in DeepSeek profile is one example:
+Render one adapter from a published Talos commit. The renderer pins the
+product YAML and shared Bench resolver by commit and SHA-256. The adapter
+downloads and reads the YAML at setup.
 
 ```bash
 mkdir -p output/arena-upload
-uv run --python 3.12 --with PyYAML==6.0.3 \
-  python talos-bench/runtime/render_arena_agent.py \
-  talos-bench/configs/arena-deepseek.yaml \
+python3 talos-bench/runtime/render_arena_agent.py --revision HEAD \
   > output/arena-upload/custom_agent.py
 ```
 
-The renderer embeds only the selected model's `reasoning_replay` declaration,
-keyed by exact protocol and model ID. It does not upload YAML, read `.env`, or
-copy the profile's endpoint, API key, effort or input capabilities into the
-adapter. For that example, select `deepseek-flash` with Chat Completions in
-Runta; a different model ID will not match the embedded replay policy.
+The default Talos provider is `deepseek`. Use `provider=baseten` in Harbor
+agent arguments or render a Baseten adapter with `--provider baseten`
+when the Runta form only accepts an adapter link. Use the exact Baseten
+model slug from the catalog and choose Chat Completions. Runta's **Model
+provider** supplies the endpoint and credential. It is separate from the
+Talos provider selected by the adapter.
 
-The current wrapper always configures Talos's custom `arena` protocol provider.
-This is useful for a single official supplier/gateway serving multiple model
-families. Its model policies must follow that gateway's actual wire contract.
-Runta's **Model provider** selects a credential/endpoint connection; it does not
-select Talos's native provider implementation.
-
-For direct DeepSeek API access, Talos's native DeepSeek provider already implements
-`reasoning_content` continuation in code. The current custom Arena route bypasses
-that default, so its profile declares it explicitly. This is a configuration
-bridge, not a Runta parameter rename or another implementation of the DeepSeek
-protocol. Explicit native-provider selection in this standalone wrapper remains
-a separate implementation decision; it is not enabled by choosing a DeepSeek
-connection in the form. Do not infer a provider solely from the model's name.
-
-The supported connection formats are OpenAI Chat Completions and Responses.
-Harbor's resolved model ID, execution base URL and API key populate the temporary
-Talos connection; unsupported formats fail explicitly. `reasoning_effort`
-defaults to `max`; supported values are `low`, `medium`, `high`, `xhigh`, `max`,
-with `low` mapped to Talos `light`. The adapter sends a 131,072-token output
-limit. `MODEL_INPUTS` currently declares `("text", "image")`; use `("text",)`
-when preparing an adapter for a text-only model. Such declarations cannot add
-missing capabilities to the pinned Talos release.
+Harbor's model, explicitly supplied endpoint, and effort override the
+selected YAML settings. Omitted values use the catalog defaults. Harbor's
+`low` maps to Talos `light`. Protocol and model must match the selected
+catalog entry. Muse Spark Open exposes up to `xhigh` per Baseten's public
+documentation. Confirm the Arena settings for that model before a full run.
 
 Check syntax, exact UTF-8 byte size and source hash before uploading:
 
@@ -376,7 +359,7 @@ its revision-specific URL.
    25-task Lite dataset, distinct from the full 62-task v1.1 dataset. Record the
    resolved version on the evaluation; the published Lite version is v1.0.0.
 3. Select your API-key connection under **Model provider** and the exact
-   **Model** ID it serves. For the profile example, use `deepseek-flash` through
+   **Model** ID it serves. For native DeepSeek, use `deepseek-flash` through
    a connection configured for Chat Completions. Check that its backing model
    satisfies the [current official model rules](https://github.com/frontier-harness-eval/arena#methodology).
    Keep credentials in Runta; neither the model display name nor the Gist
@@ -385,9 +368,8 @@ its revision-specific URL.
    into **Adapter link**. The file exports `CustomAgent`; no Talos installation
    command or task instruction needs to be pasted into this form.
 5. Expand **Advanced options**. For this smoke, set **Concurrent tasks** to
-   `1` and **Attempts per task** to `1`. The checked-in adapter supplies its
-   default `max` effort and output limit; the inspected form does not expose a
-   separate effort selector.
+   `1` and **Attempts per task** to `1`. The adapter reads its default effort from the catalog when
+   Harbor supplies no override.
 6. Click **Smoke evaluation**, which runs one task. Do not click **Start
    evaluation** until the smoke's installation, execution and evidence pass
    the checks below. Smoke is a real cloud/model run, not a free local test.
@@ -442,7 +424,7 @@ uv run --python 3.12 --with harbor==0.25.0 --with PyYAML==6.0.3 \
 
 This installs the actual pinned release in a local Debian 12 Docker environment
 and uses a controlled loopback model. It checks installation, model connection,
-default `max` effort, output limit, a Bash tool call, usage and valid ATIF.
+an explicit `max` override, a Bash tool call, usage and valid ATIF.
 It does not contact a paid model, launch a Runta evaluation, validate a live
 provider's model-specific replay behavior or run the official task verifier.
 The default evidence directory is a fresh `output/arena/hosted-smoke/<id>/`;
