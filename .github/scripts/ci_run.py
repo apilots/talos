@@ -262,7 +262,11 @@ def execute(task: dict, directory: Path) -> None:
                 '-p', '*_test.py', '-v', env=env)
         run(sys.executable, '-m', 'unittest', 'discover', '-s', 'talos-bench/runtime',
             '-p', 'test_*.py', '-v', env=env)
-        run(sys.executable, 'talos-bench/runtime/arena_smoke.py', env=env)
+        smoke = (sys.executable, 'talos-bench/runtime/arena_smoke.py',
+                 '--product', 'output/arena-ci-product',
+                 '--dockerfile', 'talos-e2e/docker/tui-install-ubuntu-24.04.Dockerfile')
+        run(*smoke, env=env)
+        run(*smoke, '--provider', 'baseten', env=env)
     elif task['kind'] == 'mcp':
         run('just', 'test', '--locked', '-p', 'talos-mcp')
     else:

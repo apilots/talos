@@ -99,12 +99,12 @@ jobs:
     uses: ./.github/workflows/talos-tui-install.yml
   harness:
     name: E2E infrastructure · lifecycle and fixtures
-    needs: scope
-    if: ${{ !cancelled() && (fromJSON(needs.scope.outputs.plan).harness) }}
+    needs: [scope, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' && fromJSON(needs.scope.outputs.plan).harness }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      CI_TASK: '{"name":"e2e-harness","kind":"harness","rust":[],"frontend":[],"binaries":[]}'
+      CI_TASK: '{"name":"e2e-harness","kind":"harness","rust":[],"frontend":[],"binaries":["cli","sandbox"]}'
     steps:
       - uses: actions/checkout@v6
       - id: cache
@@ -118,6 +118,24 @@ jobs:
       - name: Install declared fixture dependencies
         if: steps.cache.outputs.hit != 'true'
         run: python -m pip install --disable-pip-version-check -r talos-e2e/scripts/browser-worker/requirements.txt harbor==0.25.0
+      - uses: actions/download-artifact@v8
+        if: steps.cache.outputs.hit != 'true'
+        with:
+          pattern: 'ci-binary-{cli,sandbox}'
+          merge-multiple: true
+          path: output/ci-binaries
+      - name: Stage the current-run Arena product
+        if: steps.cache.outputs.hit != 'true'
+        env:
+          CI_BINARIES: '["cli","sandbox"]'
+        run: |
+          python3 .github/scripts/ci_artifacts.py
+          product=output/arena-ci-product
+          mkdir -p "$product/bin" "$product/conf"
+          cp output/ci-binaries/{talos,talos-linux-sandbox-launcher} "$product/bin/"
+          strip --strip-debug "$product/bin/"*
+          cp conf/talos-prod.yaml "$product/conf/talos.yaml"
+          cp -R conf/migrations "$product/conf/"
       - name: Test runner and fixture contracts
         if: steps.cache.outputs.hit != 'true'
         env:

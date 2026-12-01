@@ -87,7 +87,8 @@ def plan(paths: list[str], root: Path = ROOT) -> dict:
     if e2e_tests:
         tests['e2e'] = e2e_tests
     binaries = sorted({b for c in categories.values() for task in c['scenarios']['include'] for b in task['binaries']}
-                      | ({'sandbox'} if tests else set()))
+                      | ({'sandbox'} if tests or selected.harness else set())
+                      | ({'cli'} if selected.harness else set()))
     return dict(categories=categories, installer=selected.installer, mcp=selected.mcp,
                 harness=selected.harness,
                 build=dict(name='Build · shared debug binaries', kind='build', category='build',
@@ -119,7 +120,7 @@ def task_roots(task: dict, root: Path = ROOT) -> set[str]:
     if task.get('tests'):
         roots.add('talos-rs')  # Test fixtures may reference other workspace members.
     if task['kind'] == 'harness':
-        roots.update({'talos-e2e', 'talos-rs', 'talos-app', 'talos-bench/runtime'})
+        roots.update({'talos-e2e', 'talos-rs', 'talos-app', 'talos-bench/runtime', 'deploy/install'})
     if task['kind'] == 'e2e':
         roots.update({'talos-e2e/run_e2e.sh', 'talos-e2e/scripts', 'talos-e2e/fixtures', 'talos-e2e/docker'})
         roots.update('talos-e2e/scenarios/' + case for case in task['cases'])

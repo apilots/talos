@@ -22,6 +22,7 @@ from harbor.utils.trajectory_validator import TrajectoryValidator
 import arena_agent
 
 ROOT = Path(__file__).resolve().parents[2]
+SMOKE_DOCKERFILE = ROOT / "talos-e2e/docker/tui-install-debian-12.Dockerfile"
 BASETEN_REPLAY_FIELDS = {
     "zai-org/GLM-5.3": "reasoning",
     "deepseek-ai/DeepSeek-V4.1-Flash-1017": "reasoning_content",
@@ -59,7 +60,8 @@ with model_config(MODEL_ID, respond, tool_reasoning_chunks=TOOL_REASONING) as mo
 '''
 
 
-async def smoke(output, provider=None, product=None, baseten_model="zai-org/GLM-5.3"):
+async def smoke(output, provider=None, product=None, baseten_model="zai-org/GLM-5.3",
+                dockerfile=SMOKE_DOCKERFILE):
     model_id = baseten_model if provider == "baseten" else "deepseek-flash"
     replay_field = BASETEN_REPLAY_FIELDS[model_id] if provider == "baseten" else None
     reasoning_chunks = TOOL_REASONING if replay_field else ()
@@ -68,8 +70,7 @@ async def smoke(output, provider=None, product=None, baseten_model="zai-org/GLM-
     paths.mkdir()
     with TemporaryDirectory(prefix="arena-smoke-") as temporary:
         directory = Path(temporary)
-        shutil.copyfile(ROOT / "talos-e2e/docker/tui-install-debian-12.Dockerfile",
-                        directory / "Dockerfile")
+        shutil.copyfile(dockerfile, directory / "Dockerfile")
         server = directory / "model_server.py"
         effort = "high" if provider is None else "max"
         server.write_text(
@@ -168,5 +169,8 @@ if __name__ == "__main__":
     parser.add_argument("--baseten-model", choices=BASETEN_REPLAY_FIELDS, default="zai-org/GLM-5.3",
                         help="Baseten model whose reasoning replay is checked")
     parser.add_argument("--product", type=Path, help="Exercise a locally built Linux product archive")
+    parser.add_argument("--dockerfile", type=Path, default=SMOKE_DOCKERFILE,
+                        help="Smoke container Dockerfile compatible with the product build")
     options = parser.parse_args()
-    asyncio.run(smoke(options.output.resolve(), options.provider, options.product, options.baseten_model))
+    asyncio.run(smoke(options.output.resolve(), options.provider, options.product,
+                      options.baseten_model, options.dockerfile))
