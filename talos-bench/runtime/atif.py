@@ -83,9 +83,16 @@ def export_atif(logs):
         metrics = next((event["payload"]["data"] for event in reversed(events)
                         if event["payload"]["type"] == "metricsUpdated"), None)
     usage = (metrics or {}).get("usage", {})
+    model = run["model"]
+    if model is None:
+        for item in trace.get("data") or []:
+            if item["type"] == "modelRequest" and item["request"]["purpose"] == "working":
+                request = item["request"]
+                model = f'{request["connectionId"]}:{request["modelId"]}'
+                break
     trajectory = Trajectory(
         session_id=trace["identity"]["sessionId"],
-        agent=Agent(name="talos", version=run["version"], model_name=run["model"].replace(":", "/", 1)),
+        agent=Agent(name="talos", version=run["version"], model_name=model.replace(":", "/", 1) if model else None),
         steps=steps,
         extra={"talos_exit_code": run["exit_code"],
                "talos_execution_status": "interrupted" if interrupted else "failed"}

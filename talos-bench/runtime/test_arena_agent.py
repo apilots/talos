@@ -1,11 +1,8 @@
 import io
-import hashlib
 import json
 from pathlib import Path
 import shutil
-import subprocess
 import sys
-import tarfile
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -14,80 +11,90 @@ from unittest.mock import patch
 from harbor.models.model_api_format import ModelApiFormat
 from harbor.utils.trajectory_validator import TrajectoryValidator
 
-from arena_agent import VERSION, CustomAgent, download, installation_command, talos_connection
+from arena_agent import VERSION, CustomAgent, download, talos_environment
+import payload
 
-
-def connection(api_format=ModelApiFormat.OPENAI_RESPONSES):
-    return SimpleNamespace(model_api_format=api_format, model_id="example/model",
-                           execution_base_url="http://localhost:4011/v1", api_key="stub-$key")
+CATALOG = Path(__file__).resolve().parents[2] / "conf/talos.yaml"
 
 
 class ConnectionTests(unittest.TestCase):
-    def test_rendered_profile_applies_only_to_its_chat_model(self):
-        from render_arena_agent import render
+    def test_native_defaults_are_left_to_talos(self):
+        with TemporaryDirectory() as directory, patch.dict("os.environ", clear=True):
+            agent = CustomAgent(logs_dir=Path(directory))
+            self.assertEqual(talos_environment(agent.model_connection, agent.effort),
+                             {"TALOS_LLM_PROVIDER": "deepseek"})
 
-        profile = Path(__file__).resolve().parents[1] / "configs/arena-deepseek.yaml"
-        entry = {}
-        exec(compile(render(profile), "<arena-upload>", "exec"), entry)
-        for api_format, model_id, expected in (
-            (ModelApiFormat.OPENAI_CHAT_COMPLETIONS, "deepseek-flash", "reasoning_content"),
-            (ModelApiFormat.OPENAI_RESPONSES, "deepseek-flash", None),
-            (ModelApiFormat.OPENAI_CHAT_COMPLETIONS, "other-model", None),
-        ):
-            with self.subTest(api_format=api_format, model=model_id):
-                selected = connection(api_format)
-                selected.model_id = model_id
-                llm, _ = entry["talos_connection"](selected, "max")
-                model = llm["custom_providers"]["arena"]["models"][0]
-                self.assertEqual(model.get("reasoning_replay"), expected)
-
-    def test_official_effort_and_output_limit_reach_both_protocols(self):
-        for api_format, protocol, limit in (
-            (ModelApiFormat.OPENAI_RESPONSES, "responses", "max_output_tokens"),
-            (ModelApiFormat.OPENAI_CHAT_COMPLETIONS, "chat", "max_tokens"),
-        ):
-            with self.subTest(protocol=protocol):
-                llm, credential = talos_connection(connection(api_format), "max")
-                self.assertEqual(llm["model"], "example/model")
-                provider = llm["custom_providers"]["arena"]
-                self.assertEqual(provider["base_url"], "http://localhost:4011/v1")
-                self.assertEqual(provider["protocol"], protocol)
-                model = provider["models"][0]
-                self.assertEqual(model["input"], ["text", "image"])
-                self.assertEqual(model["reasoning_effort"], "max")
-                self.assertEqual(model["reasoning_efforts"], ["max"])
-                self.assertEqual(model["request_parameters"], {limit: 131072})
-                self.assertEqual(credential, 'TALOS_LLM_OPENAI_API_KEY="stub-\\$key"')
-
-    def test_low_effort_maps_to_talos_light(self):
-        llm, _ = talos_connection(connection(), "low")
-        self.assertEqual(llm["custom_providers"]["arena"]["models"][0]["reasoning_effort"], "light")
-
-    def test_unrepresentable_efforts_are_rejected(self):
-        for effort in ("none", "minimal"):
-            with self.subTest(effort=effort), self.assertRaises(ValueError):
-                talos_connection(connection(), effort)
-
-    def test_chat_omits_unspecified_effort(self):
-        llm, _ = talos_connection(connection(ModelApiFormat.OPENAI_CHAT_COMPLETIONS), None)
-        self.assertEqual(llm["custom_providers"]["arena"]["protocol"], "chat")
-        self.assertNotIn("reasoning_effort", llm["custom_providers"]["arena"]["models"][0])
-
-    def test_unsupported_protocol_is_rejected(self):
-        with self.assertRaisesRegex(ValueError, "supports OpenAI"):
-            talos_connection(connection(ModelApiFormat.ANTHROPIC_MESSAGES), None)
-
-    def test_harbor_overrides_resolve_for_bare_model(self):
+    def test_harbor_overrides_map_to_product_environment(self):
         with TemporaryDirectory() as directory:
-            agent = CustomAgent(logs_dir=Path(directory), model_name="test-model",
-                                base_url="https://gateway.example/v1",
+            agent = CustomAgent(logs_dir=Path(directory), provider="baseten",
+                                model_name="deepseek-ai/DeepSeek-V4.1-Flash-1017",
+                                base_url="https://gateway.example/v1", reasoning_effort="low",
                                 model_api_key_name="ARENA_KEY",
-                                model_api_format="openai_responses",
+                                model_api_format="openai_chat_completions",
                                 extra_env={"ARENA_KEY": "supplied-stub"})
-            llm, credential = talos_connection(agent.model_connection, agent.effort)
-            self.assertEqual(llm["custom_providers"]["arena"]["base_url"], "https://gateway.example/v1")
-            self.assertIn("supplied-stub", credential)
-            self.assertEqual(llm["custom_providers"]["arena"]["models"][0]["reasoning_effort"], "max")
+            env = talos_environment(agent.model_connection, agent.effort)
+        self.assertEqual(env, {
+            "TALOS_LLM_PROVIDER": "baseten",
+            "TALOS_LLM_MODEL": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+            "TALOS_LLM_BASE_URL": "https://gateway.example/v1",
+            "TALOS_LLM_REASONING_EFFORT": "light",
+        })
+
+    def test_harbor_credential_defaults_follow_explicit_talos_provider(self):
+        with TemporaryDirectory() as directory:
+            agent = CustomAgent(logs_dir=Path(directory), provider="baseten",
+                                model_name="zai-org/GLM-5.3",
+                                extra_env={"DEEPSEEK_API_KEY": "deepseek-stub",
+                                           "BASETEN_API_KEY": "baseten-stub"})
+            self.assertEqual(agent.model_connection.api_key, "baseten-stub")
+
+    def test_model_namespaces_are_preserved_by_the_talos_provider(self):
+        models = (
+            (None, "deepseek/deepseek-flash", "deepseek-flash"),
+            ("baseten", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek-ai/DeepSeek-V4.1-Flash-1017"),
+            ("baseten", "zai-org/GLM-5.3", "zai-org/GLM-5.3"),
+            ("baseten", "moonshotai/Kimi-K3", "moonshotai/Kimi-K3"),
+            ("baseten", "meta-models/muse-spark-open", "meta-models/muse-spark-open"),
+        )
+        with TemporaryDirectory() as directory:
+            for provider, model, expected in models:
+                with self.subTest(model=model):
+                    agent = CustomAgent(logs_dir=Path(directory), model_name=model, provider=provider)
+                    self.assertEqual(agent.model_connection.model_id, expected)
+
+    def test_model_provider_cannot_disagree_with_the_talos_provider(self):
+        cases = (
+            (None, "baseten/deepseek-flash"),
+            (None, "openai/deepseek-flash"),
+            ("baseten", "deepseek/zai-org/GLM-5.3"),
+        )
+        with TemporaryDirectory() as directory:
+            for provider, model in cases:
+                with self.subTest(provider=provider, model=model):
+                    with self.assertRaisesRegex(ValueError, "conflicts with the selected Talos provider"):
+                        agent = CustomAgent(logs_dir=Path(directory), model_name=model, provider=provider,
+                                            extra_env={"DEEPSEEK_API_KEY": "deepseek-stub",
+                                                       "BASETEN_API_KEY": "baseten-stub",
+                                                       "OPENAI_API_KEY": "openai-stub"})
+                        self.assertIsNotNone(agent.model_connection)
+
+    def test_protocol_conflict_is_rejected(self):
+        with TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "Unsupported API format"):
+                agent = CustomAgent(logs_dir=Path(directory), model_api_format=ModelApiFormat.OPENAI_RESPONSES)
+                self.assertIsNotNone(agent.model_connection)
+
+    def test_local_config_and_dotenv_preserve_defaults_except_supplied_overrides(self):
+        with TemporaryDirectory() as directory:
+            dotenv = Path(directory) / ".env"
+            dotenv.write_text("TALOS_LLM_DEEPSEEK_API_KEY=fixture\n")
+            with patch.dict("os.environ", TALOS_BENCH_REASONING_EFFORT="max",
+                            TALOS_BENCH_BASE_URL="http://localhost:4011"):
+                llm, credential = payload.resolve_model(Path(directory), None, None, CATALOG, dotenv)
+            self.assertEqual((llm["provider"], llm["model"]), ("deepseek", "deepseek-flash"))
+            self.assertEqual(llm["deepseek"]["base_url"], "http://localhost:4011")
+            self.assertEqual(llm["deepseek"]["models"][0]["reasoning_effort"], "max")
+            self.assertEqual(credential, "TALOS_LLM_DEEPSEEK_API_KEY=fixture")
 
 
 class ArtifactTests(unittest.TestCase):
@@ -102,31 +109,17 @@ class ArtifactTests(unittest.TestCase):
                 download("https://example.invalid/product", Path(directory) / "product", "0" * 64, 1)
 
 
-class InstallationTests(unittest.TestCase):
-    def test_pinned_archive_installs_and_corruption_is_rejected(self):
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            archive = root / f"Talos-TUI-{VERSION}-linux-amd64.tar.gz"
-            data = f"#!/bin/sh\necho 'talos {VERSION}'\n".encode()
-            with tarfile.open(archive, "w:gz") as package:
-                member = tarfile.TarInfo("bin/talos")
-                member.size, member.mode = len(data), 0o755
-                package.addfile(member, io.BytesIO(data))
-            checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
-            with patch("arena_agent.RELEASE_ROOT", root.as_uri()), patch(
-                    "arena_agent.PRODUCTS", {"x86_64": ("amd64", checksum)}):
-                result = subprocess.run(installation_command("x86_64", str(root / "installed")),
-                                        shell=True, capture_output=True, text=True)
-                self.assertEqual((result.returncode, result.stdout.strip()), (0, f"talos {VERSION}"))
-                archive.write_bytes(b"corrupt archive")
-                result = subprocess.run(installation_command("x86_64", str(root / "rejected")),
-                                        shell=True, capture_output=True, text=True)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("checksum mismatch", result.stderr)
-                self.assertFalse((root / "rejected/bin/talos").exists())
-
-
 class ExecutionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_setup_requires_a_release_with_native_model_overrides_and_a_key(self):
+        with TemporaryDirectory() as directory:
+            agent = CustomAgent(logs_dir=Path(directory), model_name="deepseek-flash")
+            with patch("arena_agent.VERSION", "0.1.19"):
+                with self.assertRaisesRegex(RuntimeError, "native model environment overrides"):
+                    await agent.setup(object())
+            with patch("arena_agent.VERSION", "0.1.20"), patch.dict("os.environ", clear=True):
+                with self.assertRaisesRegex(ValueError, "needs an API credential"):
+                    await agent.setup(object())
+
     async def test_failed_execution_preserves_shared_atif_and_original_exit(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -155,7 +148,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
             }) + "\n")
 
             class Environment:
-                async def exec(self, command):
+                async def exec(self, command, *, env):
                     return SimpleNamespace(return_code=7)
 
                 async def download_dir(self, source, destination):
@@ -168,6 +161,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
                 shutil.copyfile(Path(__file__).with_name(name), agent.product / name)
             from arena_agent import load_payload
             agent.payload = load_payload(agent.product)
+            agent.talos_env = {"TALOS_LLM_PROVIDER": "deepseek"}
             with patch.dict(sys.modules, {"run_talos": None}):
                 with self.assertRaisesRegex(RuntimeError, "code 7"):
                     await agent.run("task", Environment(), SimpleNamespace())

@@ -307,7 +307,11 @@ class WorkflowTests(unittest.TestCase):
         commands = [command for command, _ in self.calls]
         self.assertIn((ci_run.sys.executable, '-m', 'unittest', 'discover', '-s',
                        'talos-bench/runtime', '-p', 'test_*.py', '-v'), commands)
-        self.assertIn((ci_run.sys.executable, 'talos-bench/runtime/arena_smoke.py'), commands)
+        smoke = (ci_run.sys.executable, 'talos-bench/runtime/arena_smoke.py',
+                 '--product', 'output/arena-ci-product',
+                 '--dockerfile', 'talos-e2e/docker/tui-install-ubuntu-24.04.Dockerfile')
+        self.assertIn(smoke, commands)
+        self.assertIn((*smoke, '--provider', 'baseten'), commands)
         for _, kwargs in self.calls:
             self.assertEqual(kwargs['env']['PYTHONPATH'].split(os.pathsep)[0],
                              str(self.root / 'talos-e2e/scripts'))

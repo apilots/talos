@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 use talos_error::TalosResult;
 use talos_fs::FileSystem;
 
-use crate::{env::RuntimeEnv, validate, Config, DatabaseType, EnvSecretStore, TalosPaths};
+use crate::{
+    env::RuntimeEnv, validate, Config, DatabaseType, EnvSecretStore, ModelRef, TalosPaths,
+};
 
 pub(crate) const TALOS_RESOURCE_DIR_ENV: &str = "TALOS_RESOURCE_DIR";
 const TALOS_CONFIG_ENV: &str = "TALOS_CONFIG";
@@ -98,11 +100,88 @@ pub(crate) fn load_config_at(config_path: PathBuf, paths: TalosPaths) -> TalosRe
         )
     })?;
     let mut config = resolve_env_placeholders(config, &runtime_env)?.with_runtime_paths(paths);
+    apply_model_environment(&mut config, &runtime_env)?;
+    crate::startup_logging::apply_logging_environment(&mut config.logging, &runtime_env);
     config.agent.kernel.tools.environment.validate()?;
     config.source_path = Some(config_path);
     config.apply_derived_paths();
     config.attach_runtime_env(runtime_env);
     Ok(config)
+}
+
+fn apply_model_environment(config: &mut Config, env: &RuntimeEnv) -> TalosResult<()> {
+    use talos_error::{ErrorCode, TalosError};
+
+    let provider = env.get("TALOS_LLM_PROVIDER");
+    let model = env.get("TALOS_LLM_MODEL");
+    let base_url = env.get("TALOS_LLM_BASE_URL");
+    let effort = env.get("TALOS_LLM_REASONING_EFFORT");
+    if [provider, model, base_url, effort]
+        .iter()
+        .all(|value| value.is_none())
+    {
+        return Ok(());
+    }
+
+    let llm = &mut config.llm;
+    let inner_model_tracks_default = config
+        .agent
+        .inner_model
+        .as_ref()
+        .is_some_and(|inner| inner.provider == llm.provider && inner.id == llm.model);
+    let provider = provider.unwrap_or(&llm.provider);
+    let connection = match provider {
+        "anthropic" => Some(&mut llm.anthropic),
+        "openai" => Some(&mut llm.openai),
+        "bailian" => Some(&mut llm.bailian),
+        "deepseek" => Some(&mut llm.deepseek),
+        "ollama" => Some(&mut llm.ollama),
+        "openrouter" => Some(&mut llm.openrouter),
+        _ => llm
+            .custom_providers
+            .get_mut(provider)
+            .map(|entry| &mut entry.config),
+    }
+    .ok_or_else(|| {
+        TalosError::new(
+            ErrorCode::InvalidRequest,
+            "The environment-selected provider is not configured",
+        )
+    })?;
+    let model = model.or_else(|| (provider == llm.provider).then_some(llm.model.as_str()));
+    let selected = match model {
+        Some(id) => connection.models.iter_mut().find(|entry| entry.id == id),
+        None => connection.models.first_mut(),
+    }
+    .ok_or_else(|| {
+        TalosError::new(
+            ErrorCode::InvalidRequest,
+            "The environment-selected model is not configured for the provider",
+        )
+    })?;
+    if let Some(effort) = effort {
+        let effort = serde_json::from_value(Value::String(effort.into())).map_err(|_| {
+            TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Invalid TALOS_LLM_REASONING_EFFORT",
+            )
+        })?;
+        selected.validate_reasoning_effort(Some(effort))?;
+        selected.reasoning_effort = effort;
+    }
+    if let Some(base_url) = base_url {
+        connection.base_url = Some(base_url.into());
+    }
+    let selection = ModelRef {
+        provider: provider.into(),
+        id: selected.id.clone(),
+    };
+    llm.provider.clone_from(&selection.provider);
+    llm.model.clone_from(&selection.id);
+    if inner_model_tracks_default {
+        config.agent.inner_model = Some(selection);
+    }
+    Ok(())
 }
 
 pub(super) fn explicit_config_path(path: Option<&str>) -> Option<PathBuf> {

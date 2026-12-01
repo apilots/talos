@@ -51,14 +51,22 @@ def cancel_command(logs_dir, run_id):
     return shlex.join(["python3", f"{REMOTE}/run_talos.py", "--stop", "--run-id", run_id, "--", str(logs_dir)])
 
 
-def model_configuration(selected_model, config, dotenv=None, *, reasoning_effort=None):
+def model_configuration(selected_model, config, dotenv=None, *, provider=None,
+                        reasoning_effort=None, base_url=None):
     import yaml
 
-    provider, separator, model = selected_model.partition(":")
-    if not separator or not provider or not model:
-        raise ValueError("Select a Talos model as provider:model")
     configured = yaml.safe_load(Path(config).read_text())["llm"]
-    llm = {"provider": provider, "model": model}
+    selected_provider, separator, model = (selected_model or "").partition(":")
+    if separator:
+        if not selected_provider or not model:
+            raise ValueError("Select a Talos model as provider:model")
+        if provider and provider != selected_provider:
+            raise ValueError("The model provider conflicts with the selected Talos provider")
+        provider = selected_provider
+    else:
+        model = selected_provider
+    provider = provider or configured["provider"]
+    llm = {"provider": provider}
     if provider in configured.get("custom_providers", {}):
         connection = configured["custom_providers"][provider]
         llm["custom_providers"] = {provider: connection}
@@ -67,26 +75,36 @@ def model_configuration(selected_model, config, dotenv=None, *, reasoning_effort
         if not isinstance(connection, dict):
             raise ValueError(f"Provider {provider} is missing from the Talos configuration")
         llm[provider] = connection
-    model_entry = next((entry for entry in connection["models"] if entry["id"] == model), None)
+    models = connection["models"]
+    if not model:
+        model = configured["model"] if provider == configured["provider"] else models[0]["id"]
+    llm["model"] = model
+    model_entry = next((entry for entry in models if entry["id"] == model), None)
     if model_entry is None:
-        raise ValueError(f"Model {selected_model} is missing from the Talos configuration")
+        raise ValueError(f"Model {provider}:{model} is missing from the Talos configuration")
+    if base_url:
+        connection["base_url"] = base_url
     if reasoning_effort:
         allowed = model_entry.get("reasoning_efforts")
         if not model_entry.get("reasoning") or (allowed is not None and reasoning_effort not in allowed):
-            raise ValueError(f"Model {selected_model} does not support reasoning effort {reasoning_effort}")
+            raise ValueError(f"Model {provider}:{model} does not support reasoning effort {reasoning_effort}")
         model_entry["reasoning_effort"] = reasoning_effort
     placeholder = re.fullmatch(r"\$\{(TALOS_[A-Z0-9_]+)\}", connection.get("api_key") or "")
     if placeholder is None:
         raise ValueError(f"Provider {provider} needs a Talos dotenv reference for its API key")
     key = placeholder[1]
     if dotenv is None:
-        env_key = key.removeprefix("TALOS_LLM_")
-        value = os.environ.get(env_key)
+        legacy_key = key.removeprefix("TALOS_LLM_")
+        env_key = legacy_key.removeprefix("CUSTOM_") if provider in llm.get("custom_providers", {}) else legacy_key
+        value = os.environ.get(key) or os.environ.get(env_key) or os.environ.get(legacy_key)
         if not value:
             raise ValueError(f"Set {env_key} for the selected Talos provider")
-        base_url = os.environ.get(f"{env_key.removesuffix('_API_KEY')}_BASE_URL")
-        if base_url:
-            connection["base_url"] = base_url
+        if not base_url:
+            for alias in (env_key, legacy_key):
+                env_url = os.environ.get(f"{alias.removesuffix('_API_KEY')}_BASE_URL")
+                if env_url:
+                    connection["base_url"] = env_url
+                    break
         quoted_value = json.dumps(value).replace("$", r"\$")
         return llm, f"{key}={quoted_value}"
     # Transfer only the matching assignment; Talos parses its value.
@@ -98,13 +116,14 @@ def model_configuration(selected_model, config, dotenv=None, *, reasoning_effort
 
 
 def resolve_model(product, model_name, talos_model, talos_config, talos_dotenv):
-    if not model_name and not talos_model:
+    provider = os.environ.get("TALOS_BENCH_PROVIDER")
+    base_url = os.environ.get("TALOS_BENCH_BASE_URL")
+    effort = os.environ.get("TALOS_BENCH_REASONING_EFFORT")
+    if not any((model_name, talos_model, talos_config, talos_dotenv, provider, base_url, effort)):
         return None
-    if bool(talos_config) != bool(talos_dotenv):
-        raise ValueError("Provide both the Talos config and dotenv, or use the provider environment")
-    selected = talos_model or model_name.replace("/", ":", 1)
+    selected = talos_model or (model_name and model_name.replace("/", ":", 1))
     return model_configuration(selected, talos_config or product / "conf/talos.yaml", talos_dotenv,
-                               reasoning_effort=os.environ.get("TALOS_BENCH_REASONING_EFFORT"))
+                               provider=provider, base_url=base_url, reasoning_effort=effort)
 
 
 def cli_log_lines(logs_dir):

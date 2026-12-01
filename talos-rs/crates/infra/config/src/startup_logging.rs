@@ -21,13 +21,21 @@ pub fn load_startup_logging(paths: &TalosPaths) -> TalosResult<StartupLoggingCon
     let source_path =
         loader::explicit_config_path(None).unwrap_or_else(|| paths.config_file.clone());
     let runtime_env = RuntimeEnv::load(&paths.env_file)?;
-    let (logging, timezone, warning) = startup_logging_config(paths, &source_path, &runtime_env);
+    let (mut logging, timezone, warning) =
+        startup_logging_config(paths, &source_path, &runtime_env);
+    apply_logging_environment(&mut logging, &runtime_env);
     Ok(StartupLoggingConfig {
         logging,
         timezone,
         warning,
         source_path,
     })
+}
+
+pub(crate) fn apply_logging_environment(logging: &mut LoggingConfig, env: &RuntimeEnv) {
+    if let Some(format) = env.get("TALOS_LOG_FORMAT") {
+        logging.format = format.into();
+    }
 }
 
 fn startup_logging_config(

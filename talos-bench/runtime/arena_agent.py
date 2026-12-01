@@ -1,38 +1,36 @@
 """Standalone Runta Arena entry point using the released Talos Bench runtime."""
 
 import asyncio
+from dataclasses import replace
 import hashlib
 import importlib.util
 import json
 from pathlib import Path
-import sys
+import re
 import shlex
+import shutil
+import sys
 from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 
-from harbor.agents.agent_auth_resolution import ModelConnectionSpec, ProviderAccess
+from harbor.agents.agent_auth_resolution import ModelConnectionSpec
 from harbor.agents.base import BaseAgent
 from harbor.agents.capabilities import AgentCapabilities
 from harbor.models.model_api_format import ModelApiFormat
 
 
 VERSION = "0.1.19"
-# Match the selected Arena model; use ("text",) for a text-only model.
-MODEL_REPLAY = {}
-MODEL_INPUTS = ("text", "image")
-SOURCE = "d8ff8a7278f482602ce35dbad77ee1e122c17996"
-RELEASE_ROOT = f"https://github.com/apilots/talos/releases/download/v{VERSION}"
-SOURCE_ROOT = f"https://raw.githubusercontent.com/apilots/talos/{SOURCE}/talos-bench/runtime"
-PRODUCTS = {
-    "x86_64": ("amd64", "9d5f01a8a2188c9ae57d87be63c87962843fc9efef028b31905939c4b8ac554a"),
-    "aarch64": ("arm64", "79db86dbf116583b04fe142bd44e2c45648d8e2ef029b3d5ef218140237a5a61"),
+DEFAULT_PROVIDER = "deepseek"
+MIN_NATIVE_ENV_VERSION = (0, 1, 20)
+API_KEY_ENV = {
+    "deepseek": "TALOS_LLM_DEEPSEEK_API_KEY",
+    "baseten": "TALOS_LLM_CUSTOM_BASETEN_API_KEY",
 }
-RUNTIME_FILES = {
-    "payload.py": "558b49c06b2525bb1e8b6d1f3a8a107b285399328950c561bbf158f0538f7f97",
-    "run_talos.py": "2a8c904fc5dc77ba547d9f11628fe43c2b2bfa21095c6c5c96ed078a36a95ab9",
-    "atif.py": "3b7152af2ca6228d4dd7476db0f97bfc57d16a95813075d7226ee387b2bc1e0f",
-    "delegation_watch.py": "0efeef5f6ad066bb04c355188a4cbe335af6c038355eeb967e235b333a3ba4e6",
-}
+# The renderer pins the catalog and shared runtime for a standalone upload.
+CONFIG_SOURCE = None
+CONFIG_FILES = {}
+RELEASE_BASE = "https://github.com/apilots/talos/releases"
+RUNTIME_FILES = ("run_talos.py", "atif.py", "payload.py")
 
 
 def download(url, destination, expected_sha256, limit):
@@ -51,28 +49,38 @@ def download(url, destination, expected_sha256, limit):
 
 
 def prepare_runtime(directory):
-    for name, checksum in RUNTIME_FILES.items():
-        download(f"{SOURCE_ROOT}/{name}", directory / name, checksum, 128 * 1024)
+    if CONFIG_SOURCE:
+        root = f"https://raw.githubusercontent.com/apilots/talos/{CONFIG_SOURCE}"
+        for name, checksum in CONFIG_FILES.items():
+            download(f"{root}/{name}", directory / Path(name).name, checksum, 512 * 1024)
+    else:
+        source = Path(__file__).resolve()
+        catalog = source.parent.parent.parent / "conf/talos-dev.yaml"
+        if not catalog.is_file():
+            raise RuntimeError("Render the standalone Arena adapter with a pinned Talos configuration")
+        shutil.copyfile(catalog, directory / "talos-dev.yaml")
+        for name in RUNTIME_FILES:
+            shutil.copyfile(source.with_name(name), directory / name)
     return directory
 
 
-def installation_command(machine, remote):
-    architecture, checksum = PRODUCTS[machine]
-    url = f"{RELEASE_ROOT}/Talos-TUI-{VERSION}-linux-{architecture}.tar.gz"
-    script = f"""import hashlib
-from pathlib import Path
-from urllib.request import urlopen
-with urlopen({url!r}, timeout=60) as response:
-    data = response.read(64 * 1024 * 1024 + 1)
-if len(data) > 64 * 1024 * 1024:
-    raise ValueError("Talos artifact exceeds the download limit")
-if hashlib.sha256(data).hexdigest() != {checksum!r}:
-    raise ValueError("Talos artifact checksum mismatch")
-Path({(remote + '/product.tar.gz')!r}).write_bytes(data)
-"""
-    return (f"mkdir -p {remote} && python3 -c {shlex.quote(script)} && "
-            f"tar -xzf {remote}/product.tar.gz -C {remote} && "
-            f"rm {remote}/product.tar.gz && {remote}/bin/talos --version")
+def installation_command(remote):
+    url = f"{RELEASE_BASE}/download/v{VERSION}/install.sh"
+    installer = f"{remote}/install.sh"
+    protocol = "file" if url.startswith("file:") else "https"
+    download_installer = shlex.join([
+        "curl", "--proto", f"={protocol}", "--tlsv1.2", "-fsSL", url, "-o", installer,
+    ])
+    install = shlex.join([
+        "env", f"TALOS_RELEASE_BASE_URL={RELEASE_BASE}", f"TALOS_INSTALL_ROOT={remote}/release",
+        f"TALOS_BIN_DIR={remote}/bin", "sh", installer, "--version", VERSION,
+    ])
+    commands = [
+        shlex.join(["mkdir", "-p", remote]), download_installer, install,
+        shlex.join(["rm", installer]), shlex.join([f"{remote}/bin/talos", "--version"]),
+        shlex.join(["cat", f"{remote}/release/current/.talos-release-checksum"]),
+    ]
+    return " && ".join(commands)
 
 
 def load_payload(product):
@@ -82,54 +90,44 @@ def load_payload(product):
     return module
 
 
-def talos_connection(connection, effort):
-    formats = {ModelApiFormat.OPENAI_CHAT_COMPLETIONS: ("chat", "max_tokens"),
-               ModelApiFormat.OPENAI_RESPONSES: ("responses", "max_output_tokens")}
-    if connection.model_api_format not in formats:
-        raise ValueError("Talos Arena supports OpenAI Chat Completions and Responses")
-    if not connection.model_id or not connection.api_key or not connection.execution_base_url:
-        raise ValueError("Talos Arena requires a model, API credential and endpoint")
-    protocol, limit = formats[connection.model_api_format]
-    model = {"id": connection.model_id, "name": connection.model_id,
-             "context_window": 128000, "input": list(MODEL_INPUTS),
-             "request_parameters": {limit: 131072}}
-    if replay := MODEL_REPLAY.get((protocol, connection.model_id)):
-        model["reasoning_replay"] = replay
-    if effort is not None:
-        efforts = {"low": "light", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}
-        if effort not in efforts:
-            raise ValueError("Talos Arena supports low, medium, high, xhigh and max reasoning effort")
-        model.update(reasoning=True, reasoning_effort=efforts[effort],
-                     reasoning_efforts=[efforts[effort]])
-    llm = {"provider": "arena", "model": connection.model_id, "custom_providers": {"arena": {
-        "name": "Runta Arena",
-        "api_key": "${TALOS_LLM_OPENAI_API_KEY}",
-        "base_url": connection.execution_base_url,
-        "protocol": protocol, "models": [model]}}}
-    quoted = json.dumps(connection.api_key).replace("$", r"\$")
-    return llm, f"TALOS_LLM_OPENAI_API_KEY={quoted}"
+def talos_environment(connection, effort):
+    return {name: value for name, value in {
+        "TALOS_LLM_PROVIDER": connection.provider,
+        "TALOS_LLM_MODEL": connection.model_id,
+        "TALOS_LLM_BASE_URL": connection.execution_base_url,
+        "TALOS_LLM_REASONING_EFFORT": "light" if effort == "low" else effort,
+    }.items() if value is not None}
 
 
 class CustomAgent(BaseAgent):
     capabilities = AgentCapabilities(base_url=True, reasoning_effort=True, atif=True)
     MODEL_CONNECTION = ModelConnectionSpec(
-        default_provider="openai",
-        inject_default_base_url=True,
-        agent_provider_access=ProviderAccess(
-            api_key_candidate_names=["OPENAI_API_KEY"],
-            base_url_candidate_names=["OPENAI_BASE_URL", "OPENAI_API_BASE"]),
-        supported_api_formats=[ModelApiFormat.OPENAI_CHAT_COMPLETIONS, ModelApiFormat.OPENAI_RESPONSES],
+        default_provider=DEFAULT_PROVIDER,
+        supported_api_formats=[ModelApiFormat.OPENAI_CHAT_COMPLETIONS],
         default_api_format_by_provider={"default": ModelApiFormat.OPENAI_CHAT_COMPLETIONS},
     )
 
     def __init__(self, *args, reasoning_effort=None, **kwargs):
-        if reasoning_effort is None:
-            reasoning_effort = "max"
         super().__init__(*args, reasoning_effort=reasoning_effort, **kwargs)
         self.effort = reasoning_effort
         self._directory = None
         self.product = None
         self.payload = None
+
+    @classmethod
+    def resolve_model_connection_config(cls, model_name, resolve_env, *, kwargs=None, spec=None, **options):
+        spec = spec or cls.MODEL_CONNECTION
+        explicit_provider = (kwargs or {}).get("provider")
+        if explicit_provider is not None:
+            spec = replace(spec, default_provider=explicit_provider)
+        provider = spec.default_provider
+        if provider not in API_KEY_ENV:
+            raise ValueError("Talos Arena supports deepseek and baseten providers")
+        connection = super().resolve_model_connection_config(
+            model_name, resolve_env, kwargs=kwargs, spec=spec, **options)
+        if connection.provider != provider:
+            raise ValueError("The model provider conflicts with the selected Talos provider")
+        return connection
 
     @staticmethod
     def name():
@@ -139,55 +137,68 @@ class CustomAgent(BaseAgent):
         return VERSION
 
     async def setup(self, environment):
+        if tuple(map(int, VERSION.partition("-")[0].split("."))) < MIN_NATIVE_ENV_VERSION:
+            raise RuntimeError("Pin a Talos release with native model environment overrides before running Arena")
         self.logs_dir.mkdir(parents=True, exist_ok=True)
+        connection = self.model_connection
+        self.talos_env = talos_environment(connection, self.effort)
+        if not connection.api_key:
+            raise ValueError("The Arena catalog needs an API credential from Harbor for the selected provider")
+        if any(char in connection.api_key for char in "\r\n"):
+            raise ValueError("Talos Arena credential contains a newline")
         result = await environment.exec("uname -m")
         machine = (result.stdout or "").strip()
-        if result.return_code or machine not in PRODUCTS:
+        if result.return_code or machine not in {"x86_64", "aarch64"}:
             raise RuntimeError("Talos Arena requires native Linux amd64 or arm64")
         self._directory = TemporaryDirectory(prefix="talos-arena-")
         self.product = await asyncio.to_thread(prepare_runtime, Path(self._directory.name))
         self.payload = load_payload(self.product)
-        connection = talos_connection(self.model_connection, self.effort)
         result = await environment.exec(
-            "command -v python3 >/dev/null && test -s /etc/ssl/certs/ca-certificates.crt",
+            "command -v python3 >/dev/null && command -v curl >/dev/null && "
+            "test -s /etc/ssl/certs/ca-certificates.crt",
             user="root")
         if result.return_code:
             result = await environment.exec(
-                "apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates",
+                "apt-get update && apt-get install -y --no-install-recommends python3 curl ca-certificates",
                 user="root")
             if result.return_code:
                 raise RuntimeError("Talos task dependencies could not be installed")
-        result = await environment.exec(installation_command(machine, self.payload.REMOTE),
+        result = await environment.exec(installation_command(self.payload.REMOTE),
                                         user="root", timeout_sec=180)
         (self.logs_dir / "installation.log").write_text((result.stdout or "") + (result.stderr or ""))
-        if result.return_code or (result.stdout or "").strip() != f"talos {VERSION}":
-            raise RuntimeError("Installed Talos version does not match the pinned release")
-        for name in ("run_talos.py", "delegation_watch.py"):
-            await environment.upload_file(self.product / name, f"{self.payload.REMOTE}/{name}")
-        llm, credential = connection
-        config = self.product / "model.json"
+        lines = (result.stdout or "").strip().splitlines()
+        if (result.return_code or len(lines) < 2 or lines[-2] != f"talos {VERSION}"
+                or not re.fullmatch(r"[0-9a-f]{64}", lines[-1])):
+            raise RuntimeError("The official Talos installer did not install the pinned release")
+        await environment.upload_file(self.product / "run_talos.py", f"{self.payload.REMOTE}/run_talos.py")
+        catalog = self.product / "talos-dev.yaml"
+        await environment.upload_file(catalog, f"{self.payload.REMOTE}/arena-talos.yaml")
+        # Talos also loads environment values from its private dotenv. Use it for
+        # the credential so Harbor never has to place the key in an exec command.
         dotenv = self.product / "model.env"
-        config.write_text(json.dumps(llm))
         dotenv.touch(mode=0o600)
-        dotenv.write_text(credential + "\n")
-        await environment.upload_file(config, f"{self.payload.REMOTE}/model.json")
-        await environment.upload_file(dotenv, f"{self.payload.REMOTE}/model.env")
-        dotenv.unlink()
+        dotenv.write_text(f'{API_KEY_ENV[connection.provider]}="{connection.api_key}"\n')
+        try:
+            await environment.upload_file(dotenv, f"{self.payload.REMOTE}/model.env")
+        finally:
+            dotenv.unlink()
         (self.logs_dir / "arena-provenance.json").write_text(json.dumps({
-            "version": VERSION, "source": SOURCE, "machine": machine,
-            "product_sha256": PRODUCTS[machine][1], "runtime_sha256": RUNTIME_FILES,
-            "model": self.model_connection.model_id,
-            "api_format": str(self.model_connection.model_api_format),
-            "reasoning_effort": self.effort,
-            "max_output_tokens": 131072,
+            "version": VERSION, "source": CONFIG_SOURCE, "machine": machine,
+            "product_sha256": lines[-1],
+            "runtime_sha256": {name: hashlib.sha256((self.product / name).read_bytes()).hexdigest()
+                               for name in RUNTIME_FILES},
+            "provider": connection.provider, "model_override": self.talos_env.get("TALOS_LLM_MODEL"),
+            "config_sha256": hashlib.sha256(catalog.read_bytes()).hexdigest(),
+            "api_format": str(connection.model_api_format),
+            "reasoning_effort_override": self.talos_env.get("TALOS_LLM_REASONING_EFFORT"),
         }, indent=2) + "\n")
 
     async def run(self, instruction, environment, context):
         failure = None
         try:
-            command = self.payload.command(self.environment_logs_dir, "real", instruction,
+            command = self.payload.command(self.environment_logs_dir, "arena", instruction,
                                            include_content=True)
-            result = await environment.exec(command)
+            result = await environment.exec(command, env=self.talos_env)
             if result.return_code:
                 raise RuntimeError(f"Talos exited with code {result.return_code}; inspect agent logs")
         except BaseException as error:
