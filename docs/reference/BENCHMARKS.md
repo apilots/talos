@@ -209,84 +209,20 @@ See the [suite reference](../../talos-bench/README.md) for current commands and 
 
 ## Runta Arena custom agent
 
-Use the [official Arena participation guide](https://arena.frontierharness.org/participate/)
-and [Runta Evaluations](https://dashboard.runta.com/evaluations/new).
-The steps below prepare one adapter and one real smoke evaluation. Creating a
-Gist uploads source; clicking **Smoke evaluation** starts a billable cloud run.
+Use `CustomAgent` for the [Arena participation workflow](https://arena.frontierharness.org/participate/).
+The checkpoint-based `run.sh --backend runta` path is documented separately in
+[Run FrontierHarness v1.1](#run-frontierharness-v11).
 
-### Choose the execution entry
+### Prepare a fixed adapter
 
-| Entry | Use | Product and model configuration |
-| --- | --- | --- |
-| `run.sh frontier-harness@1.1.0 --backend runta` | Reproduce registered v1.1 cases through Talos's checkpoint-based launcher | Prepared Runta checkpoint, matching installed product, named Runta secret and OpenAI catalog model; see [the checkpoint procedure](#run-frontierharness-v11) |
-| `runtime/arena_agent.py` uploaded as `CustomAgent` | Official Evaluations/Arena custom-harness workflow, including its Lite dataset | Fixed released Linux product installed by `setup()`; Harbor supplies the selected model connection |
+Set `VERSION` in `talos-bench/runtime/arena_agent.py` to a published Talos
+release that supports native model environment overrides. v0.1.19 predates
+that support. The adapter uses the official release installer, verifies the
+installed version, and records the native archive digest. The task needs
+compatible Linux AMD64 or ARM64, Python 3, curl and CA certificates.
 
-The Arena entry reuses Bench's CLI execution, usage parsing and ATIF conversion.
-It does not launch `run.sh --backend runta` or require the old checkpoint layout.
-The hosted workflow already provides Harbor and the task environment. Local
-Rust builds, Docker and the Runta CLI are not client prerequisites for using the
-web form; Docker and `uv` are needed for the optional local check below.
-
-Harbor passes the dataset instruction to
-`CustomAgent.run(instruction, environment, context)`. The adapter runs Talos in
-the task working directory and quotes that instruction through the shared Bench
-command helper. Users normally do not construct a Talos CLI command or paste a
-task prompt into the evaluation form.
-
-### Freeze the product, runtime and adapter
-
-Use an authenticated Runta organization with runtime credit and an API-key model
-provider. Prepare the provider's endpoint, credential and supported API format
-in Runta **Secrets**; keep the key out of Git, YAML uploads and Gists. Generating
-the adapter locally requires Python 3 and Git. Creating a Gist with the commands
-below also requires an authenticated GitHub CLI with Gist access.
-
-The adapter downloads the official Talos installation script from the tag
-selected by `VERSION` and runs it with `--version`. The installer selects the
-native archive, verifies the release manifest checksum, and provides the
-stable `talos` launcher. The renderer pins the YAML and Bench runtime to one
-published commit and records their SHA-256 hashes. The checked-in v0.1.19
-archive predates native model environment overrides. Update `VERSION` to a
-release containing the overrides before using this adapter on Runta. Inspect
-the pins in the rendered file without importing or executing it:
-
-```bash
-python3 - <<'PY'
-import ast
-import json
-from pathlib import Path
-
-source = Path("output/arena-upload/custom_agent.py").read_text()
-names = {"VERSION", "RELEASE_BASE", "CONFIG_SOURCE", "CONFIG_FILES"}
-pins = {node.targets[0].id: ast.literal_eval(node.value)
-        for node in ast.parse(source).body
-        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
-        and node.targets[0].id in names}
-print(json.dumps(pins, indent=2))
-PY
-```
-
-Record the release version, native archive hash, runtime and catalog
-source/hashes, and the Gist revision for each run. `setup()`
-checks the installed version and records the installer-verified archive digest.
-Runtime downloads are also hash-checked. The task needs native Linux amd64 or
-arm64, compatible libc, Python 3, curl and CA certificates, plus network access
-for the pinned downloads and chosen model. The existing release targets Debian
-12's glibc 2.36 baseline. See
-[release acceptance](../development/RELEASE.md).
-
-Use a local Linux build to verify changes before updating the released product
-pins. After the release, update `VERSION`, render a new Gist
-revision from the published commit and run an Arena smoke. No product build
-occurs during an Arena trial.
-
-### Select and prepare one adapter file
-
-Render one adapter from a published Talos commit. The renderer pins the
-existing `conf/talos-dev.yaml` profile and shared Bench runtime by commit and
-SHA-256. The adapter stages the YAML byte-for-byte. The development profile
-allows the embedded CLI to run anonymously and shares the shipped DeepSeek and
-Baseten defaults.
+Render from a published commit so the adapter can download the exact runtime
+and anonymous `conf/talos-dev.yaml` profile and verify their hashes:
 
 ```bash
 mkdir -p output/arena-upload
@@ -294,137 +230,51 @@ python3 talos-bench/runtime/render_arena_agent.py --revision HEAD \
   > output/arena-upload/custom_agent.py
 ```
 
-The default Talos provider is `deepseek`. Use `provider=baseten` in Harbor
-agent arguments or render a Baseten adapter with `--provider baseten`
-when the Runta form only accepts an adapter link. Use the exact Baseten
-model slug from the catalog and choose Chat Completions. Runta's **Model
-provider** supplies the endpoint and credential. It is separate from the
-Talos provider selected by the adapter.
+The adapter defaults to native `deepseek`. Select `provider=baseten` in Harbor
+agent arguments, or render with `--provider baseten` when using an adapter
+link. Add the matching API-key provider in Runta **Secrets** with Chat
+Completions and select the exact model ID. For native DeepSeek use
+`deepseek-flash`. For Baseten use the slug declared in the YAML. Record the
+provider and any model alias. Harbor settings override the pinned profile
+through Talos environment variables. Omitted fields retain the profile
+defaults. Harbor's `low` maps to Talos `light`. Baseten documents up to
+`xhigh` for Muse Spark Open. Confirm its Arena setting before a full run.
 
-The adapter passes `TALOS_LLM_PROVIDER`, `TALOS_LLM_MODEL`, `TALOS_LLM_BASE_URL`
-and `TALOS_LLM_REASONING_EFFORT` to the Talos process. The selected provider's
-existing API key variable is loaded from the private runtime dotenv. Talos
-reads the YAML defaults for omitted fields and uses the first catalog model
-when the provider changes without a model override. Harbor's `low` maps to
-Talos `light`. Protocol and model must match the selected
-catalog entry. Muse Spark Open exposes up to `xhigh` per Baseten's public
-documentation. Confirm the Arena settings for that model before a full run.
-
-Check syntax, exact UTF-8 byte size and source hash before uploading:
+Check that the file is valid Python, contains only adapter source, and fits
+Runta's 32,000-byte input limit. Keep credentials in Runta. Create an
+unlisted Gist with just that file and pin the revision:
 
 ```bash
-python3 - <<'PY'
-import ast
-import hashlib
-from pathlib import Path
-
-path = Path("output/arena-upload/custom_agent.py")
-data = path.read_bytes()
-tree = ast.parse(data.decode("utf-8"))
-assert any(isinstance(node, ast.ClassDef) and node.name == "CustomAgent" for node in tree.body)
-assert 0 < len(data) <= 32000, "Runta adapter source must fit 32,000 UTF-8 bytes"
-print(f"bytes={len(data)} sha256={hashlib.sha256(data).hexdigest()}")
-PY
+python3 -m py_compile output/arena-upload/custom_agent.py
+test "$(wc -c < output/arena-upload/custom_agent.py)" -le 32000
+gist_url=$(gh gist create output/arena-upload/custom_agent.py)
+gist_revision=$(gh api "gists/${gist_url##*/}" --jq '.history[0].version')
+printf '%s/%s\n' "$gist_url" "$gist_revision"
 ```
 
-Review that file for credentials. Upload only this Python file, not the working
-directory, model YAML, dotenv, original jobs or logs.
+### Run and retain an official smoke
 
-### Create an unlisted Gist and pin its revision
+1. In [Runta Evaluations](https://dashboard.runta.com/evaluations/new), select
+   `frontier-harness-eval/frontier-harness-eval-lite` and record its resolved
+   version. Use your configured **Model provider** and exact **Model**.
+2. Select **Custom external agent (Python)** and supply the pinned adapter.
+   Set concurrency and attempts to `1`, then start **Smoke evaluation**.
+   Runta supplies the task instruction.
+3. Open the trial and verify the raw reward, verifier logs, CLI exit status
+   and valid `agent/trajectory.json` ATIF. Retain `agent/installation.log`,
+   `agent/arena-provenance.json`, `agent/talos-run.json`, stdout/stderr, native
+   trajectory, transcript and declared artifacts. Check the recorded model,
+   effort, release, configuration and runtime hashes against the run profile.
+4. After smoke acceptance, run the 25 Lite tasks with four attempts per task.
+   Keep verifier scores separate from infrastructure errors and preserve
+   timeout evidence. Export the original job while its Runtime is available.
+   Verify the public dashboard link before sharing, then stop unused Runtimes.
+   Follow the [Arena submission guide](https://github.com/frontier-harness-eval/arena/tree/main/submissions).
 
-`gh gist create` defaults to a secret/unlisted Gist when `--public` is omitted.
-Unlisted means anyone with its link can read it; it is not private credential
-storage. These commands publish only the prepared adapter:
+### Local candidate smoke
 
-```bash
-gist_url=$(gh gist create --desc "Talos Arena fixed-release adapter" \
-  output/arena-upload/custom_agent.py)
-gist_id=${gist_url##*/}
-gist_revision=$(gh api "gists/$gist_id" --jq '.history[0].version')
-adapter_link="$gist_url/$gist_revision"
-printf '%s\n' "$adapter_link"
-gh api "gists/$gist_id/$gist_revision" \
-  --jq '{public, files: (.files | keys)}'
-```
-
-The last output should show `public: false` and exactly `custom_agent.py`.
-Use the printed revision URL, shaped like
-`https://gist.github.com/<owner>/<gist-id>/<revision>`, as **Adapter link**.
-Retain the revision and local file hash with the run. After editing a Gist,
-resolve its new revision and start a distinct run; an unversioned Gist link is
-not a fixed adapter identity. The web alternative is **Create secret gist**
-with this one file, then select the intended entry under **Revisions** and copy
-its revision-specific URL.
-
-### Run one official smoke evaluation
-
-1. Open [New evaluation](https://dashboard.runta.com/evaluations/new) in the
-   intended organization. Give **Evaluation name** an explicit product/model/
-   smoke identifier.
-2. Set **Task dataset** to
-   `frontier-harness-eval/frontier-harness-eval-lite`. This is the Arena's
-   25-task Lite dataset, distinct from the full 62-task v1.1 dataset. Record the
-   resolved version on the evaluation; the published Lite version is v1.0.0.
-3. Select your API-key connection under **Model provider** and the exact
-   **Model** ID it serves. For native DeepSeek, use `deepseek-flash` through
-   a connection configured for Chat Completions. Check that its backing model
-   satisfies the [current official model rules](https://github.com/frontier-harness-eval/arena#methodology).
-   Keep credentials in Runta; neither the model display name nor the Gist
-   supplies them.
-4. Under **Harness type**, choose **Custom**, then paste the pinned Gist URL
-   into **Adapter link**. The file exports `CustomAgent`; no Talos installation
-   command or task instruction needs to be pasted into this form.
-5. Expand **Advanced options**. For this smoke, set **Concurrent tasks** to
-   `1` and **Attempts per task** to `1`. The adapter reads its default effort from the catalog when
-   Harbor supplies no override.
-6. Click **Smoke evaluation**, which runs one task. Do not click **Start
-   evaluation** until the smoke's installation, execution and evidence pass
-   the checks below. Smoke is a real cloud/model run, not a free local test.
-
-The official full protocol is 25 tasks with four attempts per task. When ready
-and authorized, create the full evaluation with **Attempts per task** set to
-`4`; choose supported concurrency separately and verify that all 100 trials
-are configured. Do not carry the smoke's one-attempt setting into a claimed
-full result, or combine attempts from different product/runtime/Gist revisions.
-
-### Inspect the official smoke and retain evidence
-
-Open the evaluation detail and **Open Dashboard**. Check the task trial's
-original Harbor job, not only the evaluation's **Completed** label. Within each
-Harbor trial directory, retain:
-
-| Relative path | Acceptance check |
-| --- | --- |
-| `result.json`; `verifier/reward.txt` or `reward.json`; `verifier/test-stdout.txt` | Original numerical reward and grading logs exist; keep exception information independently. A valid zero shows grading occurred, not that the task passed. Investigate a failing smoke before scheduling the full evaluation |
-| `agent/installation.log`; `agent/arena-provenance.json` | Installed version, native architecture, product hash, runtime source/hashes, profile hash, requested overrides and format match the frozen adapter |
-| `agent/talos-run.json`; `agent/talos.stdout.txt`; `agent/talos.stderr.txt` | CLI completion/exit, elapsed time and reported usage are accounted for; installation, provider and execution failures are distinguishable |
-| `agent/trajectory.json` | Valid ATIF v1.8 with the original instruction, recorded calls/observations and known usage. Incomplete execution is marked, not represented as a normal successful run |
-| `agent/talos-trajectory.json`; `agent/talos-transcript.json`; declared task artifacts | Native evidence and expected submissions are retained when produced; absent outputs remain explicitly missing |
-
-For the initial smoke, expect one finished trial, no setup/connection/export
-error and a normal execution path. Confirm ATIF tool-call/observation linkage
-and reconcile known token totals. Verify the effective model in the native
-trajectory and resolve an omitted effort against the pinned YAML. A full
-evaluation can contain
-`AgentTimeoutError` trials: the official rules still grade their saved outputs;
-preserve that timeout separately from the reward. Never fabricate missing
-usage or interpret an interrupted request as free.
-
-Export the original job and record the Gist revision before shutting down the
-evaluation Runtime. Check **Public Dashboard link → Enable public link** only
-when ready to share results. Verify the intended evidence link's accessibility;
-enabling it does not guarantee that a runtime-backed dashboard remains readable
-after shutdown. Retain the downloaded evidence and stop unused Runtimes rather
-than leaving them billable to keep a page open.
-
-The [official submission guide](https://github.com/frontier-harness-eval/arena/tree/main/submissions)
-uses a public evaluation link and a PR adding one submission file per run; an
-issue is also supported. Follow that guide after reviewing a complete run.
-Creating an evaluation or producing this adapter does not submit a result.
-
-### Optional local check before the official smoke
-
-With native Docker and `uv` available, build and exercise both provider routes:
+Use native Docker and `uv` to verify the official installer with a local
+release mirror and loopback model:
 
 ```bash
 docker buildx build -f talos-bench/runtime/build.Dockerfile \
@@ -435,16 +285,6 @@ uv run --python 3.12 --with harbor==0.25.0 \
   python talos-bench/runtime/arena_smoke.py --product .tmp/arena-product --provider baseten
 ```
 
-Both local checks use the official installer with a local release mirror and
-a controlled loopback model in Debian 12. The DeepSeek check leaves model and
-effort unset. The Baseten check supplies a model and `max`. Both checks exercise
-the credential, endpoint, tool round trip, usage and ATIF.
-The default evidence directory is a fresh `output/arena/hosted-smoke/<id>/`;
-inspect `summary.json`, `model-server.log` and `trial/agent/`. An explicit
-`--output` must name a new directory.
-
-This local check tests the checked-in entry's default behavior; it does not
-load a generated Gist or a revised profile automatically. Review and test those
-changes separately, then perform the real one-task smoke above before a full
-evaluation. Portable release acceptance separately tests the same package in
-the minimum and newer Linux runtime environments.
+Inspect `summary.json`, `model-server.log` and `trial/agent/` in the new
+directory under `output/arena/hosted-smoke/`. The mock checks installation,
+connection settings, tool continuation, usage and ATIF.
