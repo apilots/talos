@@ -279,6 +279,10 @@ export function parseTimelineEvent(value: unknown): TimelineEvent {
   return record;
 }
 
+const gitPlacementActions: Record<import("./generated/app-protocol").GitPlacementAction, true> = {
+  branch: true, worktree: true, bind: true, remove: true, checkout: true,
+};
+
 function validateSystemNotice(notice: import("./generated/app-protocol").AgentSystemNotice): void {
   if (!notice || !["info", "warning", "error"].includes(notice.level)) throw new Error("Invalid Talos notice level.");
   if (notice.content?.type === "error") {
@@ -297,7 +301,7 @@ function validateSystemNotice(notice: import("./generated/app-protocol").AgentSy
   } else if (notice.content?.type === "gitPlacement") {
     const data = notice.content.data;
     const status = data?.status;
-    if (typeof data?.operationId !== "string" || !["branch", "worktree"].includes(data.action) || !status) {
+    if (typeof data?.operationId !== "string" || typeof data.action !== "string" || !Object.hasOwn(gitPlacementActions, data.action) || !status) {
       throw new Error("Invalid Talos Git placement notice.");
     }
     if (status.kind === "failed") {

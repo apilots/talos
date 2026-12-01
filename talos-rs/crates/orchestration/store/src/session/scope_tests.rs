@@ -42,7 +42,6 @@ fn record(
         conf: SessionConf::default(),
         workspace_id: "workspace-alpha".to_string(),
         project_id,
-        worktree_binding: None,
         current_directory,
         pinned: false,
     }

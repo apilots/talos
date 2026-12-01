@@ -153,6 +153,10 @@ persistence timestamps remain native values; rebinding never restamps them.
 The integration's shared checkpoint Store module owns snapshot/version reads,
 durable ACK persistence and retained-scope copying.
 
+Worktree checkout ownership is execution-machine-local state in the Worker ledger.
+Product Session records and Sync Session snapshots do not carry a duplicate binding.
+This business payload change leaves the generic Loro replica schema at version 2.
+
 ### A surviving replica restoring a new Hub
 
 A verified account may replace its old Hub association with a fresh scope.

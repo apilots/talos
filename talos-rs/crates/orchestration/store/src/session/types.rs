@@ -39,8 +39,6 @@ pub struct SessionRecord {
     #[serde(default)]
     pub current_directory: Option<PathBuf>,
     #[serde(default)]
-    pub worktree_binding: Option<talos_types::SessionWorktreeBinding>,
-    #[serde(default)]
     pub pinned: bool,
 }
 

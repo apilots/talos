@@ -17,7 +17,9 @@ rendering is outside the harness; exact URL/policy branches have deterministic
 frontend unit coverage. A Desktop Turn uses a chat message to bind an existing
 linked worktree under the same Project. It opens a worktree Markdown file from
 both an inline-code reference and an explicit link in the right pane. It also opens
-an absolute path in the main checkout. After the linked checkout is removed,
+an absolute path in the main checkout. An HTML document opened by its absolute
+worktree path must load its relative stylesheet and image inside the isolated
+Preview resource scope. After the linked checkout is removed,
 refreshing its relative file reports the missing directory, while refreshing
 the main-checkout file still succeeds. Live Computer media remains covered by
 group 23 Browser Worker scenarios; Computer lifecycle and original session image

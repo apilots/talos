@@ -105,10 +105,22 @@ fn worktree_results_preserve_binding_occupancy_and_removal_flags() {
             session_id: Some("session".into()),
         }],
     });
-    let encoded = pb::WorktreeOperationResponse {
-        update: Some(encode_worktree_update(result.clone()).unwrap()),
-    };
-    let encoded =
-        pb::WorktreeOperationResponse::decode(encoded.encode_to_vec().as_slice()).unwrap();
-    assert_eq!(decode_worktree_update(encoded).unwrap(), result);
+    for result in [
+        result,
+        WorktreeUpdate::Notice(GitPlacementNotice {
+            operation_id: "checkout".into(),
+            action: GitPlacementAction::Checkout,
+            status: GitPlacementStatus::Succeeded {
+                branch: "main".into(),
+                checkout: None,
+            },
+        }),
+    ] {
+        let encoded = pb::WorktreeOperationResponse {
+            update: Some(encode_worktree_update(result.clone()).unwrap()),
+        };
+        let encoded =
+            pb::WorktreeOperationResponse::decode(encoded.encode_to_vec().as_slice()).unwrap();
+        assert_eq!(decode_worktree_update(encoded).unwrap(), result);
+    }
 }

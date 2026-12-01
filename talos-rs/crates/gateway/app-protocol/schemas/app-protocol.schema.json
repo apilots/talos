@@ -8075,6 +8075,7 @@
     },
     "GitPlacementAction": {
       "enum": [
+        "checkout",
         "branch",
         "worktree",
         "bind",

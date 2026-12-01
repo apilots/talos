@@ -397,6 +397,7 @@ enum GitPlacementAction {
   GIT_PLACEMENT_ACTION_WORKTREE = 2;
   GIT_PLACEMENT_ACTION_BIND = 3;
   GIT_PLACEMENT_ACTION_REMOVE = 4;
+  GIT_PLACEMENT_ACTION_CHECKOUT = 5;
 }
 message GitPlacementSucceeded { string branch = 1; optional string checkout = 2; }
 message GitPlacementNotice {

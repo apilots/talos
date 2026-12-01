@@ -93,7 +93,6 @@ pub(crate) fn session_record() -> SessionRecord {
         usage: SessionUsage::default(),
         conf: SessionConf::default(),
         project_id: None,
-        worktree_binding: None,
         current_directory: None,
         pinned: false,
     }

@@ -397,6 +397,57 @@ async fn worker_worktree_binding_survives_reopen_and_scopes_preview() {
         .await
         .unwrap();
     assert_eq!(content.data.as_ref(), b"# Worktree plan");
+
+    let relative = reopened
+        .prepare_file_preview(
+            &actor,
+            session_path(session_id, std::path::Path::new("plan.md")),
+        )
+        .await
+        .unwrap();
+    std::fs::rename(checkout.join(".git"), checkout.join("saved-git")).unwrap();
+    let retained = reopened
+        .read_file_preview(
+            &actor,
+            FilePreviewReadRequest {
+                preview_id: relative.preview_id,
+                resource_path: relative.entry_path,
+                offset: 0,
+                limit: 1024,
+            },
+        )
+        .await
+        .unwrap();
+    std::fs::rename(checkout.join("saved-git"), checkout.join(".git")).unwrap();
+    assert_eq!(retained.data.as_ref(), b"# Worktree plan");
+
+    std::fs::write(
+        checkout.join("index.html"),
+        "<link rel=stylesheet href=style.css>",
+    )
+    .unwrap();
+    std::fs::write(checkout.join("style.css"), "body { color: red; }").unwrap();
+    let document = reopened
+        .prepare_file_preview(
+            &actor,
+            session_path(session_id, &checkout.join("index.html")),
+        )
+        .await
+        .unwrap();
+    let asset = reopened
+        .read_file_preview(
+            &actor,
+            FilePreviewReadRequest {
+                preview_id: document.preview_id,
+                resource_path: "style.css".into(),
+                offset: 0,
+                limit: 1024,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(asset.data.as_ref(), b"body { color: red; }");
+
     #[cfg(unix)]
     std::os::unix::fs::symlink(repository.join("plan.md"), checkout.join("escape.md")).unwrap();
     for outside in [

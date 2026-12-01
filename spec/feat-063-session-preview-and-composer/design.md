@@ -189,7 +189,14 @@ Tool progress and results follow the existing execution Timeline.
 
 ### Occupancy and removal
 
-The Worker execution store is authoritative. Checkout ownership is unique by
+Binding snapshots read the Worker ledger without the mutation lock or Git
+subprocesses. Per-tool cwd lookup and existing Preview grant checks use this
+snapshot. Preview opens and Turn admission validate the saved registration at
+the owning boundary; mutations also revalidate it. Explicit checkout inspection
+and list requests may invoke Git, but do not take the mutation lock.
+
+The Worker execution store is authoritative. Product Session records and Sync
+snapshots do not duplicate these execution-machine-local bindings. Checkout ownership is unique by
 canonical filesystem path within this Worker. A persisted Session binding owns
 the checkout even when that Session is idle. The same Session may reuse its own
 checkout. A different Session receives a typed conflict. Bind and remove share
@@ -260,7 +267,8 @@ HTTP, SDK and Worker transport as applicable.
 
 Use the existing [Timeline notice publisher](../../talos-rs/crates/orchestration/service/src/timeline/event_log.rs)
 and [system notice renderer](../../talos-app/web/src/widgets/message-list/SystemNotice.tsx)
-for named branch creation and linked worktree creation. The Session placement
+for named branch creation and linked worktree creation. Existing-branch checkout
+uses a distinct checkout action and switching copy, never creation copy. The Session placement
 owner publishes a started notice when creation begins and one terminal notice
 when it succeeds or fails. The success notice reports the branch and, for
 worktree mode, the checkout path after the Session binding has been persisted.

@@ -58,6 +58,7 @@ pub fn encode_git_placement(value: GitPlacementNotice) -> pb::GitPlacementNotice
     pb::GitPlacementNotice {
         operation_id: value.operation_id,
         action: match value.action {
+            GitPlacementAction::Checkout => pb::GitPlacementAction::Checkout as i32,
             GitPlacementAction::Branch => pb::GitPlacementAction::Branch as i32,
             GitPlacementAction::Worktree => pb::GitPlacementAction::Worktree as i32,
             GitPlacementAction::Bind => pb::GitPlacementAction::Bind as i32,
@@ -78,6 +79,7 @@ pub fn encode_git_placement(value: GitPlacementNotice) -> pb::GitPlacementNotice
 pub fn decode_git_placement(value: pb::GitPlacementNotice) -> TalosResult<GitPlacementNotice> {
     use pb::git_placement_notice::Status;
     let action = match pb::GitPlacementAction::try_from(value.action) {
+        Ok(pb::GitPlacementAction::Checkout) => GitPlacementAction::Checkout,
         Ok(pb::GitPlacementAction::Branch) => GitPlacementAction::Branch,
         Ok(pb::GitPlacementAction::Worktree) => GitPlacementAction::Worktree,
         Ok(pb::GitPlacementAction::Bind) => GitPlacementAction::Bind,

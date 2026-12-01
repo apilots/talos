@@ -71,6 +71,7 @@ def exercise_git_composer(page, token, home, model, node):
     choose_branch('fixture', 'main')
     send('Switch to the selected checkout.')
     expect(workspace.get_by_role('heading', name='Fixture branch notes')).to_be_visible(timeout=45_000)
+    expect(page.get_by_text('Switched to branch fixture.', exact=True)).to_be_visible()
     require(git(repository, 'branch', '--show-current') == 'fixture', 'Branch mode did not switch the selected checkout')
 
     open_settings()

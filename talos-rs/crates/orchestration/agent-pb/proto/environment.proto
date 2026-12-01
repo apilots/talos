@@ -177,6 +177,7 @@ message WorkerWorktreeOperation {
     bool list = 6;
     PlaceGitCheckoutParams place = 7;
     RemoveWorktree remove = 8;
+    bool verify = 9;
   }
 }
 message RemoveWorktree { string checkout = 1; bool delete_branch = 2; }

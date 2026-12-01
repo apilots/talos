@@ -70,7 +70,6 @@ impl SessionStore for MockSessionStore {
             conf: SessionConf::default(),
             workspace_id: "default".to_string(),
             project_id: None,
-            worktree_binding: None,
             current_directory: None,
             pinned: false,
         }))

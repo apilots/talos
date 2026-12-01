@@ -40,7 +40,6 @@ fn record(id: &str) -> SessionRecord {
         usage: Default::default(),
         conf: Default::default(),
         project_id: None,
-        worktree_binding: None,
         current_directory: None,
         pinned: false,
     }

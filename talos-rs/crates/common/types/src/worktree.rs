@@ -38,6 +38,7 @@ pub enum WorktreeAction {
 )]
 pub enum WorktreeCommand {
     Read,
+    Verify,
     List,
     Place {
         placement: GitPlacement,
@@ -120,6 +121,7 @@ pub struct GitPlacementNotice {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum GitPlacementAction {
+    Checkout,
     Branch,
     Worktree,
     Bind,

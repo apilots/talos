@@ -125,20 +125,19 @@ impl TalosService {
                     workspace_id: Some(saved.workspace.workspace_id),
                 };
                 let path = std::path::PathBuf::from(path);
-                let (directory, scope) = if path.is_absolute() {
-                    (
-                        self.sessions
-                            .resolve_absolute_preview_scope(&session)
-                            .await?,
-                        SessionPreviewScope::Absolute,
-                    )
+                let binding = if path.is_absolute() {
+                    self.sessions.worker_worktree_snapshot(&session).await?
                 } else {
-                    let binding = self.sessions.worker_worktree_binding(&session).await?;
-                    let directory = match &binding {
-                        Some(binding) => Some(binding.checkout_root.clone()),
-                        None => self.sessions.resolve_unbound_directory(&session).await?,
-                    };
-                    (directory, SessionPreviewScope::Relative(binding))
+                    self.sessions.worker_worktree_binding(&session).await?
+                };
+                let directory = match &binding {
+                    Some(binding) => Some(binding.checkout_root.clone()),
+                    None => self.sessions.resolve_unbound_directory(&session).await?,
+                };
+                let scope = if path.is_absolute() {
+                    SessionPreviewScope::Absolute
+                } else {
+                    SessionPreviewScope::Relative(binding)
                 };
                 let root = directory.unwrap_or(saved.workspace.root);
                 let resource = environment
@@ -372,7 +371,7 @@ impl TalosService {
     ) -> TalosResult<()> {
         let session = self.access.load_session(actor, session_id).await?;
         if let SessionPreviewScope::Relative(authorized) = scope {
-            let current = self.sessions.worker_worktree_binding(&session).await?;
+            let current = self.sessions.worker_worktree_snapshot(&session).await?;
             if *authorized != current {
                 return Err(TalosError::new(
                     ErrorCode::PermissionDenied,

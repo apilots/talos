@@ -589,7 +589,6 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
             conf: Default::default(),
             project_id: None,
             current_directory: Some(directory.path().to_owned()),
-            worktree_binding: None,
             pinned: false,
         })
         .await

@@ -259,3 +259,69 @@ async fn removal_checks_occupancy_and_dirty_state_and_preserves_the_branch() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn checkout_notices_do_not_claim_to_create_a_branch() {
+    let f = Fixture::new().await;
+    git(&f.repository, &["branch", "existing"]).await.unwrap();
+    let (_, notices) = execute(
+        &f.owner,
+        f.request(
+            "first",
+            WorktreeCommand::Place {
+                placement: GitPlacement::CheckoutBranch {
+                    name: "existing".into(),
+                },
+            },
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(notices
+        .iter()
+        .all(|notice| notice.action != GitPlacementAction::Branch));
+}
+
+#[tokio::test]
+async fn snapshot_and_list_reads_do_not_wait_for_the_mutation_guard() {
+    let f = Fixture::new().await;
+    let _guard = f.owner.execution_guard().await;
+    for command in [WorktreeCommand::Read, WorktreeCommand::List] {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            execute(&f.owner, f.request("first", command)),
+        )
+        .await
+        .expect("reads must not wait for another Session's mutation")
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn snapshots_do_not_revalidate_git_registration_but_open_boundaries_do() {
+    let f = Fixture::new().await;
+    let (created, _) = execute(&f.owner, f.request("first", create()))
+        .await
+        .unwrap();
+    let binding = created.binding.unwrap();
+    tokio::fs::rename(
+        binding.checkout_root.join(".git"),
+        binding.checkout_root.join("saved-git"),
+    )
+    .await
+    .unwrap();
+    let _guard = f.owner.execution_guard().await;
+    let (snapshot, _) = execute(&f.owner, f.request("first", WorktreeCommand::Read))
+        .await
+        .unwrap();
+    assert_eq!(snapshot.binding, Some(binding.clone()));
+    assert_eq!(
+        f.owner.current_checkout("alice", "first").await.unwrap(),
+        Some(binding.checkout_root)
+    );
+    assert!(
+        execute(&f.owner, f.request("first", WorktreeCommand::Verify))
+            .await
+            .is_err()
+    );
+}

@@ -19,6 +19,8 @@ export const composerResources = {
       cloudTalo: "Cloud Talo",
     },
     gitPlacement: {
+      checkoutStarted: "Switching branch…",
+      checkoutSucceeded: "Switched to branch {{branch}}.",
       branchStarted: "Creating branch…",
       worktreeStarted: "Creating worktree…",
       bindStarted: "Binding worktree…",
@@ -194,6 +196,8 @@ export const composerResources = {
       cloudTalo: "Cloud Talo",
     },
     gitPlacement: {
+      checkoutStarted: "\u5207\u6362\u5206\u652f\u4e2d\u2026",
+      checkoutSucceeded: "\u5df2\u5207\u6362\u5230\u5206\u652f {{branch}}\u3002",
       branchStarted: "\u6b63\u5728\u521b\u5efa\u5206\u652f\u2026",
       worktreeStarted: "\u6b63\u5728\u521b\u5efa worktree\u2026",
       bindStarted: "\u6b63\u5728\u7ed1\u5b9a worktree\u2026",

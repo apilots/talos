@@ -93,7 +93,7 @@ impl WorkerWorktreeService {
                             .is_some_and(|turn| turn.turn_id == caller.turn_id) => {}
                 None if matches!(
                     request.command,
-                    WorktreeCommand::Read | WorktreeCommand::List
+                    WorktreeCommand::Read | WorktreeCommand::Verify | WorktreeCommand::List
                 ) || state
                     .as_ref()
                     .is_none_or(|state| state.active_turn.is_none()) => {}
@@ -109,7 +109,7 @@ impl WorkerWorktreeService {
         }
         if !matches!(
             request.command,
-            WorktreeCommand::Read | WorktreeCommand::List
+            WorktreeCommand::Read | WorktreeCommand::Verify | WorktreeCommand::List
         ) {
             for active in self.store.active_worktree_contexts().await? {
                 match active.tree_identity {
@@ -138,14 +138,30 @@ impl WorkerWorktreeService {
         request: WorktreeRequest,
         updates: &mpsc::Sender<TalosResult<WorktreeUpdate>>,
     ) -> TalosResult<()> {
-        let _mutation = self.mutation.lock().await;
+        let _mutation = if matches!(
+            request.command,
+            WorktreeCommand::Read | WorktreeCommand::Verify | WorktreeCommand::List
+        ) {
+            None
+        } else {
+            Some(self.mutation.lock().await)
+        };
         self.authorize(user, &request).await?;
-        let binding = self.binding(user, &request.session_id).await?;
+        let binding = if matches!(request.command, WorktreeCommand::Read) {
+            self.store
+                .worktree_binding(user, &request.session_id)
+                .await?
+        } else {
+            self.binding(user, &request.session_id).await?
+        };
         let directory = binding
             .as_ref()
             .map(|binding| binding.checkout_root.clone())
             .or(request.directory.clone());
-        if matches!(request.command, WorktreeCommand::Read) {
+        if matches!(
+            request.command,
+            WorktreeCommand::Read | WorktreeCommand::Verify
+        ) {
             send(
                 updates,
                 WorktreeUpdate::Completed(WorktreeResult {
@@ -216,8 +232,10 @@ impl WorkerWorktreeService {
                 let source = git_identity(&directory).await?;
                 let action = match &request.command {
                     WorktreeCommand::Place {
-                        placement:
-                            GitPlacement::CheckoutBranch { .. } | GitPlacement::CreateBranch { .. },
+                        placement: GitPlacement::CheckoutBranch { .. },
+                    } => GitPlacementAction::Checkout,
+                    WorktreeCommand::Place {
+                        placement: GitPlacement::CreateBranch { .. },
                     } => GitPlacementAction::Branch,
                     WorktreeCommand::Place {
                         placement: GitPlacement::CreateWorktree { .. },
@@ -226,7 +244,9 @@ impl WorkerWorktreeService {
                         placement: GitPlacement::BindWorktree { .. },
                     } => GitPlacementAction::Bind,
                     WorktreeCommand::Remove { .. } => GitPlacementAction::Remove,
-                    WorktreeCommand::Read | WorktreeCommand::List => unreachable!(),
+                    WorktreeCommand::Read | WorktreeCommand::Verify | WorktreeCommand::List => {
+                        unreachable!()
+                    }
                 };
                 let removal = if let WorktreeCommand::Remove { checkout, .. } = &request.command {
                     let target = linked_checkout(checkout).await?;
@@ -367,7 +387,9 @@ impl WorkerWorktreeService {
                     .worktree_binding(user, &request.session_id)
                     .await?
             }
-            WorktreeCommand::Read | WorktreeCommand::List => unreachable!(),
+            WorktreeCommand::Read | WorktreeCommand::Verify | WorktreeCommand::List => {
+                unreachable!()
+            }
         };
         Ok(WorktreeResult {
             binding,
@@ -455,7 +477,8 @@ impl WorkerWorktreeService {
         session_id: &str,
     ) -> TalosResult<Option<PathBuf>> {
         Ok(self
-            .binding(user_id, session_id)
+            .store
+            .worktree_binding(user_id, session_id)
             .await?
             .map(|binding| binding.checkout_root))
     }

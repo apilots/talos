@@ -173,7 +173,12 @@ async fn requested_branch_placement_updates_the_session_checkout_on_send() {
         .load_session(&actor, "typed-branch-placement")
         .await
         .unwrap();
-    assert!(record.worktree_binding.is_none());
+    assert!(service
+        .sessions
+        .worker_worktree_snapshot(&record)
+        .await
+        .unwrap()
+        .is_none());
     let (notices, starts_with_notice) = git_timeline(&service, &record.id).await;
     assert!(matches!(notices.as_slice(), [
         talos_agent_api::GitPlacementStatus::Started,
@@ -290,6 +295,15 @@ async fn worker_receipt_recovers_a_missing_product_result_notice() {
             .start_turn(&actor, request_source(), request.clone(), Some(key.into()))
             .await
             .unwrap_err();
+        storage
+            .execute("DROP TRIGGER fail_placement_result", &[])
+            .await
+            .unwrap();
+
+        service
+            .start_turn(&actor, request_source(), request, Some(key.into()))
+            .await
+            .unwrap();
         let checkout = service
             .read_git_checkout(
                 &actor,
@@ -302,18 +316,15 @@ async fn worker_receipt_recovers_a_missing_product_result_notice() {
             .await
             .unwrap()
             .checkout
-            .expect("the first attempt bound its worktree")
+            .expect("the retry bound its worktree")
             .checkout_root;
         assert_ne!(checkout, repository.to_str().unwrap());
-        storage
-            .execute("DROP TRIGGER fail_placement_result", &[])
-            .await
-            .unwrap();
-
-        service
-            .start_turn(&actor, request_source(), request, Some(key.into()))
-            .await
-            .unwrap();
+        assert_eq!(
+            git(&repository, &["worktree", "list", "--porcelain"])
+                .matches("worktree ")
+                .count(),
+            2
+        );
         let (notices, _) = git_timeline(&service, session_id).await;
         assert!(matches!(notices.as_slice(), [
         GitPlacementStatus::Started,

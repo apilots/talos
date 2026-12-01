@@ -10,6 +10,7 @@ pub fn encode_worktree_request(
     use pb::worker_worktree_operation::Action;
     let action = match request.command {
         WorktreeCommand::Read => Action::Read(true),
+        WorktreeCommand::Verify => Action::Verify(true),
         WorktreeCommand::List => Action::List(true),
         WorktreeCommand::Place { placement } => {
             Action::Place(wire::encode_worktree_placement(placement)?)
@@ -41,6 +42,7 @@ pub fn decode_worktree_request(
     use pb::worker_worktree_operation::Action;
     let command = match request.action.ok_or_else(wire::invalid)? {
         Action::Read(true) => WorktreeCommand::Read,
+        Action::Verify(true) => WorktreeCommand::Verify,
         Action::List(true) => WorktreeCommand::List,
         Action::Place(value) => WorktreeCommand::Place {
             placement: wire::decode_worktree_placement(value)?,
@@ -49,7 +51,9 @@ pub fn decode_worktree_request(
             checkout: value.checkout.into(),
             delete_branch: value.delete_branch,
         },
-        Action::Read(false) | Action::List(false) => return Err(wire::invalid()),
+        Action::Read(false) | Action::List(false) | Action::Verify(false) => {
+            return Err(wire::invalid())
+        }
     };
     Ok(WorktreeRequest {
         session_id: request.session_id,

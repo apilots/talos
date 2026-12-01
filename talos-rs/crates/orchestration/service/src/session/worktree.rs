@@ -31,9 +31,26 @@ impl SessionService {
         &self,
         record: &SessionRecord,
     ) -> TalosResult<Option<talos_types::SessionWorktreeBinding>> {
+        self.read_worktree_binding(record, WorktreeCommand::Verify)
+            .await
+    }
+
+    pub(crate) async fn worker_worktree_snapshot(
+        &self,
+        record: &SessionRecord,
+    ) -> TalosResult<Option<talos_types::SessionWorktreeBinding>> {
+        self.read_worktree_binding(record, WorktreeCommand::Read)
+            .await
+    }
+
+    async fn read_worktree_binding(
+        &self,
+        record: &SessionRecord,
+        command: WorktreeCommand,
+    ) -> TalosResult<Option<talos_types::SessionWorktreeBinding>> {
         use futures_util::StreamExt;
         let mut updates = self
-            .worktree_updates(record, WorktreeCommand::Read, String::new())
+            .worktree_updates(record, command, String::new())
             .await?;
         while let Some(update) = updates.next().await {
             if let talos_types::WorktreeUpdate::Completed(result) = update? {

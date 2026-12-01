@@ -53,7 +53,6 @@ fn session_record() -> SessionRecord {
         usage: SessionUsage::default(),
         conf: SessionConf::default(),
         project_id: None,
-        worktree_binding: None,
         current_directory: None,
         pinned: false,
     }
@@ -557,6 +556,16 @@ async fn private_reference_upgrade_preserves_receipts_and_accepts_canonical_over
     run_migrations(db.pool(), &test_migrations_dir())
         .await
         .unwrap();
+    // Restart at the migration boundary so cached SELECT metadata uses the new schema.
+    drop(s);
+    db.pool().close().await;
+    drop(db);
+    let db = Arc::new(
+        SqliteStorage::new_with_max_connections(dir.path().join("legacy.db").to_str().unwrap(), 1)
+            .await
+            .unwrap(),
+    );
+    let s = DatabaseSessionStore::new(db.clone()).await.unwrap();
     let commit = s
         .project_worker_events(params(events.clone()))
         .await
