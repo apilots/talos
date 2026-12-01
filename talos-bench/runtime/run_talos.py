@@ -56,6 +56,14 @@ def stop_run(logs, run_id):
         if script in args and b"--stop" not in args and b"--run-id" in args:
             if args[args.index(b"--run-id") + 1] == run_id.encode():
                 roots.append((pid, identity))
+    stopped = stop_processes(roots)
+    (logs / "cancellation.json").write_text(json.dumps({
+        "run_id": run_id, "stopped_pids": [pid for pid, _ in stopped],
+        "signal": "SIGKILL", "live_processes": [],
+    }, indent=2) + "\n")
+
+
+def stop_processes(roots, *, owner=None):
     stopped = []
     pending = roots[:]
     deadline = time.monotonic() + 5
@@ -63,6 +71,8 @@ def stop_run(logs, run_id):
         if not pending:
             frozen = {(pid, info[1]) for pid, info in stopped}
             parents = {pid for pid, _ in stopped}
+            if owner is not None:
+                parents.add(owner)
             pending = [(pid, info) for pid, info in process_snapshot().items()
                        if info[0] in parents and (pid, info[1]) not in frozen and info[2] != "Z"]
             if not pending:
@@ -101,10 +111,7 @@ def stop_run(logs, run_id):
         if time.monotonic() >= deadline:
             raise RuntimeError(f"Bench cancellation left live processes: {alive}")
         time.sleep(0.02)
-    (logs / "cancellation.json").write_text(json.dumps({
-        "run_id": run_id, "stopped_pids": [pid for pid, _ in stopped],
-        "signal": "SIGKILL", "live_processes": [],
-    }, indent=2) + "\n")
+    return stopped
 
 
 def capture_patch(destination, baseline, index):
@@ -396,8 +403,14 @@ def main(*, resources=PRODUCT, observe=None):
         llm = json.loads((PRODUCT / "model.json").read_text()) if options.mode == "real" else None
         configuration = nullcontext(llm)
         secret = PRODUCT / "model.env"
-    with configuration as llm:
-        return run(options, llm, secret, resources=resources, observe=observe)
+    try:
+        with configuration as llm:
+            return run(options, llm, secret, resources=resources, observe=observe)
+    finally:
+        if options.run_id:
+            # The stop request can arrive after the CLI returns. Reap adopted
+            # descendants while the runner still owns them.
+            stop_processes([], owner=os.getpid())
 
 
 if __name__ == "__main__":
