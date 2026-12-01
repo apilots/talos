@@ -27,22 +27,26 @@ Set `TALOS_BENCH_TASKS` to a selectable case ID from the chosen version. The 2.0
 
 ## Run with a configured model
 
-Select a catalog key and point the runner at an existing Talos config and dotenv. The provider's API key must use a `${TALOS_...}` reference in that config.
+The local launcher applies CLI flags over the corresponding Bench environment
+variables. Supply the selected provider's `${TALOS_...}` key through
+`TALOS_BENCH_DOTENV` or the environment.
+
+| Flag | Environment variable | Behavior when omitted |
+| --- | --- | --- |
+| `--config YAML` | `TALOS_BENCH_CONFIG` | Read the product's `conf/talos.yaml`. |
+| `--provider ID` | `TALOS_BENCH_PROVIDER` | Use the provider in `--model provider:model` or the catalog default. Conflicting explicit providers are rejected. |
+| `--model ID` | `TALOS_BENCH_MODEL` | Use the catalog's default model. If switching providers, use that provider's first entry. |
+| `--base-url URL` | `TALOS_BENCH_BASE_URL` | Use the catalog endpoint. Without a dotenv file, a provider-specific `*_BASE_URL` can supply it. |
+| `--reasoning-effort LEVEL` | `TALOS_BENCH_REASONING_EFFORT` | Use the selected model's catalog effort. The launcher accepts `light`, `medium`, `high`, `xhigh`, and `max` on models that support them. |
 
 ```bash
-export TALOS_BENCH_MODEL=openai:gpt-6.1-terra
-export TALOS_BENCH_CONFIG=/path/to/talos/conf/talos.yaml
-export TALOS_BENCH_DOTENV=/path/to/talos/.env
-./talos-bench/run.sh terminal-bench
+TALOS_BENCH_DOTENV=/path/to/talos/.env ./talos-bench/run.sh terminal-bench@2.0 \
+  --config conf/talos.yaml --provider deepseek --model deepseek-flash \
+  --reasoning-effort max
 ```
 
-The local launcher accepts `--config`, `--provider`, `--model`, `--base-url`,
-and `--reasoning-effort` (including `max` on supported models). `--model`
-accepts either `provider:model` or a model ID for the selected provider.
-Switching providers without a model selects the new provider's first entry. Other
-omitted values use the catalog defaults. Supply credentials in the environment
-or via `TALOS_BENCH_DOTENV`. An explicit effort takes precedence over
-`TALOS_BENCH_REASONING_EFFORT`.
+For `--backend runta`, use the [checkpoint configuration](#run-frontierharness-v11).
+It takes an OpenAI catalog model from the checkpoint and a named Runta secret.
 
 Use `TALOS_BENCH_AGENT_ENV` with one `KEY=VALUE` per line for non-secret agent runtime options. The launcher passes these options through Harbor or Pier's `--agent-env` to the Talos process. Provider credentials use the configured dotenv path.
 
@@ -215,12 +219,12 @@ python3 talos-bench/runtime/render_arena_agent.py --revision HEAD \
   > output/arena-upload/custom_agent.py
 ```
 
-The adapter defaults to `deepseek` with `deepseek-flash`. For Baseten, render
-with `--provider baseten` or pass `provider=baseten` in Harbor and select the
-exact catalog slug. Keep the matching API key in Runta **Secrets** and use
-Chat Completions. Talos applies supplied model settings over the profile.
-Confirm Muse Spark Open's effort before a full run. Baseten documents `xhigh`
-as its highest setting.
+| Arena setting | Talos behavior |
+| --- | --- |
+| `provider` | Defaults to native `deepseek`. Pass `provider=baseten` in Harbor or render with `--provider baseten` for an adapter link. A recognized provider prefix in the model name must match. |
+| Model | Use `deepseek-flash` or the exact Baseten slug from `conf/talos-dev.yaml`. If omitted, Talos uses the profile model or the first entry when switching providers. |
+| Base URL and API key | Use the selected Chat Completions connection in Runta **Secrets**. A supplied URL overrides the profile. The key is loaded through the selected provider's private dotenv variable. |
+| Reasoning effort | A supplied value overrides the selected model's profile. Harbor `low` maps to Talos `light`. Confirm Muse Spark Open's effort before a full run. Baseten documents up to `xhigh`. |
 
 1. Upload only the rendered Python file to an unlisted Gist and use its
    revision URL for **Custom external agent (Python)**.
