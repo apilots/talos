@@ -605,6 +605,7 @@ impl pb::worker_environment_rpc_server::WorkerEnvironmentRpc for AgentHarnessRpc
                         talos_error::ErrorCode::InvalidRequest, "Invalid worktree operation ID."))?,
                 },
                 Some(Operation::Verify(value)) => WorkerWorktreeRequest::Verify(wire::decode_worktree_binding(value)?),
+                Some(Operation::Place(value)) => wire::decode_git_checkout(value)?,
                 None => return Err(talos_error::TalosError::new(talos_error::ErrorCode::InvalidRequest, "Missing worktree operation.")),
             };
             let operation = environment.session_worktree(context, request);

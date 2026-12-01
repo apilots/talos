@@ -405,6 +405,7 @@ pub(super) async fn run_topology(scenario: TopologyScenario) {
         .unwrap();
     assert_eq!(local_search, remote_search);
     let original_command = talos_types::StartTurnRequest {
+        git_placement: None,
         node_id: Some(computer.clone()),
         client_request_id: Some("shared-command-replay".into()),
         ..start_request("shared-session", "first on A")

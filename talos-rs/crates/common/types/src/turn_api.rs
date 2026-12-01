@@ -5,6 +5,40 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use ts_rs::TS;
 
+/// Selects Git placement on the Session's execution Worker before a Turn.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum GitPlacement {
+    CheckoutBranch {
+        name: String,
+    },
+    CreateBranch {
+        name: String,
+        #[serde(default)]
+        #[ts(optional)]
+        base_ref: Option<String>,
+    },
+    CreateWorktree {
+        #[serde(default)]
+        #[ts(optional)]
+        base_ref: Option<String>,
+    },
+    BindWorktree {
+        #[ts(type = "string")]
+        checkout: PathBuf,
+    },
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 /// Request payload used by clients to start a turn in a session.
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -16,6 +50,10 @@ pub struct StartTurnRequest {
     pub node_id: Option<String>,
     pub session_id: String,
     pub input: AgentUserInput,
+    /// Omitted placement keeps the current checkout and the legacy command hash.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub git_placement: Option<GitPlacement>,
     #[serde(default)]
     #[ts(type = "ModelSelection | null")]
     /// Explicit model selection for this turn; absent means use the session or configured default.

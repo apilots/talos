@@ -132,6 +132,7 @@ impl TurnService {
                     queue_message_id: None,
                     input,
                     retry_of_message_id: None,
+                    git_placement: None,
                     origin: Some(AutomationTurnOrigin::Goal {
                         goal_id: goal.id,
                         objective_revision: goal.objective_revision,

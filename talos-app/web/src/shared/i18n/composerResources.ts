@@ -1,5 +1,11 @@
 export const composerResources = {
   en: {
+    gitPlacement: {
+      branchStarted: "Creating branch…",
+      worktreeStarted: "Creating worktree…",
+      branchSucceeded: "Created branch {{branch}}.",
+      worktreeSucceeded: "Created worktree at {{checkout}} on branch {{branch}}.",
+    },
     askTalos: "Ask anything. Press / for commands and skills.",
     send: "Send",
     providerLabel: "Provider",
@@ -147,6 +153,12 @@ export const composerResources = {
     queuedMessage: "Queued message",
   },
   zh: {
+    gitPlacement: {
+      branchStarted: "\u6b63\u5728\u521b\u5efa\u5206\u652f\u2026",
+      worktreeStarted: "\u6b63\u5728\u521b\u5efa worktree\u2026",
+      branchSucceeded: "\u5df2\u521b\u5efa\u5206\u652f {{branch}}\u3002",
+      worktreeSucceeded: "\u5df2\u5728 {{checkout}} \u521b\u5efa worktree\uff0c\u5206\u652f\u4e3a {{branch}}\u3002",
+    },
     askTalos: "输入问题，按 / 使用命令和技能…",
     send: "发送",
     providerLabel: "Provider",

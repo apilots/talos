@@ -49,3 +49,50 @@ fn preview_conversion_contract_preserves_chunk_and_document_results() {
         );
     }
 }
+
+#[test]
+fn git_placement_retains_identity_and_full_base_through_worker_wire() {
+    use crate::WorkerWorktreeRequest;
+    use pb::session_worktree_request::Operation;
+    use prost::Message;
+    use talos_types::GitPlacement;
+    let directory = std::path::PathBuf::from("/repository/worktree");
+    let common = std::path::PathBuf::from("/repository/.git");
+    let operation_id = uuid::Uuid::new_v4();
+    let placement = GitPlacement::CreateWorktree {
+        base_ref: Some("refs/remotes/origin/feature".into()),
+    };
+    let request = encode_worktree_operation(WorkerWorktreeRequest::Place {
+        directory: directory.clone(),
+        expected_common_directory: Some(common.clone()),
+        operation_id,
+        placement: placement.clone(),
+    })
+    .unwrap();
+    let envelope = pb::SessionWorktreeRequest {
+        operation: Some(request),
+        ..Default::default()
+    };
+    let envelope = pb::SessionWorktreeRequest::decode(envelope.encode_to_vec().as_slice()).unwrap();
+    let Some(Operation::Place(encoded)) = envelope.operation else {
+        panic!("Git placement must survive the Worker envelope");
+    };
+    let WorkerWorktreeRequest::Place {
+        directory: routed_directory,
+        expected_common_directory,
+        operation_id: routed_operation_id,
+        placement: routed_placement,
+    } = decode_git_checkout(encoded).unwrap()
+    else {
+        panic!("Git placement must decode as a typed operation");
+    };
+    assert_eq!(
+        (
+            routed_directory,
+            expected_common_directory,
+            routed_operation_id,
+            routed_placement
+        ),
+        (directory, Some(common), operation_id, placement)
+    );
+}

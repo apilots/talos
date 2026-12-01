@@ -173,6 +173,7 @@ impl SubagentService {
                 .submit_subagent_turn_owned(
                     child,
                     StartTurnRequest {
+                        git_placement: None,
                         node_id: None,
                         session_id,
                         input: AgentUserInput {

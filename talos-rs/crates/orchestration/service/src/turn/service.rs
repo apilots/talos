@@ -45,6 +45,9 @@ mod subagent;
 #[path = "user_action_resume.rs"]
 mod user_action_resume;
 
+#[path = "service/git_placement.rs"]
+mod git_placement;
+
 const TURN_SUBMISSION_LEASE_MS: i64 = 30_000;
 
 #[derive(Clone)]
@@ -67,6 +70,7 @@ struct TurnSubmission {
     origin: Option<talos_types::AutomationTurnOrigin>,
     input: AgentUserInput,
     retry_of_message_id: Option<String>,
+    git_placement: Option<talos_types::GitPlacement>,
 }
 
 impl TurnService {
@@ -281,6 +285,7 @@ impl TurnService {
                 queue_message_id: None,
                 input: request.input,
                 retry_of_message_id: None,
+                git_placement: request.git_placement,
             },
             None,
             Some(prepared),
@@ -464,21 +469,17 @@ impl TurnService {
         }
 
         let identity = AgentTurnRef::new(&session_id, &turn_id);
-        let worktree_directive = if submission.origin.is_none()
-            && submission.retry_of_message_id.is_none()
-            && matches!(
-                session.tree_identity,
-                talos_store::session::SessionTreeIdentity::Primary
-            ) {
-            match crate::session::WorktreeDirective::from_input(&submission.input) {
-                Ok(directive) => directive,
-                Err(error) => {
-                    self.release_command(command_lease.take()).await;
-                    return Err(error);
-                }
+        let worktree_directive = match crate::session::WorktreeDirective::resolve(
+            &session,
+            &submission.input,
+            submission.git_placement,
+            submission.origin.is_none() && submission.retry_of_message_id.is_none(),
+        ) {
+            Ok(directive) => directive,
+            Err(error) => {
+                self.release_command(command_lease.take()).await;
+                return Err(error);
             }
-        } else {
-            None
         };
         let input = match super::completed_agent_user_input(
             &turn_id,
@@ -505,24 +506,28 @@ impl TurnService {
                     "The Session no longer exists.",
                 )
             })?;
-            let worktree = worktree_directive.map(|directive| {
-                let operation_id = match command_lease.as_ref() {
-                    Some(lease) => {
-                        use sha2::{Digest, Sha256};
-                        let mut hash = Sha256::new();
-                        hash.update((session_id.len() as u64).to_be_bytes());
-                        hash.update(session_id.as_bytes());
-                        hash.update(lease.idempotency_key.as_bytes());
-                        let bytes = hash.finalize();
-                        Uuid::from_bytes(bytes[..16].try_into().expect("SHA-256 digest length"))
-                    }
-                    None => Uuid::new_v4(),
-                };
-                (directive, operation_id)
-            });
-            let context = sessions
-                .build_agent_context_for_turn(&session, identity.clone(), worktree)
-                .await?;
+            let worktree = match worktree_directive {
+                Some(directive) => {
+                    let operation_id = turn_id
+                        .strip_prefix("turn_")
+                        .and_then(|id| Uuid::parse_str(id).ok())
+                        .ok_or_else(|| {
+                            TalosError::internal(
+                                "Git placement requires an allocated Turn identity.",
+                            )
+                        })?;
+                    Some((directive, operation_id))
+                }
+                None => None,
+            };
+            let context = if let Some((directive, operation_id)) = worktree {
+                self.prepare_placement(&session, identity.clone(), directive, operation_id)
+                    .await?
+            } else {
+                sessions
+                    .build_agent_context(&session, identity.clone())
+                    .await?
+            };
             Ok(AgentRunParams {
                 subagent_limit: None,
                 command: None,
@@ -629,6 +634,7 @@ impl TurnService {
                 queue_message_id: None,
                 input: request.input,
                 retry_of_message_id: Some(request.retry_of_message_id),
+                git_placement: None,
             },
             Some(idempotency_key),
             prepared,

@@ -468,7 +468,142 @@ async fn conversation_worktree_binding_survives_reopen_and_scopes_preview() {
 }
 
 #[tokio::test]
-async fn cli_conversation_creates_checkout_from_fetched_origin_main() {
+async fn requested_branch_placement_updates_the_session_checkout_on_send() {
+    let temp = tempfile::tempdir().unwrap();
+    let repository = temp.path().canonicalize().unwrap().join("repository");
+    initialize_repository(&repository);
+    let (service, _) = test_application(
+        Arc::new(TestAgentExecution {
+            mode: TestAgentExecutionMode::Accepted,
+        }),
+        configured_test_config(),
+    )
+    .await;
+    let actor = Actor::regular("branch-owner");
+    let mut request = start_turn_request("typed-branch-placement", "Implement the change.");
+    request.current_directory = Some(repository.clone());
+    request.git_placement = Some(GitPlacement::CreateBranch {
+        name: "feature/session-placement".into(),
+        base_ref: Some("refs/heads/main".into()),
+    });
+    service
+        .start_turn(
+            &actor,
+            request_source(),
+            request.clone(),
+            Some("branch-placement".into()),
+        )
+        .await
+        .unwrap();
+    service
+        .start_turn(
+            &actor,
+            request_source(),
+            request,
+            Some("branch-placement".into()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        git(&repository, &["branch", "--show-current"]).trim(),
+        "feature/session-placement"
+    );
+    let record = service
+        .access
+        .load_session(&actor, "typed-branch-placement")
+        .await
+        .unwrap();
+    assert!(record.worktree_binding.is_none());
+    let (notices, starts_with_notice) = git_timeline(&service, &record.id).await;
+    assert!(matches!(notices.as_slice(), [
+        talos_agent_api::GitPlacementStatus::Started,
+        talos_agent_api::GitPlacementStatus::Succeeded { branch, checkout: None },
+    ] if branch == "feature/session-placement"));
+    assert!(starts_with_notice);
+}
+
+#[tokio::test]
+async fn failed_branch_creation_keeps_checkout_and_one_terminal_notice_on_retry() {
+    let temp = tempfile::tempdir().unwrap();
+    let repository = temp.path().canonicalize().unwrap().join("repository");
+    initialize_repository(&repository);
+    git(&repository, &["branch", "already-exists"]);
+    let (service, _) = test_application(
+        Arc::new(TestAgentExecution {
+            mode: TestAgentExecutionMode::Accepted,
+        }),
+        configured_test_config(),
+    )
+    .await;
+    let actor = Actor::regular("branch-owner");
+    let session_id = "failed-branch-placement";
+    let mut request = start_turn_request(session_id, "Implement the change.");
+    request.current_directory = Some(repository.clone());
+    request.git_placement = Some(GitPlacement::CreateBranch {
+        name: "already-exists".into(),
+        base_ref: None,
+    });
+    for attempt in 0..2 {
+        let error = service
+            .start_turn(
+                &actor,
+                request_source(),
+                request.clone(),
+                Some("branch".into()),
+            )
+            .await
+            .unwrap_err();
+        assert!(error.is_code(talos_error::ErrorCode::Conflict));
+        if attempt == 0 {
+            git(&repository, &["branch", "-d", "already-exists"]);
+        }
+    }
+    assert_eq!(
+        git(&repository, &["branch", "--show-current"]).trim(),
+        "main"
+    );
+    let (notices, _) = git_timeline(&service, session_id).await;
+    assert!(matches!(
+        notices.as_slice(),
+        [
+            talos_agent_api::GitPlacementStatus::Started,
+            talos_agent_api::GitPlacementStatus::Failed { .. },
+        ]
+    ));
+}
+
+async fn git_timeline(
+    service: &TalosService,
+    session_id: &str,
+) -> (Vec<talos_agent_api::GitPlacementStatus>, bool) {
+    use talos_agent_api::{SystemNoticeContent, TimelineEventPayload};
+    let recovery = service
+        .events
+        .recover_timeline(session_id, None, 32)
+        .await
+        .unwrap();
+    let starts_with_notice = recovery
+        .replay
+        .events
+        .first()
+        .is_some_and(|event| matches!(event.event, TimelineEventPayload::SystemNotice(_)));
+    let notices = recovery
+        .replay
+        .events
+        .into_iter()
+        .filter_map(|event| match event.event {
+            TimelineEventPayload::SystemNotice(notice) => match notice.notice.content {
+                SystemNoticeContent::GitPlacement(data) => Some(data.status),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    (notices, starts_with_notice)
+}
+
+#[tokio::test]
+async fn cli_conversation_rebinds_an_idle_session_to_a_named_checkout_from_selected_ref() {
     let temp = tempfile::tempdir().unwrap();
     let base = temp.path().canonicalize().unwrap();
     let remote = base.join("remote");
@@ -489,27 +624,61 @@ async fn cli_conversation_creates_checkout_from_fetched_origin_main() {
         &["commit", "--quiet", "-am", "Advance remote main"],
     );
 
+    git(&repository, &["fetch", "--quiet", "origin"]);
+    let talos_home = base.join(".talos");
+    let config = configured_test_config()
+        .with_runtime_paths(talos_config::TalosPaths::from_home(talos_home.clone()));
     let (service, _) = test_application(
         Arc::new(TestAgentExecution {
             mode: TestAgentExecutionMode::Accepted,
         }),
-        configured_test_config(),
+        config,
     )
     .await;
     let actor = Actor::regular("worktree-owner");
     let session_id = "cli-worktree";
-    let mut request = start_turn_request(
+    let old_checkout = base.join("old-checkout");
+    git(
+        &repository,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "--detach",
+            old_checkout.to_str().unwrap(),
+        ],
+    );
+    std::fs::write(old_checkout.join("plan.md"), "# Uncommitted old worktree").unwrap();
+    let source = SessionSource::new(SessionSourceType::Cli, SessionSourceProvider::Cli);
+    service
+        .create_session(
+            &actor,
+            create_session_params(session_id, source.clone(), Some(repository.clone())),
+        )
+        .await
+        .unwrap();
+    let old_session = service
+        .access
+        .load_session(&actor, session_id)
+        .await
+        .unwrap();
+    service
+        .sessions
+        .apply_worktree_directive(
+            &old_session,
+            crate::session::WorktreeDirective::Place(GitPlacement::BindWorktree {
+                checkout: old_checkout.clone(),
+            }),
+            uuid::Uuid::new_v4(),
+        )
+        .await
+        .unwrap();
+    let request = start_turn_request(
         session_id,
         "Create a new worktree from origin/main, then open plan.md.",
     );
-    request.current_directory = Some(repository.clone());
     service
-        .start_turn(
-            &actor,
-            SessionSource::new(SessionSourceType::Cli, SessionSourceProvider::Cli),
-            request,
-            None,
-        )
+        .start_turn(&actor, source, request, None)
         .await
         .unwrap();
     let record = service
@@ -518,7 +687,20 @@ async fn cli_conversation_creates_checkout_from_fetched_origin_main() {
         .await
         .unwrap();
     let binding = record.worktree_binding.unwrap();
-    assert!(binding.checkout_root.starts_with(base.join(".worktrees")));
+    assert!(binding
+        .checkout_root
+        .starts_with(talos_home.join("worktrees")));
+    assert_eq!(
+        std::fs::read(old_checkout.join("plan.md")).unwrap(),
+        b"# Uncommitted old worktree"
+    );
+    let branch = git(&binding.checkout_root, &["branch", "--show-current"]);
+    let (notices, _) = git_timeline(&service, session_id).await;
+    assert!(matches!(notices.as_slice(), [
+        talos_agent_api::GitPlacementStatus::Started,
+        talos_agent_api::GitPlacementStatus::Succeeded { branch: published, checkout: Some(path) },
+    ] if branch.trim() == published && binding.checkout_root.to_str() == Some(path.as_str())));
+
     assert_eq!(
         git(&binding.checkout_root, &["rev-parse", "HEAD"]),
         git(&remote, &["rev-parse", "HEAD"])

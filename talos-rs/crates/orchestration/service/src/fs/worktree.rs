@@ -6,7 +6,13 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::SessionWorktreeBinding;
 use tokio::{fs, process::Command};
 
-pub(crate) async fn resolve(request: WorkerWorktreeRequest) -> TalosResult<SessionWorktreeBinding> {
+#[path = "worktree_placement.rs"]
+mod placement;
+
+pub(crate) async fn resolve(
+    home: &Path,
+    request: WorkerWorktreeRequest,
+) -> TalosResult<SessionWorktreeBinding> {
     match request {
         WorkerWorktreeRequest::Bind {
             repository,
@@ -30,6 +36,21 @@ pub(crate) async fn resolve(request: WorkerWorktreeRequest) -> TalosResult<Sessi
                 &repository,
                 operation_id,
                 expected_common_directory.as_deref(),
+            )
+            .await
+        }
+        WorkerWorktreeRequest::Place {
+            directory,
+            expected_common_directory,
+            operation_id,
+            placement,
+        } => {
+            placement::place(
+                home,
+                &directory,
+                expected_common_directory.as_deref(),
+                operation_id,
+                placement,
             )
             .await
         }
@@ -222,6 +243,14 @@ async fn git_identity(path: &Path) -> TalosResult<SessionWorktreeBinding> {
 }
 
 async fn git(directory: &Path, arguments: &[&str]) -> TalosResult<String> {
+    git_with_reflog(directory, arguments, None).await
+}
+
+async fn git_with_reflog(
+    directory: &Path,
+    arguments: &[&str],
+    reflog_action: Option<&str>,
+) -> TalosResult<String> {
     let mut command = Command::new("git");
     command
         .current_dir(directory)
@@ -229,10 +258,14 @@ async fn git(directory: &Path, arguments: &[&str]) -> TalosResult<String> {
         .env_remove("GIT_COMMON_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_REFLOG_ACTION")
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         .args(arguments);
+    if let Some(action) = reflog_action {
+        command.env("GIT_REFLOG_ACTION", action);
+    }
     let output = tokio::time::timeout(Duration::from_secs(30), command.output())
         .await
         .map_err(|_| TalosError::new(ErrorCode::Timeout, "The Git worktree operation timed out."))?

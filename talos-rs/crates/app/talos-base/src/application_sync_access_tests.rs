@@ -13,6 +13,7 @@ pub(super) async fn verify_unconnected_remote_deletion(
             actor,
             talos_types::talos::SessionSource::http(),
             StartTurnRequest {
+                git_placement: None,
                 node_id: Some(computer.clone()),
                 ..start_request("cold-remote-delete", "delete from a cold management peer")
             },

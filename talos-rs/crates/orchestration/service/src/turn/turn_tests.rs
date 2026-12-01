@@ -672,6 +672,7 @@ async fn submit_start_turn_preserves_executor_error_semantics() {
         &service,
         test_session(),
         StartTurnRequest {
+            git_placement: None,
             node_id: None,
             session_id: "s1".to_string(),
             input: test_user_input("hello"),
@@ -1089,6 +1090,7 @@ async fn delivery_drain_joins_inflight_admission_through_business_completion() {
     let (service, _timeline, store, _queue) = test_service(execution.clone()).await;
     create_test_session_record(store.clone()).await;
     let submit = |input: &str| StartTurnRequest {
+        git_placement: None,
         node_id: None,
         session_id: "s1".into(),
         input: test_user_input(input),

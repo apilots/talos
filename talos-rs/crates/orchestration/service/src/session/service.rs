@@ -348,17 +348,15 @@ impl SessionService {
         record: &SessionRecord,
         identity: AgentTurnRef,
     ) -> TalosResult<AgentContext> {
-        self.build_agent_context_for_turn(record, identity, None)
-            .await
+        let prepared = self.prepare_execution(record).await?;
+        self.build_prepared_agent_context(&prepared, identity).await
     }
 
-    pub(crate) async fn build_agent_context_for_turn(
+    pub(crate) async fn build_prepared_agent_context(
         &self,
-        record: &SessionRecord,
+        prepared: &SessionRecord,
         identity: AgentTurnRef,
-        worktree: Option<(WorktreeDirective, uuid::Uuid)>,
     ) -> TalosResult<AgentContext> {
-        let prepared = self.prepare_execution(record).await?;
         if prepared.id != identity.session_id {
             return Err(TalosError::internal(
                 "Agent identity does not match its source Session",
@@ -372,19 +370,8 @@ impl SessionService {
                 )),
             );
         }
-        let (record, working_directory) = match worktree {
-            Some((directive, operation_id)) => {
-                let (updated, checkout) = self
-                    .apply_worktree_directive(&prepared, directive, operation_id)
-                    .await?;
-                (updated, Some(checkout))
-            }
-            None => {
-                let root = self.resolve_working_directory(&prepared).await?;
-                (prepared, root)
-            }
-        };
-        let record = &record;
+        let record = prepared;
+        let working_directory = self.resolve_working_directory(record).await?;
         let info = self.session_info(record).await?;
         let model_selection = info.model_selection;
         let model = self

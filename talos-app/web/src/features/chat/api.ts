@@ -227,6 +227,7 @@ export async function getSessionHistory(sessionId: string, computerId?: string) 
   while (history.nextCursor) {
     const page = await client.sessions.history({ sessionId, cursor: history.nextCursor, limit: null });
     history.data.push(...page.data);
+    if (page.placementNotices?.length) (history.placementNotices ??= []).push(...page.placementNotices);
     history.nextCursor = page.nextCursor;
     history.lastStableEventId = page.lastStableEventId;
   }

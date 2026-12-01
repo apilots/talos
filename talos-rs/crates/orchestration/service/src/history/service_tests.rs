@@ -302,6 +302,7 @@ async fn history_does_not_load_a_long_running_turn() {
         empty,
         talos_agent_api::SessionHistoryResponse {
             data: Vec::new(),
+            placement_notices: None,
             next_cursor: None,
             last_stable_event_id: None,
         }
@@ -460,6 +461,51 @@ async fn publish_warning(
         })
         .await
         .unwrap()
+}
+
+#[tokio::test]
+async fn failed_git_placement_survives_later_completed_turns_and_pagination() {
+    use talos_agent_api::{
+        AgentSystemNotice, GitPlacementAction, GitPlacementNotice, GitPlacementStatus,
+        SystemNoticeContent, TimelineSystemNotice,
+    };
+    let (store, history, _) = fixture().await;
+    let session = "placement-history";
+    commit_completed_turn(store.as_ref(), AgentTurnRef::new(session, "first"), "1").await;
+    let failed = history
+        .event_service
+        .publish_notice(TimelineSystemNotice {
+            identity: AgentTurnRef::new(session, "unadmitted"),
+            occurred_at: 14,
+            notice: AgentSystemNotice {
+                level: talos_types::TalosTimelineNoticeLevel::Error,
+                content: SystemNoticeContent::GitPlacement(GitPlacementNotice {
+                    operation_id: "placement-failure".into(),
+                    action: GitPlacementAction::Branch,
+                    status: GitPlacementStatus::Failed {
+                        error: talos_error::ApiError::new(talos_error::ErrorCode::Conflict),
+                    },
+                }),
+            },
+        })
+        .await
+        .unwrap();
+    // While the failure is later than stable history, recovery owns its replay.
+    assert!(history
+        .read(session, None, Some(1))
+        .await
+        .unwrap()
+        .placement_notices
+        .is_none());
+    commit_completed_turn(store.as_ref(), AgentTurnRef::new(session, "later"), "2").await;
+    let first = history.read(session, None, Some(1)).await.unwrap();
+    assert!(first.placement_notices.is_none());
+    let later = history
+        .read(session, first.next_cursor.as_deref(), Some(1))
+        .await
+        .unwrap();
+    assert_eq!(later.placement_notices, Some(vec![failed]));
+    assert!(later.data[0].notices.is_empty());
 }
 
 #[tokio::test]

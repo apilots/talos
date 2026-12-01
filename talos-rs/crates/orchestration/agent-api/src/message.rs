@@ -187,6 +187,38 @@ pub enum SystemNoticeContent {
     Text(String),
     Error(talos_error::ApiError),
     PromptWarning(PromptWarningNotice),
+    GitPlacement(GitPlacementNotice),
+}
+
+/// Product notice for a Git creation performed during Turn admission.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct GitPlacementNotice {
+    pub operation_id: String,
+    pub action: GitPlacementAction,
+    pub status: GitPlacementStatus,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum GitPlacementAction {
+    Branch,
+    Worktree,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(tag = "kind", rename_all = "camelCase")]
+pub enum GitPlacementStatus {
+    Started,
+    Succeeded {
+        branch: String,
+        checkout: Option<String>,
+    },
+    Failed {
+        error: talos_error::ApiError,
+    },
 }
 
 /// Nonfatal prompt assembly outcome, kept in execution order. The reviewed
@@ -251,6 +283,11 @@ impl AgentSystemNotice {
             SystemNoticeContent::Text(message) => message,
             SystemNoticeContent::Error(error) => &error.message,
             SystemNoticeContent::PromptWarning(notice) => &notice.message,
+            SystemNoticeContent::GitPlacement(notice) => match &notice.status {
+                GitPlacementStatus::Started => "Creating a Git checkout.",
+                GitPlacementStatus::Succeeded { .. } => "Git checkout is ready.",
+                GitPlacementStatus::Failed { error } => &error.message,
+            },
         }
     }
 }

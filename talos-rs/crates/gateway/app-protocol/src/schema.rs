@@ -363,6 +363,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::FsDirectoryEntry>());
     output.push_str(&export::<talos_types::FsEntryKind>());
     output.push_str(&export::<talos_types::FsDirectoryCreateResponse>());
+    output.push_str(&export::<talos_types::GitPlacement>());
     output.push_str(&export::<talos_types::StartTurnRequest>());
     output.push_str(&export::<talos_types::StartTurnResponse>());
     output.push_str(&export::<talos_types::RetryTurnRequest>());
@@ -621,6 +622,9 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_agent_api::TimelineEvent>());
     output.push_str(&export::<talos_agent_api::TimelineEventPayload>());
     output.push_str(&export::<talos_agent_api::TimelineSystemNotice>());
+    output.push_str(&export::<talos_agent_api::GitPlacementAction>());
+    output.push_str(&export::<talos_agent_api::GitPlacementStatus>());
+    output.push_str(&export::<talos_agent_api::GitPlacementNotice>());
     output.push_str(&export::<talos_agent_api::SystemNoticeContent>());
     output.push_str(&export::<talos_agent_api::PromptWarningNotice>());
     output.push_str(&export::<talos_agent_api::PromptWarning>());

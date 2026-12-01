@@ -747,6 +747,7 @@ fn request_source() -> SessionSource {
 
 fn start_turn_request(session_id: &str, text: &str) -> StartTurnRequest {
     StartTurnRequest {
+        git_placement: None,
         node_id: None,
         session_id: session_id.to_string(),
         input: crate::test_support::test_user_input(text),

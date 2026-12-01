@@ -102,6 +102,7 @@ impl SessionHistoryService {
         if high_water_event_seq == 0 {
             return Ok(SessionHistoryResponse {
                 data: Vec::new(),
+                placement_notices: None,
                 next_cursor: None,
                 last_stable_event_id: None,
             });
@@ -131,8 +132,24 @@ impl SessionHistoryService {
             .last()
             .map(|turn| TimelineEventId::from_seq(turn.completed_event_seq).to_string());
         self.attach_notices(&mut data, high_water_event_seq).await?;
+        let placement_notices =
+            if let Some(through) = data.last().map(|turn| turn.completed_event_seq) {
+                let notices = self
+                    .event_service
+                    .unadmitted_placement_notices(
+                        session_id,
+                        after_event_seq,
+                        through,
+                        high_water_event_seq,
+                    )
+                    .await?;
+                (!notices.is_empty()).then_some(notices)
+            } else {
+                None
+            };
         Ok(SessionHistoryResponse {
             data,
+            placement_notices,
             next_cursor,
             last_stable_event_id,
         })

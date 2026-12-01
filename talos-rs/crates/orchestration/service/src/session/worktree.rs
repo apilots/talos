@@ -5,15 +5,53 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::session::{
     PatchSessionParams, SessionRecord, SessionRecordPatch, SessionTreeIdentity,
 };
-use talos_types::{AgentUserContent, AgentUserInput, SessionWorktreeBinding};
+use talos_types::{AgentUserContent, AgentUserInput, GitPlacement, SessionWorktreeBinding};
 
-/// Only a leading request in the user's message can change the execution directory.
 pub(crate) enum WorktreeDirective {
-    CreateFromOriginMain,
-    Bind(PathBuf),
+    Place(GitPlacement),
+    UseWorktree,
 }
 
 impl WorktreeDirective {
+    pub(crate) fn resolve(
+        session: &SessionRecord,
+        input: &AgentUserInput,
+        placement: Option<GitPlacement>,
+        explicit_message: bool,
+    ) -> TalosResult<Option<Self>> {
+        if !explicit_message
+            || session.session_kind != talos_types::SessionKind::Standard
+            || !matches!(session.tree_identity, SessionTreeIdentity::Primary)
+        {
+            return if placement.is_some() {
+                Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "Git placement requires a standard primary Session.",
+                ))
+            } else {
+                Ok(None)
+            };
+        }
+        let directive = Self::from_input(input)?;
+        let Some(placement) = placement else {
+            return Ok(directive);
+        };
+        match &directive {
+            None => {}
+            Some(
+                Self::UseWorktree | Self::Place(GitPlacement::CreateWorktree { base_ref: None }),
+            ) if matches!(placement, GitPlacement::CreateWorktree { .. }) => {}
+            Some(Self::Place(requested)) if requested == &placement => {}
+            _ => {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "The message and composer request different Git placement.",
+                ))
+            }
+        }
+        Ok(Some(Self::Place(placement)))
+    }
+
     pub(crate) fn from_input(input: &AgentUserInput) -> TalosResult<Option<Self>> {
         let Some(text) = input.content.iter().find_map(|item| match item {
             AgentUserContent::Text { text } => Some(text.trim_start()),
@@ -46,14 +84,17 @@ impl WorktreeDirective {
         ] {
             if lower.starts_with(prefix) {
                 return checkout_path(text[prefix.len()..].trim())
-                    .map(Self::Bind)
+                    .map(|checkout| Self::Place(GitPlacement::BindWorktree { checkout }))
                     .map(Some);
             }
         }
         let first_clause = lower
-            .split(['\n', ';', '\u{3002}', '\u{ff1b}', '?', '\u{ff1f}'])
+            .split(['\n', ';', '\u{3002}', '\u{ff1b}'])
             .next()
             .unwrap_or_default();
+        if first_clause.trim_end().ends_with(['?', '\u{ff1f}']) {
+            return Ok(natural_worktree_request(&lower));
+        }
         let english = [
             "create a new worktree ",
             "create new worktree ",
@@ -97,11 +138,91 @@ impl WorktreeDirective {
                 .iter()
                 .any(|prefix| action.starts_with(prefix))
             });
-        Ok(
-            (first_clause == "/worktree create origin/main" || english || chinese)
-                .then_some(Self::CreateFromOriginMain),
-        )
+        if first_clause == "/worktree create origin/main" || english || chinese {
+            return Ok(Some(Self::Place(GitPlacement::CreateWorktree {
+                base_ref: Some("refs/remotes/origin/main".into()),
+            })));
+        }
+        Ok(natural_worktree_request(&lower))
     }
+}
+
+fn natural_worktree_request(text: &str) -> Option<WorktreeDirective> {
+    // Only recognize explicit positive instructions, never a bare mention,
+    // question, Markdown quote, or fenced example.
+    if text.contains("do not") || text.contains("don't") || text.contains("\u{4e0d}\u{8981}") {
+        return None;
+    }
+    let mut fenced = false;
+    for line in text.lines() {
+        let line = line.trim_start();
+        if line.starts_with('`') || line.starts_with("~~~") {
+            if line.starts_with("```") || line.starts_with("~~~") {
+                fenced = !fenced;
+            }
+            continue;
+        }
+        if fenced || line.starts_with(['>', '"', '\'', '“']) {
+            continue;
+        }
+        for phrase in line.split(['.', ';', '\u{3002}', '\u{ff1b}']) {
+            let phrase = phrase
+                .trim()
+                .trim_start_matches("please ")
+                .trim_start_matches("\u{8bf7}")
+                .trim();
+            if phrase.ends_with(['?', '\u{ff1f}']) {
+                continue;
+            }
+            let compact = phrase.replace(' ', "");
+            let new = [
+                "use a new worktree",
+                "create a new worktree",
+                "start a new worktree",
+            ]
+            .iter()
+            .any(|prefix| {
+                phrase == *prefix
+                    || phrase
+                        .strip_prefix(prefix)
+                        .is_some_and(|rest| rest.starts_with(" to ") || rest.starts_with(','))
+            }) || ["implement ", "develop ", "make "]
+                .iter()
+                .any(|prefix| phrase.starts_with(prefix))
+                && phrase.ends_with(" in a new worktree")
+                || [
+                    "\u{7528}\u{65b0}worktree",
+                    "\u{4f7f}\u{7528}\u{65b0}worktree",
+                    "\u{65b0}\u{5efa}worktree",
+                    "\u{5f00}\u{4e00}\u{4e2a}\u{65b0}worktree",
+                ]
+                .iter()
+                .any(|prefix| compact.starts_with(prefix));
+            if new {
+                return Some(WorktreeDirective::Place(GitPlacement::CreateWorktree {
+                    base_ref: None,
+                }));
+            }
+            if ["use a worktree", "work in a worktree"]
+                .iter()
+                .any(|prefix| {
+                    phrase == *prefix
+                        || phrase
+                            .strip_prefix(prefix)
+                            .is_some_and(|rest| rest.starts_with(" to "))
+                })
+                || [
+                    "\u{7528}worktree\u{5f00}\u{53d1}",
+                    "\u{4f7f}\u{7528}worktree\u{5f00}\u{53d1}",
+                ]
+                .iter()
+                .any(|prefix| compact.starts_with(prefix))
+            {
+                return Some(WorktreeDirective::UseWorktree);
+            }
+        }
+    }
+    None
 }
 
 fn checkout_path(input: &str) -> TalosResult<PathBuf> {
@@ -116,10 +237,9 @@ fn checkout_path(input: &str) -> TalosResult<PathBuf> {
                 ch.is_whitespace() || [',', ';', '\u{ff0c}', '\u{3002}'].contains(&ch)
             })
             .next(),
-    }
-    .map(PathBuf::from);
+    };
     match path {
-        Some(path) if path.is_absolute() => Ok(path),
+        Some(path) if std::path::Path::new(path).is_absolute() => Ok(path.into()),
         _ => Err(TalosError::new(
             ErrorCode::InvalidRequest,
             "Provide an absolute path to the existing worktree. Quote paths that contain spaces.",
@@ -137,7 +257,7 @@ impl SessionService {
             .await
     }
 
-    pub(super) async fn apply_worktree_directive(
+    pub(crate) async fn apply_worktree_directive(
         &self,
         record: &SessionRecord,
         directive: WorktreeDirective,
@@ -152,19 +272,50 @@ impl SessionService {
             ));
         }
         self.ensure_worker_idle(record).await?;
-        let repository = self.resolve_unbound_directory(record).await?;
-        let operation = match directive {
-            WorktreeDirective::Bind(checkout) => WorkerWorktreeRequest::Bind { repository, checkout },
-            WorktreeDirective::CreateFromOriginMain => WorkerWorktreeRequest::CreateFromOriginMain {
-                repository: repository.or_else(|| record.worktree_binding.as_ref().map(|binding| binding.checkout_root.clone()))
-                    .ok_or_else(|| TalosError::new(
-                        ErrorCode::InvalidRequest, "Select a Git project or provide its directory before creating a worktree.",
-                    ))?,
-                operation_id,
-                expected_common_directory: record.worktree_binding.as_ref().map(|binding| binding.git_common_directory.clone()),
-            },
+        let placement = match directive {
+            WorktreeDirective::UseWorktree if record.worktree_binding.is_some() => {
+                let directory = self
+                    .resolve_working_directory(record)
+                    .await?
+                    .ok_or_else(missing_checkout)?;
+                return Ok((record.clone(), directory));
+            }
+            WorktreeDirective::UseWorktree => GitPlacement::CreateWorktree { base_ref: None },
+            WorktreeDirective::Place(placement) => placement,
         };
-        let binding = self.worktree_operation(record, operation).await?;
+        let directory = self
+            .resolve_working_directory(record)
+            .await?
+            .ok_or_else(missing_checkout)?;
+        let bind_checkout = matches!(
+            placement,
+            GitPlacement::CreateWorktree { .. } | GitPlacement::BindWorktree { .. }
+        );
+        let binding = self
+            .worktree_operation(
+                record,
+                WorkerWorktreeRequest::Place {
+                    directory: directory.clone(),
+                    expected_common_directory: record
+                        .worktree_binding
+                        .as_ref()
+                        .map(|binding| binding.git_common_directory.clone()),
+                    operation_id,
+                    placement,
+                },
+            )
+            .await?;
+        if !bind_checkout {
+            return Ok((record.clone(), directory));
+        }
+        self.persist_worktree(record, binding).await
+    }
+
+    async fn persist_worktree(
+        &self,
+        record: &SessionRecord,
+        binding: SessionWorktreeBinding,
+    ) -> TalosResult<(SessionRecord, PathBuf)> {
         if record
             .worktree_binding
             .as_ref()
@@ -203,6 +354,13 @@ impl SessionService {
             )
             .await
     }
+}
+
+fn missing_checkout() -> TalosError {
+    TalosError::new(
+        ErrorCode::InvalidRequest,
+        "Select a Git project or provide its working directory.",
+    )
 }
 
 #[cfg(test)]

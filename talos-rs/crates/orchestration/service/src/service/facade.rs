@@ -367,6 +367,27 @@ impl TalosService {
             )
             .await?;
         let managed_conversation = conversation_node.is_some();
+        if managed_conversation && request.git_placement.is_some() {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "The Talo conversation does not accept Git placement.",
+            ));
+        }
+        let placement_requested = !managed_conversation
+            && (matches!(
+                request.git_placement,
+                Some(
+                    talos_types::GitPlacement::CreateBranch { .. }
+                        | talos_types::GitPlacement::CreateWorktree { .. }
+                )
+            ) || matches!(
+                crate::session::WorktreeDirective::from_input(&request.input),
+                Ok(Some(
+                    crate::session::WorktreeDirective::Place(
+                        talos_types::GitPlacement::CreateWorktree { .. }
+                    ) | crate::session::WorktreeDirective::UseWorktree
+                ))
+            ));
         if let Some(node) = conversation_node.or(request.node_id.take()) {
             request.node_id = Some(self.connect_selected_computer(actor, &node).await?);
         }
@@ -458,7 +479,8 @@ impl TalosService {
                 return Err(error);
             }
         };
-        let rollback_session = (creating_session && !managed_conversation).then(|| session.clone());
+        let rollback_session = (creating_session && !managed_conversation && !placement_requested)
+            .then(|| session.clone());
         // The original Turn admission acquires its own shared execution guard.
         drop(admission);
         let result = self

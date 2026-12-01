@@ -202,7 +202,32 @@ impl TuiApp {
         self.last_stream_event_id = None;
         self.context_compaction_stage = None;
 
+        let mut placement_notices = response
+            .placement_notices
+            .unwrap_or_default()
+            .into_iter()
+            .peekable();
         for turn in response.data {
+            while let Some(envelope) =
+                placement_notices.next_if(|event| event.event_seq < turn.completed_event_seq)
+            {
+                if let TimelineEventPayload::SystemNotice(notice) = envelope.event {
+                    self.apply_system_notice(envelope.event_seq, notice);
+                }
+            }
+            let mut trailing_notices = Vec::new();
+            for envelope in turn.notices {
+                if let TimelineEventPayload::SystemNotice(notice) = envelope.event {
+                    if matches!(
+                        notice.notice.content,
+                        talos_sdk::SystemNoticeContent::GitPlacement(_)
+                    ) {
+                        self.apply_system_notice(envelope.event_seq, notice);
+                    } else {
+                        trailing_notices.push((envelope.event_seq, notice));
+                    }
+                }
+            }
             let failure = match &turn.result {
                 AgentRunResult::Completed(_) => None,
                 AgentRunResult::Failed(failure) => Some(failure.failure.error.message.clone()),
@@ -257,10 +282,8 @@ impl TuiApp {
                 self.push_system_notice(format!("Error: {message}"));
                 item_count += 1;
             }
-            for envelope in turn.notices {
-                if let TimelineEventPayload::SystemNotice(notice) = envelope.event {
-                    self.apply_system_notice(envelope.event_seq, notice);
-                }
+            for (event_seq, notice) in trailing_notices {
+                self.apply_system_notice(event_seq, notice);
             }
         }
 

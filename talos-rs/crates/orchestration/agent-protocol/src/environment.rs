@@ -35,6 +35,12 @@ pub enum WorkerWorktreeRequest {
         expected_common_directory: Option<PathBuf>,
     },
     Verify(talos_types::SessionWorktreeBinding),
+    Place {
+        directory: PathBuf,
+        expected_common_directory: Option<PathBuf>,
+        operation_id: uuid::Uuid,
+        placement: talos_types::GitPlacement,
+    },
 }
 
 /// Node-local environment owner. Clients hide local/direct/outbound transport.

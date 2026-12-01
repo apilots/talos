@@ -283,6 +283,15 @@ pub trait AgentExecutionStore: Send + Sync {
         through_event_seq: i64,
     ) -> TalosResult<Vec<TimelineEventRecord>>;
 
+    /// Read pre-admission placement notices between completed Turn boundaries.
+    async fn list_unadmitted_placement_notices(
+        &self,
+        session_id: &str,
+        after_event_seq: i64,
+        through_event_seq: i64,
+        high_water: i64,
+    ) -> TalosResult<Vec<TimelineEventRecord>>;
+
     /// Reserve, replay, repair, or reclaim one idempotent product command.
     async fn reserve_command(
         &self,

@@ -584,7 +584,7 @@ impl WorkerEnvironment for WorkerEnvironmentService {
     ) -> AgentFuture<'_, TalosResult<SessionWorktreeBinding>> {
         Box::pin(async move {
             Self::actor(&context)?;
-            crate::fs::worktree::resolve(request).await
+            crate::fs::worktree::resolve(&self.snapshot().talos_paths().talos_home, request).await
         })
     }
     fn project_status(

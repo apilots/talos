@@ -56,6 +56,35 @@ pub(super) async fn list(
     rows.iter().map(parse).collect()
 }
 
+pub(super) async fn unadmitted_placements(
+    store: &DatabaseSessionStore,
+    session_id: &str,
+    after_event_seq: i64,
+    through_event_seq: i64,
+    high_water: i64,
+) -> TalosResult<Vec<TimelineEventRecord>> {
+    const MAX_NOTICES: usize = 10_000;
+    let rows = store.storage.query(
+        "SELECT n.event_seq, n.session_id, n.turn_id, n.sequence, n.occurred_at, n.persisted_at, n.payload_json
+         FROM visible_agent_events n
+         WHERE n.session_id = ?1 AND n.event_seq > ?2 AND n.event_seq <= ?3
+           AND n.sequence IS NULL AND json_extract(n.payload_json, '$.content.type') = 'gitPlacement'
+           AND NOT EXISTS (
+               SELECT 1 FROM visible_agent_events a WHERE a.session_id = n.session_id
+               AND a.turn_id = n.turn_id AND a.sequence = 1 AND a.event_seq <= ?4
+           )
+         ORDER BY n.event_seq LIMIT ?5",
+        &[session_id, &after_event_seq.to_string(), &through_event_seq.to_string(), &high_water.to_string(),
+          &(MAX_NOTICES + 1).to_string()],
+    ).await?;
+    if rows.len() > MAX_NOTICES {
+        return Err(TalosError::internal(
+            "The placement notice history exceeds the supported limit.",
+        ));
+    }
+    rows.iter().map(parse).collect()
+}
+
 pub(super) async fn append(
     store: &DatabaseSessionStore,
     notice: TimelineSystemNotice,
@@ -69,6 +98,46 @@ pub(super) async fn append(
     let mut transaction = store
         .begin_session_transaction(&notice.identity.session_id)
         .await?;
+    if let talos_agent_api::SystemNoticeContent::GitPlacement(placement) = &notice.notice.content {
+        use talos_agent_api::GitPlacementStatus;
+        let stage = match placement.status {
+            GitPlacementStatus::Started => "started",
+            GitPlacementStatus::Succeeded { .. } => "succeeded",
+            GitPlacementStatus::Failed { .. } => "failed",
+        };
+        let query = "SELECT event_seq, session_id, turn_id, sequence, occurred_at, persisted_at, payload_json
+            FROM visible_agent_events WHERE session_id = ?1 AND sequence IS NULL
+            AND json_extract(payload_json, '$.content.type') = 'gitPlacement'
+            AND json_extract(payload_json, '$.content.data.operationId') = ?2
+            AND json_extract(payload_json, '$.content.data.status.kind') = ?3 LIMIT 1";
+        let existing = transaction
+            .query(
+                query,
+                &[&notice.identity.session_id, &placement.operation_id, stage],
+            )
+            .await?;
+        let entry = if let Some(entry) = existing.first() {
+            parse(entry)?
+        } else {
+            let inserted = transaction.query(
+                "INSERT INTO agent_events (session_id, turn_id, sequence, occurred_at, persisted_at, payload_json, history_generation)
+                SELECT session_key, ?2, NULL, ?3, ?4, ?5, history_generation FROM sessions WHERE session_key = ?1
+                RETURNING event_seq, session_id, turn_id, sequence, occurred_at, persisted_at, payload_json",
+                &[&notice.identity.session_id, &notice.identity.turn_id, &occurred_at, &persisted_at, &raw],
+            ).await?;
+            inserted
+                .first()
+                .ok_or_else(|| {
+                    TalosError::new(
+                        ErrorCode::ResourceNotFound,
+                        "The placement Session no longer exists.",
+                    )
+                })
+                .and_then(parse)?
+        };
+        transaction.commit().await?;
+        return Ok(entry);
+    }
     let rows = transaction.query(
         "INSERT INTO agent_events (session_id, turn_id, sequence, occurred_at, persisted_at, payload_json, history_generation)
          SELECT ?1, ?2, NULL, ?3, ?4, ?5, COALESCE((SELECT history_generation FROM sessions WHERE session_key = ?1), 0)

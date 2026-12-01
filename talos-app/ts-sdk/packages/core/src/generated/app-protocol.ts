@@ -250,7 +250,12 @@ export type TrajectoryPayloadEncoding = "utf8Json";
 
 export type SessionHistoryRequest = { sessionId: string, cursor: string | null, limit: number | null, };
 
-export type SessionHistoryResponse = { data: Array<SessionHistoryTurn>, nextCursor: string | null,
+export type SessionHistoryResponse = { data: Array<SessionHistoryTurn>,
+/**
+ * An admission can stop after a placement notice without starting an Agent Turn.
+ * This page carries those notices through its completed Turn replay boundary.
+ */
+placementNotices?: Array<TimelineEvent>, nextCursor: string | null,
 /**
  * Exclusive Timeline replay boundary for the completed Turns in this page.
  * Clients must finish pagination before using the final page's boundary.
@@ -505,11 +510,17 @@ export type FsEntryKind = "directory";
 
 export type FsDirectoryCreateResponse = { path: string, };
 
+export type GitPlacement = { "kind": "checkoutBranch", name: string, } | { "kind": "createBranch", name: string, baseRef?: string, } | { "kind": "createWorktree", baseRef?: string, } | { "kind": "bindWorktree", checkout: string, };
+
 export type StartTurnRequest = {
 /**
  * Omitted or null preserves the existing target selection.
  */
 nodeId?: string, sessionId: string, input: AgentUserInput,
+/**
+ * Omitted placement keeps the current checkout and the legacy command hash.
+ */
+gitPlacement?: GitPlacement,
 /**
  * Explicit model selection for this turn; absent means use the session or configured default.
  */
@@ -1239,7 +1250,13 @@ export type TimelineEventPayload = { "type": "agent", "data": AgentEvent } | { "
 
 export type TimelineSystemNotice = { identity: AgentTurnRef, occurredAt: number, notice: AgentSystemNotice, };
 
-export type SystemNoticeContent = { "type": "text", "data": string } | { "type": "error", "data": ApiError } | { "type": "promptWarning", "data": PromptWarningNotice };
+export type GitPlacementAction = "branch" | "worktree";
+
+export type GitPlacementStatus = { "kind": "started" } | { "kind": "succeeded", branch: string, checkout: string | null, } | { "kind": "failed", error: ApiError, };
+
+export type GitPlacementNotice = { operationId: string, action: GitPlacementAction, status: GitPlacementStatus, };
+
+export type SystemNoticeContent = { "type": "text", "data": string } | { "type": "error", "data": ApiError } | { "type": "promptWarning", "data": PromptWarningNotice } | { "type": "gitPlacement", "data": GitPlacementNotice };
 
 export type PromptWarningNotice = { message: string, warning: PromptWarning, };
 

@@ -60,6 +60,27 @@ it("preserves success and a warning's historical position across later Turns", (
 });
 
 
+it("restores placement notices before the next agent output", () => {
+  const history = sessionHistory([historyTextItem("answer", "assistant_text", "final_answer", "Saved answer")]);
+  const placement = (eventSeq: number, turnId: string): AppProtocol.TimelineEvent => ({
+    eventId: `ev_${eventSeq}`, eventSeq, persistedAt: eventSeq,
+    event: { type: "systemNotice", data: {
+      identity: { sessionId: "sess-1", turnId }, occurredAt: eventSeq,
+      notice: { level: "info", content: {
+        type: "gitPlacement",
+        data: { operationId: turnId, action: "branch", status: { kind: "started" } },
+      } },
+    } },
+  });
+  history.placementNotices = [placement(3, "unadmitted")];
+  history.data[0].notices = [placement(4, "turn-1")];
+  const { blocks } = buildBlocksFromHistorySnapshot(history);
+  expect(blocks.slice(0, 2).map((block) => block.id)).toEqual(["notice-ev_3", "notice-ev_4"]);
+  render(createElement(MessageList, { blocks, emptyTitle: "Empty", emptyDetail: "" }));
+  expect(screen.getAllByText(/^(Creating branch|Saved answer)/)
+    .map((element) => element.textContent)).toEqual(["Creating branch…", "Creating branch…", "Saved answer"]);
+});
+
 it("retains a turn prompt warning in the same process position through live and history projection", () => {
   const notice: AppProtocol.AgentSystemNotice = { level: "warning", content: { type: "promptWarning", data: {
     message: "Prompt bootstrap file is missing: IDENTITY.md",

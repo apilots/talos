@@ -123,6 +123,7 @@ fn config(home: &Path, api: &str) -> Config {
 }
 fn start_request(session: &str, text: &str) -> StartTurnRequest {
     StartTurnRequest {
+        git_placement: None,
         node_id: None,
         session_id: session.into(),
         input: AgentUserInput {

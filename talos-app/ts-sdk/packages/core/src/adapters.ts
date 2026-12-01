@@ -294,6 +294,20 @@ function validateSystemNotice(notice: import("./generated/app-protocol").AgentSy
       || (warning.type === "dynamicSectionsDropped" && validCount(warning.count))
     );
     if (typeof data?.message !== "string" || !validWarning) throw new Error("Invalid Talos prompt warning.");
+  } else if (notice.content?.type === "gitPlacement") {
+    const data = notice.content.data;
+    const status = data?.status;
+    if (typeof data?.operationId !== "string" || !["branch", "worktree"].includes(data.action) || !status) {
+      throw new Error("Invalid Talos Git placement notice.");
+    }
+    if (status.kind === "failed") {
+      decodeApiError(status.error);
+    } else if (status.kind !== "started" && (
+      status.kind !== "succeeded" || typeof status.branch !== "string" ||
+      !(status.checkout === null || typeof status.checkout === "string")
+    )) {
+      throw new Error("Invalid Talos Git placement status.");
+    }
   } else if (notice.content?.type !== "text" || typeof notice.content.data !== "string") {
     throw new Error("Invalid Talos notice content.");
   }

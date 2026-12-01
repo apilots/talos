@@ -7912,6 +7912,185 @@
       ],
       "type": "object"
     },
+    "GitPlacement": {
+      "description": "Selects Git placement on the Session's execution Worker before a Turn.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "enum": [
+                "checkoutBranch"
+              ],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "base_ref": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "enum": [
+                "createBranch"
+              ],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "base_ref": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "enum": [
+                "createWorktree"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "checkout": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "bindWorktree"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "checkout",
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "GitPlacementAction": {
+      "enum": [
+        "branch",
+        "worktree"
+      ],
+      "type": "string"
+    },
+    "GitPlacementNotice": {
+      "additionalProperties": false,
+      "description": "Product notice for a Git creation performed during Turn admission.",
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/GitPlacementAction"
+        },
+        "operationId": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/GitPlacementStatus"
+        }
+      },
+      "required": [
+        "action",
+        "operationId",
+        "status"
+      ],
+      "type": "object"
+    },
+    "GitPlacementStatus": {
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "started"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "branch": {
+              "type": "string"
+            },
+            "checkout": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "enum": [
+                "succeeded"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "branch",
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "error": {
+              "$ref": "#/definitions/ApiError"
+            },
+            "kind": {
+              "enum": [
+                "failed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "error",
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "GoalAction": {
       "oneOf": [
         {
@@ -12937,6 +13116,16 @@
             "string",
             "null"
           ]
+        },
+        "placementNotices": {
+          "description": "An admission can stop after a placement notice without starting an Agent Turn. This page carries those notices through its completed Turn replay boundary.",
+          "items": {
+            "$ref": "#/definitions/TimelineEvent"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -14007,6 +14196,17 @@
             "null"
           ]
         },
+        "gitPlacement": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GitPlacement"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Omitted placement keeps the current checkout and the legacy command hash."
+        },
         "input": {
           "$ref": "#/definitions/AgentUserInput"
         },
@@ -14882,6 +15082,24 @@
             "type": {
               "enum": [
                 "promptWarning"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
+              "$ref": "#/definitions/GitPlacementNotice"
+            },
+            "type": {
+              "enum": [
+                "gitPlacement"
               ],
               "type": "string"
             }
