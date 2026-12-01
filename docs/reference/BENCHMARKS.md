@@ -36,21 +36,13 @@ export TALOS_BENCH_DOTENV=/path/to/talos/.env
 ./talos-bench/run.sh terminal-bench
 ```
 
-The local launcher also accepts `--config YAML`, `--provider ID`, `--model ID`,
-`--base-url URL`, and `--reasoning-effort light|medium|high|xhigh|max`.
-Use `--model provider:model` to select both, or use a model ID within the
-selected provider. Omitted values come from the catalog. If you change only
-the provider, the launcher selects its first declared model.
-
-```bash
-./talos-bench/run.sh frontier-harness@1.1.0 --config conf/talos.yaml \
-  --provider deepseek --model deepseek-flash --reasoning-effort max
-```
-
-Set the selected provider's key in the environment or use `TALOS_BENCH_DOTENV`.
-The runner forwards one credential to the task, using the YAML's placeholder
-name. With neither `--reasoning-effort` nor `TALOS_BENCH_REASONING_EFFORT`, the
-selected model's catalog effort applies. The catalog file stays intact.
+The local launcher accepts `--config`, `--provider`, `--model`, `--base-url`,
+and `--reasoning-effort` (including `max` on supported models). `--model`
+accepts either `provider:model` or a model ID for the selected provider.
+Switching providers without a model selects the new provider's first entry. Other
+omitted values use the catalog defaults. Supply credentials in the environment
+or via `TALOS_BENCH_DOTENV`. An explicit effort takes precedence over
+`TALOS_BENCH_REASONING_EFFORT`.
 
 Use `TALOS_BENCH_AGENT_ENV` with one `KEY=VALUE` per line for non-secret agent runtime options. The launcher passes these options through Harbor or Pier's `--agent-env` to the Talos process. Provider credentials use the configured dotenv path.
 
@@ -209,20 +201,13 @@ See the [suite reference](../../talos-bench/README.md) for current commands and 
 
 ## Runta Arena custom agent
 
-Use `CustomAgent` for the [Arena participation workflow](https://arena.frontierharness.org/participate/).
-The checkpoint-based `run.sh --backend runta` path is documented separately in
-[Run FrontierHarness v1.1](#run-frontierharness-v11).
+Use `CustomAgent` for the [official Arena workflow](https://arena.frontierharness.org/participate/).
+For checkpoint runs, see [Run FrontierHarness v1.1](#run-frontierharness-v11).
 
-### Prepare a fixed adapter
-
-Set `VERSION` in `talos-bench/runtime/arena_agent.py` to a published Talos
-release that supports native model environment overrides. v0.1.19 predates
-that support. The adapter uses the official release installer, verifies the
-installed version, and records the native archive digest. The task needs
-compatible Linux AMD64 or ARM64, Python 3, curl and CA certificates.
-
-Render from a published commit so the adapter can download the exact runtime
-and anonymous `conf/talos-dev.yaml` profile and verify their hashes:
+Set `VERSION` in `talos-bench/runtime/arena_agent.py` to a published release
+with native model environment overrides. The current `v0.1.19` pin predates
+that support. Render from a published commit to pin the runtime and
+`conf/talos-dev.yaml` by SHA-256:
 
 ```bash
 mkdir -p output/arena-upload
@@ -230,61 +215,34 @@ python3 talos-bench/runtime/render_arena_agent.py --revision HEAD \
   > output/arena-upload/custom_agent.py
 ```
 
-The adapter defaults to native `deepseek`. Select `provider=baseten` in Harbor
-agent arguments, or render with `--provider baseten` when using an adapter
-link. Add the matching API-key provider in Runta **Secrets** with Chat
-Completions and select the exact model ID. For native DeepSeek use
-`deepseek-flash`. For Baseten use the slug declared in the YAML. Record the
-provider and any model alias. Harbor settings override the pinned profile
-through Talos environment variables. Omitted fields retain the profile
-defaults. Harbor's `low` maps to Talos `light`. Baseten documents up to
-`xhigh` for Muse Spark Open. Confirm its Arena setting before a full run.
+The adapter defaults to `deepseek` with `deepseek-flash`. For Baseten, render
+with `--provider baseten` or pass `provider=baseten` in Harbor and select the
+exact catalog slug. Keep the matching API key in Runta **Secrets** and use
+Chat Completions. Talos applies supplied model settings over the profile.
+Confirm Muse Spark Open's effort before a full run. Baseten documents `xhigh`
+as its highest setting.
 
-Check that the file is valid Python, contains only adapter source, and fits
-Runta's 32,000-byte input limit. Keep credentials in Runta. Create an
-unlisted Gist with just that file and pin the revision:
-
-```bash
-python3 -m py_compile output/arena-upload/custom_agent.py
-test "$(wc -c < output/arena-upload/custom_agent.py)" -le 32000
-gist_url=$(gh gist create output/arena-upload/custom_agent.py)
-gist_revision=$(gh api "gists/${gist_url##*/}" --jq '.history[0].version')
-printf '%s/%s\n' "$gist_url" "$gist_revision"
-```
-
-### Run and retain an official smoke
-
-1. In [Runta Evaluations](https://dashboard.runta.com/evaluations/new), select
-   `frontier-harness-eval/frontier-harness-eval-lite` and record its resolved
-   version. Use your configured **Model provider** and exact **Model**.
-2. Select **Custom external agent (Python)** and supply the pinned adapter.
-   Set concurrency and attempts to `1`, then start **Smoke evaluation**.
-   Runta supplies the task instruction.
-3. Open the trial and verify the raw reward, verifier logs, CLI exit status
-   and valid `agent/trajectory.json` ATIF. Retain `agent/installation.log`,
-   `agent/arena-provenance.json`, `agent/talos-run.json`, stdout/stderr, native
-   trajectory, transcript and declared artifacts. Check the recorded model,
-   effort, release, configuration and runtime hashes against the run profile.
-4. After smoke acceptance, run the 25 Lite tasks with four attempts per task.
-   Keep verifier scores separate from infrastructure errors and preserve
-   timeout evidence. Export the original job while its Runtime is available.
-   Verify the public dashboard link before sharing, then stop unused Runtimes.
-   Follow the [Arena submission guide](https://github.com/frontier-harness-eval/arena/tree/main/submissions).
+1. Upload only the rendered Python file to an unlisted Gist and use its
+   revision URL for **Custom external agent (Python)**.
+2. On `frontier-harness-eval/frontier-harness-eval-lite`, run one smoke trial
+   with concurrency and attempts set to `1`. Verify the raw reward, verifier
+   logs, Talos exit status and `agent/trajectory.json`.
+3. After smoke acceptance, run 25 tasks with four attempts each. Retain the
+   original job, `agent/arena-provenance.json`, native traces and task artifacts.
+   Record model, effort and adapter revision. Export while the Runtime is
+   available, then follow the [Arena submission guide](https://github.com/frontier-harness-eval/arena/tree/main/submissions).
 
 ### Local candidate smoke
 
-Use native Docker and `uv` to verify the official installer with a local
-release mirror and loopback model:
+Use Docker and `uv` to exercise the release installer and tool continuation
+with a loopback model. The default command tests native DeepSeek. Append
+`--provider baseten` to test Baseten.
 
 ```bash
 docker buildx build -f talos-bench/runtime/build.Dockerfile \
   --output type=local,dest=.tmp/arena-product .
 uv run --python 3.12 --with harbor==0.25.0 \
   python talos-bench/runtime/arena_smoke.py --product .tmp/arena-product
-uv run --python 3.12 --with harbor==0.25.0 \
-  python talos-bench/runtime/arena_smoke.py --product .tmp/arena-product --provider baseten
 ```
 
-Inspect `summary.json`, `model-server.log` and `trial/agent/` in the new
-directory under `output/arena/hosted-smoke/`. The mock checks installation,
-connection settings, tool continuation, usage and ATIF.
+Find the summary, logs and ATIF under `output/arena/hosted-smoke/`.
