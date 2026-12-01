@@ -197,6 +197,7 @@ impl TuiApp {
 
         self.ensure_session_subscription().await;
         self.poll_session_events().await;
+        self.poll_session_activity().await;
     }
 
     async fn poll_stream_reconnect(&mut self) {

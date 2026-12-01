@@ -45,6 +45,21 @@ pub(crate) fn tui_frame_fingerprint_at(app: &TuiApp, now: i64) -> u64 {
         app.spinner_index.hash(&mut hasher);
     }
     hash_debug(&app.model_picker, &mut hasher);
+    hash_debug(&app.pending_user_action, &mut hasher);
+    app.pending_session_action_count().hash(&mut hasher);
+    app.cancellable_session_activity_count().hash(&mut hasher);
+    hash_debug(&app.session_activity.picker, &mut hasher);
+    hash_debug(&app.session_activity.details, &mut hasher);
+    if app.session_activity.details.is_some() {
+        hash_debug(
+            &app.session_activity
+                .latest
+                .as_ref()
+                .map(|snapshot| &snapshot.cursor),
+            &mut hasher,
+        );
+        app.session_activity.observation_error().hash(&mut hasher);
+    }
     hash_debug(&app.session_picker, &mut hasher);
     app.show_command_autocomplete.hash(&mut hasher);
     app.command_autocomplete_selected.hash(&mut hasher);

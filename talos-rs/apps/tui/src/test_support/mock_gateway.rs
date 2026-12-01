@@ -16,6 +16,11 @@ impl TestTuiAppExt for TuiApp {
 }
 
 pub(crate) struct MockGatewayState {
+    pub(crate) activity: Option<talos_sdk::AgentSessionActivityEvent>,
+    pub(crate) activity_read_failures_remaining: usize,
+    pub(crate) activity_cancellations: Vec<talos_sdk::CancelSessionActivityRequest>,
+    pub(crate) activity_cancel_failures_remaining: usize,
+    pub(crate) activity_responses: Vec<talos_sdk::RespondSessionActivityRequest>,
     pub(crate) automation: Option<talos_sdk::SessionAutomationSnapshot>,
     pub(crate) automation_reads: usize,
     pub(crate) automation_requests: Vec<talos_sdk::AutomationRequest>,

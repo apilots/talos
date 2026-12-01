@@ -16,7 +16,7 @@ pub fn encode_pending_input(value: AgentPendingInput) -> pb::PendingInput {
                 pb::pending_input::Input::Message(pb::PendingMessage { action_id, prompt })
             }
             AgentPendingInput::UserAction { action } => {
-                pb::pending_input::Input::UserAction(encode_action(action))
+                pb::pending_input::Input::UserAction(Box::new(encode_action(action)))
             }
         }),
     }
@@ -29,19 +29,28 @@ pub fn decode_pending_input(value: pb::PendingInput) -> TalosResult<AgentPending
             prompt: value.prompt,
         }),
         pb::pending_input::Input::UserAction(value) => Ok(AgentPendingInput::UserAction {
-            action: decode_action(value)?,
+            action: decode_action(*value)?,
         }),
     }
 }
 
-fn encode_action(value: PendingUserAction) -> pb::PendingUserAction {
+pub fn encode_action(value: PendingUserAction) -> pb::PendingUserAction {
     use pb::pending_user_action::Params;
     pb::PendingUserAction {
+        external_scope: value
+            .external_scope
+            .map(|scope| super::elicitation::encode_scope(*scope)),
         action_id: value.action_id,
         call_id: value.call_id,
         item_id: value.item_id,
         state: encode_state(value.state),
         params: Some(match value.params {
+            UserActionParams::ExternalForm(value) => {
+                Params::ExternalForm(super::elicitation::encode_form(value))
+            }
+            UserActionParams::ExternalUrl(value) => {
+                Params::ExternalUrl(super::elicitation::encode_url(value))
+            }
             UserActionParams::DynamicToolResult(value) => Params::DynamicToolName(value.tool_name),
             UserActionParams::Question(value) => Params::Question(pb::Question {
                 header: value.header,
@@ -59,13 +68,22 @@ fn encode_action(value: PendingUserAction) -> pb::PendingUserAction {
             UserActionParams::SandboxApproval(value) => {
                 Params::SandboxApproval(encode_approval(value))
             }
+            UserActionParams::ExternalPermission(value) => {
+                Params::ExternalPermission(encode_external_permission(value))
+            }
         }),
     }
 }
 
-fn decode_action(value: pb::PendingUserAction) -> TalosResult<PendingUserAction> {
+pub fn decode_action(value: pb::PendingUserAction) -> TalosResult<PendingUserAction> {
     use pb::pending_user_action::Params;
     let params = match value.params.ok_or_else(invalid)? {
+        Params::ExternalForm(value) => {
+            UserActionParams::ExternalForm(super::elicitation::decode_form(value)?)
+        }
+        Params::ExternalUrl(value) => {
+            UserActionParams::ExternalUrl(super::elicitation::decode_url(value)?)
+        }
         Params::DynamicToolName(tool_name) => {
             UserActionParams::DynamicToolResult(DynamicToolResultParams { tool_name })
         }
@@ -85,8 +103,16 @@ fn decode_action(value: pb::PendingUserAction) -> TalosResult<PendingUserAction>
         Params::SandboxApproval(value) => {
             UserActionParams::SandboxApproval(decode_approval(value)?)
         }
+        Params::ExternalPermission(value) => {
+            UserActionParams::ExternalPermission(decode_external_permission(value)?)
+        }
     };
     Ok(PendingUserAction {
+        external_scope: value
+            .external_scope
+            .map(|scope| super::elicitation::decode_scope(Some(scope)))
+            .transpose()?
+            .map(Box::new),
         action_id: value.action_id,
         call_id: value.call_id,
         item_id: value.item_id,
@@ -134,6 +160,101 @@ fn encode_approval(value: SandboxApprovalParams) -> pb::SandboxApproval {
             .map(encode_decision)
             .collect(),
     }
+}
+
+fn encode_external_permission(
+    value: talos_types::ExternalPermissionParams,
+) -> pb::ExternalPermission {
+    use pb::external_permission_subject::Subject;
+    use talos_types::{ExternalPermissionOptionKind as Kind, ExternalPermissionSubject};
+    pb::ExternalPermission {
+        scope: Some(super::elicitation::encode_scope(value.scope)),
+        title: value.title,
+        description: value.description,
+        subject: value.subject.map(|subject| pb::ExternalPermissionSubject {
+            subject: Some(match *subject {
+                ExternalPermissionSubject::ToolCall { call_id, title } => {
+                    Subject::ToolCall(pb::ExternalPermissionTool { call_id, title })
+                }
+                ExternalPermissionSubject::Command {
+                    command,
+                    cwd,
+                    tool_call_id,
+                    terminal_id,
+                } => Subject::Command(pb::ExternalPermissionCommand {
+                    command,
+                    cwd,
+                    tool_call_id,
+                    terminal_id,
+                }),
+                ExternalPermissionSubject::Other { kind } => Subject::OtherKind(kind),
+            }),
+        }),
+        options: value
+            .options
+            .into_iter()
+            .map(|option| pb::ExternalPermissionOption {
+                id: option.id,
+                label: option.label,
+                kind: match option.kind {
+                    Kind::AllowOnce => pb::ExternalPermissionOptionKind::AllowOnce,
+                    Kind::AllowAlways => pb::ExternalPermissionOptionKind::AllowAlways,
+                    Kind::RejectOnce => pb::ExternalPermissionOptionKind::RejectOnce,
+                    Kind::RejectAlways => pb::ExternalPermissionOptionKind::RejectAlways,
+                    Kind::Unknown => pb::ExternalPermissionOptionKind::Unknown,
+                } as i32,
+            })
+            .collect(),
+    }
+}
+
+fn decode_external_permission(
+    value: pb::ExternalPermission,
+) -> TalosResult<talos_types::ExternalPermissionParams> {
+    use pb::external_permission_subject::Subject;
+    use talos_types::{ExternalPermissionOptionKind as Kind, ExternalPermissionSubject};
+    let subject = value
+        .subject
+        .map(|subject| -> TalosResult<_> {
+            Ok(match subject.subject.ok_or_else(invalid)? {
+                Subject::ToolCall(value) => ExternalPermissionSubject::ToolCall {
+                    call_id: value.call_id,
+                    title: value.title,
+                },
+                Subject::Command(value) => ExternalPermissionSubject::Command {
+                    command: value.command,
+                    cwd: value.cwd,
+                    tool_call_id: value.tool_call_id,
+                    terminal_id: value.terminal_id,
+                },
+                Subject::OtherKind(kind) => ExternalPermissionSubject::Other { kind },
+            })
+        })
+        .transpose()?;
+    Ok(talos_types::ExternalPermissionParams {
+        scope: super::elicitation::decode_scope(value.scope)?,
+        title: value.title,
+        description: value.description,
+        subject: subject.map(Box::new),
+        options: value
+            .options
+            .into_iter()
+            .map(|option| {
+                Ok(talos_types::ExternalPermissionOption {
+                    id: option.id,
+                    label: option.label,
+                    kind: match pb::ExternalPermissionOptionKind::try_from(option.kind) {
+                        Ok(pb::ExternalPermissionOptionKind::AllowOnce) => Kind::AllowOnce,
+                        Ok(pb::ExternalPermissionOptionKind::AllowAlways) => Kind::AllowAlways,
+                        Ok(pb::ExternalPermissionOptionKind::RejectOnce) => Kind::RejectOnce,
+                        Ok(pb::ExternalPermissionOptionKind::RejectAlways) => Kind::RejectAlways,
+                        Ok(pb::ExternalPermissionOptionKind::Unknown) => Kind::Unknown,
+                        _ => return Err(invalid()),
+                    },
+                })
+            })
+            .collect::<TalosResult<_>>()?,
+    })
 }
 
 fn decode_approval(value: pb::SandboxApproval) -> TalosResult<SandboxApprovalParams> {

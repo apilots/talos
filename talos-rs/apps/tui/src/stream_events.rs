@@ -333,6 +333,7 @@ impl TuiApp {
     fn observe_block_delta(&mut self, block_id: &str, delta: AgentMessageBlockDeltaContent) {
         match delta {
             AgentMessageBlockDeltaContent::Text(text)
+            | AgentMessageBlockDeltaContent::TextSnapshot(text)
                 if !text.is_empty()
                     && self.render_runtime.assistant_text_phase(block_id)
                         == Some(AgentAssistantTextPhase::FinalAnswer) =>
@@ -357,7 +358,8 @@ impl TuiApp {
             AgentMessageBlockDeltaContent::ToolCallArguments(_)
             | AgentMessageBlockDeltaContent::ToolProgress(_)
             | AgentMessageBlockDeltaContent::AssistantTextPhase(_)
-            | AgentMessageBlockDeltaContent::Text(_) => {}
+            | AgentMessageBlockDeltaContent::Text(_)
+            | AgentMessageBlockDeltaContent::TextSnapshot(_) => {}
         }
     }
 

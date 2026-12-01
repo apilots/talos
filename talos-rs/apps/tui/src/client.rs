@@ -71,6 +71,33 @@ impl Drop for SessionSubscription {
 
 #[async_trait]
 pub trait GatewayClient: Send + Sync {
+    async fn read_session_activity(
+        &self,
+        _session_id: &str,
+    ) -> TalosResult<Option<talos_sdk::AgentSessionActivityEvent>> {
+        Err(talos_sdk::TalosError::new(
+            talos_sdk::ErrorCode::ServiceUnavailable,
+            "Session activity is unavailable on this terminal transport.",
+        ))
+    }
+    async fn cancel_session_activity(
+        &self,
+        _request: talos_sdk::CancelSessionActivityRequest,
+    ) -> TalosResult<()> {
+        Err(talos_sdk::TalosError::new(
+            talos_sdk::ErrorCode::ServiceUnavailable,
+            "Session activity cancellation is unavailable on this terminal transport.",
+        ))
+    }
+    async fn respond_session_activity(
+        &self,
+        _request: talos_sdk::RespondSessionActivityRequest,
+    ) -> TalosResult<()> {
+        Err(talos_sdk::TalosError::new(
+            talos_sdk::ErrorCode::ServiceUnavailable,
+            "Session activity responses are unavailable on this terminal transport.",
+        ))
+    }
     async fn session_automation(
         &self,
         request: talos_sdk::SessionAutomationReadRequest,
@@ -231,6 +258,33 @@ impl SdkRequestSource for EmbeddedServerClient {
 
 #[async_trait]
 impl<C: SdkRequestSource> GatewayClient for C {
+    async fn read_session_activity(
+        &self,
+        session_id: &str,
+    ) -> TalosResult<Option<talos_sdk::AgentSessionActivityEvent>> {
+        let mut client = self.request().await;
+        SdkGatewayClient::read_session_activity(
+            client.client(),
+            talos_sdk::SessionActivityRequest {
+                session_id: session_id.to_owned(),
+            },
+        )
+        .await
+    }
+    async fn cancel_session_activity(
+        &self,
+        request: talos_sdk::CancelSessionActivityRequest,
+    ) -> TalosResult<()> {
+        let mut client = self.request().await;
+        SdkGatewayClient::cancel_session_activity(client.client(), request).await
+    }
+    async fn respond_session_activity(
+        &self,
+        request: talos_sdk::RespondSessionActivityRequest,
+    ) -> TalosResult<()> {
+        let mut client = self.request().await;
+        SdkGatewayClient::respond_session_activity(client.client(), request).await
+    }
     async fn session_automation(
         &self,
         request: talos_sdk::SessionAutomationReadRequest,

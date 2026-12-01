@@ -747,7 +747,10 @@ async fn failed_input_stream_aborts_the_object_and_uploading_record() {
 
 #[tokio::test]
 async fn unsupported_media_and_ready_transition_failure_leave_no_visible_file() {
-    let files = TestFiles::new(|_| {}).await;
+    let files = TestFiles::new(|config| {
+        config.allowed_mime_types = std::collections::BTreeSet::from(["image/png".into()]);
+    })
+    .await;
     let actor = Actor::regular("user-1");
     let unsupported = files
         .service
@@ -1038,4 +1041,119 @@ async fn configured_generated_files_round_trip_through_owned_file_storage() {
         assert_eq!(stored.file, uploaded);
         assert_eq!(stored.bytes.as_ref(), content);
     }
+}
+
+#[tokio::test]
+async fn generated_files_preserve_declared_mime_and_agent_blob_policy() {
+    let files = TestFiles::new(|_| {}).await;
+    let owner = Actor::regular("generated-owner");
+    let request = |filename: &str| FileUploadRequest {
+        filename: filename.into(),
+        scope: FileScope::Personal,
+        tags: vec!["agent".into()],
+        metadata: BTreeMap::new(),
+    };
+    let image = files
+        .service
+        .upload_agent_output(
+            &owner,
+            request("output.png"),
+            "image/png; source=agent".into(),
+            bytes_stream(PNG),
+        )
+        .await
+        .unwrap()
+        .file;
+    assert_eq!(image.mime_type, "image/png; source=agent");
+    assert!(files
+        .service
+        .upload_agent_output(
+            &owner,
+            request("wrong.png"),
+            "image/jpeg".into(),
+            bytes_stream(PNG)
+        )
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::UnsupportedMediaType));
+    const WAV: &[u8] = b"RIFF\x26\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x40\x1f\x00\x00\x01\x00\x08\x00data\x02\x00\x00\x00\x80\x80";
+    let audio = files
+        .service
+        .upload_agent_output(
+            &owner,
+            request("recording.wav"),
+            "audio/wav".into(),
+            bytes_stream(WAV),
+        )
+        .await
+        .unwrap()
+        .file;
+    assert_eq!(audio.mime_type, "audio/wav");
+    const UNKNOWN: &[u8] = b"\xff\x00\xfe\x01\x00\x02";
+    let blob = files
+        .service
+        .upload_agent_output(
+            &owner,
+            request("output.bin"),
+            "application/octet-stream".into(),
+            bytes_stream(UNKNOWN),
+        )
+        .await
+        .unwrap()
+        .file;
+    assert_eq!(blob.mime_type, "application/octet-stream");
+    assert_eq!(
+        files
+            .service
+            .read_content(
+                &owner,
+                FileReadRequest {
+                    file_id: blob.file_id
+                }
+            )
+            .await
+            .unwrap()
+            .bytes,
+        Bytes::from_static(UNKNOWN)
+    );
+    assert!(files
+        .service
+        .upload(&owner, request("upload.bin"), bytes_stream(UNKNOWN))
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::UnsupportedMediaType));
+    assert!(files
+        .service
+        .upload_declared(
+            &owner,
+            request("download.bin"),
+            "application/octet-stream".into(),
+            bytes_stream(UNKNOWN)
+        )
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::UnsupportedMediaType));
+}
+
+#[tokio::test]
+async fn explicit_file_allowlists_continue_to_reject_agent_blob_output() {
+    let files = TestFiles::new(|config| {
+        config.allowed_mime_types = std::collections::BTreeSet::from(["image/png".into()]);
+    })
+    .await;
+    let result = files
+        .service
+        .upload_agent_output(
+            &Actor::regular("owner"),
+            FileUploadRequest {
+                filename: "data.bin".into(),
+                scope: FileScope::Personal,
+                tags: Vec::new(),
+                metadata: BTreeMap::new(),
+            },
+            "application/octet-stream".into(),
+            bytes_stream(b"\xff\x00\xfe\x01"),
+        )
+        .await;
+    assert!(result.unwrap_err().is_code(ErrorCode::UnsupportedMediaType));
 }

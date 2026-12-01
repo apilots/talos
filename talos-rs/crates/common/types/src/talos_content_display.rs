@@ -79,6 +79,20 @@ impl TalosContentItem {
                     .unwrap_or_default()
             ),
             Self::Image { file_id, label, .. } => format!("image: {label} (file {file_id})"),
+            Self::File {
+                file_id,
+                mime_type,
+                label,
+            } => format!("File: {label} ({mime_type}, {file_id})"),
+            Self::ExternalResourceRef {
+                uri,
+                mime_type,
+                title,
+            } => format!(
+                "Resource: {} ({})",
+                title.as_deref().unwrap_or(uri),
+                mime_type.as_deref().unwrap_or("unspecified")
+            ),
             Self::ArtifactRef {
                 artifact_id,
                 label,

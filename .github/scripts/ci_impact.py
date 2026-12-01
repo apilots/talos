@@ -420,7 +420,18 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
     if any(path.startswith(('talos-app/web/src/features/chat/',
                             'talos-app/web/src/pages/chat/useChatSessionAutoScroll',
                             'talos-app/web/src/widgets/message-list/',
+                            'talos-app/ts-sdk/packages/core/src/client.ts',
+                            'talos-app/ts-sdk/packages/core/src/app-server.ts',
                             'talos-rs/crates/orchestration/service/src/timeline/',
+                            'talos-rs/crates/orchestration/agent-provider-acp/',
+                            'talos-rs/crates/orchestration/agent/src/session_activity.rs',
+                            'talos-rs/crates/orchestration/store/src/execution/activity.rs',
+                            'talos-rs/crates/orchestration/agent-api/src/session_activity.rs',
+                            'talos-rs/crates/common/types/src/user_action.rs',
+                            'talos-rs/crates/common/types/src/elicitation.rs',
+                            'talos-rs/crates/common/types/src/talos.rs',
+                            'talos-rs/crates/orchestration/agent-api/src/message.rs',
+                            'talos-rs/crates/orchestration/agent-api/src/session_presentation.rs',
                             'talos-rs/crates/orchestration/agent-api/src/event.rs')) for path in paths):
         result.targets['webui'].update({RUNNING_TURN_TARGET, AUTOMATION_WEB_TARGET})
     if any(path.startswith(('talos-app/web/src/features/automation/',

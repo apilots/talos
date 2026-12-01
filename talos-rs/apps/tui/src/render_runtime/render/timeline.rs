@@ -45,6 +45,17 @@ pub(crate) fn apply_block_started(
             }
             Vec::new()
         }
+        AgentMessageBlockContent::Attachment(attachment) => text_finalized_block(
+            TranscriptBlockKind::SystemNotice,
+            &format!("Attachment: {} ({})", attachment.label, attachment.file_id),
+        ),
+        AgentMessageBlockContent::ResourceReference(reference) => text_finalized_block(
+            TranscriptBlockKind::SystemNotice,
+            &format!(
+                "Resource: {}",
+                reference.title.as_deref().unwrap_or(&reference.uri)
+            ),
+        ),
         AgentMessageBlockContent::SystemNotice(notice) => {
             text_finalized_block(TranscriptBlockKind::SystemNotice, notice.message())
         }
@@ -63,6 +74,10 @@ pub(crate) fn apply_block_delta(
     match delta {
         AgentMessageBlockDeltaContent::Text(text) => {
             live.append_text(&block.block_id, &text);
+            Vec::new()
+        }
+        AgentMessageBlockDeltaContent::TextSnapshot(text) => {
+            live.replace_text(&block.block_id, text);
             Vec::new()
         }
         AgentMessageBlockDeltaContent::AssistantTextPhase(phase) => {
@@ -106,7 +121,9 @@ pub(crate) fn apply_block_completed(
             })
             .into_iter()
             .collect(),
-        AgentMessageBlockContent::ExecutionSummary(_) => Vec::new(),
+        AgentMessageBlockContent::Attachment(_)
+        | AgentMessageBlockContent::ResourceReference(_)
+        | AgentMessageBlockContent::ExecutionSummary(_) => Vec::new(),
         AgentMessageBlockContent::ContextCompaction(compaction) => text_finalized_block(
             TranscriptBlockKind::SystemNotice,
             compaction

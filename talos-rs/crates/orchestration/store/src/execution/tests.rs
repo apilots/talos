@@ -99,6 +99,7 @@ async fn execution_survives_restart_with_only_execution_domain_tables() {
         [
             "agent_events",
             "dream_formations",
+            "session_activity",
             "session_history_supplements",
             "session_title_results",
             "sessions",

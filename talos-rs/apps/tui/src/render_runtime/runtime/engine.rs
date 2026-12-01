@@ -217,9 +217,29 @@ impl RenderRuntimeEngine {
                                 reasoning.text.push_str(&text);
                             }
                             AgentMessageBlockContent::UserContent(_)
+                            | AgentMessageBlockContent::Attachment(_)
+                            | AgentMessageBlockContent::ResourceReference(_)
                             | AgentMessageBlockContent::ToolCall(_)
                             | AgentMessageBlockContent::ToolResult(_)
                             | AgentMessageBlockContent::ExecutionSummary(_)
+                            | AgentMessageBlockContent::ContextCompaction(_)
+                            | AgentMessageBlockContent::SystemNotice(_) => {}
+                        },
+                        AgentMessageBlockDeltaContent::TextSnapshot(text) => match &mut block
+                            .content
+                        {
+                            AgentMessageBlockContent::AssistantText(assistant) => {
+                                assistant.text = text
+                            }
+                            AgentMessageBlockContent::Reasoning(reasoning) => reasoning.text = text,
+                            AgentMessageBlockContent::ExecutionSummary(summary) => {
+                                summary.text = text
+                            }
+                            AgentMessageBlockContent::UserContent(_)
+                            | AgentMessageBlockContent::Attachment(_)
+                            | AgentMessageBlockContent::ResourceReference(_)
+                            | AgentMessageBlockContent::ToolCall(_)
+                            | AgentMessageBlockContent::ToolResult(_)
                             | AgentMessageBlockContent::ContextCompaction(_)
                             | AgentMessageBlockContent::SystemNotice(_) => {}
                         },

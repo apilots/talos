@@ -75,6 +75,34 @@ impl AgentControl for TestAgentControl {
 struct TestToolImages;
 
 impl ToolImageStore for TestToolImages {
+    fn save_files<'a>(
+        &'a self,
+        user_id: &'a str,
+        files: Vec<talos_types::ToolOutputFile>,
+    ) -> futures_util::future::BoxFuture<'a, TalosResult<Vec<FileInfo>>> {
+        Box::pin(async move {
+            assert_eq!(user_id, "user-1");
+            assert_eq!(files.len(), 1);
+            let file = &files[0];
+            assert_eq!(
+                file.purpose,
+                talos_types::ToolOutputFilePurpose::AgentOutput
+            );
+            assert_eq!(file.mime_type.as_deref(), Some("text/plain; charset=utf-8"));
+            assert_eq!(file.bytes, bytes::Bytes::from_static(b"generated output"));
+            Ok(vec![FileInfo {
+                file_id: "agent-output".into(),
+                scope: FileScope::Personal,
+                original_filename: file.filename.clone(),
+                mime_type: file.mime_type.clone().unwrap(),
+                size_bytes: file.bytes.len() as u64,
+                tags: vec!["agent".into()],
+                metadata: Default::default(),
+                created_at: 1,
+                updated_at: 1,
+            }])
+        })
+    }
     fn save<'a>(
         &'a self,
         user_id: &'a str,
@@ -486,6 +514,21 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
     .await
     .unwrap();
     assert_eq!(files[0].file_id, "image-1");
+    let output = ToolImageStore::save_files(
+        &resources,
+        "ignored-by-wire",
+        vec![talos_types::ToolOutputFile {
+            filename: "generated.txt".into(),
+            mime_type: Some("text/plain; charset=utf-8".into()),
+            purpose: talos_types::ToolOutputFilePurpose::AgentOutput,
+            bytes: bytes::Bytes::from_static(b"generated output"),
+        }],
+    )
+    .await
+    .unwrap();
+    assert_eq!(output[0].file_id, "agent-output");
+    assert_eq!(output[0].mime_type, "text/plain; charset=utf-8");
+
     stop_node.cancel();
     node_task.await.unwrap().unwrap();
     assert_eq!(*lease_events.lock().unwrap(), vec![true, false]);

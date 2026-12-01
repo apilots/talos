@@ -221,6 +221,19 @@ export async function getActiveTurn(sessionId: string, computerId?: string) {
   return (await getTalosClient(computerId ? { nodeId: computerId, readOnly: true } : { sessionId, readOnly: true })).sessions.activeTurn({ sessionId });
 }
 
+export async function getSessionActivity(sessionId: string, computerId?: string) {
+  const client = await getTalosClient(computerId ? { nodeId: computerId, readOnly: true } : { sessionId, readOnly: true });
+  return client.sessions.activity({ sessionId });
+}
+
+export async function cancelSessionActivity(request: AppProtocol.CancelSessionActivityRequest) {
+  return (await getTalosClient({ sessionId: request.sessionId })).sessions.cancelActivity(request);
+}
+
+export async function respondSessionActivity(request: AppProtocol.RespondSessionActivityRequest) {
+  return (await getTalosClient({ sessionId: request.sessionId })).sessions.respondActivity(request);
+}
+
 export async function getSessionHistory(sessionId: string, computerId?: string) {
   const client = await getTalosClient(computerId ? { nodeId: computerId, readOnly: true } : { sessionId, readOnly: true });
   const history = await client.sessions.history({ sessionId, cursor: null, limit: null });

@@ -154,7 +154,7 @@ function mergeTimelineItem(current: ChatTimelineItem, next: ChatTimelineItem): C
       completedAtMs: hasResult ? current.completedAtMs : next.completedAtMs ?? current.completedAtMs,
     };
   }
-  if (current.kind !== "tool_call" && next.kind !== "tool_call") {
+  if (isTextTimelineItem(current) && isTextTimelineItem(next)) {
     return {
       ...current,
       ...next,
@@ -168,7 +168,7 @@ function mergeTimelineItem(current: ChatTimelineItem, next: ChatTimelineItem): C
 type TextTimelineItem = Extract<ChatTimelineItem, { text: string }>;
 
 function isTextTimelineItem(item: ChatTimelineItem): item is TextTimelineItem {
-  return item.kind !== "tool_call";
+  return item.kind !== "tool_call" && item.kind !== "rich_content";
 }
 
 function timelineSourceId(item: ChatTimelineItem) {
@@ -272,7 +272,7 @@ export function appendTimelineItemTextInStream(
   const lastItem = items.at(-1);
   if (lastItem && sameSource(lastItem)) {
     items[items.length - 1] = { ...lastItem, text: lastItem.text + chunk };
-  } else if (sourceItem.kind !== "tool_call") {
+  } else if (isTextTimelineItem(sourceItem)) {
     const hasExistingSegment = items.some(sameSource);
     items.push({
       ...sourceItem,
@@ -300,7 +300,7 @@ export function commitTimelineAssistantTextInStream(
       ...block,
       items: block.items.map((item) => {
         const sameSource = item.itemId === itemId || item.sourceItemId === itemId;
-        if (!sameSource || item.kind === "tool_call") {
+        if (!sameSource || !isTextTimelineItem(item)) {
           return item;
         }
         return {

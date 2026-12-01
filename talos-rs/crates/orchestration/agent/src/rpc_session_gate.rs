@@ -529,7 +529,7 @@ fn binding(marker: &Marker, context: &AgentSessionContext) -> TalosResult<()> {
         Ok(())
     }
 }
-fn conflict() -> TalosError {
+pub(super) fn conflict() -> TalosError {
     TalosError::new(
         ErrorCode::Conflict,
         "Session execution boundary does not match the bound Worker",

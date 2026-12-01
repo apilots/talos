@@ -194,6 +194,10 @@ impl FileStorageConfig {
                     || matches!(
                         mime_type.as_str(),
                         "application/msword"
+                            | "application/octet-stream"
+                            | "audio/wav"
+                            | "audio/flac"
+                            | "audio/mp4"
                             | "application/vnd.ms-excel"
                             | "text/csv"
                             | "text/markdown"
@@ -347,6 +351,15 @@ fn default_file_storage_backends() -> BTreeMap<String, FileStorageBackendConfig>
 fn default_allowed_file_mime_types() -> BTreeSet<String> {
     [
         "application/msword",
+        "application/octet-stream",
+        "application/json",
+        "audio/mpeg",
+        "audio/wav",
+        "audio/ogg",
+        "audio/flac",
+        "audio/mp4",
+        "audio/aac",
+        "audio/opus",
         "application/pdf",
         "application/vnd.ms-excel",
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -357,6 +370,7 @@ fn default_allowed_file_mime_types() -> BTreeSet<String> {
         "image/webp",
         "text/csv",
         "text/markdown",
+        "text/plain",
     ]
     .into_iter()
     .map(str::to_string)

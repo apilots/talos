@@ -14,7 +14,9 @@ mod history;
 mod provider;
 mod reducer;
 mod rpc;
+mod session_activity;
 mod session_owner;
+pub use session_activity::AgentSessionActivitySink;
 
 use std::sync::Arc;
 

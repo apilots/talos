@@ -74,6 +74,8 @@ pub enum AgentMessageBlockContent {
     UserContent(AgentUserContent),
     Reasoning(AgentReasoning),
     AssistantText(AgentAssistantText),
+    Attachment(AgentAttachment),
+    ResourceReference(AgentResourceReference),
     ToolCall(AgentToolCall),
     ToolResult(AgentToolResult),
     ExecutionSummary(AgentExecutionSummary),
@@ -258,3 +260,32 @@ impl AgentSystemNotice {
 #[cfg(test)]
 #[path = "message_tests.rs"]
 mod tests;
+
+/// Source attribution for a persisted media or resource output block.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentAttachmentRole {
+    User,
+    Assistant,
+    Reasoning,
+}
+
+/// A managed output file; raw media bytes never enter the event journal.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentAttachment {
+    pub file_id: String,
+    pub mime_type: String,
+    pub label: String,
+    pub role: AgentAttachmentRole,
+}
+
+/// An external resource reference for display, without implicit retrieval authority.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentResourceReference {
+    pub uri: String,
+    pub mime_type: Option<String>,
+    pub title: Option<String>,
+    pub role: AgentAttachmentRole,
+}

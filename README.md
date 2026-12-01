@@ -75,8 +75,9 @@ This is the long-term layering direction, not an execution sequence. The same
 layers are expanded with current and planned status in
 [System architecture](docs/architecture/ARCHITECTURE.md).
 
-Multiple LLM providers are supported by the current Kernel Agent. Codex, Claude
-Code and Pi Agent Providers remain planned, not selectable implementations.
+The Kernel Agent supports multiple LLM providers. Codex, Antigravity and Pi are
+selectable Worker-side Agent Providers through the shared ACP adapter. Claude
+Code remains planned. External providers use the vendor's local runtime and login.
 Perception/Cognition/Action describe capabilities rather than a second pipeline.
 
 ## Operating boundaries

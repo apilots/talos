@@ -221,6 +221,7 @@ async fn waiting_result_reuses_the_tool_block_as_the_pending_action_identity() {
         .record(AgentEventPayload::WaitingForInput(
             AgentPendingInput::UserAction {
                 action: PendingUserAction {
+                    external_scope: None,
                     action_id: "action-1".to_string(),
                     call_id: "call-1".to_string(),
                     item_id: Some(block_id),

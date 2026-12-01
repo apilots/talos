@@ -9,6 +9,9 @@ pub fn auth(request: &pb::worker_rpc_call::Request) -> Option<&pb::NodeAuth> {
     read!(
         ExecuteAutomation,
         SetRegistrationAdmission,
+        ReadSessionActivity,
+        CancelSessionActivity,
+        RespondSessionActivity,
         ReadSessionEvents,
         ReadExecutionPayload,
         ReadSessionExecutionState,

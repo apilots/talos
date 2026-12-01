@@ -409,6 +409,24 @@ pub enum TalosContentItem {
         mime_type: String,
         label: String,
     },
+    /// A managed output file persisted through the authenticated File owner.
+    File {
+        #[serde(rename = "fileId")]
+        #[ts(rename = "fileId")]
+        file_id: String,
+        #[serde(rename = "mimeType")]
+        #[ts(rename = "mimeType")]
+        mime_type: String,
+        label: String,
+    },
+    /// A display-only external URI, without an invented MCP server or automatic fetch.
+    ExternalResourceRef {
+        uri: String,
+        #[serde(rename = "mimeType")]
+        #[ts(rename = "mimeType")]
+        mime_type: Option<String>,
+        title: Option<String>,
+    },
     ArtifactRef {
         artifact_id: String,
         #[serde(default)]
@@ -475,10 +493,24 @@ pub enum TalosToolTaskStatus {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
 pub struct TalosToolFileDiff {
     pub path: String,
+    /// The source operation, when the producer can identify it.
+    #[serde(default)]
+    pub operation: Option<TalosFileChangeOperation>,
     #[serde(default)]
     pub old_path: Option<String>,
     pub hunks: Vec<TalosToolDiffHunk>,
     pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+pub enum TalosFileChangeOperation {
+    Add,
+    Delete,
+    Modify,
+    Move,
+    Copy,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]

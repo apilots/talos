@@ -19,9 +19,15 @@ impl TuiApp {
             return;
         }
 
+        if self.session_activity.details.is_some() {
+            self.render_session_activity_details(f, f.area());
+            return;
+        }
         self.render_left_panel(f, f.area());
         if let Some(action) = self.pending_user_action.as_ref() {
             action.render(f, f.area());
+        } else if let Some(picker) = self.session_activity.picker.as_ref() {
+            picker.render(f, f.area());
         } else if let Some(picker) = self.permission_picker.as_ref() {
             picker.render(f, f.area());
         } else if self.show_skill_autocomplete {
@@ -131,7 +137,7 @@ impl TuiApp {
     }
 
     pub(crate) fn uses_transient_fullscreen_surface(&self) -> bool {
-        self.session_picker.is_some()
+        self.session_picker.is_some() || self.session_activity.details.is_some()
     }
 
     fn inline_top_gap_height(&self) -> u16 {
@@ -205,6 +211,7 @@ impl TuiApp {
             || self.model_picker.is_some()
             || self.permission_picker.is_some()
             || self.pending_user_action.is_some()
+            || self.session_activity.picker.is_some()
             || self.session_picker.is_some()
     }
 

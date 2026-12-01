@@ -5,7 +5,8 @@ use talos_types::FileInfo;
 
 /// Application-owned File storage for tool images and completed output files.
 ///
-/// The caller supplies the authenticated user from ToolContext, never model arguments.
+/// The caller supplies the authenticated execution user from ToolContext or Session scope,
+/// never model arguments.
 /// Implementations reuse file authorization and byte/MIME limits. Each image uses
 /// the file lifecycle; results preserve input order. Reads are restricted to the
 /// user's personal files. Completed files remain manageable after a later write

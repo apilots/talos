@@ -396,6 +396,18 @@ export class AppServerClient {
     return this.transport.request("session/active_turn", params);
   }
 
+  getSessionActivity(params: AppProtocol.SessionActivityRequest): Promise<AppProtocol.AgentSessionActivityEvent | null> {
+    return this.transport.request("session/activity", params);
+  }
+
+  cancelSessionActivity(params: AppProtocol.CancelSessionActivityRequest): Promise<void> {
+    return this.transport.request("session/cancelActivity", params);
+  }
+
+  respondSessionActivity(params: AppProtocol.RespondSessionActivityRequest): Promise<void> {
+    return this.transport.request("session/respondActivity", params);
+  }
+
   getActiveTurnById(sessionId: string): Promise<SessionActiveTurnResponse> {
     return this.getActiveTurn({ sessionId });
   }

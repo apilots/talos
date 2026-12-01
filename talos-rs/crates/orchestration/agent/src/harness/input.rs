@@ -130,6 +130,15 @@ where
                         talos_types::UserActionResponse::SandboxApproval(_) => {
                             AgentUserActionKind::SandboxApproval
                         }
+                        talos_types::UserActionResponse::ExternalPermission(_) => {
+                            AgentUserActionKind::ExternalPermission
+                        }
+                        talos_types::UserActionResponse::ExternalForm(_) => {
+                            AgentUserActionKind::ExternalForm
+                        }
+                        talos_types::UserActionResponse::ExternalUrl(_) => {
+                            AgentUserActionKind::ExternalUrl
+                        }
                     };
                     self.require_user_action_kind(kind)?;
                 }
@@ -160,6 +169,11 @@ where
             talos_types::UserActionParams::SandboxApproval(_) => {
                 AgentUserActionKind::SandboxApproval
             }
+            talos_types::UserActionParams::ExternalPermission(_) => {
+                AgentUserActionKind::ExternalPermission
+            }
+            talos_types::UserActionParams::ExternalForm(_) => AgentUserActionKind::ExternalForm,
+            talos_types::UserActionParams::ExternalUrl(_) => AgentUserActionKind::ExternalUrl,
         };
         self.require_user_action_kind(kind)
     }

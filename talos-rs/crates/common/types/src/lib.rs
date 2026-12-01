@@ -15,7 +15,9 @@ mod automation_tests;
 pub mod browser;
 mod builtin_job;
 pub mod config_api;
+mod elicitation;
 pub mod event_api;
+pub use elicitation::*;
 pub mod file_api;
 pub mod file_preview;
 pub mod fs;
@@ -93,4 +95,4 @@ mod browser_host;
 pub use browser_host::*;
 
 mod tool_file;
-pub use tool_file::{ToolInputFile, ToolOutputFile};
+pub use tool_file::{ToolInputFile, ToolOutputFile, ToolOutputFilePurpose};

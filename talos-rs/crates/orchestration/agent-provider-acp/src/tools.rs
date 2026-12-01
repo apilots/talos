@@ -1,8 +1,6 @@
+use agent_client_protocol::{schema::MaybeUndefined, v1, v2};
 use std::collections::{HashMap, HashSet};
-
-use agent_client_protocol::schema::MaybeUndefined;
-use agent_client_protocol::{v1, v2};
-use talos_agent::{AgentEventSink, AgentMessageBlockHandle, AgentMessageHandle, AgentResult};
+use talos_agent::{AgentEventSink, AgentMessageHandle, AgentResult};
 use talos_agent_api::{
     AgentMessageBlockContent, AgentMessageBlockStatus as Status, AgentMessageRole,
     AgentMessageStatus, AgentToolCall, AgentToolCallArguments, AgentToolResult,
@@ -12,167 +10,141 @@ use talos_types::talos::{TalosContentItem, TalosToolFileDiff};
 
 #[derive(Default)]
 pub(crate) struct Tools {
-    open: HashMap<String, Tool>,
     finished: HashSet<String>,
-}
-
-struct Tool {
-    call: AgentMessageBlockHandle,
-    name: String,
-    content: Vec<TalosContentItem>,
+    pending: HashMap<String, v2::schema::ToolCallUpdate>,
 }
 
 pub(crate) struct ToolUpdate {
     id: String,
     name: Option<String>,
     input: Option<serde_json::Value>,
-    status: Option<Status>,
-    content: Option<Vec<TalosContentItem>>,
+    status: Status,
+    content: Vec<TalosContentItem>,
 }
 
 impl Tools {
+    pub(crate) async fn buffer(
+        &mut self,
+        update: v2::schema::ToolCallUpdate,
+        output: &crate::output::Output,
+    ) -> AgentResult<Option<ToolUpdate>> {
+        let id = update.tool_call_id.0.to_string();
+        if self.finished.contains(&id) {
+            return Ok(None);
+        }
+        let pending = self
+            .pending
+            .entry(id.clone())
+            .or_insert_with(|| v2::schema::ToolCallUpdate::new(id.clone()));
+        pending.apply_update(update);
+        let status = match &pending.status {
+            MaybeUndefined::Value(v2::schema::ToolCallStatus::Completed) => Status::Completed,
+            MaybeUndefined::Value(v2::schema::ToolCallStatus::Failed) => Status::Failed,
+            MaybeUndefined::Value(v2::schema::ToolCallStatus::Cancelled) => Status::Cancelled,
+            _ => return Ok(None),
+        };
+        let stored = self.pending.remove(&id).expect("final ACP tool state");
+        let content = output.result_content(&stored).await?.unwrap_or_default();
+        Ok(Some(ToolUpdate {
+            id,
+            name: value(stored.name).or_else(|| value(stored.title)),
+            input: value(stored.raw_input),
+            status,
+            content,
+        }))
+    }
+
+    pub(crate) async fn v1(
+        &mut self,
+        call: v1::schema::ToolCall,
+        output: &crate::output::Output,
+    ) -> AgentResult<Option<ToolUpdate>> {
+        let Some(status) = v1_status(call.status) else {
+            return Ok(None);
+        };
+        let id = call.tool_call_id.0.to_string();
+        if self.finished.contains(&id) {
+            return Ok(None);
+        }
+        let mut content = Vec::new();
+        for block in call.content {
+            content.extend(output.v1_tool(block).await?);
+        }
+        if let Some(raw) = call.raw_output {
+            content.push(TalosContentItem::Json { value: raw.into() });
+        }
+        Ok(Some(ToolUpdate {
+            id,
+            name: call
+                .name
+                .or_else(|| (!call.title.is_empty()).then_some(call.title)),
+            input: call.raw_input,
+            status,
+            content,
+        }))
+    }
+
+    pub(crate) fn chunk(&mut self, chunk: v2::schema::ToolCallContentChunk) {
+        if self.finished.contains(chunk.tool_call_id.0.as_ref()) {
+            return;
+        }
+        let pending = self
+            .pending
+            .entry(chunk.tool_call_id.0.to_string())
+            .or_insert_with(|| v2::schema::ToolCallUpdate::new(chunk.tool_call_id));
+        match &mut pending.content {
+            MaybeUndefined::Value(content) => content.push(chunk.content),
+            content => *content = MaybeUndefined::Value(vec![chunk.content]),
+        }
+    }
+
     pub(crate) async fn update(
         &mut self,
         sink: &AgentEventSink,
         parent: &AgentMessageHandle,
         update: ToolUpdate,
     ) -> AgentResult<()> {
-        if self.finished.contains(&update.id) {
+        if !self.finished.insert(update.id.clone()) {
             return Ok(());
         }
-        let tool = match self.open.entry(update.id.clone()) {
-            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                let name = update.name.unwrap_or_else(|| "External tool".to_owned());
-                let call = sink
-                    .start_block(
-                        parent,
-                        AgentMessageBlockContent::ToolCall(AgentToolCall {
-                            call_id: update.id.clone(),
-                            name: name.clone(),
-                            arguments: AgentToolCallArguments::Complete {
-                                value: update.input.unwrap_or_default().into(),
-                            },
-                            progress: Vec::new(),
-                        }),
-                    )
-                    .await?;
-                entry.insert(Tool {
-                    call,
-                    name,
-                    content: Vec::new(),
-                })
-            }
-        };
-        if let Some(content) = update.content {
-            tool.content = content;
-        }
-        if let Some(status) = update.status {
-            self.finish_one(sink, update.id, status).await?;
-        }
-        Ok(())
-    }
-
-    pub(crate) fn chunk(&mut self, chunk: v2::schema::ToolCallContentChunk) {
-        if let Some(tool) = self.open.get_mut(chunk.tool_call_id.0.as_ref()) {
-            tool.content.extend(v2_content(chunk.content));
-        }
-    }
-
-    pub(crate) async fn finish(
-        &mut self,
-        sink: &AgentEventSink,
-        status: Status,
-    ) -> AgentResult<()> {
-        for id in self.open.keys().cloned().collect::<Vec<_>>() {
-            self.finish_one(sink, id, status).await?;
-        }
-        Ok(())
-    }
-
-    async fn finish_one(
-        &mut self,
-        sink: &AgentEventSink,
-        id: String,
-        status: Status,
-    ) -> AgentResult<()> {
-        let tool = self.open.remove(&id).expect("open ACP tool");
-        self.finished.insert(id.clone());
-        sink.complete_block(&tool.call, status).await?;
-        if tool.content.is_empty() {
+        let name = update.name.unwrap_or_else(|| "External tool".into());
+        let call = sink
+            .start_block(
+                parent,
+                AgentMessageBlockContent::ToolCall(AgentToolCall {
+                    call_id: update.id.clone(),
+                    name: name.clone(),
+                    arguments: AgentToolCallArguments::Complete {
+                        value: update.input.unwrap_or_default().into(),
+                    },
+                    progress: Vec::new(),
+                }),
+            )
+            .await?;
+        sink.complete_block(&call, update.status).await?;
+        if update.content.is_empty() {
             return Ok(());
         }
         let message = sink.start_message(AgentMessageRole::Tool).await?;
-        let block = sink
+        let result = sink
             .start_block(
                 &message,
                 AgentMessageBlockContent::ToolResult(AgentToolResult {
                     metrics: None,
-                    call_id: id,
-                    tool_name: tool.name,
-                    content: tool.content,
-                    is_error: status == Status::Failed,
+                    call_id: update.id,
+                    tool_name: name,
+                    content: update.content,
+                    is_error: update.status == Status::Failed,
                 }),
             )
             .await?;
-        sink.complete_block(&block, status).await?;
-        let status = match status {
+        sink.complete_block(&result, update.status).await?;
+        let status = match update.status {
             Status::Completed => AgentMessageStatus::Completed,
             Status::Failed => AgentMessageStatus::Failed,
             _ => AgentMessageStatus::Cancelled,
         };
         sink.complete_message(&message, status).await
-    }
-}
-
-impl From<v1::schema::ToolCall> for ToolUpdate {
-    fn from(call: v1::schema::ToolCall) -> Self {
-        Self {
-            id: call.tool_call_id.0.to_string(),
-            name: call.name.or(Some(call.title)),
-            input: call.raw_input,
-            status: v1_status(call.status),
-            content: Some(call.content.into_iter().filter_map(v1_content).collect()),
-        }
-    }
-}
-
-impl From<v1::schema::ToolCallUpdate> for ToolUpdate {
-    fn from(update: v1::schema::ToolCallUpdate) -> Self {
-        Self {
-            id: update.tool_call_id.0.to_string(),
-            name: update.fields.name.or(update.fields.title),
-            input: update.fields.raw_input,
-            status: update.fields.status.and_then(v1_status),
-            content: update
-                .fields
-                .content
-                .map(|blocks| blocks.into_iter().filter_map(v1_content).collect()),
-        }
-    }
-}
-
-impl From<v2::schema::ToolCallUpdate> for ToolUpdate {
-    fn from(update: v2::schema::ToolCallUpdate) -> Self {
-        use v2::schema::ToolCallStatus::*;
-        Self {
-            id: update.tool_call_id.0.to_string(),
-            name: value(update.name).or_else(|| value(update.title)),
-            input: value(update.raw_input),
-            status: match update.status {
-                MaybeUndefined::Value(Completed) => Some(Status::Completed),
-                MaybeUndefined::Value(Failed) => Some(Status::Failed),
-                MaybeUndefined::Value(Cancelled) => Some(Status::Cancelled),
-                _ => None,
-            },
-            content: match update.content {
-                MaybeUndefined::Value(blocks) => {
-                    Some(blocks.into_iter().flat_map(v2_content).collect())
-                }
-                MaybeUndefined::Null => Some(Vec::new()),
-                MaybeUndefined::Undefined => None,
-            },
-        }
     }
 }
 
@@ -191,24 +163,16 @@ fn v1_status(status: v1::schema::ToolCallStatus) -> Option<Status> {
     }
 }
 
-fn v1_content(content: v1::schema::ToolCallContent) -> Option<TalosContentItem> {
-    use v1::schema::{ContentBlock, ToolCallContent};
-    match content {
-        ToolCallContent::Content(block) => match block.content {
-            ContentBlock::Text(text) => Some(TalosContentItem::Text { text: text.text }),
-            _ => None,
-        },
-        ToolCallContent::Diff(diff) => Some(build_file_diff_item(FileDiffInput {
-            path: &diff.path.to_string_lossy(),
-            old_path: None,
-            original: diff.old_text.as_deref().unwrap_or_default(),
-            updated: &diff.new_text,
-        })),
-        _ => None,
-    }
+pub(crate) fn v1_diff(diff: v1::schema::Diff) -> TalosContentItem {
+    build_file_diff_item(FileDiffInput {
+        path: &diff.path.to_string_lossy(),
+        old_path: None,
+        original: diff.old_text.as_deref().unwrap_or_default(),
+        updated: &diff.new_text,
+    })
 }
 
-fn v2_content(content: v2::schema::ToolCallContent) -> Vec<TalosContentItem> {
+pub(crate) fn v2_content(content: v2::schema::ToolCallContent) -> Vec<TalosContentItem> {
     use v2::schema::{ContentBlock, DiffChangeOperation::*, ToolCallContent};
     match content {
         ToolCallContent::Content(block) => match block.content {
@@ -220,17 +184,27 @@ fn v2_content(content: v2::schema::ToolCallContent) -> Vec<TalosContentItem> {
                 .changes
                 .into_iter()
                 .filter_map(|change| {
-                    let (path, old_path) = match change.operation {
-                        Add(change) | Delete(change) | Modify(change) => (change.path, None),
-                        Move(change) | Copy(change) => (
+                    use talos_types::TalosFileChangeOperation as Operation;
+                    let (path, old_path, operation) = match change.operation {
+                        Add(change) => (change.path, None, Operation::Add),
+                        Delete(change) => (change.path, None, Operation::Delete),
+                        Modify(change) => (change.path, None, Operation::Modify),
+                        Move(change) => (
                             change.path,
                             Some(change.old_path.0.to_string_lossy().into_owned()),
+                            Operation::Move,
+                        ),
+                        Copy(change) => (
+                            change.path,
+                            Some(change.old_path.0.to_string_lossy().into_owned()),
+                            Operation::Copy,
                         ),
                         _ => return None,
                     };
                     Some(TalosToolFileDiff {
                         path: path.0.to_string_lossy().into_owned(),
                         old_path,
+                        operation: Some(operation),
                         hunks: Vec::new(),
                         truncated: false,
                     })

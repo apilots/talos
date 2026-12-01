@@ -236,10 +236,45 @@ async fn execute_turn(
             Err(error) => return Err(error.into()),
         }
     }
+    let activity_session = request.session_id.clone();
     let events = client
         .start_turn_stream(request, /*accepted_turn*/ None)
         .await?;
-    render_timeline_events(events, observation).await
+    tokio::select! {
+        result = render_timeline_events(events, observation) => result,
+        result = wait_for_external_action(client.as_ref(), &activity_session) => result,
+    }
+}
+
+async fn wait_for_external_action(
+    client: &dyn TerminalGatewayClient,
+    session_id: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut interval = tokio::time::interval(std::time::Duration::from_secs(1));
+    loop {
+        interval.tick().await;
+        if let Some(snapshot) = client.read_session_activity(session_id).await? {
+            if let Some(action) = snapshot
+                .activity
+                .pending_actions
+                .iter()
+                .find(|action| action.state == talos_sdk::UserActionState::Pending)
+            {
+                eprintln!(
+                    "EXTERNAL_REQUIRES_ACTION session={} generation={} action_id={} request={}",
+                    session_id,
+                    snapshot.cursor.generation,
+                    action.action_id,
+                    serde_json::to_string(action)?
+                );
+                println!(
+                    "{}",
+                    serde_json::json!({"sessionId":session_id,"status":"externalRequiresAction","generation":snapshot.cursor.generation,"actionId":action.action_id})
+                );
+                return Err(ExecWaitingForInput.into());
+            }
+        }
+    }
 }
 
 async fn resolve_cli_model_selection(
@@ -409,6 +444,9 @@ fn waiting_input_line(session_id: &str, turn_id: &str, pending: &AgentPendingInp
                     ("approval", params.tool_name.as_str())
                 }
                 UserActionParams::Question(_) => ("question", "AskUserQuestion"),
+                UserActionParams::ExternalPermission(_) => ("external_permission", "ExternalAgent"),
+                UserActionParams::ExternalForm(_) => ("external_form", "ExternalAgent"),
+                UserActionParams::ExternalUrl(_) => ("external_url", "ExternalAgent"),
                 UserActionParams::DynamicToolResult(params) => {
                     ("user_action", params.tool_name.as_str())
                 }
@@ -480,6 +518,10 @@ fn render_event(
                 } else if !text.trim().is_empty() {
                     eprintln!("TIMELINE_TEXT block={} {}", payload.block_id, text);
                 }
+            }
+            AgentMessageBlockDeltaContent::TextSnapshot(text) => {
+                item_texts.insert(payload.block_id.clone(), text.clone());
+                eprintln!("TIMELINE_TEXT_SNAPSHOT block={} {}", payload.block_id, text);
             }
             AgentMessageBlockDeltaContent::AssistantTextPhase(phase) => {
                 item_phases.insert(payload.block_id.clone(), *phase);

@@ -86,6 +86,12 @@ pub enum ClientMethod {
     SessionClose,
     #[serde(rename = "session/compact")]
     SessionCompact,
+    #[serde(rename = "session/activity")]
+    SessionActivity,
+    #[serde(rename = "session/cancelActivity")]
+    SessionCancelActivity,
+    #[serde(rename = "session/respondActivity")]
+    SessionRespondActivity,
     #[serde(rename = "session/clear")]
     SessionClear,
     #[serde(rename = "session/rebuildView")]
@@ -288,6 +294,9 @@ impl ClientMethod {
             Self::SessionDelete => "session/delete",
             Self::SessionClose => "session/close",
             Self::SessionCompact => "session/compact",
+            Self::SessionActivity => "session/activity",
+            Self::SessionCancelActivity => "session/cancelActivity",
+            Self::SessionRespondActivity => "session/respondActivity",
             Self::SessionClear => "session/clear",
             Self::SessionRebuildView => "session/rebuildView",
             Self::SessionActiveTurn => "session/active_turn",
@@ -422,6 +431,9 @@ impl FromStr for ClientMethod {
             "session/delete" => Ok(Self::SessionDelete),
             "session/close" => Ok(Self::SessionClose),
             "session/compact" => Ok(Self::SessionCompact),
+            "session/activity" => Ok(Self::SessionActivity),
+            "session/cancelActivity" => Ok(Self::SessionCancelActivity),
+            "session/respondActivity" => Ok(Self::SessionRespondActivity),
             "session/clear" => Ok(Self::SessionClear),
             "session/rebuildView" => Ok(Self::SessionRebuildView),
             "session/active_turn" => Ok(Self::SessionActiveTurn),

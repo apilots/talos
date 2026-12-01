@@ -5,6 +5,29 @@ import "@/shared/i18n/setup";
 import { buildToolResultModel } from "./ToolResultRenderer";
 
 describe("buildToolResultModel", () => {
+  it("retains managed files and external references alongside structured tool results", () => {
+    const model = buildToolResultModel({ contentItems: [
+      { type: "diff", files: [{ path: "result.txt", old_path: null, operation: null, hunks: [], truncated: false }] },
+      { type: "file", fileId: "audio", mimeType: "audio/wav", label: "Agent audio" },
+      { type: "external_resource_ref", uri: "https://example.invalid/resource", title: "Agent reference", mimeType: "text/plain" },
+    ], status: "done", progress: [] });
+    const html = renderToStaticMarkup(model.body);
+
+    expect(html).toContain("result.txt");
+    expect(html).toContain('href="talos-file://audio"');
+    expect(html).toContain("Agent audio");
+    expect(html).toContain('href="https://example.invalid/resource"');
+    expect(html).toContain("Agent reference");
+  });
+  it.each([
+    ["add", "Added"], ["delete", "Deleted"], ["modify", "Modified"], ["move", "Moved"], ["copy", "Copied"],
+  ] as const)("retains the %s operation in the file diff header", (operation, label) => {
+    const model = buildToolResultModel({ contentItems: [{ type: "diff", files: [{ path: "result.txt", old_path: "source.txt", operation, hunks: [], truncated: false }] }], status: "done", progress: [] });
+    const html = renderToStaticMarkup(model.body);
+    expect(html).toContain(`diff -- result.txt (${label})`);
+    if (operation === "copy") expect(html).toContain("copy from source.txt");
+  });
+
   it("renders the saved Bash log reference and capture completeness on replay", () => {
     const model = buildToolResultModel({ contentItems: [{
       type: "bash_output", session_id: null, status: "failed", exit_code: 7,
@@ -88,7 +111,7 @@ describe("buildToolResultModel", () => {
         type: "diff",
         files: [{
           path: "src/app.tsx",
-          old_path: null,
+          old_path: null, operation: null,
           truncated: false,
           hunks: [{
             old_start: 1,

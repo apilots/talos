@@ -321,14 +321,15 @@ impl WorkerExecutionStore {
         // within the same exact next-generation retry fence.
         let generation_increment = if retire && generation > 0 {
             let has_payloads: i64 = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM agent_events WHERE session_id=?) OR EXISTS(SELECT 1 FROM turn_admissions WHERE session_id=?) OR EXISTS(SELECT 1 FROM turn_checkpoints WHERE session_id=?) OR EXISTS(SELECT 1 FROM session_history_supplements WHERE session_id=?)",
+                "SELECT EXISTS(SELECT 1 FROM agent_events WHERE session_id=?) OR EXISTS(SELECT 1 FROM turn_admissions WHERE session_id=?) OR EXISTS(SELECT 1 FROM turn_checkpoints WHERE session_id=?) OR EXISTS(SELECT 1 FROM session_history_supplements WHERE session_id=?) OR EXISTS(SELECT 1 FROM session_activity WHERE session_id=?)",
             ).bind(&session.session_id).bind(&session.session_id).bind(&session.session_id)
-                .bind(&session.session_id).fetch_one(&mut *tx).await.map_err(database_error)?;
+                .bind(&session.session_id).bind(&session.session_id).fetch_one(&mut *tx).await.map_err(database_error)?;
             i64::from(has_payloads != 0)
         } else {
             1
         };
         for table in [
+            "session_activity",
             "agent_events",
             "turn_admissions",
             "turn_checkpoints",

@@ -66,3 +66,7 @@ impl WorkerHarness {
         Ok(Some(result))
     }
 }
+
+#[cfg(test)]
+#[path = "session_title_tests.rs"]
+mod tests;

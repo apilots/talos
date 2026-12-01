@@ -12,6 +12,7 @@ talos-error = { workspace = true }
 talos-types = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 schemars = { workspace = true }
+serde_with = { version = "3", default-features = false, features = ["macros"] }
 ts-rs = { workspace = true }
 
 [dev-dependencies]

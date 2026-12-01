@@ -1076,5 +1076,8 @@ async fn rpc_shutdown_keeps_lookup_status_distinct_from_operation_failure() {
     assert!(agent_protocol::error_pb::decode_status(removed).is_code(ErrorCode::ResourceNotFound));
 }
 
+#[path = "rpc_tests/activity_tests.rs"]
+mod activity;
+
 #[path = "rpc_replay_tests.rs"]
 mod replay;

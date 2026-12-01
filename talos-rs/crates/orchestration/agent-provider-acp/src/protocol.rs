@@ -1,9 +1,11 @@
+mod startup;
+
+use futures_util::FutureExt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agent_client_protocol::schema::ProtocolVersion;
-use agent_client_protocol::{v1, v2, AcpAgent, AcpAgentConfig, Agent, Client, Error};
+use agent_client_protocol::{v1, v2, Agent, Error};
 use talos_agent::{AgentOperationControl, AgentResult};
 use talos_agent_api::AgentStopReason;
 use talos_error::{ErrorCode, TalosError};
@@ -17,31 +19,63 @@ const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(crate) enum Update {
     V1(Box<v1::schema::SessionNotification>),
+    V1Tool(v1::schema::SessionId, Box<v1::schema::ToolCall>),
     V2(Box<v2::schema::UpdateSessionNotification>),
     V1Done(Result<v1::schema::PromptResponse, Error>),
     V2Accepted(Result<v2::schema::PromptResponse, Error>),
 }
 
 #[derive(Clone, Default)]
-struct UpdateRoute(Arc<Mutex<Option<mpsc::Sender<Update>>>>);
+struct UpdateRoute {
+    sender: Arc<Mutex<Option<mpsc::Sender<Update>>>>,
+}
 
 impl UpdateRoute {
     async fn send(&self, update: Update) -> Result<(), Error> {
-        let sender = self.0.lock().expect("ACP update route poisoned").clone();
+        let sender = self
+            .sender
+            .lock()
+            .expect("ACP update route poisoned")
+            .clone();
         if let Some(sender) = sender {
             let _ = sender.send(update).await;
         }
         Ok(())
     }
 
-    fn subscribe(&self) -> mpsc::Receiver<Update> {
-        let (tx, rx) = mpsc::channel(256);
-        self.0
+    fn close(&self) {
+        self.sender
             .lock()
             .expect("ACP update route poisoned")
-            .replace(tx);
-        rx
+            .take();
     }
+
+    fn subscribe(&self) -> (mpsc::Sender<Update>, mpsc::Receiver<Update>) {
+        let (tx, rx) = mpsc::channel(256);
+        self.sender
+            .lock()
+            .expect("ACP update route poisoned")
+            .replace(tx.clone());
+        (tx, rx)
+    }
+}
+
+#[derive(Clone)]
+enum Options {
+    V1(Vec<v1::schema::SessionConfigOption>),
+    V2(Vec<v2::schema::SessionConfigOption>),
+}
+
+#[derive(Clone)]
+enum NegotiatedPromptCapabilities {
+    V1(v1::schema::PromptCapabilities),
+    V2(Box<v2::schema::PromptCapabilities>),
+}
+
+#[derive(Default)]
+struct InputCapabilities {
+    prompt: Option<NegotiatedPromptCapabilities>,
+    commands: Vec<v2::schema::AvailableCommand>,
 }
 
 enum Connection {
@@ -52,172 +86,31 @@ enum Connection {
 #[derive(Clone)]
 struct Startup {
     cwd: PathBuf,
+    workspace_root: PathBuf,
+    trusted_context: crate::AcpTrustedContext,
     saved: Option<SessionId>,
     replay: Arc<Mutex<Option<oneshot::Sender<()>>>>,
     ready: Arc<Mutex<Option<oneshot::Sender<Connection>>>>,
     updates: UpdateRoute,
-}
-
-impl Startup {
-    fn ready(&self, connection: Connection) -> Result<(), Error> {
-        self.ready
-            .lock()
-            .expect("ACP startup poisoned")
-            .take()
-            .ok_or_else(Error::internal_error)?
-            .send(connection)
-            .map_err(|_| Error::internal_error())
-    }
-
-    async fn v1(self, connection: v1::ConnectionTo<Agent>) -> Result<(), Error> {
-        use v1::schema::*;
-        let initialize = connection
-            .send_request(InitializeRequest::new(ProtocolVersion::V1))
-            .block_task()
-            .await?;
-        let id = match &self.saved {
-            None => {
-                connection
-                    .send_request(NewSessionRequest::new(self.cwd.clone()))
-                    .block_task()
-                    .await?
-                    .session_id
-            }
-            Some(crate::binding::SessionId::V1(id))
-                if initialize.agent_capabilities.load_session =>
-            {
-                let id = v1::schema::SessionId::new(id.as_str());
-                connection
-                    .send_request(LoadSessionRequest::new(id.clone(), self.cwd.clone()))
-                    .block_task()
-                    .await?;
-                id
-            }
-            Some(_) => return Err(agent_client_protocol::Error::method_not_found()),
-        };
-        self.ready(Connection::V1(connection, id))
-    }
-
-    async fn v2(self, connection: v2::ConnectionTo<Agent>) -> Result<(), Error> {
-        use v2::schema::*;
-        let initialize = connection
-            .send_request(InitializeRequest::new(
-                ProtocolVersion::V2,
-                Implementation::new("talos", env!("CARGO_PKG_VERSION")),
-            ))
-            .block_task()
-            .await?;
-        if initialize.capabilities.session.is_none() {
-            return Err(agent_client_protocol::Error::invalid_params());
-        }
-        let id = match &self.saved {
-            None => {
-                connection
-                    .send_request(NewSessionRequest::new(&self.cwd))
-                    .block_task()
-                    .await?
-                    .session_id
-            }
-            Some(crate::binding::SessionId::V2(id)) => {
-                let id = v2::schema::SessionId::new(id.as_str());
-                let (signal, replayed) = oneshot::channel();
-                *self.replay.lock().expect("ACP replay poisoned") = Some(signal);
-                connection
-                    .send_request(
-                        ResumeSessionRequest::new(id.clone(), &self.cwd)
-                            .replay_from(ReplayFrom::Start(ReplayFromStart::new())),
-                    )
-                    .block_task()
-                    .await?;
-                replayed
-                    .await
-                    .map_err(agent_client_protocol::Error::into_internal_error)?;
-                id
-            }
-            Some(_) => return Err(agent_client_protocol::Error::method_not_found()),
-        };
-        self.ready(Connection::V2(connection, id))
-    }
-
-    async fn connect<P: AcpLaunch>(self) -> Result<(), Error> {
-        let mut connector = Client.protocol_connector();
-        if !matches!(self.saved, Some(SessionId::V2(_))) {
-            let source = self.clone();
-            connector = connector.with_v1(move || {
-                let startup = source.clone();
-                let updates = startup.updates.clone();
-                Client
-                    .v1()
-                    .on_receive_notification(
-                        async move |update: v1::schema::SessionNotification, _| {
-                            updates.send(Update::V1(Box::new(update))).await
-                        },
-                        agent_client_protocol::on_receive_notification!(),
-                    )
-                    .on_receive_request(
-                        async move |_: v1::schema::RequestPermissionRequest, responder, _| {
-                            use v1::schema::*;
-                            responder.respond(RequestPermissionResponse::new(
-                                RequestPermissionOutcome::Cancelled,
-                            ))
-                        },
-                        agent_client_protocol::on_receive_request!(),
-                    )
-                    .with_spawned(move |connection| startup.v1(connection))
-            });
-        }
-        if !matches!(self.saved, Some(SessionId::V1(_))) {
-            connector = connector.with_v2(move || {
-                let startup = self.clone();
-                let updates = startup.updates.clone();
-                let replay = startup.replay.clone();
-                let saved = match &startup.saved {
-                    Some(SessionId::V2(id)) => Some(v2::schema::SessionId::new(id.as_str())),
-                    _ => None,
-                };
-                Client
-                    .v2()
-                    .on_receive_notification(
-                        async move |update: v2::schema::UpdateSessionNotification, _| {
-                            if matches!(update.update, v2::schema::SessionUpdate::ReplayComplete(_))
-                                && saved.as_ref() == Some(&update.session_id)
-                            {
-                                if let Some(signal) =
-                                    replay.lock().expect("ACP replay poisoned").take()
-                                {
-                                    let _ = signal.send(());
-                                }
-                            }
-                            updates.send(Update::V2(Box::new(update))).await
-                        },
-                        agent_client_protocol::on_receive_notification!(),
-                    )
-                    .on_receive_request(
-                        async move |_: v2::schema::RequestPermissionRequest, responder, _| {
-                            use v2::schema::*;
-                            responder.respond(RequestPermissionResponse::new(
-                                CancelledPermissionOutcome::new().into(),
-                            ))
-                        },
-                        agent_client_protocol::on_receive_request!(),
-                    )
-                    .with_spawned(move |connection| startup.v2(connection))
-            });
-        }
-        connector
-            .connect_to(|| {
-                AcpAgent::new(AcpAgentConfig::new(P::EXECUTABLE).args(P::ARGUMENTS.iter().copied()))
-            })
-            .await
-    }
+    activity: Arc<crate::activity::Activity>,
+    options: Arc<Mutex<Option<Options>>>,
+    input: Arc<Mutex<InputCapabilities>>,
+    resources: Option<crate::resources::McpCallbacks>,
+    resource_context: Arc<Mutex<Option<talos_agent::AgentContext>>>,
 }
 
 /// Single owner of the negotiated session and its stdio driver.
 pub(crate) struct Peer {
     connection: Connection,
+    error: Arc<Mutex<Option<Error>>>,
+    activity: Arc<crate::activity::Activity>,
+    pub(crate) output: Arc<crate::output::Output>,
     updates: UpdateRoute,
     shutdown: Option<oneshot::Sender<()>>,
     task: RunTask<Result<(), Error>>,
+    options: Arc<Mutex<Option<Options>>>,
+    input: Arc<Mutex<InputCapabilities>>,
+    resource_context: Arc<Mutex<Option<talos_agent::AgentContext>>>,
 }
 
 impl Peer {
@@ -225,17 +118,88 @@ impl Peer {
         cwd: PathBuf,
         saved: Option<SessionId>,
         control: &AgentOperationControl,
+        activity: Arc<crate::activity::Activity>,
+        context: talos_agent::AgentContext,
+        resolver: Option<crate::AcpResourceResolver>,
+        trusted_context: crate::AcpTrustedContext,
     ) -> AgentResult<Self> {
         let (ready, connected) = oneshot::channel();
         let (shutdown, closed) = oneshot::channel();
         let updates = UpdateRoute::default();
+        let options = Arc::new(Mutex::new(None));
+        let input = Arc::new(Mutex::new(InputCapabilities::default()));
+        if saved.is_some() {
+            activity.begin_replay().await;
+        }
+        let output = activity.output.clone();
+        let workspace_root = context.session.workspace.root.clone();
+        let resource_context = Arc::new(Mutex::new(if saved.is_none() {
+            Some(context)
+        } else {
+            None
+        }));
+        let resources = resolver.map(|resolver| {
+            let scope = resource_context.clone();
+            let observed = activity.clone();
+            let interactions = activity.clone();
+            crate::resources::McpCallbacks {
+                resolve: Arc::new(move |session_id, tool_call_id| {
+                    let observed = observed.clone();
+                    let scope = scope.clone();
+                    let resolver = resolver.clone();
+                    Box::pin(async move {
+                        observed.require_session(session_id.as_deref()).await?;
+                        let context = scope
+                            .lock()
+                            .expect("ACP resource context poisoned")
+                            .clone()
+                            .ok_or_else(|| {
+                                TalosError::new(
+                                    ErrorCode::ServiceUnavailable,
+                                    "External Agent has no admitted foreground tool context",
+                                )
+                            })?;
+                        observed
+                            .require_tool_context(
+                                session_id.as_deref().ok_or_else(|| {
+                                    TalosError::new(
+                                        ErrorCode::InvalidRequest,
+                                        "External tools require a Session scope",
+                                    )
+                                })?,
+                                tool_call_id.as_deref(),
+                                &context.turn_id,
+                            )
+                            .await?;
+                        let resources = resolver(&context)?;
+                        resources.check_active()?;
+                        Ok(resources)
+                    })
+                }),
+                interact: Arc::new(move |scope, action| {
+                    let interactions = interactions.clone();
+                    Box::pin(async move { interactions.host_interaction(scope, action).await })
+                }),
+            }
+        });
         let startup = Startup {
             cwd,
+            workspace_root,
+            trusted_context,
             saved,
             replay: Default::default(),
             ready: Arc::new(Mutex::new(Some(ready))),
             updates: updates.clone(),
+            activity: activity.clone(),
+            options: options.clone(),
+            input: input.clone(),
+            resources,
+            resource_context: resource_context.clone(),
         };
+        let error = Arc::new(Mutex::new(None));
+        let failure = error.clone();
+        let observer = activity.clone();
+        let route = updates.clone();
         let mut task = control
             .tasks()
             .spawn(move |cancellation| async move {
@@ -243,6 +207,13 @@ impl Peer {
                     result = startup.connect::<P>() => result,
                     _ = closed => Ok(()),
                     _ = cancellation.requested() => Ok(()),
+                };
+                *failure.lock().expect("ACP connection failure poisoned") =
+                    result.as_ref().err().cloned();
+                route.close();
+                let result = match observer.disconnected().await {
+                    Ok(()) => result,
+                    Err(error) => Err(Error::into_internal_error(error)),
                 };
                 RunTaskCompletion::Confirmed(result)
             })
@@ -262,39 +233,235 @@ impl Peer {
         };
         Ok(Self {
             connection,
+            error,
+            activity,
+            output,
             updates,
             shutdown: Some(shutdown),
             task,
+            options,
+            input,
+            resource_context,
         })
     }
 
-    pub(crate) fn prompt(
+    pub(crate) fn disconnected(&self) -> TalosError {
+        match self
+            .error
+            .lock()
+            .expect("ACP connection failure poisoned")
+            .clone()
+        {
+            Some(error) => protocol_error(error),
+            None => TalosError::new(
+                ErrorCode::ProviderUnavailable,
+                "The external Agent disconnected before completing the prompt",
+            ),
+        }
+    }
+
+    pub(crate) fn supports_background_state(&self) -> bool {
+        matches!(self.connection, Connection::V2(..))
+    }
+
+    pub(crate) fn is_terminated(&self) -> bool {
+        match &self.connection {
+            Connection::V1(connection, _) => connection.terminated().now_or_never().is_some(),
+            Connection::V2(connection, _) => connection.terminated().now_or_never().is_some(),
+        }
+    }
+
+    pub(crate) async fn configure(
         &self,
-        contents: Vec<String>,
-        turn_id: &str,
+        selection: &talos_types::ModelSelection,
+    ) -> AgentResult<()> {
+        for _ in 0..2 {
+            let previous = self
+                .options
+                .lock()
+                .expect("ACP configuration poisoned")
+                .clone();
+            let next = match (&self.connection, &previous) {
+                (Connection::V1(connection, id), Some(Options::V1(options))) => {
+                    let Some(request) = crate::configuration::v1_next(id, options, selection)
+                    else {
+                        return Ok(());
+                    };
+                    let response = connection
+                        .send_request(request)
+                        .block_task()
+                        .await
+                        .map_err(protocol_error)?;
+                    if response.config_options == *options {
+                        return Err(TalosError::new(
+                            ErrorCode::ProviderUnavailable,
+                            "The external Agent did not apply its selected configuration",
+                        ));
+                    }
+                    Options::V1(response.config_options)
+                }
+                (Connection::V2(connection, id), Some(Options::V2(options))) => {
+                    let Some(request) = crate::configuration::v2_next(id, options, selection)
+                    else {
+                        return Ok(());
+                    };
+                    let response = connection
+                        .send_request(request)
+                        .block_task()
+                        .await
+                        .map_err(protocol_error)?;
+                    if response.config_options == *options {
+                        return Err(TalosError::new(
+                            ErrorCode::ProviderUnavailable,
+                            "The external Agent did not apply its selected configuration",
+                        ));
+                    }
+                    Options::V2(response.config_options)
+                }
+                _ => return Ok(()),
+            };
+            *self.options.lock().expect("ACP configuration poisoned") = Some(next);
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn submit_input(
+        &self,
+        delivery: talos_agent::SessionTurnInputDelivery,
+        reader: Option<&dyn talos_agent::AttachmentReader>,
+        scope: &talos_agent::TurnFileScope,
+        cancellation: &talos_run_control::Cancellation,
+    ) -> AgentResult<()> {
+        let Connection::V2(connection, id) = &self.connection else {
+            delivery.reject(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "ACP v1 does not support input during a running prompt",
+            ));
+            return Ok(());
+        };
+        if cancellation.is_requested() {
+            delivery.reject(crate::cancelled());
+            return Ok(());
+        }
+        let (caps, commands) = self.v2_input_capabilities()?;
+        let materialized = tokio::select! {
+            biased;
+            _=cancellation.requested()=>{delivery.reject(crate::cancelled()); return Ok(());},
+            result=crate::input::v2(delivery.input(),reader,scope,&caps,&commands)=>result,
+        };
+        let contents = match materialized {
+            Ok(contents) => contents,
+            Err(error) => {
+                delivery.reject(error);
+                return Ok(());
+            }
+        };
+        if cancellation.is_requested() {
+            delivery.reject(crate::cancelled());
+            return Ok(());
+        }
+        let key = v2::schema::IdempotencyKey::new(delivery.input().message_id.as_str()).map_err(
+            |error| TalosError::internal_with_source("Invalid ACP live input identity", error),
+        )?;
+        connection
+            .send_request(v2::schema::PromptRequest::new(id.clone(), contents).idempotency_key(key))
+            .on_receiving_result(move |result| async move {
+                match result {
+                    Ok(_) => delivery.accept(),
+                    Err(error) => delivery.reject(protocol_error(error)),
+                }
+                Ok(())
+            })
+            .map_err(protocol_error)
+    }
+
+    fn v2_input_capabilities(
+        &self,
+    ) -> AgentResult<(
+        v2::schema::PromptCapabilities,
+        Vec<v2::schema::AvailableCommand>,
+    )> {
+        let input = self.input.lock().expect("ACP input capabilities poisoned");
+        match &input.prompt {
+            Some(NegotiatedPromptCapabilities::V2(caps)) => {
+                Ok((caps.as_ref().clone(), input.commands.clone()))
+            }
+            _ => Err(TalosError::internal(
+                "ACP input capabilities were not initialized",
+            )),
+        }
+    }
+
+    pub(crate) async fn unsubscribe(&self) -> AgentResult<()> {
+        self.activity.end_turn().await?;
+        self.resource_context
+            .lock()
+            .expect("ACP resource context poisoned")
+            .take();
+        self.updates
+            .sender
+            .lock()
+            .expect("ACP update route poisoned")
+            .take();
+        Ok(())
+    }
+
+    pub(crate) async fn prompt(
+        &self,
+        message: &talos_agent_api::AgentMessage,
+        context: &talos_agent::AgentContext,
+        reader: Option<&dyn talos_agent::AttachmentReader>,
+        scope: &talos_agent::TurnFileScope,
     ) -> AgentResult<mpsc::Receiver<Update>> {
-        let updates = self.updates.subscribe();
-        let route = self.updates.clone();
+        if self.activity.is_foreground_running().await {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "External Agent foreground work has not settled",
+            ));
+        }
+        self.activity.begin_turn(&context.turn_id).await;
+        *self
+            .resource_context
+            .lock()
+            .expect("ACP resource context poisoned") = Some(context.clone());
+        let (completion, updates) = self.updates.subscribe();
         match &self.connection {
             Connection::V1(connection, id) => {
-                let prompt = contents.into_iter().map(Into::into).collect();
+                let caps = match &self
+                    .input
+                    .lock()
+                    .expect("ACP input capabilities poisoned")
+                    .prompt
+                {
+                    Some(NegotiatedPromptCapabilities::V1(caps)) => caps.clone(),
+                    _ => {
+                        return Err(TalosError::internal(
+                            "ACP input capabilities were not initialized",
+                        ))
+                    }
+                };
+                let contents = crate::input::v1(message, reader, scope, &caps).await?;
                 connection
-                    .send_request(v1::schema::PromptRequest::new(id.clone(), prompt))
+                    .send_request(v1::schema::PromptRequest::new(id.clone(), contents))
                     .on_receiving_result(move |result| async move {
-                        route.send(Update::V1Done(result)).await
+                        let _ = completion.send(Update::V1Done(result)).await;
+                        Ok(())
                     })
             }
             Connection::V2(connection, id) => {
-                let key = v2::schema::IdempotencyKey::new(turn_id).map_err(|error| {
-                    TalosError::internal_with_source("Invalid ACP prompt identity", error)
-                })?;
-                let prompt = contents.into_iter().map(Into::into).collect();
+                let (caps, commands) = self.v2_input_capabilities()?;
+                let contents = crate::input::v2(message, reader, scope, &caps, &commands).await?;
+                let key =
+                    v2::schema::IdempotencyKey::new(context.turn_id.as_str()).map_err(|error| {
+                        TalosError::internal_with_source("Invalid ACP prompt identity", error)
+                    })?;
                 connection
                     .send_request(
-                        v2::schema::PromptRequest::new(id.clone(), prompt).idempotency_key(key),
+                        v2::schema::PromptRequest::new(id.clone(), contents).idempotency_key(key),
                     )
                     .on_receiving_result(move |result| async move {
-                        route.send(Update::V2Accepted(result)).await
+                        let _ = completion.send(Update::V2Accepted(result)).await;
+                        Ok(())
                     })
             }
         }
@@ -329,15 +496,59 @@ impl Peer {
         .map_err(protocol_error)
     }
 
-    pub(crate) async fn ended(&self) {
-        match &self.connection {
-            Connection::V1(connection, _) => {
-                connection.terminated().await;
+    pub(crate) async fn cancel_activity(
+        &self,
+        target: talos_agent_api::AgentActivityTarget,
+    ) -> AgentResult<()> {
+        use talos_agent_api::AgentActivityTarget;
+        match (&self.connection, target) {
+            (_, AgentActivityTarget::Foreground) => return self.cancel(),
+            (
+                Connection::V2(connection, id),
+                AgentActivityTarget::ToolCall {
+                    scope,
+                    tool_call_id,
+                },
+            ) => connection
+                .send_request(v2::schema::CancelToolCallRequest::new(
+                    match scope {
+                        talos_agent_api::AgentActivityScope::Root => id.clone(),
+                        talos_agent_api::AgentActivityScope::Child { session_id } => {
+                            session_id.into()
+                        }
+                    },
+                    tool_call_id,
+                ))
+                .block_task()
+                .await
+                .map(|_| ()),
+            (
+                Connection::V2(connection, id),
+                AgentActivityTarget::Terminal { scope, terminal_id },
+            ) => connection
+                .send_request(v2::schema::CancelTerminalRequest::new(
+                    match scope {
+                        talos_agent_api::AgentActivityScope::Root => id.clone(),
+                        talos_agent_api::AgentActivityScope::Child { session_id } => {
+                            session_id.into()
+                        }
+                    },
+                    terminal_id,
+                ))
+                .block_task()
+                .await
+                .map(|_| ()),
+            (Connection::V2(connection, _), AgentActivityTarget::Child { session_id }) => {
+                connection.send_notification(v2::schema::CancelSessionNotification::new(session_id))
             }
-            Connection::V2(connection, _) => {
-                connection.terminated().await;
+            (Connection::V1(_, _), _) => {
+                return Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "ACP v1 does not support individual activity cancellation",
+                ))
             }
         }
+        .map_err(protocol_error)
     }
 
     pub(crate) async fn close(mut self) -> AgentResult<()> {
@@ -427,10 +638,13 @@ pub(crate) fn v2_stop(reason: v2::schema::StopReason) -> AgentResult<AgentStopRe
             "The external Agent declined the prompt",
         )),
         Cancelled => Err(super::cancelled()),
-        Error(_) => Err(TalosError::new(
-            ErrorCode::ProviderUnavailable,
-            "External Agent failed to complete the prompt",
-        )),
+        Error(reason) => Err(match reason.error {
+            Some(error) => protocol_error((*error).into()),
+            None => TalosError::new(
+                ErrorCode::ProviderUnavailable,
+                "External Agent failed to complete the prompt",
+            ),
+        }),
         _ => Err(TalosError::new(
             ErrorCode::ProviderUnavailable,
             "External Agent returned an unsupported stop reason",

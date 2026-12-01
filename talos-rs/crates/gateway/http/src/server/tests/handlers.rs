@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 
 fn canonical_memory(body: &str) -> String {
     let timezone = talos_config::parse_timezone("Asia/Shanghai").expect("timezone");
@@ -379,6 +380,60 @@ async fn test_close_session_handler_returns_success() {
 
     let data = expect_success(response.0);
     assert!(data.success);
+}
+
+#[tokio::test]
+async fn session_activity_handlers_hide_sessions_from_other_users() {
+    let state = test_state(false).await;
+    let mut other = test_auth();
+    other.user_id = "other-user".into();
+    let read = get_session_activity_handler(
+        State(state.clone()),
+        axum::extract::Extension(other.clone()),
+        Path("mock-session".into()),
+    )
+    .await
+    .unwrap_err();
+    let cancel = cancel_session_activity_handler(
+        State(state.clone()),
+        axum::extract::Extension(other.clone()),
+        Path("mock-session".into()),
+        Json(
+            serde_json::from_value(json!({
+                "generation": 0,
+                "target": { "type": "terminal", "scope": {"type": "root"}, "terminalId": "terminal-1" }
+            }))
+            .unwrap(),
+        ),
+    )
+    .await
+    .unwrap_err();
+    let response = respond_session_activity_handler(
+        State(state),
+        axum::extract::Extension(other),
+        Path("mock-session".into()),
+        Json(
+            serde_json::from_value(json!({
+                "generation": 0, "actionId": "permission-1",
+                "response": { "type": "externalPermission", "response": { "type": "cancelled" } }
+            }))
+            .unwrap(),
+        ),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        (
+            read.into_response().status(),
+            cancel.into_response().status(),
+            response.into_response().status()
+        ),
+        (
+            StatusCode::NOT_FOUND,
+            StatusCode::NOT_FOUND,
+            StatusCode::NOT_FOUND
+        ),
+    );
 }
 
 #[tokio::test]

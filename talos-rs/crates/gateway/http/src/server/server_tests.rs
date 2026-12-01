@@ -62,6 +62,7 @@ fn expect_success<T>(response: talos_types::ApiResponse<T>) -> T {
 
 fn pending_dynamic_action(action_id: &str, call_id: &str, tool_name: &str) -> PendingUserAction {
     PendingUserAction {
+        external_scope: None,
         action_id: action_id.to_string(),
         call_id: call_id.to_string(),
         item_id: None,

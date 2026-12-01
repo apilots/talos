@@ -97,7 +97,7 @@ describe("ToolCallBlock", () => {
           type: "diff",
           files: [{
             path: "src/app.tsx",
-            old_path: null,
+            old_path: null, operation: null,
             truncated: false,
             hunks: [{
               old_start: 1,

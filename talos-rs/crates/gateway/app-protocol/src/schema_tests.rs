@@ -18,6 +18,10 @@ fn typescript_fixture_is_current() {
         ("desktop.ts", generate_desktop_typescript()),
         ("file-preview.ts", generate_file_preview_typescript()),
         ("worker-runtime.ts", generate_worker_runtime_typescript()),
+        (
+            "session-activity.ts",
+            generate_session_activity_typescript(),
+        ),
     ] {
         let actual = std::fs::read_to_string(typescript_fixture_path().with_file_name(name))
             .expect("typescript fixture should be checked in");

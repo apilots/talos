@@ -109,6 +109,16 @@ impl TuiApp {
                 }
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => {
+                    if let Some(picker) = self
+                        .session_activity
+                        .picker
+                        .as_mut()
+                        .filter(|picker| picker.submitting)
+                    {
+                        picker.submitting = false;
+                        picker.error =
+                            Some("Activity cancellation stopped. Press Enter to retry.".into());
+                    }
                     self.push_system_notice("Command channel dropped unexpectedly.");
                     should_clear = true;
                 }
@@ -125,6 +135,68 @@ impl TuiApp {
         };
 
         match update {
+            CommandUpdate::SessionActivityCancelled {
+                session_id,
+                generation,
+                target,
+                result,
+            } => {
+                if self.session_id.as_deref() != Some(session_id.as_str()) {
+                    return;
+                }
+                self.session_activity.request_refresh();
+                let Some(picker) = self.session_activity.picker.as_mut().filter(|picker| {
+                    picker.session_id == session_id && picker.generation == generation
+                }) else {
+                    return;
+                };
+                picker.finish(&target, result);
+            }
+            CommandUpdate::SessionActivityActionSubmitted {
+                session_id,
+                action_id,
+                external_url,
+                result,
+            } => {
+                if self.session_id.as_deref() != Some(&session_id) {
+                    return;
+                }
+                let Some(action) = self
+                    .pending_user_action
+                    .as_mut()
+                    .filter(|action| action.action.action_id == action_id)
+                else {
+                    return;
+                };
+                match result {
+                    Ok(()) => {
+                        self.pending_user_action = None;
+                        if let Some(snapshot) = &mut self.session_activity.latest {
+                            if let Some(action) = snapshot
+                                .activity
+                                .pending_actions
+                                .iter_mut()
+                                .find(|action| action.action_id == action_id)
+                            {
+                                action.state = talos_sdk::UserActionState::ResponseAccepted;
+                            }
+                        }
+                        self.show_status_hint(
+                            "Response accepted. Press F8 to review remaining requests.",
+                            Duration::from_secs(3),
+                        );
+                        if let Some(url) = external_url {
+                            self.push_system_notice(format!(
+                                "Continue the accepted external interaction at {url}"
+                            ));
+                        }
+                    }
+                    Err(error) => {
+                        action.submitting = false;
+                        action.error = Some(error.to_api_error().message);
+                    }
+                }
+            }
             CommandUpdate::ModelsLoaded(result) => match result {
                 Ok(catalog) => match self.apply_model_catalog(catalog) {
                     Ok(()) => {

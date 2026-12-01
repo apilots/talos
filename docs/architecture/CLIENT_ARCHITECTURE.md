@@ -629,6 +629,18 @@ only the active item and reuses its query cache. Computer media cleanup and Huma
 pause rules remain unchanged. Closing a webpage tab or clearing scope removes its
 iframe, rather than hiding it in a separate registry.
 
+Agent rich output uses managed FileService files and display-only external resource references.
+The default file allowlist includes plain text, JSON, common audio formats and
+`application/octet-stream` alongside documents and images; it does not enable video.
+An explicitly configured allowlist remains authoritative for Agent output. Generated
+output preserves its declared MIME after the detected format passes that allowlist;
+known audio aliases compare by format. Only the Agent output upload path may retain
+unrecognized bytes explicitly declared as an allowlisted `application/octet-stream`.
+User uploads and browser downloads still require a recognized format. These bytes retain
+the normal ownership and upload limits and use isolated previews or attachment downloads;
+they are never automatically executed. A rejected configured type returns the existing
+`unsupportedMediaType` error. External resource URIs do not grant retrieval authority.
+
 Resource content remains separate from shell geometry and capability authority.
 Markdown uses the existing File API and MarkdownRenderer, entered from real Files
 items; it adds no file store or read service. The existing FileService validates

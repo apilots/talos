@@ -1,6 +1,9 @@
 import { automationResources } from "./automationResources";
 import { tracingResources } from "./tracingResources";
 import { timelineResources } from "./timelineResources";
+import { sessionActivityResources } from "./sessionActivityResources";
+import { externalPermissionResources } from "./externalPermissionResources";
+import { externalInteractionResources } from "./externalInteractionResources";
 import { computerResources } from "./computerResources";
 export const defaultLocale = "en" as const;
 import { composerResources } from "./composerResources";
@@ -108,6 +111,9 @@ export const resources = {
       helpful: "Helpful",
       notHelpful: "Not helpful",
       ...timelineResources.en,
+      sessionActivity: sessionActivityResources,
+      externalPermission: externalPermissionResources,
+      externalInteraction: externalInteractionResources,
       turnAverageMetrics: "Turn average execution metrics", tokensPerSecond: "{{value}} tokens/s",
       turnOutputThroughputHelp: "Average output tokens per second over the whole Turn, including model waiting and tool execution. Not model decode speed.",
       tokens: "{{value}} tokens", round: "{{value}} round", rounds: "{{value}} rounds",

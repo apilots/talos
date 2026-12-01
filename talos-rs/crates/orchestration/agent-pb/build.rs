@@ -47,6 +47,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .boxed(".talos.agent.v1.StartParams.body")
         .boxed(".talos.agent.v1.SubmitInputParams.body")
         .boxed(".talos.agent.v1.AgentExecutionSettlement.state")
+        .boxed(".talos.agent.v1.PendingInput.input.user_action")
+        .boxed(".talos.agent.v1.ReadSessionActivityResponse.result.activity")
         .boxed(".talos.agent.v1.UpdateConfigResponse.result")
         .boxed(".talos.agent.v1.UpdatePluginResponse.result")
         .compile_protos(

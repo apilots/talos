@@ -160,7 +160,7 @@ impl TuiApp {
             }
             "help" => {
                 self.push_system_notice(
-                    "Commands: /help /model /models /permissions /sessions /status /compact /clear /goal /loop /automation /jobs /quit\nKeys: Alt+Backspace clear mode, Ctrl+G tasks, Ctrl+Q queue, ↑/↓ history, Home/End cursor, Ctrl+V paste image, Ctrl+O expand tool, Ctrl+U clear input"
+                    "Commands: /help /model /models /permissions /sessions /status /compact /clear /goal /loop /automation /jobs /quit\nKeys: F8 Agent requests, F9 Agent controls, F10 Agent details, Alt+Backspace clear mode, Ctrl+G tasks, Ctrl+Q queue, ↑/↓ history, Home/End cursor, Ctrl+V paste image, Ctrl+O expand tool, Ctrl+U clear input"
                         .to_string(),
                 );
                 Ok(false)

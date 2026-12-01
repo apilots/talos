@@ -88,9 +88,10 @@ use self::projects::{
     patch_project_handler,
 };
 use self::sessions::{
-    clear_session_handler, close_session_handler, compact_session_handler, delete_session_handler,
+    cancel_session_activity_handler, clear_session_handler, close_session_handler,
+    compact_session_handler, delete_session_handler, get_session_activity_handler,
     get_session_handler, get_session_history_handler, list_sessions_handler, patch_session_handler,
-    rebuild_session_view_handler,
+    rebuild_session_view_handler, respond_session_activity_handler,
 };
 use self::skills::{
     list_skills_handler, read_skill_handler, refresh_skills_handler, resolve_skills_handler,
@@ -349,6 +350,18 @@ impl HttpServer {
             .route(
                 "/v1/sessions/:session_id/history",
                 get(get_session_history_handler),
+            )
+            .route(
+                "/v1/sessions/:session_id/activity",
+                get(get_session_activity_handler),
+            )
+            .route(
+                "/v1/sessions/:session_id/activity/cancel",
+                post(cancel_session_activity_handler),
+            )
+            .route(
+                "/v1/sessions/:session_id/activity/respond",
+                post(respond_session_activity_handler),
             )
             .route(
                 "/v1/sessions/:session_id/timeline/recovery",

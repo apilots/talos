@@ -12,6 +12,34 @@ use talos_types::{
 use crate::gateway_service::{require_non_empty, ServiceGateway};
 
 impl ServiceGateway {
+    pub(crate) async fn respond_session_activity(
+        &self,
+        actor: &Actor,
+        request: talos_agent_api::RespondSessionActivityRequest,
+    ) -> TalosResult<()> {
+        require_non_empty(&request.session_id, "session_id")?;
+        require_non_empty(&request.action_id, "action_id")?;
+        self.service.respond_session_activity(actor, request).await
+    }
+
+    pub(crate) async fn read_session_activity(
+        &self,
+        actor: &Actor,
+        request: talos_agent_api::SessionActivityRequest,
+    ) -> TalosResult<Option<talos_agent_api::AgentSessionActivityEvent>> {
+        require_non_empty(&request.session_id, "session_id")?;
+        self.service.read_session_activity(actor, request).await
+    }
+
+    pub(crate) async fn cancel_session_activity(
+        &self,
+        actor: &Actor,
+        request: talos_agent_api::CancelSessionActivityRequest,
+    ) -> TalosResult<()> {
+        require_non_empty(&request.session_id, "session_id")?;
+        self.service.cancel_session_activity(actor, request).await
+    }
+
     pub(crate) async fn list_sessions(
         &self,
         actor: &Actor,

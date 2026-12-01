@@ -8,6 +8,7 @@ import type { WorkerRuntimeCandidate, WorkerRuntimeSettingsResponse } from "./ge
 import type { DesktopStreamAdapter, FileUploadOptions, HttpAdapter, StreamAdapter } from "./adapters";
 import { decodeManagedWorkerResponse, parseTalosJson, parseTimelineEvent } from "./adapters";
 import type {
+  AgentSessionActivityEvent, SessionActivityRequest, CancelSessionActivityRequest, RespondSessionActivityRequest,
   BrowserRequest, BrowserSnapshot, DesktopOpenRequest, DesktopViewGrant,  ComputerListRequest,
   ComputerListResponse,
   NodeInfo,
@@ -402,6 +403,18 @@ export class TalosClient {
   };
 
   sessions = {
+    activity: (request: SessionActivityRequest): Promise<AgentSessionActivityEvent | null> =>
+      this.http.request(this.url(`/v1/sessions/${encodeURIComponent(request.sessionId)}/activity`)),
+    cancelActivity: (request: CancelSessionActivityRequest): Promise<void> =>
+      this.http.request(this.url(`/v1/sessions/${encodeURIComponent(request.sessionId)}/activity/cancel`), {
+        method: "POST",
+        body: JSON.stringify({ generation: request.generation, target: request.target }),
+      }),
+    respondActivity: (request: RespondSessionActivityRequest): Promise<void> =>
+      this.http.request(this.url(`/v1/sessions/${encodeURIComponent(request.sessionId)}/activity/respond`), {
+        method: "POST",
+        body: JSON.stringify({ generation: request.generation, actionId: request.actionId, response: request.response }),
+      }),
     list: (query?: SessionListRequest): Promise<SessionListResponse> =>
       this.http.request<SessionListResponse>(this.urlWithQuery("/v1/sessions", query)),
     get: (request: SessionGetRequest): Promise<SessionGetResponse> =>

@@ -29,6 +29,28 @@ pub(crate) fn tool_completed_block(
         .with_copy_markdown(tool_copy_markdown(name, arguments, content))
 }
 
+/// Fully expanded output for a read-only view with its own scrolling surface.
+pub(crate) fn tool_detail_lines(
+    name: &str,
+    call_id: &str,
+    content: &[TalosContentItem],
+    is_error: bool,
+) -> Vec<StyledLine> {
+    let projection = project_tool_content(name, call_id, "", content, is_error);
+    let mut lines = vec![tool_header(projection.title)];
+    if !projection.summary.is_empty() {
+        lines.push(StyledLine::plain(projection.summary));
+    }
+    lines.extend(
+        projection
+            .detail_lines
+            .into_iter()
+            .chain(projection.output_lines)
+            .map(StyledLine::plain),
+    );
+    lines
+}
+
 fn tool_header(text: String) -> StyledLine {
     StyledLine::from_segments(vec![StyledSegment::new(
         format!("● {text}"),
@@ -386,6 +408,10 @@ fn project_reference(
                     output_lines.push(format!("  {snippet}"));
                 }
             }
+            TalosContentItem::File { .. } | TalosContentItem::ExternalResourceRef { .. } => {
+                has_reference = true;
+                output_lines.push(item.display_text());
+            }
             TalosContentItem::ArtifactRef {
                 artifact_id,
                 mime_type,
@@ -715,6 +741,7 @@ mod tests {
             &[TalosContentItem::Diff {
                 files: vec![TalosToolFileDiff {
                     path: "/tmp/demo.rs".to_string(),
+                    operation: None,
                     old_path: None,
                     hunks: vec![TalosToolDiffHunk {
                         old_start: Some(1),
@@ -776,6 +803,7 @@ mod tests {
                 TalosContentItem::Diff {
                     files: vec![TalosToolFileDiff {
                         path: "/tmp/demo.rs".to_string(),
+                        operation: None,
                         old_path: None,
                         hunks: vec![TalosToolDiffHunk {
                             old_start: Some(1),

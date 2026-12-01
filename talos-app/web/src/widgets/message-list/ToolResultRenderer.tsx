@@ -1,9 +1,11 @@
 import { FileImage } from "./FileImage";
+import { ExternalContentReference, ManagedContentFile } from "./ActivityRichContent";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { jsonContentValue } from "@talos/sdk-browser";
 import { decodeApiError } from "@talos/sdk-core";
+import { i18n } from "@/shared/i18n/setup";
 import { apiErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { cn } from "@/shared/lib/cn";
 import type { TalosContentItem } from "@/shared/types/protocol";
@@ -42,8 +44,8 @@ export function buildToolResultModel({
 }): ToolResultRenderModel {
   const items = contentItems ?? [];
   const subagent = items.find((item) => item.type === "subagent_result");
-  if (subagent) return buildSubagentModel(subagent.result, status);
-  if (lastBashOutput(items)) return buildTaskModel(items, progress, status);
+  if (subagent) return withRichContent(buildSubagentModel(subagent.result, status), items);
+  if (lastBashOutput(items)) return withRichContent(buildTaskModel(items, progress, status), items);
   if (status !== "error") {
     return items.length > 0 ? buildResultContentModel(items, status)
       : buildProgressFallbackModel(progress, fallbackOutput, status);
@@ -89,11 +91,20 @@ function decodeToolError(value: unknown) {
 }
 
 function buildResultContentModel(items: TalosContentItem[], status: ChatToolStatus): ToolResultRenderModel {
-  if (items.some((item) => item.type === "diff")) return buildDiffModel(items, status);
-  if (items.some((item) => item.type === "file_read")) return buildFileModel(items, status);
-  if (items.some((item) => item.type === "search_results")) return buildExploredModel(items, status);
+  if (items.some((item) => item.type === "diff")) return withRichContent(buildDiffModel(items, status), items);
+  if (items.some((item) => item.type === "file_read")) return withRichContent(buildFileModel(items, status), items);
+  if (items.some((item) => item.type === "search_results")) return withRichContent(buildExploredModel(items, status), items);
   if (items.some((item) => item.type === "web_reference")) return buildReferenceModel(items, status);
   return buildTextJsonModel(items, status);
+}
+
+function isRichContent(item: TalosContentItem) {
+  return item.type === "image" || item.type === "file" || item.type === "external_resource_ref";
+}
+
+function withRichContent(model: ToolResultRenderModel, items: TalosContentItem[]): ToolResultRenderModel {
+  const rich = items.filter(isRichContent);
+  return rich.length ? { ...model, body: <div className="space-y-3">{model.body}<ToolContentItems items={rich} /></div> } : model;
 }
 
 function TypedResultBody({ model }: { model: ToolResultRenderModel }) {
@@ -353,10 +364,12 @@ function buildDiffModel(items: TalosContentItem[], status: ChatToolStatus): Tool
   for (const item of diffItems) {
     for (const file of item.files) {
       files += 1;
-      lines.push(`diff -- ${file.path}`);
+      const operation = file.operation === null ? "" : ` (${i18n.t(`chat:sessionActivity.diffOperation.${file.operation}`)})`;
+      lines.push(`diff -- ${file.path}${operation}`);
       if (file.old_path) {
-        lines.push(`rename from ${file.old_path}`);
-        lines.push(`rename to ${file.path}`);
+        const change = file.operation === "copy" ? "copy" : "rename";
+        lines.push(`${change} from ${file.old_path}`);
+        lines.push(`${change} to ${file.path}`);
       }
       for (const hunk of file.hunks) {
         lines.push(
@@ -470,7 +483,7 @@ function buildReferenceModel(items: TalosContentItem[], status: ChatToolStatus):
         return [formatReference(item)].filter((line): line is string => line !== undefined);
       });
       const content = items.filter((item) =>
-        item.type === "text" || item.type === "json" || item.type === "image" || item.type === "progress");
+        item.type === "text" || item.type === "json" || isRichContent(item) || item.type === "progress");
       return (
         <div className="space-y-2">
           <div className="[overflow-wrap:anywhere]"><ResultList lines={Array.from(new Set(lines))} /></div>
@@ -490,7 +503,7 @@ function formatReference(item: TalosContentItem) {
   }
 }
 
-function buildTextJsonModel(items: TalosContentItem[], status: ChatToolStatus): ToolResultRenderModel {
+function contentText(items: TalosContentItem[]) {
   const lines = items.flatMap((item) => {
     if (item.type === "text") {
       return item.text.split("\n");
@@ -504,24 +517,33 @@ function buildTextJsonModel(items: TalosContentItem[], status: ChatToolStatus): 
     const reference = formatReference(item);
     return reference ? [reference] : [];
   });
-  const text = lines.join("\n");
-  const images = items.filter((item) => item.type === "image");
+  return lines.join("\n");
+}
+
+export function ToolContentItems({ items }: { items: TalosContentItem[] }) {
+  const text = contentText(items);
+  return <div className="flex flex-col gap-3">
+    {text.trim() ? <pre className="max-h-80 overflow-auto rounded-lg border border-border/70 bg-surface/85 p-3 font-mono text-[12px] leading-5 text-ink">{text}</pre> : null}
+    {items.map((item, index) => item.type === "image" ? <FileImage key={`${item.fileId}:${index}`} fileId={item.fileId} label={item.label} />
+      : item.type === "file" ? <ManagedContentFile key={`${item.fileId}:${index}`} fileId={item.fileId} mimeType={item.mimeType} label={item.label} />
+      : item.type === "external_resource_ref" ? <ExternalContentReference key={`${item.uri}:${index}`} uri={item.uri} title={item.title} mimeType={item.mimeType} /> : null)}
+  </div>;
+}
+
+function buildTextJsonModel(items: TalosContentItem[], status: ChatToolStatus): ToolResultRenderModel {
+  const text = contentText(items);
   const summary = toolResultStateLabel(status);
   const preview = firstNonEmptyLine(text);
   const heading = items.every((item) => item.type === "json") ? "json"
     : items.every((item) => item.type === "image") ? "image"
-    : items.every((item) => item.type === "artifact_ref" || item.type === "mcp_resource_ref") ? "references"
+    : items.every((item) => item.type === "file") ? "file"
+    : items.every((item) => item.type === "artifact_ref" || item.type === "mcp_resource_ref" || item.type === "external_resource_ref") ? "references"
     : undefined;
   return {
     heading,
     summary,
     preview: preview && preview !== "{" && preview !== "[" ? [preview] : [],
-    body: text.trim() || images.length > 0 ? <div className="flex flex-col gap-3">
-      {text.trim() && <pre className="max-h-80 overflow-auto rounded-lg border border-border/70 bg-surface/85 p-3 font-mono text-[12px] leading-5 text-ink">{text}</pre>}
-      {images.map((item) => (
-        <FileImage key={item.fileId} fileId={item.fileId} label={item.label} />
-      ))}
-    </div> : null,
+    body: text.trim() || items.some(isRichContent) ? <ToolContentItems items={items} /> : null,
   };
 }
 

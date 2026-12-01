@@ -132,6 +132,24 @@ impl TalosApplicationAdapter {
                     .await
                     .map_err(talos_error_to_api_error)?,
             ),
+            ClientRequestParams::SessionActivity(params) => to_value(
+                self.gateway
+                    .read_session_activity(actor, params)
+                    .await
+                    .map_err(talos_error_to_api_error)?,
+            ),
+            ClientRequestParams::SessionRespondActivity(params) => to_value(
+                self.gateway
+                    .respond_session_activity(actor, params)
+                    .await
+                    .map_err(talos_error_to_api_error)?,
+            ),
+            ClientRequestParams::SessionCancelActivity(params) => to_value(
+                self.gateway
+                    .cancel_session_activity(actor, params)
+                    .await
+                    .map_err(talos_error_to_api_error)?,
+            ),
             ClientRequestParams::SessionClear(params) => to_value(
                 self.gateway
                     .clear_session(actor, params)

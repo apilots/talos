@@ -14,7 +14,7 @@ describe("UserActionPanel", () => {
     render(
       <UserActionPanel
         action={{
-          actionId: "action-1",
+          externalScope: null, actionId: "action-1",
           callId: "call-1",
           state: "pending",
           params: {
@@ -54,7 +54,7 @@ describe("UserActionPanel", () => {
     render(
       <UserActionPanel
         action={{
-          actionId: "action-2",
+          externalScope: null, actionId: "action-2",
           callId: "call-2",
           state: "pending",
           params: {

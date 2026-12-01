@@ -3,19 +3,17 @@ use crate::ToolExecutionMode;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
-use talos_config::{AgentKernelConfig, TalosPaths};
+use talos_config::AgentKernelConfig;
 use talos_error::{TalosError, TalosResult};
-use talos_memory::MemoryScope;
 use talos_run_control::{RunTaskCompletion, RunTaskGroup, SpawnError};
 use talos_tools::{
-    AbsolutePathBuf, ToolDispatchFailure, ToolDispatchOutcome, ToolDispatchResult,
-    ToolExecutorPort, ToolInvocation, ToolProgressEmitter, ToolProgressEvent,
-    ToolSandboxEnvironment,
+    ToolDispatchFailure, ToolDispatchOutcome, ToolDispatchResult, ToolExecutorPort, ToolInvocation,
+    ToolProgressEmitter, ToolProgressEvent,
 };
 use talos_types::{ToolExecutionMetrics, UserActionResponse};
 use tokio::sync::mpsc;
@@ -127,55 +125,19 @@ fn build_tool_context(
     call_id: &str,
     progress_emitter: Option<ToolProgressEmitter>,
 ) -> TalosResult<talos_tools::ToolContext> {
-    let workspace_roots = execution_context
-        .workspace_roots()
-        .map(|root| {
-            let root = std::fs::canonicalize(root).map_err(|error| {
-                let diagnostic = format!("resolve sandbox root {}: {error}", root.display());
-                TalosError::internal_with_source(
-                    "Resolve sandbox root; technical details were withheld.",
-                    error,
-                )
-                .context(diagnostic)
-            })?;
-            AbsolutePathBuf::new(root).map_err(|error| {
-                TalosError::internal_with_source(
-                    "resolve sandbox root; technical details were withheld.",
-                    error,
-                )
-            })
-        })
-        .collect::<TalosResult<Vec<_>>>()?;
-    let readable_roots = resolve_runtime_readable_roots(&workspace_roots);
-    let denied_roots = resolve_runtime_denied_roots()?;
-    let sandbox_environment = ToolSandboxEnvironment::local(workspace_roots, denied_roots)
-        .map_err(|error| {
-            TalosError::internal_with_source(
-                "resolve sandbox environment; technical details were withheld.",
-                error,
-            )
-        })?
-        .with_readable_roots(readable_roots);
-    let ctx = registry
-        .build_context(
-            execution_context.session_id.clone(),
-            execution_context.user_id.clone(),
-            Some(execution_context.kernel_config.clone()),
-        )
-        .with_browser_uploads(execution_context.browser_uploads.clone())
-        .with_turn_id(execution_context.turn_id.clone())
-        .with_agent_id(execution_context.agent_id.clone())
-        .with_sandbox_environment(sandbox_environment);
-    let ctx = if let Some(project_root) = execution_context.project_root.clone() {
-        ctx.with_project_root(project_root)
-    } else {
-        ctx
-    };
-    let ctx = ctx.with_memory_scope(MemoryScope {
-        workspace_id: execution_context.workspace_id.clone(),
-        user_id: execution_context.user_id.clone(),
-        workspace_root: execution_context.kernel_config.workspace_dir.clone().into(),
-    });
+    let ctx = talos_tools::build_tool_execution_context(
+        registry,
+        &talos_tools::ToolExecutionContextParams {
+            session_id: execution_context.session_id.clone(),
+            turn_id: execution_context.turn_id.clone(),
+            agent_id: execution_context.agent_id.clone(),
+            workspace_id: execution_context.workspace_id.clone(),
+            user_id: execution_context.user_id.clone(),
+            project_root: execution_context.project_root.clone(),
+            kernel_config: execution_context.kernel_config.clone(),
+        },
+    )?
+    .with_browser_uploads(execution_context.browser_uploads.clone());
     let ctx = if let Some(assessor) = execution_context.command_risk_assessor.clone() {
         ctx.with_command_risk_assessor(assessor)
     } else {
@@ -201,47 +163,6 @@ fn build_tool_context(
     } else {
         Ok(ctx)
     }
-}
-
-fn resolve_runtime_denied_roots() -> TalosResult<Vec<AbsolutePathBuf>> {
-    let env_file = TalosPaths::resolve().env_file;
-    let env_file = if env_file.exists() {
-        std::fs::canonicalize(&env_file).map_err(|error| {
-            let diagnostic = format!("resolve protected env file {}: {error}", env_file.display());
-            TalosError::internal_with_source(
-                "Resolve protected env file; technical details were withheld.",
-                error,
-            )
-            .context(diagnostic)
-        })?
-    } else {
-        std::path::absolute(&env_file).map_err(|error| {
-            let diagnostic = format!("resolve protected env file {}: {error}", env_file.display());
-            TalosError::internal_with_source(
-                "Resolve protected env file; technical details were withheld.",
-                error,
-            )
-            .context(diagnostic)
-        })?
-    };
-    AbsolutePathBuf::new(env_file)
-        .map(|path| vec![path])
-        .map_err(|error| {
-            TalosError::internal_with_source(
-                "resolve protected env file; technical details were withheld.",
-                error,
-            )
-        })
-}
-
-fn resolve_runtime_readable_roots(workspace_roots: &[AbsolutePathBuf]) -> Vec<AbsolutePathBuf> {
-    workspace_roots
-        .iter()
-        .filter_map(|path| path.as_path().ancestors().last())
-        .filter_map(|path| AbsolutePathBuf::new(path.to_path_buf()).ok())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
 }
 
 async fn execute_single_tool_call(

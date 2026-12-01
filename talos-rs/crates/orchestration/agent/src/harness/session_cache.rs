@@ -39,9 +39,30 @@ where
             session_id: session_id.clone(),
             operation_id: format!("session_handle_{}", Uuid::new_v4().simple()),
         }));
+        let store = self.inner.execution_store.clone();
+        let scope = context.clone();
+        let generation = store
+            .execution_state(&scope)
+            .await?
+            .map_or(0, |state| state.history_cursor.history_generation);
+        let activity = crate::AgentSessionActivitySink::new(move |activity| {
+            let store = store.clone();
+            let scope = scope.clone();
+            Box::pin(async move {
+                store
+                    .append_activity(
+                        &scope,
+                        generation,
+                        activity,
+                        (talos_types::runtime::now() / 1000) as i64,
+                    )
+                    .await
+            })
+        });
         let acquisition = self.inner.provider.session(
             context.clone(),
             AgentOperationControl::from_run_control(&control),
+            activity,
         );
         let session = match tokio::select! {
             biased;

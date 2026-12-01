@@ -127,7 +127,7 @@ impl TalosWorker {
         let tool_registry = Arc::new(
             ToolRegistry::new_with_sandbox(sandbox).with_worker_environment(tool_environment),
         );
-        tool_registry.set_image_store(resources.tool_image_store);
+        tool_registry.set_image_store(resources.tool_image_store.clone());
         if let Some(automation) = resources.automation_control {
             tool_registry.set_automation_control(automation);
         }
@@ -232,6 +232,11 @@ impl TalosWorker {
             Arc::new(FileKernelSessionArtifactStore);
         let resource_bindings =
             crate::resource_binding::ResourceBindings::new(local_history.clone());
+        let trusted_context = crate::trusted_context::source(
+            active_config.clone(),
+            plugin_manager.clone(),
+            user_workspace_memory.clone(),
+        );
         let mut harnesses = Vec::new();
         let mut providers = Vec::new();
         let acp_state = config.talos_paths().data_dir.join("worker/acp");
@@ -274,7 +279,14 @@ impl TalosWorker {
                     None,
                     create_agent_harness(
                         definition.id.clone(),
-                        talos_agent_provider_codex::CodexAgentProvider::new(acp_state.clone()),
+                        talos_agent_provider_codex::CodexAgentProvider::new(acp_state.clone())
+                            .with_attachment_reader(resources.attachment_reader.clone())
+                            .with_output_store(resources.tool_image_store.clone())
+                            .with_trusted_context_source(trusted_context.clone())
+                            .with_resource_resolver(
+                                resource_bindings
+                                    .acp_resolver(tool_registry.clone(), active_config.clone()),
+                            ),
                         execution_store.clone(),
                     ),
                 ),
@@ -284,6 +296,13 @@ impl TalosWorker {
                         definition.id.clone(),
                         talos_agent_provider_antigravity::AntigravityAgentProvider::new(
                             acp_state.clone(),
+                        )
+                        .with_attachment_reader(resources.attachment_reader.clone())
+                        .with_output_store(resources.tool_image_store.clone())
+                        .with_trusted_context_source(trusted_context.clone())
+                        .with_resource_resolver(
+                            resource_bindings
+                                .acp_resolver(tool_registry.clone(), active_config.clone()),
                         ),
                         execution_store.clone(),
                     ),
@@ -292,25 +311,27 @@ impl TalosWorker {
                     None,
                     create_agent_harness(
                         definition.id.clone(),
-                        talos_agent_provider_pi::PiAgentProvider::new(acp_state.clone()),
+                        talos_agent_provider_pi::PiAgentProvider::new(acp_state.clone())
+                            .with_attachment_reader(resources.attachment_reader.clone())
+                            .with_output_store(resources.tool_image_store.clone())
+                            .with_trusted_context_source(trusted_context.clone())
+                            .with_resource_resolver(
+                                resource_bindings
+                                    .acp_resolver(tool_registry.clone(), active_config.clone()),
+                            ),
                         execution_store.clone(),
                     ),
                 ),
             };
             let mut execution =
                 talos_agent::LocalExecutionHarness::new(execution, execution_store.clone());
-            if kernel.is_some() {
-                let reflection = crate::memory_reflection::UserWorkspaceMemoryReflection {
-                    config: active_config.clone(),
-                    provider: llm_provider_router.clone(),
-                    history: execution_store.clone(),
-                    memory: user_workspace_memory.clone(),
-                };
-                execution = execution.with_terminal_observer(Arc::new(move |context, event| {
-                    let reflection = reflection.clone();
-                    Box::pin(async move { reflection.reflect(&context, &event).await })
-                }));
-            }
+            let reflection = crate::memory_reflection::UserWorkspaceMemoryReflection {
+                config: active_config.clone(),
+                provider: llm_provider_router.clone(),
+                history: execution_store.clone(),
+                memory: user_workspace_memory.clone(),
+            };
+            execution = execution.with_terminal_observer(reflection.observer());
             harnesses.push((
                 definition.id,
                 Arc::new(crate::harness::WorkerHarness {

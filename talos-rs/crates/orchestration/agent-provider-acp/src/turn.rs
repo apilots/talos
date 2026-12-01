@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::time::Duration;
 
 use agent_client_protocol::{v1, v2};
@@ -7,12 +6,12 @@ use talos_agent::{
     SessionTurnResult,
 };
 use talos_agent_api::{
-    AgentAssistantText, AgentAssistantTextPhase, AgentMessage, AgentMessageBlockContent,
+    AgentAssistantText, AgentAssistantTextPhase, AgentMessageBlockContent,
     AgentMessageBlockDeltaContent, AgentMessageBlockStatus, AgentMessageRole, AgentMessageStatus,
     AgentReasoning, AgentStopReason, AgentSystemNotice, SystemNoticeContent,
 };
 use talos_error::{ErrorCode, TalosError};
-use talos_types::{AgentUserContent, TalosTimelineNoticeLevel};
+use talos_types::TalosTimelineNoticeLevel;
 
 use crate::tools::{value, ToolUpdate, Tools};
 
@@ -20,48 +19,67 @@ use crate::protocol::{protocol_error, v1_stop, v2_stop, Peer, Update};
 
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(1);
 
-pub(crate) fn prompt_text(message: &AgentMessage) -> AgentResult<Vec<String>> {
-    message
-        .blocks
-        .iter()
-        .map(|block| match &block.content {
-            AgentMessageBlockContent::UserContent(AgentUserContent::Text { text }) => {
-                Ok(text.clone())
-            }
-            _ => Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "External Agent prompts support text input only",
-            )),
-        })
-        .collect()
-}
-
 pub(crate) async fn execute(
     peer: &Peer,
-    params: SessionTurnParams,
-    contents: Vec<String>,
+    mut params: SessionTurnParams,
+    reader: Option<&dyn talos_agent::AttachmentReader>,
 ) -> (AgentResult<SessionTurnResult>, bool) {
     let cancellation = params.control.cancellation();
-    let mut projection = Projection::new(params.events);
-    let result = match peer.prompt(contents, &params.context.turn_id) {
-        Ok(mut updates) => {
-            let mut completion = Box::pin(pump(peer, &mut updates, &mut projection));
-            tokio::select! {
-                biased;
-                _ = cancellation.requested() => {
-                    match peer.cancel() {
-                        Ok(()) => tokio::time::timeout(CANCEL_TIMEOUT, &mut completion)
-                            .await
-                            .unwrap_or_else(|_| Err(TalosError::new(ErrorCode::Timeout, "External Agent did not acknowledge cancellation"))),
-                        Err(error) => Err(error),
-                    }
-                }
-                result = &mut completion => result,
-                _ = peer.ended() => Err(disconnected()),
-            }
-        }
-        Err(error) => Err(error),
+    let scope = talos_agent::TurnFileScope {
+        owner_user_id: params.context.session.workspace.user_id.clone(),
+        project_id: params.context.project_id.clone(),
     };
+    if params.continuation.is_some() {
+        return (
+            Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "ACP does not support Talos waiting-Turn continuation",
+            )),
+            true,
+        );
+    }
+    if let Err(error) = peer.configure(&params.context.model_selection).await {
+        return (Err(error), !peer.is_terminated());
+    }
+    let mut updates = match peer
+        .prompt(&params.initial_input, &params.context, reader, &scope)
+        .await
+    {
+        Ok(updates) => updates,
+        Err(error) => {
+            if let Err(cleanup) = peer.unsubscribe().await {
+                return (Err(cleanup), false);
+            }
+            return (Err(error), !peer.is_terminated());
+        }
+    };
+    let mut projection = Projection::new(params.events);
+    let result = {
+        let mut completion = Box::pin(pump(
+            peer,
+            &mut updates,
+            &mut projection,
+            &mut params.input,
+            reader,
+            &scope,
+            &cancellation,
+        ));
+        tokio::select! {
+            biased;
+            _ = cancellation.requested() => {
+                match peer.cancel() {
+                    Ok(()) => tokio::time::timeout(CANCEL_TIMEOUT, &mut completion)
+                        .await
+                        .unwrap_or_else(|_| Err(TalosError::new(ErrorCode::Timeout, "External Agent did not acknowledge cancellation"))),
+                    Err(error) => Err(error),
+                }
+            }
+            result = &mut completion => result,
+        }
+    };
+    if let Err(error) = peer.unsubscribe().await {
+        return (Err(error), false);
+    }
     let status = if cancellation.is_requested()
         || matches!(&result, Ok(Err(error)) if error.is_code(ErrorCode::Cancelled))
     {
@@ -71,7 +89,9 @@ pub(crate) async fn execute(
     } else {
         AgentMessageStatus::Failed
     };
-    let reusable = result.is_ok();
+    let reusable = result.is_ok()
+        || (peer.supports_background_state()
+            && matches!(&result,Err(error) if error.is_code(ErrorCode::Timeout)));
     if let Err(error) = projection.finish(status).await {
         return (Err(error), false);
     }
@@ -91,12 +111,30 @@ async fn pump(
     peer: &Peer,
     updates: &mut tokio::sync::mpsc::Receiver<Update>,
     projection: &mut Projection,
+    input: &mut talos_agent::SessionTurnInputReceiver,
+    reader: Option<&dyn talos_agent::AttachmentReader>,
+    scope: &talos_agent::TurnFileScope,
+    cancellation: &talos_run_control::Cancellation,
 ) -> AgentResult<AgentResult<AgentStopReason>> {
-    let mut active = false;
-    let mut accepted = false;
+    let (mut active, mut accepted) = (false, false);
     let mut idle = None;
-    while let Some(update) = updates.recv().await {
+    let mut input_open = true;
+    loop {
+        let update = tokio::select! {
+            biased;
+            _=cancellation.requested(), if input_open => {input.reject_pending(crate::cancelled());input_open=false;continue;},
+            update = updates.recv() => match update { Some(update) => update, None => break },
+            delivery = input.receive(), if input_open => {
+                match delivery { Some(delivery) => peer.submit_input(delivery, reader, scope, cancellation).await?, None => input_open = false }
+                continue;
+            }
+        };
         match update {
+            Update::V1Tool(session_id, call) if peer.is_v1_session(&session_id) => {
+                if let Some(update) = projection.tools.v1(*call, &peer.output).await? {
+                    projection.tool(update).await?;
+                }
+            }
             Update::V1Done(response) => {
                 return Ok(v1_stop(response.map_err(protocol_error)?.stop_reason))
             }
@@ -107,18 +145,40 @@ async fn pump(
             Update::V1(notification) if peer.is_v1_session(&notification.session_id) => {
                 use v1::schema::{ContentBlock, SessionUpdate};
                 match notification.update {
-                    SessionUpdate::AgentMessageChunk(chunk) => {
-                        if let ContentBlock::Text(text) = chunk.content {
-                            projection.append(TextKind::Answer, "", text.text).await?;
+                    SessionUpdate::AgentMessageChunk(chunk) => match chunk.content {
+                        ContentBlock::Text(text) => {
+                            projection.append(TextKind::Answer, "", text.text).await?
                         }
-                    }
-                    SessionUpdate::AgentThoughtChunk(chunk) => {
-                        if let ContentBlock::Text(text) = chunk.content {
-                            projection.append(TextKind::Thought, "", text.text).await?;
+                        content => {
+                            projection
+                                .rich(
+                                    peer.output
+                                        .v1(
+                                            content,
+                                            talos_agent_api::AgentAttachmentRole::Assistant,
+                                        )
+                                        .await?,
+                                )
+                                .await?
                         }
-                    }
-                    SessionUpdate::ToolCall(call) => projection.tool(call.into()).await?,
-                    SessionUpdate::ToolCallUpdate(update) => projection.tool(update.into()).await?,
+                    },
+                    SessionUpdate::AgentThoughtChunk(chunk) => match chunk.content {
+                        ContentBlock::Text(text) => {
+                            projection.append(TextKind::Thought, "", text.text).await?
+                        }
+                        content => {
+                            projection
+                                .rich(
+                                    peer.output
+                                        .v1(
+                                            content,
+                                            talos_agent_api::AgentAttachmentRole::Reasoning,
+                                        )
+                                        .await?,
+                                )
+                                .await?
+                        }
+                    },
                     SessionUpdate::Plan(plan) => {
                         projection
                             .plan(
@@ -136,12 +196,8 @@ async fn pump(
                 match notification.update {
                     SessionUpdate::StateUpdate(StateUpdate::Idle(state)) => {
                         if active {
-                            idle = Some(state.stop_reason.ok_or_else(|| {
-                                TalosError::new(
-                                    ErrorCode::ProviderUnavailable,
-                                    "External Agent ended a prompt without a stop reason",
-                                )
-                            })?);
+                            idle =
+                                Some(state.stop_reason.unwrap_or(v2::schema::StopReason::EndTurn));
                         }
                     }
                     SessionUpdate::StateUpdate(_) => active = true,
@@ -175,10 +231,34 @@ async fn pump(
                             MaybeUndefined::Null => String::new(),
                             MaybeUndefined::Undefined => continue,
                         };
-                        projection.snapshot(&message.message_id.0, &text).await?;
+                        projection
+                            .snapshot(TextKind::Answer, &message.message_id.0, &text)
+                            .await?;
+                    }
+                    SessionUpdate::AgentThought(message) if active => {
+                        use agent_client_protocol::schema::MaybeUndefined;
+                        let text = match message.content {
+                            MaybeUndefined::Value(blocks) => blocks
+                                .into_iter()
+                                .filter_map(|block| {
+                                    if let ContentBlock::Text(text) = block {
+                                        Some(text.text)
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .collect::<String>(),
+                            MaybeUndefined::Null => String::new(),
+                            MaybeUndefined::Undefined => continue,
+                        };
+                        projection
+                            .snapshot(TextKind::Thought, &message.message_id.0, &text)
+                            .await?;
                     }
                     SessionUpdate::ToolCallUpdate(update) if active => {
-                        projection.tool(update.into()).await?
+                        if let Some(update) = projection.tools.buffer(update, &peer.output).await? {
+                            projection.tool(update).await?;
+                        }
                     }
                     SessionUpdate::ToolCallContentChunk(chunk) if active => {
                         projection.tools.chunk(chunk)
@@ -231,14 +311,7 @@ async fn pump(
             return Ok(v2_stop(reason.clone()));
         }
     }
-    Err(disconnected())
-}
-
-fn disconnected() -> TalosError {
-    TalosError::new(
-        ErrorCode::ProviderUnavailable,
-        "The external Agent disconnected before completing the prompt",
-    )
+    Err(peer.disconnected())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -253,18 +326,22 @@ struct TextBlock {
 }
 
 struct Projection {
-    events: AgentEventSink,
+    events: Option<AgentEventSink>,
     message: Option<AgentMessageHandle>,
-    blocks: HashMap<(TextKind, String), TextBlock>,
+    blocks: Vec<((TextKind, String), TextBlock)>,
     tools: Tools,
 }
 
 impl Projection {
+    fn events(&self) -> &AgentEventSink {
+        self.events.as_ref().expect("active ACP projection")
+    }
+
     fn new(events: AgentEventSink) -> Self {
         Self {
-            events,
+            events: Some(events),
             message: None,
-            blocks: HashMap::new(),
+            blocks: Vec::new(),
             tools: Tools::default(),
         }
     }
@@ -273,55 +350,84 @@ impl Projection {
         if text.is_empty() {
             return Ok(());
         }
+        let events = self.events().clone();
         let message = self.message().await?;
         let key = (kind, id.to_owned());
-        if let Some(block) = self.blocks.get_mut(&key) {
+        if let Some((_, block)) = self
+            .blocks
+            .iter_mut()
+            .find(|(candidate, _)| candidate == &key)
+        {
             block.text.push_str(&text);
-            self.events
+            events
                 .append_block_delta(&block.handle, AgentMessageBlockDeltaContent::Text(text))
                 .await
         } else {
             let content = match kind {
                 TextKind::Answer => AgentMessageBlockContent::AssistantText(AgentAssistantText {
-                    phase: AgentAssistantTextPhase::FinalAnswer,
+                    phase: AgentAssistantTextPhase::Pending,
                     text: text.clone(),
                 }),
                 TextKind::Thought => {
                     AgentMessageBlockContent::Reasoning(AgentReasoning { text: text.clone() })
                 }
             };
-            let handle = self.events.start_block(&message, content).await?;
-            self.blocks.insert(key, TextBlock { handle, text });
+            let handle = self.events().start_block(&message, content).await?;
+            self.blocks.push((key, TextBlock { handle, text }));
             Ok(())
         }
     }
 
-    async fn snapshot(&mut self, id: &str, text: &str) -> AgentResult<()> {
-        let prior = self
+    async fn snapshot(&mut self, kind: TextKind, id: &str, text: &str) -> AgentResult<()> {
+        let key = (kind, id.to_owned());
+        if let Some((_, block)) = self
             .blocks
-            .get(&(TextKind::Answer, id.to_owned()))
-            .map_or("", |block| block.text.as_str());
-        let suffix = text.strip_prefix(prior).ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::ProviderUnavailable,
-                "External Agent replaced text that was already streamed",
-            )
-        })?;
-        self.append(TextKind::Answer, id, suffix.to_owned()).await
+            .iter_mut()
+            .find(|(candidate, _)| candidate == &key)
+        {
+            block.text = text.to_owned();
+            self.events
+                .as_ref()
+                .expect("active ACP projection")
+                .append_block_delta(
+                    &block.handle,
+                    AgentMessageBlockDeltaContent::TextSnapshot(text.to_owned()),
+                )
+                .await
+        } else {
+            self.append(kind, id, text.to_owned()).await
+        }
     }
 
     async fn message(&mut self) -> AgentResult<AgentMessageHandle> {
         if let Some(message) = &self.message {
             return Ok(message.clone());
         }
-        let message = self.events.start_message(AgentMessageRole::Agent).await?;
+        let message = self.events().start_message(AgentMessageRole::Agent).await?;
         self.message = Some(message.clone());
         Ok(message)
     }
 
+    async fn rich(&mut self, blocks: Vec<AgentMessageBlockContent>) -> AgentResult<()> {
+        let message = self.message().await?;
+        for content in blocks {
+            let block = self.events().start_block(&message, content).await?;
+            self.events()
+                .complete_block(&block, AgentMessageBlockStatus::Completed)
+                .await?;
+        }
+        Ok(())
+    }
+
     async fn tool(&mut self, update: ToolUpdate) -> AgentResult<()> {
         let message = self.message().await?;
-        self.tools.update(&self.events, &message, update).await
+        self.tools
+            .update(
+                self.events.as_ref().expect("active ACP projection"),
+                &message,
+                update,
+            )
+            .await
     }
 
     async fn plan(
@@ -336,9 +442,12 @@ impl Projection {
     }
 
     async fn notice(&self, text: String) -> AgentResult<()> {
-        let message = self.events.start_message(AgentMessageRole::System).await?;
+        let message = self
+            .events()
+            .start_message(AgentMessageRole::System)
+            .await?;
         let block = self
-            .events
+            .events()
             .start_block(
                 &message,
                 AgentMessageBlockContent::SystemNotice(AgentSystemNotice {
@@ -347,10 +456,10 @@ impl Projection {
                 }),
             )
             .await?;
-        self.events
+        self.events()
             .complete_block(&block, AgentMessageBlockStatus::Completed)
             .await?;
-        self.events
+        self.events()
             .complete_message(&message, AgentMessageStatus::Completed)
             .await
     }
@@ -364,20 +473,21 @@ impl Projection {
             AgentMessageStatus::Cancelled => AgentMessageBlockStatus::Cancelled,
             _ => AgentMessageBlockStatus::Failed,
         };
-        self.tools
-            .finish(
-                &self.events,
-                match block_status {
-                    AgentMessageBlockStatus::Completed => AgentMessageBlockStatus::Cancelled,
-                    status => status,
-                },
-            )
-            .await?;
-        for block in self.blocks.values() {
-            self.events
+        for ((kind, _), block) in &self.blocks {
+            if *kind == TextKind::Answer && status == AgentMessageStatus::Completed {
+                self.events()
+                    .append_block_delta(
+                        &block.handle,
+                        AgentMessageBlockDeltaContent::AssistantTextPhase(
+                            AgentAssistantTextPhase::FinalAnswer,
+                        ),
+                    )
+                    .await?;
+            }
+            self.events()
                 .complete_block(&block.handle, block_status)
                 .await?;
         }
-        self.events.complete_message(message, status).await
+        self.events().complete_message(message, status).await
     }
 }

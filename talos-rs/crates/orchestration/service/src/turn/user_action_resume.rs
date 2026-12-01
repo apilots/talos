@@ -205,12 +205,33 @@ impl TurnService {
         response: &UserActionResponse,
     ) -> TalosResult<UserActionState> {
         if let Some(terminal) = events.iter().rev().find_map(|event| match &event.payload {
-            CanonicalAgentEventPayload::TurnCompleted(_) => Some(UserActionState::Resolved),
+            CanonicalAgentEventPayload::TurnCompleted(_) => Some(
+                if matches!(
+                    response,
+                    UserActionResponse::ExternalPermission(
+                        talos_types::ExternalPermissionResponse::Cancelled
+                    ) | UserActionResponse::ExternalForm(
+                        talos_types::ExternalFormResponse::Cancelled
+                    ) | UserActionResponse::ExternalUrl(
+                        talos_types::ExternalUrlResponse::Cancelled
+                    )
+                ) {
+                    UserActionState::Cancelled
+                } else {
+                    UserActionState::Resolved
+                },
+            ),
             CanonicalAgentEventPayload::TurnFailed(_) => Some(
                 if matches!(
                     response,
                     UserActionResponse::SandboxApproval(
                         talos_types::SandboxApprovalDecision::Cancel
+                    ) | UserActionResponse::ExternalPermission(
+                        talos_types::ExternalPermissionResponse::Cancelled
+                    ) | UserActionResponse::ExternalForm(
+                        talos_types::ExternalFormResponse::Cancelled
+                    ) | UserActionResponse::ExternalUrl(
+                        talos_types::ExternalUrlResponse::Cancelled
                     )
                 ) {
                     UserActionState::Cancelled

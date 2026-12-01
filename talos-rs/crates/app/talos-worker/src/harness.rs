@@ -47,6 +47,34 @@ impl WorkerHarness {
 }
 
 impl AgentHarness for WorkerHarness {
+    fn respond_session_activity(
+        &self,
+        session: AgentSessionContext,
+        generation: u64,
+        action_id: String,
+        response: talos_types::UserActionResponse,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        self.execution
+            .respond_session_activity(session, generation, action_id, response)
+    }
+
+    fn read_session_activity(
+        &self,
+        session: AgentSessionContext,
+    ) -> AgentFuture<'_, AgentResult<Option<talos_agent_api::AgentSessionActivityEvent>>> {
+        self.execution.read_session_activity(session)
+    }
+
+    fn cancel_session_activity(
+        &self,
+        session: AgentSessionContext,
+        generation: u64,
+        target: talos_agent_api::AgentActivityTarget,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        self.execution
+            .cancel_session_activity(session, generation, target)
+    }
+
     fn read_session_execution_state(
         &self,
         session: AgentSessionContext,
@@ -151,13 +179,7 @@ impl AgentHarness for WorkerHarness {
         &self,
         params: AgentSessionTitleParams,
     ) -> AgentFuture<'_, AgentResult<Option<AgentSessionTitleResult>>> {
-        Box::pin(async move {
-            if self.kernel.is_some() {
-                self.generate_title(params).await
-            } else {
-                Ok(None)
-            }
-        })
+        Box::pin(self.generate_title(params))
     }
 
     fn form_dream_memory(
@@ -169,7 +191,7 @@ impl AgentHarness for WorkerHarness {
             let kernel = self.kernel.as_ref().ok_or_else(|| {
                 talos_error::TalosError::new(
                     talos_error::ErrorCode::InvalidRequest,
-                    "External Agent sessions do not support Talos Dream Memory",
+                    "Talos Dream Memory requires a Kernel-owned canonical memory context projection.",
                 )
             })?;
             let mut params = params;

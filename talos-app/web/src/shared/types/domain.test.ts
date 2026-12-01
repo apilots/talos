@@ -106,4 +106,11 @@ describe("domain helpers", () => {
     expect(rendered).toContain("src/lib.rs:7: needle");
     expect(rendered).toContain("ok");
   });
+  it("retains managed file and external reference metadata in searchable text", () => {
+    expect(outputContentToText([
+      { type: "file", fileId: "audio-id", mimeType: "audio/wav", label: "Recording" },
+      { type: "external_resource_ref", uri: "urn:example:resource", title: "Reference", mimeType: "text/plain" },
+    ])).toBe("Recording (file audio-id)\nReference\nurn:example:resource\ntext/plain");
+  });
+
 });

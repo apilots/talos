@@ -13,6 +13,9 @@ pub enum AgentUserActionKind {
     DynamicToolResult,
     Question,
     SandboxApproval,
+    ExternalPermission,
+    ExternalForm,
+    ExternalUrl,
 }
 
 /// Provider behavior that changes how AgentHarness admits an operation.

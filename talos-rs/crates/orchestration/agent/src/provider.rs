@@ -163,6 +163,14 @@ impl SessionTurnInputReceiver {
         (SessionTurnInputSender { sender }, Self { receiver })
     }
 
+    /// Close input admission and reject queued deliveries when the invocation stops.
+    pub fn reject_pending(&mut self, error: talos_error::TalosError) {
+        self.receiver.close();
+        while let Ok(delivery) = self.receiver.try_recv() {
+            delivery.reject(error.clone());
+        }
+    }
+
     /// Receive the next accepted input, or `None` after Harness closes input.
     pub async fn receive(&mut self) -> Option<SessionTurnInputDelivery> {
         self.receiver.recv().await
@@ -214,6 +222,7 @@ pub trait AgentProvider: Clone + Send + Sync + 'static {
         &self,
         context: AgentSessionContext,
         control: AgentOperationControl,
+        activity: crate::AgentSessionActivitySink,
     ) -> impl Future<Output = AgentResult<Self::Session>> + Send;
 
     /// Release all idle process-wide Provider resources during shutdown.
@@ -234,6 +243,33 @@ pub trait AgentSession: Send + Sync + 'static {
         &self,
         turn: SessionTurnParams,
     ) -> impl Future<Output = AgentResult<SessionTurnResult>> + Send;
+
+    /// Respond to an interaction owned by Session work outside an admitted Turn.
+    fn respond_activity(
+        &self,
+        _action_id: String,
+        _response: talos_types::UserActionResponse,
+    ) -> impl Future<Output = AgentResult<()>> + Send {
+        async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "This Agent Provider does not support Session activity interactions",
+            ))
+        }
+    }
+
+    /// Cancel one advertised Session activity without interrupting its foreground Turn.
+    fn cancel_activity(
+        &self,
+        _target: talos_agent_api::AgentActivityTarget,
+    ) -> impl Future<Output = AgentResult<()>> + Send {
+        async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "This Agent Provider does not support individual activity cancellation",
+            ))
+        }
+    }
 
     /// Compact Provider-owned context for this Session.
     fn compact(

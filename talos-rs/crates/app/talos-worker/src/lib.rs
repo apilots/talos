@@ -18,6 +18,7 @@ mod resource_tools;
 mod rpc_host;
 mod runtime;
 mod standalone;
+mod trusted_context;
 
 pub use mcp::prepare as prepare_mcp;
 pub use provider::create_llm_provider;

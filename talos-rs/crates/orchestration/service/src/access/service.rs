@@ -295,6 +295,48 @@ impl ResourceAccessService {
         Ok(())
     }
 
+    pub(crate) async fn read_session_activity(
+        &self,
+        session: SessionRecord,
+    ) -> TalosResult<Option<talos_agent_api::AgentSessionActivityEvent>> {
+        self.sessions
+            .ensure_execution_product_binding(&session)
+            .await?;
+        let context = self.sessions.build_agent_session_context(&session).await?;
+        self.coordinator.read_session_activity(context).await
+    }
+
+    pub(crate) async fn cancel_session_activity(
+        &self,
+        session: SessionRecord,
+        generation: u64,
+        target: talos_agent_api::AgentActivityTarget,
+    ) -> TalosResult<()> {
+        self.sessions
+            .ensure_execution_product_binding(&session)
+            .await?;
+        let context = self.sessions.build_agent_session_context(&session).await?;
+        self.coordinator
+            .cancel_session_activity(context, generation, target)
+            .await
+    }
+
+    pub(crate) async fn respond_session_activity(
+        &self,
+        session: SessionRecord,
+        generation: u64,
+        action_id: String,
+        response: talos_types::UserActionResponse,
+    ) -> TalosResult<()> {
+        self.sessions
+            .ensure_execution_product_binding(&session)
+            .await?;
+        let context = self.sessions.build_agent_session_context(&session).await?;
+        self.coordinator
+            .respond_session_activity(context, generation, action_id, response)
+            .await
+    }
+
     pub(crate) async fn prepare_session_deletion(
         &self,
         session: SessionRecord,

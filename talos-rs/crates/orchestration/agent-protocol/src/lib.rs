@@ -2,6 +2,9 @@
 //!
 //! The existing product messages and events remain in `talos-agent-api`.
 
+mod activity_message_pb;
+pub mod activity_pb;
+mod activity_presentation_pb;
 pub mod automation_pb;
 mod capability;
 mod checkpoint;

@@ -266,6 +266,7 @@ impl AgentProvider for KernelAgentProvider {
         &self,
         context: AgentSessionContext,
         _control: AgentOperationControl,
+        _activity: talos_agent::AgentSessionActivitySink,
     ) -> AgentResult<Self::Session> {
         self.build_session(context)
     }

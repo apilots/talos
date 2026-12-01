@@ -60,6 +60,8 @@ impl RequestClass {
     pub(super) fn for_method(method: ClientMethod) -> Self {
         match method {
             ClientMethod::TurnInterrupt
+            | ClientMethod::SessionCancelActivity
+            | ClientMethod::SessionRespondActivity
             | ClientMethod::TurnInput
             | ClientMethod::DesktopStreamSend
             | ClientMethod::DesktopStreamClose
@@ -75,6 +77,7 @@ impl RequestClass {
             | ClientMethod::SessionList
             | ClientMethod::SessionGet
             | ClientMethod::SessionHistory
+            | ClientMethod::SessionActivity
             | ClientMethod::TrajectoryCapabilities
             | ClientMethod::TrajectoryReadTurn
             | ClientMethod::TrajectoryReadRequest

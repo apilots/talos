@@ -27,6 +27,9 @@ macro_rules! delegate_gateway {
 
 delegate_gateway! {
     delegates {
+        respond_session_activity(talos_sdk::RespondSessionActivityRequest) -> ();
+        read_session_activity(talos_sdk::SessionActivityRequest) -> Option<talos_sdk::AgentSessionActivityEvent>;
+        cancel_session_activity(talos_sdk::CancelSessionActivityRequest) -> ();
         session_automation(talos_types::SessionAutomationReadRequest) -> talos_types::SessionAutomationSnapshot;
         execute_automation(talos_types::AutomationRequest) -> talos_types::AutomationControlResult;
         list_automation(talos_types::AutomationListRequest) -> talos_types::AutomationListResponse;

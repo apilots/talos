@@ -136,6 +136,131 @@
       ],
       "type": "object"
     },
+    "AgentActivityScope": {
+      "description": "Session-local entity namespace within one authorized product Session.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "root"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "session_id": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "child"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "session_id",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentActivityTarget": {
+      "description": "An entity that can receive a narrowly scoped cancellation request.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Cancel the native root foreground, including work resumed without a live Talos Turn.",
+          "properties": {
+            "type": {
+              "enum": [
+                "foreground"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "scope": {
+              "$ref": "#/definitions/AgentActivityScope"
+            },
+            "tool_call_id": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "toolCall"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "scope",
+            "tool_call_id",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "scope": {
+              "$ref": "#/definitions/AgentActivityScope"
+            },
+            "terminal_id": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "terminal"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "scope",
+            "terminal_id",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "session_id": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "child"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "session_id",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "AgentAssistantText": {
       "additionalProperties": false,
       "description": "Agent-authored user-visible text with an explicit presentation phase.",
@@ -161,6 +286,121 @@
         "finalAnswer"
       ],
       "type": "string"
+    },
+    "AgentAttachment": {
+      "additionalProperties": false,
+      "description": "A managed output file; raw media bytes never enter the event journal.",
+      "properties": {
+        "fileId": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "mimeType": {
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/definitions/AgentAttachmentRole"
+        }
+      },
+      "required": [
+        "fileId",
+        "label",
+        "mimeType",
+        "role"
+      ],
+      "type": "object"
+    },
+    "AgentAttachmentRole": {
+      "description": "Source attribution for a persisted media or resource output block.",
+      "enum": [
+        "user",
+        "assistant",
+        "reasoning"
+      ],
+      "type": "string"
+    },
+    "AgentBackgroundWork": {
+      "description": "A reference in the Agent's authoritative background-work snapshot.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "tool_call_id": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "toolCall"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "tool_call_id",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "terminal_id": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "terminal"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "terminal_id",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "session_id": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "child"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "session_id",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "other"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "AgentContextCompaction": {
       "additionalProperties": false,
@@ -474,6 +714,64 @@
       ],
       "type": "object"
     },
+    "AgentExternalTokenUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "cachedReadTokens": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cachedWriteTokens": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inputTokens": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outputTokens": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thoughtTokens": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "totalTokens": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "AgentForegroundState": {
+      "description": "Foreground state reported by an Agent, independent of background work.",
+      "enum": [
+        "running",
+        "idle",
+        "requiresAction",
+        "unknown"
+      ],
+      "type": "string"
+    },
     "AgentInterruptOutcome": {
       "description": "Observable result of exact Turn cancellation and cleanup settlement.",
       "oneOf": [
@@ -722,6 +1020,42 @@
         {
           "properties": {
             "data": {
+              "$ref": "#/definitions/AgentAttachment"
+            },
+            "type": {
+              "enum": [
+                "attachment"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
+              "$ref": "#/definitions/AgentResourceReference"
+            },
+            "type": {
+              "enum": [
+                "resourceReference"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
               "$ref": "#/definitions/AgentToolCall"
             },
             "type": {
@@ -843,6 +1177,25 @@
             "type": {
               "enum": [
                 "text"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Replace the complete current text, including an authoritative empty value.",
+          "properties": {
+            "data": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "textSnapshot"
               ],
               "type": "string"
             }
@@ -1051,6 +1404,35 @@
       ],
       "type": "object"
     },
+    "AgentResourceReference": {
+      "additionalProperties": false,
+      "description": "An external resource reference for display, without implicit retrieval authority.",
+      "properties": {
+        "mimeType": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "$ref": "#/definitions/AgentAttachmentRole"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "uri": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "uri"
+      ],
+      "type": "object"
+    },
     "AgentRunFailure": {
       "description": "Canonical failed Turn result preserving visible partial output.",
       "properties": {
@@ -1194,6 +1576,922 @@
         }
       ]
     },
+    "AgentSessionActivity": {
+      "additionalProperties": false,
+      "description": "Complete bounded state, retained separately from immutable Turn messages. None means background work was not reported; Some(empty) means none is running.",
+      "properties": {
+        "background": {
+          "items": {
+            "$ref": "#/definitions/AgentBackgroundWork"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "children": {
+          "items": {
+            "$ref": "#/definitions/AgentSessionChild"
+          },
+          "type": "array"
+        },
+        "connection": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/AgentSessionConnectionState"
+            }
+          ],
+          "default": "unknown",
+          "description": "Older retained snapshots do not establish that a connection is still live."
+        },
+        "foreground": {
+          "$ref": "#/definitions/AgentForegroundState"
+        },
+        "messages": {
+          "items": {
+            "$ref": "#/definitions/AgentSessionMessage"
+          },
+          "type": "array"
+        },
+        "messagesTruncated": {
+          "default": false,
+          "type": "boolean"
+        },
+        "pendingActions": {
+          "items": {
+            "$ref": "#/definitions/PendingUserAction"
+          },
+          "type": "array"
+        },
+        "presentation": {
+          "$ref": "#/definitions/AgentSessionPresentation"
+        },
+        "terminals": {
+          "items": {
+            "$ref": "#/definitions/AgentSessionTerminal"
+          },
+          "type": "array"
+        },
+        "tools": {
+          "items": {
+            "$ref": "#/definitions/AgentSessionTool"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "children",
+        "foreground",
+        "messages",
+        "pendingActions",
+        "presentation",
+        "terminals",
+        "tools"
+      ],
+      "type": "object"
+    },
+    "AgentSessionActivityCursor": {
+      "additionalProperties": false,
+      "description": "Monotonic revision of the latest retained activity snapshot within one Session generation.",
+      "properties": {
+        "generation": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "offset": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "generation",
+        "offset",
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "AgentSessionActivityEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "activity": {
+          "$ref": "#/definitions/AgentSessionActivity"
+        },
+        "cursor": {
+          "$ref": "#/definitions/AgentSessionActivityCursor"
+        },
+        "occurredAt": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "activity",
+        "cursor",
+        "occurredAt"
+      ],
+      "type": "object"
+    },
+    "AgentSessionChild": {
+      "additionalProperties": false,
+      "properties": {
+        "background": {
+          "items": {
+            "$ref": "#/definitions/AgentBackgroundWork"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "backgroundRunning": {
+          "description": "None means background activity was not reported by the child.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "cancellable": {
+          "type": "boolean"
+        },
+        "foreground": {
+          "$ref": "#/definitions/AgentForegroundState"
+        },
+        "messages": {
+          "items": {
+            "$ref": "#/definitions/AgentSessionMessage"
+          },
+          "type": "array"
+        },
+        "messagesTruncated": {
+          "default": false,
+          "type": "boolean"
+        },
+        "parentSessionId": {
+          "description": "None identifies a direct child of the root external session.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "presentation": {
+          "$ref": "#/definitions/AgentSessionPresentation"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "terminals": {
+          "items": {
+            "$ref": "#/definitions/AgentSessionTerminal"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tools": {
+          "items": {
+            "$ref": "#/definitions/AgentSessionTool"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "cancellable",
+        "foreground",
+        "messages",
+        "presentation",
+        "sessionId",
+        "terminals",
+        "tools"
+      ],
+      "type": "object"
+    },
+    "AgentSessionCompaction": {
+      "additionalProperties": false,
+      "properties": {
+        "compactionId": {
+          "type": "string"
+        },
+        "error": {
+          "description": "Agent-authored user-facing error text, never a diagnostic Display value.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/definitions/AgentSessionCompactionStatus"
+        },
+        "summary": {
+          "items": {
+            "$ref": "#/definitions/TalosContentItem"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "compactionId",
+        "status",
+        "summary"
+      ],
+      "type": "object"
+    },
+    "AgentSessionCompactionStatus": {
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "running"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "completed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "failed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "cancelled"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "other"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentSessionConnectionState": {
+      "enum": [
+        "unknown",
+        "connected",
+        "disconnected"
+      ],
+      "type": "string"
+    },
+    "AgentSessionCost": {
+      "additionalProperties": false,
+      "description": "Source floating-point amount and vendor unit, without currency or billing conversion.",
+      "properties": {
+        "amount": {
+          "format": "double",
+          "type": "number"
+        },
+        "currency": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "amount",
+        "currency"
+      ],
+      "type": "object"
+    },
+    "AgentSessionMessage": {
+      "additionalProperties": false,
+      "description": "Session-owned content without an invented Turn or message lifecycle.",
+      "properties": {
+        "blocks": {
+          "items": {
+            "$ref": "#/definitions/AgentMessageBlockContent"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "$ref": "#/definitions/AgentSessionMessageKind"
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "truncated": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "blocks",
+        "kind",
+        "messageId"
+      ],
+      "type": "object"
+    },
+    "AgentSessionMessageKind": {
+      "description": "Message identity remains meaningful when an authoritative snapshot clears its blocks.",
+      "enum": [
+        "user",
+        "assistant",
+        "reasoning"
+      ],
+      "type": "string"
+    },
+    "AgentSessionNotice": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "severity": {
+          "$ref": "#/definitions/AgentSessionNoticeSeverity"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "severity",
+        "title"
+      ],
+      "type": "object"
+    },
+    "AgentSessionNoticeSeverity": {
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "info"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "warning"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "error"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "other"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentSessionPlan": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "$ref": "#/definitions/AgentSessionPlanContent"
+        },
+        "planId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "content",
+        "planId"
+      ],
+      "type": "object"
+    },
+    "AgentSessionPlanContent": {
+      "oneOf": [
+        {
+          "properties": {
+            "data": {
+              "items": {
+                "$ref": "#/definitions/AgentSessionPlanEntry"
+              },
+              "type": "array"
+            },
+            "type": {
+              "enum": [
+                "items"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "markdown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
+              "properties": {
+                "kind": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            "type": {
+              "enum": [
+                "unsupported"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentSessionPlanEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "priority": {
+          "$ref": "#/definitions/AgentSessionPlanPriority"
+        },
+        "status": {
+          "$ref": "#/definitions/AgentSessionPlanStatus"
+        }
+      },
+      "required": [
+        "content",
+        "priority",
+        "status"
+      ],
+      "type": "object"
+    },
+    "AgentSessionPlanPriority": {
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "high"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "medium"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "low"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "other"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentSessionPlanStatus": {
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "pending"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "running"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "completed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "cancelled"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "other"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentSessionPresentation": {
+      "additionalProperties": false,
+      "description": "Current provider-owned plans and usage, plus bounded recent notices and compactions.",
+      "properties": {
+        "compactions": {
+          "items": {
+            "$ref": "#/definitions/AgentSessionCompaction"
+          },
+          "type": "array"
+        },
+        "notices": {
+          "items": {
+            "$ref": "#/definitions/AgentSessionNotice"
+          },
+          "type": "array"
+        },
+        "plans": {
+          "items": {
+            "$ref": "#/definitions/AgentSessionPlan"
+          },
+          "type": "array"
+        },
+        "usage": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentSessionUsage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "compactions",
+        "notices",
+        "plans"
+      ],
+      "type": "object"
+    },
+    "AgentSessionTerminal": {
+      "additionalProperties": false,
+      "description": "A display-only terminal snapshot. Output bytes are never decoded per chunk.",
+      "properties": {
+        "cancellable": {
+          "type": "boolean"
+        },
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exitStatus": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentTerminalExitStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Presence means exited even when both exit-code and signal are unknown."
+        },
+        "output": {
+          "items": {
+            "format": "uint8",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "outputTruncated": {
+          "type": "boolean"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentTerminalSize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "terminalId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cancellable",
+        "output",
+        "outputTruncated",
+        "terminalId"
+      ],
+      "type": "object"
+    },
+    "AgentSessionTool": {
+      "additionalProperties": false,
+      "properties": {
+        "arguments": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ToolArguments"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cancellable": {
+          "type": "boolean"
+        },
+        "locations": {
+          "items": {
+            "$ref": "#/definitions/AgentToolLocation"
+          },
+          "type": "array"
+        },
+        "references": {
+          "items": {
+            "$ref": "#/definitions/AgentToolReference"
+          },
+          "type": "array"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentToolResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/definitions/AgentSessionToolStatus"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "toolCallId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cancellable",
+        "locations",
+        "references",
+        "status",
+        "toolCallId"
+      ],
+      "type": "object"
+    },
+    "AgentSessionToolStatus": {
+      "enum": [
+        "pending",
+        "running",
+        "paused",
+        "completed",
+        "failed",
+        "cancelled"
+      ],
+      "type": "string"
+    },
+    "AgentSessionUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "cost": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentSessionCost"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "size": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tokens": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentExternalTokenUsage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Actual provider end-of-foreground usage, independent of context-window usage."
+        },
+        "used": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "AgentStopReason": {
       "description": "Provider-neutral successful stop reason.",
       "enum": [
@@ -1217,6 +2515,45 @@
       "required": [
         "content",
         "level"
+      ],
+      "type": "object"
+    },
+    "AgentTerminalExitStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "exitCode": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "signal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "AgentTerminalSize": {
+      "additionalProperties": false,
+      "properties": {
+        "columns": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "rows": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "columns",
+        "rows"
       ],
       "type": "object"
     },
@@ -1302,6 +2639,26 @@
       ],
       "type": "object"
     },
+    "AgentToolLocation": {
+      "additionalProperties": false,
+      "properties": {
+        "line": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
     "AgentToolProgress": {
       "additionalProperties": false,
       "description": "One typed progress observation for a running Tool call.",
@@ -1323,6 +2680,49 @@
         "text"
       ],
       "type": "object"
+    },
+    "AgentToolReference": {
+      "description": "A display reference, never an implicit grant to control the referenced entity.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "terminal_id": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "terminal"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "terminal_id",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "session_id": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "child"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "session_id",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "AgentToolResult": {
       "additionalProperties": false,
@@ -3752,6 +5152,29 @@
         }
       ]
     },
+    "CancelSessionActivityRequest": {
+      "additionalProperties": false,
+      "description": "Request cancellation in the exact observed Session generation. Success acknowledges the request; subsequent activity confirms the outcome.",
+      "properties": {
+        "generation": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/definitions/AgentActivityTarget"
+        }
+      },
+      "required": [
+        "generation",
+        "sessionId",
+        "target"
+      ],
+      "type": "object"
+    },
     "ClientCapabilities": {
       "properties": {
         "protocol_version": {
@@ -4515,6 +5938,60 @@
             },
             "params": {
               "$ref": "#/definitions/SessionCompactRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "session/activity"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SessionActivityRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "session/cancelActivity"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/CancelSessionActivityRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "session/respondActivity"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/RespondSessionActivityRequest"
             }
           },
           "required": [
@@ -7219,6 +8696,788 @@
         "unsubscribed"
       ],
       "type": "object"
+    },
+    "ExternalFormChoice": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "type": "object"
+    },
+    "ExternalFormField": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/definitions/ExternalFormFieldKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "required"
+      ],
+      "type": "object"
+    },
+    "ExternalFormFieldKind": {
+      "description": "Only supported primitive controls can enter this public contract.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "default": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "enum_values": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "format": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/ExternalStringFormat"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "max_length": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "min_length": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "one_of": {
+              "items": {
+                "$ref": "#/definitions/ExternalFormChoice"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "string"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "default": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "maximum": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "minimum": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "number"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "default": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "maximum": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "minimum": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "integer"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "default": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "boolean"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "default": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "max_items": {
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "min_items": {
+              "format": "uint64",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "options": {
+              "items": {
+                "$ref": "#/definitions/ExternalFormChoice"
+              },
+              "type": "array"
+            },
+            "type": {
+              "enum": [
+                "multiSelect"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "options",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ExternalFormParams": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/definitions/ExternalFormField"
+          },
+          "type": "array"
+        },
+        "message": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/definitions/ExternalInteractionScope"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "fields",
+        "message",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "ExternalFormResponse": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "content": {
+              "additionalProperties": {
+                "$ref": "#/definitions/ExternalFormValue"
+              },
+              "type": "object"
+            },
+            "type": {
+              "enum": [
+                "accept"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "content",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "decline"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "cancelled"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ExternalFormValue": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "string"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "number"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "integer"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "boolean"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "multiSelect"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ExternalInteractionScope": {
+      "description": "Public operation identity is independent of a transport's JSON-RPC request ID.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "session_id": {
+              "type": "string"
+            },
+            "tool_call_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "session"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "session_id",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "operation_id": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "operation"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ExternalPermissionOption": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/ExternalPermissionOptionKind"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label"
+      ],
+      "type": "object"
+    },
+    "ExternalPermissionOptionKind": {
+      "description": "Unknown options retain their identity without implying approval semantics.",
+      "enum": [
+        "allowOnce",
+        "allowAlways",
+        "rejectOnce",
+        "rejectAlways",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "ExternalPermissionParams": {
+      "additionalProperties": false,
+      "description": "A permission decision requested by an external Agent, distinct from semantic questions.",
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "options": {
+          "items": {
+            "$ref": "#/definitions/ExternalPermissionOption"
+          },
+          "type": "array"
+        },
+        "scope": {
+          "$ref": "#/definitions/ExternalInteractionScope"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ExternalPermissionSubject"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "options",
+        "scope",
+        "title"
+      ],
+      "type": "object"
+    },
+    "ExternalPermissionResponse": {
+      "description": "Permission responses cannot contain a free-form semantic answer.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "option_id": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "selectedOption"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "option_id",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "cancelled"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ExternalPermissionSubject": {
+      "description": "Displayable scope supplied by the external Agent; this is not a sandbox grant.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "call_id": {
+              "type": "string"
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "toolCall"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "call_id",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "terminal_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tool_call_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "command"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "cwd",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "other"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ExternalStringFormat": {
+      "enum": [
+        "email",
+        "uri",
+        "date",
+        "dateTime"
+      ],
+      "type": "string"
+    },
+    "ExternalUrlParams": {
+      "additionalProperties": false,
+      "properties": {
+        "elicitationId": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/definitions/ExternalInteractionScope"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "elicitationId",
+        "message",
+        "scope",
+        "url"
+      ],
+      "type": "object"
+    },
+    "ExternalUrlResponse": {
+      "description": "Acceptance expresses consent; only external completion resolves URL interaction.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "accept"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "decline"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "cancelled"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "FileContentResponse": {
       "description": "Wire response for authenticated file content; SDKs decode bytes for callers.",
@@ -10648,6 +12907,18 @@
         "callId": {
           "type": "string"
         },
+        "externalScope": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ExternalInteractionScope"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Original external requester scope; local Kernel actions retain None."
+        },
         "itemId": {
           "default": null,
           "type": [
@@ -11843,6 +14114,33 @@
       ],
       "type": "object"
     },
+    "RespondSessionActivityRequest": {
+      "additionalProperties": false,
+      "description": "Respond to a Session-owned action without admitting a new foreground Turn.",
+      "properties": {
+        "actionId": {
+          "type": "string"
+        },
+        "generation": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "response": {
+          "$ref": "#/definitions/UserActionResponse"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "actionId",
+        "generation",
+        "response",
+        "sessionId"
+      ],
+      "type": "object"
+    },
     "ResponsePart": {
       "oneOf": [
         {
@@ -12619,6 +14917,19 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "SessionActivityRequest": {
+      "additionalProperties": false,
+      "description": "Read Session-owned activity through the product's authorization boundary.",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
       "type": "object"
     },
     "SessionAutomationReadRequest": {
@@ -14892,6 +17203,64 @@
           "type": "object"
         },
         {
+          "description": "A managed output file persisted through the authenticated File owner.",
+          "properties": {
+            "fileId": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "mimeType": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "file"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "fileId",
+            "label",
+            "mimeType",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A display-only external URI, without an invented MCP server or automatic fetch.",
+          "properties": {
+            "mimeType": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "external_resource_ref"
+              ],
+              "type": "string"
+            },
+            "uri": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "uri"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "artifact_id": {
               "type": "string"
@@ -14980,6 +17349,16 @@
           "type": "object"
         }
       ]
+    },
+    "TalosFileChangeOperation": {
+      "enum": [
+        "add",
+        "delete",
+        "modify",
+        "move",
+        "copy"
+      ],
+      "type": "string"
     },
     "TalosTimelineNoticeLevel": {
       "enum": [
@@ -15111,6 +17490,18 @@
             "string",
             "null"
           ]
+        },
+        "operation": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TalosFileChangeOperation"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The source operation, when the producer can identify it."
         },
         "path": {
           "type": "string"
@@ -16016,6 +18407,60 @@
             "type"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "params": {
+              "$ref": "#/definitions/ExternalPermissionParams"
+            },
+            "type": {
+              "enum": [
+                "externalPermission"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "params",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "params": {
+              "$ref": "#/definitions/ExternalFormParams"
+            },
+            "type": {
+              "enum": [
+                "externalForm"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "params",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "params": {
+              "$ref": "#/definitions/ExternalUrlParams"
+            },
+            "type": {
+              "enum": [
+                "externalUrl"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "params",
+            "type"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -16066,6 +18511,60 @@
             "type": {
               "enum": [
                 "sandboxApproval"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "response",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "response": {
+              "$ref": "#/definitions/ExternalPermissionResponse"
+            },
+            "type": {
+              "enum": [
+                "externalPermission"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "response",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "response": {
+              "$ref": "#/definitions/ExternalFormResponse"
+            },
+            "type": {
+              "enum": [
+                "externalForm"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "response",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "response": {
+              "$ref": "#/definitions/ExternalUrlResponse"
+            },
+            "type": {
+              "enum": [
+                "externalUrl"
               ],
               "type": "string"
             }
@@ -16976,6 +19475,16 @@
     },
     "session_active_turn_response": {
       "$ref": "#/definitions/SessionActiveTurnResponse"
+    },
+    "session_activity": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/AgentSessionActivityEvent"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "session_automation_read_request": {
       "$ref": "#/definitions/SessionAutomationReadRequest"

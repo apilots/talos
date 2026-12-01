@@ -52,6 +52,8 @@ pub(crate) fn completed_downloads(
             ));
         }
         result.push(ToolOutputFile {
+            mime_type: None,
+            purpose: talos_types::ToolOutputFilePurpose::BrowserDownload,
             filename: name,
             bytes: bytes.into(),
         });

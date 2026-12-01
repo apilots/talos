@@ -33,6 +33,86 @@ fn decodes_typed_request_params() {
 }
 
 #[test]
+fn session_activity_cancellation_preserves_generation_and_typed_target() {
+    let request = ClientRequest::decode(
+        "session/cancelActivity",
+        Some(json!({
+            "sessionId": "session-activity",
+            "generation": 7,
+            "target": { "type": "terminal", "scope": {"type": "root"}, "terminalId": "terminal-3" }
+        })),
+    )
+    .unwrap();
+    assert_eq!(
+        request.params,
+        ClientRequestParams::SessionCancelActivity(talos_agent_api::CancelSessionActivityRequest {
+            session_id: "session-activity".into(),
+            generation: 7,
+            target: talos_agent_api::AgentActivityTarget::Terminal {
+                scope: talos_agent_api::AgentActivityScope::Root,
+                terminal_id: "terminal-3".into(),
+            },
+        }),
+    );
+}
+
+#[test]
+fn session_activity_cancellation_requires_observed_generation() {
+    assert!(ClientRequest::decode(
+        "session/cancelActivity",
+        Some(json!({
+            "sessionId": "session-activity",
+            "target": { "type": "toolCall", "scope": {"type": "root"}, "toolCallId": "call-3" }
+        })),
+    )
+    .is_err());
+}
+
+#[test]
+fn session_activity_response_preserves_action_and_permission_cancellation() {
+    let request = ClientRequest::decode(
+        "session/respondActivity",
+        Some(json!({
+            "sessionId": "session-activity", "generation": 7, "actionId": "permission-2",
+            "response": { "type": "externalPermission", "response": { "type": "cancelled" } }
+        })),
+    )
+    .unwrap();
+    assert_eq!(
+        request.params,
+        ClientRequestParams::SessionRespondActivity(
+            talos_agent_api::RespondSessionActivityRequest {
+                session_id: "session-activity".into(),
+                generation: 7,
+                action_id: "permission-2".into(),
+                response: UserActionResponse::ExternalPermission(
+                    talos_types::ExternalPermissionResponse::Cancelled
+                ),
+            }
+        )
+    );
+}
+
+#[test]
+fn session_activity_read_retains_the_persisted_session_binding() {
+    let mut request = ClientRequest::decode(
+        "session/activity",
+        Some(json!({ "sessionId": "pinned-session" })),
+    )
+    .unwrap();
+    request
+        .params
+        .bind_computer_target("different-computer")
+        .unwrap();
+    assert_eq!(
+        request.params,
+        ClientRequestParams::SessionActivity(talos_agent_api::SessionActivityRequest {
+            session_id: "pinned-session".into(),
+        }),
+    );
+}
+
+#[test]
 fn session_patch_rejects_immutable_binding_fields() {
     for field in ["userId", "workspaceId", "agentId", "projectId"] {
         let mut params = json!({ "sessionId": "s1" });

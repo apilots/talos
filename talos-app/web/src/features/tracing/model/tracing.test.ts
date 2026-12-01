@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import type { AppProtocol as API } from "@talos/sdk-core";
 import { history, identity, request, ref } from "../tracing.fixtures";
 import { composeLoadedTurn } from "./copy";
-import { observedTotals, traceTurns } from "./selectors";
+import { blockText, observedTotals, traceTurns } from "./selectors";
 
 it("copies ledger order regardless of detail read order and marks unloaded snapshots", () => {
   const second = { ...request, modelRequestId: "second", ordinal: 2 };
@@ -73,4 +73,10 @@ it("keeps observed totals separate and marks missing callRecords partial", () =>
   expect(totals.llmMs).toBe(1000);
   expect(totals.requests).toBe(2);
   expect(totals.partial).toBe(true);
+});
+
+it("keeps rich message roles and resource identities searchable", () => {
+  const block = { blockId: "media", status: "completed" as const, startedAt: 1, completedAt: 2 };
+  expect(blockText({ ...block, content: { type: "attachment", data: { fileId: "audio", mimeType: "audio/wav", label: "Recording", role: "assistant" } } })).toBe("assistant\nRecording\naudio\naudio/wav");
+  expect(blockText({ ...block, content: { type: "resourceReference", data: { uri: "urn:external", title: "Reference", mimeType: null, role: "reasoning" } } })).toBe("reasoning\nReference\nurn:external");
 });

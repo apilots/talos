@@ -13,8 +13,10 @@ type Key = (String, String);
 #[derive(Clone)]
 struct BoundResources {
     invocation_id: String,
+    turn_id: Option<String>,
     node_id: String,
     product: TalosWorkerResources,
+    cancellation: tokio_util::sync::CancellationToken,
 }
 
 struct InvocationHistory {
@@ -83,11 +85,102 @@ impl ResourceBindings {
                 attachment_reader: resources.product.attachment_reader,
                 tool_executor: Arc::new(ResourceTools {
                     registry: tools.clone(),
+                    check: None,
                     images: resources.product.tool_image_store,
                     control: resources.product.agent_control,
                     automation: resources.product.automation_control,
                 }),
             }))
+        })
+    }
+    /// Resolve the same policy-controlled tool registry as Kernel, fenced to this invocation.
+    pub(crate) fn acp_resolver(
+        &self,
+        tools: Arc<talos_tools::ToolRegistry>,
+        config: Arc<RwLock<talos_config::Config>>,
+    ) -> talos_agent_provider_acp::AcpResourceResolver {
+        let bindings = self.clone();
+        Arc::new(move |context| {
+            let key = (
+                context.session.agent_id.clone(),
+                context.session.session_id.clone(),
+            );
+            let bound = {
+                let mut active = bindings
+                    .active
+                    .write()
+                    .expect("Worker resource lock poisoned");
+                let bound = active.get_mut(&key).ok_or_else(unavailable)?;
+                if bound
+                    .turn_id
+                    .as_ref()
+                    .is_some_and(|id| *id != context.turn_id)
+                {
+                    return Err(unavailable());
+                }
+                bound.turn_id = Some(context.turn_id.clone());
+                bound.clone()
+            };
+            let expected = bound.invocation_id.clone();
+            let active = bindings.active.clone();
+            let check: Arc<dyn Fn() -> TalosResult<()> + Send + Sync> = Arc::new(move || {
+                if active
+                    .read()
+                    .expect("Worker resource lock poisoned")
+                    .get(&key)
+                    .is_some_and(|bound| bound.invocation_id == expected)
+                {
+                    Ok(())
+                } else {
+                    Err(unavailable())
+                }
+            });
+            let executor = Arc::new(ResourceTools {
+                registry: tools.clone(),
+                check: Some(check.clone()),
+                images: bound.product.tool_image_store,
+                control: bound.product.agent_control,
+                automation: bound.product.automation_control,
+            });
+            let mut kernel_config = config
+                .read()
+                .expect("Worker config lock poisoned")
+                .agent
+                .kernel
+                .clone();
+            kernel_config.workspace_dir = context
+                .session
+                .workspace
+                .root
+                .to_string_lossy()
+                .into_owned();
+            let params = talos_tools::ToolExecutionContextParams {
+                session_id: context.session.session_id.clone(),
+                turn_id: context.turn_id.clone(),
+                agent_id: context.session.agent_id.clone(),
+                workspace_id: context.session.workspace.workspace_id.clone(),
+                user_id: context.session.workspace.user_id.clone(),
+                project_root: context.working_directory.clone(),
+                kernel_config: Arc::new(kernel_config),
+            };
+            let cancellation = bound.cancellation;
+            let tool_context =
+                talos_tools::build_tool_execution_context(executor.as_ref(), &params)?
+                    .with_sandbox_user_permission_mode(context.permission_mode)
+                    .with_cancellation(talos_tools::InvocationCancellation::new(async move {
+                        cancellation.cancelled().await;
+                    }));
+            check()?;
+            Ok(
+                talos_agent_provider_acp::AcpToolResources::new(executor, tool_context, check)
+                    .with_attachment_reader(
+                        bound.product.attachment_reader,
+                        talos_agent::TurnFileScope {
+                            owner_user_id: context.session.workspace.user_id.clone(),
+                            project_id: context.project_id.clone(),
+                        },
+                    ),
+            )
         })
     }
     async fn bind(
@@ -131,8 +224,10 @@ impl ResourceBindings {
             key.clone(),
             BoundResources {
                 invocation_id: id.clone(),
+                turn_id: caller.and_then(|caller| caller.turn_id.clone()),
                 node_id: auth.node_id.clone(),
                 product: resources,
+                cancellation: tokio_util::sync::CancellationToken::new(),
             },
         );
         Ok(Box::new(ResourceGuard {
@@ -141,6 +236,12 @@ impl ResourceBindings {
             id,
         }))
     }
+}
+fn unavailable() -> TalosError {
+    TalosError::new(
+        ErrorCode::ServiceUnavailable,
+        "The admitted tool execution resources are no longer available.",
+    )
 }
 struct ResourceGuard {
     active: Arc<RwLock<HashMap<Key, BoundResources>>>,
@@ -154,7 +255,9 @@ impl Drop for ResourceGuard {
             .get(&self.key)
             .is_some_and(|resources| resources.invocation_id == self.id)
         {
-            active.remove(&self.key);
+            if let Some(bound) = active.remove(&self.key) {
+                bound.cancellation.cancel();
+            }
         }
     }
 }
@@ -235,6 +338,118 @@ mod tests {
     use crate::execution_history::tests::{admit_turn, scope};
     use crate::rpc_host::tests::UnusedFiles;
     use talos_agent::{SessionHistoryReadParams, SessionHistoryWindow};
+
+    #[tokio::test]
+    async fn acp_tool_loans_expire_and_cannot_rebind_to_the_next_turn() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(
+            talos_store::execution::WorkerExecutionStore::open(
+                &directory.path().join("worker.sqlite"),
+            )
+            .await
+            .unwrap(),
+        );
+        let bindings = ResourceBindings::new(Arc::new(
+            crate::execution_history::WorkerExecutionHistory(store),
+        ));
+        let config = talos_config::Config::default();
+        let model = talos_types::ModelInfo::from_provider_model(
+            "test",
+            talos_config::ProviderModelConfig {
+                id: "model".into(),
+                name: "Model".into(),
+                context_window: 32768,
+                reasoning: false,
+                reasoning_effort: Default::default(),
+                reasoning_efforts: None,
+                reasoning_replay: Default::default(),
+                request_parameters: Default::default(),
+                speed: Default::default(),
+                input: Vec::new(),
+                cost: Default::default(),
+            },
+        );
+        let mut session = scope();
+        session.workspace.root = directory.path().to_owned();
+        let mut context = agent_protocol::AgentContext {
+            tree_identity: talos_types::SessionTreeIdentity::Primary,
+            history_cursor: None,
+            session: session.clone(),
+            turn_id: "turn-1".into(),
+            project_id: None,
+            working_directory: None,
+            environment: None,
+            model,
+            model_selection: talos_types::ModelSelection::without_reasoning(
+                talos_types::ModelRef {
+                    provider: "test".into(),
+                    id: "model".into(),
+                },
+            ),
+            permission_mode: talos_types::UserPermissionMode::AskForApproval,
+        };
+        let key = (session.agent_id.clone(), session.session_id.clone());
+        let product = TalosWorkerResources {
+            attachment_reader: Arc::new(UnusedFiles),
+            tool_image_store: Arc::new(UnusedFiles),
+            agent_control: None,
+            automation_control: None,
+        };
+        bindings.active.write().unwrap().insert(
+            key.clone(),
+            BoundResources {
+                invocation_id: "first".into(),
+                turn_id: Some(context.turn_id.clone()),
+                node_id: "worker".into(),
+                product: product.clone(),
+                cancellation: Default::default(),
+            },
+        );
+        let guard = ResourceGuard {
+            active: bindings.active.clone(),
+            key: key.clone(),
+            id: "first".into(),
+        };
+        let resolve = bindings.acp_resolver(
+            Arc::new(talos_tools::ToolRegistry::default()),
+            Arc::new(RwLock::new(config)),
+        );
+        let first = resolve(&context).unwrap();
+        assert!(first.check_active().is_ok());
+        drop(guard);
+        assert!(first
+            .check_active()
+            .unwrap_err()
+            .is_code(ErrorCode::ServiceUnavailable));
+        tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            first.context.cancellation().unwrap().requested(),
+        )
+        .await
+        .unwrap();
+        context.turn_id = "turn-2".into();
+        bindings.active.write().unwrap().insert(
+            key,
+            BoundResources {
+                invocation_id: "second".into(),
+                turn_id: Some(context.turn_id.clone()),
+                node_id: "worker".into(),
+                product,
+                cancellation: Default::default(),
+            },
+        );
+        assert!(resolve(&context).is_ok());
+        context.turn_id = "turn-1".into();
+        assert!(resolve(&context)
+            .err()
+            .unwrap()
+            .is_code(ErrorCode::ServiceUnavailable));
+        assert!(first
+            .executor
+            .build_function_invocation("call".into(), "Bash".into(), serde_json::json!({}))
+            .unwrap_err()
+            .is_code(ErrorCode::ServiceUnavailable));
+    }
 
     #[tokio::test]
     async fn bound_sources_resolve_their_identity_and_share_evolving_worker_history() {

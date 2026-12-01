@@ -138,6 +138,16 @@ export type ChatTimelineItem =
   | {
       itemId: string;
       sourceItemId?: string;
+      kind: "rich_content";
+      phase: ChatTimelinePhase;
+      status: ChatTimelineStatus;
+      content: Extract<import("@talos/sdk-core").AppProtocol.AgentMessageBlockContent, { type: "attachment" | "resourceReference" }>;
+      startedAtMs: number;
+      completedAtMs?: number | null;
+    }
+  | {
+      itemId: string;
+      sourceItemId?: string;
       kind: Exclude<ChatTimelineKind, "tool_call" | "context_compaction">;
       phase: ChatTimelinePhase;
       status: ChatTimelineStatus;

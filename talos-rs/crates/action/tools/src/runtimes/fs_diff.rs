@@ -27,6 +27,7 @@ pub fn build_file_diff_item(input: FileDiffInput<'_>) -> TalosContentItem {
     TalosContentItem::Diff {
         files: vec![TalosToolFileDiff {
             path: input.path.to_string(),
+            operation: None,
             old_path: input.old_path.map(str::to_string),
             hunks,
             truncated,

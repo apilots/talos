@@ -41,7 +41,7 @@ pub async fn persist_general_turn_state(
             ExecutionBranch::ReactiveLoop,
             EventAuthor::System,
             KernelTranscriptPayload::UserActionRequest {
-                payload: crate::session::KernelTranscriptUserActionRequestPayload {
+                payload: Box::new(crate::session::KernelTranscriptUserActionRequestPayload {
                     action_id: pending.action_id.clone(),
                     call_id: pending.call_id.clone(),
                     tool_name: pending.tool_name.clone(),
@@ -53,7 +53,7 @@ pub async fn persist_general_turn_state(
                     tool_messages: pending.tool_messages.clone(),
                     deferred_tool_calls: pending.deferred_tool_calls.clone(),
                     deferred_inputs: pending.deferred_inputs.clone(),
-                },
+                }),
             },
         );
         transcript_service.append_event(&mut session, event).await?;

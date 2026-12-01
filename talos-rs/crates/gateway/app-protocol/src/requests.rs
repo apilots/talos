@@ -118,6 +118,12 @@ pub enum ClientRequestParams {
     SessionClose(SessionCloseRequest),
     #[serde(rename = "session/compact")]
     SessionCompact(SessionCompactRequest),
+    #[serde(rename = "session/activity")]
+    SessionActivity(talos_agent_api::SessionActivityRequest),
+    #[serde(rename = "session/cancelActivity")]
+    SessionCancelActivity(talos_agent_api::CancelSessionActivityRequest),
+    #[serde(rename = "session/respondActivity")]
+    SessionRespondActivity(talos_agent_api::RespondSessionActivityRequest),
     #[serde(rename = "session/clear")]
     SessionClear(SessionClearRequest),
     #[serde(rename = "session/rebuildView")]
@@ -399,6 +405,15 @@ impl ClientRequest {
                 ClientRequestParams::TrajectoryReadPayload(decode(params_value)?)
             }
             ClientMethod::SessionList => ClientRequestParams::SessionList(decode(params_value)?),
+            ClientMethod::SessionRespondActivity => {
+                ClientRequestParams::SessionRespondActivity(decode(params_value)?)
+            }
+            ClientMethod::SessionActivity => {
+                ClientRequestParams::SessionActivity(decode(params_value)?)
+            }
+            ClientMethod::SessionCancelActivity => {
+                ClientRequestParams::SessionCancelActivity(decode(params_value)?)
+            }
             ClientMethod::SessionGet => ClientRequestParams::SessionGet(decode(params_value)?),
             ClientMethod::SessionPatch => ClientRequestParams::SessionPatch(decode(params_value)?),
             ClientMethod::SessionDelete => {
@@ -702,6 +717,9 @@ impl ClientRequestParams {
             Self::TrajectoryReadTool(..) => ClientMethod::TrajectoryReadTool,
             Self::TrajectoryReadPayload(..) => ClientMethod::TrajectoryReadPayload,
             Self::SessionList(..) => ClientMethod::SessionList,
+            Self::SessionRespondActivity(..) => ClientMethod::SessionRespondActivity,
+            Self::SessionActivity(..) => ClientMethod::SessionActivity,
+            Self::SessionCancelActivity(..) => ClientMethod::SessionCancelActivity,
             Self::SessionGet(..) => ClientMethod::SessionGet,
             Self::SessionPatch(..) => ClientMethod::SessionPatch,
             Self::SessionDelete(..) => ClientMethod::SessionDelete,

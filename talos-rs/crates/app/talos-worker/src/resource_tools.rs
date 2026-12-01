@@ -8,6 +8,7 @@ use talos_tools::{
 
 pub(crate) struct ResourceTools {
     pub registry: Arc<ToolRegistry>,
+    pub check: Option<Arc<dyn Fn() -> talos_error::TalosResult<()> + Send + Sync>>,
     pub images: Arc<dyn ToolImageStore>,
     pub control: Option<Arc<dyn AgentControl>>,
     pub automation: Option<Arc<dyn talos_tools::AutomationControl>>,
@@ -28,6 +29,9 @@ impl ToolExecutorPort for ResourceTools {
         tool_name: String,
         arguments: serde_json::Value,
     ) -> talos_error::TalosResult<ToolInvocation> {
+        if let Some(check) = &self.check {
+            check()?;
+        }
         self.registry
             .build_function_invocation(call_id, tool_name, arguments)
     }
@@ -36,6 +40,9 @@ impl ToolExecutorPort for ResourceTools {
         invocation: ToolInvocation,
         context: ToolContext,
     ) -> ToolDispatchResult<ToolDispatchOutcome> {
+        if let Some(check) = &self.check {
+            check().map_err(talos_tools::ToolDispatchFailure::from)?;
+        }
         self.registry
             .execute_invocation_with_context(invocation, context)
             .await

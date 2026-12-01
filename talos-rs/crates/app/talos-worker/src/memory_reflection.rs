@@ -46,6 +46,14 @@ pub(crate) struct UserWorkspaceMemoryReflection {
 }
 
 impl UserWorkspaceMemoryReflection {
+    /// Attach the same canonical-history reflection policy to any Worker provider.
+    pub(crate) fn observer(self) -> Arc<talos_agent::LocalTerminalObserver> {
+        Arc::new(move |context, event| {
+            let reflection = self.clone();
+            Box::pin(async move { reflection.reflect(&context, &event).await })
+        })
+    }
+
     pub(crate) async fn reflect(
         &self,
         context: &agent_protocol::AgentContext,

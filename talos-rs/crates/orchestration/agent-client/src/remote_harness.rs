@@ -3,6 +3,107 @@
 use super::*;
 
 impl AgentHarness for RemoteAgentClient {
+    fn respond_session_activity(
+        &self,
+        session: AgentSessionContext,
+        generation: u64,
+        action_id: String,
+        response: talos_types::UserActionResponse,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(async move {
+            self.check_agent(&session.agent_id)?;
+            let caller = self.execution_caller(&session, None, None);
+            let response = rpc_response(
+                self.transport.respond_session_activity(rpc_request(
+                    pb::RespondSessionActivityRequest {
+                        auth: Some(node_pb::encode_auth(self.auth.clone())),
+                        params: Some(harness_pb::encode_session_context(session)),
+                        caller: Some(caller),
+                        generation,
+                        action_id,
+                        response: Some(harness_pb::encode_action_response(response)),
+                    },
+                    RPC_WAIT,
+                )),
+                RPC_WAIT,
+            )
+            .await?
+            .into_inner();
+            match response.result.ok_or_else(invalid_response)? {
+                pb::empty_response::Result::Completed(_) => Ok(()),
+                pb::empty_response::Result::Failure(error) => Err(error_pb::decode_failure(error)?),
+            }
+        })
+    }
+
+    fn read_session_activity(
+        &self,
+        session: AgentSessionContext,
+    ) -> AgentFuture<'_, AgentResult<Option<talos_agent_api::AgentSessionActivityEvent>>> {
+        Box::pin(async move {
+            self.check_agent(&session.agent_id)?;
+            let caller = self.execution_caller(&session, None, None);
+            let session_id = session.session_id.clone();
+            let response = rpc_response(
+                self.transport.read_session_activity(rpc_request(
+                    pb::ReadSessionActivityRequest {
+                        auth: Some(node_pb::encode_auth(self.auth.clone())),
+                        params: Some(harness_pb::encode_session_context(session)),
+                        caller: Some(caller),
+                    },
+                    RPC_WAIT,
+                )),
+                RPC_WAIT,
+            )
+            .await?
+            .into_inner();
+            match response.result.ok_or_else(invalid_response)? {
+                pb::read_session_activity_response::Result::Activity(activity) => {
+                    let event = agent_protocol::activity_pb::decode_event(*activity)?;
+                    if event.cursor.session_id != session_id {
+                        return Err(invalid_response());
+                    }
+                    Ok(Some(event))
+                }
+                pb::read_session_activity_response::Result::Unreported(_) => Ok(None),
+                pb::read_session_activity_response::Result::Failure(error) => {
+                    Err(error_pb::decode_failure(error)?)
+                }
+            }
+        })
+    }
+
+    fn cancel_session_activity(
+        &self,
+        session: AgentSessionContext,
+        generation: u64,
+        target: talos_agent_api::AgentActivityTarget,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(async move {
+            self.check_agent(&session.agent_id)?;
+            let caller = self.execution_caller(&session, None, None);
+            let response = rpc_response(
+                self.transport.cancel_session_activity(rpc_request(
+                    pb::CancelSessionActivityRequest {
+                        auth: Some(node_pb::encode_auth(self.auth.clone())),
+                        params: Some(harness_pb::encode_session_context(session)),
+                        caller: Some(caller),
+                        generation,
+                        target: Some(agent_protocol::activity_pb::encode_target(target)),
+                    },
+                    RPC_WAIT,
+                )),
+                RPC_WAIT,
+            )
+            .await?
+            .into_inner();
+            match response.result.ok_or_else(invalid_response)? {
+                pb::empty_response::Result::Completed(_) => Ok(()),
+                pb::empty_response::Result::Failure(error) => Err(error_pb::decode_failure(error)?),
+            }
+        })
+    }
+
     fn generate_session_title(
         &self,
         params: agent_protocol::AgentSessionTitleParams,

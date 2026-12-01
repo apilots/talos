@@ -4,6 +4,7 @@ mod action;
 mod collaboration;
 mod compaction;
 mod context;
+mod elicitation;
 mod event;
 mod input;
 mod message;
@@ -20,10 +21,13 @@ pub use context::{
     encode_session_context, encode_turn_ref,
 };
 pub use event::{decode_event, encode_event};
-pub use input::{decode_user_content, encode_user_content};
+pub use input::{
+    decode_action_response, decode_user_content, encode_action_response, encode_user_content,
+};
 pub use message::{
-    decode_block, decode_message, decode_phase, decode_tool_progress, encode_block, encode_message,
-    encode_phase, encode_tool_progress,
+    decode_attachment, decode_block, decode_message, decode_phase, decode_resource_reference,
+    decode_tool_progress, decode_tool_result, encode_attachment, encode_block, encode_message,
+    encode_phase, encode_resource_reference, encode_tool_progress, encode_tool_result,
 };
 pub use notice::{decode_system_notice, encode_system_notice};
 pub use run::{
@@ -42,7 +46,7 @@ fn invalid() -> TalosError {
         "Agent Harness RPC payload is invalid",
     )
 }
-pub use action::{decode_pending_input, encode_pending_input};
+pub use action::{decode_action, decode_pending_input, encode_action, encode_pending_input};
 pub use collaboration::{decode_collaboration, encode_collaboration};
 pub use compaction::{
     decode_compaction, decode_compaction_delta, encode_compaction, encode_compaction_delta,

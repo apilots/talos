@@ -247,6 +247,7 @@ async fn persist_first_question(
         .record(AgentEventPayload::WaitingForInput(
             AgentPendingInput::UserAction {
                 action: talos_types::PendingUserAction {
+                    external_scope: None,
                     action_id: action_id.into(),
                     call_id: "call-1".into(),
                     item_id: Some(block_id.clone()),
@@ -284,7 +285,7 @@ async fn persist_first_question(
                     ExecutionBranch::ReactiveLoop,
                     EventAuthor::System,
                     KernelTranscriptPayload::UserActionRequest {
-                        payload: payload.clone(),
+                        payload: Box::new(payload.clone()),
                     },
                 ),
             )

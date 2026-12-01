@@ -135,6 +135,7 @@ async fn pending_legacy_artifact_repair_uses_canonical_waiting_action_after_priv
     });
     let waiting = AgentEventPayload::WaitingForInput(AgentPendingInput::UserAction {
         action: PendingUserAction {
+            external_scope: None,
             action_id: "action-1".into(),
             call_id: "call-1".into(),
             item_id: None,
@@ -159,7 +160,9 @@ async fn pending_legacy_artifact_repair_uses_canonical_waiting_action_after_priv
         "invocation",
         ExecutionBranch::ReactiveLoop,
         EventAuthor::Agent,
-        KernelTranscriptPayload::UserActionRequest { payload: request },
+        KernelTranscriptPayload::UserActionRequest {
+            payload: Box::new(request),
+        },
     );
     let complete = serde_json::json!({"kind":"transcript","record":transcript});
     let mut incomplete = complete.clone();

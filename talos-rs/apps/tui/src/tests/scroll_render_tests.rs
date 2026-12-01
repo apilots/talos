@@ -319,16 +319,6 @@ fn test_status_block_renders_without_system_header_or_round_footer() {
     assert!(!rendered.contains("System"));
 }
 
-fn buffer_lines(buffer: &ratatui::buffer::Buffer) -> Vec<String> {
-    (0..buffer.area.height)
-        .map(|y| {
-            (0..buffer.area.width)
-                .map(|x| buffer[(x, y)].symbol())
-                .collect::<String>()
-        })
-        .collect()
-}
-
 #[test]
 fn test_synced_long_transcript_stays_out_of_inline_viewport() {
     let mut app = create_embedded_app();
@@ -1112,6 +1102,7 @@ fn test_completed_diff_tool_rendering_is_expanded_by_default() {
             &[talos_sdk::TalosContentItem::Diff {
                 files: vec![talos_types::talos::TalosToolFileDiff {
                     path: "/tmp/demo.rs".to_string(),
+                    operation: None,
                     old_path: None,
                     hunks: vec![talos_types::talos::TalosToolDiffHunk {
                         old_start: Some(1),

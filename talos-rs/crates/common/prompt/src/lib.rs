@@ -15,7 +15,9 @@ mod regions;
 mod renderer;
 mod sandbox_labels;
 mod template;
+mod trusted;
 mod types;
+pub use trusted::{read_only_trusted_append, TrustedPromptContextParams};
 
 #[cfg(test)]
 mod tests;

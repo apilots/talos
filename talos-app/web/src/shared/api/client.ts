@@ -42,6 +42,9 @@ export type TalosWebClient = {
     | "compact"
     | "clear"
     | "activeTurn"
+    | "activity"
+    | "cancelActivity"
+    | "respondActivity"
     | "history"
     | "recoverTimeline"
   > & { get: (request: { sessionId: string }) => Promise<SessionDetail> };

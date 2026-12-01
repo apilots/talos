@@ -1,12 +1,16 @@
 use agent_pb as pb;
 use talos_error::TalosResult;
 use talos_types::{
-    JsonContentValue, TalosContentItem, TalosToolDiffHunk, TalosToolDiffLine, TalosToolFileDiff,
-    TalosToolSearchMatch, TalosToolTaskStatus,
+    JsonContentValue, TalosContentItem, TalosFileChangeOperation, TalosToolDiffHunk,
+    TalosToolDiffLine, TalosToolFileDiff, TalosToolSearchMatch, TalosToolTaskStatus,
 };
 
 use super::collaboration::{decode_collaboration, encode_collaboration};
 use super::invalid;
+
+#[cfg(test)]
+#[path = "tool_content_tests.rs"]
+mod tests;
 
 pub fn encode_tool_content(value: TalosContentItem) -> TalosResult<pb::ToolContent> {
     use pb::tool_content::Content;
@@ -100,6 +104,24 @@ pub fn encode_tool_content(value: TalosContentItem) -> TalosResult<pb::ToolConte
                 file_id,
                 mime_type,
                 label,
+            }),
+            TalosContentItem::File {
+                file_id,
+                mime_type,
+                label,
+            } => Content::File(pb::OutputFile {
+                file_id,
+                mime_type,
+                label,
+            }),
+            TalosContentItem::ExternalResourceRef {
+                uri,
+                mime_type,
+                title,
+            } => Content::ExternalResourceRef(pb::ExternalResourceRef {
+                uri,
+                mime_type,
+                title,
             }),
             TalosContentItem::ArtifactRef {
                 artifact_id,
@@ -203,6 +225,16 @@ pub fn decode_tool_content(value: pb::ToolContent) -> TalosResult<TalosContentIt
             mime_type: value.mime_type,
             label: value.label,
         }),
+        Content::File(value) => Ok(TalosContentItem::File {
+            file_id: value.file_id,
+            mime_type: value.mime_type,
+            label: value.label,
+        }),
+        Content::ExternalResourceRef(value) => Ok(TalosContentItem::ExternalResourceRef {
+            uri: value.uri,
+            mime_type: value.mime_type,
+            title: value.title,
+        }),
         Content::ArtifactRef(value) => Ok(TalosContentItem::ArtifactRef {
             artifact_id: value.artifact_id,
             mime_type: value.mime_type,
@@ -223,6 +255,13 @@ pub fn decode_tool_content(value: pb::ToolContent) -> TalosResult<TalosContentIt
 fn encode_file_diff(value: TalosToolFileDiff) -> pb::FileDiff {
     pb::FileDiff {
         path: value.path,
+        operation: value.operation.map(|operation| match operation {
+            TalosFileChangeOperation::Add => pb::FileChangeOperation::Add as i32,
+            TalosFileChangeOperation::Delete => pb::FileChangeOperation::Delete as i32,
+            TalosFileChangeOperation::Modify => pb::FileChangeOperation::Modify as i32,
+            TalosFileChangeOperation::Move => pb::FileChangeOperation::Move as i32,
+            TalosFileChangeOperation::Copy => pb::FileChangeOperation::Copy as i32,
+        }),
         old_path: value.old_path,
         hunks: value.hunks.into_iter().map(encode_hunk).collect(),
         truncated: value.truncated,
@@ -232,6 +271,21 @@ fn encode_file_diff(value: TalosToolFileDiff) -> pb::FileDiff {
 fn decode_file_diff(value: pb::FileDiff) -> TalosResult<TalosToolFileDiff> {
     Ok(TalosToolFileDiff {
         path: value.path,
+        operation: value
+            .operation
+            .map(|operation| {
+                Ok(
+                    match pb::FileChangeOperation::try_from(operation).map_err(|_| invalid())? {
+                        pb::FileChangeOperation::Add => TalosFileChangeOperation::Add,
+                        pb::FileChangeOperation::Delete => TalosFileChangeOperation::Delete,
+                        pb::FileChangeOperation::Modify => TalosFileChangeOperation::Modify,
+                        pb::FileChangeOperation::Move => TalosFileChangeOperation::Move,
+                        pb::FileChangeOperation::Copy => TalosFileChangeOperation::Copy,
+                        pb::FileChangeOperation::Unspecified => return Err(invalid()),
+                    },
+                )
+            })
+            .transpose()?,
         old_path: value.old_path,
         hunks: value
             .hunks

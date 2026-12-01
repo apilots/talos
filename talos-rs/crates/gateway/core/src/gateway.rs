@@ -1,3 +1,5 @@
+mod service;
+
 use async_trait::async_trait;
 use talos_agent_api::{
     InterruptTurnRequest, InterruptTurnResponse, RecoverTimelineResponse,
@@ -48,6 +50,39 @@ use talos_types::{
 
 #[async_trait]
 pub trait Gateway: Send + Sync {
+    async fn respond_session_activity(
+        &self,
+        _actor: &Actor,
+        _request: talos_agent_api::RespondSessionActivityRequest,
+    ) -> TalosResult<()> {
+        Err(talos_error::TalosError::new(
+            talos_error::ErrorCode::ServiceUnavailable,
+            "Session activity responses are unavailable on this Gateway.",
+        ))
+    }
+
+    async fn read_session_activity(
+        &self,
+        _actor: &Actor,
+        _request: talos_agent_api::SessionActivityRequest,
+    ) -> TalosResult<Option<talos_agent_api::AgentSessionActivityEvent>> {
+        Err(talos_error::TalosError::new(
+            talos_error::ErrorCode::ServiceUnavailable,
+            "Session activity is unavailable on this Gateway.",
+        ))
+    }
+
+    async fn cancel_session_activity(
+        &self,
+        _actor: &Actor,
+        _request: talos_agent_api::CancelSessionActivityRequest,
+    ) -> TalosResult<()> {
+        Err(talos_error::TalosError::new(
+            talos_error::ErrorCode::ServiceUnavailable,
+            "Session activity cancellation is unavailable on this Gateway.",
+        ))
+    }
+
     async fn session_automation(
         &self,
         actor: &Actor,

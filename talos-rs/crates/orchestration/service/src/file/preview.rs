@@ -53,18 +53,20 @@ impl PreparedDocument {
 }
 #[cfg(feature = "product")]
 pub(crate) fn needs_document(metadata: &FilePreviewMetadata) -> bool {
-    metadata
+    let mime = metadata
         .mime_type
-        .starts_with("application/vnd.openxmlformats-officedocument.")
-        || metadata
-            .mime_type
-            .starts_with("application/vnd.oasis.opendocument.")
+        .split(';')
+        .next()
+        .unwrap_or(&metadata.mime_type)
+        .trim();
+    mime.starts_with("application/vnd.openxmlformats-officedocument.")
+        || mime.starts_with("application/vnd.oasis.opendocument.")
         || [
             "application/msword",
             "application/vnd.ms-excel",
             "application/vnd.ms-powerpoint",
         ]
-        .contains(&metadata.mime_type.as_str())
+        .contains(&mime)
 }
 pub(crate) fn mime_type(path: &Path, prefix: &[u8]) -> String {
     let guessed = mime_guess::from_path(path).first_or_octet_stream();

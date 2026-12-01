@@ -212,6 +212,7 @@ describe("timeline stream events", () => {
     });
   });
 
+
   it("records cursor from the envelope event id", () => {
     applyStreamEvent("sess-1", itemStarted("commentary-1", "assistant_text", "commentary", 7));
 

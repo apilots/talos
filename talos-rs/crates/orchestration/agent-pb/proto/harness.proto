@@ -6,6 +6,9 @@ import "memory.proto";
 
 // Ordinary per-method gRPC. Each node serves its existing local Harness instances.
 service AgentHarnessRpc {
+  rpc ReadSessionActivity(ReadSessionActivityRequest) returns (ReadSessionActivityResponse);
+  rpc CancelSessionActivity(CancelSessionActivityRequest) returns (EmptyResponse);
+  rpc RespondSessionActivity(RespondSessionActivityRequest) returns (EmptyResponse);
   rpc ReadSessionEvents(ReadSessionEventsRequest) returns (ReadSessionEventsResponse);
   rpc ReadExecutionPayload(ReadExecutionPayloadRequest) returns (ReadExecutionPayloadResponse);
   rpc SetRegistrationAdmission(SetRegistrationAdmissionRequest) returns (EmptyResponse);
@@ -134,3 +137,102 @@ message AgentSessionTitleResult {
 message GenerateSessionTitleResponse {
   oneof result { AgentSessionTitleResult generated = 1; Empty no_input = 2; Failure failure = 3; }
 }
+
+// Session activity survives foreground Turn settlement and carries no Turn identity.
+enum AgentForegroundState {
+  AGENT_FOREGROUND_STATE_UNSPECIFIED = 0;
+  AGENT_FOREGROUND_STATE_RUNNING = 1;
+  AGENT_FOREGROUND_STATE_IDLE = 2;
+  AGENT_FOREGROUND_STATE_REQUIRES_ACTION = 3;
+  AGENT_FOREGROUND_STATE_UNKNOWN = 4;
+}
+enum AgentSessionToolStatus {
+  AGENT_SESSION_TOOL_STATUS_UNSPECIFIED = 0;
+  AGENT_SESSION_TOOL_STATUS_PENDING = 1;
+  AGENT_SESSION_TOOL_STATUS_RUNNING = 2;
+  AGENT_SESSION_TOOL_STATUS_PAUSED = 3;
+  AGENT_SESSION_TOOL_STATUS_COMPLETED = 4;
+  AGENT_SESSION_TOOL_STATUS_FAILED = 5;
+  AGENT_SESSION_TOOL_STATUS_CANCELLED = 6;
+}
+message AgentActivityScope { oneof owner { Empty root = 1; string child_session_id = 2; } }
+message AgentActivityTarget { oneof entity { string tool_call_id = 1; string terminal_id = 2; string child_session_id = 3; Empty foreground = 5; } AgentActivityScope scope = 4; }
+message AgentBackgroundWork { oneof entity { string tool_call_id = 1; string terminal_id = 2; string child_session_id = 3; string other_kind = 4; } }
+// Presence distinguishes unreported background work from a reported empty list.
+message AgentBackgroundWorkSnapshot { repeated AgentBackgroundWork work = 1; }
+message AgentSessionTool { string tool_call_id = 1; optional string title = 2; AgentSessionToolStatus status = 3; bool cancellable = 4; ToolArguments arguments = 5; ToolResult result = 6; repeated AgentToolReference references = 7; repeated AgentToolLocation locations = 8; }
+message AgentToolReference { oneof entity { string terminal_id = 1; string child_session_id = 2; } }
+message AgentToolLocation { string path = 1; optional uint32 line = 2; }
+message AgentTerminalExitStatus { optional int64 exit_code = 1; optional string signal = 2; }
+message AgentTerminalSize { uint32 columns = 1; uint32 rows = 2; }
+message AgentSessionTerminal {
+  string terminal_id = 1;
+  optional string command = 2;
+  optional string cwd = 3;
+  bytes output = 4;
+  bool output_truncated = 5;
+  AgentTerminalExitStatus exit_status = 6;
+  AgentTerminalSize size = 7;
+  bool cancellable = 8;
+}
+message AgentSessionChild {
+  string session_id = 1;
+  optional string title = 2;
+  AgentForegroundState foreground = 3;
+  optional bool background_running = 4;
+  bool cancellable = 5;
+  optional string parent_session_id = 6;
+  repeated AgentSessionMessage messages = 7;
+  repeated AgentSessionTool tools = 8;
+  repeated AgentSessionTerminal terminals = 9;
+  AgentBackgroundWorkSnapshot background = 10;
+  AgentSessionPresentation presentation = 11;
+  bool messages_truncated = 12;
+}
+enum AgentSessionMessageKind {
+  AGENT_SESSION_MESSAGE_KIND_UNSPECIFIED = 0;
+  AGENT_SESSION_MESSAGE_KIND_USER = 1;
+  AGENT_SESSION_MESSAGE_KIND_ASSISTANT = 2;
+  AGENT_SESSION_MESSAGE_KIND_REASONING = 3;
+}
+// Content-only reuse does not synthesize Turn IDs, block status, or timestamps.
+message AgentSessionMessageBlock { oneof content { UserContent user_content = 1; AssistantText assistant_text = 2; string reasoning = 3; AgentAttachment attachment = 4; AgentResourceReference resource_reference = 5; } }
+message AgentSessionMessage { string message_id = 1; AgentSessionMessageKind kind = 2; repeated AgentSessionMessageBlock blocks = 3; bool truncated = 4; }
+message AgentSessionActivity {
+  AgentForegroundState foreground = 1;
+  AgentBackgroundWorkSnapshot background = 2;
+  repeated AgentSessionTool tools = 3;
+  repeated AgentSessionTerminal terminals = 4;
+  repeated AgentSessionChild children = 5;
+  repeated PendingUserAction pending_actions = 6;
+  AgentSessionPresentation presentation = 7;
+  AgentSessionConnectionState connection = 8;
+  repeated AgentSessionMessage messages = 9;
+  bool messages_truncated = 10;
+}
+message AgentSessionActivityCursor { string session_id = 1; uint64 generation = 2; int64 offset = 3; }
+message AgentSessionActivityEvent { AgentSessionActivityCursor cursor = 1; int64 occurred_at = 2; AgentSessionActivity activity = 3; }
+message ReadSessionActivityRequest { NodeAuth auth = 1; SessionContext params = 2; CoordinatorCallContext caller = 3; }
+message ReadSessionActivityResponse { oneof result { AgentSessionActivityEvent activity = 1; Empty unreported = 2; Failure failure = 3; } }
+message CancelSessionActivityRequest { NodeAuth auth = 1; SessionContext params = 2; CoordinatorCallContext caller = 3; uint64 generation = 4; AgentActivityTarget target = 5; }
+
+message RespondSessionActivityRequest { NodeAuth auth = 1; SessionContext params = 2; CoordinatorCallContext caller = 3; uint64 generation = 4; string action_id = 5; UserActionResponse response = 6; }
+
+enum AgentSessionConnectionState { AGENT_SESSION_CONNECTION_STATE_UNKNOWN = 0; AGENT_SESSION_CONNECTION_STATE_CONNECTED = 1; AGENT_SESSION_CONNECTION_STATE_DISCONNECTED = 2; }
+message AgentSessionPresentation { repeated AgentSessionPlan plans = 1; AgentSessionUsage usage = 2; repeated AgentSessionNotice notices = 3; repeated AgentSessionCompaction compactions = 4; }
+message AgentSessionPlan { string plan_id = 1; oneof content { AgentSessionPlanItems items = 2; string markdown = 3; string unsupported_kind = 4; } }
+message AgentSessionPlanItems { repeated AgentSessionPlanEntry entries = 1; }
+enum AgentSessionPlanPriority { AGENT_SESSION_PLAN_PRIORITY_UNSPECIFIED = 0; AGENT_SESSION_PLAN_PRIORITY_HIGH = 1; AGENT_SESSION_PLAN_PRIORITY_MEDIUM = 2; AGENT_SESSION_PLAN_PRIORITY_LOW = 3; }
+enum AgentSessionPlanStatus { AGENT_SESSION_PLAN_STATUS_UNSPECIFIED = 0; AGENT_SESSION_PLAN_STATUS_PENDING = 1; AGENT_SESSION_PLAN_STATUS_RUNNING = 2; AGENT_SESSION_PLAN_STATUS_COMPLETED = 3; AGENT_SESSION_PLAN_STATUS_CANCELLED = 4; }
+message AgentSessionPlanEntry {
+  string content = 1;
+  oneof priority { AgentSessionPlanPriority known_priority = 2; string custom_priority = 3; }
+  oneof status { AgentSessionPlanStatus known_status = 4; string custom_status = 5; }
+}
+message AgentSessionUsage { optional uint64 used = 1; optional uint64 size = 2; AgentSessionCost cost = 3; AgentExternalTokenUsage tokens = 4; }
+message AgentSessionCost { double amount = 1; string currency = 2; }
+message AgentExternalTokenUsage { optional uint64 total_tokens = 1; optional uint64 input_tokens = 2; optional uint64 output_tokens = 3; optional uint64 thought_tokens = 4; optional uint64 cached_read_tokens = 5; optional uint64 cached_write_tokens = 6; }
+enum AgentSessionNoticeSeverity { AGENT_SESSION_NOTICE_SEVERITY_UNSPECIFIED = 0; AGENT_SESSION_NOTICE_SEVERITY_INFO = 1; AGENT_SESSION_NOTICE_SEVERITY_WARNING = 2; AGENT_SESSION_NOTICE_SEVERITY_ERROR = 3; }
+message AgentSessionNotice { string title = 1; optional string description = 2; oneof severity { AgentSessionNoticeSeverity known_severity = 3; string custom_severity = 4; } }
+enum AgentSessionCompactionStatus { AGENT_SESSION_COMPACTION_STATUS_UNSPECIFIED = 0; AGENT_SESSION_COMPACTION_STATUS_RUNNING = 1; AGENT_SESSION_COMPACTION_STATUS_COMPLETED = 2; AGENT_SESSION_COMPACTION_STATUS_FAILED = 3; AGENT_SESSION_COMPACTION_STATUS_CANCELLED = 4; }
+message AgentSessionCompaction { string compaction_id = 1; oneof status { AgentSessionCompactionStatus known_status = 2; string custom_status = 3; } repeated ToolContent summary = 4; optional string error = 5; }

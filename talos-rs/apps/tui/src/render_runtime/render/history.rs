@@ -38,6 +38,17 @@ pub(crate) fn agent_message_to_blocks(message: &AgentMessage) -> Vec<FinalizedTr
                 },
                 &assistant.text,
             ),
+            AgentMessageBlockContent::Attachment(attachment) => text_block(
+                TranscriptBlockKind::SystemNotice,
+                &format!("Attachment: {} ({})", attachment.label, attachment.file_id),
+            ),
+            AgentMessageBlockContent::ResourceReference(reference) => text_block(
+                TranscriptBlockKind::SystemNotice,
+                &format!(
+                    "Resource: {}",
+                    reference.title.as_deref().unwrap_or(&reference.uri)
+                ),
+            ),
             AgentMessageBlockContent::ToolResult(result) => tool_calls
                 .get(result.call_id.as_str())
                 .map(|tool| {
@@ -68,7 +79,7 @@ pub(crate) fn agent_message_to_blocks(message: &AgentMessage) -> Vec<FinalizedTr
     blocks
 }
 
-fn user_content_text(content: &AgentUserContent) -> String {
+pub(crate) fn user_content_text(content: &AgentUserContent) -> String {
     match content {
         AgentUserContent::Text { text } => text.clone(),
         AgentUserContent::SkillSelection { name, .. } => format!("[skill:{name}]"),

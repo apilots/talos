@@ -392,6 +392,7 @@ async fn map_result(
                 Ok(SessionTurnResult::WaitingForInput {
                     pending: Box::new(AgentPendingInput::UserAction {
                         action: PendingUserAction {
+                            external_scope: None,
                             action_id,
                             call_id,
                             item_id: Some(block_id),

@@ -23,6 +23,80 @@ pub(super) struct SessionHistoryQuery {
     limit: Option<usize>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct CancelSessionActivityBody {
+    generation: u64,
+    target: talos_agent_api::AgentActivityTarget,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct RespondSessionActivityBody {
+    generation: u64,
+    action_id: String,
+    response: talos_types::UserActionResponse,
+}
+
+pub(super) async fn respond_session_activity_handler(
+    State(state): State<Arc<HttpApiState>>,
+    actor: axum::extract::Extension<RequestIdentity>,
+    Path(session_id): Path<String>,
+    Json(body): Json<RespondSessionActivityBody>,
+) -> Result<JsonResponse<()>, ApiError> {
+    state
+        .gateway
+        .respond_session_activity(
+            &shared_actor(&actor.0),
+            talos_agent_api::RespondSessionActivityRequest {
+                session_id,
+                generation: body.generation,
+                action_id: body.action_id,
+                response: body.response,
+            },
+        )
+        .await
+        .map_err(ApiError::from_talos_error)?;
+    Ok(api_success(()))
+}
+
+pub(super) async fn get_session_activity_handler(
+    State(state): State<Arc<HttpApiState>>,
+    actor: axum::extract::Extension<RequestIdentity>,
+    Path(session_id): Path<String>,
+) -> Result<JsonResponse<Option<talos_agent_api::AgentSessionActivityEvent>>, ApiError> {
+    let response = state
+        .gateway
+        .read_session_activity(
+            &shared_actor(&actor.0),
+            talos_agent_api::SessionActivityRequest { session_id },
+        )
+        .await
+        .map_err(ApiError::from_talos_error)?;
+    Ok(api_success(response))
+}
+
+pub(super) async fn cancel_session_activity_handler(
+    State(state): State<Arc<HttpApiState>>,
+    actor: axum::extract::Extension<RequestIdentity>,
+    Path(session_id): Path<String>,
+    Json(body): Json<CancelSessionActivityBody>,
+) -> Result<JsonResponse<()>, ApiError> {
+    state
+        .gateway
+        .cancel_session_activity(
+            &shared_actor(&actor.0),
+            talos_agent_api::CancelSessionActivityRequest {
+                session_id,
+                generation: body.generation,
+                target: body.target,
+            },
+        )
+        .await
+        .map_err(ApiError::from_talos_error)?;
+    Ok(api_success(()))
+}
+
 pub(super) async fn list_sessions_handler(
     State(state): State<Arc<HttpApiState>>,
     actor: axum::extract::Extension<RequestIdentity>,

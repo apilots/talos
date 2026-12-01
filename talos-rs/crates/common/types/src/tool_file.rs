@@ -6,9 +6,17 @@ pub struct ToolInputFile {
     pub filename: String,
     pub bytes: bytes::Bytes,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolOutputFilePurpose {
+    BrowserDownload,
+    AgentOutput,
+}
+
 #[derive(Clone)]
 pub struct ToolOutputFile {
     pub filename: String,
+    pub mime_type: Option<String>,
+    pub purpose: ToolOutputFilePurpose,
     pub bytes: bytes::Bytes,
 }
 impl std::fmt::Debug for ToolInputFile {

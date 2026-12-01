@@ -99,6 +99,7 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
     }];
     let pending = |action_id: &str| AgentPendingInput::UserAction {
         action: PendingUserAction {
+            external_scope: None,
             action_id: action_id.into(),
             call_id: action_id.into(),
             item_id: None,
@@ -192,6 +193,7 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
         [
             "agent_events_replay",
             "dream_formations_replay",
+            "session_activity_replay",
             "turn_admissions_command_identity"
         ]
     );
@@ -242,6 +244,22 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
         (&start_command, &events[0]),
         (&response_command, &events[2]),
     ] {
+        let raw: String =
+            sqlx::query_scalar("SELECT request_json FROM turn_admissions WHERE input_id=?")
+                .bind(command_key(command).unwrap())
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+        let migrated = decode::<AgentExecutionCommand>(&raw).unwrap();
+        assert_eq!(migrated, *command);
+        let formatted = serde_json::to_string_pretty(&migrated).unwrap();
+        sqlx::query("UPDATE turn_admissions SET request_json=? WHERE input_id=?")
+            .bind(&formatted)
+            .bind(command_key(command).unwrap())
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        assert_ne!(formatted, encode(command).unwrap());
         assert_eq!(
             store
                 .admission(&session(), &expected.identity, command)
@@ -249,18 +267,6 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
                 .unwrap(),
             Some(vec![expected.clone()])
         );
-        let raw: String =
-            sqlx::query_scalar("SELECT request_json FROM turn_admissions WHERE input_id=?")
-                .bind(command_key(command).unwrap())
-                .fetch_one(&store.pool)
-                .await
-                .unwrap();
-        assert_ne!(
-            raw,
-            encode(command).unwrap(),
-            "migration JSON order must not become command identity"
-        );
-        assert_eq!(decode::<AgentExecutionCommand>(&raw).unwrap(), *command);
         assert!(store
             .admit(
                 &session(),

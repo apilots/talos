@@ -81,9 +81,19 @@ fn decode_media_source(value: Option<pb::MediaSource>) -> TalosResult<AgentMedia
     }
 }
 
-fn encode_action_response(value: UserActionResponse) -> pb::UserActionResponse {
+pub fn encode_action_response(value: UserActionResponse) -> pb::UserActionResponse {
     pb::UserActionResponse {
         response: Some(match value {
+            UserActionResponse::ExternalForm(value) => {
+                pb::user_action_response::Response::ExternalForm(
+                    super::elicitation::encode_form_response(value),
+                )
+            }
+            UserActionResponse::ExternalUrl(value) => {
+                pb::user_action_response::Response::ExternalUrl(
+                    super::elicitation::encode_url_response(value),
+                )
+            }
             UserActionResponse::DynamicToolResult(value) => {
                 pb::user_action_response::Response::DynamicToolResult(pb::DynamicToolResult {
                     output: value.output,
@@ -109,15 +119,36 @@ fn encode_action_response(value: UserActionResponse) -> pb::UserActionResponse {
                     SandboxApprovalDecision::Cancel => pb::ApprovalDecision::Cancel as i32,
                 })
             }
+            UserActionResponse::ExternalPermission(value) => {
+                use pb::external_permission_response::Response;
+                pb::user_action_response::Response::ExternalPermission(
+                    pb::ExternalPermissionResponse {
+                        response: Some(match value {
+                            talos_types::ExternalPermissionResponse::SelectedOption {
+                                option_id,
+                            } => Response::OptionId(option_id),
+                            talos_types::ExternalPermissionResponse::Cancelled => {
+                                Response::Cancelled(pb::ExternalPermissionCancelled {})
+                            }
+                        }),
+                    },
+                )
+            }
         }),
     }
 }
 
-fn decode_action_response(
+pub fn decode_action_response(
     value: Option<pb::UserActionResponse>,
 ) -> TalosResult<UserActionResponse> {
     use pb::user_action_response::Response;
     match value.ok_or_else(invalid)?.response.ok_or_else(invalid)? {
+        Response::ExternalForm(value) => Ok(UserActionResponse::ExternalForm(
+            super::elicitation::decode_form_response(value)?,
+        )),
+        Response::ExternalUrl(value) => Ok(UserActionResponse::ExternalUrl(
+            super::elicitation::decode_url_response(value)?,
+        )),
         Response::DynamicToolResult(value) => {
             Ok(UserActionResponse::DynamicToolResult(DynamicToolResult {
                 output: value.output,
@@ -141,6 +172,17 @@ fn decode_action_response(
                 _ => return Err(invalid()),
             };
             Ok(UserActionResponse::SandboxApproval(decision))
+        }
+        Response::ExternalPermission(value) => {
+            use pb::external_permission_response::Response;
+            Ok(UserActionResponse::ExternalPermission(
+                match value.response.ok_or_else(invalid)? {
+                    Response::OptionId(option_id) => {
+                        talos_types::ExternalPermissionResponse::SelectedOption { option_id }
+                    }
+                    Response::Cancelled(_) => talos_types::ExternalPermissionResponse::Cancelled,
+                },
+            ))
         }
     }
 }

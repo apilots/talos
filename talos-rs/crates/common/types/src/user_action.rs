@@ -27,6 +27,9 @@ impl From<&talos_config::ToolUserPermissionModeConfig> for UserPermissionMode {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingUserAction {
+    /// Original external requester scope; local Kernel actions retain None.
+    #[serde(default)]
+    pub external_scope: Option<Box<crate::ExternalInteractionScope>>,
     pub action_id: String,
     pub call_id: String,
     #[serde(default)]
@@ -43,6 +46,9 @@ pub enum UserActionParams {
     DynamicToolResult(DynamicToolResultParams),
     Question(QuestionParams),
     SandboxApproval(SandboxApprovalParams),
+    ExternalPermission(ExternalPermissionParams),
+    ExternalForm(crate::ExternalFormParams),
+    ExternalUrl(crate::ExternalUrlParams),
 }
 
 /// Typed response accepted by the user-action service.
@@ -52,6 +58,84 @@ pub enum UserActionResponse {
     DynamicToolResult(DynamicToolResult),
     Question(QuestionAnswer),
     SandboxApproval(SandboxApprovalDecision),
+    ExternalPermission(ExternalPermissionResponse),
+    ExternalForm(crate::ExternalFormResponse),
+    ExternalUrl(crate::ExternalUrlResponse),
+}
+
+/// A permission decision requested by an external Agent, distinct from semantic questions.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExternalPermissionParams {
+    pub scope: crate::ExternalInteractionScope,
+    pub title: String,
+    pub description: Option<String>,
+    pub subject: Option<Box<ExternalPermissionSubject>>,
+    pub options: Vec<ExternalPermissionOption>,
+}
+
+/// Displayable scope supplied by the external Agent; this is not a sandbox grant.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(tag = "type", rename_all = "camelCase")]
+pub enum ExternalPermissionSubject {
+    ToolCall {
+        #[ts(rename = "callId")]
+        call_id: String,
+        title: Option<String>,
+    },
+    Command {
+        command: String,
+        cwd: String,
+        #[ts(rename = "toolCallId")]
+        tool_call_id: Option<String>,
+        #[ts(rename = "terminalId")]
+        terminal_id: Option<String>,
+    },
+    Other {
+        kind: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExternalPermissionOption {
+    pub id: String,
+    pub label: String,
+    pub kind: ExternalPermissionOptionKind,
+}
+
+/// Unknown options retain their identity without implying approval semantics.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ExternalPermissionOptionKind {
+    AllowOnce,
+    AllowAlways,
+    RejectOnce,
+    RejectAlways,
+    Unknown,
+}
+
+/// Permission responses cannot contain a free-form semantic answer.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(tag = "type", rename_all = "camelCase")]
+pub enum ExternalPermissionResponse {
+    SelectedOption {
+        #[ts(rename = "optionId")]
+        option_id: String,
+    },
+    Cancelled,
 }
 
 /// Durable lifecycle state of a user action.
@@ -203,6 +287,30 @@ impl UserActionParams {
     /// Validate a typed response against the exact pending action.
     pub fn validate_response(&self, response: &UserActionResponse) -> TalosResult<()> {
         match (self, response) {
+            (Self::ExternalForm(params), UserActionResponse::ExternalForm(response)) => {
+                params.validate_response(response)
+            }
+            (Self::ExternalUrl(params), UserActionResponse::ExternalUrl(response)) => {
+                if *response == crate::ExternalUrlResponse::Accept {
+                    params.validate()
+                } else {
+                    Ok(())
+                }
+            }
+            (
+                Self::ExternalPermission(params),
+                UserActionResponse::ExternalPermission(response),
+            ) => {
+                if let ExternalPermissionResponse::SelectedOption { option_id } = response {
+                    if !params.options.iter().any(|option| option.id == *option_id) {
+                        return Err(TalosError::new(
+                            talos_error::ErrorCode::InvalidRequest,
+                            "The external permission option is unavailable.",
+                        ));
+                    }
+                }
+                Ok(())
+            }
             (UserActionParams::DynamicToolResult(_), UserActionResponse::DynamicToolResult(_)) => {
                 Ok(())
             }
@@ -246,3 +354,7 @@ impl UserActionParams {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "user_action_tests.rs"]
+mod tests;

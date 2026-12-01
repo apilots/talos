@@ -10,6 +10,11 @@ use tokio::fs;
 use crate::types::*;
 use crate::{assembler, bootstrap, renderer, PromptBlock};
 
+enum BootstrapReadPolicy {
+    Initialize,
+    ExistingOnly,
+}
+
 /// Unified prompt builder for kernel turns.
 pub struct PromptBuilder<'a> {
     pub(crate) agent_name: String,
@@ -234,6 +239,21 @@ impl<'a> PromptBuilder<'a> {
     pub(crate) async fn load_workspace_bootstrap_files(
         &self,
     ) -> TalosResult<Vec<WorkspaceBootstrapFile>> {
+        self.load_workspace_bootstrap_files_with_policy(BootstrapReadPolicy::Initialize)
+            .await
+    }
+
+    pub(crate) async fn load_existing_workspace_bootstrap_files(
+        &self,
+    ) -> TalosResult<Vec<WorkspaceBootstrapFile>> {
+        self.load_workspace_bootstrap_files_with_policy(BootstrapReadPolicy::ExistingOnly)
+            .await
+    }
+
+    async fn load_workspace_bootstrap_files_with_policy(
+        &self,
+        policy: BootstrapReadPolicy,
+    ) -> TalosResult<Vec<WorkspaceBootstrapFile>> {
         if !self.config.prompt.bootstrap.enabled {
             return Ok(Vec::new());
         }
@@ -242,18 +262,20 @@ impl<'a> PromptBuilder<'a> {
             return Ok(Vec::new());
         }
         let workspace_dir = bootstrap::expand_workspace_dir(workspace_dir_config);
-        fs::create_dir_all(&workspace_dir).await.map_err(|err| {
-            let diagnostic = format!(
-                "create prompt workspace dir {}: {}",
-                workspace_dir.display(),
-                err
-            );
-            talos_error::TalosError::internal_with_source(
+        if matches!(policy, BootstrapReadPolicy::Initialize) {
+            fs::create_dir_all(&workspace_dir).await.map_err(|err| {
+                let diagnostic = format!(
+                    "create prompt workspace dir {}: {}",
+                    workspace_dir.display(),
+                    err
+                );
+                talos_error::TalosError::internal_with_source(
                 "Failed to create the prompt workspace directory; technical details were withheld.",
                 err,
             )
             .context(diagnostic)
-        })?;
+            })?;
+        }
 
         let mut files = Vec::new();
         for kind in WorkspaceBootstrapFileKind::workspace_files() {
@@ -261,7 +283,10 @@ impl<'a> PromptBuilder<'a> {
                 continue;
             }
             let path = workspace_dir.join(kind.file_name());
-            if self.config.prompt.bootstrap.auto_create_missing_files && kind.should_auto_create() {
+            if matches!(policy, BootstrapReadPolicy::Initialize)
+                && self.config.prompt.bootstrap.auto_create_missing_files
+                && kind.should_auto_create()
+            {
                 bootstrap::ensure_bootstrap_file(&path, kind.default_template()).await?;
             }
             files.push(

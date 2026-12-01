@@ -4,11 +4,13 @@ import { useTranslation } from "react-i18next";
 
 import { cn } from "@/shared/lib/cn";
 import { MessageList } from "@/widgets/message-list/MessageList";
-import { UserActionPanel } from "@/features/chat";
+import { SessionActivityTimeline } from "@/widgets/message-list/SessionActivityTimeline";
+import { UserActionPanel, useSessionActivityActions, useSessionActivityQuery } from "@/features/chat";
 import { ChatSessionReconnectPanel } from "./ChatSessionReconnectPanel";
 import { ChatSessionErrorPanel, ChatSessionMessageActions } from "./ChatSessionStatusPanels";
 
 interface ChatSessionTimelineProps {
+  sessionId: string;
   blocks: ComponentProps<typeof MessageList>["blocks"];
   canRetryResponse: boolean;
   contentRef: RefObject<HTMLDivElement | null>;
@@ -35,6 +37,7 @@ interface ChatSessionTimelineProps {
 }
 
 export function ChatSessionTimeline({
+  sessionId,
   blocks,
   canRetryResponse,
   contentRef,
@@ -60,6 +63,8 @@ export function ChatSessionTimeline({
   viewportRef,
 }: ChatSessionTimelineProps) {
   const { t } = useTranslation("chat");
+  const activity = useSessionActivityQuery(sessionId);
+  const activityActions = useSessionActivityActions(sessionId);
 
   return (
     <div
@@ -88,6 +93,10 @@ export function ChatSessionTimeline({
               : undefined}
           />
         ) : null}
+        <SessionActivityTimeline key={sessionId} error={activity.error} event={activity.data}
+          onCancel={activityActions.cancel} onRespond={activityActions.respond}
+          onRetry={() => { void activity.refetch(); }}
+          renderAction={(action, controls) => <UserActionPanel action={action} {...controls} />} />
         {streamError ? <ChatSessionErrorPanel title={streamError} /> : null}
         {sessionHistoryError ? (
           <ChatSessionErrorPanel

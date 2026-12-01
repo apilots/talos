@@ -31,7 +31,7 @@ it("bounds mounted steps and reaches the earliest step across the final partial 
 
 it("keeps an unanswered question visible and preserves its draft when activity is toggled", async () => {
   const action = {
-    actionId: "question", itemId: "question", callId: "question", state: "pending" as const,
+    externalScope: null, actionId: "question", itemId: "question", callId: "question", state: "pending" as const,
     params: { type: "question" as const, params: { header: "Continue", question: "What next?", options: [] } },
   };
   render(<MessageTimelineBlock block={{

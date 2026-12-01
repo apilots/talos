@@ -3,6 +3,27 @@ use super::*;
 
 #[async_trait]
 impl GatewayClient for AppServerClient {
+    async fn respond_session_activity(
+        &mut self,
+        request: talos_agent_api::RespondSessionActivityRequest,
+    ) -> TalosResult<()> {
+        self.request_typed("session/respondActivity", request).await
+    }
+
+    async fn read_session_activity(
+        &mut self,
+        request: talos_agent_api::SessionActivityRequest,
+    ) -> TalosResult<Option<talos_agent_api::AgentSessionActivityEvent>> {
+        self.request_typed("session/activity", request).await
+    }
+
+    async fn cancel_session_activity(
+        &mut self,
+        request: talos_agent_api::CancelSessionActivityRequest,
+    ) -> TalosResult<()> {
+        self.request_typed("session/cancelActivity", request).await
+    }
+
     async fn session_automation(
         &mut self,
         request: talos_types::SessionAutomationReadRequest,

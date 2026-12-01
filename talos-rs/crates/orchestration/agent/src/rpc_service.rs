@@ -4,6 +4,72 @@ use super::*;
 
 #[tonic::async_trait]
 impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
+    async fn read_session_activity(
+        &self,
+        request: Request<pb::ReadSessionActivityRequest>,
+    ) -> Result<Response<pb::ReadSessionActivityResponse>, Status> {
+        let request = request.into_inner();
+        let result = async {
+            let session = self.state_context(request.auth, request.params)?;
+            self.coordinator_id(request.caller.as_ref(), &session)?;
+            self.harness(&session.agent_id)?
+                .read_session_activity(session)
+                .await?
+                .map(agent_protocol::activity_pb::encode_event)
+                .transpose()
+        }
+        .await;
+        Ok(Response::new(pb::ReadSessionActivityResponse {
+            result: Some(match result {
+                Ok(Some(activity)) => {
+                    pb::read_session_activity_response::Result::Activity(Box::new(activity))
+                }
+                Ok(None) => pb::read_session_activity_response::Result::Unreported(pb::Empty {}),
+                Err(error) => pb::read_session_activity_response::Result::Failure(failure(&error)),
+            }),
+        }))
+    }
+
+    async fn cancel_session_activity(
+        &self,
+        request: Request<pb::CancelSessionActivityRequest>,
+    ) -> Result<Response<pb::EmptyResponse>, Status> {
+        let request = request.into_inner();
+        let result = async {
+            let session = self.state_context(request.auth, request.params)?;
+            let coordinator = self.coordinator_id(request.caller.as_ref(), &session)?;
+            let target = agent_protocol::activity_pb::decode_target(
+                request.target.ok_or_else(invalid_request)?,
+            )?;
+            self.cancel_owned_session_activity(session, request.generation, target, coordinator)
+                .await
+        }
+        .await;
+        Ok(Response::new(empty_response(result)))
+    }
+
+    async fn respond_session_activity(
+        &self,
+        request: Request<pb::RespondSessionActivityRequest>,
+    ) -> Result<Response<pb::EmptyResponse>, Status> {
+        let request = request.into_inner();
+        let result = async {
+            let session = self.state_context(request.auth, request.params)?;
+            let coordinator = self.coordinator_id(request.caller.as_ref(), &session)?;
+            let response = harness_pb::decode_action_response(request.response)?;
+            self.respond_owned_session_activity(
+                session,
+                request.generation,
+                request.action_id,
+                response,
+                coordinator,
+            )
+            .await
+        }
+        .await;
+        Ok(Response::new(empty_response(result)))
+    }
+
     async fn read_execution_payload(
         &self,
         request: Request<pb::ReadExecutionPayloadRequest>,

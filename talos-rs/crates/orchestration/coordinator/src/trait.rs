@@ -57,6 +57,44 @@ pub trait AgentCoordinator: Send + Sync {
         ))
     }
 
+    /// Read the latest Session-owned activity from its pinned Worker.
+    async fn read_session_activity(
+        &self,
+        session: AgentSessionContext,
+    ) -> TalosResult<Option<talos_agent_api::AgentSessionActivityEvent>> {
+        self.session_harness(&session)
+            .await?
+            .read_session_activity(session)
+            .await
+    }
+
+    /// Request cancellation of one activity in the exact observed generation.
+    async fn cancel_session_activity(
+        &self,
+        session: AgentSessionContext,
+        generation: u64,
+        target: talos_agent_api::AgentActivityTarget,
+    ) -> TalosResult<()> {
+        self.session_harness(&session)
+            .await?
+            .cancel_session_activity(session, generation, target)
+            .await
+    }
+
+    /// Respond to an exact Session-owned action on its pinned Worker.
+    async fn respond_session_activity(
+        &self,
+        session: AgentSessionContext,
+        generation: u64,
+        action_id: String,
+        response: talos_types::UserActionResponse,
+    ) -> TalosResult<()> {
+        self.session_harness(&session)
+            .await?
+            .respond_session_activity(session, generation, action_id, response)
+            .await
+    }
+
     /// Forward causal state without interpreting history, transport or persistence.
     async fn read_execution_payload(
         &self,

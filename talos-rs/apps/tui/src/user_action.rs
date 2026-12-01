@@ -15,6 +15,9 @@ use crate::TuiApp;
 use tokio::sync::mpsc;
 use tracing::error;
 
+#[path = "user_action_form.rs"]
+mod form;
+
 /// Owns TUI-only selection and text-entry state for one server-owned user action.
 #[derive(Debug, Clone)]
 pub(crate) struct PendingActionState {
@@ -23,25 +26,48 @@ pub(crate) struct PendingActionState {
     selected: usize,
     editing_other: bool,
     other_input: String,
+    form_values: std::collections::BTreeMap<String, talos_sdk::ExternalFormValue>,
+    form_choice: usize,
     pub(crate) submitting: bool,
     pub(crate) error: Option<String>,
+    pub(crate) activity_generation: Option<u64>,
 }
 
 impl PendingActionState {
     pub(crate) fn new(turn_id: String, action: PendingUserAction) -> Self {
+        let form_values = match &action.params {
+            UserActionParams::ExternalForm(params) => params
+                .fields
+                .iter()
+                .filter_map(|field| {
+                    field
+                        .kind
+                        .default_value()
+                        .map(|value| (field.name.clone(), value))
+                })
+                .collect(),
+            _ => Default::default(),
+        };
         Self {
             turn_id,
             action,
             selected: 0,
             editing_other: false,
             other_input: String::new(),
+            form_values,
+            form_choice: 0,
             submitting: false,
             error: None,
+            activity_generation: None,
         }
     }
 
     pub(crate) fn move_selection(&mut self, direction: i32) {
-        if self.submitting || self.editing_other {
+        if self.submitting {
+            return;
+        }
+        if self.editing_other {
+            form::move_choice(self, direction);
             return;
         }
         let count = self.option_count();
@@ -76,6 +102,17 @@ impl PendingActionState {
             return None;
         }
         match &self.action.params {
+            UserActionParams::ExternalForm(params) => {
+                let params = params.clone();
+                self.confirm_form(&params)
+            }
+            UserActionParams::ExternalUrl(_) => {
+                Some(UserActionResponse::ExternalUrl(match self.selected {
+                    0 => talos_sdk::ExternalUrlResponse::Accept,
+                    1 => talos_sdk::ExternalUrlResponse::Decline,
+                    _ => talos_sdk::ExternalUrlResponse::Cancelled,
+                }))
+            }
             UserActionParams::Question(params) => {
                 if self.editing_other {
                     let text = self.other_input.trim();
@@ -102,6 +139,17 @@ impl PendingActionState {
                 .copied()
                 .map(UserActionResponse::SandboxApproval),
             UserActionParams::DynamicToolResult(_) => None,
+            UserActionParams::ExternalPermission(params) => Some(
+                UserActionResponse::ExternalPermission(match params.options.get(self.selected) {
+                    Some(option) => talos_types::ExternalPermissionResponse::SelectedOption {
+                        option_id: option.id.clone(),
+                    },
+                    None if self.selected == params.options.len() => {
+                        talos_types::ExternalPermissionResponse::Cancelled
+                    }
+                    None => return None,
+                }),
+            ),
         }
     }
 
@@ -121,8 +169,20 @@ impl PendingActionState {
             .style(Style::default().bg(Color::Rgb(33, 38, 49)).fg(Color::White));
         let inner = block.inner(popup);
         f.render_widget(block, popup);
+        let lines = self.lines();
+        let selected = lines
+            .iter()
+            .rposition(|line| {
+                line.spans
+                    .first()
+                    .is_some_and(|span| span.content.starts_with('›'))
+            })
+            .unwrap_or(0);
+        let scroll = selected.saturating_sub(usize::from(inner.height).saturating_sub(3));
         f.render_widget(
-            Paragraph::new(self.lines()).wrap(Wrap { trim: false }),
+            Paragraph::new(lines)
+                .wrap(Wrap { trim: false })
+                .scroll((scroll.min(u16::MAX as usize) as u16, 0)),
             inner,
         );
     }
@@ -132,11 +192,31 @@ impl PendingActionState {
             UserActionParams::Question(params) => params.options.len() + 1,
             UserActionParams::SandboxApproval(params) => params.available_decisions.len(),
             UserActionParams::DynamicToolResult(_) => 0,
+            UserActionParams::ExternalPermission(params) => params.options.len() + 1,
+            UserActionParams::ExternalForm(params) => params.fields.len() + 3,
+            UserActionParams::ExternalUrl(_) => 3,
         }
     }
 
     fn lines(&self) -> Vec<Line<'static>> {
         let mut lines = match &self.action.params {
+            UserActionParams::ExternalForm(params) => form::lines(self, params),
+            UserActionParams::ExternalUrl(params) => {
+                let mut lines = vec![
+                    Line::from(params.message.clone()),
+                    Line::from(params.url.clone()),
+                    Line::from(
+                        "Accept allows this external interaction; open the displayed URL yourself.",
+                    ),
+                ];
+                for (index, label) in ["Accept external interaction", "Decline", "Cancel"]
+                    .iter()
+                    .enumerate()
+                {
+                    lines.push(option_line(self.selected == index, label, ""));
+                }
+                lines
+            }
             UserActionParams::Question(params) => {
                 let mut lines = vec![
                     Line::from(Span::styled(
@@ -185,7 +265,53 @@ impl PendingActionState {
                 "{} is waiting for an external tool result.",
                 params.tool_name
             ))],
+            UserActionParams::ExternalPermission(params) => {
+                let mut lines = vec![Line::from(params.title.clone())];
+                if let Some(description) = &params.description {
+                    lines.push(Line::from(description.clone()));
+                }
+                if let Some(subject) = params.subject.as_deref() {
+                    lines.push(Line::from(match subject {
+                        talos_types::ExternalPermissionSubject::ToolCall { call_id, title } => {
+                            format!(
+                                "{} ({call_id})",
+                                title.as_deref().unwrap_or("External tool")
+                            )
+                        }
+                        talos_types::ExternalPermissionSubject::Command {
+                            command, cwd, ..
+                        } => format!("{command}\n{cwd}"),
+                        talos_types::ExternalPermissionSubject::Other { kind } => {
+                            format!("External operation: {kind}")
+                        }
+                    }));
+                }
+                for (index, option) in params.options.iter().enumerate() {
+                    lines.push(option_line(index == self.selected, &option.label, ""));
+                }
+                lines.push(option_line(
+                    self.selected == params.options.len(),
+                    "Cancel",
+                    "Leave this request unapproved",
+                ));
+                lines
+            }
         };
+        if let Some(scope) = self.action.external_scope.as_deref() {
+            let label = match scope {
+                talos_types::ExternalInteractionScope::Session {
+                    session_id,
+                    tool_call_id,
+                } => match tool_call_id {
+                    Some(call_id) => format!("External session {session_id} · tool {call_id}"),
+                    None => format!("External session {session_id}"),
+                },
+                talos_types::ExternalInteractionScope::Operation { operation_id } => {
+                    format!("External operation {operation_id}")
+                }
+            };
+            lines.insert(0, Line::from(label));
+        }
         lines.push(Line::from(""));
         let footer = if self.submitting {
             "Submitting…"
@@ -231,6 +357,13 @@ fn decision_label(decision: SandboxApprovalDecision) -> &'static str {
 
 impl TuiApp {
     pub(crate) fn submit_pending_user_action(&mut self) {
+        if self.pending_command_update.is_some() {
+            self.show_status_hint(
+                "Another command is still running.",
+                std::time::Duration::from_secs(2),
+            );
+            return;
+        }
         let Some(response) = self
             .pending_user_action
             .as_mut()
@@ -247,6 +380,35 @@ impl TuiApp {
         state.submitting = true;
         state.error = None;
         let action_id = state.action.action_id.clone();
+        if let Some(generation) = state.activity_generation {
+            let external_url = if matches!(
+                response,
+                UserActionResponse::ExternalUrl(talos_sdk::ExternalUrlResponse::Accept)
+            ) {
+                match &state.action.params {
+                    UserActionParams::ExternalUrl(params) => Some(params.url.clone()),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let session_id = self.session_id.clone().unwrap_or_default();
+            let request = talos_sdk::RespondSessionActivityRequest {
+                session_id: session_id.clone(),
+                generation,
+                action_id: action_id.clone(),
+                response,
+            };
+            let _ = self.spawn_command_task("responding to Agent request", async move {
+                CommandUpdate::SessionActivityActionSubmitted {
+                    session_id,
+                    action_id,
+                    external_url,
+                    result: client.respond_session_activity(request).await,
+                }
+            });
+            return;
+        }
         let request = talos_sdk::SubmitTurnInputRequest {
             identity: talos_sdk::AgentTurnRef::new(
                 self.session_id.clone().unwrap_or_default(),

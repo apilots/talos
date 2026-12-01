@@ -201,6 +201,17 @@ class ChangeScopeTests(unittest.TestCase):
                      'talos-app/web/src/widgets/message-list/MessageTimelineBlock.tsx',
                      'talos-rs/crates/orchestration/service/src/timeline/active_turn_snapshot.rs',
                      'talos-rs/crates/orchestration/agent-api/src/event.rs',
+                     'talos-rs/crates/orchestration/agent-api/src/session_activity.rs',
+                     'talos-rs/crates/common/types/src/user_action.rs',
+                     'talos-rs/crates/common/types/src/elicitation.rs',
+                     'talos-rs/crates/common/types/src/talos.rs',
+                     'talos-rs/crates/orchestration/agent-api/src/message.rs',
+                     'talos-rs/crates/orchestration/agent-api/src/session_presentation.rs',
+                     'talos-rs/crates/orchestration/agent-provider-acp/src/terminals.rs',
+                     'talos-rs/crates/orchestration/agent/src/session_activity.rs',
+                     'talos-rs/crates/orchestration/store/src/execution/activity.rs',
+                     'talos-app/ts-sdk/packages/core/src/client.ts',
+                     'talos-app/ts-sdk/packages/core/src/app-server.ts',
                      'talos-e2e/scripts/running_turn.py',
                      'talos-e2e/scenarios/09_app_server/running_turn.sh']:
             selected = impact([path])

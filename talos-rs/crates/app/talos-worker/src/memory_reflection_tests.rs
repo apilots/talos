@@ -141,7 +141,7 @@ impl talos_llm_provider::LlmProviderRouter for ReflectionRouter {
 }
 
 #[tokio::test]
-async fn reflection_reads_a_large_turn_through_bounded_canonical_windows() {
+async fn external_provider_reflection_observer_reads_bounded_canonical_history() {
     reflect_large_local_turn(/*successful_memory_tool*/ false).await;
 }
 
@@ -158,7 +158,7 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
             .unwrap(),
     );
     let scope = agent_protocol::AgentSessionContext {
-        agent_id: "agent-1".into(),
+        agent_id: "external-agent".into(),
         session_id: "local-session".into(),
         workspace: talos_config::EffectiveWorkspace {
             workspace_id: "default".into(),
@@ -311,7 +311,7 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
             stop_reason: AgentStopReason::EndTurn,
         }),
     };
-    let usage = reflection.reflect(&context, &event).await;
+    let usage = reflection.observer()(context.clone(), event).await;
     let requests = provider.0.lock().unwrap();
     if successful_memory_tool {
         assert!(requests.is_empty());

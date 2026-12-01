@@ -457,6 +457,13 @@ function applyBlockDelta(
       }
       return;
     }
+    case "textSnapshot": {
+      const item = blockToChatItem(block);
+      if (item) {
+        state.replaceTimelineItem(sessionId, turnId, item);
+      }
+      return;
+    }
     case "assistantTextPhase":
       if (block.content.type === "assistantText") {
         state.commitTimelineAssistantText(
@@ -607,6 +614,9 @@ function blockToChatItem(block: AgentMessageBlock): ChatTimelineItem | undefined
   switch (block.content.type) {
     case "userContent":
       return undefined;
+    case "attachment":
+    case "resourceReference":
+      return { ...base, kind: "rich_content", phase: "commentary", content: block.content };
     case "reasoning":
       return {
         ...base,
@@ -758,6 +768,12 @@ function userActionToolName(action: PendingUserAction) {
       return "AskUserQuestion";
     case "sandboxApproval":
       return action.params.params.toolName;
+    case "externalPermission":
+      return action.params.params.title;
+    case "externalForm":
+      return action.params.params.title ?? "External Agent form";
+    case "externalUrl":
+      return "External Agent URL";
   }
 }
 
@@ -769,6 +785,11 @@ function userActionPrompt(action: PendingUserAction) {
       return action.params.params.question;
     case "sandboxApproval":
       return action.params.params.reason;
+    case "externalPermission":
+      return action.params.params.description ?? action.params.params.title;
+    case "externalForm":
+    case "externalUrl":
+      return action.params.params.message;
   }
 }
 

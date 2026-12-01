@@ -467,6 +467,25 @@ its process, that the expanded rail keeps commentary and Thinking in sequence
 with the tools, and that a long interleaved history renders bounded pages. It
 also checks the quiet-command timer and the first streamed output after
 refresh and navigation. The case saves the input JSON, screenshots and timings.
+Its Session activity scenario keeps background tools, terminals and child agents
+visible after foreground completion, reloads the complete activity snapshot,
+replaces terminal bytes authoritatively and cancels one terminal independently.
+It verifies that cancellation acknowledgement does not invent a final status.
+Concurrent background permission requests preserve their own scope and accept
+independent selected-option or cancellation responses without starting a new Turn.
+Native child messages, tools and terminal output remain inspectable, and child
+tool cancellation uses the item's capability independently of child-wide control.
+Typed form responses preserve full-width integers, decimals, booleans and
+multi-selection values. URL consent neither opens a page nor claims completion.
+Scoped host-tool Questions, Sandbox approvals and Dynamic results use the same
+activity response path, preserving native child attribution. Root text, thoughts
+and rich messages remain available in an initially folded snapshot disclosure.
+Canonical attachments and references remain visible on live and refreshed Turns
+without expanding the process rail. Managed image output uses the File API;
+other media and external references remain explicit preview links or URI text.
+File changes preserve explicit operation labels, including Copy source paths.
+Plans, notices, compaction states and exact provider usage remain inspectable,
+including explicit truncation and last-known activity after disconnection.
 The represented duration is fixture data; this test does not wait three hours or
 claim model/runtime endurance. Service/HTTP tests separately verify that a real
 canonical Turn read and the offset subscription agree. The WebUI hosted gate

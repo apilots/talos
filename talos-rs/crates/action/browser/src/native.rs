@@ -230,6 +230,8 @@ impl BrowserBackend for NativeBrowser {
                     ));
                 }
                 completed.push(talos_types::ToolOutputFile {
+                    mime_type: None,
+                    purpose: talos_types::ToolOutputFilePurpose::BrowserDownload,
                     filename: file.filename,
                     bytes: bytes.into(),
                 });

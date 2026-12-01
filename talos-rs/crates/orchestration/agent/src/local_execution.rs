@@ -391,6 +391,34 @@ impl LocalExecutionHarness {
 }
 
 impl AgentHarness for LocalExecutionHarness {
+    fn respond_session_activity(
+        &self,
+        session: AgentSessionContext,
+        generation: u64,
+        action_id: String,
+        response: talos_types::UserActionResponse,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        self.inner
+            .respond_session_activity(session, generation, action_id, response)
+    }
+
+    fn read_session_activity(
+        &self,
+        session: AgentSessionContext,
+    ) -> AgentFuture<'_, AgentResult<Option<talos_agent_api::AgentSessionActivityEvent>>> {
+        Box::pin(async move { self.store.activity_snapshot(&session).await })
+    }
+
+    fn cancel_session_activity(
+        &self,
+        session: AgentSessionContext,
+        generation: u64,
+        target: talos_agent_api::AgentActivityTarget,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        self.inner
+            .cancel_session_activity(session, generation, target)
+    }
+
     fn read_workspace_memory(
         &self,
         context: AgentSessionContext,

@@ -23,7 +23,7 @@ pub enum KernelTranscriptPayload {
         payload: KernelTranscriptAuthPayload,
     },
     UserActionRequest {
-        payload: KernelTranscriptUserActionRequestPayload,
+        payload: Box<KernelTranscriptUserActionRequestPayload>,
     },
     UserActionResponse {
         payload: KernelTranscriptUserActionResponsePayload,

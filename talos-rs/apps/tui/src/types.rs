@@ -188,6 +188,18 @@ pub(crate) struct SessionUsageRefresh {
 // ── Command update ───────────────────────────────────────────────────────────
 
 pub(crate) enum CommandUpdate {
+    SessionActivityCancelled {
+        session_id: String,
+        generation: u64,
+        target: talos_sdk::AgentActivityTarget,
+        result: TalosResult<()>,
+    },
+    SessionActivityActionSubmitted {
+        session_id: String,
+        action_id: String,
+        external_url: Option<String>,
+        result: TalosResult<()>,
+    },
     ModelsLoaded(TalosResult<talos_sdk::ModelListResponse>),
     StatusLoaded(Box<TalosResult<StatusLoad>>),
     SessionCompacted(TalosResult<SessionInfo>),

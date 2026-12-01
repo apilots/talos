@@ -413,6 +413,14 @@ async fn apply_general_turn_resume(
         talos_types::UserActionResponse::SandboxApproval(_) => {
             user_action_responses.insert(resume.call_id.clone(), resume.response.clone());
         }
+        talos_types::UserActionResponse::ExternalPermission(_)
+        | talos_types::UserActionResponse::ExternalForm(_)
+        | talos_types::UserActionResponse::ExternalUrl(_) => {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Kernel continuations do not accept external Agent permissions.",
+            ));
+        }
     }
     let mut remaining_tool_calls = vec![FunctionCall::new(
         original_call.call_id,

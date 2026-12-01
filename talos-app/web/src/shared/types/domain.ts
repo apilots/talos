@@ -105,7 +105,10 @@ export function outputContentToText(content: TalosContentItem[]) {
             .filter(Boolean)
             .join("\n");
         case "image":
+        case "file":
           return `${item.label} (file ${item.fileId})`;
+        case "external_resource_ref":
+          return [item.title ?? item.uri, item.title ? item.uri : "", item.mimeType ?? ""].filter(Boolean).join("\n");
         case "artifact_ref":
           return item.label ?? item.artifact_id;
         case "mcp_resource_ref":

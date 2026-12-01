@@ -125,6 +125,8 @@ export async function createChatFeatureMock(
       if (mocks.realSessionQuery) return actual.useSessionQuery(sessionId, enabled);
       return { data: mocks.session, error: mocks.sessionError };
     },
+    useSessionActivityQuery: () => ({ data: null, isError: false, error: null, refetch: vi.fn() }),
+    useSessionActivityActions: () => ({ cancel: vi.fn().mockResolvedValue(undefined), respond: vi.fn().mockResolvedValue(undefined) }),
     useUpdateSessionModelMutation: () => ({ mutate: mocks.mutateModel }),
     useUpdateSessionPermissionModeMutation: () => ({
       isPending: false,

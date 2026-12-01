@@ -655,6 +655,57 @@ impl TalosService {
             .await
     }
 
+    /// Read committed activity only after authorizing the owning product Session.
+    pub async fn read_session_activity(
+        &self,
+        actor: &Actor,
+        request: talos_agent_api::SessionActivityRequest,
+    ) -> ServiceResult<Option<talos_agent_api::AgentSessionActivityEvent>> {
+        let session = self.access.load_session(actor, &request.session_id).await?;
+        self.access.read_session_activity(session).await
+    }
+
+    /// Respond to a Session-owned action using its observed generation and exact identity.
+    pub async fn respond_session_activity(
+        &self,
+        actor: &Actor,
+        request: talos_agent_api::RespondSessionActivityRequest,
+    ) -> ServiceResult<()> {
+        let session = self.access.load_session(actor, &request.session_id).await?;
+        let _ownership = self.turns.pin_session(&request.session_id)?;
+        let _execution_guard = self
+            .execution_gate
+            .for_node(&session.execution_node_id)
+            .read_owned()
+            .await;
+        self.access
+            .respond_session_activity(
+                session,
+                request.generation,
+                request.action_id,
+                request.response,
+            )
+            .await
+    }
+
+    /// Cancel an advertised activity through the Session's immutable Worker binding.
+    pub async fn cancel_session_activity(
+        &self,
+        actor: &Actor,
+        request: talos_agent_api::CancelSessionActivityRequest,
+    ) -> ServiceResult<()> {
+        let session = self.access.load_session(actor, &request.session_id).await?;
+        let _ownership = self.turns.pin_session(&request.session_id)?;
+        let _execution_guard = self
+            .execution_gate
+            .for_node(&session.execution_node_id)
+            .read_owned()
+            .await;
+        self.access
+            .cancel_session_activity(session, request.generation, request.target)
+            .await
+    }
+
     pub async fn clear_session(
         &self,
         actor: &Actor,

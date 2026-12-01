@@ -78,7 +78,10 @@ impl NodeToolImageRpc {
                 .map_err(|_| invalid_resource_request())?;
             if metadata.filename.is_empty()
                 || (purpose == pb::ToolFilePurpose::Image
-                    && !metadata.media_type.starts_with("image/"))
+                    && !metadata
+                        .media_type
+                        .as_ref()
+                        .is_some_and(|mime| mime.starts_with("image/")))
             {
                 return Err(TalosError::new(
                     ErrorCode::InvalidRequest,
@@ -129,12 +132,27 @@ impl NodeToolImageRpc {
                     "Tool image byte length does not match metadata",
                 ));
             }
-            let mut files = if purpose == pb::ToolFilePurpose::BrowserDownload {
+            let mut files = if matches!(
+                purpose,
+                pb::ToolFilePurpose::BrowserDownload | pb::ToolFilePurpose::AgentOutput
+            ) {
                 self.images
                     .save_files(
                         &owner,
                         vec![talos_types::ToolOutputFile {
                             filename: metadata.filename,
+                            mime_type: metadata.media_type,
+                            purpose: match purpose {
+                                pb::ToolFilePurpose::BrowserDownload => {
+                                    talos_types::ToolOutputFilePurpose::BrowserDownload
+                                }
+                                pb::ToolFilePurpose::AgentOutput => {
+                                    talos_types::ToolOutputFilePurpose::AgentOutput
+                                }
+                                pb::ToolFilePurpose::Image => {
+                                    unreachable!("image follows its own persistence path")
+                                }
+                            },
                             bytes: bytes.into(),
                         }],
                     )
@@ -146,7 +164,7 @@ impl NodeToolImageRpc {
                         vec![Attachment::new(
                             AttachmentKind::Image,
                             metadata.filename,
-                            metadata.media_type,
+                            metadata.media_type.ok_or_else(invalid_resource_request)?,
                             bytes.into(),
                         )],
                     )

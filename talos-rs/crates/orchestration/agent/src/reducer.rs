@@ -420,9 +420,17 @@ fn apply_block_delta(
             AgentMessageBlockDeltaContent::Text(delta),
         ) => content.text.push_str(&delta),
         (
+            AgentMessageBlockContent::Reasoning(content),
+            AgentMessageBlockDeltaContent::TextSnapshot(text),
+        ) => content.text = text,
+        (
             AgentMessageBlockContent::AssistantText(content),
             AgentMessageBlockDeltaContent::Text(delta),
         ) => content.text.push_str(&delta),
+        (
+            AgentMessageBlockContent::AssistantText(content),
+            AgentMessageBlockDeltaContent::TextSnapshot(text),
+        ) => content.text = text,
         (
             AgentMessageBlockContent::AssistantText(content),
             AgentMessageBlockDeltaContent::AssistantTextPhase(phase),
@@ -441,6 +449,10 @@ fn apply_block_delta(
             AgentMessageBlockContent::ExecutionSummary(content),
             AgentMessageBlockDeltaContent::Text(delta),
         ) => content.text.push_str(&delta),
+        (
+            AgentMessageBlockContent::ExecutionSummary(content),
+            AgentMessageBlockDeltaContent::TextSnapshot(text),
+        ) => content.text = text,
         (
             AgentMessageBlockContent::ToolCall(tool_call),
             AgentMessageBlockDeltaContent::ToolCallArguments(delta),

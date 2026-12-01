@@ -9,6 +9,15 @@ mod event;
 mod history;
 mod lifecycle;
 mod message;
+mod session_activity;
+mod session_presentation;
+pub use session_activity::*;
+pub use session_presentation::{
+    AgentExternalTokenUsage, AgentSessionCompaction, AgentSessionCompactionStatus,
+    AgentSessionConnectionState, AgentSessionCost, AgentSessionNotice, AgentSessionNoticeSeverity,
+    AgentSessionPlan, AgentSessionPlanContent, AgentSessionPlanEntry, AgentSessionPlanPriority,
+    AgentSessionPlanStatus, AgentSessionPresentation, AgentSessionUsage, MAX_SESSION_NOTICES,
+};
 mod run;
 mod turn_api;
 
@@ -25,9 +34,10 @@ pub use event::{
 pub use history::{SessionHistoryResponse, SessionHistoryTurn};
 pub use lifecycle::ActiveTurnState;
 pub use message::{
-    AgentAssistantText, AgentAssistantTextPhase, AgentContextCompaction, AgentExecutionSummary,
-    AgentMessage, AgentMessageBlock, AgentMessageBlockContent, AgentMessageBlockStatus,
-    AgentMessageRole, AgentMessageStatus, AgentReasoning, AgentSystemNotice, AgentToolCall,
+    AgentAssistantText, AgentAssistantTextPhase, AgentAttachment, AgentAttachmentRole,
+    AgentContextCompaction, AgentExecutionSummary, AgentMessage, AgentMessageBlock,
+    AgentMessageBlockContent, AgentMessageBlockStatus, AgentMessageRole, AgentMessageStatus,
+    AgentReasoning, AgentResourceReference, AgentSystemNotice, AgentToolCall,
     AgentToolCallArguments, AgentToolProgress, AgentToolResult, PromptWarning, PromptWarningFile,
     PromptWarningNotice, SystemNoticeContent,
 };

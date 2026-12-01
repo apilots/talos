@@ -15,6 +15,231 @@ use super::*;
 use crate::AgentRunSettlement;
 
 #[test]
+fn external_form_all_primitive_constraints_survive_protobuf() {
+    use talos_types::*;
+    let choice = ExternalFormChoice {
+        value: "one".into(),
+        title: Some("One".into()),
+        description: Some("First choice".into()),
+    };
+    let kinds = [
+        ExternalFormFieldKind::String {
+            default: Some("one".into()),
+            min_length: Some(1),
+            max_length: Some(8),
+            format: None,
+            enum_values: Some(vec!["one".into()]),
+            one_of: None,
+        },
+        ExternalFormFieldKind::String {
+            default: Some("one".into()),
+            min_length: Some(1),
+            max_length: Some(8),
+            format: None,
+            enum_values: None,
+            one_of: Some(vec![choice.clone()]),
+        },
+        ExternalFormFieldKind::Number {
+            default: Some(serde_json::Number::from_f64(1.25).unwrap()),
+            minimum: Some(1.into()),
+            maximum: Some(2.into()),
+        },
+        ExternalFormFieldKind::Integer {
+            default: Some(9_007_199_254_740_993),
+            minimum: Some(9_007_199_254_740_992),
+            maximum: Some(9_007_199_254_740_994),
+        },
+        ExternalFormFieldKind::Boolean {
+            default: Some(false),
+        },
+        ExternalFormFieldKind::MultiSelect {
+            default: Some(vec!["one".into()]),
+            min_items: Some(1),
+            max_items: Some(2),
+            options: vec![choice],
+        },
+    ];
+    let form = ExternalFormParams {
+        message: "Review all settings".into(),
+        title: Some("Settings".into()),
+        description: Some("Primitive controls".into()),
+        scope: ExternalInteractionScope::Session {
+            session_id: "child-session".into(),
+            tool_call_id: Some("tool-4".into()),
+        },
+        fields: kinds
+            .into_iter()
+            .enumerate()
+            .map(|(index, kind)| ExternalFormField {
+                name: format!("field-{index}"),
+                title: Some(format!("Field {index}")),
+                description: Some("Review value".into()),
+                required: true,
+                kind,
+            })
+            .collect(),
+    };
+    let pending = AgentPendingInput::UserAction {
+        action: PendingUserAction {
+            external_scope: None,
+            action_id: "form-1".into(),
+            call_id: "tool-4".into(),
+            item_id: None,
+            state: UserActionState::Pending,
+            params: UserActionParams::ExternalForm(form),
+        },
+    };
+    assert_eq!(
+        decode_pending_input(encode_pending_input(pending.clone())).unwrap(),
+        pending
+    );
+}
+
+#[test]
+fn external_elicitation_responses_preserve_typed_values_and_decisions() {
+    use talos_types::*;
+    let content = std::collections::BTreeMap::from([
+        ("string".into(), ExternalFormValue::String("value".into())),
+        (
+            "number".into(),
+            ExternalFormValue::Number(serde_json::Number::from_f64(1.25).unwrap()),
+        ),
+        (
+            "integer".into(),
+            ExternalFormValue::Integer(9_007_199_254_740_993),
+        ),
+        ("boolean".into(), ExternalFormValue::Boolean(false)),
+        (
+            "multiple".into(),
+            ExternalFormValue::MultiSelect(vec!["one".into(), "two".into()]),
+        ),
+    ]);
+    for response in [
+        UserActionResponse::ExternalForm(ExternalFormResponse::Accept { content }),
+        UserActionResponse::ExternalForm(ExternalFormResponse::Decline),
+        UserActionResponse::ExternalForm(ExternalFormResponse::Cancelled),
+        UserActionResponse::ExternalUrl(ExternalUrlResponse::Accept),
+        UserActionResponse::ExternalUrl(ExternalUrlResponse::Decline),
+        UserActionResponse::ExternalUrl(ExternalUrlResponse::Cancelled),
+    ] {
+        let input = AgentUserContent::UserActionResponse {
+            action_id: "elicitation-1".into(),
+            response,
+        };
+        assert_eq!(
+            decode_user_content(encode_user_content(input.clone())).unwrap(),
+            input
+        );
+    }
+}
+
+#[test]
+fn external_url_preserves_completion_identity_and_opaque_operation_scope() {
+    let pending = AgentPendingInput::UserAction {
+        action: PendingUserAction {
+            external_scope: None,
+            action_id: "url-action".into(),
+            call_id: "url-action".into(),
+            item_id: None,
+            state: UserActionState::Pending,
+            params: UserActionParams::ExternalUrl(talos_types::ExternalUrlParams {
+                message: "Authenticate".into(),
+                url: "https://example.com/oauth".into(),
+                elicitation_id: "url-elicitation".into(),
+                scope: talos_types::ExternalInteractionScope::Operation {
+                    operation_id: "operation-opaque".into(),
+                },
+            }),
+        },
+    };
+    assert_eq!(
+        decode_pending_input(encode_pending_input(pending.clone())).unwrap(),
+        pending
+    );
+}
+
+#[test]
+fn external_permission_scope_and_option_semantics_survive_protobuf() {
+    use talos_types::{
+        ExternalPermissionOption, ExternalPermissionOptionKind as Kind, ExternalPermissionParams,
+        ExternalPermissionSubject,
+    };
+    for subject in [
+        Some(ExternalPermissionSubject::ToolCall {
+            call_id: "call-3".into(),
+            title: Some("Run tool".into()),
+        }),
+        Some(ExternalPermissionSubject::Command {
+            command: "cargo check".into(),
+            cwd: "/workspace".into(),
+            tool_call_id: Some("call-3".into()),
+            terminal_id: Some("terminal-3".into()),
+        }),
+        Some(ExternalPermissionSubject::Other {
+            kind: "_vendor_scope".into(),
+        }),
+        None,
+    ] {
+        let pending = AgentPendingInput::UserAction {
+            action: PendingUserAction {
+                external_scope: None,
+                action_id: "permission-3".into(),
+                call_id: "call-3".into(),
+                item_id: None,
+                state: UserActionState::Pending,
+                params: UserActionParams::ExternalPermission(ExternalPermissionParams {
+                    scope: talos_types::ExternalInteractionScope::Session {
+                        session_id: "vendor-session".into(),
+                        tool_call_id: Some("call-3".into()),
+                    },
+                    title: "Approve operation".into(),
+                    description: Some("Review its scope".into()),
+                    subject: subject.map(Box::new),
+                    options: [
+                        Kind::AllowOnce,
+                        Kind::AllowAlways,
+                        Kind::RejectOnce,
+                        Kind::RejectAlways,
+                        Kind::Unknown,
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, kind)| ExternalPermissionOption {
+                        id: format!("option-{index}"),
+                        label: format!("Option {index}"),
+                        kind,
+                    })
+                    .collect(),
+                }),
+            },
+        };
+        assert_eq!(
+            decode_pending_input(encode_pending_input(pending.clone())).unwrap(),
+            pending
+        );
+    }
+}
+
+#[test]
+fn external_permission_selection_and_cancellation_survive_protobuf() {
+    for response in [
+        talos_types::ExternalPermissionResponse::SelectedOption {
+            option_id: "allow-3".into(),
+        },
+        talos_types::ExternalPermissionResponse::Cancelled,
+    ] {
+        let content = AgentUserContent::UserActionResponse {
+            action_id: "permission-3".into(),
+            response: talos_types::UserActionResponse::ExternalPermission(response),
+        };
+        assert_eq!(
+            decode_user_content(encode_user_content(content.clone())).unwrap(),
+            content
+        );
+    }
+}
+
+#[test]
 fn reasoning_token_breakdown_survives_agent_metrics_protobuf() {
     for reasoning_tokens in [None, Some(0), Some(4)] {
         let metrics = AgentRunMetrics {
@@ -180,6 +405,7 @@ fn waiting_and_failed_settlements_keep_business_result_and_user_action() {
         occurred_at: 3,
         payload: AgentEventPayload::WaitingForInput(AgentPendingInput::UserAction {
             action: PendingUserAction {
+                external_scope: None,
                 action_id: "action-1".into(),
                 call_id: "call-1".into(),
                 item_id: None,
@@ -252,4 +478,107 @@ fn maximum_reasoning_selection_preserves_its_wire_value() {
     let wire = encode_model_selection(selection.clone());
     assert_eq!(wire.reasoning_effort, Some(5));
     assert_eq!(decode_model_selection(Some(wire)).unwrap(), selection);
+}
+
+#[test]
+fn authoritative_text_snapshots_survive_protobuf_including_empty_replacements() {
+    use prost::Message;
+    for text in ["corrected text", ""] {
+        let event = AgentEvent {
+            identity: AgentTurnRef::new("session-1", "turn-1"),
+            sequence: 4,
+            occurred_at: 100,
+            payload: AgentEventPayload::MessageBlockDelta(
+                talos_agent_api::AgentMessageBlockDelta {
+                    message_id: "message-1".into(),
+                    block_id: "block-1".into(),
+                    delta: talos_agent_api::AgentMessageBlockDeltaContent::TextSnapshot(
+                        text.into(),
+                    ),
+                },
+            ),
+        };
+        let bytes = encode_event(event.clone()).unwrap().encode_to_vec();
+        let decoded = agent_pb::AgentEvent::decode(bytes.as_slice()).unwrap();
+        assert_eq!(decode_event(decoded).unwrap(), event);
+    }
+}
+
+#[test]
+fn rich_output_blocks_and_tool_file_references_survive_typed_protobuf() {
+    use prost::Message;
+    use talos_agent_api::{AgentAttachment, AgentAttachmentRole, AgentResourceReference};
+    for role in [
+        AgentAttachmentRole::User,
+        AgentAttachmentRole::Assistant,
+        AgentAttachmentRole::Reasoning,
+    ] {
+        for content in [
+            AgentMessageBlockContent::Attachment(AgentAttachment {
+                file_id: "managed-file".into(),
+                mime_type: "audio/wav".into(),
+                label: "Recording".into(),
+                role,
+            }),
+            AgentMessageBlockContent::ResourceReference(AgentResourceReference {
+                uri: "resource://document/42".into(),
+                mime_type: Some("text/plain".into()),
+                title: Some("Retained resource".into()),
+                role,
+            }),
+        ] {
+            let expected = block("output", content);
+            let bytes = encode_block(expected.clone()).unwrap().encode_to_vec();
+            assert_eq!(
+                decode_block(agent_pb::MessageBlock::decode(bytes.as_slice()).unwrap()).unwrap(),
+                expected
+            );
+        }
+    }
+    for item in [
+        TalosContentItem::File {
+            file_id: "managed-file".into(),
+            mime_type: "application/octet-stream".into(),
+            label: "Data".into(),
+        },
+        TalosContentItem::ExternalResourceRef {
+            uri: "resource://document/42".into(),
+            mime_type: Some("text/plain".into()),
+            title: Some("Document".into()),
+        },
+    ] {
+        assert_eq!(
+            decode_tool_content(encode_tool_content(item.clone()).unwrap()).unwrap(),
+            item
+        );
+    }
+}
+
+#[test]
+fn local_action_external_scope_remains_nullable_and_remote_scope_survives_protobuf() {
+    let action = PendingUserAction {
+        external_scope: Some(Box::new(talos_types::ExternalInteractionScope::Session {
+            session_id: "native-child".into(),
+            tool_call_id: Some("native-call".into()),
+        })),
+        action_id: "native-approval".into(),
+        call_id: "native-call".into(),
+        item_id: None,
+        state: UserActionState::Pending,
+        params: UserActionParams::DynamicToolResult(talos_types::DynamicToolResultParams {
+            tool_name: "Host tool".into(),
+        }),
+    };
+    assert_eq!(
+        decode_action(encode_action(action.clone())).unwrap(),
+        action
+    );
+    let local = PendingUserAction {
+        external_scope: None,
+        ..action
+    };
+    assert_eq!(
+        serde_json::to_value(local).unwrap()["externalScope"],
+        serde_json::Value::Null
+    );
 }

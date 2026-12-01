@@ -774,6 +774,7 @@ async fn insert_pending_dynamic_action(store: &DatabaseSessionStore, item_id: Op
 
 fn pending_dynamic_action_events(item_id: Option<&str>) -> Vec<CanonicalAgentEvent> {
     let pending_action = PendingUserAction {
+        external_scope: None,
         action_id: "action-1".to_string(),
         call_id: "call-1".to_string(),
         item_id: item_id.map(str::to_string),
@@ -863,6 +864,7 @@ fn canonical_pending_action_events(
 
 fn pending_sandbox_approval_events() -> Vec<CanonicalAgentEvent> {
     let pending_action = PendingUserAction {
+        external_scope: None,
         action_id: "action-1".to_string(),
         call_id: "call-1".to_string(),
         item_id: Some("tool-original".to_string()),

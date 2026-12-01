@@ -1,8 +1,9 @@
 use agent_pb as pb;
 use talos_agent_api::{
-    AgentAssistantText, AgentAssistantTextPhase, AgentExecutionSummary, AgentMessage,
-    AgentMessageBlock, AgentMessageBlockContent, AgentMessageBlockStatus, AgentMessageRole,
-    AgentMessageStatus, AgentReasoning, AgentToolCall, AgentToolCallArguments, AgentToolProgress,
+    AgentAssistantText, AgentAssistantTextPhase, AgentAttachment, AgentAttachmentRole,
+    AgentExecutionSummary, AgentMessage, AgentMessageBlock, AgentMessageBlockContent,
+    AgentMessageBlockStatus, AgentMessageRole, AgentMessageStatus, AgentReasoning,
+    AgentResourceReference, AgentToolCall, AgentToolCallArguments, AgentToolProgress,
     AgentToolResult,
 };
 use talos_error::TalosResult;
@@ -64,26 +65,18 @@ pub fn encode_block(value: AgentMessageBlock) -> TalosResult<pb::MessageBlock> {
                     text: value.text,
                 })
             }
+            AgentMessageBlockContent::Attachment(value) => {
+                Content::Attachment(encode_attachment(value))
+            }
+            AgentMessageBlockContent::ResourceReference(value) => {
+                Content::ResourceReference(encode_resource_reference(value))
+            }
             AgentMessageBlockContent::ToolCall(value) => {
                 Content::ToolCall(encode_tool_call(value)?)
             }
-            AgentMessageBlockContent::ToolResult(value) => Content::ToolResult(pb::ToolResult {
-                metrics: value.metrics.map(|m| pb::ToolExecutionMetrics {
-                    queued_at_ms: m.queued_at_ms,
-                    started_at_ms: m.started_at_ms,
-                    finished_at_ms: m.finished_at_ms,
-                    queue_duration_ms: m.queue_duration_ms,
-                    execution_duration_ms: m.execution_duration_ms,
-                }),
-                call_id: value.call_id,
-                tool_name: value.tool_name,
-                content: value
-                    .content
-                    .into_iter()
-                    .map(encode_tool_content)
-                    .collect::<TalosResult<_>>()?,
-                is_error: value.is_error,
-            }),
+            AgentMessageBlockContent::ToolResult(value) => {
+                Content::ToolResult(encode_tool_result(value)?)
+            }
             AgentMessageBlockContent::ExecutionSummary(value) => {
                 Content::ExecutionSummary(value.text)
             }
@@ -110,24 +103,16 @@ pub fn decode_block(value: pb::MessageBlock) -> TalosResult<AgentMessageBlock> {
                 text: value.text,
             })
         }
+        Content::Attachment(value) => {
+            AgentMessageBlockContent::Attachment(decode_attachment(value)?)
+        }
+        Content::ResourceReference(value) => {
+            AgentMessageBlockContent::ResourceReference(decode_resource_reference(value)?)
+        }
         Content::ToolCall(value) => AgentMessageBlockContent::ToolCall(decode_tool_call(value)?),
-        Content::ToolResult(value) => AgentMessageBlockContent::ToolResult(AgentToolResult {
-            metrics: value.metrics.map(|m| talos_types::ToolExecutionMetrics {
-                queued_at_ms: m.queued_at_ms,
-                started_at_ms: m.started_at_ms,
-                finished_at_ms: m.finished_at_ms,
-                queue_duration_ms: m.queue_duration_ms,
-                execution_duration_ms: m.execution_duration_ms,
-            }),
-            call_id: value.call_id,
-            tool_name: value.tool_name,
-            content: value
-                .content
-                .into_iter()
-                .map(decode_tool_content)
-                .collect::<TalosResult<_>>()?,
-            is_error: value.is_error,
-        }),
+        Content::ToolResult(value) => {
+            AgentMessageBlockContent::ToolResult(decode_tool_result(value)?)
+        }
         Content::ExecutionSummary(text) => {
             AgentMessageBlockContent::ExecutionSummary(AgentExecutionSummary { text })
         }
@@ -292,6 +277,102 @@ fn decode_block_status(value: i32) -> TalosResult<AgentMessageBlockStatus> {
         Ok(pb::BlockStatus::Completed) => Ok(AgentMessageBlockStatus::Completed),
         Ok(pb::BlockStatus::Failed) => Ok(AgentMessageBlockStatus::Failed),
         Ok(pb::BlockStatus::Cancelled) => Ok(AgentMessageBlockStatus::Cancelled),
+        _ => Err(invalid()),
+    }
+}
+
+pub fn encode_tool_result(value: AgentToolResult) -> TalosResult<pb::ToolResult> {
+    Ok(pb::ToolResult {
+        metrics: value.metrics.map(|m| pb::ToolExecutionMetrics {
+            queued_at_ms: m.queued_at_ms,
+            started_at_ms: m.started_at_ms,
+            finished_at_ms: m.finished_at_ms,
+            queue_duration_ms: m.queue_duration_ms,
+            execution_duration_ms: m.execution_duration_ms,
+        }),
+        call_id: value.call_id,
+        tool_name: value.tool_name,
+        content: value
+            .content
+            .into_iter()
+            .map(encode_tool_content)
+            .collect::<TalosResult<_>>()?,
+        is_error: value.is_error,
+    })
+}
+
+pub fn decode_tool_result(value: pb::ToolResult) -> TalosResult<AgentToolResult> {
+    Ok(AgentToolResult {
+        metrics: value.metrics.map(|m| talos_types::ToolExecutionMetrics {
+            queued_at_ms: m.queued_at_ms,
+            started_at_ms: m.started_at_ms,
+            finished_at_ms: m.finished_at_ms,
+            queue_duration_ms: m.queue_duration_ms,
+            execution_duration_ms: m.execution_duration_ms,
+        }),
+        call_id: value.call_id,
+        tool_name: value.tool_name,
+        content: value
+            .content
+            .into_iter()
+            .map(decode_tool_content)
+            .collect::<TalosResult<_>>()?,
+        is_error: value.is_error,
+    })
+}
+
+pub fn encode_attachment(value: AgentAttachment) -> pb::AgentAttachment {
+    pb::AgentAttachment {
+        file_id: value.file_id,
+        mime_type: value.mime_type,
+        label: value.label,
+        role: encode_attachment_role(value.role),
+    }
+}
+pub fn decode_attachment(value: pb::AgentAttachment) -> TalosResult<AgentAttachment> {
+    if value.file_id.trim().is_empty() || value.mime_type.trim().is_empty() {
+        return Err(invalid());
+    }
+    Ok(AgentAttachment {
+        file_id: value.file_id,
+        mime_type: value.mime_type,
+        label: value.label,
+        role: decode_attachment_role(value.role)?,
+    })
+}
+pub fn encode_resource_reference(value: AgentResourceReference) -> pb::AgentResourceReference {
+    pb::AgentResourceReference {
+        uri: value.uri,
+        mime_type: value.mime_type,
+        title: value.title,
+        role: encode_attachment_role(value.role),
+    }
+}
+pub fn decode_resource_reference(
+    value: pb::AgentResourceReference,
+) -> TalosResult<AgentResourceReference> {
+    if value.uri.trim().is_empty() {
+        return Err(invalid());
+    }
+    Ok(AgentResourceReference {
+        uri: value.uri,
+        mime_type: value.mime_type,
+        title: value.title,
+        role: decode_attachment_role(value.role)?,
+    })
+}
+fn encode_attachment_role(value: AgentAttachmentRole) -> i32 {
+    match value {
+        AgentAttachmentRole::User => 1,
+        AgentAttachmentRole::Assistant => 2,
+        AgentAttachmentRole::Reasoning => 3,
+    }
+}
+fn decode_attachment_role(value: i32) -> TalosResult<AgentAttachmentRole> {
+    match value {
+        1 => Ok(AgentAttachmentRole::User),
+        2 => Ok(AgentAttachmentRole::Assistant),
+        3 => Ok(AgentAttachmentRole::Reasoning),
         _ => Err(invalid()),
     }
 }

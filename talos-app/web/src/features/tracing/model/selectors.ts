@@ -63,6 +63,10 @@ export function blockText(block: API.AgentMessageBlock): string {
       return c.data.type === "text"
         ? c.data.text
         : JSON.stringify(c.data, null, 2);
+    case "attachment":
+      return `${c.data.role}\n${c.data.label}\n${c.data.fileId}\n${c.data.mimeType}`;
+    case "resourceReference":
+      return [c.data.role, c.data.title, c.data.uri, c.data.mimeType].filter(Boolean).join("\n");
     case "toolCall":
       return `${c.data.name}\n${toolArgumentsText(c.data.arguments)}\n${c.data.progress.map((p) => `[${p.kind} · ${p.occurredAt}] ${p.text}`).join("\n")}`;
     case "toolResult":

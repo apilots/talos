@@ -30,9 +30,10 @@ AgentProvider SPI
     +-- creates one in-memory AgentSession per Talos Session
     |
     +-- KernelAgentProvider [current] -> KernelAgentSession -> Agent Kernel
-    +-- CodexAgentProvider [planned]
-    +-- ClaudeCodeAgentProvider [planned]
-    `-- PiAgentProvider [planned]
+    +-- CodexAgentProvider -> shared ACP runtime -> codex acp
+    +-- AntigravityAgentProvider -> shared ACP runtime -> agy acp
+    +-- PiAgentProvider -> shared ACP runtime -> pi-acp
+    `-- ClaudeCodeAgentProvider [planned]
     |
     v
 Agent progress + unique settlement
@@ -91,17 +92,70 @@ The Worker also accepts `agent.agents[].provider.type` values `codex`,
 `antigravity`, and `pi`. The selected Worker must have the corresponding
 `codex acp`, `agy acp`, or `pi-acp` executable available on its PATH.
 Use a trusted Worker with the vendor's local login already set up. ACP runs
-with the Worker process's user and environment. These providers require the
-Full Access Session permission mode and decline ACP permission requests until
-Talos can route them through its UserAction flow. The provider owns its model
-and vendor billing. Server routing uses the existing Agent deployment ID.
+with the Worker process's user and environment. The external Agent owns its
+native model, sandbox/mode, and vendor billing. Talos permission settings govern
+Talos-hosted tools; they do not reconfigure a vendor mode by guessing its labels.
+Model and reasoning choices propagate only through exact advertised option IDs.
+Server routing retains the existing Agent deployment and Session ownership.
 
-ACP Providers share one stdio runtime using the official ACP Rust SDK. It prefers
-v2 and supports v1 peers through SDK negotiation. The Worker persists the vendor
-session binding and keeps Talos history in its execution journal. Reconnection
-uses v2 resume and replay completion or v1 load when the peer advertises it.
-Neither operation resends a previous user prompt. Clearing a Talos Session
-releases its provider binding so the next Turn opens a fresh vendor session.
+ACP Providers share one stdio runtime using the official ACP Rust SDK 5.6.1. It
+prefers preview v2 and negotiates v1 fallback. Worker state holds the private
+vendor-session binding and a bounded current Session activity snapshot. Each
+authorized revision replaces the previous snapshot in the same generation;
+canonical Turn history retains its existing journal. Resume
+waits for v2 replay completion; v1 load requires the peer's advertised capability.
+Neither operation re-sends an earlier prompt. Clear removes the Talos binding so
+the next Turn opens a fresh external session; it does not delete vendor history.
+A resumable external conversation is distinct from a durable in-flight request.
+Disconnected interactions become execution-unknown rather than being replayed.
+
+Session activity owns root/native-child messages, tools, terminal bytes, plans,
+notices, compaction, usage and independent interaction requests. Foreground idle
+or cancellation does not cancel the reported background entities. Per-entity
+cancellation validates the owner, generation, native scope and advertised
+capability. An acknowledgement is a request receipt; only a later Agent update
+confirms completion. Native child cancellation stops its foreground, while its
+surviving tools and terminals remain individually controllable. Public read,
+cancel and interaction-response paths use the existing HTTP/AppServer/SDK and
+Worker RPC routes. Web and TUI expose requests; noninteractive CLI execution
+reports external input requirements without granting them automatically.
+
+Permissions preserve the original subject, tool patch and exact option IDs.
+Forms and URL interactions use typed actions, including decline/cancel, original
+scope, and independent URL completion. Multiple requests can coexist while the
+Turn continues receiving output. Incoming request cancellation dismisses the
+exact action. Media inputs use the authorized AttachmentReader; media outputs
+enter the existing FileService before messages retain only managed references.
+Unsupported media or unadvertised optional content is rejected explicitly.
+
+Negotiated native MCP-over-ACP exposes the existing Worker tool executor, plugin
+MCP runtime and original authorization policy. Credentials remain with their
+existing Worker owners. Host execution requires an announced tool scope owned
+by the current admitted invocation; native children inherit their original
+invocation. Old/background entities cannot acquire a later Turn's resource
+loan. A foreground admission ending revokes that loan; it does not claim the
+external Agent's independent background work ended. Tool questions, sandbox
+approvals and dynamic results use the same typed Session interaction path.
+
+Worker trusted-context sources reuse existing bootstrap precedence/budgets,
+User Workspace Memory and enabled skill metadata. The adapter appends the
+snapshot to the vendor prompt only with negotiated system-prompt support and
+requires declared support for each requested additional directory. Missing
+required context capabilities fail before Session setup. This is not a skill installation
+API or a live system-prompt replacement. Native skill references require an
+exact advertised host-file identity. Title generation and automatic shared-memory
+reflection use the existing Worker auxiliary-model owner for all providers and
+record its actual usage separately from vendor metrics.
+
+Explicit Kernel compaction, arbitrary waiting-Turn checkpoint restoration and
+client-owned interactive terminal operations have no equivalent native ACP v2
+operation. The SPI returns explicit unsupported results where applicable.
+Dream Memory remains Kernel-owned: its current canonical memory-context
+projection has no cross-provider contract, and external providers reject it
+before invoking a model. Native session administration/authentication features
+outside the current Talos management contract are not inferred from local clear
+or metadata operations. These are product integration limits, not claims that
+ACP lacks those methods.
 
 Host shutdown first stops product scheduling and new admission. The owning
 Worker stops its local Harness execution and joins its execution recorders while

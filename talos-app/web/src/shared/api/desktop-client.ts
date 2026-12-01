@@ -122,6 +122,12 @@ export function createDesktopTalosClient(
         client.clearSession(request),
       activeTurn: (request: Parameters<TalosWebClient["sessions"]["activeTurn"]>[0]) =>
         client.getActiveTurn(request),
+      activity: (request: Parameters<TalosWebClient["sessions"]["activity"]>[0]) =>
+        client.getSessionActivity(request),
+      cancelActivity: (request: Parameters<TalosWebClient["sessions"]["cancelActivity"]>[0]) =>
+        client.cancelSessionActivity(request),
+      respondActivity: (request: Parameters<TalosWebClient["sessions"]["respondActivity"]>[0]) =>
+        client.respondSessionActivity(request),
       history: (
         request: Parameters<TalosWebClient["sessions"]["history"]>[0],
       ) =>

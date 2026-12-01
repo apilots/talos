@@ -2,6 +2,67 @@
 use super::*;
 
 #[tokio::test]
+async fn session_activity_read_and_cancel_require_product_session_ownership() {
+    let (service, _store) = test_application(
+        Arc::new(TestAgentExecution {
+            mode: TestAgentExecutionMode::Accepted,
+        }),
+        configured_test_config(),
+    )
+    .await;
+    service
+        .create_session(
+            &Actor::regular("activity-owner"),
+            create_session_params("owned-activity", request_source(), None),
+        )
+        .await
+        .unwrap();
+    let other = Actor::regular("another-user");
+    let read = service
+        .read_session_activity(
+            &other,
+            talos_agent_api::SessionActivityRequest {
+                session_id: "owned-activity".into(),
+            },
+        )
+        .await
+        .unwrap_err();
+    let cancel = service
+        .cancel_session_activity(
+            &other,
+            talos_agent_api::CancelSessionActivityRequest {
+                session_id: "owned-activity".into(),
+                generation: 0,
+                target: talos_agent_api::AgentActivityTarget::Terminal {
+                    scope: talos_agent_api::AgentActivityScope::Root,
+                    terminal_id: "terminal-1".into(),
+                },
+            },
+        )
+        .await
+        .unwrap_err();
+    let response = service
+        .respond_session_activity(
+            &other,
+            talos_agent_api::RespondSessionActivityRequest {
+                session_id: "owned-activity".into(),
+                generation: 0,
+                action_id: "permission-1".into(),
+                response: talos_types::UserActionResponse::ExternalPermission(
+                    talos_types::ExternalPermissionResponse::Cancelled,
+                ),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        read.is_code(talos_error::ErrorCode::ResourceNotFound)
+            && cancel.is_code(talos_error::ErrorCode::ResourceNotFound)
+            && response.is_code(talos_error::ErrorCode::ResourceNotFound)
+    );
+}
+
+#[tokio::test]
 async fn product_ownership_rejects_personal_worker_without_relay_scope() {
     let (service, store) = test_application(
         Arc::new(TestAgentExecution {

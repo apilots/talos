@@ -570,7 +570,7 @@ fn build_static_prefix_sections(
     Ok((sections, diagnostics))
 }
 
-fn build_bootstrap_payload(
+pub(crate) fn build_bootstrap_payload(
     file: &WorkspaceBootstrapFile,
     per_file_limit: usize,
 ) -> (String, BootstrapFileDiagnostic) {

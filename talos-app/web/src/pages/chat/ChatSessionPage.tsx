@@ -178,6 +178,7 @@ export function ChatSessionContent({ sessionId, talo }: {
           <TaloConsole initialInstance={instance} sessionId={sessionId} actionRequest={taloAction} />
         ) : null}
         <ChatSessionTimeline
+          sessionId={sessionId}
           blocks={blocks}
           canRetryResponse={canRetryResponse}
           contentRef={autoScroll.contentRef}

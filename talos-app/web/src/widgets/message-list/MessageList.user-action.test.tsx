@@ -67,7 +67,7 @@ describe("MessageList user actions", () => {
         emptyDetail=""
         emptyTitle=""
         pendingUserAction={{
-          actionId: "action-1",
+          externalScope: null, actionId: "action-1",
           itemId: "tool-target",
           callId: "call-shared",
           state: "pending",

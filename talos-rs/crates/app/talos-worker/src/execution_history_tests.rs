@@ -253,7 +253,34 @@ async fn worker_restart_settles_only_its_own_unfinished_execution() {
         .await
         .unwrap();
     admit_turn(&store, &scope(), 0, 10, false).await;
+    store
+        .append_activity(
+            &scope(),
+            0,
+            talos_agent_api::AgentSessionActivity {
+                connection: talos_agent_api::AgentSessionConnectionState::Connected,
+                foreground: talos_agent_api::AgentForegroundState::Running,
+                ..Default::default()
+            },
+            100,
+        )
+        .await
+        .unwrap();
     recover_interrupted(&store).await.unwrap();
+    let activity = store
+        .activity_snapshot(&scope())
+        .await
+        .unwrap()
+        .unwrap()
+        .activity;
+    assert_eq!(
+        activity.connection,
+        talos_agent_api::AgentSessionConnectionState::Disconnected
+    );
+    assert_eq!(
+        activity.foreground,
+        talos_agent_api::AgentForegroundState::Running
+    );
     let terminal = store.terminal_events("session-1", None, 256).await.unwrap();
     assert!(
         matches!(&terminal[0].1.payload,AgentEventPayload::TurnFailed(failed) if failed.error.code==ErrorCode::Cancelled)

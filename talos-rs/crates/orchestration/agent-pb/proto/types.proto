@@ -334,7 +334,78 @@ message ActionResponse { string action_id = 1; UserActionResponse response = 2; 
 message DynamicToolResult { string output = 1; bool success = 2; }
 message QuestionAnswer { oneof answer { string option_id = 1; string text = 2; } }
 message UserActionResponse {
-  oneof response { DynamicToolResult dynamic_tool_result = 1; QuestionAnswer question = 2; ApprovalDecision sandbox_approval = 3; }
+  oneof response { DynamicToolResult dynamic_tool_result = 1; QuestionAnswer question = 2; ApprovalDecision sandbox_approval = 3; ExternalPermissionResponse external_permission = 4; ExternalFormResponse external_form = 5; ExternalUrlResponse external_url = 6; }
+}
+message ExternalPermissionCancelled {}
+message ExternalPermissionResponse {
+  oneof response { string option_id = 1; ExternalPermissionCancelled cancelled = 2; }
+}
+enum ExternalPermissionOptionKind {
+  EXTERNAL_PERMISSION_OPTION_KIND_UNSPECIFIED = 0;
+  EXTERNAL_PERMISSION_OPTION_KIND_ALLOW_ONCE = 1;
+  EXTERNAL_PERMISSION_OPTION_KIND_ALLOW_ALWAYS = 2;
+  EXTERNAL_PERMISSION_OPTION_KIND_REJECT_ONCE = 3;
+  EXTERNAL_PERMISSION_OPTION_KIND_REJECT_ALWAYS = 4;
+  EXTERNAL_PERMISSION_OPTION_KIND_UNKNOWN = 5;
+}
+message ExternalPermissionOption { string id = 1; string label = 2; ExternalPermissionOptionKind kind = 3; }
+message ExternalPermissionTool { string call_id = 1; optional string title = 2; }
+message ExternalPermissionCommand {
+  string command = 1; string cwd = 2; optional string tool_call_id = 3; optional string terminal_id = 4;
+}
+message ExternalPermissionSubject {
+  oneof subject { ExternalPermissionTool tool_call = 1; ExternalPermissionCommand command = 2; string other_kind = 3; }
+}
+message ExternalPermission {
+  string title = 1; optional string description = 2; ExternalPermissionSubject subject = 3;
+  repeated ExternalPermissionOption options = 4;
+  ExternalInteractionScope scope = 5;
+}
+message ExternalOperationScope { string operation_id = 1; }
+message ExternalSessionScope { string session_id = 1; optional string tool_call_id = 2; }
+message ExternalInteractionScope {
+  oneof scope { ExternalSessionScope session = 1; ExternalOperationScope operation = 2; }
+}
+message ExternalDecimalNumber { string value = 1; }
+message ExternalStringValues { repeated string values = 1; }
+message ExternalFormChoice { string value = 1; optional string title = 2; optional string description = 3; }
+message ExternalFormChoices { repeated ExternalFormChoice values = 1; }
+enum ExternalStringFormat {
+  EXTERNAL_STRING_FORMAT_UNSPECIFIED = 0;
+  EXTERNAL_STRING_FORMAT_EMAIL = 1;
+  EXTERNAL_STRING_FORMAT_URI = 2;
+  EXTERNAL_STRING_FORMAT_DATE = 3;
+  EXTERNAL_STRING_FORMAT_DATE_TIME = 4;
+}
+message ExternalStringField {
+  optional string default = 1; optional uint32 min_length = 2; optional uint32 max_length = 3;
+  optional ExternalStringFormat format = 4; ExternalStringValues enum_values = 5; ExternalFormChoices one_of = 6;
+}
+message ExternalNumberField { ExternalDecimalNumber default = 1; ExternalDecimalNumber minimum = 2; ExternalDecimalNumber maximum = 3; }
+message ExternalIntegerField { optional int64 default = 1; optional int64 minimum = 2; optional int64 maximum = 3; }
+message ExternalBooleanField { optional bool default = 1; }
+message ExternalMultiSelectField { ExternalStringValues default = 1; optional uint64 min_items = 2; optional uint64 max_items = 3; repeated ExternalFormChoice options = 4; }
+message ExternalFormField {
+  string name = 1; optional string title = 2; optional string description = 3; bool required = 4;
+  oneof kind { ExternalStringField string = 5; ExternalNumberField number = 6; ExternalIntegerField integer = 7; ExternalBooleanField boolean = 8; ExternalMultiSelectField multi_select = 9; }
+}
+message ExternalForm {
+  string message = 1; optional string title = 2; optional string description = 3;
+  ExternalInteractionScope scope = 4; repeated ExternalFormField fields = 5;
+}
+message ExternalFormValue { oneof value { string string = 1; ExternalDecimalNumber number = 2; int64 integer = 3; bool boolean = 4; ExternalStringValues multi_select = 5; } }
+message ExternalFormEntry { string name = 1; ExternalFormValue value = 2; }
+message ExternalFormContent { repeated ExternalFormEntry entries = 1; }
+message ExternalInteractionEmpty {}
+message ExternalFormResponse {
+  oneof response { ExternalFormContent accept = 1; ExternalInteractionEmpty decline = 2; ExternalInteractionEmpty cancelled = 3; }
+}
+message ExternalUrl { string message = 1; string url = 2; string elicitation_id = 3; ExternalInteractionScope scope = 4; }
+enum ExternalUrlResponse {
+  EXTERNAL_URL_RESPONSE_UNSPECIFIED = 0;
+  EXTERNAL_URL_RESPONSE_ACCEPT = 1;
+  EXTERNAL_URL_RESPONSE_DECLINE = 2;
+  EXTERNAL_URL_RESPONSE_CANCELLED = 3;
 }
 message QuestionOption { string id = 1; string label = 2; string description = 3; }
 message Question { string header = 1; string question = 2; repeated QuestionOption options = 3; }
@@ -347,7 +418,8 @@ message SandboxApproval {
 }
 message PendingUserAction {
   string action_id = 1; string call_id = 2; optional string item_id = 3; UserActionState state = 4;
-  oneof params { string dynamic_tool_name = 5; Question question = 6; SandboxApproval sandbox_approval = 7; }
+  ExternalInteractionScope external_scope = 11;
+  oneof params { string dynamic_tool_name = 5; Question question = 6; SandboxApproval sandbox_approval = 7; ExternalPermission external_permission = 8; ExternalForm external_form = 9; ExternalUrl external_url = 10; }
 }
 message PendingMessage { string action_id = 1; string prompt = 2; }
 message PendingInput { oneof input { PendingMessage message = 1; PendingUserAction user_action = 2; } }
@@ -361,6 +433,7 @@ message MessageBlock {
     UserContent user_content = 10; string reasoning = 11; AssistantText assistant_text = 12;
     ToolCall tool_call = 13; ToolResult tool_result = 14; string execution_summary = 15;
     ContextCompaction context_compaction = 16; SystemNotice system_notice = 17;
+    AgentAttachment attachment = 18; AgentResourceReference resource_reference = 19;
   }
 }
 message AssistantText { AssistantPhase phase = 1; string text = 2; }
@@ -405,11 +478,26 @@ message ToolContent {
     FileRead file_read = 4; Diff diff = 5; SearchResults search_results = 6;
     BashOutput bash_output = 7; WebReference web_reference = 8; Image image = 9;
     ArtifactRef artifact_ref = 10; McpResourceRef mcp_resource_ref = 11; ToolContentProgress progress = 12;
+    OutputFile file = 13; ExternalResourceRef external_resource_ref = 14;
   }
 }
 message FileRead { string path = 1; uint64 offset = 2; uint64 limit = 3; optional uint64 total_lines = 4; string content = 5; bool truncated = 6; optional uint64 next_byte_offset = 7; }
 message Diff { repeated FileDiff files = 1; }
-message FileDiff { string path = 1; optional string old_path = 2; repeated DiffHunk hunks = 3; bool truncated = 4; }
+enum FileChangeOperation {
+  FILE_CHANGE_OPERATION_UNSPECIFIED = 0;
+  FILE_CHANGE_OPERATION_ADD = 1;
+  FILE_CHANGE_OPERATION_DELETE = 2;
+  FILE_CHANGE_OPERATION_MODIFY = 3;
+  FILE_CHANGE_OPERATION_MOVE = 4;
+  FILE_CHANGE_OPERATION_COPY = 5;
+}
+message FileDiff {
+  string path = 1;
+  optional string old_path = 2;
+  repeated DiffHunk hunks = 3;
+  bool truncated = 4;
+  optional FileChangeOperation operation = 5;
+}
 message DiffHunk {
   optional uint32 old_start = 1; optional uint32 old_lines = 2;
   optional uint32 new_start = 3; optional uint32 new_lines = 4; repeated DiffLine lines = 5;
@@ -466,6 +554,7 @@ message BlockDelta {
   oneof delta {
     string text = 3; AssistantPhase assistant_text_phase = 4; string tool_call_arguments_fragment = 5;
     ToolProgress tool_progress = 6; CompactionDelta context_compaction = 7;
+    string text_snapshot = 8;
   }
 }
 message TurnFailed { ApiError error = 1; bool retryable = 2; }
@@ -505,3 +594,9 @@ message AutomationTurnOrigin {
 message AutomationGoalOrigin { string goal_id = 1; uint64 objective_revision = 2; }
 message AutomationLoopOrigin { string loop_id = 1; string occurrence_id = 2; uint64 config_revision = 3; }
 message AutomationInputOrigin { string message_id = 1; AutomationTurnOrigin origin = 2; }
+
+enum AgentAttachmentRole { AGENT_ATTACHMENT_ROLE_UNSPECIFIED = 0; AGENT_ATTACHMENT_ROLE_USER = 1; AGENT_ATTACHMENT_ROLE_ASSISTANT = 2; AGENT_ATTACHMENT_ROLE_REASONING = 3; }
+message AgentAttachment { string file_id = 1; string mime_type = 2; string label = 3; AgentAttachmentRole role = 4; }
+message AgentResourceReference { string uri = 1; optional string mime_type = 2; optional string title = 3; AgentAttachmentRole role = 4; }
+message OutputFile { string file_id = 1; string mime_type = 2; string label = 3; }
+message ExternalResourceRef { string uri = 1; optional string mime_type = 2; optional string title = 3; }

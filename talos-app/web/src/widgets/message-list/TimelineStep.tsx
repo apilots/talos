@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { systemNoticeMessage } from "@/shared/i18n/systemNoticeMessage";
 import type { ChatTimelineItem } from "@/shared/types/ui";
+import { RichMessageContent } from "./ActivityRichContent";
 import { ContextCompactionTimelineItem } from "./context-compaction/ContextCompactionTimelineItem";
 import { TimelineRailRow } from "./TimelineRailRow";
 import { timelineToolStatus } from "./timelineDisplay";
@@ -54,6 +55,7 @@ export function TimelineStep({
       </TimelineRailRow>
     );
   }
+  if (item.kind === "rich_content") return <RichMessageContent content={item.content} />;
   const thinking = item.kind === "reasoning";
   const content = (
     <div data-process-step="true" data-timeline-item-key={itemKey} data-timeline-role={thinking ? "thinking" : "system"}>

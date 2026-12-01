@@ -8,7 +8,8 @@ use async_trait::async_trait;
 pub(crate) use bytes::Bytes;
 pub(crate) use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 pub(crate) use render_runtime::{
-    append_live_tool_progress, interactive_transcript_text, start_live_text, start_live_tool,
+    append_live_tool_progress, buffer_lines, interactive_transcript_text, start_live_text,
+    start_live_tool,
 };
 pub(crate) use std::path::PathBuf;
 use std::sync::Mutex;
@@ -30,6 +31,11 @@ impl MockGatewayClient {
     pub(crate) fn new() -> Self {
         Self {
             state: Arc::new(Mutex::new(MockGatewayState {
+                activity: None,
+                activity_read_failures_remaining: 0,
+                activity_responses: Vec::new(),
+                activity_cancellations: Vec::new(),
+                activity_cancel_failures_remaining: 0,
                 automation: None,
                 automation_reads: 0,
                 automation_requests: Vec::new(),
@@ -125,6 +131,42 @@ impl MockGatewayClient {
 
 #[async_trait]
 impl GatewayClient for MockGatewayClient {
+    async fn read_session_activity(
+        &self,
+        _session_id: &str,
+    ) -> TalosResult<Option<talos_sdk::AgentSessionActivityEvent>> {
+        let mut state = self.state.lock().unwrap();
+        if state.activity_read_failures_remaining > 0 {
+            state.activity_read_failures_remaining -= 1;
+            return Err(TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Activity observation is temporarily unavailable.",
+            ));
+        }
+        Ok(state.activity.clone())
+    }
+    async fn cancel_session_activity(
+        &self,
+        request: talos_sdk::CancelSessionActivityRequest,
+    ) -> TalosResult<()> {
+        let mut state = self.state.lock().unwrap();
+        state.activity_cancellations.push(request);
+        if state.activity_cancel_failures_remaining > 0 {
+            state.activity_cancel_failures_remaining -= 1;
+            return Err(TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Activity cancellation is temporarily unavailable.",
+            ));
+        }
+        Ok(())
+    }
+    async fn respond_session_activity(
+        &self,
+        request: talos_sdk::RespondSessionActivityRequest,
+    ) -> TalosResult<()> {
+        self.state.lock().unwrap().activity_responses.push(request);
+        Ok(())
+    }
     async fn session_automation(
         &self,
         request: talos_sdk::SessionAutomationReadRequest,

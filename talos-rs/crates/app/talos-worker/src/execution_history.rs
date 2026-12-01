@@ -145,6 +145,7 @@ impl KernelMemoryProgressStore for WorkerExecutionHistory {
 /// Recover only executions from a previous process after the host proved sole
 /// namespace ownership. No input is reissued and paused continuations stay intact.
 pub(crate) async fn recover_interrupted(store: &WorkerExecutionStore) -> AgentResult<()> {
+    store.recover_activity_connections().await?;
     loop {
         let interrupted = store.interrupted_executions().await?;
         if interrupted.is_empty() {

@@ -20,21 +20,31 @@ impl ToolImageStore for ToolImages {
             let actor = Actor::regular(user_id);
             let mut saved = Vec::new();
             for file in files {
-                saved.push(
-                    self.0
-                        .upload(
-                            &actor,
-                            FileUploadRequest {
-                                filename: file.filename,
-                                scope: FileScope::Personal,
-                                tags: vec!["browser".into()],
-                                metadata: Default::default(),
-                            },
-                            Box::pin(futures_util::stream::once(async move { Ok(file.bytes) })),
-                        )
-                        .await?
-                        .file,
-                );
+                let tag = match file.purpose {
+                    talos_types::ToolOutputFilePurpose::BrowserDownload => "browser",
+                    talos_types::ToolOutputFilePurpose::AgentOutput => "agent",
+                };
+                let request = FileUploadRequest {
+                    filename: file.filename,
+                    scope: FileScope::Personal,
+                    tags: vec![tag.into()],
+                    metadata: Default::default(),
+                };
+                let body = Box::pin(futures_util::stream::once(async move { Ok(file.bytes) }));
+                let response = match (file.purpose, file.mime_type) {
+                    (talos_types::ToolOutputFilePurpose::AgentOutput, Some(mime_type)) => {
+                        self.0
+                            .upload_agent_output(&actor, request, mime_type, body)
+                            .await?
+                    }
+                    (_, Some(mime_type)) => {
+                        self.0
+                            .upload_declared(&actor, request, mime_type, body)
+                            .await?
+                    }
+                    (_, None) => self.0.upload(&actor, request, body).await?,
+                };
+                saved.push(response.file);
             }
             Ok(saved)
         })

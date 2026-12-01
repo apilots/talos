@@ -1,6 +1,45 @@
 use super::*;
 
 impl AgentHarnessRpcAdapter {
+    pub(super) async fn cancel_owned_session_activity(
+        &self,
+        session: agent_protocol::AgentSessionContext,
+        generation: u64,
+        target: talos_agent_api::AgentActivityTarget,
+        coordinator: &str,
+    ) -> TalosResult<()> {
+        self.authorize_session_activity_mutation(&session, coordinator)?;
+        self.harness(&session.agent_id)?
+            .cancel_session_activity(session, generation, target)
+            .await
+    }
+
+    pub(super) fn authorize_session_activity_mutation(
+        &self,
+        session: &agent_protocol::AgentSessionContext,
+        coordinator: &str,
+    ) -> TalosResult<()> {
+        let marker = self.session_gate.read(session)?;
+        if marker.coordinator_id.as_deref() != Some(coordinator) {
+            return Err(super::session_gate::conflict());
+        }
+        Ok(())
+    }
+
+    pub(super) async fn respond_owned_session_activity(
+        &self,
+        session: agent_protocol::AgentSessionContext,
+        generation: u64,
+        action_id: String,
+        response: talos_types::UserActionResponse,
+        coordinator: &str,
+    ) -> TalosResult<()> {
+        self.authorize_session_activity_mutation(&session, coordinator)?;
+        self.harness(&session.agent_id)?
+            .respond_session_activity(session, generation, action_id, response)
+            .await
+    }
+
     pub(super) fn coordinator_id<'a>(
         &self,
         caller: Option<&'a pb::CoordinatorCallContext>,
@@ -165,6 +204,55 @@ impl LocalAgentHarness {
     }
 }
 impl AgentHarness for LocalAgentHarness {
+    fn respond_session_activity(
+        &self,
+        session: agent_protocol::AgentSessionContext,
+        generation: u64,
+        action_id: String,
+        response: talos_types::UserActionResponse,
+    ) -> crate::AgentFuture<'_, TalosResult<()>> {
+        Box::pin(async move {
+            let session = self.session(session)?;
+            self.adapter
+                .respond_owned_session_activity(
+                    session,
+                    generation,
+                    action_id,
+                    response,
+                    &self.coordinator_id,
+                )
+                .await
+        })
+    }
+
+    fn read_session_activity(
+        &self,
+        session: agent_protocol::AgentSessionContext,
+    ) -> crate::AgentFuture<'_, TalosResult<Option<talos_agent_api::AgentSessionActivityEvent>>>
+    {
+        Box::pin(async move {
+            let session = self.session(session)?;
+            self.adapter
+                .harness(&self.agent_id)?
+                .read_session_activity(session)
+                .await
+        })
+    }
+
+    fn cancel_session_activity(
+        &self,
+        session: agent_protocol::AgentSessionContext,
+        generation: u64,
+        target: talos_agent_api::AgentActivityTarget,
+    ) -> crate::AgentFuture<'_, TalosResult<()>> {
+        Box::pin(async move {
+            let session = self.session(session)?;
+            self.adapter
+                .cancel_owned_session_activity(session, generation, target, &self.coordinator_id)
+                .await
+        })
+    }
+
     fn read_execution_payload(
         &self,
         mut params: agent_protocol::AgentExecutionPayloadParams,

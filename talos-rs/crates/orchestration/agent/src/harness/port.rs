@@ -13,6 +13,75 @@ impl<P> AgentHarness for Harness<P>
 where
     P: AgentProvider,
 {
+    fn respond_session_activity(
+        &self,
+        context: AgentSessionContext,
+        generation: u64,
+        action_id: String,
+        response: talos_types::UserActionResponse,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(async move {
+            self.validate_agent_id(&context.agent_id)?;
+            self.inner
+                .execution_store
+                .activity_response_action(&context, generation, &action_id, &response)
+                .await?;
+            let cached = self
+                .inner
+                .sessions
+                .get(&context.session_id)
+                .ok_or_else(|| {
+                    talos_error::TalosError::new(
+                        talos_error::ErrorCode::ServiceUnavailable,
+                        "The external Agent interaction connection is unavailable",
+                    )
+                })?;
+            if cached.context != context {
+                return Err(talos_error::TalosError::new(
+                    talos_error::ErrorCode::PermissionDenied,
+                    "Session activity binding does not match the authorized scope",
+                ));
+            }
+            let session = cached.session.clone();
+            drop(cached);
+            crate::AgentSession::respond_activity(session.as_ref(), action_id, response).await
+        })
+    }
+
+    fn cancel_session_activity(
+        &self,
+        context: AgentSessionContext,
+        generation: u64,
+        target: talos_agent_api::AgentActivityTarget,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(async move {
+            self.validate_agent_id(&context.agent_id)?;
+            self.inner
+                .execution_store
+                .activity_cancel_target(&context, generation, &target)
+                .await?;
+            let cached = self
+                .inner
+                .sessions
+                .get(&context.session_id)
+                .ok_or_else(|| {
+                    talos_error::TalosError::new(
+                        talos_error::ErrorCode::ServiceUnavailable,
+                        "The external Agent activity connection is unavailable",
+                    )
+                })?;
+            if cached.context != context {
+                return Err(talos_error::TalosError::new(
+                    talos_error::ErrorCode::PermissionDenied,
+                    "Session activity binding does not match the authorized scope",
+                ));
+            }
+            let session = cached.session.clone();
+            drop(cached);
+            crate::AgentSession::cancel_activity(session.as_ref(), target).await
+        })
+    }
+
     fn start(&self, params: AgentRunParams) -> AgentFuture<'_, AgentResult<AgentRunExecution>> {
         Box::pin(Harness::start(self, params))
     }

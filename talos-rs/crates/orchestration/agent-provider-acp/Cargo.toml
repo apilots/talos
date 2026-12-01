@@ -8,10 +8,13 @@ repository.workspace = true
 description = "Shared ACP stdio implementation for Talos Agent Providers"
 
 [dependencies]
-agent-client-protocol = { version = "=5.6.1", features = ["process", "unstable_protocol_v2"] }
+agent-client-protocol = { version = "=5.6.1", features = ["process", "unstable_protocol_v2", "unstable_agent_skills", "unstable_end_turn_token_usage", "unstable_mcp_over_acp"] }
+futures-util = { workspace = true }
+base64 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+talos-logging = { workspace = true }
 talos-fs = { workspace = true }
 talos-agent = { workspace = true }
 talos-agent-api = { workspace = true }
@@ -19,12 +22,14 @@ talos-error = { workspace = true }
 talos-run-control = { workspace = true }
 talos-tools = { workspace = true }
 talos-types = { workspace = true }
+uuid = { workspace = true }
 tokio = { workspace = true }
 
 [lints]
 workspace = true
 
 [dev-dependencies]
+talos-llm-provider = { workspace = true }
 agent-protocol = { workspace = true }
 talos-config = { workspace = true }
 talos-store = { workspace = true }

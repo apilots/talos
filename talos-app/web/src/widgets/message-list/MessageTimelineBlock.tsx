@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { apiErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import type { ChatRenderBlock, ChatTimelineItem } from "@/shared/types/ui";
 import { Button } from "@/shared/ui/Button";
+import { RichMessageContent } from "./ActivityRichContent";
 import { CopyableBlock } from "./CopyableBlock";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { TimelineActivityGroup } from "./TimelineActivityGroup";
@@ -17,7 +18,7 @@ import { TurnMetricsFooter } from "./TurnMetricsFooter";
 import { groupTimelineItems, TIMELINE_PAGE_SIZE, timelineProcessTiming } from "./timelineDisplay";
 
 type TimelineBlock = Extract<ChatRenderBlock, { kind: "timeline" }>;
-type TimelineTextItem = Exclude<ChatTimelineItem, { kind: "tool_call" }>;
+type TimelineTextItem = Exclude<ChatTimelineItem, { kind: "tool_call" | "rich_content" }>;
 
 interface MessageTimelineBlockProps {
   block: TimelineBlock;
@@ -50,7 +51,8 @@ export function MessageTimelineBlock({
     (item) => item.kind !== "context_compaction" || item.trigger !== "user_requested",
   );
   const answers = items.filter(isFinalAnswer);
-  const processItems = items.filter((item) => !isFinalAnswer(item));
+  const richItems = items.filter((item) => item.kind === "rich_content");
+  const processItems = items.filter((item) => !isFinalAnswer(item) && item.kind !== "rich_content");
   const [inspectedTools, setInspectedTools] = useState<ReadonlySet<string>>(() => new Set());
   const rows = groupTimelineItems(processItems, inspectedTools);
   const [processExpanded, setProcessExpanded] = useState<boolean>();
@@ -145,6 +147,7 @@ export function MessageTimelineBlock({
           ) : null}
         </div>
       ) : null}
+      {richItems.map(item => <div className="space-y-1 px-1 py-2" key={item.itemId} data-timeline-item-key={`${block.id}:${item.itemId}`}><RichMessageContent content={item.content} /></div>)}
       {answers.map((item, index) => {
         const itemKey = `${block.id}:${item.itemId}`;
         return (

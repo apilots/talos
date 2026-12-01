@@ -724,3 +724,308 @@ fn dream_result() -> agent_protocol::DreamMemoryResult {
         },
     }
 }
+
+#[tokio::test]
+async fn registered_worker_preserves_idle_activity_and_targeted_cancellation_boundaries() {
+    use talos_agent_api::{
+        AgentActivityTarget, AgentBackgroundWork, AgentForegroundState, AgentSessionActivity,
+        AgentSessionChild, AgentSessionTerminal, AgentSessionTool, AgentSessionToolStatus,
+        AgentTerminalSize,
+    };
+    let (_directory, journal) = crate::harness::test_support::execution_store().await;
+    let provider = FakeProvider::new(FakeMode::Release);
+    let fixture = Connected::new(Arc::new(Harness::new(
+        TEST_AGENT_ID.into(),
+        provider.clone(),
+        journal.clone(),
+    )))
+    .await;
+    assert_eq!(
+        fixture
+            .client
+            .read_session_activity(session_params())
+            .await
+            .unwrap(),
+        None
+    );
+    let mut execution = fixture
+        .client
+        .start(run_params(
+            talos_agent_api::AgentTurnRef::new("session-1", "foreground"),
+            "message-1",
+        ))
+        .await
+        .unwrap();
+    execution.admission.permit.consume().await.unwrap();
+    provider.wait_started().await;
+    provider.release.notify_waiters();
+    while execution.events.recv().await.is_some() {}
+    assert!(matches!(
+        execution.settlement.recv().await.unwrap(),
+        AgentRunSettlement::Finished { .. }
+    ));
+    let mut scope = session_params();
+    scope.workspace.root = "/tmp/user-1".into();
+    let committed = journal
+        .append_activity(
+            &scope,
+            0,
+            AgentSessionActivity {
+                messages_truncated: false,
+                messages: Vec::new(),
+                connection: talos_agent_api::AgentSessionConnectionState::Connected,
+                presentation: Default::default(),
+                pending_actions: vec![talos_types::PendingUserAction {
+                    external_scope: None,
+                    action_id: "approval".into(),
+                    call_id: "child-tool".into(),
+                    item_id: None,
+                    state: talos_types::UserActionState::Pending,
+                    params: talos_types::UserActionParams::ExternalPermission(
+                        talos_types::ExternalPermissionParams {
+                            scope: talos_types::ExternalInteractionScope::Session {
+                                session_id: "child".into(),
+                                tool_call_id: Some("child-tool".into()),
+                            },
+                            title: "Approve child command".into(),
+                            description: None,
+                            subject: Some(Box::new(
+                                talos_types::ExternalPermissionSubject::ToolCall {
+                                    call_id: "child-tool".into(),
+                                    title: Some("Child tool".into()),
+                                },
+                            )),
+                            options: vec![talos_types::ExternalPermissionOption {
+                                id: "allow".into(),
+                                label: "Allow once".into(),
+                                kind: talos_types::ExternalPermissionOptionKind::AllowOnce,
+                            }],
+                        },
+                    ),
+                }],
+                foreground: AgentForegroundState::Idle,
+                background: Some(vec![
+                    AgentBackgroundWork::Terminal {
+                        terminal_id: "terminal".into(),
+                    },
+                    AgentBackgroundWork::ToolCall {
+                        tool_call_id: "watcher".into(),
+                    },
+                    AgentBackgroundWork::Child {
+                        session_id: "child".into(),
+                    },
+                ]),
+                tools: vec![AgentSessionTool {
+                    references: Vec::new(),
+                    locations: Vec::new(),
+                    tool_call_id: "watcher".into(),
+                    title: Some("Watcher".into()),
+                    status: AgentSessionToolStatus::Paused,
+                    cancellable: true,
+                    arguments: Some(talos_types::ToolArguments::new(
+                        serde_json::json!({ "path": "code.rs" }),
+                    )),
+                    result: Some(talos_agent_api::AgentToolResult {
+                        metrics: None,
+                        call_id: "watcher".into(),
+                        tool_name: "Watcher".into(),
+                        content: vec![talos_types::TalosContentItem::Text {
+                            text: "Background output".into(),
+                        }],
+                        is_error: false,
+                    }),
+                }],
+                terminals: vec![AgentSessionTerminal {
+                    terminal_id: "terminal".into(),
+                    command: Some("watch".into()),
+                    cwd: Some("/tmp/user-1".into()),
+                    output: vec![0xf0, 0x9f, 0xff, 0, 0x1b],
+                    output_truncated: true,
+                    exit_status: None,
+                    size: Some(AgentTerminalSize {
+                        columns: 120,
+                        rows: 40,
+                    }),
+                    cancellable: true,
+                }],
+                children: vec![AgentSessionChild {
+                    messages_truncated: false,
+                    presentation: Default::default(),
+                    parent_session_id: None,
+                    messages: Vec::new(),
+                    tools: Vec::new(),
+                    terminals: Vec::new(),
+                    background: None,
+                    session_id: "child".into(),
+                    title: Some("Research".into()),
+                    foreground: AgentForegroundState::Running,
+                    background_running: Some(false),
+                    cancellable: true,
+                }],
+            },
+            100,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture
+            .client
+            .read_session_activity(session_params())
+            .await
+            .unwrap(),
+        Some(committed)
+    );
+    assert_eq!(
+        fixture
+            .client
+            .read_session_execution_state(session_params())
+            .await
+            .unwrap()
+            .unwrap()
+            .active_turn,
+        None
+    );
+    let target = AgentActivityTarget::Terminal {
+        scope: talos_agent_api::AgentActivityScope::Root,
+        terminal_id: "terminal".into(),
+    };
+    assert!(fixture
+        .client
+        .cancel_session_activity(session_params(), 1, target.clone())
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::EventCursorExpired));
+    // The valid target reaches this Fake Provider's explicit unsupported result.
+    assert!(fixture
+        .client
+        .cancel_session_activity(session_params(), 0, target)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::InvalidRequest));
+    assert!(fixture
+        .client
+        .cancel_session_activity(
+            session_params(),
+            0,
+            AgentActivityTarget::ToolCall {
+                scope: talos_agent_api::AgentActivityScope::Root,
+                tool_call_id: "missing".into()
+            }
+        )
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
+    assert!(fixture
+        .client
+        .respond_session_activity(
+            session_params(),
+            1,
+            "approval".into(),
+            talos_types::UserActionResponse::ExternalPermission(
+                talos_types::ExternalPermissionResponse::Cancelled
+            ),
+        )
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::EventCursorExpired));
+    assert!(fixture
+        .client
+        .respond_session_activity(
+            session_params(),
+            0,
+            "missing".into(),
+            talos_types::UserActionResponse::ExternalPermission(
+                talos_types::ExternalPermissionResponse::Cancelled
+            ),
+        )
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
+    // This Fake Provider reports unsupported only after validating the exact action.
+    assert!(fixture
+        .client
+        .respond_session_activity(
+            session_params(),
+            0,
+            "approval".into(),
+            talos_types::UserActionResponse::ExternalPermission(
+                talos_types::ExternalPermissionResponse::SelectedOption {
+                    option_id: "allow".into()
+                }
+            ),
+        )
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::InvalidRequest));
+    let mut other_user = session_params();
+    other_user.workspace.user_id = "other-user".into();
+    assert!(fixture
+        .client
+        .read_session_activity(other_user)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::PermissionDenied));
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn another_valid_coordinator_can_read_but_cannot_cancel_idle_session_activity() {
+    let (_directory, journal) = crate::harness::test_support::execution_store().await;
+    let provider = FakeProvider::new(FakeMode::Release);
+    let fixture = Connected::new(Arc::new(Harness::new(
+        TEST_AGENT_ID.into(),
+        provider.clone(),
+        journal,
+    )))
+    .await;
+    let mut execution = fixture
+        .client
+        .start(run_params(
+            talos_agent_api::AgentTurnRef::new("session-1", "owned-foreground"),
+            "message-1",
+        ))
+        .await
+        .unwrap();
+    execution.admission.permit.consume().await.unwrap();
+    provider.wait_started().await;
+    provider.release.notify_waiters();
+    while execution.events.recv().await.is_some() {}
+    assert!(matches!(
+        execution.settlement.recv().await.unwrap(),
+        AgentRunSettlement::Finished { .. }
+    ));
+    let other = fixture
+        .client
+        .clone()
+        .with_coordinator_id(uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    assert_eq!(
+        other.read_session_activity(session_params()).await.unwrap(),
+        None
+    );
+    assert!(other
+        .cancel_session_activity(
+            session_params(),
+            0,
+            talos_agent_api::AgentActivityTarget::Terminal {
+                scope: talos_agent_api::AgentActivityScope::Root,
+                terminal_id: "terminal".into(),
+            }
+        )
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::Conflict));
+    assert!(other
+        .respond_session_activity(
+            session_params(),
+            0,
+            "approval".into(),
+            talos_types::UserActionResponse::ExternalPermission(
+                talos_types::ExternalPermissionResponse::Cancelled
+            ),
+        )
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::Conflict));
+    fixture.close().await;
+}

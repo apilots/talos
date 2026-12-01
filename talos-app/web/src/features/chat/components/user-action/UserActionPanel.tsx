@@ -6,6 +6,11 @@ import { useTranslation } from "react-i18next";
 
 import { QuestionPanel } from "./QuestionPanel";
 import { SandboxApprovalPanel } from "./SandboxApprovalPanel";
+import { ExternalPermissionPanel } from "./ExternalPermissionPanel";
+import { ExternalFormPanel } from "./ExternalFormPanel";
+import { ExternalUrlPanel } from "./ExternalUrlPanel";
+import { ExternalInteractionScope } from "./ExternalInteractionScope";
+import { ExternalToolResultPanel } from "./ExternalToolResultPanel";
 
 interface UserActionPanelProps {
   action: PendingUserAction;
@@ -24,6 +29,21 @@ export function UserActionPanel({
   const isActionable = action.state === "pending";
   let content;
   switch (action.params.type) {
+    case "externalForm":
+      content = <ExternalFormPanel key={action.actionId} disabled={disabled || !isActionable} error={error}
+        onSubmit={response => onSubmit({ type: "externalForm", response })} params={action.params.params} />;
+      break;
+    case "externalUrl":
+      content = <ExternalUrlPanel disabled={disabled || !isActionable} error={error}
+        onSubmit={response => onSubmit({ type: "externalUrl", response })} params={action.params.params} />;
+      break;
+    case "externalPermission":
+      content = (
+        <ExternalPermissionPanel disabled={disabled || !isActionable} error={error}
+          onSubmit={response => onSubmit({ type: "externalPermission", response })}
+          params={action.params.params} />
+      );
+      break;
     case "question":
       content = (
         <QuestionPanel
@@ -47,10 +67,15 @@ export function UserActionPanel({
       );
       break;
     case "dynamicToolResult":
-      return null;
+      if (!action.externalScope) return null;
+      content = <ExternalToolResultPanel key={action.actionId} disabled={disabled || !isActionable} error={error}
+        onSubmit={response => onSubmit({ type: "dynamicToolResult", response })} params={action.params.params} />;
+      break;
   }
   return (
     <>
+      {action.externalScope && action.params.type !== "externalPermission" && action.params.type !== "externalForm" && action.params.type !== "externalUrl"
+        ? <div className="mt-3 pl-4"><ExternalInteractionScope scope={action.externalScope} /></div> : null}
       {content}
       {!isActionable ? (
         <p className="mt-2 pl-4 text-[12px] text-muted" data-user-action-state={action.state}>

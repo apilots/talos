@@ -6,9 +6,11 @@ mod automation;
 mod browser;
 mod desktop;
 mod file_preview;
+mod session_activity;
 pub use browser::generate_typescript as generate_browser_typescript;
 pub use desktop::generate_typescript as generate_desktop_typescript;
 pub use file_preview::generate_typescript as generate_file_preview_typescript;
+pub use session_activity::generate_typescript as generate_session_activity_typescript;
 mod error_codes;
 use error_codes::{export_app_server_error_code, export_error_code_runtime_enum};
 mod typescript;
@@ -116,6 +118,7 @@ pub struct AppProtocolSchemaRoot {
     pub trajectory_readpayload_response: talos_agent_api::trajectory::TrajectoryReadPayloadResponse,
     pub trajectory_payload: talos_agent_api::trajectory::TrajectoryPayload,
     pub session_history_response: talos_agent_api::SessionHistoryResponse,
+    pub session_activity: Option<talos_agent_api::AgentSessionActivityEvent>,
     pub session_active_turn_response: talos_agent_api::SessionActiveTurnResponse,
     pub pending_user_action: talos_types::PendingUserAction,
     pub timeline_recovery_response: talos_agent_api::RecoverTimelineResponse,
@@ -148,7 +151,8 @@ pub struct AppProtocolSchemaRoot {
 
 pub fn generate_json_schema() -> String {
     let schema = schema_for!(AppProtocolSchemaRoot);
-    let value = serde_json::to_value(schema).expect("schema should serialize");
+    let mut value = serde_json::to_value(schema).expect("schema should serialize");
+    value.sort_all_objects();
     serde_json::to_string_pretty(&value).expect("schema should format")
 }
 
@@ -159,6 +163,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&browser::imports());
     output.push_str(&desktop::imports());
     output.push_str(&file_preview::imports());
+    output.push_str(&session_activity::imports());
     output.push_str(&export::<crate::version::ProtocolVersion>());
     let version = serde_json::to_string(&crate::version::ProtocolVersion::CURRENT)
         .expect("serialize protocol version");
@@ -207,6 +212,21 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::UserPermissionMode>());
     output.push_str(&export::<talos_types::PendingUserAction>());
     output.push_str(&export::<talos_types::UserActionParams>());
+    output.push_str(&export::<talos_types::ExternalPermissionParams>());
+    output.push_str(&export::<talos_types::ExternalFormParams>());
+    output.push_str(&export::<talos_types::ExternalFormField>());
+    output.push_str(&export::<talos_types::ExternalFormFieldKind>());
+    output.push_str(&export::<talos_types::ExternalFormChoice>());
+    output.push_str(&export::<talos_types::ExternalFormValue>());
+    output.push_str(&export::<talos_types::ExternalFormResponse>());
+    output.push_str(&export::<talos_types::ExternalInteractionScope>());
+    output.push_str(&export::<talos_types::ExternalStringFormat>());
+    output.push_str(&export::<talos_types::ExternalUrlParams>());
+    output.push_str(&export::<talos_types::ExternalUrlResponse>());
+    output.push_str(&export::<talos_types::ExternalPermissionSubject>());
+    output.push_str(&export::<talos_types::ExternalPermissionOption>());
+    output.push_str(&export::<talos_types::ExternalPermissionOptionKind>());
+    output.push_str(&export::<talos_types::ExternalPermissionResponse>());
     output.push_str(&export::<talos_types::UserActionResponse>());
     output.push_str(&export::<talos_types::UserActionState>());
     output.push_str(&export::<talos_types::TimelineUserActionEvent>());
@@ -687,6 +707,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::talos::TalosContentItem>());
     output.push_str(&export::<talos_types::talos::TalosToolTaskStatus>());
     output.push_str(&export::<talos_types::talos::TalosToolFileDiff>());
+    output.push_str(&export::<talos_types::talos::TalosFileChangeOperation>());
     output.push_str(&export::<talos_types::talos::TalosToolDiffHunk>());
     output.push_str(&export::<talos_types::talos::TalosToolDiffLine>());
     output.push_str(&export::<talos_types::talos::TalosToolSearchMatch>());

@@ -198,6 +198,13 @@ export function textDelta(itemId: string, text: string, sequence: number): Agent
   }, sequence);
 }
 
+export function textSnapshot(itemId: string, text: string, sequence: number): AgentTimelineEvent {
+  return baseEvent({
+    type: "messageBlockDelta",
+    data: { messageId: "msg-1", blockId: itemId, delta: { type: "textSnapshot", data: text } },
+  }, sequence);
+}
+
 export function toolProgress(itemId: string, text: string, sequence: number): AgentTimelineEvent {
   return baseEvent({
     type: "messageBlockDelta",
@@ -504,7 +511,7 @@ export function activeTurn(overrides: Partial<ActiveTurnSnapshot> = {}): ActiveT
 
 export function pendingUserAction(overrides: Partial<PendingUserAction> = {}): PendingUserAction {
   return {
-    actionId: "action-1",
+    externalScope: null, actionId: "action-1",
     callId: "call-tool-1",
     itemId: "tool-1",
     state: "pending",

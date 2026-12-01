@@ -11,6 +11,9 @@ use crate::{TuiApp, PASTED_BLOCK_CHAR_THRESHOLD};
 
 impl TuiApp {
     pub fn handle_paste(&mut self, text: String) {
+        if self.session_activity.details.is_some() {
+            return;
+        }
         if text.is_empty() {
             return;
         }
@@ -33,6 +36,9 @@ impl TuiApp {
     }
 
     pub async fn handle_input(&mut self, mut key_event: KeyEvent) -> Result<bool, Box<dyn Error>> {
+        if let Some(should_quit) = self.handle_session_activity_shortcut(key_event) {
+            return Ok(should_quit);
+        }
         // SSH terminals may encode Backspace as BS (Ctrl-H), rather than DEL.
         if key_event.code == KeyCode::Char('h') && key_event.modifiers == KeyModifiers::CONTROL {
             key_event.code = KeyCode::Backspace;
@@ -61,6 +67,24 @@ impl TuiApp {
             }
         }
 
+        if self.session_activity.picker.is_some() {
+            match key_event.code {
+                KeyCode::Esc => self.session_activity.picker = None,
+                KeyCode::Up | KeyCode::Char('k') => {
+                    if let Some(picker) = self.session_activity.picker.as_mut() {
+                        picker.move_selection(-1);
+                    }
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    if let Some(picker) = self.session_activity.picker.as_mut() {
+                        picker.move_selection(1);
+                    }
+                }
+                KeyCode::Enter => self.cancel_selected_session_activity(),
+                _ => {}
+            }
+            return Ok(false);
+        }
         if self.pending_user_action.is_some() {
             if self
                 .pending_user_action
@@ -68,6 +92,16 @@ impl TuiApp {
                 .is_some_and(crate::user_action::PendingActionState::is_editing_other)
             {
                 match key_event.code {
+                    KeyCode::Up => {
+                        if let Some(action) = self.pending_user_action.as_mut() {
+                            action.move_selection(-1);
+                        }
+                    }
+                    KeyCode::Down => {
+                        if let Some(action) = self.pending_user_action.as_mut() {
+                            action.move_selection(1);
+                        }
+                    }
                     KeyCode::Enter => self.submit_pending_user_action(),
                     KeyCode::Backspace => {
                         if let Some(action) = self.pending_user_action.as_mut() {

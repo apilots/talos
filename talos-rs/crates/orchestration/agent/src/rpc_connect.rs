@@ -112,6 +112,11 @@ impl AgentHarnessRpcAdapter {
             Call::ReadExecutionPayload(value) => {
                 unary!(value, read_execution_payload, ExecutionPayload)
             }
+            Call::ReadSessionActivity(value) => {
+                unary!(value, read_session_activity, SessionActivity)
+            }
+            Call::CancelSessionActivity(value) => unary!(value, cancel_session_activity, Empty),
+            Call::RespondSessionActivity(value) => unary!(value, respond_session_activity, Empty),
             Call::ReadSessionEvents(value) => unary!(value, read_session_events, SessionEvents),
             Call::ReadSessionExecutionState(value) => {
                 unary!(value, read_session_execution_state, SessionExecutionState)

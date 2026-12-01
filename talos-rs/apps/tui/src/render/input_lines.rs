@@ -181,6 +181,24 @@ impl TuiApp {
         } else {
             base
         };
+        if self
+            .session_activity
+            .latest
+            .as_ref()
+            .is_some_and(|snapshot| {
+                self.session_id.as_deref() == Some(snapshot.cursor.session_id.as_str())
+            })
+        {
+            text = format!("F10 Details  |  {text}");
+        }
+        let activities = self.cancellable_session_activity_count();
+        if activities > 0 {
+            text = format!("F9 Activity ({activities})  |  {text}");
+        }
+        let pending_actions = self.pending_session_action_count();
+        if pending_actions > 0 {
+            text = format!("F8 Requests ({pending_actions})  |  {text}");
+        }
         if let Some(mode) = self.selected_skills.iter().find(|skill| {
             skill.scope == talos_sdk::SkillScope::System
                 && matches!(skill.name.as_str(), "goal" | "loop")

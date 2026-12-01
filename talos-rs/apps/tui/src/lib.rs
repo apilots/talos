@@ -20,6 +20,9 @@ mod permission_picker;
 mod render;
 mod render_runtime;
 pub mod run;
+mod session_activity;
+mod session_activity_controls;
+mod session_activity_details;
 mod session_picker;
 mod status_picker;
 mod stream;
@@ -148,6 +151,7 @@ pub struct TuiApp {
     pub(crate) model_picker: Option<ModelPickerState>,
     pub(crate) permission_picker: Option<PermissionPickerState>,
     pub(crate) pending_user_action: Option<user_action::PendingActionState>,
+    pub(crate) session_activity: session_activity::SessionActivityState,
     pub(crate) session_picker: Option<SessionPickerState>,
     pub(crate) input_history: InputHistoryState,
     pub(crate) show_command_autocomplete: bool,

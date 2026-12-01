@@ -23,6 +23,7 @@ talos-agent-provider-antigravity = { workspace = true }
 talos-agent-provider-codex = { workspace = true }
 talos-agent-provider-pi = { workspace = true }
 talos-agent-provider-kernel = { workspace = true }
+talos-agent-provider-acp = { workspace = true }
 talos-config = { workspace = true }
 talos-upgrade = { workspace = true }
 talos-error = { workspace = true }
@@ -37,6 +38,7 @@ talos-llm-provider = { workspace = true }
 talos-logging = { workspace = true }
 talos-mcp = { workspace = true }
 talos-plugin = { workspace = true }
+talos-prompt = { workspace = true }
 talos-service = { workspace = true }
 talos-skills = { workspace = true }
 talos-store = { workspace = true }

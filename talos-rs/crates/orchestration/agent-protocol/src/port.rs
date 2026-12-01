@@ -18,6 +18,47 @@ pub type AgentFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// bounded Provider lifecycle. They must not own product persistence, queues,
 /// complete Session aggregates, transport DTOs, or Provider-native APIs.
 pub trait AgentHarness: Send + Sync {
+    fn respond_session_activity(
+        &self,
+        _session: AgentSessionContext,
+        _generation: u64,
+        _action_id: String,
+        _response: talos_types::UserActionResponse,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "This Agent host does not support Session activity interactions",
+            ))
+        })
+    }
+
+    fn read_session_activity(
+        &self,
+        _session: AgentSessionContext,
+    ) -> AgentFuture<'_, AgentResult<Option<talos_agent_api::AgentSessionActivityEvent>>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "This Agent host does not provide Session activity",
+            ))
+        })
+    }
+
+    fn cancel_session_activity(
+        &self,
+        _session: AgentSessionContext,
+        _generation: u64,
+        _target: talos_agent_api::AgentActivityTarget,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "This Agent host does not support individual activity cancellation",
+            ))
+        })
+    }
+
     /// Read already committed execution facts. Every transport preserves the
     /// same authorization, generation, byte and record limits.
     fn read_session_events(

@@ -366,6 +366,7 @@ async fn interrupting_a_waiting_action_commits_one_canonical_terminal_fact() {
         payload: talos_agent_api::AgentEventPayload::WaitingForInput(
             talos_agent_api::AgentPendingInput::UserAction {
                 action: PendingUserAction {
+                    external_scope: None,
                     action_id: "action-1".to_string(),
                     call_id: "call-1".to_string(),
                     item_id: Some("tool-1".to_string()),

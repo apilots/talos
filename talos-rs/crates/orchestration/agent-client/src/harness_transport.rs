@@ -86,6 +86,35 @@ macro_rules! unary {
 }
 impl HarnessTransport {
     unary!(
+        respond_session_activity,
+        RespondSessionActivityRequest,
+        EmptyResponse,
+        RespondSessionActivity,
+        Empty,
+        |_: &pb::RespondSessionActivityRequest| Duration::from_secs(30),
+        ControlUnary
+    );
+
+    unary!(
+        read_session_activity,
+        ReadSessionActivityRequest,
+        ReadSessionActivityResponse,
+        ReadSessionActivity,
+        SessionActivity,
+        |_: &pb::ReadSessionActivityRequest| Duration::from_secs(10),
+        Unary
+    );
+    unary!(
+        cancel_session_activity,
+        CancelSessionActivityRequest,
+        EmptyResponse,
+        CancelSessionActivity,
+        Empty,
+        |_: &pb::CancelSessionActivityRequest| Duration::from_secs(30),
+        ControlUnary
+    );
+
+    unary!(
         generate_session_title,
         GenerateSessionTitleRequest,
         GenerateSessionTitleResponse,

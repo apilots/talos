@@ -375,41 +375,36 @@ impl AgentSessionDataClient {
     }
 
     async fn save_tool_image(&self, image: Attachment) -> TalosResult<FileInfo> {
-        self.save_tool_file(image, pb::ToolFilePurpose::Image).await
-    }
-
-    async fn save_tool_file(
-        &self,
-        image: Attachment,
-        purpose: pb::ToolFilePurpose,
-    ) -> TalosResult<FileInfo> {
-        const CHUNK_BYTES: usize = 64 * 1024;
-        if purpose == pb::ToolFilePurpose::Image && image.kind != AttachmentKind::Image {
+        if image.kind != AttachmentKind::Image {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
                 "Tool image upload requires an image attachment",
             ));
         }
+        let metadata = pb::SaveToolImageMetadata {
+            filename: image.filename,
+            media_type: Some(image.media_type),
+            size_bytes: image.bytes.len() as u64,
+            purpose: pb::ToolFilePurpose::Image as i32,
+        };
+        self.save_file_upload(metadata, image.bytes).await
+    }
+
+    async fn save_file_upload(
+        &self,
+        metadata: pb::SaveToolImageMetadata,
+        bytes: Bytes,
+    ) -> TalosResult<FileInfo> {
+        const CHUNK_BYTES: usize = 64 * 1024;
         let (sender, receiver) = mpsc::channel(4);
         let auth = self.auth();
-        let filename = image.filename;
-        let media_type = image.media_type;
-        let size_bytes = image.bytes.len() as u64;
-        let bytes = image.bytes;
         let caller = self.caller.clone();
         let upload = tokio::spawn(async move {
             sender
                 .send(pb::SaveToolImageRequest {
                     caller: caller.clone(),
                     auth: Some(node_pb::encode_auth(auth.clone())),
-                    body: Some(pb::save_tool_image_request::Body::Metadata(
-                        pb::SaveToolImageMetadata {
-                            purpose: purpose as i32,
-                            filename,
-                            media_type,
-                            size_bytes,
-                        },
-                    )),
+                    body: Some(pb::save_tool_image_request::Body::Metadata(metadata)),
                 })
                 .await
                 .map_err(|_| transport_closed())?;
@@ -501,18 +496,21 @@ impl ToolImageStore for AgentSessionDataClient {
         Box::pin(async move {
             let mut saved = Vec::new();
             for file in files {
-                saved.push(
-                    self.save_tool_file(
-                        Attachment::new(
-                            AttachmentKind::File,
-                            file.filename,
-                            "application/octet-stream",
-                            file.bytes,
-                        ),
-                        pb::ToolFilePurpose::BrowserDownload,
-                    )
-                    .await?,
-                );
+                let purpose = match file.purpose {
+                    talos_types::ToolOutputFilePurpose::BrowserDownload => {
+                        pb::ToolFilePurpose::BrowserDownload
+                    }
+                    talos_types::ToolOutputFilePurpose::AgentOutput => {
+                        pb::ToolFilePurpose::AgentOutput
+                    }
+                };
+                let metadata = pb::SaveToolImageMetadata {
+                    filename: file.filename,
+                    media_type: file.mime_type,
+                    size_bytes: file.bytes.len() as u64,
+                    purpose: purpose as i32,
+                };
+                saved.push(self.save_file_upload(metadata, file.bytes).await?);
             }
             Ok(saved)
         })

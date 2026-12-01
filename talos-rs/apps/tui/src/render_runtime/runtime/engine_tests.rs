@@ -102,3 +102,53 @@ fn canonical_turn_failure_adds_one_system_notice() {
 
     assert_eq!(pending_plain_text(&engine), vec!["Stream error: boom"]);
 }
+
+#[test]
+fn authoritative_text_snapshots_replace_live_answer_and_clear_old_text() {
+    let mut engine = RenderRuntimeEngine::default();
+    engine.apply_agent_event_payload(AgentEventPayload::MessageBlockStarted(
+        AgentMessageBlockStarted {
+            message_id: "message-1".into(),
+            block: AgentMessageBlock {
+                block_id: "answer-1".into(),
+                status: AgentMessageBlockStatus::Running,
+                content: AgentMessageBlockContent::AssistantText(AgentAssistantText {
+                    phase: AgentAssistantTextPhase::FinalAnswer,
+                    text: "draft".into(),
+                }),
+                started_at: 1,
+                completed_at: None,
+            },
+        },
+    ));
+    for (delta, expected) in [
+        (
+            AgentMessageBlockDeltaContent::TextSnapshot("corrected".into()),
+            vec!["corrected"],
+        ),
+        (
+            AgentMessageBlockDeltaContent::Text(" tail".into()),
+            vec!["corrected tail"],
+        ),
+        (
+            AgentMessageBlockDeltaContent::TextSnapshot(String::new()),
+            vec![],
+        ),
+    ] {
+        engine.apply_agent_event_payload(AgentEventPayload::MessageBlockDelta(
+            AgentMessageBlockDelta {
+                message_id: "message-1".into(),
+                block_id: "answer-1".into(),
+                delta,
+            },
+        ));
+        assert_eq!(
+            engine
+                .live_projection_lines()
+                .into_iter()
+                .map(|line| line.plain_text())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+}

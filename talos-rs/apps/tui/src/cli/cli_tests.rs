@@ -472,3 +472,35 @@ fn definition_commands_do_not_start_a_second_executor() {
         assert!(!product_only(&command));
     }
 }
+
+#[test]
+fn authoritative_text_snapshots_replace_pending_cli_text_before_final_output() {
+    let mut phases = HashMap::from([("answer".to_string(), AgentAssistantTextPhase::Pending)]);
+    let mut texts = HashMap::from([("answer".to_string(), "draft".to_string())]);
+    let mut written = HashSet::new();
+    let mut output = String::new();
+    let mut stdout = std::io::stdout();
+    for delta in [
+        talos_sdk::AgentMessageBlockDeltaContent::TextSnapshot("corrected".into()),
+        talos_sdk::AgentMessageBlockDeltaContent::AssistantTextPhase(
+            AgentAssistantTextPhase::FinalAnswer,
+        ),
+    ] {
+        render_event(
+            &timeline_event(AgentEventPayload::MessageBlockDelta(
+                talos_sdk::AgentMessageBlockDelta {
+                    message_id: "message".into(),
+                    block_id: "answer".into(),
+                    delta,
+                },
+            )),
+            &mut phases,
+            &mut texts,
+            &mut written,
+            &mut output,
+            &mut stdout,
+        )
+        .unwrap();
+    }
+    assert_eq!(output, "corrected");
+}

@@ -214,6 +214,7 @@ fn waiting_user_action_marks_the_referenced_block_without_a_second_status_event(
             4,
             AgentEventPayload::WaitingForInput(AgentPendingInput::UserAction {
                 action: PendingUserAction {
+                    external_scope: None,
                     action_id: "action-1".to_string(),
                     call_id: "call-1".to_string(),
                     item_id: Some("block-1".to_string()),
@@ -290,4 +291,99 @@ fn failed_tool_block_preserves_incomplete_streaming_arguments() {
             ..started
         }
     );
+}
+
+#[test]
+fn authoritative_text_snapshots_replace_streamed_text_and_allow_clearing() {
+    for content in [
+        AgentMessageBlockContent::Reasoning(talos_agent_api::AgentReasoning {
+            text: "draft".into(),
+        }),
+        AgentMessageBlockContent::AssistantText(AgentAssistantText {
+            phase: AgentAssistantTextPhase::Pending,
+            text: "draft".into(),
+        }),
+        AgentMessageBlockContent::ExecutionSummary(talos_agent_api::AgentExecutionSummary {
+            text: "draft".into(),
+        }),
+    ] {
+        let mut reducer = AgentEventReducer::new(AgentTurnRef::new("session-1", "turn-1"));
+        let mut block = started_block();
+        block.content = content;
+        for event in [
+            event(1, AgentEventPayload::TurnStarted(AgentTurnStarted {})),
+            event(
+                2,
+                AgentEventPayload::MessageStarted(AgentMessageStarted {
+                    message: started_message(),
+                }),
+            ),
+            event(
+                3,
+                AgentEventPayload::MessageBlockStarted(AgentMessageBlockStarted {
+                    message_id: "message-1".into(),
+                    block,
+                }),
+            ),
+        ] {
+            reducer.apply(event).unwrap();
+        }
+        for (sequence, delta) in [
+            (4, AgentMessageBlockDeltaContent::Text(" append".into())),
+            (
+                5,
+                AgentMessageBlockDeltaContent::TextSnapshot("replacement".into()),
+            ),
+            (6, AgentMessageBlockDeltaContent::Text(" tail".into())),
+        ] {
+            reducer
+                .apply(event(
+                    sequence,
+                    AgentEventPayload::MessageBlockDelta(AgentMessageBlockDelta {
+                        message_id: "message-1".into(),
+                        block_id: "block-1".into(),
+                        delta,
+                    }),
+                ))
+                .unwrap();
+        }
+        let current = reducer
+            .checkpoint()
+            .messages
+            .remove(0)
+            .blocks
+            .remove(0)
+            .content;
+        let text = match current {
+            AgentMessageBlockContent::Reasoning(content) => content.text,
+            AgentMessageBlockContent::AssistantText(content) => content.text,
+            AgentMessageBlockContent::ExecutionSummary(content) => content.text,
+            _ => unreachable!(),
+        };
+        assert_eq!(text, "replacement tail");
+        reducer
+            .apply(event(
+                7,
+                AgentEventPayload::MessageBlockDelta(AgentMessageBlockDelta {
+                    message_id: "message-1".into(),
+                    block_id: "block-1".into(),
+                    delta: AgentMessageBlockDeltaContent::TextSnapshot(String::new()),
+                }),
+            ))
+            .unwrap();
+        let current = reducer
+            .checkpoint()
+            .messages
+            .remove(0)
+            .blocks
+            .remove(0)
+            .content;
+        let text = match current {
+            AgentMessageBlockContent::Reasoning(content) => content.text,
+            AgentMessageBlockContent::AssistantText(content) => content.text,
+            AgentMessageBlockContent::ExecutionSummary(content) => content.text,
+            _ => unreachable!(),
+        };
+        assert_eq!(text, "");
+    }
 }

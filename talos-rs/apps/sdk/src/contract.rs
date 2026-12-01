@@ -109,6 +109,36 @@ impl MessageQueueChangeStream {
 
 #[async_trait]
 pub trait GatewayClient: Send {
+    async fn respond_session_activity(
+        &mut self,
+        _request: talos_agent_api::RespondSessionActivityRequest,
+    ) -> TalosResult<()> {
+        Err(TalosError::new(
+            talos_error::ErrorCode::ServiceUnavailable,
+            "Session activity responses are unavailable on this SDK transport.",
+        ))
+    }
+
+    async fn read_session_activity(
+        &mut self,
+        _request: talos_agent_api::SessionActivityRequest,
+    ) -> TalosResult<Option<talos_agent_api::AgentSessionActivityEvent>> {
+        Err(TalosError::new(
+            talos_error::ErrorCode::ServiceUnavailable,
+            "Session activity is unavailable on this SDK transport.",
+        ))
+    }
+
+    async fn cancel_session_activity(
+        &mut self,
+        _request: talos_agent_api::CancelSessionActivityRequest,
+    ) -> TalosResult<()> {
+        Err(TalosError::new(
+            talos_error::ErrorCode::ServiceUnavailable,
+            "Session activity cancellation is unavailable on this SDK transport.",
+        ))
+    }
+
     async fn session_automation(
         &mut self,
         request: talos_types::SessionAutomationReadRequest,

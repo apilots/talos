@@ -10,12 +10,101 @@ use talos_sdk::{QuestionOption, QuestionParams, SandboxApprovalParams, SandboxAp
 
 fn pending(params: UserActionParams) -> PendingUserAction {
     PendingUserAction {
+        external_scope: None,
         action_id: "action-1".to_string(),
         call_id: "call-1".to_string(),
         item_id: Some("item-1".to_string()),
         state: UserActionState::Pending,
         params,
     }
+}
+
+#[test]
+fn external_form_boolean_is_reviewable_before_submission() {
+    let mut state = PendingActionState::new(
+        "turn".into(),
+        pending(UserActionParams::ExternalForm(
+            talos_sdk::ExternalFormParams {
+                message: "Review settings".into(),
+                title: None,
+                description: None,
+                scope: talos_sdk::ExternalInteractionScope::Operation {
+                    operation_id: "operation".into(),
+                },
+                fields: vec![talos_sdk::ExternalFormField {
+                    name: "enabled".into(),
+                    title: None,
+                    description: None,
+                    required: true,
+                    kind: talos_sdk::ExternalFormFieldKind::Boolean { default: None },
+                }],
+            },
+        )),
+    );
+    assert_eq!(state.confirm(), None);
+    state.move_selection(1);
+    assert_eq!(
+        state.confirm(),
+        Some(UserActionResponse::ExternalForm(
+            talos_sdk::ExternalFormResponse::Accept {
+                content: std::collections::BTreeMap::from([(
+                    "enabled".into(),
+                    talos_sdk::ExternalFormValue::Boolean(true)
+                )]),
+            }
+        ))
+    );
+}
+
+#[test]
+fn external_url_acceptance_returns_only_explicit_consent() {
+    let mut state = PendingActionState::new(
+        "turn".into(),
+        pending(UserActionParams::ExternalUrl(
+            talos_sdk::ExternalUrlParams {
+                message: "Open authentication".into(),
+                url: "https://example.com/auth".into(),
+                elicitation_id: "url-1".into(),
+                scope: talos_sdk::ExternalInteractionScope::Operation {
+                    operation_id: "operation".into(),
+                },
+            },
+        )),
+    );
+    assert_eq!(
+        state.confirm(),
+        Some(UserActionResponse::ExternalUrl(
+            talos_sdk::ExternalUrlResponse::Accept
+        ))
+    );
+}
+
+#[test]
+fn external_permission_has_explicit_cancel_without_free_form_input() {
+    let action = pending(UserActionParams::ExternalPermission(
+        talos_sdk::ExternalPermissionParams {
+            scope: talos_types::ExternalInteractionScope::Session {
+                session_id: "vendor-session".into(),
+                tool_call_id: Some("call-3".into()),
+            },
+            title: "Approve tool".into(),
+            description: None,
+            subject: None,
+            options: vec![talos_sdk::ExternalPermissionOption {
+                id: "allow-once".into(),
+                label: "Allow once".into(),
+                kind: talos_sdk::ExternalPermissionOptionKind::AllowOnce,
+            }],
+        },
+    ));
+    let mut state = PendingActionState::new("turn-1".into(), action);
+    state.move_selection(1);
+    assert_eq!(
+        state.confirm(),
+        Some(UserActionResponse::ExternalPermission(
+            talos_sdk::ExternalPermissionResponse::Cancelled
+        ))
+    );
 }
 
 #[test]
@@ -347,4 +436,22 @@ async fn recovery_restores_the_server_owned_pending_action() {
         Some("action-1")
     );
     app.abort_pending_stream_task();
+}
+
+#[test]
+fn host_tool_question_displays_its_external_child_scope() {
+    let mut action = pending(UserActionParams::Question(QuestionParams {
+        header: "Host question".into(),
+        question: "Continue?".into(),
+        options: Vec::new(),
+    }));
+    action.external_scope = Some(Box::new(talos_sdk::ExternalInteractionScope::Session {
+        session_id: "child-session".into(),
+        tool_call_id: Some("native-tool".into()),
+    }));
+    let state = PendingActionState::new("turn".into(), action);
+    assert_eq!(
+        state.lines()[0].to_string(),
+        "External session child-session · tool native-tool"
+    );
 }

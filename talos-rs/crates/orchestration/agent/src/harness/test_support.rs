@@ -32,6 +32,12 @@ pub(super) enum FakeMode {
     UnconfirmedAcquisition,
 }
 
+#[derive(Default)]
+pub(super) struct ActivityCalls {
+    pub(super) cancellations: Vec<talos_agent_api::AgentActivityTarget>,
+    pub(super) responses: Vec<(String, talos_types::UserActionResponse)>,
+}
+
 #[derive(Clone)]
 pub(super) struct FakeProvider {
     mode: FakeMode,
@@ -51,6 +57,7 @@ pub(super) struct FakeProvider {
     close_fails: bool,
     pub(super) shutdown_called: Arc<AtomicBool>,
     pub(super) shutdown_count: Arc<AtomicUsize>,
+    pub(super) activity_calls: Option<Arc<std::sync::Mutex<ActivityCalls>>>,
 }
 
 #[derive(Clone)]
@@ -91,6 +98,7 @@ impl FakeProvider {
             close_fails: false,
             shutdown_called: Arc::new(AtomicBool::new(false)),
             shutdown_count: Default::default(),
+            activity_calls: None,
         }
     }
 
@@ -111,6 +119,11 @@ impl FakeProvider {
 
     pub(super) fn with_capabilities(mut self, capabilities: AgentCapabilities) -> Self {
         self.capabilities = capabilities;
+        self
+    }
+
+    pub(super) fn with_activity_recording(mut self) -> Self {
+        self.activity_calls = Some(Arc::default());
         self
     }
 
@@ -138,6 +151,7 @@ impl AgentProvider for FakeProvider {
         &self,
         _context: AgentSessionContext,
         control: AgentOperationControl,
+        _activity: crate::AgentSessionActivitySink,
     ) -> AgentResult<Self::Session> {
         self.session_requested.store(true, Ordering::Release);
         self.session_requested_notify.notify_waiters();
@@ -179,6 +193,35 @@ impl AgentProvider for FakeProvider {
 }
 
 impl AgentSession for FakeSession {
+    async fn cancel_activity(
+        &self,
+        target: talos_agent_api::AgentActivityTarget,
+    ) -> AgentResult<()> {
+        let Some(calls) = &self.provider.activity_calls else {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "This Agent Provider does not support individual activity cancellation",
+            ));
+        };
+        calls.lock().unwrap().cancellations.push(target);
+        Ok(())
+    }
+
+    async fn respond_activity(
+        &self,
+        action_id: String,
+        response: talos_types::UserActionResponse,
+    ) -> AgentResult<()> {
+        let Some(calls) = &self.provider.activity_calls else {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "This Agent Provider does not support Session activity interactions",
+            ));
+        };
+        calls.lock().unwrap().responses.push((action_id, response));
+        Ok(())
+    }
+
     async fn turn(&self, mut turn: SessionTurnParams) -> AgentResult<SessionTurnResult> {
         self.provider
             .continuations
@@ -296,6 +339,7 @@ impl AgentSession for FakeSession {
                 Ok(SessionTurnResult::WaitingForInput {
                     pending: Box::new(AgentPendingInput::UserAction {
                         action: talos_types::PendingUserAction {
+                            external_scope: None,
                             action_id: "action-1".into(),
                             call_id: "call-1".into(),
                             item_id: None,

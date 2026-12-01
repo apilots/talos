@@ -35,6 +35,7 @@ fn user_permission_mode_uses_product_wire_values() {
 #[test]
 fn pending_user_action_serializes_canonical_question_shape() {
     let action = PendingUserAction {
+        external_scope: None,
         action_id: "action-1".to_string(),
         call_id: "call-1".to_string(),
         item_id: Some("item-1".to_string()),

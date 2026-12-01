@@ -212,3 +212,25 @@ fn preview_origin_requires_a_domain_origin_and_preserves_the_existing_storage_de
         assert!(config.validate().is_err(), "{origin}");
     }
 }
+
+#[test]
+fn file_storage_accepts_generated_output_mime_defaults() {
+    let config = Config::default();
+    config.validate_runtime().unwrap();
+    assert!(config
+        .storage
+        .files
+        .allowed_mime_types
+        .contains("audio/wav"));
+    assert!(config
+        .storage
+        .files
+        .allowed_mime_types
+        .contains("application/octet-stream"));
+    assert!(!config
+        .storage
+        .files
+        .allowed_mime_types
+        .iter()
+        .any(|mime| mime.starts_with("video/")));
+}

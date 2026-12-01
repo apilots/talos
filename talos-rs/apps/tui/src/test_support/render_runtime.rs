@@ -102,3 +102,13 @@ pub(crate) fn interactive_transcript_text(app: &crate::TuiApp) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+pub(crate) fn buffer_lines(buffer: &ratatui::buffer::Buffer) -> Vec<String> {
+    (0..buffer.area.height)
+        .map(|y| {
+            (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+        })
+        .collect()
+}
