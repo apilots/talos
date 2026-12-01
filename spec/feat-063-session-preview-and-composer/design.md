@@ -106,7 +106,7 @@ Reuse the existing project picker UI and directory dialogs.
 
 | Control or state | Expected interaction |
 | --- | --- |
-| Computer | Desktop presents **Local** and the actor's **Cloud Talo** when these are available as authorized choices. On Web, only a genuinely available authorized server Computer can appear, with a label that identifies it as such. An unavailable selection has a visible state and blocks submission. An eligible sleeping Cloud Talo follows its existing wake path. |
+| Computer | Present **Local** and **Cloud Talo**. Cloud Talo stays visible and disabled when the account lacks access or its Talo is not activated. Reuse the existing Talo status and eligibility rules, including the normal wake path for an eligible sleeping Talo. Dispatch through the existing Talo route and navigate to its main page to follow progress once the submission is accepted. |
 | Project | Reuse **ComposerProjectContext** and **ProjectDirectoryDialog** with their existing UI and actions. Supply the selected Computer's project list and directory operations. Changes clear Git placement for the prior project. |
 | Git project, New worktree off | **Branch** opens searchable local branches and checks out the selected one in the current directory on send. The list footer offers **Create and checkout new branch…**. Enter a branch name and keep the selected branch as its base. Confirming the name stages the choice for the next send. The default remains the active checkout. |
 | Git project, New worktree on | On send, create a new named branch in a linked worktree under the execution Computer's `~/.talos/worktrees/<id>` and bind it to this Session before running the Turn. **Branch** chooses the base. It starts from the current checkout and lets the user choose a local or remote-tracking branch. The current commit is the default when HEAD is detached. |
@@ -124,15 +124,21 @@ control, and narrow settings allow inline ref search inside the same popover.
 ## Admission and ownership
 
 Use the existing Computer and managed Talo bindings, project access and Worker
-environment. A new Home chat on Cloud Talo uses a new Session ID and the owning
-Server route.
-The [reserved Talo conversation](../feat-054-managed-talo/design.md#73-talo-专属对话)
-retains its existing project-free binding. A sleeping Cloud Talo can wake through the
-existing lifecycle when the user selects a project that needs Git inspection.
+environment. The [Talo main page](../../talos-app/web/src/pages/home/TaloPage.tsx)
+renders the instance's reserved conversation. Reuse that page and its existing
+dispatch, history and eligibility owners. A rejected submission retains the
+draft and uses the existing error presentation.
+
+The reserved conversation currently
+[rejects project bindings](../../talos-rs/crates/orchestration/control-plane/src/managed_worker/access.rs).
+Whether Cloud Talo dispatch should use the project-free conversation as it
+exists today or carry the composer's project and Git placement is pending
+product confirmation. Keep the route and data contract closed until that
+decision is made.
+
 The selected Worker verifies Git capability and provides searchable full ref
-identities using the authorized project. Project detection
-uses the actual checkout and support for nested project paths. The client
-never guesses Git presence from directory names.
+identities using the authorized project. Project detection uses the actual
+checkout and supports nested project paths.
 
 ### Worktree intent from conversation
 
@@ -203,6 +209,31 @@ conversion and Git operations. The renderer consumes typed placement/capability
 results. Use the canonical wire model and error contract through App Server,
 HTTP, SDK and Worker transport as applicable.
 
+## Git placement notices in Timeline
+
+Use the existing [Timeline notice publisher](../../talos-rs/crates/orchestration/service/src/timeline/event_log.rs)
+and [system notice renderer](../../talos-app/web/src/widgets/message-list/SystemNotice.tsx)
+for named branch creation and linked worktree creation. The Session placement
+owner publishes a started notice when creation begins and one terminal notice
+when it succeeds or fails. The success notice reports the branch and, for
+worktree mode, the checkout path after the Session binding has been persisted.
+A failure uses the existing typed API error in the same Timeline and blocks
+agent execution. Keep the submitting draft on failure.
+
+Associate notices with the owning Session, submission and placement operation.
+Use the existing durable Timeline order and replay. Retrying the same placement
+request reuses its notices and outcome. Publish before agent output and render
+through the existing notice component. Represent the operation and its status
+as typed data, with localized presentation and the existing error contract.
+The event contains only user-visible placement details. If admission fails
+before a Session exists, surface the submission error through the current
+composer path.
+
+Keep new Composer Git controls in a feature module. Keep placement admission,
+Worker Git operations and notice publication in their existing backend owners
+with dedicated modules for new responsibilities. The protocol, SDK and
+Timeline continue through their current paths.
+
 ## Verification strategy
 
 - Extend Session Preview coverage for files outside both Workspace and project,
@@ -232,6 +263,11 @@ HTTP, SDK and Worker transport as applicable.
   the Worker's home. An unchanged retry creates one branch and worktree.
   Verify the original checkout stays intact and that Turn execution and the
   right-side relative Preview both use the new checkout after refresh.
+- Verify that branch and worktree creation each show a started notice followed
+  by success or failure, before agent execution. Assert that replay and
+  retry do not duplicate events and that failure preserves the old checkout.
+- Verify Cloud Talo disabled states and accepted dispatch to its main page
+  once the project and Git behavior is confirmed.
 - Exercise a hosted first-Turn run with representative Composer and Preview
   behavior through real services. If full Local/Cloud Talo topology needs a local
   fixture, report that acceptance separately and keep representative gated
