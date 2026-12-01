@@ -52,6 +52,8 @@ ready.with_suffix('.tmp').write_text(json.dumps({
     'orphan': int((logs / 'orphan.pid').read_text())}))
 ready.with_suffix('.tmp').replace(ready)
 while True:
+    if (logs / 'complete').exists():
+        raise SystemExit(0)
     logs.joinpath('activity').write_text(str(time.time_ns()))
     time.sleep(.01)
 '''
@@ -155,6 +157,26 @@ class HarborCancellationTests(unittest.IsolatedAsyncioTestCase):
         result = await self.environment.exec(command(logs, 'fixture', 'work', include_content=True, run_id=run_id))
         self.assertEqual(result.return_code, 130)
         self.assertFalse((logs / 'ready.json').exists())
+
+    async def test_runner_exit_before_stop_cannot_leave_detached_children(self):
+        logs = self.root / 'exit-during-timeout'
+
+        class DelayedStop(ShellEnvironment):
+            async def exec(self, command, **kwargs):
+                if '--stop' in command:
+                    (logs / 'complete').touch()
+                    async with asyncio.timeout(5):
+                        self.runner_exit = await self.processes[0].wait()
+                return await super().exec(command, **kwargs)
+
+        self.environment = DelayedStop(self.root)
+        task = asyncio.create_task(self.agent(logs).run('work', self.environment, SimpleNamespace()))
+        self.tasks.append(task)
+        pids = await self.ready(logs)
+        with self.assertRaises(TimeoutError):
+            await asyncio.wait_for(task, timeout=0)
+        self.assertEqual(self.environment.runner_exit, 0)
+        self.assertFalse(any(self.live(pid) for pid in pids.values()))
 
     async def test_normal_completion_preserves_exit_and_has_no_cancellation(self):
         logs = self.root / 'normal'
