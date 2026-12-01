@@ -22,7 +22,13 @@ from harbor.utils.trajectory_validator import TrajectoryValidator
 import arena_agent
 
 ROOT = Path(__file__).resolve().parents[2]
+BASETEN_REPLAY_FIELDS = {
+    "zai-org/GLM-5.3": "reasoning",
+    "deepseek-ai/DeepSeek-V4.1-Flash-1017": "reasoning_content",
+}
+TOOL_REASONING = ("Fixture reasoning before tool.", " ", "\n")
 MODEL_SERVER = '''from pathlib import Path
+import json
 import signal
 from fixture import model_config, tool_responses
 
@@ -32,17 +38,31 @@ def respond(request):
     assert request.get("reasoning_effort") == EFFORT, "Reasoning effort did not reach the provider"
     if results := tool_responses(request):
         assert "ARENA_SMOKE_TOOL_OK" in results[-1]["content"]
+        if REPLAY_FIELD:
+            assistant = request["messages"][request["messages"].index(results[-1]) - 1]
+            assert assistant["role"] == "assistant"
+            assert assistant["tool_calls"][0]["id"] == results[-1]["tool_call_id"]
+            assert assistant.get(REPLAY_FIELD) == "".join(TOOL_REASONING), assistant
+            other_field = "reasoning" if REPLAY_FIELD == "reasoning_content" else "reasoning_content"
+            assert other_field not in assistant, assistant
+            print(json.dumps({
+                "sse_reasoning_content": TOOL_REASONING,
+                "assistant_replay": {REPLAY_FIELD: assistant[REPLAY_FIELD]},
+                "tool_call_id": results[-1]["tool_call_id"],
+            }), flush=True)
         return "ARENA_SMOKE_DONE"
     return "Bash", {"command": "printf ARENA_SMOKE_TOOL_OK > /tmp/arena-smoke-result && cat /tmp/arena-smoke-result"}
 
-with model_config(MODEL_ID, respond) as model:
+with model_config(MODEL_ID, respond, tool_reasoning_chunks=TOOL_REASONING) as model:
     Path("/tmp/arena-smoke-endpoint").write_text(model["custom_providers"]["fixture"]["base_url"])
     signal.pause()
 '''
 
 
-async def smoke(output, provider=None, product=None):
-    model_id = "zai-org/GLM-5.3" if provider == "baseten" else "deepseek-flash"
+async def smoke(output, provider=None, product=None, baseten_model="zai-org/GLM-5.3"):
+    model_id = baseten_model if provider == "baseten" else "deepseek-flash"
+    replay_field = BASETEN_REPLAY_FIELDS[model_id] if provider == "baseten" else None
+    reasoning_chunks = TOOL_REASONING if replay_field else ()
     output.mkdir(parents=True)
     paths = TrialPaths(output / "trial")
     paths.mkdir()
@@ -52,7 +72,9 @@ async def smoke(output, provider=None, product=None):
                         directory / "Dockerfile")
         server = directory / "model_server.py"
         effort = "high" if provider is None else "max"
-        server.write_text(f"MODEL_ID = {model_id!r}\nNATIVE = {provider is None!r}\nEFFORT = {effort!r}\n" + MODEL_SERVER)
+        server.write_text(
+            f"MODEL_ID = {model_id!r}\nNATIVE = {provider is None!r}\nEFFORT = {effort!r}\n"
+            f"REPLAY_FIELD = {replay_field!r}\nTOOL_REASONING = {reasoning_chunks!r}\n" + MODEL_SERVER)
         environment = DockerEnvironment(
             environment_dir=directory, environment_name="talos-arena-smoke",
             session_id=uuid.uuid4().hex, trial_paths=paths,
@@ -109,6 +131,8 @@ async def smoke(output, provider=None, product=None):
                 calls = [step for step in trace["steps"] if step.get("tool_calls")]
                 assert len(calls) == 1, calls
                 assert calls[0]["observation"]["results"][0]["source_call_id"] == calls[0]["tool_calls"][0]["tool_call_id"]
+                if replay_field:
+                    assert calls[0]["reasoning_content"] == "".join(reasoning_chunks), calls[0]
                 assert "ARENA_SMOKE_DONE" in (paths.agent_dir / "talos.stdout.txt").read_text()
                 assert context.n_input_tokens == 200 and context.n_output_tokens == 20, context
                 provenance = json.loads((paths.agent_dir / "arena-provenance.json").read_text())
@@ -126,6 +150,8 @@ async def smoke(output, provider=None, product=None):
                 summary = {"status": "passed", "controlled_model": True, "release": version, "evidence_dir": str(output),
                            "reasoning_effort": effort, "steps": len(trace["steps"]),
                            "context": context.model_dump(), "provenance": provenance}
+                if replay_field:
+                    summary["reasoning_replay_field"] = replay_field
                 (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
                 print(json.dumps(summary))
         finally:
@@ -139,6 +165,8 @@ if __name__ == "__main__":
                         default=ROOT / "output/arena/hosted-smoke" / uuid.uuid4().hex,
                         help="New evidence directory; must not already exist")
     parser.add_argument("--provider", choices=("baseten",), help="Exercise the Baseten catalog against loopback")
+    parser.add_argument("--baseten-model", choices=BASETEN_REPLAY_FIELDS, default="zai-org/GLM-5.3",
+                        help="Baseten model whose reasoning replay is checked")
     parser.add_argument("--product", type=Path, help="Exercise a locally built Linux product archive")
     options = parser.parse_args()
-    asyncio.run(smoke(options.output.resolve(), options.provider, options.product))
+    asyncio.run(smoke(options.output.resolve(), options.provider, options.product, options.baseten_model))
