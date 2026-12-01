@@ -1,6 +1,105 @@
 use super::*;
 
 #[test]
+fn model_environment_overrides_apply_to_the_selected_provider_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = TalosPaths::from_home(dir.path().join("home"));
+    let path = dir.path().join("talos.yaml");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/talos.yaml");
+    let yaml = std::fs::read_to_string(source).unwrap();
+    std::fs::write(&path, &yaml).unwrap();
+    std::fs::create_dir_all(paths.env_file.parent().unwrap()).unwrap();
+
+    std::fs::write(
+        &paths.env_file,
+        "TALOS_LLM_PROVIDER=deepseek\nTALOS_LLM_DEEPSEEK_API_KEY=test-native\n",
+    )
+    .unwrap();
+    let native = load_config_at(path.clone(), paths.clone()).unwrap();
+    assert_eq!(native.llm.model, "deepseek-flash");
+    assert_eq!(
+        native.llm.deepseek.base_url.as_deref(),
+        Some("https://api.deepseek.com")
+    );
+    assert_eq!(
+        native.llm.deepseek.models[0].reasoning_effort,
+        crate::ReasoningEffort::High
+    );
+    assert_eq!(native.llm.deepseek.api_key.as_deref(), Some("test-native"));
+    let mut separate_inner: serde_yaml::Value = serde_yaml::from_str(&yaml).unwrap();
+    separate_inner["agent"]["inner_model"]["id"] = "deepseek-v4-pro".into();
+    std::fs::write(&path, serde_yaml::to_string(&separate_inner).unwrap()).unwrap();
+    std::fs::write(
+        &paths.env_file,
+        "TALOS_LLM_BASE_URL=http://127.0.0.1:1234/v1\n",
+    )
+    .unwrap();
+    let endpoint_only = load_config_at(path.clone(), paths.clone()).unwrap();
+    assert_eq!(
+        endpoint_only.agent.inner_model.unwrap().id,
+        "deepseek-v4-pro"
+    );
+    std::fs::write(&path, &yaml).unwrap();
+
+    std::fs::write(
+        &paths.env_file,
+        concat!(
+            "TALOS_LLM_PROVIDER=baseten\n",
+            "TALOS_LLM_MODEL=zai-org/GLM-5.3\n",
+            "TALOS_LLM_BASE_URL=http://127.0.0.1:1234/v1\n",
+            "TALOS_LLM_REASONING_EFFORT=max\n",
+            "TALOS_LLM_CUSTOM_BASETEN_API_KEY=test-custom\n",
+            "TALOS_LOG_FORMAT=json\n",
+        ),
+    )
+    .unwrap();
+    let custom = load_config_at(path.clone(), paths.clone()).unwrap();
+    assert_eq!(custom.logging.format, "json");
+    let selected = custom.current_provider_config().unwrap();
+    assert_eq!(
+        selected.base_url.as_deref(),
+        Some("http://127.0.0.1:1234/v1")
+    );
+    assert_eq!(selected.api_key.as_deref(), Some("test-custom"));
+    assert_eq!(
+        selected
+            .models
+            .iter()
+            .find(|model| model.id == custom.llm.model)
+            .unwrap()
+            .reasoning_effort,
+        crate::ReasoningEffort::Max
+    );
+    assert_eq!(custom.agent.inner_model.unwrap().provider, "baseten");
+    assert_eq!(
+        custom.llm.deepseek.models[0].reasoning_effort,
+        crate::ReasoningEffort::High
+    );
+
+    std::fs::write(&paths.env_file, "TALOS_LLM_PROVIDER=baseten\n").unwrap();
+    let defaults = load_config_at(path.clone(), paths.clone()).unwrap();
+    assert_eq!(defaults.llm.model, "deepseek-ai/DeepSeek-V4.1-Flash-1017");
+    assert_eq!(
+        defaults
+            .current_provider_config()
+            .unwrap()
+            .base_url
+            .as_deref(),
+        Some("https://inference.baseten.co/v1")
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), yaml);
+
+    for invalid in [
+        "TALOS_LLM_PROVIDER=missing\n",
+        "TALOS_LLM_MODEL=missing\n",
+        "TALOS_LLM_PROVIDER=baseten\nTALOS_LLM_MODEL=meta-models/muse-spark-open\nTALOS_LLM_REASONING_EFFORT=max\n",
+    ] {
+        std::fs::write(&paths.env_file, invalid).unwrap();
+        assert!(load_config_at(path.clone(), paths.clone()).unwrap_err().is_code(talos_error::ErrorCode::InvalidRequest));
+    }
+}
+
+#[test]
 fn config_load_preserves_ordered_path_entries_and_rejects_malformed_entries() {
     let dir = tempfile::tempdir().unwrap();
     let paths = TalosPaths::from_home(dir.path().join("home"));

@@ -241,10 +241,14 @@ in Runta **Secrets**; keep the key out of Git, YAML uploads and Gists. Generatin
 the adapter locally requires Python 3 and Git. Creating a Gist with the commands
 below also requires an authenticated GitHub CLI with Gist access.
 
-The checked-in adapter currently pins release **v0.1.19**, runtime source
-**d8ff8a7278f482602ce35dbad77ee1e122c17996**, native product SHA-256 values in
-`PRODUCTS`, and individual runtime hashes in `RUNTIME_FILES`. Print the exact
-pins from the file without importing or executing it:
+The adapter downloads the official Talos installation script from the tag
+selected by `VERSION` and runs it with `--version`. The installer selects the
+native archive, verifies the release manifest checksum, and provides the
+stable `talos` launcher. The renderer pins the YAML and Bench runtime to one
+published commit and records their SHA-256 hashes. The checked-in v0.1.19
+archive predates native model environment overrides. Update `VERSION` to a
+release containing the overrides before using this adapter on Runta. Inspect
+the pins in the rendered file without importing or executing it:
 
 ```bash
 python3 - <<'PY'
@@ -252,8 +256,8 @@ import ast
 import json
 from pathlib import Path
 
-source = Path("talos-bench/runtime/arena_agent.py").read_text()
-names = {"VERSION", "SOURCE", "PRODUCTS", "RUNTIME_FILES"}
+source = Path("output/arena-upload/custom_agent.py").read_text()
+names = {"VERSION", "RELEASE_BASE", "CONFIG_SOURCE", "CONFIG_FILES"}
 pins = {node.targets[0].id: ast.literal_eval(node.value)
         for node in ast.parse(source).body
         if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
@@ -264,25 +268,25 @@ PY
 
 Record the release version, native archive hash, runtime and catalog
 source/hashes, and the Gist revision for each run. `setup()`
-checks the downloaded archive and installed version; runtime downloads are also
-hash-checked. The task needs native Linux amd64 or arm64, compatible libc,
-Python 3 and CA certificates, plus network access for the pinned downloads and
-chosen model. The existing release targets Debian 12's glibc 2.36 baseline; see
+checks the installed version and records the installer-verified archive digest.
+Runtime downloads are also hash-checked. The task needs native Linux amd64 or
+arm64, compatible libc, Python 3, curl and CA certificates, plus network access
+for the pinned downloads and chosen model. The existing release targets Debian
+12's glibc 2.36 baseline. See
 [release acceptance](../development/RELEASE.md).
 
-A local latest-main binary is for diagnosis and validation. It is not the
-product installed by this fixed-release adapter. New recovery fixes require a
-reviewed release and corresponding updates to `VERSION`, `PRODUCTS`, `SOURCE`
-and `RUNTIME_FILES`, followed by a new Gist revision and smoke. Uploading a newer
-adapter file alone does not update its pinned product/runtime. In particular,
-the current released Arena pins do not acquire the newer local Harbor timeout
-cleanup automatically. No product build occurs during an Arena trial.
+Use a local Linux build to verify changes before updating the released product
+pins. After the release, update `VERSION`, render a new Gist
+revision from the published commit and run an Arena smoke. No product build
+occurs during an Arena trial.
 
 ### Select and prepare one adapter file
 
 Render one adapter from a published Talos commit. The renderer pins the
-product YAML and shared Bench resolver by commit and SHA-256. The adapter
-downloads and reads the YAML at setup.
+existing `conf/talos-dev.yaml` profile and shared Bench runtime by commit and
+SHA-256. The adapter stages the YAML byte-for-byte. The development profile
+allows the embedded CLI to run anonymously and shares the shipped DeepSeek and
+Baseten defaults.
 
 ```bash
 mkdir -p output/arena-upload
@@ -297,9 +301,12 @@ model slug from the catalog and choose Chat Completions. Runta's **Model
 provider** supplies the endpoint and credential. It is separate from the
 Talos provider selected by the adapter.
 
-Harbor's model, explicitly supplied endpoint, and effort override the
-selected YAML settings. Omitted values use the catalog defaults. Harbor's
-`low` maps to Talos `light`. Protocol and model must match the selected
+The adapter passes `TALOS_LLM_PROVIDER`, `TALOS_LLM_MODEL`, `TALOS_LLM_BASE_URL`
+and `TALOS_LLM_REASONING_EFFORT` to the Talos process. The selected provider's
+existing API key variable is loaded from the private runtime dotenv. Talos
+reads the YAML defaults for omitted fields and uses the first catalog model
+when the provider changes without a model override. Harbor's `low` maps to
+Talos `light`. Protocol and model must match the selected
 catalog entry. Muse Spark Open exposes up to `xhigh` per Baseten's public
 documentation. Confirm the Arena settings for that model before a full run.
 
@@ -389,14 +396,16 @@ Harbor trial directory, retain:
 | Relative path | Acceptance check |
 | --- | --- |
 | `result.json`; `verifier/reward.txt` or `reward.json`; `verifier/test-stdout.txt` | Original numerical reward and grading logs exist; keep exception information independently. A valid zero shows grading occurred, not that the task passed. Investigate a failing smoke before scheduling the full evaluation |
-| `agent/installation.log`; `agent/arena-provenance.json` | Installed version, native architecture, product hash, runtime source/hashes, selected model, format and effort match the frozen adapter |
+| `agent/installation.log`; `agent/arena-provenance.json` | Installed version, native architecture, product hash, runtime source/hashes, profile hash, requested overrides and format match the frozen adapter |
 | `agent/talos-run.json`; `agent/talos.stdout.txt`; `agent/talos.stderr.txt` | CLI completion/exit, elapsed time and reported usage are accounted for; installation, provider and execution failures are distinguishable |
 | `agent/trajectory.json` | Valid ATIF v1.8 with the original instruction, recorded calls/observations and known usage. Incomplete execution is marked, not represented as a normal successful run |
 | `agent/talos-trajectory.json`; `agent/talos-transcript.json`; declared task artifacts | Native evidence and expected submissions are retained when produced; absent outputs remain explicitly missing |
 
 For the initial smoke, expect one finished trial, no setup/connection/export
 error and a normal execution path. Confirm ATIF tool-call/observation linkage
-and reconcile known token totals. A full evaluation can contain
+and reconcile known token totals. Verify the effective model in the native
+trajectory and resolve an omitted effort against the pinned YAML. A full
+evaluation can contain
 `AgentTimeoutError` trials: the official rules still grade their saved outputs;
 preserve that timeout separately from the reward. Never fabricate missing
 usage or interpret an interrupted request as free.
@@ -415,18 +424,21 @@ Creating an evaluation or producing this adapter does not submit a result.
 
 ### Optional local check before the official smoke
 
-With native Docker and `uv` available, run the existing fixed-release check:
+With native Docker and `uv` available, build and exercise both provider routes:
 
 ```bash
-uv run --python 3.12 --with harbor==0.25.0 --with PyYAML==6.0.3 \
-  python talos-bench/runtime/arena_smoke.py
+docker buildx build -f talos-bench/runtime/build.Dockerfile \
+  --output type=local,dest=.tmp/arena-product .
+uv run --python 3.12 --with harbor==0.25.0 \
+  python talos-bench/runtime/arena_smoke.py --product .tmp/arena-product
+uv run --python 3.12 --with harbor==0.25.0 \
+  python talos-bench/runtime/arena_smoke.py --product .tmp/arena-product --provider baseten
 ```
 
-This installs the actual pinned release in a local Debian 12 Docker environment
-and uses a controlled loopback model. It checks installation, model connection,
-an explicit `max` override, a Bash tool call, usage and valid ATIF.
-It does not contact a paid model, launch a Runta evaluation, validate a live
-provider's model-specific replay behavior or run the official task verifier.
+Both local checks use the official installer with a local release mirror and
+a controlled loopback model in Debian 12. The DeepSeek check leaves model and
+effort unset. The Baseten check supplies a model and `max`. Both checks exercise
+the credential, endpoint, tool round trip, usage and ATIF.
 The default evidence directory is a fresh `output/arena/hosted-smoke/<id>/`;
 inspect `summary.json`, `model-server.log` and `trial/agent/`. An explicit
 `--output` must name a new directory.

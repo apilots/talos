@@ -1,4 +1,4 @@
-"""Pin the product YAML and shared resolver for a single-file Arena upload."""
+"""Pin the product YAML and shared runtime for a single-file Arena upload."""
 
 import argparse
 from hashlib import sha256
@@ -6,7 +6,13 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-CONFIG_FILES = ("conf/talos.yaml", "talos-bench/runtime/payload.py")
+CONFIG_FILES = (
+    "conf/talos-dev.yaml",
+    "talos-bench/runtime/run_talos.py",
+    "talos-bench/runtime/atif.py",
+    "talos-bench/runtime/delegation_watch.py",
+    "talos-bench/runtime/payload.py",
+)
 
 
 def render(revision, provider=None):

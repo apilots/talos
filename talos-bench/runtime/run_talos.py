@@ -215,7 +215,10 @@ def capture_provider_http_failures(home, logs):
 def run(options, llm, secret, *, resources=PRODUCT, observe=None):
     logs = options.logs
     binary = PRODUCT / "bin/talos"
-    with binary.open("rb") as executable:
+    if llm is None:
+        resources = PRODUCT / "release/current"
+    executable_path = resources / "bin/talos" if llm is None else binary
+    with executable_path.open("rb") as executable:
         header = executable.read(20)
     machine = platform.machine()
     elf_machine = {"aarch64": (183, "AArch64"), "x86_64": (62, "x86-64")}.get(machine)
@@ -225,11 +228,18 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
     logs.mkdir(parents=True, exist_ok=True)
     (logs / "architecture.txt").write_text(f"container={machine}\ntalos=ELF64 {elf_machine[1]}\n")
 
-    provider, model = llm["provider"], llm["model"]
-    connection = (llm.get("custom_providers") or llm)[provider]
-    model_config = next(entry for entry in connection["models"] if entry["id"] == model)
-    collaboration_tools = os.environ.get("TALOS_BENCH_COLLABORATION_TOOLS", "1")
-    if collaboration_tools not in {"0", "1"}:
+    if llm is None:
+        provider = os.environ.get("TALOS_LLM_PROVIDER")
+        model = os.environ.get("TALOS_LLM_MODEL")
+        model_config = {"reasoning_effort": os.environ.get("TALOS_LLM_REASONING_EFFORT")}
+    else:
+        provider, model = llm["provider"], llm["model"]
+        connection = (llm.get("custom_providers") or llm)[provider]
+        model_config = next(entry for entry in connection["models"] if entry["id"] == model)
+    model_key = f"{provider}:{model}" if provider and model else None
+    collaboration_tools = (os.environ.get("TALOS_BENCH_COLLABORATION_TOOLS", "1")
+                           if llm is not None else None)
+    if collaboration_tools not in {None, "0", "1"}:
         raise ValueError("TALOS_BENCH_COLLABORATION_TOOLS must be 0 or 1")
     watch = os.environ.get("TALOS_BENCH_DELEGATION_WATCH") == "1" and collaboration_tools == "1"
     with tempfile.TemporaryDirectory(prefix="talos-bench-") as home:
@@ -241,34 +251,42 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
             dotenv = Path(home) / ".env"
             shutil.move(secret, dotenv)
             dotenv.chmod(0o600)
-        config = Path(home) / "conf/talos.yaml"
-        config.parent.mkdir()
-        config.write_text(json.dumps({
-            "gateway": {"host": "127.0.0.1", "port": 8080, "auth": False},
-            "workspaces": {"default_workspace_id": "default", "definitions": [
-                {"workspace_id": "default", "root_prefix": "workspace-talos"},
-            ]},
-            "agent": {
-                "name": "talos",
-                "inner_model": {"provider": provider, "id": model},
-                "kernel": {
-                    "tools": {
-                        "enable_collaboration_tools": collaboration_tools == "1",
-                        "sandbox_policy": {
-                            "user_permission_mode": "ask_for_approval",
-                            "platform": {"linux_helper_executable": str(PRODUCT / "bin/talos-linux-sandbox-launcher")},
+        config = PRODUCT / "arena-talos.yaml"
+        if llm is not None:
+            config = Path(home) / "conf/talos.yaml"
+            config.parent.mkdir()
+            config.write_text(json.dumps({
+                "gateway": {"host": "127.0.0.1", "port": 8080, "auth": False},
+                "workspaces": {"default_workspace_id": "default", "definitions": [
+                    {"workspace_id": "default", "root_prefix": "workspace-talos"},
+                ]},
+                "agent": {
+                    "name": "talos",
+                    "inner_model": {"provider": provider, "id": model},
+                    "kernel": {
+                        "tools": {
+                            "enable_collaboration_tools": collaboration_tools == "1",
+                            "sandbox_policy": {
+                                "user_permission_mode": "ask_for_approval",
+                                "platform": {"linux_helper_executable": str(PRODUCT / "bin/talos-linux-sandbox-launcher")},
+                            },
                         },
+                        "plugins": {"sources": []},
                     },
-                    "plugins": {"sources": []},
                 },
-            },
-            "llm": llm,
-            "logging": {"level": "warn", "format": "json", "stdout": False},
-        }))
+                "llm": llm,
+                "logging": {"level": "warn", "format": "json", "stdout": False},
+            }))
         environment = dict(os.environ, TALOS_HOME=home, TALOS_CONFIG=str(config),
-                           TALOS_RESOURCE_DIR=str(resources), TALOS_TUI_NO_BROWSER="1")
-        if (PRODUCT / "bin/rg").is_file():
-            environment["PATH"] = f"{PRODUCT / 'bin'}{os.pathsep}{environment.get('PATH', os.defpath)}"
+                           TALOS_TUI_NO_BROWSER="1")
+        if llm is None:
+            environment.pop("TALOS_RESOURCE_DIR", None)
+            environment["TALOS_LOG_FORMAT"] = "json"
+        else:
+            environment["TALOS_RESOURCE_DIR"] = str(resources)
+        tool_bin = resources / "bin" if llm is None else PRODUCT / "bin"
+        if (tool_bin / "rg").is_file():
+            environment["PATH"] = f"{tool_bin}{os.pathsep}{environment.get('PATH', os.defpath)}"
             probe = subprocess.run(["rg", "--version"], env=environment, capture_output=True,
                                    text=True, check=True)
             (logs / "ripgrep-version.txt").write_text(probe.stdout)
@@ -288,14 +306,16 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
             baseline = subprocess.check_output(["git", "rev-parse", "HEAD"],
                                                cwd=WORKSPACE, text=True).strip()
         command = [str(binary), "exec", "--dangerously-skip-permissions",
-                   "--model", f"{provider}:{model}", "--trajectory", str(logs / "talos-trajectory.json")]
+                   "--trajectory", str(logs / "talos-trajectory.json")]
+        if llm is not None:
+            command.extend(("--model", model_key))
         if options.include_content:
             command.extend(("--transcript", str(logs / "talos-transcript.json"),
                             "--events", str(logs / "talos-events.jsonl")))
         metadata = {
-            "model": f"{provider}:{model}",
+            "model": model_key,
             "reasoning_effort": model_config.get("reasoning_effort"),
-            "collaboration_tools": collaboration_tools == "1",
+            "collaboration_tools": collaboration_tools == "1" if collaboration_tools is not None else None,
             "prices_per_million": model_config.get("cost"),
             "elapsed_seconds": None,
             "exit_code": None,
@@ -345,7 +365,7 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
 def main(*, resources=PRODUCT, observe=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("logs", type=Path)
-    parser.add_argument("mode", choices=("fixture", "real"), nargs="?")
+    parser.add_argument("mode", choices=("fixture", "real", "arena"), nargs="?")
     parser.add_argument("instruction", nargs="?")
     parser.add_argument("--run-id")
     parser.add_argument("--stop", action="store_true")
@@ -373,7 +393,8 @@ def main(*, resources=PRODUCT, observe=None):
         configuration = model_config()
         secret = None
     else:
-        configuration = nullcontext(json.loads((PRODUCT / "model.json").read_text()))
+        llm = json.loads((PRODUCT / "model.json").read_text()) if options.mode == "real" else None
+        configuration = nullcontext(llm)
         secret = PRODUCT / "model.env"
     with configuration as llm:
         return run(options, llm, secret, resources=resources, observe=observe)
