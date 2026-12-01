@@ -107,7 +107,7 @@ Reuse the existing project picker UI and directory dialogs.
 | Control or state | Expected interaction |
 | --- | --- |
 | Computer | Present **Local** and **Cloud Talo**. Cloud Talo stays visible and disabled when the account lacks access or its Talo is not activated. Reuse the existing Talo status and eligibility rules, including the normal wake path for an eligible sleeping Talo. Dispatch through the existing Talo route and navigate to its main page to follow progress once the submission is accepted. |
-| Project | Reuse **ComposerProjectContext** and **ProjectDirectoryDialog** with their existing UI and actions. Supply the selected Computer's project list and directory operations. Changes clear Git placement for the prior project. |
+| Project | In Local mode, reuse **ComposerProjectContext** and **ProjectDirectoryDialog** with their existing UI and actions. Changes clear Git placement for the prior project. In Cloud Talo mode, the reserved conversation owns task execution and the composer hides project and Git placement controls. |
 | Git project, New worktree off | **Branch** opens searchable local branches and checks out the selected one in the current directory on send. The list footer offers **Create and checkout new branch…**. Enter a branch name and keep the selected branch as its base. Confirming the name stages the choice for the next send. The default remains the active checkout. |
 | Git project, New worktree on | On send, create a new named branch in a linked worktree under the execution Computer's `~/.talos/worktrees/<id>` and bind it to this Session before running the Turn. **Branch** chooses the base. It starts from the current checkout and lets the user choose a local or remote-tracking branch. The current commit is the default when HEAD is detached. |
 | Plain directory, no project, capability unknown | Hide Additional settings. When repository capability or ref verification fails, show the owning error and preserve the draft. |
@@ -129,12 +129,14 @@ renders the instance's reserved conversation. Reuse that page and its existing
 dispatch, history and eligibility owners. A rejected submission retains the
 draft and uses the existing error presentation.
 
-The reserved conversation currently
-[rejects project bindings](../../talos-rs/crates/orchestration/control-plane/src/managed_worker/access.rs).
-Whether Cloud Talo dispatch should use the project-free conversation as it
-exists today or carry the composer's project and Git placement is pending
-product confirmation. Keep the route and data contract closed until that
-decision is made.
+Cloud Talo submits the task to the instance's existing reserved conversation,
+which [uses its own Computer and rejects project bindings](../../talos-rs/crates/orchestration/control-plane/src/managed_worker/access.rs).
+Use its existing Session identity, and navigate to the **Talo** main page
+after accepted submission. Project selection, branch checkout and worktree
+binding belong to Local mode. Omit those fields from Cloud Talo submissions
+and keep the Local draft and its choices available when switching back. The
+Cloud Talo conversation continues to show task progress through its existing
+Timeline.
 
 The selected Worker verifies Git capability and provides searchable full ref
 identities using the authorized project. Project detection uses the actual
@@ -266,8 +268,10 @@ Timeline continue through their current paths.
 - Verify that branch and worktree creation each show a started notice followed
   by success or failure, before agent execution. Assert that replay and
   retry do not duplicate events and that failure preserves the old checkout.
-- Verify Cloud Talo disabled states and accepted dispatch to its main page
-  once the project and Git behavior is confirmed.
+- Verify Cloud Talo is visible and disabled for an unopened or inactive Talo.
+  An accepted task uses the existing reserved Session and takes the user to
+  its Timeline on the main page. Verify rejected dispatch preserves the draft
+  and that Local project and Git selections never enter the Talo request.
 - Exercise a hosted first-Turn run with representative Composer and Preview
   behavior through real services. If full Local/Cloud Talo topology needs a local
   fixture, report that acceptance separately and keep representative gated
