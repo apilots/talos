@@ -1,6 +1,7 @@
 //! Bounded title proposal from authoritative local Worker history.
 use super::WorkerHarness;
 use agent_protocol::{AgentSessionTitleOutcome, AgentSessionTitleParams, AgentSessionTitleResult};
+use std::sync::{Arc, Weak};
 use talos_error::{TalosError, TalosResult};
 use talos_llm_provider::ChatMessage;
 
@@ -10,6 +11,26 @@ impl WorkerHarness {
         &self,
         params: AgentSessionTitleParams,
     ) -> TalosResult<Option<AgentSessionTitleResult>> {
+        let title_request = {
+            let mut requests = self
+                .title_requests
+                .lock()
+                .expect("Worker title request lock");
+            requests.retain(|_, request| request.strong_count() != 0);
+            match requests
+                .get(&params.session.session_id)
+                .and_then(Weak::upgrade)
+            {
+                Some(request) => request,
+                None => {
+                    let request = Arc::new(tokio::sync::Mutex::new(()));
+                    requests.insert(params.session.session_id.clone(), Arc::downgrade(&request));
+                    request
+                }
+            }
+        };
+        // Concurrent title deliveries share the retained result for this Turn.
+        let _title_guard = title_request.lock().await;
         let _guard = self.execution_gate.clone().read_owned().await;
         if let Some(result) = self.history.read_session_title(&params).await? {
             return Ok(Some(result));

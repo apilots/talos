@@ -59,6 +59,27 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
     let text = store.session_title_text(&params).await.unwrap();
     assert_eq!(text.user_message, "\u{754c}".repeat(400));
     assert!(text.assistant_response.is_empty());
+    let mut next = command();
+    let AgentExecutionCommand::Input { params: input } = &mut next else {
+        unreachable!()
+    };
+    input.identity.turn_id = "next".into();
+    input.input.turn_id = "next".into();
+    input.input.message_id = "next-message".into();
+    let mut started = event(1, AgentEventPayload::TurnStarted(AgentTurnStarted {}));
+    started.identity.turn_id = "next".into();
+    store
+        .admit(&session(), &next, vec![started], &checkpoint(1))
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .session_title_text(&params)
+            .await
+            .unwrap()
+            .user_message,
+        text.user_message
+    );
     let result = agent_protocol::AgentSessionTitleResult {
         outcome: agent_protocol::AgentSessionTitleOutcome::Generated {
             title: "Local Worker title".into(),
@@ -110,6 +131,25 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
         .await
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
+    let mut completed = event(
+        2,
+        AgentEventPayload::TurnCompleted(talos_agent_api::AgentTurnCompleted {
+            stop_reason: talos_agent_api::AgentStopReason::EndTurn,
+        }),
+    );
+    completed.identity.turn_id = "next".into();
+    store
+        .append(
+            &session(),
+            vec![completed],
+            &checkpoint(2),
+            Some(AgentExecutionSettlement::Finished {
+                memory_usage: vec![],
+                metrics: Default::default(),
+            }),
+        )
+        .await
+        .unwrap();
     store.clear(&session()).await.unwrap();
     assert!(store
         .read_session_title(&params)

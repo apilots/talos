@@ -17,13 +17,6 @@ impl WorkerExecutionStore {
     ) -> TalosResult<ExecutionTitleText> {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         Self::title_generation(&mut tx, params).await?;
-        let (_, active) = Self::binding(&mut tx, &params.session).await?;
-        if active.is_some() {
-            return Err(TalosError::new(
-                ErrorCode::ActiveTurnRunning,
-                "Session title generation requires an idle Worker Session.",
-            ));
-        }
 
         let rows: Vec<(String, String)> = sqlx::query_as(r#"
             WITH starts AS (
