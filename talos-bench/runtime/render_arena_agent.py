@@ -1,18 +1,13 @@
 """Pin the product YAML and shared runtime for a single-file Arena upload."""
 
 import argparse
+import ast
 from hashlib import sha256
 from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-CONFIG_FILES = (
-    "conf/talos-dev.yaml",
-    "talos-bench/runtime/run_talos.py",
-    "talos-bench/runtime/atif.py",
-    "talos-bench/runtime/delegation_watch.py",
-    "talos-bench/runtime/payload.py",
-)
+RUNTIME_DIR = "talos-bench/runtime"
 
 
 def render(revision, provider=None):
@@ -20,10 +15,17 @@ def render(revision, provider=None):
         return subprocess.check_output(["git", "-C", str(ROOT), *args])
 
     revision = git("rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}").decode().strip()
-    hashes = {path: sha256(git("show", f"{revision}:{path}")).hexdigest() for path in CONFIG_FILES}
-    source = git("show", f"{revision}:talos-bench/runtime/arena_agent.py").decode()
+    source = git("show", f"{revision}:{RUNTIME_DIR}/arena_agent.py").decode()
     if "CONFIG_SOURCE = None" not in source or "CONFIG_FILES = {}" not in source:
         raise ValueError("The selected commit does not include the catalog-based Arena adapter")
+    runtime_files = next((ast.literal_eval(node.value) for node in ast.parse(source).body
+                          if isinstance(node, ast.Assign)
+                          and any(isinstance(target, ast.Name) and target.id == "RUNTIME_FILES"
+                                  for target in node.targets)), None)
+    if not isinstance(runtime_files, tuple):
+        raise ValueError("The selected commit does not include the native-environment Arena adapter")
+    paths = ("conf/talos-dev.yaml", *(f"{RUNTIME_DIR}/{name}" for name in runtime_files))
+    hashes = {path: sha256(git("show", f"{revision}:{path}")).hexdigest() for path in paths}
     source = source.replace("CONFIG_SOURCE = None", f"CONFIG_SOURCE = {revision!r}", 1)
     source = source.replace("CONFIG_FILES = {}", f"CONFIG_FILES = {hashes!r}", 1)
     if provider:

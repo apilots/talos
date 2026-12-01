@@ -13,7 +13,7 @@ import sys
 from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 
-from harbor.agents.agent_auth_resolution import ModelConnectionSpec, ProviderAccess
+from harbor.agents.agent_auth_resolution import ModelConnectionSpec
 from harbor.agents.base import BaseAgent
 from harbor.agents.capabilities import AgentCapabilities
 from harbor.models.model_api_format import ModelApiFormat
@@ -30,7 +30,7 @@ API_KEY_ENV = {
 CONFIG_SOURCE = None
 CONFIG_FILES = {}
 RELEASE_BASE = "https://github.com/apilots/talos/releases"
-RUNTIME_FILES = ("run_talos.py", "atif.py", "delegation_watch.py", "payload.py")
+RUNTIME_FILES = ("run_talos.py", "atif.py", "payload.py")
 
 
 def download(url, destination, expected_sha256, limit):
@@ -90,13 +90,9 @@ def load_payload(product):
     return module
 
 
-def talos_environment(connection, provider, effort):
-    if connection.model_api_format != ModelApiFormat.OPENAI_CHAT_COMPLETIONS:
-        raise ValueError("Talos Arena requires Chat Completions")
-    if provider not in API_KEY_ENV:
-        raise ValueError("Talos Arena supports deepseek and baseten providers")
+def talos_environment(connection, effort):
     return {name: value for name, value in {
-        "TALOS_LLM_PROVIDER": provider,
+        "TALOS_LLM_PROVIDER": connection.provider,
         "TALOS_LLM_MODEL": connection.model_id,
         "TALOS_LLM_BASE_URL": connection.execution_base_url,
         "TALOS_LLM_REASONING_EFFORT": "light" if effort == "low" else effort,
@@ -107,16 +103,12 @@ class CustomAgent(BaseAgent):
     capabilities = AgentCapabilities(base_url=True, reasoning_effort=True, atif=True)
     MODEL_CONNECTION = ModelConnectionSpec(
         default_provider=DEFAULT_PROVIDER,
-        agent_provider_access=ProviderAccess(
-            api_key_candidate_names=[],
-            base_url_candidate_names=[]),
         supported_api_formats=[ModelApiFormat.OPENAI_CHAT_COMPLETIONS],
         default_api_format_by_provider={"default": ModelApiFormat.OPENAI_CHAT_COMPLETIONS},
     )
 
-    def __init__(self, *args, provider=None, reasoning_effort=None, **kwargs):
-        self.provider = provider if provider is not None else DEFAULT_PROVIDER
-        super().__init__(*args, provider=self.provider, reasoning_effort=reasoning_effort, **kwargs)
+    def __init__(self, *args, reasoning_effort=None, **kwargs):
+        super().__init__(*args, reasoning_effort=reasoning_effort, **kwargs)
         self.effort = reasoning_effort
         self._directory = None
         self.product = None
@@ -124,11 +116,18 @@ class CustomAgent(BaseAgent):
 
     @classmethod
     def resolve_model_connection_config(cls, model_name, resolve_env, *, kwargs=None, spec=None, **options):
-        provider = (kwargs or {}).get("provider")
-        if provider is not None:
-            spec = replace(spec or cls.MODEL_CONNECTION, default_provider=provider)
-        return super().resolve_model_connection_config(
+        spec = spec or cls.MODEL_CONNECTION
+        explicit_provider = (kwargs or {}).get("provider")
+        if explicit_provider is not None:
+            spec = replace(spec, default_provider=explicit_provider)
+        provider = spec.default_provider
+        if provider not in API_KEY_ENV:
+            raise ValueError("Talos Arena supports deepseek and baseten providers")
+        connection = super().resolve_model_connection_config(
             model_name, resolve_env, kwargs=kwargs, spec=spec, **options)
+        if connection.provider != provider:
+            raise ValueError("The model provider conflicts with the selected Talos provider")
+        return connection
 
     @staticmethod
     def name():
@@ -142,7 +141,7 @@ class CustomAgent(BaseAgent):
             raise RuntimeError("Pin a Talos release with native model environment overrides before running Arena")
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         connection = self.model_connection
-        self.talos_env = talos_environment(connection, self.provider, self.effort)
+        self.talos_env = talos_environment(connection, self.effort)
         if not connection.api_key:
             raise ValueError("The Arena catalog needs an API credential from Harbor for the selected provider")
         if any(char in connection.api_key for char in "\r\n"):
@@ -171,15 +170,14 @@ class CustomAgent(BaseAgent):
         if (result.return_code or len(lines) < 2 or lines[-2] != f"talos {VERSION}"
                 or not re.fullmatch(r"[0-9a-f]{64}", lines[-1])):
             raise RuntimeError("The official Talos installer did not install the pinned release")
-        for name in ("run_talos.py", "delegation_watch.py"):
-            await environment.upload_file(self.product / name, f"{self.payload.REMOTE}/{name}")
+        await environment.upload_file(self.product / "run_talos.py", f"{self.payload.REMOTE}/run_talos.py")
         catalog = self.product / "talos-dev.yaml"
         await environment.upload_file(catalog, f"{self.payload.REMOTE}/arena-talos.yaml")
         # Talos also loads environment values from its private dotenv. Use it for
         # the credential so Harbor never has to place the key in an exec command.
         dotenv = self.product / "model.env"
         dotenv.touch(mode=0o600)
-        dotenv.write_text(f'{API_KEY_ENV[self.provider]}="{connection.api_key}"\n')
+        dotenv.write_text(f'{API_KEY_ENV[connection.provider]}="{connection.api_key}"\n')
         try:
             await environment.upload_file(dotenv, f"{self.payload.REMOTE}/model.env")
         finally:
@@ -189,7 +187,7 @@ class CustomAgent(BaseAgent):
             "product_sha256": lines[-1],
             "runtime_sha256": {name: hashlib.sha256((self.product / name).read_bytes()).hexdigest()
                                for name in RUNTIME_FILES},
-            "provider": self.provider, "model_override": self.talos_env.get("TALOS_LLM_MODEL"),
+            "provider": connection.provider, "model_override": self.talos_env.get("TALOS_LLM_MODEL"),
             "config_sha256": hashlib.sha256(catalog.read_bytes()).hexdigest(),
             "api_format": str(connection.model_api_format),
             "reasoning_effort_override": self.talos_env.get("TALOS_LLM_REASONING_EFFORT"),

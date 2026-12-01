@@ -52,7 +52,7 @@ def cancel_command(logs_dir, run_id):
 
 
 def model_configuration(selected_model, config, dotenv=None, *, provider=None,
-                        reasoning_effort=None, base_url=None, api_key=None, protocol=None):
+                        reasoning_effort=None, base_url=None):
     import yaml
 
     configured = yaml.safe_load(Path(config).read_text())["llm"]
@@ -82,8 +82,6 @@ def model_configuration(selected_model, config, dotenv=None, *, provider=None,
     model_entry = next((entry for entry in models if entry["id"] == model), None)
     if model_entry is None:
         raise ValueError(f"Model {provider}:{model} is missing from the Talos configuration")
-    if protocol and connection.get("protocol") != protocol:
-        raise ValueError(f"Provider {provider} is configured for {connection.get('protocol')}, not {protocol}")
     if base_url:
         connection["base_url"] = base_url
     if reasoning_effort:
@@ -95,14 +93,13 @@ def model_configuration(selected_model, config, dotenv=None, *, provider=None,
     if placeholder is None:
         raise ValueError(f"Provider {provider} needs a Talos dotenv reference for its API key")
     key = placeholder[1]
-    if api_key is not None or dotenv is None:
+    if dotenv is None:
         legacy_key = key.removeprefix("TALOS_LLM_")
         env_key = legacy_key.removeprefix("CUSTOM_") if provider in llm.get("custom_providers", {}) else legacy_key
-        value = api_key if api_key is not None else (
-            os.environ.get(key) or os.environ.get(env_key) or os.environ.get(legacy_key))
+        value = os.environ.get(key) or os.environ.get(env_key) or os.environ.get(legacy_key)
         if not value:
             raise ValueError(f"Set {env_key} for the selected Talos provider")
-        if api_key is None and not base_url:
+        if not base_url:
             for alias in (env_key, legacy_key):
                 env_url = os.environ.get(f"{alias.removesuffix('_API_KEY')}_BASE_URL")
                 if env_url:

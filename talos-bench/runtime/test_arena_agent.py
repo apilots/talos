@@ -17,15 +17,12 @@ import payload
 CATALOG = Path(__file__).resolve().parents[2] / "conf/talos.yaml"
 
 
-def connection(model_id=None, api_format=ModelApiFormat.OPENAI_CHAT_COMPLETIONS):
-    return SimpleNamespace(model_api_format=api_format, model_id=model_id,
-                           execution_base_url=None, api_key="stub-$key")
-
-
 class ConnectionTests(unittest.TestCase):
     def test_native_defaults_are_left_to_talos(self):
-        self.assertEqual(talos_environment(connection(), "deepseek", None),
-                         {"TALOS_LLM_PROVIDER": "deepseek"})
+        with TemporaryDirectory() as directory, patch.dict("os.environ", clear=True):
+            agent = CustomAgent(logs_dir=Path(directory))
+            self.assertEqual(talos_environment(agent.model_connection, agent.effort),
+                             {"TALOS_LLM_PROVIDER": "deepseek"})
 
     def test_harbor_overrides_map_to_product_environment(self):
         with TemporaryDirectory() as directory:
@@ -35,7 +32,7 @@ class ConnectionTests(unittest.TestCase):
                                 model_api_key_name="ARENA_KEY",
                                 model_api_format="openai_chat_completions",
                                 extra_env={"ARENA_KEY": "supplied-stub"})
-            env = talos_environment(agent.model_connection, agent.provider, agent.effort)
+            env = talos_environment(agent.model_connection, agent.effort)
         self.assertEqual(env, {
             "TALOS_LLM_PROVIDER": "baseten",
             "TALOS_LLM_MODEL": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
@@ -51,9 +48,41 @@ class ConnectionTests(unittest.TestCase):
                                            "BASETEN_API_KEY": "baseten-stub"})
             self.assertEqual(agent.model_connection.api_key, "baseten-stub")
 
+    def test_model_namespaces_are_preserved_by_the_talos_provider(self):
+        models = (
+            (None, "deepseek/deepseek-flash", "deepseek-flash"),
+            ("baseten", "deepseek-ai/DeepSeek-V4.1-Flash-1017", "deepseek-ai/DeepSeek-V4.1-Flash-1017"),
+            ("baseten", "zai-org/GLM-5.3", "zai-org/GLM-5.3"),
+            ("baseten", "moonshotai/Kimi-K3", "moonshotai/Kimi-K3"),
+            ("baseten", "meta-models/muse-spark-open", "meta-models/muse-spark-open"),
+        )
+        with TemporaryDirectory() as directory:
+            for provider, model, expected in models:
+                with self.subTest(model=model):
+                    agent = CustomAgent(logs_dir=Path(directory), model_name=model, provider=provider)
+                    self.assertEqual(agent.model_connection.model_id, expected)
+
+    def test_model_provider_cannot_disagree_with_the_talos_provider(self):
+        cases = (
+            (None, "baseten/deepseek-flash"),
+            (None, "openai/deepseek-flash"),
+            ("baseten", "deepseek/zai-org/GLM-5.3"),
+        )
+        with TemporaryDirectory() as directory:
+            for provider, model in cases:
+                with self.subTest(provider=provider, model=model):
+                    with self.assertRaisesRegex(ValueError, "conflicts with the selected Talos provider"):
+                        agent = CustomAgent(logs_dir=Path(directory), model_name=model, provider=provider,
+                                            extra_env={"DEEPSEEK_API_KEY": "deepseek-stub",
+                                                       "BASETEN_API_KEY": "baseten-stub",
+                                                       "OPENAI_API_KEY": "openai-stub"})
+                        self.assertIsNotNone(agent.model_connection)
+
     def test_protocol_conflict_is_rejected(self):
-        with self.assertRaisesRegex(ValueError, "requires Chat Completions"):
-            talos_environment(connection(api_format=ModelApiFormat.OPENAI_RESPONSES), "deepseek", None)
+        with TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, "Unsupported API format"):
+                agent = CustomAgent(logs_dir=Path(directory), model_api_format=ModelApiFormat.OPENAI_RESPONSES)
+                self.assertIsNotNone(agent.model_connection)
 
     def test_local_config_and_dotenv_preserve_defaults_except_supplied_overrides(self):
         with TemporaryDirectory() as directory:

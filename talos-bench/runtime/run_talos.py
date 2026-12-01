@@ -224,10 +224,8 @@ def capture_provider_http_failures(home, logs):
 def run(options, llm, secret, *, resources=PRODUCT, observe=None):
     logs = options.logs
     binary = PRODUCT / "bin/talos"
-    if llm is None:
-        resources = PRODUCT / "release/current"
-    executable_path = resources / "bin/talos" if llm is None else binary
-    with executable_path.open("rb") as executable:
+    product_bin = PRODUCT / "release/current/bin" if llm is None else binary.parent
+    with (product_bin / binary.name).open("rb") as executable:
         header = executable.read(20)
     machine = platform.machine()
     elf_machine = {"aarch64": (183, "AArch64"), "x86_64": (62, "x86-64")}.get(machine)
@@ -293,9 +291,8 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
             environment["TALOS_LOG_FORMAT"] = "json"
         else:
             environment["TALOS_RESOURCE_DIR"] = str(resources)
-        tool_bin = resources / "bin" if llm is None else PRODUCT / "bin"
-        if (tool_bin / "rg").is_file():
-            environment["PATH"] = f"{tool_bin}{os.pathsep}{environment.get('PATH', os.defpath)}"
+        if (product_bin / "rg").is_file():
+            environment["PATH"] = f"{product_bin}{os.pathsep}{environment.get('PATH', os.defpath)}"
             probe = subprocess.run(["rg", "--version"], env=environment, capture_output=True,
                                    text=True, check=True)
             (logs / "ripgrep-version.txt").write_text(probe.stdout)
