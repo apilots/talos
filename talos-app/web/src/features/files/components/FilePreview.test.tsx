@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { FilePreviewPosition } from "@/shared/store/workspace-window";
 import "@/shared/i18n/setup";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resolvePreviewResourcePath, TalosApiError, type FilePreviewDescriptor, type FilePreviewSource } from "@talos/sdk-core";
 import { FilePreview } from "./FilePreview";
@@ -18,10 +18,11 @@ const descriptor: FilePreviewDescriptor = { previewId: "preview", entryPath: "Re
   metadata: { name: "Review.md", mimeType: "text/markdown", sizeBytes: 20 }, expiresAt: 9999999999 };
 const clients: QueryClient[] = [];
 const source: FilePreviewSource = { kind: "file", fileId: "notes" };
-function setup(resource = source) {
+function setup(resource = source, checkoutKey?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); clients.push(client);
-  const view = render(<QueryClientProvider client={client}><FilePreview source={resource} instanceKey="session-one" connectionKey="alice" /></QueryClientProvider>);
-  return { ...view, client };
+  const preview = (key?: string) => <QueryClientProvider client={client}><FilePreview source={resource} instanceKey="session-one" connectionKey="alice" checkoutKey={key} /></QueryClientProvider>;
+  const view = render(preview(checkoutKey));
+  return { ...view, client, setCheckout: (key: string) => view.rerender(preview(key)) };
 }
 beforeEach(() => {
   vi.resetAllMocks();
@@ -45,6 +46,20 @@ it("renders through one prepared resource and releases its grant when the tab cl
   view.unmount();
   expect(api.close).toHaveBeenCalledWith({ previewId: "preview-1" });
 });
+it.each([["plan.md", 2], ["/outside/plan.md", 1]] as const)(
+  "updates a preview after checkout changes according to its path %s",
+  async (path, expectedPrepares) => {
+    const view = setup({ kind: "sessionPath", sessionId: "session-1", path }, "main");
+    await screen.findByRole("heading", { name: "Product" });
+    expect(api.prepare).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      view.setCheckout("feature");
+      await Promise.resolve();
+    });
+    expect(api.prepare).toHaveBeenCalledTimes(expectedPrepares);
+  },
+);
+
 it("uses the same resource contract for a session path", async () => {
   const session: FilePreviewSource = { kind: "sessionPath", sessionId: "session-1", path: "output/report.md" };
   setup(session);
@@ -88,6 +103,14 @@ it("refreshes only the owning context when two contexts preview the same file", 
   fireEvent.click(one.getByRole("button", { name: "Refresh webpage" }));
   await waitFor(() => expect(one.getByTitle("report.html")).not.toBe(first));
   expect(two.getByTitle("report.html")).toBe(second);
+});
+
+it("opens an outside document's relative link from the original file path", async () => {
+  api.prepare.mockResolvedValue({ ...descriptor, entryPath: "report.md" });
+  api.content.mockResolvedValue(new TextEncoder().encode("[Next](../notes/next.md#L3)"));
+  setup({ kind: "sessionPath", sessionId: "owned", path: "/tmp/reports/report.md" });
+  fireEvent.click(await screen.findByRole("link", { name: "Next" }));
+  expect(api.openResource).toHaveBeenCalledWith({ kind: "sessionFile", sessionId: "owned", path: "/tmp/notes/next.md", position: { kind: "text", resourcePath: null, line: 3, encoding: "utf-8" } });
 });
 
 it("resolves Markdown resources and retains their images until an explicit refresh", async () => {

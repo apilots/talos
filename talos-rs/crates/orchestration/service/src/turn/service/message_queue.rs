@@ -207,6 +207,7 @@ impl TurnService {
                     queue_message_id: Some(reservation.message_id().to_owned()),
                     input,
                     retry_of_message_id: None,
+                    git_placement: None,
                 },
                 Some(queue_key),
                 None,

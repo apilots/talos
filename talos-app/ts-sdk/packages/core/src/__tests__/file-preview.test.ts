@@ -56,6 +56,9 @@ it("normalizes source citations against their document directory", async () => {
   expect(parseFilePreviewReference("a%23b.rs:12", { fromPath: "docs/report.md" })).toEqual({ path: "docs/a#b.rs", line: 12 });
   expect(parseFilePreviewReference("/workspace/project/src/lib.rs#L27", { fromPath: "docs/report.md" })).toEqual({ path: "/workspace/project/src/lib.rs", line: 27 });
   expect(parseFilePreviewReference("../src/lib.rs#L27", { fromPath: "docs/report.md" })).toEqual({ path: "src/lib.rs", line: 27 });
+  expect(parseFilePreviewReference("../other.md", { fromPath: "/tmp/docs/report.md" })).toEqual({ path: "/tmp/other.md" });
+  expect(parseFilePreviewReference("other.md", { fromPath: "../reports/report.md" })).toEqual({ path: "../reports/other.md" });
+  expect(parseFilePreviewReference("../a%23b.md", { fromPath: "report.md" })).toEqual({ path: "../a#b.md" });
   expect(parseFilePreviewReference("reports/100% done.md")).toEqual({ path: "reports/100% done.md" });
   expect(parseFilePreviewReference("file:///workspace/reports/100%25%20done.md#L12")).toEqual({ path: "/workspace/reports/100% done.md", line: 12 });
   expect(isRootFileLineCitation("report.md:12")).toBe(true);

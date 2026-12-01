@@ -298,6 +298,12 @@ impl TalosApplicationAdapter {
                     .map_err(talos_error_to_api_error)?;
                 to_value(response)
             }
+            ClientRequestParams::GitCheckoutRead(params) => to_value(
+                self.gateway
+                    .read_git_checkout(actor, params)
+                    .await
+                    .map_err(talos_error_to_api_error)?,
+            ),
             ClientRequestParams::FsDirectoryRead(params) => to_value(
                 self.gateway
                     .read_fs_directory(actor, params)

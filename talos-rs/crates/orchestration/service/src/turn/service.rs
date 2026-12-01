@@ -45,6 +45,10 @@ mod subagent;
 #[path = "user_action_resume.rs"]
 mod user_action_resume;
 
+#[path = "service/git_placement.rs"]
+mod git_placement;
+pub(crate) use git_placement::WorkerPlacementAccepted;
+
 const TURN_SUBMISSION_LEASE_MS: i64 = 30_000;
 
 #[derive(Clone)]
@@ -67,6 +71,7 @@ struct TurnSubmission {
     origin: Option<talos_types::AutomationTurnOrigin>,
     input: AgentUserInput,
     retry_of_message_id: Option<String>,
+    git_placement: Option<talos_types::GitPlacement>,
 }
 
 impl TurnService {
@@ -281,6 +286,7 @@ impl TurnService {
                 queue_message_id: None,
                 input: request.input,
                 retry_of_message_id: None,
+                git_placement: request.git_placement,
             },
             None,
             Some(prepared),
@@ -464,39 +470,13 @@ impl TurnService {
         }
 
         let identity = AgentTurnRef::new(&session_id, &turn_id);
-        let worktree_directive = if submission.origin.is_none()
-            && submission.retry_of_message_id.is_none()
-            && matches!(
-                session.tree_identity,
-                talos_store::session::SessionTreeIdentity::Primary
-            ) {
-            match crate::session::WorktreeDirective::from_input(&submission.input) {
-                Ok(directive) => directive,
-                Err(error) => {
-                    self.release_command(command_lease.take()).await;
-                    return Err(error);
-                }
-            }
-        } else {
-            None
-        };
-        let input = match super::completed_agent_user_input(
-            &turn_id,
-            &message_id,
-            submission.input,
-            command_lease.as_ref().map_or_else(
-                || chrono::Utc::now().timestamp(),
-                |command| command.created_at / 1_000,
-            ),
-        ) {
-            Ok(input) => input,
-            Err(error) => {
-                self.release_command(command_lease.take()).await;
-                return Err(error);
-            }
-        };
+        let submitted_at = command_lease.as_ref().map_or_else(
+            || chrono::Utc::now().timestamp(),
+            |command| command.created_at / 1_000,
+        );
         let profile_context = self.profile_turn_context(&session, request_id.clone());
 
+        let mut placement_completed = false;
         let prepare = async {
             let sessions = &self.execution.sessions;
             let session = sessions.load_record(&session_id).await?.ok_or_else(|| {
@@ -505,24 +485,24 @@ impl TurnService {
                     "The Session no longer exists.",
                 )
             })?;
-            let worktree = worktree_directive.map(|directive| {
-                let operation_id = match command_lease.as_ref() {
-                    Some(lease) => {
-                        use sha2::{Digest, Sha256};
-                        let mut hash = Sha256::new();
-                        hash.update((session_id.len() as u64).to_be_bytes());
-                        hash.update(session_id.as_bytes());
-                        hash.update(lease.idempotency_key.as_bytes());
-                        let bytes = hash.finalize();
-                        Uuid::from_bytes(bytes[..16].try_into().expect("SHA-256 digest length"))
-                    }
-                    None => Uuid::new_v4(),
-                };
-                (directive, operation_id)
-            });
-            let context = sessions
-                .build_agent_context_for_turn(&session, identity.clone(), worktree)
-                .await?;
+            let git_placement = submission.git_placement;
+            let input = super::completed_agent_user_input(
+                &turn_id,
+                &message_id,
+                submission.input,
+                submitted_at,
+            )?;
+            let context = if let Some(placement) = git_placement {
+                let context = self
+                    .prepare_placement(&session, identity.clone(), placement)
+                    .await?;
+                placement_completed = true;
+                context
+            } else {
+                sessions
+                    .build_agent_context(&session, identity.clone())
+                    .await?
+            };
             Ok(AgentRunParams {
                 subagent_limit: None,
                 command: None,
@@ -550,11 +530,29 @@ impl TurnService {
                 submission.origin,
                 subagent_limit,
             )
-            .await;
+            .await
+            .map_err(|error| {
+                if placement_completed {
+                    WorkerPlacementAccepted::mark(error)
+                } else {
+                    error
+                }
+            });
         let completion = match execution_result {
             Ok(completion) => completion,
             Err(error) => {
-                if !agent_protocol::AgentAdmissionUnconfirmed::contains(&error) {
+                if crate::turn::WorkerPlacementAccepted::contains(&error) {
+                    if let Some(command) = command_lease.take() {
+                        if let Err(release_error) = self
+                            .execution
+                            .execution_store
+                            .release_command(command, talos_store::session::CommandRelease::Retain)
+                            .await
+                        {
+                            talos_logging::report_error(&release_error);
+                        }
+                    }
+                } else if !agent_protocol::AgentAdmissionUnconfirmed::contains(&error) {
                     self.release_command(command_lease.take()).await;
                 }
                 return Err(error);
@@ -629,6 +627,7 @@ impl TurnService {
                 queue_message_id: None,
                 input: request.input,
                 retry_of_message_id: Some(request.retry_of_message_id),
+                git_placement: None,
             },
             Some(idempotency_key),
             prepared,
@@ -732,7 +731,7 @@ impl TurnService {
         if let Err(error) = self
             .execution
             .execution_store
-            .release_command(command)
+            .release_command(command, talos_store::session::CommandRelease::Discard)
             .await
         {
             error!(error = %error, "failed to release uncommitted idempotency lease");

@@ -1,6 +1,7 @@
 use agent_pb as pb;
 use talos_agent_api::{
-    AgentSystemNotice, PromptWarning, PromptWarningFile, PromptWarningNotice, SystemNoticeContent,
+    AgentSystemNotice, GitPlacementAction, GitPlacementNotice, GitPlacementStatus, PromptWarning,
+    PromptWarningFile, PromptWarningNotice, SystemNoticeContent,
 };
 use talos_error::TalosResult;
 use talos_types::TalosTimelineNoticeLevel;
@@ -19,6 +20,9 @@ pub fn encode_system_notice(value: AgentSystemNotice) -> pb::SystemNotice {
             SystemNoticeContent::Text(value) => pb::system_notice::Content::Text(value),
             SystemNoticeContent::Error(value) => {
                 pb::system_notice::Content::Error(error_pb::encode_api_error(value))
+            }
+            SystemNoticeContent::GitPlacement(value) => {
+                pb::system_notice::Content::GitPlacement(encode_git_placement(value))
             }
             SystemNoticeContent::PromptWarning(value) => {
                 pb::system_notice::Content::PromptWarning(encode_prompt_warning(value))
@@ -39,11 +43,65 @@ pub fn decode_system_notice(value: pb::SystemNotice) -> TalosResult<AgentSystemN
         pb::system_notice::Content::Error(value) => {
             SystemNoticeContent::Error(error_pb::decode_api_error(value)?)
         }
+        pb::system_notice::Content::GitPlacement(value) => {
+            SystemNoticeContent::GitPlacement(decode_git_placement(value)?)
+        }
         pb::system_notice::Content::PromptWarning(value) => {
             SystemNoticeContent::PromptWarning(decode_prompt_warning(value)?)
         }
     };
     Ok(AgentSystemNotice { level, content })
+}
+
+pub fn encode_git_placement(value: GitPlacementNotice) -> pb::GitPlacementNotice {
+    use pb::git_placement_notice::Status;
+    pb::GitPlacementNotice {
+        operation_id: value.operation_id,
+        action: match value.action {
+            GitPlacementAction::Checkout => pb::GitPlacementAction::Checkout as i32,
+            GitPlacementAction::Branch => pb::GitPlacementAction::Branch as i32,
+            GitPlacementAction::Worktree => pb::GitPlacementAction::Worktree as i32,
+            GitPlacementAction::Bind => pb::GitPlacementAction::Bind as i32,
+            GitPlacementAction::Remove => pb::GitPlacementAction::Remove as i32,
+        },
+        status: Some(match value.status {
+            GitPlacementStatus::Started => Status::Started(true),
+            GitPlacementStatus::Succeeded { branch, checkout } => {
+                Status::Succeeded(pb::GitPlacementSucceeded { branch, checkout })
+            }
+            GitPlacementStatus::Failed { error } => {
+                Status::Failed(error_pb::encode_api_error(error))
+            }
+        }),
+    }
+}
+
+pub fn decode_git_placement(value: pb::GitPlacementNotice) -> TalosResult<GitPlacementNotice> {
+    use pb::git_placement_notice::Status;
+    let action = match pb::GitPlacementAction::try_from(value.action) {
+        Ok(pb::GitPlacementAction::Checkout) => GitPlacementAction::Checkout,
+        Ok(pb::GitPlacementAction::Branch) => GitPlacementAction::Branch,
+        Ok(pb::GitPlacementAction::Worktree) => GitPlacementAction::Worktree,
+        Ok(pb::GitPlacementAction::Bind) => GitPlacementAction::Bind,
+        Ok(pb::GitPlacementAction::Remove) => GitPlacementAction::Remove,
+        _ => return Err(invalid()),
+    };
+    let status = match value.status.ok_or_else(invalid)? {
+        Status::Started(true) => GitPlacementStatus::Started,
+        Status::Started(false) => return Err(invalid()),
+        Status::Succeeded(value) => GitPlacementStatus::Succeeded {
+            branch: value.branch,
+            checkout: value.checkout,
+        },
+        Status::Failed(error) => GitPlacementStatus::Failed {
+            error: error_pb::decode_api_error(error)?,
+        },
+    };
+    Ok(GitPlacementNotice {
+        operation_id: value.operation_id,
+        action,
+        status,
+    })
 }
 
 fn encode_prompt_warning(value: PromptWarningNotice) -> pb::PromptWarningNotice {

@@ -101,6 +101,7 @@ impl SessionHistoryReader for WorkerExecutionHistory {
                     automation_input,
                     identity: event.identity,
                     result: turn_result,
+                    preceding_notices: Vec::new(),
                     notices: Vec::new(),
                     completed_event_seq: offset,
                     completed_at: event.occurred_at,

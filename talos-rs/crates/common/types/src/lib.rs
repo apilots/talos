@@ -19,6 +19,7 @@ pub mod event_api;
 pub mod file_api;
 pub mod file_preview;
 pub mod fs;
+pub mod git_checkout;
 pub mod ids;
 mod managed_worker;
 pub mod mcp;
@@ -40,6 +41,7 @@ pub mod turn_api;
 pub mod usage;
 pub mod user_action;
 mod worker_runtime_settings;
+mod worktree;
 
 pub use agent_input::*;
 pub use auth_api::*;
@@ -54,6 +56,7 @@ pub use event_api::*;
 pub use file_api::*;
 pub use file_preview::*;
 pub use fs::*;
+pub use git_checkout::*;
 pub use ids::*;
 pub use managed_worker::*;
 pub use mcp::*;
@@ -73,6 +76,7 @@ pub use turn_api::*;
 pub use usage::*;
 pub use user_action::*;
 pub use worker_runtime_settings::*;
+pub use worktree::*;
 
 #[cfg(test)]
 #[path = "types_tests.rs"]

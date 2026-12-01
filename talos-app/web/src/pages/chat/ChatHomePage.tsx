@@ -8,9 +8,13 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 import {
   ChatComposer,
+  type ChatComposerProps,
+  type ComposerComputerTarget,
+  type ComposerGitDraft,
   generateSessionId,
   restoreComposerRequest,
   createInitialTurnRequest,
+  createTaloConversationTurnRequest,
   startTimelineTurn,
   modelSelectionForRef,
   supportedAttachmentKinds,
@@ -21,10 +25,11 @@ import {
   reasoningLevelForEffort,
   reasoningLevelForModel,
   useCreateProjectMutation,
+  useComposerGitPlacement,
   useModelsQuery,
   useProjectsView,
 } from "@/features/chat";
-import { useComputers, useManagedWorkerStatus, useProductScope } from "@/features/computers";
+import { taloHasConversation, useComputers, useManagedWorkerStatus, useProductScope } from "@/features/computers";
 import { useAppStore } from "@/shared/store/app-store";
 import { resolveProjectView, UNBOUND_PROJECT_ID } from "@/shared/types/domain";
 import type {
@@ -43,47 +48,125 @@ interface HomeLocationState {
 export function ChatHomePage() {
   const computers = useComputers();
   const scope = useProductScope();
-  const draftKey = JSON.stringify([scope, computers.selectedId, "home"]);
-  return <ChatHomeForm key={draftKey} {...{ computers, scope, draftKey }} />;
+  const { status } = useManagedWorkerStatus();
+  const instance = status.data?.instance;
+  const cloud = taloHasConversation(instance) ? instance : undefined;
+  const cloudAvailable = Boolean(status.isEnabled && !status.error && status.data?.enabled &&
+    (cloud?.phase === "ready" || cloud?.phase === "sleeping"));
+  const [target, setTarget] = useState<ComposerComputerTarget>("local");
+  const [gitDrafts, setGitDrafts] = useState<Record<string, ComposerGitDraft | undefined>>({});
+  const nodeId = target === "cloudTalo" ? cloud?.nodeId : computers.selectedId;
+  const draftKey = JSON.stringify([scope, nodeId, "home"]);
+  const common = { cloudAvailable, draftKey, nodeId, scope, onTargetChange: setTarget };
+  if (target === "cloudTalo") {
+    return <ChatHomeForm key={draftKey} {...common}
+      destination={{ kind: "cloudTalo", sessionId: cloud?.conversationSessionId }}
+      canSend={cloudAvailable} />;
+  }
+  return <LocalChatHomeForm key={draftKey} {...common}
+    canSend={Boolean(computers.selected?.available)} gitDraft={gitDrafts[draftKey]}
+    onGitDraftChange={(draft) => setGitDrafts((current) => ({ ...current, [draftKey]: draft }))} />;
 }
 
-function ChatHomeForm({ computers, scope, draftKey }: {
-  computers: ReturnType<typeof useComputers>; scope: string; draftKey: string;
+interface HomeFormProps {
+  canSend: boolean;
+  cloudAvailable: boolean;
+  draftKey: string;
+  nodeId?: string;
+  onTargetChange: (target: ComposerComputerTarget) => void;
+  scope: string;
+}
+
+type HomeDestination =
+  | { kind: "cloudTalo"; sessionId?: string }
+  | {
+    kind: "local";
+    restored?: StartTurnRequest;
+    projects: Pick<ChatComposerProps, "projects" | "activeProjectId" | "onProjectChange" | "onCreateProject">;
+    git: ReturnType<typeof useComposerGitPlacement>;
+    createRequest: typeof createTaloConversationTurnRequest;
+  };
+
+function LocalChatHomeForm({ gitDraft, onGitDraftChange, ...form }: HomeFormProps & {
+  gitDraft?: ComposerGitDraft;
+  onGitDraftChange: (draft?: ComposerGitDraft) => void;
 }) {
+  const { canSend, draftKey, nodeId, scope } = form;
+  const { projects, activeProjectId, setActiveProjectId } = useProjectsView(nodeId);
+  const createProject = useCreateProjectMutation();
+  const [restored] = useState(() => {
+    const pending = useAppStore.getState().composerRequests[draftKey];
+    return pending ? restoreComposerRequest(pending.body) : undefined;
+  });
+  const [projectOverride, setProjectOverride] = useState(restored?.projectId);
+  const selectedProject = projectOverride === undefined ? activeProjectId : projectOverride ?? UNBOUND_PROJECT_ID;
+  const activeProject = resolveProjectView(projects, selectedProject);
+  const projectId = activeProject?.id === UNBOUND_PROJECT_ID ? undefined : activeProject?.id;
+  const git = useComposerGitPlacement({
+    scope, nodeId, projectId, enabled: canSend,
+    draft: {
+      value: gitDraft ?? (restored?.projectId ? { owner: restored.projectId, placement: restored.gitPlacement ?? undefined } : undefined),
+      onChange: onGitDraftChange,
+    },
+  });
+  useEffect(() => {
+    if (projectOverride === undefined && activeProject && activeProject.id !== activeProjectId) {
+      setActiveProjectId(activeProject.id);
+    }
+  }, [activeProject, activeProjectId, projectOverride, setActiveProjectId]);
+  function changeProject(id: string) {
+    if (id === selectedProject) return;
+    onGitDraftChange();
+    setProjectOverride(undefined);
+    setActiveProjectId(id);
+  }
+  return <ChatHomeForm {...form} destination={{
+    kind: "local", restored, git,
+    projects: {
+      projects, activeProjectId: projectOverride === undefined ? activeProject?.id ?? activeProjectId : selectedProject,
+      onProjectChange: changeProject,
+      onCreateProject: async (input) => changeProject((await createProject.mutateAsync(input)).id),
+    },
+    createRequest: (sessionId, text, options) => ({
+      ...createInitialTurnRequest(sessionId, text, {
+        ...options, project: activeProject, gitPlacement: git.requestPlacement(),
+      }),
+      ...(projectOverride !== undefined ? { projectId: projectOverride } : {}),
+    }),
+  }} />;
+}
+
+function ChatHomeForm({
+  canSend, cloudAvailable, destination, draftKey, nodeId, onTargetChange, scope,
+}: HomeFormProps & { destination: HomeDestination }) {
+  const local = destination.kind === "local" ? destination : undefined;
+  const cloudSessionId = destination.kind === "cloudTalo" ? destination.sessionId : undefined;
+  const createRequest = local?.createRequest ?? createTaloConversationTurnRequest;
+  const readPending = () => {
+    const pending = useAppStore.getState().composerRequests[draftKey];
+    return local || pending?.sessionId === cloudSessionId ? pending : undefined;
+  };
   const { t } = useTranslation(["chat"]);
   const navigate = useNavigate();
   const location = useLocation();
   const locationState = location.state as HomeLocationState | null;
-  const { data: modelCatalog } = useModelsQuery();
+  const { data: modelCatalog } = useModelsQuery(nodeId);
   const models = modelCatalog?.models;
-  const projectsView = useProjectsView();
-  const createProject = useCreateProjectMutation();
-  const projects = projectsView.projects;
-  const activeProjectId = projectsView.activeProjectId;
-  const setActiveProjectId = projectsView.setActiveProjectId;
-  const { status: managedStatus } = useManagedWorkerStatus();
-  const instance = managedStatus.data?.instance;
-  const managedPhase = instance?.nodeId === computers.selectedId
-    ? instance.phase : computers.selected?.managedWorkerPhase;
-  const canSend = managedPhase == null
-    ? computers.selected?.available
-    : managedPhase === "ready" || managedPhase === "sleeping";
-  const [restored] = useState<StartTurnRequest | undefined>(() => {
-    const pending = useAppStore.getState().composerRequests[draftKey];
+  const [restored] = useState(() => {
+    if (local) return local.restored;
+    const pending = readPending();
     return pending ? restoreComposerRequest(pending.body) : undefined;
   });
   const restoredFileIds = useMemo(() => restored?.input.content.flatMap(item => item.type === "file" ? [item.fileId] : []) ?? [], [restored]);
   const restoredMode = restored?.input.content.find(item => item.type === "skillSelection")?.name;
-  const [projectOverride, setProjectOverride] = useState(restored?.projectId);
-  const selectedProjectId = projectOverride === undefined ? activeProjectId : projectOverride ?? UNBOUND_PROJECT_ID;
   const edits = useRef(0);
   const editSubmission = () => { edits.current += 1; useAppStore.getState().saveComposerRequest(draftKey); };
   const admission = useMemo(() => ({ draftKey }), [draftKey]);
   const ownerRef = useRef<typeof admission | undefined>(admission);
   ownerRef.current = admission;
   useEffect(() => { ownerRef.current = admission; return () => { ownerRef.current = undefined; }; }, [admission]);
-  const commands = useQuery({ queryKey: ["talos", scope, "automation-commands", computers.selectedId],
-    queryFn: async () => (await getTalosClient({ nodeId: computers.selectedId })).automation.commandCatalog({}),
+  const commands = useQuery({ queryKey: ["talos", scope, "automation-commands", nodeId],
+    queryFn: async () => (await getTalosClient({ nodeId })).automation.commandCatalog({}),
     enabled: canSend, staleTime: Infinity });
   const savedDraft = useAppStore((state) => state.composerDrafts[draftKey] ?? "");
   const saveDraft = useAppStore((state) => state.saveComposerDraft);
@@ -94,11 +177,6 @@ function ChatHomeForm({ computers, scope, draftKey }: {
   const [permissionMode, setPermissionMode] = useState<UserPermissionMode>(restored?.userPermissionMode ?? "fullAccess");
   const selectedModelInfo = modelInfoForRef(models, selectedModel);
 
-  const activeProject = useMemo(
-    () => resolveProjectView(projects, selectedProjectId),
-    [selectedProjectId, projects],
-  );
-
   useEffect(() => {
     const defaultSelection = modelCatalog?.defaultModelSelection;
     if (!selectedModel && defaultSelection) {
@@ -106,12 +184,6 @@ function ChatHomeForm({ computers, scope, draftKey }: {
       setSelectedReasoningLevel(reasoningLevelForEffort(defaultSelection.reasoningEffort));
     }
   }, [modelCatalog, selectedModel]);
-
-  useEffect(() => {
-    if (projectOverride === undefined && activeProject && activeProject.id !== activeProjectId) {
-      setActiveProjectId(activeProject.id);
-    }
-  }, [activeProject, activeProjectId, projectOverride, setActiveProjectId]);
 
   useEffect(() => {
     if (!locationState?.initialDraft) {
@@ -128,21 +200,20 @@ function ChatHomeForm({ computers, scope, draftKey }: {
   ) {
     if (!canSend) return;
     const revision = edits.current;
-    const pending = useAppStore.getState().composerRequests[admission.draftKey];
-    const sessionId = pending?.sessionId ?? generateSessionId();
+    const pending = readPending();
+    const sessionId = cloudSessionId ?? pending?.sessionId ?? generateSessionId();
     let request: StartTurnRequest;
     if (pending) request = restoreComposerRequest(pending.body);
     else {
-      const prepared = await prepareAutomationMessage(initialPrompt ?? "", mode, computers.selectedId, managedPhase != null);
+      const prepared = await prepareAutomationMessage(initialPrompt ?? "", mode, nodeId, destination.kind === "cloudTalo");
       if (ownerRef.current !== admission) return;
       if (prepared.kind === "management") throw automationRequestError("chatRequired");
-      request = createInitialTurnRequest(sessionId, prepared.prompt.trim(), {
-        nodeId: computers.selectedId, skillSelection: prepared.skillSelection,
+      request = createRequest(sessionId, prepared.prompt.trim(), {
+        nodeId, skillSelection: prepared.skillSelection,
         fileIds: attachments.map(file => file.fileId),
         modelSelection: modelSelectionForRef(models, selectedModel, selectedReasoningLevel),
-        userPermissionMode: permissionMode, project: activeProject,
+        userPermissionMode: permissionMode,
       });
-      if (projectOverride !== undefined) request.projectId = projectOverride;
     }
     const submission = pending ?? { sessionId, body: JSON.stringify(request), requestId: generateSessionId() };
     if (edits.current === revision) useAppStore.getState().saveComposerRequest(admission.draftKey, submission);
@@ -153,18 +224,9 @@ function ChatHomeForm({ computers, scope, draftKey }: {
     if (current.composerRequests[admission.draftKey]?.requestId === submission.requestId) {
       current.saveComposerRequest(admission.draftKey);
       if (current.composerDrafts[admission.draftKey] === initialPrompt) saveDraft(admission.draftKey, "");
+      if (edits.current === revision) local?.git.clearSubmitted();
     }
-    if (ownerRef.current === admission) void navigate(sessionPath(sessionId, request.nodeId));
-  }
-
-  async function handleCreateProject(input: string | { directory: string; name?: string }) {
-    const project = await createProject.mutateAsync(input);
-    handleProjectChange(project.id);
-  }
-
-  function handleProjectChange(projectId: string) {
-    if (projectId === selectedProjectId) return;
-    editSubmission(); setProjectOverride(undefined); setActiveProjectId(projectId);
+    if (ownerRef.current === admission) void navigate(local ? sessionPath(sessionId, request.nodeId) : "/talo");
   }
 
   function handlePermissionModeChange(mode: UserPermissionMode) {
@@ -190,14 +252,23 @@ function ChatHomeForm({ computers, scope, draftKey }: {
           initialFileIds={restoredFileIds}
           initialMode={restoredMode === "goal" || restoredMode === "loop" ? restoredMode : undefined}
           onInputChange={editSubmission}
-          nodeId={computers.selectedId}
+          nodeId={nodeId}
+          computerPicker={{ target: destination.kind, cloudAvailable, onChange: onTargetChange }}
+          gitReadError={local?.git.errorMessage}
+          gitSettings={local?.git.settings ? {
+            ...local.git.settings,
+            onChange: (placement) => { editSubmission(); local.git.settings?.onChange(placement); },
+          } : undefined}
           automationCommands={commands.data?.data}
-          activeProjectId={projectOverride === undefined ? activeProject?.id ?? activeProjectId : selectedProjectId}
+          activeProjectId={local?.projects.activeProjectId ?? UNBOUND_PROJECT_ID}
           disabled={!canSend}
           draft={draft}
           isStreaming={false}
           models={modelPickerOptions(models)}
-          onCreateProject={handleCreateProject}
+          onCreateProject={local?.projects.onCreateProject ? async (input) => {
+            await local.projects.onCreateProject?.(input);
+            editSubmission();
+          } : undefined}
           onDraftChange={setDraft}
           onModelChange={(model) => {
             const modelRef = modelRefForKey(model);
@@ -209,15 +280,19 @@ function ChatHomeForm({ computers, scope, draftKey }: {
             setSelectedReasoningLevel(reasoningLevelForModel(models, modelRef));
           }}
           onPermissionModeChange={handlePermissionModeChange}
-          onProjectChange={handleProjectChange}
+          onProjectChange={(projectId) => {
+            if (!local || projectId === local.projects.activeProjectId) return;
+            editSubmission();
+            local.projects.onProjectChange(projectId);
+          }}
           onReasoningLevelChange={(level) => { editSubmission(); setSelectedReasoningLevel(level); }}
           onSend={(attachments, mode) => handleStartSession(draft, attachments, mode)}
           permissionMode={permissionMode}
-          projects={projects}
+          projects={local?.projects.projects ?? []}
           selectedModel={selectedModel ? modelRefKey(selectedModel) : undefined}
           reasoningLevel={selectedReasoningLevel}
           supportedAttachmentKinds={supportedAttachmentKinds(selectedModelInfo)}
-          showProjectSelector
+          showProjectSelector={Boolean(local)}
         />
       </div>
     </div>

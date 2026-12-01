@@ -199,31 +199,48 @@ impl AgentCoordinator for NoopAgentCoordinator {
 }
 
 /// Reuse the actual environment owner with deterministic fixture config and host paths.
-pub(crate) fn with_environment(
+pub(crate) async fn with_environment(
     delegate: std::sync::Arc<dyn AgentCoordinator>,
     config: talos_types::TalosConfig,
 ) -> std::sync::Arc<dyn AgentCoordinator> {
-    with_worker_environment(
+    let directory = tempfile::tempdir().unwrap();
+    let store = std::sync::Arc::new(
+        talos_store::execution::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+            .await
+            .unwrap(),
+    );
+    std::sync::Arc::new(EnvironmentCoordinator {
         delegate,
-        std::sync::Arc::new(crate::WorkerEnvironmentService::new(
-            std::sync::Arc::new(std::sync::RwLock::new(config)),
-            Some(std::env::temp_dir()),
-        )),
-    )
+        environment: std::sync::Arc::new(
+            crate::WorkerEnvironmentService::new(
+                std::sync::Arc::new(std::sync::RwLock::new(config.clone())),
+                Some(std::env::temp_dir()),
+            )
+            .with_worktrees(std::sync::Arc::new(crate::WorkerWorktreeService::new(
+                store,
+                config.talos_paths().talos_home.clone(),
+            ))),
+        ),
+        _worktree_directory: Some(directory),
+        _execution_owner: None,
+    })
 }
 
-pub(crate) fn session_service(
+pub(crate) async fn session_service(
     store: std::sync::Arc<dyn talos_store::session::SessionStore>,
     projects: std::sync::Arc<dyn talos_store::project::ProjectStore>,
     config: talos_types::TalosConfig,
 ) -> crate::session::SessionService {
-    let coordinator = with_environment(std::sync::Arc::new(NoopAgentCoordinator), config.clone());
+    let coordinator =
+        with_environment(std::sync::Arc::new(NoopAgentCoordinator), config.clone()).await;
     crate::session::SessionService::new(store, projects, config, coordinator)
 }
 
 struct EnvironmentCoordinator {
     delegate: std::sync::Arc<dyn AgentCoordinator>,
     environment: std::sync::Arc<dyn agent_protocol::WorkerEnvironment>,
+    _worktree_directory: Option<tempfile::TempDir>,
+    _execution_owner: Option<std::sync::Arc<dyn AgentCoordinator>>,
 }
 #[async_trait]
 impl AgentCoordinator for EnvironmentCoordinator {
@@ -324,5 +341,20 @@ pub(crate) fn with_worker_environment(
     std::sync::Arc::new(EnvironmentCoordinator {
         delegate,
         environment,
+        _worktree_directory: None,
+        _execution_owner: None,
+    })
+}
+
+pub(crate) fn with_retained_worker_environment(
+    delegate: std::sync::Arc<dyn AgentCoordinator>,
+    environment: std::sync::Arc<dyn agent_protocol::WorkerEnvironment>,
+    owner: std::sync::Arc<dyn AgentCoordinator>,
+) -> std::sync::Arc<dyn AgentCoordinator> {
+    std::sync::Arc::new(EnvironmentCoordinator {
+        delegate,
+        environment,
+        _worktree_directory: None,
+        _execution_owner: Some(owner),
     })
 }

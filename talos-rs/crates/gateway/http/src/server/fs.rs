@@ -38,3 +38,16 @@ pub(super) async fn create_directory_handler(
         .map_err(ApiError::from_talos_error)?;
     Ok(api_success(response))
 }
+
+pub(super) async fn read_git_checkout_handler(
+    State(state): State<Arc<HttpApiState>>,
+    actor: axum::extract::Extension<RequestIdentity>,
+    axum::Json(request): axum::Json<talos_types::GitCheckoutRequest>,
+) -> Result<JsonResponse<talos_types::GitCheckoutResponse>, ApiError> {
+    let response = state
+        .gateway
+        .read_git_checkout(&shared_actor(&actor.0), request)
+        .await
+        .map_err(ApiError::from_talos_error)?;
+    Ok(api_success(response))
+}

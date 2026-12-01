@@ -9,6 +9,7 @@ import "environment_skills.proto";
 import "environment_memory.proto";
 import "harness.proto";
 import "types.proto";
+import "resources.proto";
 message WorkerEnvironmentContext {
   string user_id = 1;
   optional string username = 2;
@@ -156,19 +157,65 @@ message WorktreeBinding {
   string git_directory = 2;
   string git_common_directory = 3;
 }
-message BindWorktreeParams { optional string repository = 1; string checkout = 2; }
-message CreateWorktreeParams { string repository = 1; string operation_id = 2; optional string expected_common_directory = 3; }
-message SessionWorktreeRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  oneof operation {
-    BindWorktreeParams bind = 3;
-    CreateWorktreeParams create_from_origin_main = 4;
-    WorktreeBinding verify = 5;
+message GitCreateBranch { string name = 1; optional string base_ref = 2; }
+message GitCreateWorktree { optional string base_ref = 1; }
+message PlaceGitCheckoutParams {
+  oneof placement {
+    string checkout_branch = 4;
+    GitCreateBranch create_branch = 5;
+    GitCreateWorktree create_worktree = 6;
+    string bind_worktree = 7;
   }
 }
-message SessionWorktreeResponse {
-  oneof result { WorktreeBinding binding = 1; Failure failure = 2; }
+message WorkerWorktreeOperation {
+  string session_id = 1;
+  string operation_id = 2;
+  optional string directory = 3;
+  AgentCaller caller = 4;
+  oneof action {
+    bool read = 5;
+    bool list = 6;
+    PlaceGitCheckoutParams place = 7;
+    RemoveWorktree remove = 8;
+    bool verify = 9;
+  }
+}
+message RemoveWorktree { string checkout = 1; bool delete_branch = 2; }
+message WorktreeOperationRequest {
+  NodeAuth auth = 1;
+  WorkerEnvironmentContext context = 2;
+  WorkerWorktreeOperation params = 3;
+}
+message WorktreeEntry { string checkout = 1; optional string branch = 2; optional string session_id = 3; }
+message WorktreeResult { WorktreeBinding binding = 1; repeated WorktreeEntry worktrees = 2; }
+message WorktreeOperationResponse {
+  oneof update { GitPlacementNotice notice = 1; WorktreeResult completed = 2; Failure failure = 3; }
+}
+enum GitBranchKind {
+  GIT_BRANCH_KIND_UNSPECIFIED = 0;
+  GIT_BRANCH_KIND_LOCAL = 1;
+  GIT_BRANCH_KIND_REMOTE_TRACKING = 2;
+}
+message GitBranchRef {
+  string full_ref = 1;
+  string name = 2;
+  GitBranchKind kind = 3;
+}
+message GitCheckoutContext {
+  optional string current_branch = 1;
+  repeated GitBranchRef branches = 2;
+  string checkout_root = 3;
+}
+message GitCheckoutRequest {
+  NodeAuth auth = 1;
+  WorkerEnvironmentContext context = 2;
+  string directory = 3;
+}
+message GitCheckoutResponse {
+  oneof result { GitCheckoutResult checkout_result = 1; Failure failure = 2; }
+}
+message GitCheckoutResult {
+  optional GitCheckoutContext checkout = 1;
 }
 message ValidateProjectDirectoryRequest {
   NodeAuth auth = 1;
@@ -381,7 +428,8 @@ service WorkerEnvironmentRpc {
   rpc ReadDirectory(ReadDirectoryRequest) returns (ReadDirectoryResponse);
   rpc CreateDirectory(CreateDirectoryRequest) returns (CreateDirectoryResponse);
   rpc GetProjectStatus(GetProjectStatusRequest) returns (GetProjectStatusResponse);
-  rpc SessionWorktree(SessionWorktreeRequest) returns (SessionWorktreeResponse);
+  rpc WorktreeOperation(WorktreeOperationRequest) returns (stream WorktreeOperationResponse);
+  rpc GitCheckout(GitCheckoutRequest) returns (GitCheckoutResponse);
   rpc ValidateProjectDirectory(ValidateProjectDirectoryRequest) returns (ValidateProjectDirectoryResponse);
 }
 

@@ -131,6 +131,27 @@ impl SessionHistoryService {
             .last()
             .map(|turn| TimelineEventId::from_seq(turn.completed_event_seq).to_string());
         self.attach_notices(&mut data, high_water_event_seq).await?;
+        if let Some(last) = data.last() {
+            let mut unadmitted = self
+                .event_service
+                .unadmitted_placement_notices(
+                    session_id,
+                    after_event_seq,
+                    last.completed_event_seq,
+                    high_water_event_seq,
+                )
+                .await?
+                .into_iter()
+                .peekable();
+            for turn in &mut data {
+                while let Some(notice) =
+                    unadmitted.next_if(|event| event.event_seq < turn.completed_event_seq)
+                {
+                    turn.preceding_notices.push(notice);
+                }
+                turn.preceding_notices.sort_by_key(|event| event.event_seq);
+            }
+        }
         Ok(SessionHistoryResponse {
             data,
             next_cursor,
@@ -219,12 +240,16 @@ impl SessionHistoryService {
                 turn.identity.session_id.clone(),
                 turn.identity.turn_id.clone(),
             ));
-            turn.notices = notices
+            let turn_notices = notices
                 .remove(&(
                     turn.identity.session_id.clone(),
                     turn.identity.turn_id.clone(),
                 ))
                 .unwrap_or_default();
+            (turn.preceding_notices, turn.notices) = turn_notices.into_iter().partition(|event| {
+                matches!(&event.event, talos_agent_api::TimelineEventPayload::SystemNotice(notice)
+                    if matches!(notice.notice.content, talos_agent_api::SystemNoticeContent::GitPlacement(_)))
+            });
         }
         Ok(())
     }
@@ -261,6 +286,7 @@ impl SessionHistoryService {
             automation_input: None,
             identity: terminal.event.identity().clone(),
             result,
+            preceding_notices: Vec::new(),
             notices: Vec::new(),
             completed_event_seq: terminal.event_seq,
             completed_at: event.occurred_at,

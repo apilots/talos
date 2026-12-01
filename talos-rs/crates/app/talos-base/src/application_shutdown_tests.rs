@@ -77,6 +77,7 @@ async fn runtime_shutdown_stops_local_execution_before_draining_product_facts() 
             &talos_auth::Actor::auth_disabled(),
             talos_types::talos::SessionSource::http(),
             StartTurnRequest {
+                git_placement: None,
                 node_id: None,
                 session_id: session_id.into(),
                 input: AgentUserInput {

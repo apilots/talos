@@ -672,6 +672,7 @@ async fn submit_start_turn_preserves_executor_error_semantics() {
         &service,
         test_session(),
         StartTurnRequest {
+            git_placement: None,
             node_id: None,
             session_id: "s1".to_string(),
             input: test_user_input("hello"),
@@ -732,11 +733,14 @@ async fn test_service_with_storage(
     let store = Arc::new(DatabaseSessionStore::new(storage).await.unwrap());
     let event_service = Arc::new(TimelineEventService::new(store.clone()));
     let config = test_config();
-    let sessions = Arc::new(crate::test_support::session_service(
-        store.clone(),
-        Arc::new(MockProjectStore::new()),
-        config.clone(),
-    ));
+    let sessions = Arc::new(
+        crate::test_support::session_service(
+            store.clone(),
+            Arc::new(MockProjectStore::new()),
+            config.clone(),
+        )
+        .await,
+    );
     let message_queue =
         SessionMessageQueueService::new(10).expect("queue service should initialize");
     let coordinator: Arc<dyn AgentCoordinator> = Arc::new(RecordingExecutionCoordinator {
@@ -937,7 +941,6 @@ fn test_session() -> SessionRecord {
             ..SessionConf::default()
         },
         project_id: None,
-        worktree_binding: None,
         current_directory: None,
         pinned: false,
     }
@@ -1089,6 +1092,7 @@ async fn delivery_drain_joins_inflight_admission_through_business_completion() {
     let (service, _timeline, store, _queue) = test_service(execution.clone()).await;
     create_test_session_record(store.clone()).await;
     let submit = |input: &str| StartTurnRequest {
+        git_placement: None,
         node_id: None,
         session_id: "s1".into(),
         input: test_user_input(input),

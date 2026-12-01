@@ -1,7 +1,7 @@
 //! Report secondary product failures without changing canonical execution outcomes.
 
 use talos_agent_api::{AgentSystemNotice, AgentTurnRef, SystemNoticeContent, TimelineSystemNotice};
-use talos_error::TalosError;
+use talos_error::{TalosError, TalosResult};
 
 use super::AgentExecutionDriver;
 
@@ -14,6 +14,14 @@ impl AgentExecutionDriver {
         self.event_service
             .complete_worker_settlement_with_notice(cursor, notice)
             .await
+    }
+
+    pub(in crate::turn) async fn publish_placement_notice(
+        &self,
+        notice: TimelineSystemNotice,
+    ) -> TalosResult<()> {
+        self.event_service.publish_notice(notice).await?;
+        Ok(())
     }
 
     /// Completion and delivery owners report once, then publish the safe notice.

@@ -34,6 +34,19 @@ describe("Computer routing through both client transports", () => {
     ]);
   });
 
+  it("uses the same saved checkout selector in both transports", async () => {
+    const request = vi.fn<HttpAdapter["request"]>().mockResolvedValue({ checkout: null });
+    const httpClient = new TalosClient({ request: request as HttpAdapter["request"] }, noopStreamAdapter(), "https://talos.test");
+    const transport = new RecordingTransport();
+    const selector = { source: { kind: "session" as const, sessionId: "saved" } };
+    await httpClient.fs.gitCheckout(selector);
+    await new AppServerClient(transport).readGitCheckout(selector);
+    expect(request).toHaveBeenCalledWith("https://talos.test/v1/git/checkout/read", {
+      method: "POST", body: JSON.stringify(selector),
+    });
+    expect(transport.requests).toEqual([{ method: "git/checkout/read", params: selector }]);
+  });
+
   it("uses normalized absolute URLs for workspace info and model requests", async () => {
     const info = { workspaceId: "team", rootPrefix: "/srv/team", userWorkspaceDir: "/srv/team/alice" };
     const request = vi.fn<(url: string, options?: import("../adapters").HttpRequestOptions) => Promise<unknown>>().mockResolvedValue(info);

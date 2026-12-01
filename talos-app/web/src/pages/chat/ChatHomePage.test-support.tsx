@@ -26,7 +26,7 @@ vi.mock("@/features/chat", async (importOriginal) => {
   return { ...actual,
   ChatComposer: (props: ComponentProps<typeof actual.ChatComposer>) => {
     if (composer.real) return <actual.ChatComposer {...props} />;
-    const { activeProjectId, automationCommands, onPermissionModeChange, onSend,
+    const { activeProjectId, automationCommands, computerPicker, onPermissionModeChange, onSend,
       permissionMode, reasoningLevel, selectedModel } = props;
     return (
     <div>
@@ -36,6 +36,7 @@ vi.mock("@/features/chat", async (importOriginal) => {
       <span data-testid="composer-reasoning">{reasoningLevel}</span>
       <span data-testid="composer-permission">{permissionMode}</span>
       <button onClick={() => onPermissionModeChange?.("approveForMe")}>Approve for me</button>
+      <button disabled={!computerPicker?.cloudAvailable} onClick={() => computerPicker?.onChange("cloudTalo")}>Switch to Cloud Talo</button>
       <button onClick={() => void onSend([])}>Send</button>
       <button onClick={() => void onSend([], "goal")}>Send Goal</button>
       <button onClick={() => void onSend([], "loop")}>Send Loop</button>
@@ -84,7 +85,7 @@ beforeEach(() => {
   startTurn.mockReset().mockResolvedValue({ turnId: "turn-1", messageId: "message-1" });
   computer.phase = undefined;
   composer.real = false; composer.nextSession = 0;
-  setTalosClientFactory(() => ({ turns: { start: startTurn }, automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [] }) } }) as unknown as TalosWebClient);
+  setTalosClientFactory(() => ({ turns: { start: startTurn }, fs: { gitCheckout: vi.fn().mockResolvedValue({ checkout: null }) }, automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [] }) } }) as unknown as TalosWebClient);
 
   const storage = new Map<string, string>();
   useAppStore.persist.setOptions({
@@ -120,8 +121,18 @@ beforeEach(() => {
 });
 
 
-vi.mock("@/features/computers", () => ({ useComputers: () => computer.phase
-  ? { selectedId: "talo", selected: { available: computer.phase === "ready", managedWorkerPhase: undefined } }
-  : { selectedId: "embedded", selected: { available: true } }, useManagedWorkerStatus: () => ({ status: { data: { instance: computer.phase ? { nodeId: "talo", phase: computer.phase } : null } } }), useProductScope: () => "test-scope", ComputerContext: () => null }));
+vi.mock("@/features/computers", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/features/computers")>();
+  return {
+    ...actual,
+    useComputers: () => ({ selectedId: "embedded", selected: { available: true } }),
+    useManagedWorkerStatus: () => ({ status: { isEnabled: true, data: {
+      enabled: Boolean(computer.phase),
+      instance: computer.phase ? { nodeId: "talo", conversationSessionId: "reserved-talo-session", phase: computer.phase } : null,
+    } } }),
+    useProductScope: () => "test-scope",
+    ComputerContext: () => null,
+  };
+});
 
 export { composer, startTurn, computer };

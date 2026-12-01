@@ -660,6 +660,11 @@ export class TalosClient {
   };
 
   fs = {
+    gitCheckout: (request: import("./generated/app-protocol").GitCheckoutRequest) =>
+      this.http.request<import("./generated/app-protocol").GitCheckoutResponse>(this.url("/v1/git/checkout/read"), {
+        method: "POST",
+        body: JSON.stringify(request),
+      }),
     directory: {
       read: (query: FsDirectoryReadRequest = { path: null }): Promise<FsDirectoryReadResponse> =>
         this.http.request<FsDirectoryReadResponse>(

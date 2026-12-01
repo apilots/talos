@@ -21,7 +21,6 @@ mod environment;
 
 #[path = "worktree.rs"]
 mod worktree;
-pub(crate) use worktree::WorktreeDirective;
 
 #[path = "execution_boundary.rs"]
 mod execution_boundary;
@@ -138,11 +137,7 @@ impl SessionService {
             message_count: record.message_count,
             usage: record.usage.clone(),
             project_id: record.project_id.clone(),
-            current_directory: record
-                .worktree_binding
-                .as_ref()
-                .map(|binding| binding.checkout_root.clone())
-                .or_else(|| record.current_directory.clone()),
+            current_directory: record.current_directory.clone(),
             pinned: record.pinned,
         })
     }
@@ -152,14 +147,13 @@ impl SessionService {
         &self,
         record: &SessionRecord,
     ) -> TalosResult<Option<PathBuf>> {
-        if let Some(binding) = record.worktree_binding.as_ref() {
-            let binding = self.verify_worktree(record, binding.clone()).await?;
+        if let Some(binding) = self.worker_worktree_binding(record).await? {
             return Ok(Some(binding.checkout_root));
         }
         self.resolve_unbound_directory(record).await
     }
 
-    async fn resolve_unbound_directory(
+    pub(crate) async fn resolve_unbound_directory(
         &self,
         record: &SessionRecord,
     ) -> TalosResult<Option<PathBuf>> {
@@ -224,7 +218,7 @@ impl SessionService {
         &self,
         params: CreateSessionParams,
     ) -> TalosResult<SessionRecord> {
-        self.create_session_with_tree_identity(params, None, SessionTreeIdentity::Primary)
+        self.create_session_with_tree_identity(params, SessionTreeIdentity::Primary)
             .await
     }
 
@@ -235,13 +229,8 @@ impl SessionService {
         tree_root_session_id: String,
         agent_path: talos_types::AgentPath,
     ) -> TalosResult<SessionRecord> {
-        let worktree_binding = self
-            .load_record(&parent.session_id)
-            .await?
-            .and_then(|record| record.worktree_binding);
         self.create_session_with_tree_identity(
             params,
-            worktree_binding,
             SessionTreeIdentity::Subagent {
                 parent,
                 tree_root_session_id,
@@ -254,7 +243,6 @@ impl SessionService {
     async fn create_session_with_tree_identity(
         &self,
         mut params: CreateSessionParams,
-        worktree_binding: Option<talos_types::SessionWorktreeBinding>,
         tree_identity: SessionTreeIdentity,
     ) -> TalosResult<SessionRecord> {
         if let Some(project_id) = params.project_id.as_deref() {
@@ -268,9 +256,7 @@ impl SessionService {
                 params.current_directory,
             )
             .await?;
-        let record = self
-            .build_session_record(params, worktree_binding, tree_identity)
-            .await?;
+        let record = self.build_session_record(params, tree_identity).await?;
         self.session_store.insert_session_record(&record).await?;
         Ok(record)
     }
@@ -302,17 +288,17 @@ impl SessionService {
         record: &SessionRecord,
         identity: AgentTurnRef,
     ) -> TalosResult<AgentContext> {
-        self.build_agent_context_for_turn(record, identity, None)
+        let prepared = self.prepare_execution(record).await?;
+        self.build_prepared_agent_context(&prepared, identity, /* verified_checkout */ None)
             .await
     }
 
-    pub(crate) async fn build_agent_context_for_turn(
+    pub(crate) async fn build_prepared_agent_context(
         &self,
-        record: &SessionRecord,
+        prepared: &SessionRecord,
         identity: AgentTurnRef,
-        worktree: Option<(WorktreeDirective, uuid::Uuid)>,
+        verified_checkout: Option<PathBuf>,
     ) -> TalosResult<AgentContext> {
-        let prepared = self.prepare_execution(record).await?;
         if prepared.id != identity.session_id {
             return Err(TalosError::internal(
                 "Agent identity does not match its source Session",
@@ -326,19 +312,11 @@ impl SessionService {
                 )),
             );
         }
-        let (record, working_directory) = match worktree {
-            Some((directive, operation_id)) => {
-                let (updated, checkout) = self
-                    .apply_worktree_directive(&prepared, directive, operation_id)
-                    .await?;
-                (updated, Some(checkout))
-            }
-            None => {
-                let root = self.resolve_working_directory(&prepared).await?;
-                (prepared, root)
-            }
+        let record = prepared;
+        let working_directory = match verified_checkout {
+            Some(checkout) => Some(checkout),
+            None => self.resolve_working_directory(record).await?,
         };
-        let record = &record;
         let info = self.session_info(record).await?;
         let model_selection = info.model_selection;
         let model = self
@@ -501,6 +479,12 @@ impl SessionService {
             })
     }
 
+    pub(crate) async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool> {
+        self.session_store
+            .discard_unstarted_session(session_id)
+            .await
+    }
+
     pub(crate) async fn delete_session(&self, record: SessionRecord) -> TalosResult<bool> {
         let session_id = &record.id;
         if matches!(record.tree_identity, SessionTreeIdentity::Subagent { .. }) {
@@ -545,7 +529,6 @@ impl SessionService {
     async fn build_session_record(
         &self,
         params: CreateSessionParams,
-        worktree_binding: Option<talos_types::SessionWorktreeBinding>,
         tree_identity: SessionTreeIdentity,
     ) -> TalosResult<SessionRecord> {
         let session_kind = self
@@ -614,7 +597,6 @@ impl SessionService {
             usage: Default::default(),
             conf,
             project_id: params.project_id,
-            worktree_binding,
             current_directory: params.current_directory,
             pinned: false,
         };

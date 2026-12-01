@@ -203,6 +203,11 @@ impl TuiApp {
         self.context_compaction_stage = None;
 
         for turn in response.data {
+            for envelope in turn.preceding_notices {
+                if let TimelineEventPayload::SystemNotice(notice) = envelope.event {
+                    self.apply_system_notice(envelope.event_seq, notice);
+                }
+            }
             let failure = match &turn.result {
                 AgentRunResult::Completed(_) => None,
                 AgentRunResult::Failed(failure) => Some(failure.failure.error.message.clone()),
