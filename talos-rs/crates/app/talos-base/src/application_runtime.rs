@@ -26,16 +26,16 @@ pub(crate) async fn build_application_runtime_with_migration_dir(
     config: Config,
     migration_dir: &Path,
 ) -> TalosResult<TalosApplicationRuntime> {
-    let product_owner = if config.agent_node.control_plane.is_some() {
-        talos_types::NodeProductOwner::Server
+    let node_type = if config.agent_node.control_plane.is_some() {
+        talos_types::NodeType::Managed
     } else {
-        talos_types::NodeProductOwner::Computer
+        talos_types::NodeType::Personal
     };
     build_application_runtime_with_policy(
         config,
         migration_dir,
         crate::SessionOwnershipPolicy::default(),
-        product_owner,
+        node_type,
     )
     .await
 }
@@ -44,10 +44,10 @@ pub(crate) async fn build_application_runtime_with_policy(
     config: Config,
     migration_dir: &Path,
     session_ownership: crate::SessionOwnershipPolicy,
-    product_owner: talos_types::NodeProductOwner,
+    node_type: talos_types::NodeType,
 ) -> TalosResult<TalosApplicationRuntime> {
     #[cfg(not(feature = "server"))]
-    if product_owner == talos_types::NodeProductOwner::Server {
+    if node_type == talos_types::NodeType::Managed {
         return Err(talos_error::TalosError::new(
             talos_error::ErrorCode::ServiceUnavailable,
             "This product does not include Server composition.",
@@ -57,8 +57,6 @@ pub(crate) async fn build_application_runtime_with_policy(
         storage_connection,
         storage,
         profile_store,
-        #[cfg(feature = "sync")]
-        file_store,
         host_id,
         session_store_impl,
         node_store,
@@ -66,44 +64,33 @@ pub(crate) async fn build_application_runtime_with_policy(
         file_service,
         event_service,
     } = build_product_stores(&config, migration_dir).await?;
-    #[cfg(feature = "sync")]
-    let sync = Arc::new(
-        talos_sync::TalosSync::open(
-            storage.clone(),
-            talos_sync::SyncOptions {
-                hub_endpoint: config.sync.hub_endpoint.clone(),
-            },
-        )
-        .await?,
-    );
     let session_store: Arc<dyn SessionStore> = session_store_impl.clone();
     let project_store: Arc<dyn ProjectStore> = project_store_impl.clone();
     let attachment_reader: Arc<dyn talos_agent::AttachmentReader> = file_service.clone();
     let tool_image_store: Arc<dyn ToolImageStore> =
         Arc::new(super::tool_images::ToolImages(file_service.clone()));
-    let worker = if product_owner == talos_types::NodeProductOwner::Computer
-        || config.agent_node.embedded_worker
-    {
-        Some(
-            TalosWorker::build_with_browser_host(
-                config.clone(),
-                TalosWorkerResources {
-                    attachment_reader: file_service.clone(),
-                    tool_image_store: tool_image_store.clone(),
-                    agent_control: None,
-                    automation_control: None,
-                },
-                if std::env::var_os("TALOS_DESKTOP_HOSTNAME").is_some() {
-                    talos_types::BrowserHostKind::Desktop
-                } else {
-                    talos_types::BrowserHostKind::Server
-                },
+    let worker =
+        if node_type == talos_types::NodeType::Personal || config.agent_node.embedded_worker {
+            Some(
+                TalosWorker::build_with_browser_host(
+                    config.clone(),
+                    TalosWorkerResources {
+                        attachment_reader: file_service.clone(),
+                        tool_image_store: tool_image_store.clone(),
+                        agent_control: None,
+                        automation_control: None,
+                    },
+                    if std::env::var_os("TALOS_DESKTOP_HOSTNAME").is_some() {
+                        talos_types::BrowserHostKind::Desktop
+                    } else {
+                        talos_types::BrowserHostKind::Server
+                    },
+                )
+                .await?,
             )
-            .await?,
-        )
-    } else {
-        None
-    };
+        } else {
+            None
+        };
     file_service.reconcile_incomplete().await?;
     let router: Arc<dyn Router> = Arc::new(RouterImpl::new());
     let default_agent_id = if let Some(worker) = &worker {
@@ -174,7 +161,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         (None, None)
     };
     #[cfg(feature = "server")]
-    let node_service = (product_owner == talos_types::NodeProductOwner::Server)
+    let node_service = (node_type == talos_types::NodeType::Managed)
         .then(|| talos_service::AgentNodeService::new(node_store.clone()));
     #[cfg(feature = "server")]
     let product_nodes = match &node_service {
@@ -216,7 +203,7 @@ pub(crate) async fn build_application_runtime_with_policy(
             auth_service.clone(),
             user_service,
         )
-        .with_product_owner(product_owner),
+        .with_node_type(node_type),
     );
     service
         .account
@@ -230,7 +217,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         service.set_session_owner(session_owner);
         enabled
     } else {
-        product_owner == talos_types::NodeProductOwner::Server
+        node_type == talos_types::NodeType::Managed
     };
     service.install_session_automation(
         session_store_impl.automation_store(),
@@ -242,20 +229,10 @@ pub(crate) async fn build_application_runtime_with_policy(
         ),
     )?;
     let stores = Arc::new(super::application_host::ApplicationStores {
-        #[cfg(any(feature = "sync", test))]
+        #[cfg(test)]
         storage: storage.clone(),
         sessions: session_store_impl.clone(),
-        #[cfg(feature = "sync")]
-        projects: project_store_impl,
         nodes: node_store,
-        #[cfg(feature = "sync")]
-        files: file_store,
-        #[cfg(feature = "sync")]
-        handles: Default::default(),
-        #[cfg(feature = "sync")]
-        observers: Default::default(),
-        #[cfg(feature = "sync")]
-        credentials: Default::default(),
     });
     #[cfg(feature = "server")]
     let agent_control: Arc<dyn AgentControl> =
@@ -310,7 +287,7 @@ pub(crate) async fn build_application_runtime_with_policy(
     service.set_desktop_ingress(Arc::new(
         super::application_desktop::ApplicationDesktopIngress {
             local: media.clone(),
-            remote: super::application_sync_computers::gateway_client(&config).await?,
+            remote: super::application_computer_identity::gateway_client(&config).await?,
             auth: auth_service.clone(),
         },
     ))?;
@@ -374,7 +351,7 @@ pub(crate) async fn build_application_runtime_with_policy(
             worker,
             worker_rpc.clone(),
             runner,
-            product_owner,
+            node_type,
             Some(Arc::new(move |error| {
                 talos_logging::report_error(&error);
                 failures.send_replace(Some(error.to_api_error()));
@@ -409,7 +386,7 @@ pub(crate) async fn build_application_runtime_with_policy(
             0,
         )
         .with_routes(crate::product_capability_routes(
-            talos_types::NodeProductOwner::Computer,
+            talos_types::NodeType::Personal,
         ))
         .router(),
         #[cfg(feature = "relay-client")]
@@ -417,37 +394,22 @@ pub(crate) async fn build_application_runtime_with_policy(
         config: config.clone(),
         #[cfg(feature = "relay-client")]
         host_id: host_id.clone(),
-        product_owner,
-        #[cfg(feature = "sync")]
-        sync: sync.clone(),
+        node_type,
         stores: stores.clone(),
         auth_service: auth_service.clone(),
         service: service.clone(),
-        #[cfg(feature = "sync")]
-        event_service: event_service.clone(),
         worker: worker.clone(),
         worker_rpc: worker_rpc.clone(),
         worker_registration: worker_registration.clone(),
         worker_failures: worker_failures.clone(),
-        trusted_local_host: std::env::var_os("TALOS_DESKTOP_HOSTNAME").is_some()
-            || (product_owner == talos_types::NodeProductOwner::Computer
-                && matches!(
-                    config.gateway.host.as_str(),
-                    "127.0.0.1" | "::1" | "localhost"
-                )),
         local_owner: Default::default(),
         tokens: Default::default(),
         lifecycle: Default::default(),
         background: Default::default(),
-        failures: Default::default(),
     });
     host.install_peer_access();
     #[cfg(feature = "relay-client")]
     host.refresh_product_relay().await?;
-    #[cfg(feature = "sync")]
-    for binding in sync.saved_bindings().await? {
-        host.install_capture(binding)?;
-    }
     let native_job_host: Arc<dyn talos_service::NativeJobHost> =
         Arc::new(super::application_native_jobs::ApplicationNativeJobHost {
             host: Arc::downgrade(&host),
@@ -479,7 +441,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         );
     }
     #[cfg(feature = "server")]
-    if product_owner == talos_types::NodeProductOwner::Server {
+    if node_type == talos_types::NodeType::Managed {
         let management = Arc::downgrade(&management);
         node_service
             .as_ref()
@@ -492,8 +454,6 @@ pub(crate) async fn build_application_runtime_with_policy(
     }
     Ok(TalosApplicationRuntime {
         host,
-        #[cfg(all(test, feature = "sync"))]
-        sync,
         host_id,
         worker,
         worker_rpc,
@@ -528,8 +488,6 @@ struct ProductStores {
     storage_connection: Arc<talos_storage::SqliteStorage>,
     storage: Arc<dyn talos_storage::Storage>,
     profile_store: Arc<dyn talos_store::profile::ProfileStore>,
-    #[cfg(feature = "sync")]
-    file_store: Arc<talos_store::file::DatabaseFileStore>,
     host_id: String,
     session_store_impl: Arc<DatabaseSessionStore>,
     node_store: Arc<DatabaseAgentNodeStore>,
@@ -566,8 +524,6 @@ async fn build_product_stores(config: &Config, migration_dir: &Path) -> TalosRes
         storage_connection,
         storage,
         profile_store,
-        #[cfg(feature = "sync")]
-        file_store,
         host_id,
         session_store_impl,
         node_store,
@@ -630,7 +586,7 @@ pub(crate) async fn build_product_runtime(
             auth_service.clone(),
             users,
         )
-        .with_product_owner(talos_types::NodeProductOwner::Computer),
+        .with_node_type(talos_types::NodeType::Personal),
     );
     service
         .account

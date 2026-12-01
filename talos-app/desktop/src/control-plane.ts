@@ -30,7 +30,8 @@ export function controlPlaneFetch(runtime: DesktopAppServerController): typeof f
   return async (input, init) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
-    if (url.protocol + "//" + url.host !== DESKTOP_CLOUD_ORIGIN || !url.pathname.startsWith("/v1/")) {
+    const publicHealth = request.method === "GET" && url.pathname === "/health" && !url.search;
+    if (url.protocol + "//" + url.host !== DESKTOP_CLOUD_ORIGIN || (!url.pathname.startsWith("/v1/") && !publicHealth)) {
       throw new Error("Invalid Desktop control-plane resource.");
     }
     try {
@@ -39,13 +40,15 @@ export function controlPlaneFetch(runtime: DesktopAppServerController): typeof f
       target.pathname = url.pathname;
       target.search = url.search;
       const headers = new Headers();
-      for (const name of ["accept", "authorization", "content-type", "idempotency-key", "last-event-id", "range",
+      const allowedHeaders = publicHealth ? ["accept"] : ["accept", "authorization", "content-type", "idempotency-key", "last-event-id", "range",
         "x-talos-computer", "x-talos-source-peer", "x-talos-file-transfer",
-        "origin", "access-control-request-headers", "access-control-request-method"]) {
+        "origin", "access-control-request-headers", "access-control-request-method"];
+      for (const name of allowedHeaders) {
         const value = request.headers.get(name);
         if (value !== null) headers.set(name, value);
       }
       const options = { method: request.method, headers, body: request.body, signal: request.signal,
+        cache: publicHealth ? "no-store" as const : undefined,
         redirect: "error" as const, duplex: "half" as const, dispatcher };
       return await fetch(target, options);
     } catch (error) {

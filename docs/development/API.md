@@ -20,6 +20,15 @@ Use when changing public DTOs, wire contracts, or integration behavior. Apply th
 - Mark experimental APIs explicitly; field-level experiments must be inspectable by schema/runtime checks.
 - New list methods default to cursor pagination: request `cursor` and `limit`, response `data` and `next_cursor`.
 
+## Worker registration
+
+Registration uses the `NodeType` enum in `params.type`. A personal Talos Computer
+uses `NODE_TYPE_PERSONAL` and a Worker managed by Talos Server uses
+`NODE_TYPE_MANAGED`. The declaration stays fixed across re-registration.
+Node mode still describes attachment as `embedded` or `remote`. Upgrade the
+Server and its Workers together. Registration messages are exchanged over gRPC.
+Database migrations handle persisted state during upgrade.
+
 ## Model reasoning effort
 
 `ReasoningEffort` preserves `light`, `medium`, `high`, and `xhigh`, and adds a

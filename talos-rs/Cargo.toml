@@ -49,8 +49,6 @@ members = [
     "crates/orchestration/agent-provider-kernel",
     "crates/orchestration/agent",
     "crates/orchestration/store",
-    "crates/orchestration/sync",
-    "crates/orchestration/sync-parser",
     "crates/orchestration/service",
     "crates/orchestration/router",
     "crates/orchestration/coordinator",
@@ -184,11 +182,6 @@ agent-protocol = { path = "crates/orchestration/agent-protocol" }
 talos-agent = { path = "crates/orchestration/agent" }
 talos-run-control = { path = "crates/orchestration/run-control" }
 talos-store = { path = "crates/orchestration/store", default-features = false }
-talos-sync = { path = "crates/orchestration/sync" }
-talos-sync-parser = { path = "crates/orchestration/sync-parser" }
-talos-sync-types = "=0.1.8"
-loro = { version = "=1.16.2", default-features = false }
-talos-sync-sdk = "=0.1.8"
 talos-service = { path = "crates/orchestration/service", default-features = false }
 talos-control-plane = { path = "crates/orchestration/control-plane" }
 talos-relay-server = { path = "crates/gateway/relay-server" }

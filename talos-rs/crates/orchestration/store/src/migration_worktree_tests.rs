@@ -14,7 +14,7 @@ async fn product_binding_removal_preserves_session_metadata() {
         migrations: std::borrow::Cow::Owned(
             migrations
                 .iter()
-                .filter(|migration| migration.version < 202612010001)
+                .filter(|migration| migration.version < 202612010002)
                 .cloned()
                 .collect(),
         ),

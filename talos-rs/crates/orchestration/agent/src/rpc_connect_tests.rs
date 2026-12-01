@@ -12,7 +12,10 @@ use std::{
     sync::{atomic::Ordering, Arc},
     time::Duration,
 };
-use tokio::{sync::mpsc, time::Instant};
+use tokio::{
+    sync::{mpsc, Semaphore},
+    time::Instant,
+};
 use tokio_stream::{wrappers::ReceiverStream, StreamExt};
 use tokio_util::sync::CancellationToken;
 use tonic::{
@@ -20,7 +23,12 @@ use tonic::{
     Request, Response, Status, Streaming,
 };
 
-struct DreamHarness(Arc<dyn AgentHarness>);
+struct TitlePause {
+    started: Semaphore,
+    finish: Semaphore,
+}
+
+struct DreamHarness(Arc<dyn AgentHarness>, Option<Arc<TitlePause>>);
 impl AgentHarness for DreamHarness {
     fn generate_session_title(
         &self,
@@ -31,6 +39,10 @@ impl AgentHarness for DreamHarness {
     > {
         Box::pin(async move {
             assert_eq!(params.identity.session_id, params.session.session_id);
+            if let Some(pause) = &self.1 {
+                pause.started.add_permits(1);
+                pause.finish.acquire().await.unwrap().forget();
+            }
             Ok(Some(agent_protocol::AgentSessionTitleResult {
                 outcome: agent_protocol::AgentSessionTitleOutcome::Generated {
                     title: "Worker title".into(),
@@ -465,11 +477,14 @@ async fn stalled_outbound_consumer_fails_only_its_call_while_other_calls_progres
             ),
             (
                 "agent-2".into(),
-                Arc::new(DreamHarness(Arc::new(Harness::new(
-                    "agent-2".into(),
-                    independent.clone(),
-                    journal.clone(),
-                )))),
+                Arc::new(DreamHarness(
+                    Arc::new(Harness::new(
+                        "agent-2".into(),
+                        independent.clone(),
+                        journal.clone(),
+                    )),
+                    None,
+                )),
             ),
         ],
         journal.clone(),
@@ -585,6 +600,60 @@ async fn stalled_outbound_consumer_fails_only_its_call_while_other_calls_progres
             .unwrap()
             .unwrap()
             .handoff_ready
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn registered_worker_admits_next_turn_while_title_is_pending() {
+    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
+    let pause = Arc::new(TitlePause {
+        started: Semaphore::new(0),
+        finish: Semaphore::new(0),
+    });
+    let harness = Harness::new(
+        TEST_AGENT_ID.into(),
+        FakeProvider::new(FakeMode::BurstProgress),
+        journal.clone(),
+    );
+    let fixture = Connected::with_harnesses(
+        vec![(
+            TEST_AGENT_ID.into(),
+            Arc::new(DreamHarness(Arc::new(harness), Some(pause.clone()))),
+        )],
+        journal,
+    )
+    .await;
+    let session = session_params();
+    let title = fixture
+        .client
+        .generate_session_title(agent_protocol::AgentSessionTitleParams {
+            identity: talos_agent_api::AgentTurnRef::new(&session.session_id, "completed"),
+            session: session.clone(),
+            mode: agent_protocol::AgentSessionTitleMode::Generate,
+        });
+    let turn = async {
+        pause.started.acquire().await.unwrap().forget();
+        let run = fixture
+            .client
+            .start(run_params(
+                talos_agent_api::AgentTurnRef::new(&session.session_id, "next"),
+                "message-next",
+            ))
+            .await;
+        pause.finish.add_permits(1);
+        run
+    };
+    let (title, turn) =
+        tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(title, turn) })
+            .await
+            .unwrap();
+    drop(turn.unwrap());
+    assert_eq!(
+        title.unwrap().unwrap().outcome,
+        agent_protocol::AgentSessionTitleOutcome::Generated {
+            title: "Worker title".into()
+        }
     );
     fixture.close().await;
 }

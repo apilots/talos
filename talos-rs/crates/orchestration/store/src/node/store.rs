@@ -182,7 +182,7 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
         let mut tx = self.begin_write().await?;
         if let ManagedWorkerWrite::Suspend = write {
             super::managed_worker::ensure_node_has_no_active_turn(&mut tx, &record.node_id).await?;
-            sqlx::query("UPDATE agent_nodes SET status = 'disabled', lease_token_hash = NULL, lease_expires_at = NULL, last_heartbeat_at = NULL, health = 'unknown', updated_at = ? WHERE node_id = ?")
+            sqlx::query("UPDATE agent_nodes SET status = 'disabled', lease_token_hash = NULL, lease_expires_at = NULL, health = 'unknown', updated_at = ? WHERE node_id = ?")
                 .bind(record.operation_at)
                 .bind(&record.node_id)
                 .execute(&mut *tx)
@@ -451,9 +451,9 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
             })?;
         let mut transaction = self.begin_write().await?;
         let row = sqlx::query(&format!(
-            "UPDATE agent_nodes SET product_owner = ?, system_info = COALESCE(?, system_info), lease_token_hash = ?, lease_expires_at = ?, last_heartbeat_at = NULL, health = 'unknown', updated_at = ? WHERE node_id = ? AND mode = 'remote' AND status = 'enabled' AND credential_hash = ? AND credential_expires_at > ? AND (product_owner IS NULL OR product_owner = ?) RETURNING {NODE_COLUMNS}"
+            "UPDATE agent_nodes SET product_owner = ?, system_info = COALESCE(?, system_info), lease_token_hash = ?, lease_expires_at = ?, health = 'unknown', updated_at = ? WHERE node_id = ? AND mode = 'remote' AND status = 'enabled' AND credential_hash = ? AND credential_expires_at > ? AND (product_owner IS NULL OR product_owner = ?) RETURNING {NODE_COLUMNS}"
         ))
-        .bind(product_owner_text(params.product_owner))
+        .bind(stored_node_type(params.node_type))
         .bind(system_info)
         .bind(params.lease_token_hash.as_slice())
         .bind(params.lease_expires_at)
@@ -461,7 +461,7 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
         .bind(&params.node_id)
         .bind(params.expected_credential_hash.as_slice())
         .bind(params.now_at)
-        .bind(product_owner_text(params.product_owner))
+        .bind(stored_node_type(params.node_type))
         .fetch_all(&mut *transaction)
         .await
         .map_err(|error| database_error("register Agent node", error))?;
@@ -508,7 +508,7 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
     async fn unregister(&self, lease: LeaseCheck) -> TalosResult<()> {
         let _writer = self.storage.lock_writer().await;
         let changed = sqlx::query(
-            "UPDATE agent_nodes SET lease_token_hash = NULL, lease_expires_at = NULL, last_heartbeat_at = NULL, health = 'unknown', updated_at = ? WHERE node_id = ? AND lease_token_hash = ? AND lease_expires_at > ?",
+            "UPDATE agent_nodes SET lease_token_hash = NULL, lease_expires_at = NULL, health = 'unknown', updated_at = ? WHERE node_id = ? AND lease_token_hash = ? AND lease_expires_at > ?",
         )
         .bind(lease.now_at)
         .bind(&lease.node_id)
@@ -528,13 +528,11 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
         let status = status_text(params.status);
         let disabled = i64::from(params.status == NodeStatus::Disabled);
         let row = sqlx::query(&format!(
-            "UPDATE agent_nodes SET display_name = ?, endpoint = ?, status = ?, lease_token_hash = CASE WHEN endpoint IS NOT ? OR ? = 1 THEN NULL ELSE lease_token_hash END, lease_expires_at = CASE WHEN endpoint IS NOT ? OR ? = 1 THEN NULL ELSE lease_expires_at END, last_heartbeat_at = CASE WHEN endpoint IS NOT ? OR ? = 1 THEN NULL ELSE last_heartbeat_at END, health = CASE WHEN endpoint IS NOT ? OR ? = 1 THEN 'unknown' ELSE health END, updated_at = ? WHERE node_id = ? AND mode = 'remote' RETURNING {NODE_COLUMNS}"
+            "UPDATE agent_nodes SET display_name = ?, endpoint = ?, status = ?, lease_token_hash = CASE WHEN endpoint IS NOT ? OR ? = 1 THEN NULL ELSE lease_token_hash END, lease_expires_at = CASE WHEN endpoint IS NOT ? OR ? = 1 THEN NULL ELSE lease_expires_at END, health = CASE WHEN endpoint IS NOT ? OR ? = 1 THEN 'unknown' ELSE health END, updated_at = ? WHERE node_id = ? AND mode = 'remote' RETURNING {NODE_COLUMNS}"
         ))
         .bind(&params.display_name)
         .bind(&params.endpoint)
         .bind(status)
-        .bind(&params.endpoint)
-        .bind(disabled)
         .bind(&params.endpoint)
         .bind(disabled)
         .bind(&params.endpoint)
@@ -554,7 +552,7 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
     async fn rotate_credential(&self, params: RotateCredentialParams) -> TalosResult<NodeRecord> {
         let _writer = self.storage.lock_writer().await;
         let row = sqlx::query(&format!(
-            "UPDATE agent_nodes SET credential_hash = ?, credential_expires_at = ?, lease_token_hash = NULL, lease_expires_at = NULL, last_heartbeat_at = NULL, health = 'unknown', updated_at = ? WHERE node_id = ? AND mode = 'remote' RETURNING {NODE_COLUMNS}"
+            "UPDATE agent_nodes SET credential_hash = ?, credential_expires_at = ?, lease_token_hash = NULL, lease_expires_at = NULL, health = 'unknown', updated_at = ? WHERE node_id = ? AND mode = 'remote' RETURNING {NODE_COLUMNS}"
         ))
         .bind(params.hash.as_slice())
         .bind(params.expires_at)
@@ -583,10 +581,10 @@ impl AgentNodeStore for DatabaseAgentNodeStore {
         let mut transaction = self.begin_write().await?;
         let disabled = params.status == NodeStatus::Disabled;
         let row = sqlx::query(&format!(
-            "UPDATE agent_nodes SET status = ?, lease_token_hash = CASE WHEN ? THEN NULL ELSE lease_token_hash END, lease_expires_at = CASE WHEN ? THEN NULL ELSE lease_expires_at END, last_heartbeat_at = CASE WHEN ? THEN NULL ELSE last_heartbeat_at END, health = CASE WHEN ? THEN 'unknown' ELSE health END, updated_at = ? WHERE node_id = ? AND mode = 'remote' RETURNING {NODE_COLUMNS}"
+            "UPDATE agent_nodes SET status = ?, lease_token_hash = CASE WHEN ? THEN NULL ELSE lease_token_hash END, lease_expires_at = CASE WHEN ? THEN NULL ELSE lease_expires_at END, health = CASE WHEN ? THEN 'unknown' ELSE health END, updated_at = ? WHERE node_id = ? AND mode = 'remote' RETURNING {NODE_COLUMNS}"
         ))
         .bind(status_text(params.status))
-        .bind(disabled).bind(disabled).bind(disabled).bind(disabled)
+        .bind(disabled).bind(disabled).bind(disabled)
         .bind(params.now_at).bind(params.node_id)
         .fetch_optional(&mut *transaction).await
         .map_err(|error| database_error("set Agent node status", error))?;
@@ -605,10 +603,10 @@ fn record_from_row(row: &SqliteRow) -> TalosResult<NodeRecord> {
         .try_get("system_info")
         .map_err(|error| database_error("decode Worker system report", error))?;
     Ok(NodeRecord {
-        product_owner: row
+        node_type: row
             .try_get::<Option<String>, _>("product_owner")
-            .map_err(|error| database_error("decode product ownership", error))?
-            .map(|value| parse_product_owner(&value))
+            .map_err(|error| database_error("decode Worker node type", error))?
+            .map(|value| parse_node_type(&value))
             .transpose()?,
         system_info: system_info
             .map(|value| serde_json::from_str(&value))
@@ -750,19 +748,20 @@ fn is_unique_violation(error: &sqlx::Error) -> bool {
     matches!(error, sqlx::Error::Database(database) if database.is_unique_violation())
 }
 
-fn product_owner_text(owner: talos_types::NodeProductOwner) -> &'static str {
-    match owner {
-        talos_types::NodeProductOwner::Computer => "computer",
-        talos_types::NodeProductOwner::Server => "server",
+// The v0.1.19 database migration owns these stored values.
+fn stored_node_type(node_type: talos_types::NodeType) -> &'static str {
+    match node_type {
+        talos_types::NodeType::Personal => "computer",
+        talos_types::NodeType::Managed => "server",
     }
 }
 
-fn parse_product_owner(value: &str) -> TalosResult<talos_types::NodeProductOwner> {
+fn parse_node_type(value: &str) -> TalosResult<talos_types::NodeType> {
     match value {
-        "computer" => Ok(talos_types::NodeProductOwner::Computer),
-        "server" => Ok(talos_types::NodeProductOwner::Server),
+        "computer" => Ok(talos_types::NodeType::Personal),
+        "server" => Ok(talos_types::NodeType::Managed),
         _ => Err(TalosError::internal(
-            "Persisted Computer product ownership is invalid",
+            "Persisted Worker node type is invalid",
         )),
     }
 }

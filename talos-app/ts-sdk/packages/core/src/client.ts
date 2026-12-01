@@ -3,13 +3,12 @@ import { createTrajectoryClient } from "./trajectory";
 import type * as TrajectoryAPI from "./generated/app-protocol";
 import { createFilePreviewClient } from "./file-preview";
 import { decodeFileContent } from "./file-content";
-import type { DeleteManagedWorkerRequest, ManagedWorkerActionRequest, ManagedWorkerResponse } from "./generated/app-protocol";
+import type { DeleteManagedWorkerRequest, LocalComputerResponse, ManagedWorkerActionRequest, ManagedWorkerResponse } from "./generated/app-protocol";
 import type { WorkerRuntimeCandidate, WorkerRuntimeSettingsResponse } from "./generated/app-protocol";
 import type { DesktopStreamAdapter, FileUploadOptions, HttpAdapter, StreamAdapter } from "./adapters";
 import { decodeManagedWorkerResponse, parseTalosJson, parseTimelineEvent } from "./adapters";
 import type {
-  BrowserRequest, BrowserSnapshot, DesktopOpenRequest, DesktopViewGrant,  SyncMetricsResponse, SyncEnableRequest, SyncStatusResponse,
-  ComputerListRequest,
+  BrowserRequest, BrowserSnapshot, DesktopOpenRequest, DesktopViewGrant,  ComputerListRequest,
   ComputerListResponse,
   NodeInfo,
   CreatedNode,
@@ -233,13 +232,6 @@ export class TalosClient {
   });
   capabilities = {
     read: (): Promise<AutomationProtocol.ServerCapabilities> => this.http.request(this.url("/v1/capabilities")),
-  };
-
-  sync = {
-    metrics: (): Promise<SyncMetricsResponse> => this.http.request(this.url("/v1/sync/metrics")),
-    status: (): Promise<SyncStatusResponse> => this.http.request(this.url("/v1/sync/status")),
-    enable: (request: SyncEnableRequest = { claimLocalHistory: false }): Promise<SyncStatusResponse> => this.http.request(this.url("/v1/sync/enable"), { method: "POST", body: JSON.stringify(request) }),
-    disable: (): Promise<SyncStatusResponse> => this.http.request(this.url("/v1/sync/disable"), { method: "POST" }),
   };
 
   auth = {
@@ -518,6 +510,7 @@ export class TalosClient {
   }
 
   computers = {
+    local: (): Promise<LocalComputerResponse> => this.http.request(this.url("/v1/computers/local")),
     readManagedWorker: (signal?: AbortSignal): Promise<ManagedWorkerResponse> =>
       (signal
         ? this.http.request<ManagedWorkerResponse>(this.url("/v1/computers/managed-worker"), { signal })

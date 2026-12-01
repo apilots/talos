@@ -33,12 +33,11 @@ pub struct AppProtocolSchemaRoot {
     pub server_notification: ServerNotification,
     pub server_request: ServerRequest,
     pub error: AppServerErrorBody,
-    pub sync_metrics_response: talos_types::SyncMetricsResponse,
-    pub sync_status_response: talos_types::SyncStatusResponse,
     pub worker_runtime_candidate: talos_types::WorkerRuntimeCandidate,
     pub worker_runtime_settings_response: talos_types::WorkerRuntimeSettingsResponse,
     pub delete_computer_response: talos_types::DeleteComputerResponse,
     pub managed_worker_response: talos_types::ManagedWorkerResponse,
+    pub local_computer_response: talos_types::LocalComputerResponse,
     pub computer_list_response: talos_types::ComputerListResponse,
     pub desktop_worker_identity_response: talos_types::DesktopWorkerIdentityResponse,
     pub node_info: talos_types::NodeInfo,
@@ -317,16 +316,8 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::ListNodesRequest>());
     output.push_str(&export::<talos_types::UpdateNodeRequest>());
     output.push_str(&export::<talos_types::RotateCredentialRequest>());
-    output.push_str(&export::<talos_types::SyncConnectionState>());
-    output.push_str(&export::<talos_types::SyncMetricsResponse>());
-    output.push_str(&export::<talos_types::SyncPeerMetrics>());
-    output.push_str(&export::<talos_types::SyncPeerProgress>());
-    output.push_str(&export::<talos_types::SyncProgressState>());
-    output.push_str(&export::<talos_types::SyncSourceDelay>());
-    output.push_str(&export::<talos_types::SyncMetadataCounts>());
-    output.push_str(&export::<talos_types::SyncStatusResponse>());
     output.push_str("export type * from \"./worker-runtime\";\n\n");
-    output.push_str(&export::<talos_types::SyncEnableRequest>());
+    output.push_str(&export::<talos_types::LocalComputerResponse>());
     output.push_str(&export::<talos_types::ComputerListRequest>());
     output.push_str(&export::<crate::requests::ManagedWorkerParams>());
     output.push_str(&export::<talos_types::ManagedWorkerResponse>());

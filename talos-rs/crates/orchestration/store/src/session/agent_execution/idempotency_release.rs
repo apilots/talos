@@ -8,7 +8,7 @@ pub(in crate::session::agent_execution) async fn release(
     disposition: super::CommandRelease,
 ) -> TalosResult<()> {
     validate_lease(&lease)?;
-    let mut transaction = store.begin_session_transaction(&lease.session_id).await?;
+    let mut transaction = store.storage.begin_transaction().await?;
     if disposition == super::CommandRelease::Retain {
         let now = chrono::Utc::now().timestamp_millis().to_string();
         transaction.execute(

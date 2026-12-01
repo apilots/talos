@@ -973,9 +973,8 @@ logging:
   level: info
   format: text
   stdout: true
-  # Exact dependency target thresholds; set this entry to info for codec diagnostics.
-  target_levels:
-    loro_internal::oplog::change_store::block_encode: warn
+  # Exact tracing target thresholds.
+  target_levels: {}
   # Use root timezone for timestamps and daily rotation.
   # Rotate on a calendar-day change OR the size threshold.
   # Keep logs/talos.log plus four library-managed numbered archives.
@@ -1034,7 +1033,3 @@ storage:
       - "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
 # Account data sharing is independent of Worker RPC and registration.
-sync:
-  enabled: false
-  hub_endpoint: wss://127.0.0.1:9220/v1/sync
-  trusted_ca_file: null

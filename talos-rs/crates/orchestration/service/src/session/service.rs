@@ -37,21 +37,6 @@ pub(crate) struct SessionService {
 }
 
 impl SessionService {
-    pub(crate) async fn claim_local_history(&self, user_id: &str) -> TalosResult<()> {
-        let records = self
-            .session_store
-            .list_session_records(&talos_store::session::SessionQuery {
-                user_id: Some("anonymous".into()),
-                execution_node_id: Some("embedded".into()),
-                ..Default::default()
-            })
-            .await?;
-        for record in records {
-            self.ensure_worker_idle(&record).await?;
-        }
-        self.session_store.claim_local_history(user_id).await
-    }
-
     pub(crate) async fn reject_nonterminal_turns(&self, node_id: &str) -> TalosResult<()> {
         if self
             .session_store
@@ -97,15 +82,6 @@ impl SessionService {
     }
 
     async fn validate_persisted_model_selection(&self, record: &SessionRecord) -> TalosResult<()> {
-        if record.conf.model_selection.is_none()
-            && self
-                .session_store
-                .get_shared_session_info(&record.id)
-                .await?
-                .is_some()
-        {
-            return SessionConfigOverridePolicy::validate_conf(&record.conf);
-        }
         record.conf.model_selection.as_ref().ok_or_else(|| {
             TalosError::internal("Session uses an incompatible persisted session format: missing modelSelection.").context(format!(
                 "session '{}' uses an incompatible persisted session format: missing modelSelection",
@@ -128,28 +104,18 @@ impl SessionService {
 
     pub(crate) async fn session_info(&self, record: &SessionRecord) -> TalosResult<SessionInfo> {
         let base_config = self.base_config_snapshot();
-        let shared = self
-            .session_store
-            .get_shared_session_info(&record.id)
-            .await?;
         let model_selection = record
             .conf
             .model_selection
             .clone()
-            .or_else(|| shared.as_ref().map(|info| info.model_selection.clone()))
             .ok_or_else(|| TalosError::internal("Session is missing its model selection."))?;
-        let configured_default_mode = shared.as_ref().map_or_else(
-            || {
-                UserPermissionMode::from(
-                    &base_config
-                        .agent
-                        .kernel
-                        .tools
-                        .sandbox_policy
-                        .user_permission_mode,
-                )
-            },
-            |info| info.configured_default_mode,
+        let configured_default_mode = UserPermissionMode::from(
+            &base_config
+                .agent
+                .kernel
+                .tools
+                .sandbox_policy
+                .user_permission_mode,
         );
         let effective_mode = record
             .conf

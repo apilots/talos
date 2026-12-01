@@ -34,14 +34,8 @@ pub enum ClientMethod {
     DesktopWorkerIdentity,
     #[serde(rename = "desktop/workerEnroll")]
     DesktopWorkerEnroll,
-    #[serde(rename = "sync/status")]
-    SyncStatus,
-    #[serde(rename = "sync/metrics")]
-    SyncMetrics,
-    #[serde(rename = "sync/enable")]
-    SyncEnable,
-    #[serde(rename = "sync/disable")]
-    SyncDisable,
+    #[serde(rename = "computer/local")]
+    ComputerLocal,
     #[serde(rename = "computer/list")]
     ComputerList,
     #[serde(rename = "computer/read")]
@@ -270,10 +264,7 @@ impl ClientMethod {
             Self::DesktopStreamClose => "desktop/streamClose",
             Self::DesktopWorkerIdentity => "desktop/workerIdentity",
             Self::DesktopWorkerEnroll => "desktop/workerEnroll",
-            Self::SyncMetrics => "sync/metrics",
-            Self::SyncStatus => "sync/status",
-            Self::SyncEnable => "sync/enable",
-            Self::SyncDisable => "sync/disable",
+            Self::ComputerLocal => "computer/local",
             Self::ComputerList => "computer/list",
             Self::ComputerRead => "computer/read",
             Self::ComputerCreate => "computer/create",
@@ -408,10 +399,7 @@ impl FromStr for ClientMethod {
             "desktop/streamClose" => Ok(Self::DesktopStreamClose),
             "desktop/workerIdentity" => Ok(Self::DesktopWorkerIdentity),
             "desktop/workerEnroll" => Ok(Self::DesktopWorkerEnroll),
-            "sync/metrics" => Ok(Self::SyncMetrics),
-            "sync/status" => Ok(Self::SyncStatus),
-            "sync/enable" => Ok(Self::SyncEnable),
-            "sync/disable" => Ok(Self::SyncDisable),
+            "computer/local" => Ok(Self::ComputerLocal),
             "computer/list" => Ok(Self::ComputerList),
             "computer/read" => Ok(Self::ComputerRead),
             "computer/create" => Ok(Self::ComputerCreate),

@@ -1,6 +1,20 @@
 # Computer topology and account Sync observations
 
-Status: implemented. Actual self-test and review evidence belongs in PR #28 and ignored root output; this document owns the reusable contract and verification strategy.
+## Current product topology
+
+The topology centers Talos Control Plane between the personal Computer directory
+and cloud Workers on wide screens. Narrow screens place the control plane above
+the Worker groups. The authorized Web host Worker and managed Talo Worker appear
+on the cloud side. Desktop's embedded Worker appears on the personal side.
+React Flow renders curved execution edges and manages node dragging, canvas
+panning and zoom. Node coordinates are view state. Inspection preserves the
+original Computer details and remains separate from execution selection. The
+inspector shows Worker health and system information. Sync observations have
+been removed from the graph and inspector. Opening the managed Worker leads to Talo.
+
+## Original Sync topology
+
+Status: retired. The remaining sections describe the historical behavior covered by PR #28.
 
 ## Ownership and boundaries
 

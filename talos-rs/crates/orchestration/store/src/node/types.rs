@@ -4,7 +4,7 @@ use agent_protocol::{NodeHealth, NodeMode, NodeStatus};
 /// returned from the public node management API.
 #[derive(Clone, PartialEq, Eq)]
 pub struct NodeRecord {
-    pub product_owner: Option<talos_types::NodeProductOwner>,
+    pub node_type: Option<talos_types::NodeType>,
     pub system_info: Option<talos_types::NodeSystemInfo>,
     pub node_id: String,
     pub owner_user_id: Option<String>,
@@ -47,7 +47,7 @@ pub struct CreateNodeParams {
 }
 
 pub struct RegisterNodeParams {
-    pub product_owner: talos_types::NodeProductOwner,
+    pub node_type: talos_types::NodeType,
     pub system_info: Option<talos_types::NodeSystemInfo>,
     pub node_id: String,
     pub expected_credential_hash: [u8; 32],

@@ -34,7 +34,7 @@ def registration(cluster):
     denied(cluster.manage('bob', 'GetNode', {'node_id': cluster.nodes['alice-a']['node_id']}), 'RESOURCE_NOT_FOUND')
     denied(cluster.rpc('AgentNodeManagement', 'GetNode', {'node_id': cluster.nodes['alice-a']['node_id']}), 'UNAUTHENTICATED')
     denied(cluster.rpc('AgentNodeControl', 'Register', {
-        'auth': {'node_id': cluster.nodes['alice-a']['node_id'], 'token': 'invalid-credential'}, 'params': {}}), 'UNAUTHENTICATED')
+        'auth': {'node_id': cluster.nodes['alice-a']['node_id'], 'token': 'invalid-credential'}, 'params': {'type': 'NODE_TYPE_MANAGED'}}), 'UNAUTHENTICATED')
     passed('registration_api_owner_and_auth')
 
     before = cluster.info('alice-a')
@@ -91,7 +91,7 @@ def registration(cluster):
                                                     'status': 'NODE_STATUS_ENABLED'})
     require('node' in enabled, 'Enable failed')
     denied(cluster.rpc('AgentNodeControl', 'Register', {
-        'auth': {'node_id': cluster.nodes['alice-a']['node_id'], 'token': old_token}, 'params': {}}), 'UNAUTHENTICATED')
+        'auth': {'node_id': cluster.nodes['alice-a']['node_id'], 'token': old_token}, 'params': {'type': 'NODE_TYPE_MANAGED'}}), 'UNAUTHENTICATED')
     node['credential'].write_text(rotated['credential']['token'])
     cluster.start_worker('alice-a')
     cluster.healthy_all()
@@ -207,9 +207,12 @@ def collaboration(cluster):
     require(any(block['content']['data']['arguments'].get('value', {}).get('timeoutMs') == 60000
                 and block['completedAt'] - block['startedAt'] >= 10 for block in wait_calls),
             'Model did not exercise a pending wait exceeding 10s; long wait not verified')
-    child_events = [json.loads(row[0]) for row in cluster.query(
-        'SELECT payload_json FROM agent_events WHERE session_id=? ORDER BY event_seq', (children[0][0],))]
-    require(child_events and child_events[-1]['type'] == 'turnCompleted', 'Child did not persist a successful terminal event')
+    child_terminal = cluster.query(
+        "SELECT json_extract(payload_json, '$.type') FROM visible_agent_events "
+        "WHERE session_id=? AND sequence IS NOT NULL "
+        "AND json_extract(payload_json, '$.type') IN ('turnCompleted', 'turnFailed') "
+        "ORDER BY event_seq DESC LIMIT 1", (children[0][0],))
+    require(child_terminal == [('turnCompleted',)], 'Child did not persist a successful terminal event')
     cluster.verify_file('alice-a', filename, marker)
     passed('real_child_wait_result_and_node_affinity')
 

@@ -7,12 +7,10 @@ license.workspace = true
 
 # Native cross-project scenario; requires the separately built Sync binary.
 [features]
-default = ["sync", "relay-client"]
-sync = ["dep:talos-sync", "dep:talos-sync-sdk", "dep:talos-sync-types", "talos-store/sync", "talos-service/sync", "talos-upgrade/sync"]
+default = ["relay-client"]
 server = ["dep:talos-control-plane", "dep:talos-worker-runtime", "dep:talos-channel", "dep:axum-ws", "dep:axum-server", "talos-service/control-plane"]
 relay = ["server", "dep:talos-relay-server"]
 relay-client = ["dep:tower", "dep:tungstenite"]
-e2e = ["sync", "server", "relay", "relay-client"]
 
 [dependencies]
 tower = { version = "0.4", features = ["util"], optional = true }
@@ -24,9 +22,6 @@ prost.workspace = true
 chrono = { workspace = true }
 base64.workspace = true
 talos-browser.workspace = true
-talos-sync = { workspace = true, optional = true }
-talos-sync-sdk = { workspace = true, optional = true }
-talos-sync-types = { workspace = true, optional = true }
 sha2 = { workspace = true }
 uuid = { workspace = true }
 serde = { workspace = true }
@@ -77,7 +72,6 @@ talos-worker = { workspace = true }
 
 [dev-dependencies]
 tower = { version = "0.4", features = ["util"] }
-loro.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 talos-plugin = { workspace = true }
 bytes = { workspace = true }

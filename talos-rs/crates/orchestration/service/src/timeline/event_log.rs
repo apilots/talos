@@ -274,13 +274,10 @@ impl TimelineEventService {
         &self,
         session_id: &str,
     ) -> TalosResult<Option<talos_agent_api::TimelineActiveTurn>> {
-        let mut active = if let Some(active) = self.get_active_turn(session_id).await? {
-            Some(super::mapping::map_timeline_active_turn(active))
-        } else {
-            self.execution_store
-                .get_shared_active_turn(session_id)
-                .await?
-        };
+        let mut active = self
+            .get_active_turn(session_id)
+            .await?
+            .map(super::mapping::map_timeline_active_turn);
         if let Some(active) = active.as_mut() {
             let mut origins = self
                 .read_input_origins(std::slice::from_ref(&active.identity))

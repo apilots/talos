@@ -30,7 +30,7 @@ impl Drop for Fixture {
     }
 }
 impl Fixture {
-    async fn new(role: talos_types::NodeProductOwner) -> Self {
+    async fn new(role: talos_types::NodeType) -> Self {
         let home = tempfile::tempdir().unwrap();
         let storage = SqliteStorage::new(home.path().join("directory.db").to_str().unwrap())
             .await
@@ -67,7 +67,7 @@ impl Fixture {
             .register(
                 &principal,
                 RegisterParams {
-                    product_owner: role,
+                    node_type: role,
                     deployments: vec![Deployment {
                         agent_id: "default".into(),
                     }],
@@ -207,7 +207,7 @@ async fn reply(socket: &mut HostSocket, id: u64, body: &[u8]) {
 }
 #[tokio::test]
 async fn forwards_existing_http_headers_and_bounded_body_without_business_storage() {
-    let fixture = Fixture::new(talos_types::NodeProductOwner::Computer).await;
+    let fixture = Fixture::new(talos_types::NodeType::Personal).await;
     let mut host = fixture.host().await;
     let response = fixture.request("/v1/session", Body::from("typed-product-body"));
     let id = next_request(&mut host).await;
@@ -249,7 +249,7 @@ async fn forwards_existing_http_headers_and_bounded_body_without_business_storag
 }
 #[tokio::test]
 async fn slow_file_response_does_not_block_an_independent_interactive_request() {
-    let fixture = Fixture::new(talos_types::NodeProductOwner::Computer).await;
+    let fixture = Fixture::new(talos_types::NodeType::Personal).await;
     let mut host = fixture.host().await;
     let first = fixture.request("/v1/files/download", Body::empty());
     let first_id = next_request(&mut host).await;
@@ -296,7 +296,7 @@ async fn slow_file_response_does_not_block_an_independent_interactive_request() 
 }
 #[tokio::test]
 async fn ownership_and_cloud_role_are_checked_before_opening_a_relay_stream() {
-    let personal = Fixture::new(talos_types::NodeProductOwner::Computer).await;
+    let personal = Fixture::new(talos_types::NodeType::Personal).await;
     let denied = personal
         .relay
         .forward(
@@ -319,7 +319,7 @@ async fn ownership_and_cloud_role_are_checked_before_opening_a_relay_stream() {
         )
         .await
         .is_err());
-    let cloud = Fixture::new(talos_types::NodeProductOwner::Server).await;
+    let cloud = Fixture::new(talos_types::NodeType::Managed).await;
     let denied = cloud
         .relay
         .forward(
@@ -332,7 +332,7 @@ async fn ownership_and_cloud_role_are_checked_before_opening_a_relay_stream() {
 }
 #[tokio::test]
 async fn lease_revocation_fails_pending_delivery_without_replacing_worker_publication() {
-    let fixture = Fixture::new(talos_types::NodeProductOwner::Computer).await;
+    let fixture = Fixture::new(talos_types::NodeType::Personal).await;
     let mut host = fixture.host().await;
     let pending = fixture.request("/v1/session", Body::empty());
     next_request(&mut host).await;
@@ -352,7 +352,7 @@ async fn lease_revocation_fails_pending_delivery_without_replacing_worker_public
 
 #[tokio::test]
 async fn source_peer_alias_is_account_scoped_and_duplicate_live_hosts_are_rejected() {
-    let fixture = Fixture::new(talos_types::NodeProductOwner::Computer).await;
+    let fixture = Fixture::new(talos_types::NodeType::Personal).await;
     let _first = fixture.host().await;
     assert_eq!(
         fixture
@@ -395,7 +395,7 @@ async fn source_peer_alias_is_account_scoped_and_duplicate_live_hosts_are_reject
         .register(
             &principal,
             RegisterParams {
-                product_owner: talos_types::NodeProductOwner::Computer,
+                node_type: talos_types::NodeType::Personal,
                 deployments: vec![Deployment {
                     agent_id: "default".into(),
                 }],
@@ -450,7 +450,7 @@ fn chrono_now() -> i64 {
 
 #[tokio::test]
 async fn silent_product_socket_expires_while_node_lease_heartbeats_remain_valid() {
-    let fixture = Fixture::new(talos_types::NodeProductOwner::Computer).await;
+    let fixture = Fixture::new(talos_types::NodeType::Personal).await;
     let mut host = fixture.host().await;
     let pending = fixture.request("/v1/waiting", Body::empty());
     next_request(&mut host).await;
@@ -497,7 +497,7 @@ async fn silent_product_socket_expires_while_node_lease_heartbeats_remain_valid(
 
 #[tokio::test]
 async fn generic_file_hint_uses_file_lane_without_forwarding_account_credentials() {
-    let fixture = Fixture::new(talos_types::NodeProductOwner::Computer).await;
+    let fixture = Fixture::new(talos_types::NodeType::Personal).await;
     let mut host = fixture.host().await;
     for (hint, expected) in [
         ("true", talos_app_protocol::relay::RelayLane::File),

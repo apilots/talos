@@ -92,9 +92,7 @@ pub(super) async fn append(
     let persisted_at = chrono::Utc::now().timestamp().to_string();
     let occurred_at = notice.occurred_at.to_string();
     // Existence and insertion share one statement, including concurrent Session deletion.
-    let mut transaction = store
-        .begin_session_transaction(&notice.identity.session_id)
-        .await?;
+    let mut transaction = store.storage.begin_transaction().await?;
     let stage = match &notice.notice.content {
         talos_agent_api::SystemNoticeContent::GitPlacement(placement) => {
             Some(match placement.status {
@@ -163,7 +161,7 @@ pub(super) async fn complete_worker_settlement(
             "The notice belongs to another Session.",
         ));
     }
-    let mut transaction = store.begin_session_transaction(&cursor.session_id).await?;
+    let mut transaction = store.storage.begin_transaction().await?;
     let receipt = transaction.query(
         "SELECT e.turn_id FROM worker_event_projection p
          JOIN visible_agent_events e ON e.event_seq=p.product_event_seq

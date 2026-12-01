@@ -1,7 +1,7 @@
 # Talos Worker
 
 This example starts only the published `talos-worker` image. It has no WebUI,
-management HTTP listener or Sync client. Dispatch and callbacks use outbound
+or management HTTP listener. Dispatch and callbacks use outbound
 gRPC Connect to Talos Server with the explicit `transport: direct`
 configuration. The Worker needs no inbound port or public domain.
 

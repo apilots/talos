@@ -5,14 +5,6 @@ async fn directory_reads_remain_local_while_control_plane_observations_are_block
     let mut fixture = Fixture::start().await;
     fixture.block_directory.store(true, Ordering::SeqCst);
     let actor = actor();
-    #[cfg(feature = "sync")]
-    #[cfg(feature = "sync")]
-    fixture
-        .runtime
-        .sync
-        .set_enabled(&actor.user_id, false)
-        .await
-        .unwrap();
     let host = fixture.runtime.host.clone();
     let refresh_actor = actor.clone();
     let refresh =
@@ -34,6 +26,13 @@ async fn directory_reads_remain_local_while_control_plane_observations_are_block
     .await
     .expect("local directory waited for Server")
     .unwrap();
+    tokio::time::timeout(
+        Duration::from_millis(500),
+        fixture.runtime.service.local_computer(&actor),
+    )
+    .await
+    .expect("local Worker identity waited for the Server directory")
+    .unwrap();
     fixture.release.add_permits(1);
     refresh.await.unwrap().unwrap();
     let page = fixture
@@ -50,16 +49,6 @@ async fn directory_reads_remain_local_while_control_plane_observations_are_block
         .unwrap();
     assert_eq!(discovered.display_name, "Server fast");
     assert!(discovered.available);
-    assert_eq!(
-        fixture
-            .runtime
-            .service
-            .sync_status(&actor)
-            .await
-            .unwrap()
-            .connection,
-        talos_types::SyncConnectionState::Disabled
-    );
     let other = talos_service::Actor::regular("another-account").with_access_token("credential");
     assert!(fixture
         .runtime
@@ -88,17 +77,9 @@ async fn directory_reads_remain_local_while_control_plane_observations_are_block
     fixture.finish().await;
 }
 #[tokio::test]
-async fn confirmed_rename_survives_an_older_inflight_directory_pull_with_sync_disabled() {
+async fn confirmed_rename_survives_an_older_inflight_directory_pull() {
     let mut fixture = Fixture::start().await;
     let actor = actor();
-    #[cfg(feature = "sync")]
-    #[cfg(feature = "sync")]
-    fixture
-        .runtime
-        .sync
-        .set_enabled(&actor.user_id, false)
-        .await
-        .unwrap();
     fixture
         .runtime
         .host
@@ -160,30 +141,12 @@ async fn confirmed_rename_survives_an_older_inflight_directory_pull_with_sync_di
         .unwrap();
     assert_eq!(page.data.len(), 1);
     assert_eq!(page.data[0].display_name, "Confirmed new name");
-    assert_eq!(
-        fixture
-            .runtime
-            .service
-            .sync_status(&actor)
-            .await
-            .unwrap()
-            .connection,
-        talos_types::SyncConnectionState::Disabled
-    );
     fixture.finish().await;
 }
 #[tokio::test]
 async fn only_complete_owner_validated_pages_replace_the_cached_directory() {
     let fixture = Fixture::start().await;
     let actor = actor();
-    #[cfg(feature = "sync")]
-    #[cfg(feature = "sync")]
-    fixture
-        .runtime
-        .sync
-        .set_enabled(&actor.user_id, false)
-        .await
-        .unwrap();
     fixture
         .runtime
         .host
@@ -288,14 +251,6 @@ async fn server_directory_pagination_ignores_legacy_local_rows_and_sync_markers(
 async fn create_and_delete_confirmations_update_cache_during_directory_outage_and_old_pull() {
     let mut fixture = Fixture::start().await;
     let actor = actor();
-    #[cfg(feature = "sync")]
-    #[cfg(feature = "sync")]
-    fixture
-        .runtime
-        .sync
-        .set_enabled(&actor.user_id, false)
-        .await
-        .unwrap();
     fixture
         .runtime
         .host
@@ -528,14 +483,6 @@ enum RenameResolution {
 async fn rejects_late_rename(resolution: RenameResolution) {
     let mut fixture = Fixture::start().await;
     let actor = actor();
-    #[cfg(feature = "sync")]
-    #[cfg(feature = "sync")]
-    fixture
-        .runtime
-        .sync
-        .set_enabled(&actor.user_id, false)
-        .await
-        .unwrap();
     fixture
         .runtime
         .host
@@ -972,13 +919,6 @@ async fn directory_refresh_retires_own_deleted_registration_without_ui_polling()
         )
         .unwrap();
     *fixture.runtime.host.local_owner.write().unwrap() = Some(actor.user_id.clone());
-    #[cfg(feature = "sync")]
-    fixture
-        .runtime
-        .sync
-        .set_enabled(&actor.user_id, false)
-        .await
-        .unwrap();
     fixture
         .runtime
         .host

@@ -27,7 +27,7 @@ enum NodeOperation {
 /// fabricates Harness capabilities. A caller must stop execution admission
 /// when this runner ends with an expired or rejected lease.
 pub struct AgentNodeRunner {
-    product_owner: talos_types::NodeProductOwner,
+    node_type: talos_types::NodeType,
     client: AgentNodeClient,
     node_id: String,
     credential: String,
@@ -56,7 +56,7 @@ impl AgentNodeRunner {
         deployments: Vec<Deployment>,
     ) -> Self {
         Self {
-            product_owner: talos_types::NodeProductOwner::Server,
+            node_type: talos_types::NodeType::Managed,
             client,
             node_id,
             credential,
@@ -67,8 +67,8 @@ impl AgentNodeRunner {
         }
     }
 
-    pub fn with_product_owner(mut self, owner: talos_types::NodeProductOwner) -> Self {
-        self.product_owner = owner;
+    pub fn with_node_type(mut self, owner: talos_types::NodeType) -> Self {
+        self.node_type = owner;
         self
     }
 
@@ -320,7 +320,7 @@ impl AgentNodeRunner {
                         token: self.credential.clone(),
                     },
                     params: RegisterParams {
-                        product_owner: self.product_owner,
+                        node_type: self.node_type,
                         system_info: self.system_info.clone(),
                         deployments: self.deployments.clone(),
                     },

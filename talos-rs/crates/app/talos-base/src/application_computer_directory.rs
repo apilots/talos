@@ -130,7 +130,6 @@ impl ComputerDirectory {
             info.health = NodeHealth::Unknown;
             info.available = false;
             info.lease_expires_at = None;
-            info.last_heartbeat_at = None;
         }
         Ok(())
     }
@@ -212,7 +211,7 @@ pub(crate) async fn maintain(
                 return Ok(());
             };
             if host.account_connections_allowed(&actor.user_id)
-                && host.product_owner == talos_types::NodeProductOwner::Computer
+                && host.node_type == talos_types::NodeType::Personal
             {
                 host.refresh_computer_directory(&actor).await?;
             }

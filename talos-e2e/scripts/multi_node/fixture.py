@@ -1,5 +1,6 @@
 """Real Server/Worker fixture; all mutations enter public HTTP/gRPC APIs."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -251,16 +252,22 @@ class Cluster:
         wait_for(lambda: http(self.url + '/health'), 'Server startup')
         grpc.channel_ready_future(self.channel).result(timeout=20)
 
-    def register_offline_native(self, record):
+    def register_offline_native(self, record, *, system_info=None):
         """Publish durable Native ownership through real control APIs, then go offline."""
         node = record['node']['nodeId']
+        params = {'deployments': [{'agent_id': 'default'}], 'type': 'NODE_TYPE_MANAGED'}
+        if system_info is not None:
+            params['system_info'] = system_info
         registered = self.rpc('AgentNodeControl', 'Register', {
-            'auth': {'node_id': node, 'token': record['credential']['token']},
-            'params': {'deployments': [{'agent_id': 'default'}],
-                       'product_owner': 'NODE_PRODUCT_OWNER_SERVER'}})
+            'auth': {'node_id': node, 'token': record['credential']['token']}, 'params': params})
         require('registered' in registered, f'Native registration failed: {registered}')
+        auth = {'node_id': node, 'token': registered['registered']['lease_token']}
+        if system_info is not None:
+            heartbeat = self.rpc('AgentNodeControl', 'Heartbeat', {
+                'auth': auth, 'params': {'health': 'NODE_HEALTH_HEALTHY'}})
+            require('accepted' in heartbeat, f'Native heartbeat failed: {heartbeat}')
         stopped = self.rpc('AgentNodeControl', 'Unregister', {
-            'auth': {'node_id': node, 'token': registered['registered']['lease_token']}, 'params': {}})
+            'auth': auth, 'params': {}})
         require('completed' in stopped, f'Native unregister failed: {stopped}')
 
     def start_worker(self, name):
@@ -286,7 +293,7 @@ class Cluster:
         data(http(self.url + '/v1/user', token=token))
 
         host_id = wait_for_enrolled_computer(
-            lambda: data(http(self.url + '/v1/sync/status', token=token))['localComputerId'],
+            lambda: data(http(self.url + '/v1/computers/local', token=token))['nodeId'],
             'Management host enrollment',
         )
         owned = self.manage(user, 'GetNode', {'node_id': host_id})['node']
@@ -363,11 +370,15 @@ class Cluster:
                 process.terminate()
             process.communicate(timeout=5)
 
-    def wait_worker_settlement(self, name):
-        markers = self.nodes[name]['home'] / 'data/worker/session-heads'
-        wait_for(lambda: bool(list(markers.glob('*.json'))) and all(
-            (lambda marker: marker['active'] is None and marker['cleanup_confirmed'])(json.loads(path.read_text()))
-            for path in markers.glob('*.json')), 'Worker terminal cursor committed before restart', 40)
+    def wait_worker_settlement(self, name, session_id):
+        marker_name = hashlib.sha256(session_id.encode()).hexdigest() + '.json'
+        marker_path = self.nodes[name]['home'] / 'data/worker/execution-admission' / marker_name
+
+        def settled():
+            marker = json.loads(marker_path.read_text())
+            return marker['active'] is None and marker['cleanup_confirmed']
+
+        wait_for(settled, 'Worker terminal cursor committed before restart', 40)
 
     def verify_file(self, name, filename, marker):
         matches = list(self.nodes[name]['home'].rglob(filename))

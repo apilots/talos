@@ -867,6 +867,7 @@ async fn execution_details_upgrade_preserves_main_history_with_null_details() {
         "automation_native_job_controls".to_owned(),
         "managed_workers".to_owned(),
         "managed_worker_deletions".to_owned(),
+        "management_host_identity".to_owned(),
         "session_command_revisions".to_owned(),
         "resource_revisions".to_owned(),
         "sync_resource_capture".to_owned(),
@@ -985,4 +986,40 @@ async fn migration_adds_session_pinned_column_defaulting_to_false() {
     .await
     .unwrap();
     assert_eq!(pinned, 0);
+}
+
+#[tokio::test]
+async fn migration_preserves_existing_management_host_identity() {
+    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
+        .await
+        .unwrap();
+    let pool = storage.pool();
+    let migration_dir = test_migrations_dir();
+    let all_migrations = sqlx::migrate::Migrator::new(migration_dir.clone())
+        .await
+        .unwrap();
+    let legacy_migrations = sqlx::migrate::Migrator {
+        migrations: std::borrow::Cow::Owned(
+            all_migrations
+                .iter()
+                .filter(|migration| migration.version < 202612010001)
+                .cloned()
+                .collect(),
+        ),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    legacy_migrations.run(pool).await.unwrap();
+    sqlx::query("INSERT INTO sync_identity (singleton, peer_id, loro_writer_id) VALUES (1, 'existing-host', '42')")
+        .execute(pool)
+        .await
+        .unwrap();
+
+    run_migrations(pool, &migration_dir).await.unwrap();
+
+    let host_id: String =
+        sqlx::query_scalar("SELECT host_id FROM management_host_identity WHERE singleton = 1")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(host_id, "existing-host");
 }

@@ -282,7 +282,7 @@ async fn slow_plugin_requests_accept_delayed_responses_without_extending_other_r
 }
 
 #[tokio::test]
-async fn cloud_login_initializes_owned_host_with_the_returned_token() {
+async fn cloud_login_uses_the_returned_token_for_the_next_business_request() {
     for use_cache in [false, true] {
         let mut child = Command::new("cat")
             .stdin(Stdio::piped())
@@ -294,42 +294,47 @@ async fn cloud_login_initializes_owned_host_with_the_returned_token() {
         client.stdin = child.stdin.take();
         let pending = client.pending_responses.clone();
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
-        let response = authenticated_login_response("issued-login-token");
-        let respond = async move {
-            let request: talos_app_protocol::jsonrpc::JsonRpcRequest =
-                serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
-            assert_eq!(request.method, "sync/status");
-            assert_eq!(
-                request.actor_credentials,
-                Some(existing_session_credentials("issued-login-token".into()))
-            );
-            let talos_app_protocol::jsonrpc::RequestId::Number(id) = request.id else {
-                panic!("numeric SDK request ID");
-            };
-            let status = talos_types::SyncStatusResponse {
-                peer_id: None,
-                configured_enabled: Some(false),
-                connection: talos_types::SyncConnectionState::Disabled,
-                pending_changes: 0,
-                last_acknowledged_at: None,
-                last_error: None,
-                local_computer_id: Some("owned-computer".into()),
-                can_claim_local_history: true,
-            };
-            pending
-                .lock()
-                .await
-                .remove(&id)
-                .unwrap()
-                .send(Ok(serde_json::to_value(status).unwrap()))
-                .unwrap();
+        let login = authenticated_login_response("issued-login-token");
+        let CloudLoginStatusResponse::Authenticated { ref user, .. } = login else {
+            unreachable!();
         };
-        let (result, ()) = tokio::join!(client.apply_cloud_login_credentials(&response), respond);
-        result.unwrap();
-        assert_eq!(
-            client.actor_credentials,
-            Some(existing_session_credentials("issued-login-token".into()))
-        );
+        let current_user = serde_json::json!({"user": user});
+        let respond = async move {
+            for (method, response) in [
+                ("auth/login/status", serde_json::to_value(login).unwrap()),
+                ("user/current", current_user),
+            ] {
+                let request: JsonRpcRequest =
+                    serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+                assert_eq!(request.method, method);
+                if method == "user/current" {
+                    assert_eq!(
+                        request.actor_credentials,
+                        Some(existing_session_credentials("issued-login-token".into()))
+                    );
+                }
+                let RequestId::Number(id) = request.id else {
+                    panic!("numeric SDK request ID");
+                };
+                pending
+                    .lock()
+                    .await
+                    .remove(&id)
+                    .unwrap()
+                    .send(Ok(response))
+                    .unwrap();
+            }
+        };
+        let requests = async {
+            client
+                .cloud_login_status(CloudLoginStatusRequest {
+                    login_id: "login-1".into(),
+                })
+                .await?;
+            client.current_user(UserCurrentRequest {}).await
+        };
+        let (result, ()) = tokio::join!(requests, respond);
+        assert_eq!(result.unwrap().user.user_id, "user-1");
         drop(client.stdin.take());
         child.wait().await.unwrap();
     }

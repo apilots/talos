@@ -5,23 +5,23 @@ use super::SessionService;
 
 pub(super) struct SessionExecutionOwnership {
     peer_id: Option<String>,
-    product_owner: talos_types::NodeProductOwner,
+    node_type: talos_types::NodeType,
 }
 impl Default for SessionExecutionOwnership {
     fn default() -> Self {
         Self {
             peer_id: None,
-            product_owner: talos_types::NodeProductOwner::Server,
+            node_type: talos_types::NodeType::Managed,
         }
     }
 }
 
 impl SessionService {
-    pub(crate) fn set_product_owner(&self, owner: talos_types::NodeProductOwner) {
+    pub(crate) fn set_node_type(&self, owner: talos_types::NodeType) {
         self.ownership
             .write()
             .expect("Session execution ownership lock")
-            .product_owner = owner;
+            .node_type = owner;
     }
 
     pub(crate) async fn supports_worker_execution(&self, session_id: &str) -> TalosResult<bool> {
@@ -75,8 +75,8 @@ impl SessionService {
             .ownership
             .read()
             .expect("Session execution ownership lock")
-            .product_owner;
-        if owner == talos_types::NodeProductOwner::Computer {
+            .node_type;
+        if owner == talos_types::NodeType::Personal {
             return Err(TalosError::new(
                 ErrorCode::PermissionDenied,
                 "Personal products execute only their embedded Worker.",
@@ -89,7 +89,7 @@ impl SessionService {
             )
         })?;
         nodes
-            .ensure_execution_product_owner(&record.execution_node_id, &record.user_id, owner)
+            .ensure_execution_node_type(&record.execution_node_id, &record.user_id, owner)
             .await
     }
 
@@ -102,8 +102,8 @@ impl SessionService {
                 .ownership
                 .read()
                 .expect("Session execution ownership lock")
-                .product_owner
-                != talos_types::NodeProductOwner::Server
+                .node_type
+                != talos_types::NodeType::Managed
         {
             return Ok(false);
         }
@@ -181,11 +181,7 @@ impl SessionService {
         &self,
         record: &SessionRecord,
     ) -> TalosResult<String> {
-        Ok(self
-            .session_store
-            .get_shared_session_info(&record.id)
-            .await?
-            .map_or_else(|| record.execution_node_id.clone(), |info| info.node_id))
+        Ok(record.execution_node_id.clone())
     }
 
     pub(crate) fn set_coordinator_id(&self, peer_id: String) {

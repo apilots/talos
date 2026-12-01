@@ -448,7 +448,7 @@ async fn websocket_lifecycle_preserves_auth_revocation_and_tls_validation() {
         token: fixture.credential.token.clone(),
     };
     let params = RegisterParams {
-        product_owner: talos_types::NodeProductOwner::Server,
+        node_type: talos_types::NodeType::Managed,
         deployments: vec![Deployment {
             agent_id: "talos".into(),
         }],

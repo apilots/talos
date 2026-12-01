@@ -54,7 +54,7 @@ async fn product_policy_uses_product_store_without_connecting_selected_worker() 
             policy: SessionMessageSendPolicy::Steer,
         }
     );
-    let computer = service.with_product_owner(talos_types::NodeProductOwner::Computer);
+    let computer = service.with_node_type(talos_types::NodeType::Personal);
     let response = computer
         .get_config(
             &Actor::regular("member"),

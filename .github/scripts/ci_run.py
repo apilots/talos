@@ -157,22 +157,19 @@ def check_product_features(packages: list[str]) -> None:
         run('just', 'check', '--locked', '-p', 'talos-worker-bin', '--bin', 'talos-worker')
     if 'talos-base' not in packages:
         return
-    for features in ('', 'sync', 'relay-client', 'sync,relay-client',
-                     'server', 'server,sync', 'server,relay', 'server,sync,relay'):
+    for features in ('', 'relay-client', 'server', 'server,relay', 'server,relay,relay-client'):
         args = ['just', 'check', '--locked', '-p', 'talos-base', '--no-default-features', '--all-targets']
         if features:
             args.extend(['--features', features])
         run(*args)
-    # The shared archive uses default features; compile and run the actual
-    # capture-only Store tests without inheriting that default-feature archive.
+    # Exercise the standalone product combinations without inheriting archive features.
     environment = dict(os.environ)
     environment.pop('TALOS_TEST_ARCHIVE', None)
-    run('just', 'test', '--locked', '-p', 'talos-store', '--no-default-features', env=environment)
     run('just', 'test', '--locked', '-p', 'talos-base', '--no-default-features', env=environment)
     run('just', 'test', '--locked', '-p', 'talos-base', '--no-default-features',
         '--features', 'server', env=environment)
     run('just', 'test', '--locked', '-p', 'talos-base', '--no-default-features',
-        '--features', 'server,sync,relay,relay-client', env=environment)
+        '--features', 'server,relay,relay-client', env=environment)
 
 
 def execute(task: dict, directory: Path) -> None:
@@ -256,8 +253,7 @@ def execute(task: dict, directory: Path) -> None:
         env = dict(os.environ)
         env['PYTHONPATH'] = os.pathsep.join(filter(None, (
             str(ROOT / 'talos-e2e/scripts'), env.get('PYTHONPATH'))))
-        for directory in ('talos-e2e/tests', 'talos-e2e/scripts/computer_sync',
-                          'talos-e2e/scripts/browser-worker'):
+        for directory in ('talos-e2e/tests', 'talos-e2e/scripts/browser-worker'):
             run(sys.executable, '-m', 'unittest', 'discover', '-s', directory,
                 '-p', '*_test.py', '-v', env=env)
         run(sys.executable, '-m', 'unittest', 'discover', '-s', 'talos-bench/runtime',

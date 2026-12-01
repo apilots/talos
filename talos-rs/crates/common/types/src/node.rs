@@ -8,9 +8,9 @@ use ts_rs::TS;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
-pub enum NodeProductOwner {
-    Computer,
-    Server,
+pub enum NodeType {
+    Personal,
+    Managed,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
@@ -237,4 +237,12 @@ pub struct DeleteComputerRequest {
 #[ts(rename_all = "camelCase")]
 pub struct DeleteComputerResponse {
     pub node_id: String,
+}
+
+/// Identity of this gateway's embedded Worker when visible to the caller.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+pub struct LocalComputerResponse {
+    pub node_id: Option<String>,
 }

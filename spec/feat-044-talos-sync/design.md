@@ -1,6 +1,8 @@
 # Talos 多端同步接入
 
-Status: Implemented. Talos owns product integration; the [independent Sync contract](https://github.com/apilots/talos-sync/blob/8e60e2b612ba895c8f4bcb4e0d78c9ae86227502/spec/feat-001-talos-sync/design.md) owns the service protocol. Current acceptance evidence belongs in the integration PR and ignored output reports.
+Status: Retired. This document records the previous product design.
+Current Talos uses Relay for Worker routing. Historical database tables remain
+available for preservation and migration history.
 
 Management hosts keep independent product databases. Sync replicates account-owned Project, Session, complete Timeline and required execution metadata. Talos Server owns the Computer directory and registration state; clients refresh that directory independently of Sync. Sessions retain their original Computer/Worker/Workspace binding. An authorized manager may coordinate the next idle Turn on the same Worker; a running Turn has one coordinator. Replication never migrates Workers or starts execution.
 
@@ -69,7 +71,10 @@ Workspace正文在Worker；旧附件只经源FileService读取/改删，源离�
 
 [接入接口](contracts.md)、[管理DB与流程](flows-and-storage.md)、[统一Worker RPC](worker-coordination.md)、[跨控制面/NAT/回调](rpc-routing.md)、[持久数据覆盖](persistence-inventory.md)。
 
-真实联合验收由Talos的19_computer_sync八个场景负责：多节点/OS注册、同Computer续跑、首次关闭/重启/账号隔离、无云本机、资源交互、云故障、NAT及owner配置。独立Sync测试只证明协议/存储，不冒充产品E2E。实际范围为arm64 Mac与Linux Docker；不发布生产。
+The legacy `19_computer_sync` local acceptance group has been retired. The
+current [Computer Workspace E2E](../../talos-e2e/scenarios/18_computer_workspace/README.md)
+covers Worker registration, routing, and continuation through one control plane.
+It does not exercise the cross-control-plane Sync topology described here.
 
 
 ## Local authorization and remote revalidation
@@ -152,10 +157,6 @@ must not be reimplemented in business callers. Original event occurrence and
 persistence timestamps remain native values; rebinding never restamps them.
 The integration's shared checkpoint Store module owns snapshot/version reads,
 durable ACK persistence and retained-scope copying.
-
-Worktree checkout ownership is execution-machine-local state in the Worker ledger.
-Product Session records and Sync Session snapshots do not carry a duplicate binding.
-This business payload change leaves the generic Loro replica schema at version 2.
 
 ### A surviving replica restoring a new Hub
 

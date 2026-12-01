@@ -69,7 +69,6 @@ OWNER_CONTROLS_INPUTS = (
     'talos-rs/crates/orchestration/service/src/lib.rs',
     'talos-rs/crates/orchestration/service/src/access/', 'talos-rs/crates/orchestration/service/src/profile/',
     'talos-rs/crates/orchestration/service/src/service/desktop',
-    'talos-rs/crates/orchestration/service/src/service/sync_management',
     'talos-rs/crates/orchestration/store/src/node/', 'talos-rs/crates/orchestration/store/src/profile/',
     'talos-rs/crates/orchestration/store/src/session/', 'talos-rs/crates/action/browser/',
     'talos-app/web/src/app/', 'talos-app/web/src/shared/api/',

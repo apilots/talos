@@ -431,14 +431,8 @@ export class AppServerClient {
     readTool: (request: AppProtocol.TrajectoryReadToolRequest): Promise<AppProtocol.TrajectoryReadToolResponse> => this.transport.request("trajectory/readTool", request),
     readPayload: (request: AppProtocol.TrajectoryReadPayloadRequest): Promise<AppProtocol.TrajectoryReadPayloadResponse> => this.transport.request("trajectory/readPayload", request),
   });
-  sync = {
-    metrics: (): Promise<AppProtocol.SyncMetricsResponse> => this.transport.request("sync/metrics", null),
-    status: (): Promise<AppProtocol.SyncStatusResponse> => this.transport.request("sync/status", null),
-    enable: (request: AppProtocol.SyncEnableRequest = { claimLocalHistory: false }): Promise<AppProtocol.SyncStatusResponse> => this.transport.request("sync/enable", request),
-    disable: (): Promise<AppProtocol.SyncStatusResponse> => this.transport.request("sync/disable", null),
-  };
-
   computers = {
+    local: (): Promise<AppProtocol.LocalComputerResponse> => this.transport.request("computer/local", null),
     readManagedWorker: (): Promise<AppProtocol.ManagedWorkerResponse> =>
       this.transport.request<AppProtocol.ManagedWorkerResponse>("computer/readManagedWorker", {}).then(decodeManagedWorkerResponse),
     createManagedWorker: (): Promise<AppProtocol.ManagedWorkerResponse> =>

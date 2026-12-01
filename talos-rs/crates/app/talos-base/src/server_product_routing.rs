@@ -7,7 +7,7 @@ use talos_gateway_http::{ProductRequestRouter, ProductRoute, ProductRouteFuture}
 #[cfg(feature = "relay")]
 use talos_service::McpPersonalCallback;
 use talos_service::TalosService;
-use talos_types::NodeProductOwner;
+use talos_types::NodeType;
 
 pub(crate) struct ServerProductRouter {
     local_host_id: String,
@@ -141,8 +141,8 @@ impl ProductRequestRouter for ServerProductRouter {
             } else {
                 computer_id
             };
-            match self.nodes.product_owner(&actor, &computer_id).await? {
-                Some(NodeProductOwner::Server) => {
+            match self.nodes.node_type(&actor, &computer_id).await? {
+                Some(NodeType::Managed) => {
                     let mut request = request;
                     request
                         .extensions_mut()
@@ -152,7 +152,7 @@ impl ProductRequestRouter for ServerProductRouter {
                         });
                     Ok(ProductRoute::Local(request))
                 }
-                Some(NodeProductOwner::Computer) => {
+                Some(NodeType::Personal) => {
                     #[cfg(feature = "relay")]
                     {
                         let mut request = request;

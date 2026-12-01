@@ -108,8 +108,8 @@ and [NGINX WebSocket proxying](https://nginx.org/en/docs/http/websocket.html).
 ## Docker production on talos-host
 
 This runbook applies to the existing Talos service at `/opt/talos-server`.
-Apply production changes only in an authorized deployment window. Cloud, Sync
-and shared proxy settings have their own rollout procedures.
+Apply production changes only in an authorized deployment window. Cloud and
+shared proxy settings have their own rollout procedures.
 
 ### Deployment products
 
@@ -127,11 +127,10 @@ and shared proxy settings have their own rollout procedures.
 | --- | --- |
 | `api.talos.love` | Existing Cloud login, account/role and token introspection |
 | `agent.talos.love` | One Talos Server instance: Computer directory, leases, Worker/Manager Connect and authenticated RPC/resource relay |
-| `sync.talos.love/v1/sync` | Existing independent WSS account-data synchronization |
 
 Desktop and Server keep their own management databases. The current coordinator
 owns its Turn/Timeline; Talos Server forwards calls and callbacks. Pure Workers have
-no management Session DB or Sync client. Desktop login automatically enrolls its
+no management Session DB. Desktop login automatically enrolls its
 embedded Worker; standalone Workers receive an owned UUID and credential through
 the authenticated Computer API. Registration never accepts a self-selected owner.
 
@@ -147,7 +146,7 @@ Connect handles belong to that process.
 
 - [Production config](docker/talos-server/talos.yaml.example): complete deployment profile
   for this release, authentication, TLS control-plane listener on 9443,
-  private embedded Worker loopback listener, and the existing Cloud/Sync URLs.
+  private embedded Worker loopback listener, and the existing Cloud URL.
 - [Production Compose](docker/talos-server/compose.production.yml): loopback 8080/9443, external
   existing home volume, a read-only TLS directory and 1 GiB of shared memory.
 - [Managed Docker Engine overlay](docker/talos-server/compose.managed-worker.yml):
@@ -159,7 +158,7 @@ Connect handles belong to that process.
   absolute TLS directory from provider secrets. This is the only deployment env file.
 - [Caddy](caddy/Caddyfile.example) or [Nginx](nginx/talos.conf.example): agent-only
   virtual host. Merge only that virtual host into the existing proxy; do not
-  replace the whole proxy configuration or the API/Sync sites.
+  replace the whole proxy configuration or the existing Cloud API site.
 
 The profile lists current shared runtime settings and leaves MCP servers and
 personal plugin roots empty. It retains the ordinary Server runtime and private
@@ -177,7 +176,7 @@ fails instead of silently creating an empty replacement. Confirm its exact name
 and contents before any authorized application. Do not run `down -v` or prune.
 
 Keep the whole home: `conf/`, `.env`, `data/` (SQLite and files), workspace data,
-account/session caches and synchronization state. Preserve any existing node
+account and session caches. Preserve any existing node
 UUID, credential and enrollment state when adapting retained configuration.
 Never overlay an existing identity with the template's `runner: null`.
 
@@ -366,8 +365,7 @@ to bypass a failed login, registration or history assertion.
 | Lease/revocation | Several lease/renewal cycles, reconnect, disable and credential rotation; old credentials/streams rejected |
 | Account boundary | Another authorized account cannot view/execute/rotate the first account's private Computer; unowned Server embedded execution rejected |
 | Real execution | B dispatches to A on another physical machine/network; actual tool file stays on A; live progress, final result and callbacks return to B |
-| Sync integration | Existing H shares complete facts; another management host continues the same Computer/Session after durable history is available |
-| Independent faults | Sync disabled does not break current execution or registration; G offline makes remote routing unavailable while local execution remains usable |
+| Independent faults | When the Server is offline, remote routing becomes unavailable and local execution remains usable |
 | Restart/recovery | Server restart preserves UUID/directory and reconnects; offline target remains explicit, no implicit reassignment or active-Turn takeover |
 | Operations | Backup restore observed; disk/DB errors, authentication failures, connection/reconnect failures and certificate expiry have owned alerts |
 

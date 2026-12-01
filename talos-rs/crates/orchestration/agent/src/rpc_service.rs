@@ -331,9 +331,7 @@ impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
             let auth = node_pb::decode_auth(request.auth)?;
             let lease = self.authorize(&auth)?;
             let params = agent_protocol::session_title_pb::decode_params(request.params, &self.config.read().expect("Worker config lock poisoned"))?;
-            let peer = self.coordinator_id(request.caller.as_ref(), &params.session)?;
-            let _reservation = self.session_gate.reflection(&params.session, peer)?;
-            let _resources = self.bind_resources(&auth, &params.session, request.caller.as_ref()).await?;
+            self.coordinator_id(request.caller.as_ref(), &params.session)?;
             let harness = self.harness(&params.session.agent_id)?;
             tokio::select! { biased; _ = lease.ended() => Err(unauthenticated()), result = harness.generate_session_title(params) => result }
         }.await;

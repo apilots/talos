@@ -540,11 +540,13 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         .lock()
         .unwrap()
         .extend(["Worker-owned title".into(), "  ".into()]);
-    let generated = harness
-        .generate_session_title(title.clone())
-        .await
-        .unwrap()
-        .unwrap();
+    let requests_before_title = model.requests.lock().unwrap().len();
+    let (generated, replayed) = tokio::join!(
+        harness.generate_session_title(title.clone()),
+        harness.generate_session_title(title.clone())
+    );
+    let generated = generated.unwrap().unwrap();
+    assert_eq!(replayed.unwrap().as_ref(), Some(&generated));
     assert_eq!(
         generated.outcome,
         agent_protocol::AgentSessionTitleOutcome::Generated {
@@ -556,6 +558,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         expected_inner_model
     );
     let requests_after_title = model.requests.lock().unwrap().len();
+    assert_eq!(requests_after_title, requests_before_title + 1);
     assert_eq!(
         harness.generate_session_title(title.clone()).await.unwrap(),
         Some(generated)

@@ -81,7 +81,7 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
         .register(
             &principal,
             agent_protocol::RegisterParams {
-                product_owner: talos_types::NodeProductOwner::Server,
+                node_type: talos_types::NodeType::Managed,
                 system_info: None,
                 deployments: vec![agent_protocol::Deployment {
                     agent_id: "default".into(),

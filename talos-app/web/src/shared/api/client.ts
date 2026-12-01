@@ -21,10 +21,9 @@ export type TalosWebClient = {
   trajectory: BrowserTalosClient["trajectory"];
   automation: BrowserTalosClient["automation"];
   builtinJobs: BrowserTalosClient["builtinJobs"];
-  sync: Methods<BrowserTalosClient["sync"], "status" | "enable" | "disable" | "metrics">;
   computers: Methods<
     BrowserTalosClient["computers"],
-    "list" | "read" | "rename" | "setStatus" | "delete" |
+    "local" | "list" | "read" | "rename" | "setStatus" | "delete" |
     "readManagedWorker" | "createManagedWorker" | "startManagedWorker" | "stopManagedWorker" | "resetManagedWorker" | "deleteManagedWorker"
   >;
   auth: Methods<BrowserTalosClient["auth"], "logout">;

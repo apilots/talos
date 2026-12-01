@@ -14,6 +14,7 @@ pub(crate) struct WorkerHarness {
     pub model_router: Arc<dyn talos_llm_provider::LlmProviderRouter>,
     pub history: Arc<talos_store::execution::WorkerExecutionStore>,
     pub worktrees: Arc<talos_service::WorkerWorktreeService>,
+    pub title_requests: NodeAdmissionGates,
     pub workspace_memory: Arc<UserWorkspaceMemoryService>,
     pub browser: Arc<talos_browser::BrowserRuntime>,
 }

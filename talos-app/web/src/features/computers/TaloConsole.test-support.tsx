@@ -93,6 +93,7 @@ export function setupTaloConsoleTests() {
 
     setTalosClientFactory(() => ({
       computers: {
+        local: () => Promise.resolve({ nodeId: null }),
         list: listComputers,
         readManagedWorker,
         startManagedWorker,
@@ -121,7 +122,6 @@ export function setupTaloConsoleTests() {
           control: { generation: "gen-1", revision: 1, epoch: 0, owner: { kind: "idle" } },
         })),
       },
-      sync: { status:  () => Promise.resolve(({ localComputerId: null })) },
     }) as unknown as TalosWebClient);
   });
 

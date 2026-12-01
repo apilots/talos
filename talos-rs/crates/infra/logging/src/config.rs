@@ -22,10 +22,7 @@ impl Default for LoggingConfig {
             format: "text".into(),
             file: None,
             stdout: true,
-            target_levels: BTreeMap::from([(
-                "loro_internal::oplog::change_store::block_encode".into(),
-                LogLevel::Warn,
-            )]),
+            target_levels: BTreeMap::new(),
             rotation: Some(LogRotation::default()),
         }
     }

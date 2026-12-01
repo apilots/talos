@@ -285,7 +285,23 @@ async fn managed_background_wake_requires_a_current_cloud_proof_before_changing_
 
 #[tokio::test]
 async fn managed_worker_publication_uses_its_lease_while_user_management_stays_restricted() {
+    use agent_protocol::{HeartbeatParams, NodeHealth};
+    use talos_types::{NodeOperatingSystem, NodeSystemInfo};
+
     let (service, record) = seeded_service().await;
+    let report = NodeSystemInfo {
+        os: NodeOperatingSystem::Linux,
+        os_version: Some("Ubuntu".into()),
+        architecture: "x86_64".into(),
+        hostname: Some("managed-worker".into()),
+        cpu_model: None,
+        logical_cpu_count: 4,
+        memory_bytes: 8 * 1024 * 1024 * 1024,
+        board_model: None,
+        network_interfaces: vec![],
+        graphics: vec![],
+        worker_version: "test".into(),
+    };
     service
         .store
         .rotate_credential(RotateCredentialParams {
@@ -316,8 +332,8 @@ async fn managed_worker_publication_uses_its_lease_while_user_management_stays_r
         .register(
             &principal,
             RegisterParams {
-                product_owner: talos_types::NodeProductOwner::Server,
-                system_info: None,
+                node_type: talos_types::NodeType::Managed,
+                system_info: Some(report.clone()),
                 deployments: vec![agent_protocol::Deployment {
                     agent_id: "talos".into(),
                 }],
@@ -349,12 +365,34 @@ async fn managed_worker_publication_uses_its_lease_while_user_management_stays_r
         .is_code(ErrorCode::PermissionDenied));
     assert!(service
         .read_registered_computer(&NodeAuth {
-            node_id: record.node_id,
+            node_id: record.node_id.clone(),
             token: "invalid-lease".into(),
         })
         .await
         .unwrap_err()
         .is_code(ErrorCode::Unauthenticated));
+    let lease = service.authenticate_lease(&auth).await.unwrap();
+    let heartbeat = service
+        .heartbeat(
+            &lease,
+            HeartbeatParams {
+                health: NodeHealth::Healthy,
+            },
+        )
+        .await
+        .unwrap();
+    service
+        .store
+        .write_managed_worker(&record, record.generation, Write::Suspend)
+        .await
+        .unwrap();
+    let suspended = service.store.get(&record.node_id).await.unwrap().unwrap();
+    assert_eq!(suspended.status, NodeStatus::Disabled);
+    assert_eq!(suspended.health, NodeHealth::Unknown);
+    assert_eq!(suspended.lease_token_hash, None);
+    assert_eq!(suspended.system_info, Some(report));
+    assert_eq!(suspended.last_heartbeat_at, Some(heartbeat.received_at));
+    assert!(service.authenticate_lease(&auth).await.is_err());
 }
 
 #[tokio::test]

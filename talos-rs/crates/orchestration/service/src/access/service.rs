@@ -21,7 +21,7 @@ pub(crate) struct ResourceAccessService {
     projects: Arc<ProjectService>,
     restrict_embedded: bool,
     nodes: Option<crate::ProductNodeAccess>,
-    product_owner: talos_types::NodeProductOwner,
+    node_type: talos_types::NodeType,
 }
 
 /// Media-only access preserves NodeMedia grants without exposing product operations.
@@ -76,19 +76,19 @@ impl ResourceAccessService {
             projects,
             restrict_embedded,
             nodes,
-            product_owner: talos_types::NodeProductOwner::Server,
+            node_type: talos_types::NodeType::Managed,
         }
     }
 
-    pub(crate) fn set_product_owner(&mut self, owner: talos_types::NodeProductOwner) {
-        self.product_owner = owner;
+    pub(crate) fn set_node_type(&mut self, owner: talos_types::NodeType) {
+        self.node_type = owner;
     }
 
     async fn ensure_product_node_access(&self, actor: &Actor, node_id: &str) -> TalosResult<()> {
         if node_id == "embedded" {
             return Ok(());
         }
-        if self.product_owner == talos_types::NodeProductOwner::Computer {
+        if self.node_type == talos_types::NodeType::Personal {
             return Err(TalosError::new(
                 talos_error::ErrorCode::PermissionDenied,
                 "Personal products operate only their embedded Worker.",
@@ -100,19 +100,14 @@ impl ResourceAccessService {
                 "This product has no registered Worker authority.",
             ));
         };
-        if nodes.product_owner(actor, node_id).await? != Some(talos_types::NodeProductOwner::Server)
-        {
+        if nodes.node_type(actor, node_id).await? != Some(talos_types::NodeType::Managed) {
             return Err(TalosError::new(
                 talos_error::ErrorCode::PermissionDenied,
                 "Personal Computer operations require its product API through Relay.",
             ));
         }
         nodes
-            .ensure_execution_product_owner(
-                node_id,
-                &actor.user_id,
-                talos_types::NodeProductOwner::Server,
-            )
+            .ensure_execution_node_type(node_id, &actor.user_id, talos_types::NodeType::Managed)
             .await?;
         Ok(())
     }
@@ -338,7 +333,7 @@ impl ResourceAccessService {
         if node_id == "embedded" {
             self.ensure_worker_access(actor, node_id).await?;
         } else {
-            if self.product_owner != talos_types::NodeProductOwner::Server || actor.auth_disabled {
+            if self.node_type != talos_types::NodeType::Managed || actor.auth_disabled {
                 return Err(TalosError::new(
                     talos_error::ErrorCode::PermissionDenied,
                     "Remote desktop admission requires the central Server.",

@@ -72,7 +72,6 @@ export function createDesktopTalosClient(
     trajectory: client.trajectory,
     automation: client.automation,
     builtinJobs: client.builtinJobs,
-    sync: client.sync,
     computers: client.computers,
     auth: {
       logout: () => client.authLogout().then(() => undefined),

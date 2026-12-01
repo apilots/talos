@@ -5,7 +5,6 @@ mod auth_session;
 mod automation;
 mod computers;
 mod errors;
-mod sync;
 
 mod desktop;
 #[cfg(test)]
@@ -237,7 +236,6 @@ impl HttpServer {
             )
             .route("/v1/git/checkout/read", post(fs::read_git_checkout_handler))
             .merge(computers::routes())
-            .merge(sync::routes())
             .merge(worker_runtime::routes())
             .route(
                 "/v1/trajectory/capabilities",

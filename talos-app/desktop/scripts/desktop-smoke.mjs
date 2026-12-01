@@ -247,7 +247,7 @@ try {
           composer: document.querySelector('[data-smoke="chat-composer-send"]')?.getAttribute('aria-label'),
           actions: Array.from(document.querySelectorAll('[data-user-action]')).map(node => node.getAttribute('data-user-action')),
         };
-        const sessionId = location.hash.startsWith('#/sessions/') ? location.hash.slice(11).split('/')[0] : undefined;
+        const sessionId = (${sessionIdFromRoute})(location.hash);
         if (!sessionId || !window.__talosSmokeInvoke) return state;
         const response = await window.__talosSmokeInvoke('session/active_turn', { sessionId });
         const turn = response.activeTurn;
@@ -272,10 +272,15 @@ try {
   rmSync(path.join(talosHome, ".env"), { force: true });
 }
 
+function sessionIdFromRoute(hash) {
+  const match = /^#\/sessions\/([^/?#]+)/.exec(hash);
+  return match ? decodeURIComponent(match[1]) : undefined;
+}
+
 async function runInteractionSmoke(cdp, outputDir) {
   await sendComposerMessage(cdp, "Reply with exactly DESKTOP_INTERACTION_READY");
   await waitForExpression(cdp, "location.hash.startsWith('#/sessions/')", 30_000);
-  const sessionId = await evaluate(cdp, "location.hash.split('/').pop()");
+  const sessionId = await evaluate(cdp, `(${sessionIdFromRoute})(location.hash)`);
   assert(sessionId, "Desktop interaction did not create a session.");
   let completedTurn = await waitForCompletedTurnAfter(cdp, sessionId, -1, 60_000);
   await evaluate(

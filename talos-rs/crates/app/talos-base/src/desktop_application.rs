@@ -284,7 +284,7 @@ impl AppServerApplication for DesktopApplication {
                 };
                 if let Some(account) = account {
                     self.service
-                        .suspend_account_sync(&account)
+                        .suspend_account_host(&account)
                         .await
                         .map_err(project_error)?;
                 }

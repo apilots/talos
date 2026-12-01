@@ -103,8 +103,8 @@ delegate_gateway! {
                 .await
         }
 
-        async fn sync_metrics(&mut self) -> TalosResult<talos_types::SyncMetricsResponse> {
-            self.runtime.service.sync_metrics(&self.actor).await
+        async fn local_computer(&mut self) -> TalosResult<talos_types::LocalComputerResponse> {
+            self.runtime.service.local_computer(&self.actor).await
         }
 
         async fn list_computers(

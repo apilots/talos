@@ -4045,61 +4045,7 @@
           "properties": {
             "method": {
               "enum": [
-                "sync/status"
-              ],
-              "type": "string"
-            },
-            "params": {
-              "type": "null"
-            }
-          },
-          "required": [
-            "method",
-            "params"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "method": {
-              "enum": [
-                "sync/metrics"
-              ],
-              "type": "string"
-            },
-            "params": {
-              "type": "null"
-            }
-          },
-          "required": [
-            "method",
-            "params"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "method": {
-              "enum": [
-                "sync/enable"
-              ],
-              "type": "string"
-            },
-            "params": {
-              "$ref": "#/definitions/SyncEnableRequest"
-            }
-          },
-          "required": [
-            "method",
-            "params"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "method": {
-              "enum": [
-                "sync/disable"
+                "computer/local"
               ],
               "type": "string"
             },
@@ -8740,6 +8686,18 @@
       ],
       "type": "string"
     },
+    "LocalComputerResponse": {
+      "description": "Identity of this gateway's embedded Worker when visible to the caller.",
+      "properties": {
+        "nodeId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "LoopAction": {
       "oneOf": [
         {
@@ -12395,14 +12353,10 @@
       "properties": {
         "relay": {
           "type": "boolean"
-        },
-        "sync": {
-          "type": "boolean"
         }
       },
       "required": [
-        "relay",
-        "sync"
+        "relay"
       ],
       "type": "object"
     },
@@ -14804,308 +14758,6 @@
         "slow_consumer"
       ],
       "type": "string"
-    },
-    "SyncConnectionState": {
-      "enum": [
-        "disabled",
-        "connecting",
-        "connected",
-        "disconnected"
-      ],
-      "type": "string"
-    },
-    "SyncEnableRequest": {
-      "properties": {
-        "claimLocalHistory": {
-          "description": "Explicitly claim this trusted local host's anonymous history. Omission means false.",
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    "SyncMetadataCounts": {
-      "properties": {
-        "computers": {
-          "format": "uint64",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "files": {
-          "format": "uint64",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "projects": {
-          "format": "uint64",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "sessions": {
-          "format": "uint64",
-          "minimum": 0.0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "computers",
-        "files",
-        "projects",
-        "sessions"
-      ],
-      "type": "object"
-    },
-    "SyncMetricsResponse": {
-      "properties": {
-        "complete": {
-          "type": "boolean"
-        },
-        "controlPlanePeerId": {
-          "description": "Current host's peer only when this management host is a Control Plane.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "endpoint": {
-          "description": "Safe origin of the configured synchronization service; no credentials or query.",
-          "type": "string"
-        },
-        "lastFlushedAt": {
-          "format": "int64",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "metadata": {
-          "$ref": "#/definitions/SyncMetadataCounts"
-        },
-        "observedAt": {
-          "format": "int64",
-          "type": "integer"
-        },
-        "peers": {
-          "items": {
-            "$ref": "#/definitions/SyncPeerMetrics"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "complete",
-        "endpoint",
-        "metadata",
-        "observedAt",
-        "peers"
-      ],
-      "type": "object"
-    },
-    "SyncPeerMetrics": {
-      "properties": {
-        "commitP95Ms": {
-          "format": "double",
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "computerIds": {
-          "description": "Match only against the caller's authorized Computer directory.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "connections": {
-          "format": "uint64",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "documentRooms": {
-          "format": "uint64",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "inboundBytesPerSecond": {
-          "format": "double",
-          "type": "number"
-        },
-        "lastActivityAt": {
-          "format": "int64",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "lastHeartbeatAt": {
-          "description": "Sync service receipt of the last solicited heartbeat pong.",
-          "format": "int64",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "outboundBytesPerSecond": {
-          "format": "double",
-          "type": "number"
-        },
-        "peerId": {
-          "type": "string"
-        },
-        "progress": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/SyncPeerProgress"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "updatesPerSecond": {
-          "format": "double",
-          "type": "number"
-        }
-      },
-      "required": [
-        "computerIds",
-        "connections",
-        "documentRooms",
-        "inboundBytesPerSecond",
-        "outboundBytesPerSecond",
-        "peerId",
-        "updatesPerSecond"
-      ],
-      "type": "object"
-    },
-    "SyncPeerProgress": {
-      "properties": {
-        "downloadLagMs": {
-          "format": "uint64",
-          "minimum": 0.0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "lastAppliedAt": {
-          "format": "int64",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "observedAt": {
-          "format": "int64",
-          "type": "integer"
-        },
-        "pendingUploads": {
-          "format": "uint64",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "sourceDelays": {
-          "items": {
-            "$ref": "#/definitions/SyncSourceDelay"
-          },
-          "type": "array"
-        },
-        "state": {
-          "$ref": "#/definitions/SyncProgressState"
-        }
-      },
-      "required": [
-        "observedAt",
-        "pendingUploads",
-        "sourceDelays",
-        "state"
-      ],
-      "type": "object"
-    },
-    "SyncProgressState": {
-      "enum": [
-        "caughtUp",
-        "behind",
-        "recovering"
-      ],
-      "type": "string"
-    },
-    "SyncSourceDelay": {
-      "properties": {
-        "observedDelayMs": {
-          "format": "uint64",
-          "minimum": 0.0,
-          "type": "integer"
-        },
-        "sourcePeerId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "observedDelayMs",
-        "sourcePeerId"
-      ],
-      "type": "object"
-    },
-    "SyncStatusResponse": {
-      "properties": {
-        "canClaimLocalHistory": {
-          "description": "True only for a trusted local host; cloud users cannot claim shared anonymous data.",
-          "type": "boolean"
-        },
-        "configuredEnabled": {
-          "description": "Null follows verified login; false persists an explicit opt-out.",
-          "type": [
-            "boolean",
-            "null"
-          ]
-        },
-        "connection": {
-          "$ref": "#/definitions/SyncConnectionState"
-        },
-        "lastAcknowledgedAt": {
-          "format": "int64",
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "lastError": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/ApiError"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "localComputerId": {
-          "description": "This management host's accessible Computer UUID, or embedded before enrollment. Null means the signed-in account does not own this shared host's private Worker.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "peerId": {
-          "description": "Current management peer; scopes local pending/error observations in topology.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "pendingChanges": {
-          "format": "uint64",
-          "minimum": 0.0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "canClaimLocalHistory",
-        "connection",
-        "pendingChanges"
-      ],
-      "type": "object"
     },
     "SystemNoticeContent": {
       "description": "Notice presentation retains text, nonfatal prompt warnings, or the shared error contract. Add variants only for distinct presentation semantics, never domain error categories.",
@@ -17531,6 +17183,9 @@
     "jsonrpc_message": {
       "$ref": "#/definitions/JsonRpcMessage"
     },
+    "local_computer_response": {
+      "$ref": "#/definitions/LocalComputerResponse"
+    },
     "loop_action": {
       "$ref": "#/definitions/LoopAction"
     },
@@ -17654,12 +17309,6 @@
     "subscribe_timeline_response": {
       "$ref": "#/definitions/SubscribeTimelineResponse"
     },
-    "sync_metrics_response": {
-      "$ref": "#/definitions/SyncMetricsResponse"
-    },
-    "sync_status_response": {
-      "$ref": "#/definitions/SyncStatusResponse"
-    },
     "timeline_event": {
       "$ref": "#/definitions/TimelineEvent"
     },
@@ -17755,6 +17404,7 @@
     "interrupt_turn_request",
     "interrupt_turn_response",
     "jsonrpc_message",
+    "local_computer_response",
     "loop_action",
     "loop_schedule",
     "loop_status",
@@ -17796,8 +17446,6 @@
     "submit_turn_input_response",
     "subscribe_timeline_request",
     "subscribe_timeline_response",
-    "sync_metrics_response",
-    "sync_status_response",
     "timeline_event",
     "timeline_recovery_response",
     "trajectory_capabilities_response",

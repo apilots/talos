@@ -195,8 +195,8 @@ snapshot. Preview opens and Turn admission validate the saved registration at
 the owning boundary; mutations also revalidate it. Explicit checkout inspection
 and list requests may invoke Git, but do not take the mutation lock.
 
-The Worker execution store is authoritative. Product Session records and Sync
-snapshots do not duplicate these execution-machine-local bindings. Checkout ownership is unique by
+The Worker execution store is authoritative. Product Session records do not
+duplicate these execution-machine-local bindings. Checkout ownership is unique by
 canonical filesystem path within this Worker. A persisted Session binding owns
 the checkout even when that Session is idle. The same Session may reuse its own
 checkout. A different Session receives a typed conflict. Bind and remove share

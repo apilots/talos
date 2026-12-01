@@ -114,7 +114,7 @@ def plugins(cluster):
             'Plugin publication disrupted the active Turn')
     passed('plugin_publication_during_active_turn_is_isolated_per_worker')
 
-    cluster.wait_worker_settlement('alice-a')
+    cluster.wait_worker_settlement('alice-a', session)
     cluster.stop(a['process'])
     wait_for(lambda: not cluster.info('alice-a').get('available'), 'Worker disconnect')
     cluster.start_worker('alice-a')

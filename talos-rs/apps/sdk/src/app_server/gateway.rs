@@ -48,8 +48,9 @@ impl GatewayClient for AppServerClient {
         self.request_typed("builtinJob/control", request).await
     }
 
-    async fn sync_metrics(&mut self) -> TalosResult<talos_types::SyncMetricsResponse> {
-        self.request_typed("sync/metrics", Option::<()>::None).await
+    async fn local_computer(&mut self) -> TalosResult<talos_types::LocalComputerResponse> {
+        self.request_typed("computer/local", Option::<()>::None)
+            .await
     }
 
     async fn list_computers(
@@ -177,8 +178,11 @@ impl GatewayClient for AppServerClient {
         &mut self,
         request: CloudLoginStatusRequest,
     ) -> TalosResult<CloudLoginStatusResponse> {
-        let response = self.request_typed("auth/login/status", request).await?;
-        self.apply_cloud_login_credentials(&response).await?;
+        let response: CloudLoginStatusResponse =
+            self.request_typed("auth/login/status", request).await?;
+        if let CloudLoginStatusResponse::Authenticated { access_token, .. } = &response {
+            self.actor_credentials = Some(existing_session_credentials(access_token.clone()));
+        }
         Ok(response)
     }
 

@@ -46,7 +46,7 @@ async fn outbound_host_dispatches_the_existing_router_and_streams_both_windows()
         .register(
             &principal,
             RegisterParams {
-                product_owner: talos_types::NodeProductOwner::Computer,
+                node_type: talos_types::NodeType::Personal,
                 deployments: vec![Deployment {
                     agent_id: "default".into(),
                 }],

@@ -92,7 +92,7 @@ def oauth(cluster):
     # Stop only after the Worker has received the terminal cursor acknowledgement.
     # A terminal SSE fact precedes final RPC cleanup/commit, so restarting here
     # without observing handoff readiness can interrupt that legitimate settlement.
-    cluster.wait_worker_settlement('alice-a')
+    cluster.wait_worker_settlement('alice-a', session)
 
     cluster.stop(a['process']);cluster.start_worker('alice-a')
     wait_for(lambda:cluster.info('alice-a').get('available'),'OAuth Worker UUID restart')

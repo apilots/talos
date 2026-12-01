@@ -140,7 +140,7 @@ impl RelayServer {
                 if self
                     .inner
                     .nodes
-                    .product_owner(
+                    .node_type(
                         &Actor::regular(
                             self.inner
                                 .nodes
@@ -150,7 +150,7 @@ impl RelayServer {
                         &connection.auth.node_id,
                     )
                     .await?
-                    != Some(talos_types::NodeProductOwner::Computer)
+                    != Some(talos_types::NodeType::Personal)
                 {
                     return Err(invalid("Product relay role is no longer available."));
                 }

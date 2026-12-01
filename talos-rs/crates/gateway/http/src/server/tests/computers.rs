@@ -263,7 +263,7 @@ async fn held_http_deletion_isolates_other_computer_reads_and_lifecycle() {
                 .register(
                     &principal,
                     RegisterParams {
-                        product_owner: talos_types::NodeProductOwner::Server,
+                        node_type: talos_types::NodeType::Managed,
                         system_info: None,
                         deployments: vec![agent_protocol::Deployment {
                             agent_id: "default".into(),

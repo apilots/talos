@@ -384,14 +384,6 @@ pub trait AgentExecutionStore: Send + Sync {
         &self,
         session_id: &str,
     ) -> TalosResult<Option<AgentActiveTurnRecord>>;
-
-    /// Shared display only. Never install this projection as a local active claim.
-    async fn get_shared_active_turn(
-        &self,
-        _session_id: &str,
-    ) -> TalosResult<Option<talos_agent_api::TimelineActiveTurn>> {
-        Ok(None)
-    }
 }
 
 fn execution_conflict(message: impl Into<String>) -> TalosError {

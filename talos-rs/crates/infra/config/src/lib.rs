@@ -87,7 +87,6 @@ pub use domains::storage::{
     DatabaseType, FileStorageBackendConfig, FileStorageConfig, FileStorageLimits,
     FsFileStorageConfig, S3FileStorageConfig, StorageBackendConfig,
 };
-pub use domains::sync::SyncConfig;
 pub use domains::tools::{
     BashOutputLogConfig, BashToolConfig, DynamicToolConfig, DynamicToolTimeoutBehavior,
     FileToolConfig, McpToolConfig, ToolEnvironmentConfig, ToolSandboxModeConfig,
@@ -159,9 +158,6 @@ pub struct Config {
     #[serde(default)]
     pub cloud: CloudConfig,
 
-    #[serde(default)]
-    pub sync: SyncConfig,
-
     /// Filesystem-facing UI capabilities.
     #[serde(default)]
     pub fs: FsConfig,
@@ -217,7 +213,6 @@ impl Default for Config {
             agent_node: AgentNodeConfig::default(),
             gateway: GatewayConfig::default(),
             cloud: CloudConfig::default(),
-            sync: SyncConfig::default(),
             fs: FsConfig::default(),
             channels: ChannelsConfig::default(),
             logging: LoggingConfig::default(),

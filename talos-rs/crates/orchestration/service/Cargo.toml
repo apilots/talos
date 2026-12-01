@@ -9,7 +9,6 @@ license.workspace = true
 default = ["product", "control-plane"]
 product = ["dep:talos-coordinator"]
 control-plane = ["product", "dep:talos-control-plane", "dep:talos-worker-runtime"]
-sync = ["product", "dep:talos-sync", "talos-store/sync"]
 
 [dependencies]
 talos-browser.workspace = true
@@ -48,7 +47,6 @@ talos-mcp = { workspace = true }
 talos-plugin = { workspace = true }
 talos-skills = { workspace = true }
 talos-store = { workspace = true }
-talos-sync = { workspace = true, optional = true }
 talos-types = { workspace = true }
 talos-worker-runtime = { workspace = true, optional = true }
 tokio = { workspace = true }

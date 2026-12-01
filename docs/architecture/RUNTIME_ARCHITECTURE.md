@@ -152,8 +152,7 @@ continuation copies cannot become an execution prerequisite.
 Product cancellation requests are separate from observed execution state:
 cancellationRequested describes the management request; state and its event
 cursor remain projections of committed Worker facts. A rejected request clears
-only its matching management token. Sync retains its existing protocol and
-replicates observed execution state, not transient management request tokens.
+only its matching management token.
 
 ## Settlement, state and recovery
 
