@@ -491,12 +491,22 @@ export function filterAppServerEnvironment(baseEnv: NodeJS.ProcessEnv): NodeJS.P
     if (value === undefined) {
       continue;
     }
-    const segments = key.toUpperCase().split("_");
+    const normalized = key.toUpperCase();
+    const segments = normalized.split("_");
     const sensitive = segments.some((segment) =>
-      ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "CREDENTIALS"].includes(segment))
+      ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "CREDENTIALS",
+        "PASS", "AUTH", "PAT", "COOKIE"].includes(segment))
+      || (normalized !== "PWD" && segments.includes("PWD"))
       || segments.some((segment, index) =>
-        (segment === "API" || segment === "ACCESS") && segments[index + 1] === "KEY");
-    if (key.startsWith("TALOS_") || !sensitive) {
+        ["API", "ACCESS", "PRIVATE", "SIGNING", "ENCRYPTION", "MASTER", "SECRET", "AUTH"]
+          .includes(segment) && segments[index + 1] === "KEY")
+      || ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "CREDENTIALS",
+        "APIKEY", "SECRETKEY", "PRIVATEKEY", "SIGNINGKEY", "ENCRYPTIONKEY",
+        "MASTERKEY", "ACCESSKEY", "AUTHKEY"].some((suffix) => normalized.endsWith(suffix));
+    const startup = ["LD_", "DYLD_", "_RLD_", "BASH_FUNC_"].some((prefix) => normalized.startsWith(prefix))
+      || ["BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "GLIBC_TUNABLES",
+        "GCONV_PATH", "NODE_OPTIONS", "ELECTRON_RUN_AS_NODE"].includes(normalized);
+    if (!startup && (key.startsWith("TALOS_") || !sensitive)) {
       env[key] = value;
     }
   }

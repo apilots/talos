@@ -37,6 +37,10 @@ fn sandbox_environment_preserves_toolchains_and_rejects_startup_injection() {
         assert!(allowed_sandbox_environment(name), "{name}");
     }
     for name in [
+        "TALOS_HOME",
+        "TALOS_RESOURCE_DIR",
+        "TMP",
+        "TEMP",
         "CLIENT_SECRET",
         "API_KEY",
         "github_token",
@@ -54,5 +58,18 @@ fn sandbox_environment_preserves_toolchains_and_rejects_startup_injection() {
         "GLIBC_TUNABLES",
     ] {
         assert!(!allowed_sandbox_environment(name), "{name}");
+    }
+}
+
+#[test]
+fn inherited_environment_matches_the_shared_launch_policy() {
+    for line in include_str!("environment_cases.txt").lines() {
+        let (decision, name) = line.split_once(' ').unwrap();
+        let environment = filter_inherited_tool_environment([(name, "fixture")]);
+        assert_eq!(
+            environment.contains_key(name),
+            decision == "allow",
+            "{name}"
+        );
     }
 }

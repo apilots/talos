@@ -58,6 +58,9 @@ pub(crate) fn process_environment(path: &ToolSearchPath) -> BTreeMap<String, Str
             Some((name.into_string().ok()?, value.into_string().ok()?))
         }));
     path.apply_environment(&mut environment);
+    environment.retain(|name, _| {
+        !name.to_ascii_uppercase().starts_with("TALOS_") && !name.eq_ignore_ascii_case("ZDOTDIR")
+    });
     environment
 }
 

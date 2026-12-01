@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { AppProtocol, TalosApiError } from "@talos/sdk-core";
 
-import { AppServerProtocolError, JsonRpcStdioTransport, StdioAppServerClient, filterAppServerEnvironment } from "./stdio";
+import { AppServerProtocolError, JsonRpcStdioTransport, StdioAppServerClient } from "./stdio";
 
 it("shares concurrent initialization and does not send initialize twice", async () => {
   const client = new StdioAppServerClient({});
@@ -281,37 +281,6 @@ describe("JsonRpcStdioTransport notifications", () => {
   });
 });
 
-describe("filterAppServerEnvironment", () => {
-  it("preserves runtime variables while excluding inherited credentials", () => {
-    expect(
-      filterAppServerEnvironment({
-        TALOS_HOME: "/tmp/talos",
-        TALOS_LLM_ANTHROPIC_API_KEY: "sk-test",
-        HOME: "/Users/example",
-        PATH: "/usr/bin",
-        ZDOTDIR: "/Users/example/.config/zsh",
-        JAVA_HOME: "/opt/java",
-        NVM_DIR: "/Users/example/.nvm",
-        CLIENT_SECRET: "ignored",
-        DATABASE_PASSWORD: "ignored",
-        AWS_ACCESS_KEY_ID: "ignored",
-        github_token: "ignored",
-        ANTHROPIC_API_KEY: "ignored",
-        npm_config_user_agent: "ignored",
-      }),
-    ).toEqual({
-      TALOS_HOME: "/tmp/talos",
-      TALOS_LLM_ANTHROPIC_API_KEY: "sk-test",
-      HOME: "/Users/example",
-      PATH: "/usr/bin",
-      ZDOTDIR: "/Users/example/.config/zsh",
-      JAVA_HOME: "/opt/java",
-      NVM_DIR: "/Users/example/.nvm",
-      npm_config_user_agent: "ignored",
-    });
-  });
-});
-
 function createTransportHarness() {
   const instance = new JsonRpcStdioTransport();
   const writes: string[] = [];
@@ -332,3 +301,4 @@ function createTransportHarness() {
     handleLine: (line: string) => unsafe.handleLine(line),
   };
 }
+

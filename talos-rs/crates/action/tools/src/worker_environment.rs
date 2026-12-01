@@ -49,11 +49,15 @@ impl WorkerToolEnvironment {
         variables: BTreeMap<String, String>,
         inherited: Option<&OsStr>,
     ) -> Self {
-        let discovered = variables.get("PATH").map(OsStr::new);
-        let mut environment = Self::assemble(configured, discovered, inherited);
-        environment.variables = Arc::new(talos_tools_sandbox::filter_inherited_tool_environment(
-            variables,
-        ));
+        let mut variables = talos_tools_sandbox::filter_inherited_tool_environment(variables);
+        let discovered = variables.remove("PATH");
+        let mut environment =
+            Self::assemble(configured, discovered.as_deref().map(OsStr::new), inherited);
+        variables.retain(|name, _| {
+            !name.to_ascii_uppercase().starts_with("TALOS_")
+                && !name.eq_ignore_ascii_case("ZDOTDIR")
+        });
+        environment.variables = Arc::new(variables);
         environment
     }
 

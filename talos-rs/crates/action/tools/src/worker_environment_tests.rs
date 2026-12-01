@@ -96,6 +96,8 @@ fn discovered_exports_reach_tool_children_and_configured_path_keeps_precedence()
             ("JAVA_HOME".into(), "/fixture/java".into()),
             ("GOPROXY".into(), "https://proxy.invalid".into()),
             ("CLIENT_SECRET".into(), "private".into()),
+            ("TALOS_HOME".into(), "/fixture/host-state".into()),
+            ("ZDOTDIR".into(), "/fixture/profile".into()),
         ]),
         Some(OsStr::new("/inherited")),
     );
@@ -106,12 +108,45 @@ fn discovered_exports_reach_tool_children_and_configured_path_keeps_precedence()
         .envs(environment)
         .args([
             "-c",
-            "printf '%s\n' \"$JAVA_HOME\" \"$GOPROXY\" \"$PATH\" \"${CLIENT_SECRET-unset}\"",
+            "printf '%s\n' \"$JAVA_HOME\" \"$GOPROXY\" \"$PATH\" \"${CLIENT_SECRET-unset}\" \"${TALOS_HOME-unset}\" \"${ZDOTDIR-unset}\"",
         ])
         .output()
         .unwrap();
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "/fixture/java\nhttps://proxy.invalid\n/configured:/discovered:/inherited\nunset\n"
+        "/fixture/java\nhttps://proxy.invalid\n/configured:/discovered:/inherited\nunset\nunset\nunset\n"
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn structured_grep_ignores_personal_ripgrep_configuration() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("ripgrep.conf");
+    fs::write(&config, "--ignore-case\n").unwrap();
+    fs::write(root.path().join("sample.txt"), "HELLO\n").unwrap();
+    let worker = WorkerToolEnvironment::from_discovery(
+        &[],
+        BTreeMap::from([(
+            "RIPGREP_CONFIG_PATH".into(),
+            config.to_str().unwrap().into(),
+        )]),
+        env::var_os("PATH").as_deref(),
+    );
+    let mut context = crate::test_support::full_access_process_context(
+        crate::ToolContext::new("grep-config", "user").with_project_root(root.path()),
+    );
+    context.bind_worker_environment(Arc::new(worker));
+    let mut request: crate::runtimes::fs_search::GrepFilesRequest = serde_json::from_value(
+        serde_json::json!({"pattern": "hello", "glob": "*.txt", "output_mode": "content"}),
+    )
+    .unwrap();
+    let sensitive = crate::runtimes::fs_search::run(&request, &context)
+        .await
+        .unwrap();
+    request.case_insensitive = true;
+    let insensitive = crate::runtimes::fs_search::run(&request, &context)
+        .await
+        .unwrap();
+    assert_eq!((sensitive.total_matches, insensitive.total_matches), (0, 1));
 }

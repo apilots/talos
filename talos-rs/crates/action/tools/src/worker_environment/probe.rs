@@ -16,11 +16,11 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_OUTPUT: u64 = 256 * 1024;
 const FRAME: &[u8] = b"\0talos-worker-environment\0";
 const END_FRAME: &[u8] = b"\0talos-worker-environment-end\0";
-const CAPTURE: &str = r#"\command printf '\000talos-worker-environment\000'
-/usr/bin/env -0
+const CAPTURE: &str = r#"\command printf '\000talos-worker-environment\000' &&
+/usr/bin/env -0 &&
 \command printf '\000talos-worker-environment-end\000'"#;
-const ZSH_CAPTURE: &str = r#"\builtin printf '\000talos-worker-environment\000'
-/usr/bin/env -0
+const ZSH_CAPTURE: &str = r#"\builtin printf '\000talos-worker-environment\000' &&
+/usr/bin/env -0 &&
 \builtin printf '\000talos-worker-environment-end\000'"#;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -235,8 +235,8 @@ fn parse_environment(bytes: &[u8]) -> Result<BTreeMap<String, String>, Unavailab
     {
         return Err(Unavailable::InvalidEnvironment);
     }
-    // Process identity and working-directory state belong to each new child.
-    for key in ["PWD", "OLDPWD", "SHLVL", "_"] {
+    // Probe terminal setup and process state do not belong to tool children.
+    for key in ["PWD", "OLDPWD", "SHLVL", "_", "TERM"] {
         variables.remove(key);
     }
     Ok(filter_inherited_tool_environment(variables))

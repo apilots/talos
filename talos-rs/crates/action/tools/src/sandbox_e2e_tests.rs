@@ -140,6 +140,8 @@ async fn worker_tool_path() {
         &rg,
         r#"#!/bin/sh
 [ "$JAVA_HOME" = "/fixture/java" ] || exit 22
+[ "${#LARGE_TOOL_ENV}" -eq 32768 ] || exit 24
+[ "$TOOL_MULTILINE_ENV" = "$(printf 'first\nsecond=value')" ] || exit 25
 [ "${CLIENT_SECRET-unset}" = "unset" ] || exit 23
 if [ "$1" = "--version" ]; then
     printf '%s\n' 'configured rg fixture'
@@ -168,6 +170,8 @@ fi
         &[bin],
         std::collections::BTreeMap::from([
             ("JAVA_HOME".into(), "/fixture/java".into()),
+            ("LARGE_TOOL_ENV".into(), "x".repeat(32768)),
+            ("TOOL_MULTILINE_ENV".into(), "first\nsecond=value".into()),
             ("CLIENT_SECRET".into(), "private".into()),
         ]),
         Some(&inherited),

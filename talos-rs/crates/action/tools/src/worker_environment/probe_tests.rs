@@ -187,3 +187,26 @@ fn non_utf8_exports_and_path_entries_do_not_discard_usable_paths() {
         ]))
     );
 }
+
+#[tokio::test]
+async fn synthetic_probe_term_does_not_replace_the_tool_terminal() {
+    let mut command = shell(CAPTURE);
+    command.env("PATH", "/usr/bin:/bin").env("TERM", "dumb");
+    let variables = capture(command, TIMEOUT).await.unwrap();
+    let worker = WorkerToolEnvironment::from_discovery(&[], variables, None);
+    let mut environment = BTreeMap::from([("TERM".into(), "xterm-256color".into())]);
+    worker.search_path(&[]).apply_environment(&mut environment);
+    assert_eq!(
+        environment.get("TERM").map(String::as_str),
+        Some("xterm-256color")
+    );
+}
+
+#[tokio::test]
+async fn failed_capture_does_not_publish_a_partial_environment() {
+    let script = CAPTURE.replace("/usr/bin/env -0", "{ printf 'PATH=/fixture\\0'; false; }");
+    assert_eq!(
+        capture(shell(&script), TIMEOUT).await,
+        Err(Unavailable::ShellExit)
+    );
+}

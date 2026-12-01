@@ -169,6 +169,7 @@ async fn run_rg(
     context: &ToolContext,
 ) -> TalosResult<RgOutput> {
     let mut args = vec![
+        "--no-config".to_string(),
         "--json".to_string(),
         "--line-number".to_string(),
         "--column".to_string(),
