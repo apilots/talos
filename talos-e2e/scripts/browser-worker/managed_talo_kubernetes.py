@@ -503,11 +503,11 @@ def run(files, preflight):
                     fixture.personal()
                 exercise(fixture.base, fixture.instances, fixture.worker_model, fixture.faults, fixture.observed,
                          None if RECOVERY else fixture.restart)
-    except BaseException as failure:
+    except BaseException:
         try:
             fixture.cleanup()
         except Exception as cleanup_error:
-            failure.add_note(str(cleanup_error))
+            print(cleanup_error, file=sys.stderr)
         raise
     else:
         fixture.cleanup()

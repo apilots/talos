@@ -26,8 +26,9 @@ class CleanupTest(unittest.TestCase):
         fixture = Mock()
         fixture.deploy.side_effect = AssertionError("scenario assertion")
         fixture.cleanup.side_effect = RuntimeError("PVC deletion failed")
-        with patch.object(scenario, "Fixture", return_value=fixture):
-            with self.assertRaisesRegex(AssertionError, "scenario assertion") as result:
+        diagnostics = io.StringIO()
+        with patch.object(scenario, "Fixture", return_value=fixture), contextlib.redirect_stderr(diagnostics):
+            with self.assertRaisesRegex(AssertionError, "scenario assertion"):
                 scenario.run(None, preflight=True)
 
-        self.assertEqual(result.exception.__notes__, ["PVC deletion failed"])
+        self.assertIn("PVC deletion failed", diagnostics.getvalue())

@@ -18,15 +18,17 @@ if [[ "$context" == k3d-* && "$storage_class" == talos-xfs-quota ]]; then
   fi
 fi
 cleanup() {
-  local status=$? failed=0
+  local failed=0
   "${kube[@]}" delete pod "$probe" --ignore-not-found --timeout=120s || failed=1
   "${kube[@]}" delete pvc "$probe" --ignore-not-found --timeout=120s || failed=1
-  if (( status == 0 )); then
-    status=$failed
-  fi
+  return "$failed"
+}
+cleanup_on_exit() {
+  local status=$?
+  cleanup || { if (( status == 0 )); then status=1; fi; }
   exit "$status"
 }
-trap cleanup EXIT
+trap cleanup_on_exit EXIT
 
 "${kube[@]}" create -f - <<MANIFEST
 apiVersion: v1
@@ -102,8 +104,8 @@ pv=$("${kube[@]}" get pvc "$probe" -o jsonpath='{.spec.volumeName}')
 [[ -n "$pv" ]]
 "${kube[@]}" get pv "$pv" -o custom-columns=NAME:.metadata.name,CAPACITY:.spec.capacity.storage,RECLAIM:.spec.persistentVolumeReclaimPolicy
 [[ $("${kube[@]}" get pv "$pv" -o jsonpath='{.spec.persistentVolumeReclaimPolicy}') == Delete ]]
-cleanup
 trap - EXIT
+cleanup
 "${kube[@]}" wait --for=delete "pv/$pv" --timeout=120s
 if [[ "$context" == k3d-* && "$storage_class" == talos-xfs-quota ]]; then
   docker exec "$context-server-0" test ! -e "/var/lib/rancher/k3s/talos-quota/$pv"
