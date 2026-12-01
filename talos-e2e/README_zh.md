@@ -144,7 +144,7 @@ Session 中执行 On→Off 的实际 Bash 工具闭环；Chat 额外覆盖四种
 凭据的完整 `09_app_server` 执行、MCP、Memory和Skills场景。公开app-server smoke
 复用原客户端，实际验证模型列表、Session创建、配置及Workspace/Memory API读取，
 不执行模型。`11_auth`、`17_multi_node` 和 `18_computer_workspace` 使用配置好的 Cloud fixture
-可执行文件启动本地隔离服务；`19_computer_sync` 的大型拓扑也继续本地验收。上述排除项
+可执行文件启动本地隔离服务。上述排除项
 均明确记录，不得声称已在 GitHub CI 通过。
 
 `09_app_server/computer_deletion` 使用真实 Chrome、HTTP Gateway/Service/Store 和
@@ -209,13 +209,6 @@ Computer 注册与主动执行验收组：`18_computer_workspace`。仅注册运
 完整执行组还需要可用且有额度的执行/inner/vision Provider；该组不在公开 PR 门禁中运行。
 覆盖范围与证据见
 [场景说明](scenarios/18_computer_workspace/README.md)。
-
-多控制面同步运行 `just e2e-group 19_computer_sync`，需要真实 macOS、Docker、
-Cloud 测试服务和相同的 Python/Node 依赖。Sync 固定为公开 v0.1.6 Release 的
-不可变镜像 digest，与锁定 SDK/types 版本对齐；不再默认编译旁边的源码仓库。
-该组属于本地拓扑验收，不能称为已有 GitHub PR 门禁通过；构建目录隔离的轻量
-回归已纳入 CI。执行类场景需要有额度的模型，注册场景不需要，详见
-[场景说明](scenarios/19_computer_sync/README.md)。
 
 ## 证据和临时数据
 

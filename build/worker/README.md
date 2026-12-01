@@ -67,8 +67,7 @@ absent; the report never claims access to its physical host's CPU model or GPU.
 
 The public release workflow builds Server and Worker images for linux/amd64 and
 linux/arm64 and records both in the release manifest. The current local image is
-an acceptance candidate, not a published release. See the independent
-[Computer sync E2E](../../talos-e2e/scenarios/19_computer_sync/README.md).
+an acceptance candidate, not a published release. See [Computer Workspace E2E](../../talos-e2e/scenarios/18_computer_workspace/README.md) for local Worker acceptance.
 
 ## Managed browser boundary
 
