@@ -70,6 +70,19 @@ export function resolvePreviewResourcePath(fromPath: string, reference: string):
   return decodeUriComponent(new URL(reference, base).pathname.slice(1));
 }
 
+function resolveFileCitationPath(fromPath: string, raw: string): string {
+  const directory = fromPath.slice(0, fromPath.lastIndexOf("/") + 1);
+  const absolute = directory.startsWith("/");
+  const resolved: string[] = [];
+  for (const segment of (directory + decodeUriComponent(raw)).split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment !== "..") resolved.push(segment);
+    else if (resolved.length && resolved.at(-1) !== "..") resolved.pop();
+    else if (!absolute) resolved.push(segment);
+  }
+  return (absolute ? "/" : "") + resolved.join("/");
+}
+
 export interface FilePreviewReference { path: string; line?: number }
 /** File citation syntax is resolved once for all shells. It never selects a
  * Worker or authorizes a root; those remain the saved session's responsibility. */
@@ -89,6 +102,6 @@ export function parseFilePreviewReference(reference: string, options: { fromPath
   const line = /^#L([1-9]\d*)$/.exec(hash)?.[1] ?? suffix?.[2];
   const raw = suffix?.[1] ?? path;
   // Citations keep filesystem absolute paths; only document assets use URL-root semantics.
-  const resolved = /^file:\/\//i.test(reference) ? raw : raw.startsWith("/") || options.fromPath === undefined ? decodeUriComponent(raw) : resolvePreviewResourcePath(options.fromPath, raw) ?? raw;
+  const resolved = /^file:\/\//i.test(reference) ? raw : raw.startsWith("/") || options.fromPath === undefined ? decodeUriComponent(raw) : resolveFileCitationPath(options.fromPath, raw);
   return { path: resolved, ...(line && Number.isSafeInteger(Number(line)) ? { line: Number(line) } : {}) };
 }

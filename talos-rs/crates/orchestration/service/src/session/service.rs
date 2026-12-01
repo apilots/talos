@@ -193,6 +193,18 @@ impl SessionService {
         self.resolve_unbound_directory(record).await
     }
 
+    /// Absolute preview paths do not depend on a live Git checkout. Use the
+    /// saved directory only as the existing document asset scope.
+    pub(crate) async fn resolve_absolute_preview_scope(
+        &self,
+        record: &SessionRecord,
+    ) -> TalosResult<Option<PathBuf>> {
+        if let Some(binding) = record.worktree_binding.as_ref() {
+            return Ok(Some(binding.checkout_root.clone()));
+        }
+        self.resolve_unbound_directory(record).await
+    }
+
     async fn resolve_unbound_directory(
         &self,
         record: &SessionRecord,

@@ -90,6 +90,14 @@ it("refreshes only the owning context when two contexts preview the same file", 
   expect(two.getByTitle("report.html")).toBe(second);
 });
 
+it("opens an outside document's relative link from the original file path", async () => {
+  api.prepare.mockResolvedValue({ ...descriptor, entryPath: "report.md" });
+  api.content.mockResolvedValue(new TextEncoder().encode("[Next](../notes/next.md#L3)"));
+  setup({ kind: "sessionPath", sessionId: "owned", path: "/tmp/reports/report.md" });
+  fireEvent.click(await screen.findByRole("link", { name: "Next" }));
+  expect(api.openResource).toHaveBeenCalledWith({ kind: "sessionFile", sessionId: "owned", path: "/tmp/notes/next.md", position: { kind: "text", resourcePath: null, line: 3, encoding: "utf-8" } });
+});
+
 it("resolves Markdown resources and retains their images until an explicit refresh", async () => {
   let documents = 0; let images = 0;
   api.prepare.mockImplementation(({ source }: { source: FilePreviewSource }) => Promise.resolve(source.kind === "sessionPath"

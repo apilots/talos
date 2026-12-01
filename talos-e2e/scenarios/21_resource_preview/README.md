@@ -5,7 +5,7 @@ server-detected JSON/source MIME, CodeMirror text previews, archive metadata/dow
 download bytes, session-message image thumbnails that open the original image in
 a dialog on click, and non-image attachments in their session's right-workspace tabs,
 file references, Web link routing, session/Files tab restoration, retained HTML
-state, refresh, and narrow modal menu/reload behavior. It also covers the same 31 fixtures through sessionPath prepare/read, a real session presentation render, direct/outbound Worker file reads, relative/root-relative HTML assets through a configured preview origin, source-line/encoding controls and real Office→PDF rendering with reading-position restoration. Auth and model upstreams
+state, refresh, and narrow modal menu/reload behavior. It also covers the same 31 fixtures through sessionPath prepare/read, a real session presentation render, direct/outbound Worker file reads including an outbound absolute path outside its Workspace, relative/root-relative HTML assets through a configured preview origin, source-line/encoding controls and real Office→PDF rendering with reading-position restoration. Auth and model upstreams
 are controlled loopback fixtures; product services, history and storage remain real.
 
 `02_desktop_preview` reuses the production main/preload/app-server harness and
@@ -15,8 +15,10 @@ ordinary-link opening in the right embedded browser tab, real generated JSON upl
 rendering is outside the harness; exact URL/policy branches have deterministic
 frontend unit coverage. A Desktop Turn uses a chat message to bind an existing
 linked worktree under the same Project. It opens a worktree Markdown file from
-both an inline-code reference and an explicit link in the right pane and denies
-a file in the main checkout. Live Computer media remains covered by
+both an inline-code reference and an explicit link in the right pane. It also opens
+an absolute path in the main checkout. After the linked checkout is removed,
+refreshing its relative file reports the missing directory, while refreshing
+the main-checkout file still succeeds. Live Computer media remains covered by
 group 23 Browser Worker scenarios; Computer lifecycle and original session image
 behavior also retain their owning component tests.
 

@@ -1,6 +1,7 @@
 //! Worker filesystem ownership for ephemeral preview directory handles.
 use std::{
     collections::HashMap,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -19,9 +20,10 @@ struct PreviewRoot {
 }
 #[derive(Clone)]
 enum PreviewSource {
-    Directory {
-        directory: Arc<talos_fs::RootedDirectory>,
-        path: std::path::PathBuf,
+    SessionFile {
+        file: Arc<Mutex<talos_fs::PreviewFile>>,
+        assets: Option<Arc<talos_fs::RootedDirectory>>,
+        entry: PathBuf,
     },
     File {
         metadata: FilePreviewMetadata,
@@ -42,24 +44,11 @@ impl PreviewRoots {
                 path,
                 expires_at,
             } => {
-                let (directory, resource) = tokio::task::spawn_blocking(move || {
-                    let directory = talos_fs::RootedDirectory::open(&root)?;
-                    let resource = directory.read(&path, 0..0)?;
-                    Ok::<_, TalosError>((Arc::new(directory), resource))
-                })
-                .await
-                .map_err(join_error)??;
-                let entry_path = resource.path.clone();
-                let resource_path = resource.path.to_string_lossy().replace('\\', "/");
-                let metadata = content(resource, 0).metadata;
-                let handle = self.insert(
-                    owner,
-                    expires_at,
-                    PreviewSource::Directory {
-                        directory,
-                        path: entry_path,
-                    },
-                )?;
+                let (source, resource_path, metadata) =
+                    tokio::task::spawn_blocking(move || open_session_file(&root, &path))
+                        .await
+                        .map_err(join_error)??;
+                let handle = self.insert(owner, expires_at, source)?;
                 Ok(WorkerPreviewResponse::Opened {
                     handle,
                     resource_path,
@@ -88,9 +77,18 @@ impl PreviewRoots {
                     return Ok(WorkerPreviewResponse::Content(document.read(offset, limit)));
                 }
                 let resource = match source {
-                    PreviewSource::Directory { directory, .. } => {
+                    PreviewSource::SessionFile {
+                        file,
+                        assets,
+                        entry,
+                    } => {
+                        let range = offset..offset.saturating_add(u64::from(limit));
                         let resource = tokio::task::spawn_blocking(move || {
-                            directory.read(&path, offset..offset.saturating_add(u64::from(limit)))
+                            if path == entry {
+                                file.lock().map_err(|_| state_error())?.read(range)
+                            } else {
+                                assets.ok_or_else(not_found)?.read(&path, range)
+                            }
                         })
                         .await
                         .map_err(join_error)??;
@@ -145,13 +143,14 @@ impl PreviewRoots {
             WorkerPreviewRequest::PrepareDocument { handle, max_bytes } => {
                 let (source, document) = self.resource(&owner, &handle, now)?;
                 let (metadata, bytes) = match source {
-                    PreviewSource::Directory { directory, path } => {
+                    PreviewSource::SessionFile { file, .. } => {
                         tokio::task::spawn_blocking(move || {
-                            let metadata = content(directory.read(&path, 0..0)?, 0).metadata;
+                            let mut file = file.lock().map_err(|_| state_error())?;
+                            let metadata = content(file.read(0..0)?, 0).metadata;
                             if metadata.size_bytes > max_bytes {
                                 return Ok((metadata, None));
                             }
-                            let bytes = directory.read(&path, 0..metadata.size_bytes)?;
+                            let bytes = file.read(0..metadata.size_bytes)?;
                             if bytes.size_bytes != metadata.size_bytes
                                 || bytes.bytes.len() as u64 != metadata.size_bytes
                             {
@@ -236,7 +235,44 @@ impl PreviewRoots {
         Ok((root.source.clone(), root.document.clone()))
     }
 }
-fn content(resource: talos_fs::RootedFileRead, offset: u64) -> FilePreviewBytes {
+fn open_session_file(
+    root: &Path,
+    path: &Path,
+) -> TalosResult<(PreviewSource, String, FilePreviewMetadata)> {
+    let directory = match talos_fs::RootedDirectory::open(root) {
+        Ok(directory) => Some(directory),
+        Err(error) if path.is_absolute() && unavailable_resource_scope(&error) => None,
+        Err(error) => return Err(error),
+    };
+    let target = root.join(path);
+    let mut file = talos_fs::PreviewFile::open(&target)?;
+    let metadata = content(file.read(0..0)?, 0).metadata;
+    let (entry, assets) = match directory {
+        Some(directory) => match directory.resource_path(&target) {
+            Ok(entry) => (entry, Some(Arc::new(directory))),
+            Err(error) if unavailable_resource_scope(&error) => {
+                (PathBuf::from(&metadata.name), None)
+            }
+            Err(error) => return Err(error),
+        },
+        None => (PathBuf::from(&metadata.name), None),
+    };
+    let resource_path = entry
+        .to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/");
+    let source = PreviewSource::SessionFile {
+        file: Arc::new(Mutex::new(file)),
+        assets,
+        entry,
+    };
+    Ok((source, resource_path, metadata))
+}
+
+fn unavailable_resource_scope(error: &TalosError) -> bool {
+    error.is_code(ErrorCode::PermissionDenied) || error.is_code(ErrorCode::ResourceNotFound)
+}
+
+fn content(resource: talos_fs::FileRangeRead, offset: u64) -> FilePreviewBytes {
     let mime_type = crate::file::preview::mime_type(&resource.path, &resource.prefix);
     FilePreviewBytes {
         metadata: FilePreviewMetadata {

@@ -328,7 +328,7 @@ async fn conversation_worktree_binding_survives_reopen_and_scopes_preview() {
     let old_preview = service
         .prepare_file_preview(
             &actor,
-            session_path(session_id, &repository.join("plan.md")),
+            session_path(session_id, std::path::Path::new("plan.md")),
         )
         .await
         .unwrap();
@@ -416,14 +416,23 @@ async fn conversation_worktree_binding_survives_reopen_and_scopes_preview() {
         #[cfg(unix)]
         checkout.join("escape.md"),
     ] {
-        let error = reopened
+        let preview = reopened
             .prepare_file_preview(&actor, session_path(session_id, &outside))
             .await
-            .unwrap_err();
-        assert!(
-            error.is_code(talos_error::ErrorCode::PermissionDenied),
-            "{error:?}"
-        );
+            .unwrap();
+        let content = reopened
+            .read_file_preview(
+                &actor,
+                FilePreviewReadRequest {
+                    preview_id: preview.preview_id,
+                    resource_path: preview.entry_path,
+                    offset: 0,
+                    limit: 1024,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(content.data.as_ref(), b"# Main checkout");
     }
 
     git(
@@ -435,8 +444,18 @@ async fn conversation_worktree_binding_survives_reopen_and_scopes_preview() {
         .build_agent_context(&record, turn)
         .await
         .unwrap_err();
+    reopened
+        .prepare_file_preview(
+            &actor,
+            session_path(session_id, &repository.join("plan.md")),
+        )
+        .await
+        .unwrap();
     let preview_error = reopened
-        .prepare_file_preview(&actor, session_path(session_id, &checkout.join("plan.md")))
+        .prepare_file_preview(
+            &actor,
+            session_path(session_id, std::path::Path::new("plan.md")),
+        )
         .await
         .unwrap_err();
     for error in [execution_error, preview_error] {

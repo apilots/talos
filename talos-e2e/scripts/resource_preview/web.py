@@ -238,6 +238,12 @@ def run(cluster):
             part = data(http(cluster.url + '/v1/file-previews/read', {'previewId': grant['previewId'], 'resourcePath': grant['entryPath'], 'offset': 0, 'limit': 4096}, cluster.users['alice']['access_token']))
             require(base64.b64decode(part['dataBase64']) == (root / 'reports/report.html').read_bytes(), 'Outbound Worker file bytes changed')
             data(http(cluster.url + '/v1/file-previews/close', {'previewId': grant['previewId']}, cluster.users['alice']['access_token']))
+            outside = root.parent / 'outside-preview.md'
+            outside.write_text('# Outside outbound Workspace')
+            grant = data(http(cluster.url + '/v1/file-previews', {'source': {'kind': 'sessionPath', 'sessionId': outbound_session, 'path': str(outside)}}, cluster.users['alice']['access_token']))
+            part = data(http(cluster.url + '/v1/file-previews/read', {'previewId': grant['previewId'], 'resourcePath': grant['entryPath'], 'offset': 0, 'limit': 4096}, cluster.users['alice']['access_token']))
+            require(base64.b64decode(part['dataBase64']) == outside.read_bytes(), 'Outbound Worker could not preview a file outside its Workspace')
+            data(http(cluster.url + '/v1/file-previews/close', {'previewId': grant['previewId']}, cluster.users['alice']['access_token']))
             def upload_format(case):
                 file_id = upload(page, case['name'], 'application/octet-stream', (FIXTURES / case['name']).read_bytes(), expected_mime=case['mime'])
                 return {'fileId': file_id, 'mimeType': case['mime']}

@@ -67,15 +67,16 @@ export function FilePreview({ source, owner = {}, connectionKey, instanceKey, po
     return path === undefined ? reference : getTalosClient().files.preview.resourceUrl(descriptor, path);
   }, [descriptor, resourcePath]);
   const sessionId = source.kind === "sessionPath" ? source.sessionId : null;
+  const sourcePath = source.kind === "sessionPath" ? source.path : undefined;
   const openLink = useCallback(async (reference: string) => {
     if (!isLocalFileReference(reference) || /^file:\/\//i.test(reference)) { await openResourceLink(reference, owner.nodeId); return; }
-    const citation = parseFilePreviewReference(reference, { fromPath: resourcePath });
+    const citation = parseFilePreviewReference(reference, { fromPath: sourcePath });
     const path = resourcePath ? citation.path : undefined;
     if (path !== undefined) {
       if (sessionId !== null) await openResource({ kind: "sessionFile", sessionId, path, ...(citation.line ? { position: { kind: "text", resourcePath: null, line: citation.line, encoding: "utf-8" } as const } : {}) });
       else throw new Error("This registered file has no adjacent file source.");
     } else await openResourceLink(reference, owner.nodeId);
-  }, [resourcePath, sessionId, owner.nodeId]);
+  }, [resourcePath, sessionId, sourcePath, owner.nodeId]);
   const imageSessionId = sessionId ?? owner.sessionId;
   const renderFileImage = useCallback((id: string, label: string) => <DocumentImage fileId={id} label={label} scope={connectionKey} instanceKey={instanceKey} sessionId={imageSessionId} nodeId={owner.nodeId} />, [connectionKey, instanceKey, imageSessionId, owner.nodeId]);
   const loading = <p role="status" className="px-6 py-8 text-sm text-muted">{t("preview.loading")}</p>;

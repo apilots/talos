@@ -51,13 +51,16 @@ def exercise_worktree(page, token, home, model):
     expect(workspace.get_by_role('textbox', name='File location', exact=True)).to_have_value(str(plan))
     page.screenshot(path=str(REPORT / 'native-worktree-preview.png'))
     page.get_by_role('link', name='Outside file', exact=True).click()
-    expect(workspace.get_by_role('alert')).to_have_text('authorization denied')
-    page.screenshot(path=str(REPORT / 'native-worktree-outside-denied.png'))
+    expect(workspace.get_by_role('heading', name='Outside the worktree')).to_be_visible()
+    page.screenshot(path=str(REPORT / 'native-worktree-outside-preview.png'))
     subprocess.run(['git', '-C', str(checkout), 'worktree', 'remove', '--force', str(worktree)], check=True)
-    workspace.get_by_role('tab', name=plan.name, exact=True).click()
+    workspace.get_by_role('tab', name=notes.name, exact=True).click()
     workspace.get_by_role('button', name='Refresh webpage', exact=True).click()
     expect(workspace.get_by_role('alert')).to_contain_text('Current working directory missing')
     page.screenshot(path=str(REPORT / 'native-worktree-missing.png'))
+    workspace.get_by_role('tab', name=outside.name, exact=True).click()
+    workspace.get_by_role('button', name='Refresh webpage', exact=True).click()
+    expect(workspace.get_by_role('heading', name='Outside the worktree')).to_be_visible()
 
 
 def exercise(page, token, destination, markdown, endpoint, *, model):
@@ -121,7 +124,7 @@ def exercise(page, token, destination, markdown, endpoint, *, model):
     formats = exercise_formats(page, upload_format, native_pages=native_pages)
     return {'formatsVerified': len(formats), 'genericHtml': True, 'filesImageRightPane': True,
             'desktopLinkOpensEmbeddedTab': True, 'osDefaultApplicationRenderingVerified': False,
-            'createdTurn': True, 'worktreePreview': True, 'outsideWorktreeDenied': True,
+            'createdTurn': True, 'worktreePreview': True, 'outsideWorktreePreview': True,
             'missingWorktreeReported': True}
 
 
