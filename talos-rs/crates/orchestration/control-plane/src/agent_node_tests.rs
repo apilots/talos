@@ -86,7 +86,7 @@ async fn owner_registration_restart_and_credential_rotation() {
         .register(
             &principal,
             RegisterParams {
-                product_owner: talos_types::NodeProductOwner::Server,
+                node_type: talos_types::NodeType::Managed,
                 system_info: None,
                 deployments: vec![Deployment {
                     agent_id: "talos".into(),
@@ -96,16 +96,16 @@ async fn owner_registration_restart_and_credential_rotation() {
         .await
         .unwrap();
     service
-        .ensure_execution_product_owner(&node_id, "user-1", talos_types::NodeProductOwner::Server)
+        .ensure_execution_node_type(&node_id, "user-1", talos_types::NodeType::Managed)
         .await
         .unwrap();
     assert!(service
-        .ensure_execution_product_owner(&node_id, "user-2", talos_types::NodeProductOwner::Server)
+        .ensure_execution_node_type(&node_id, "user-2", talos_types::NodeType::Managed)
         .await
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
     assert!(service
-        .ensure_execution_product_owner(&node_id, "user-1", talos_types::NodeProductOwner::Computer)
+        .ensure_execution_node_type(&node_id, "user-1", talos_types::NodeType::Personal)
         .await
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));

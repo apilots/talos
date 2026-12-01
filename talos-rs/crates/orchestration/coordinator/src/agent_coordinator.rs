@@ -447,7 +447,7 @@ mod affinity_tests {
             .unwrap();
         node_store
             .register(RegisterNodeParams {
-                product_owner: talos_types::NodeProductOwner::Server,
+                node_type: talos_types::NodeType::Managed,
                 system_info: None,
                 node_id: "z-laptop".into(),
                 expected_credential_hash: [1; 32],

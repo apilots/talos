@@ -269,7 +269,7 @@ pub async fn run_embedded_app_server(
             config,
             &startup_report,
             options,
-            talos_types::NodeProductOwner::Computer,
+            talos_types::NodeType::Personal,
         )
         .await
     }
@@ -381,7 +381,7 @@ async fn run_json_rpc_stdio_after_startup(
         runtime_config,
         startup_report,
         desktop_session_options().as_ref(),
-        talos_types::NodeProductOwner::Computer,
+        talos_types::NodeType::Personal,
     )
     .await?;
     let desktop_host_bridge = if desktop_host_name.is_some() {
@@ -464,10 +464,10 @@ async fn run_json_rpc_stdio_after_startup(
 
 /// Product capability discovery reports assembly, independently of account settings.
 #[cfg(any(feature = "server", feature = "relay-client", test))]
-pub(crate) fn product_capability_routes(owner: talos_types::NodeProductOwner) -> axum::Router {
+pub(crate) fn product_capability_routes(owner: talos_types::NodeType) -> axum::Router {
     let relay = match owner {
-        talos_types::NodeProductOwner::Computer => cfg!(feature = "relay-client"),
-        talos_types::NodeProductOwner::Server => cfg!(feature = "relay"),
+        talos_types::NodeType::Personal => cfg!(feature = "relay-client"),
+        talos_types::NodeType::Managed => cfg!(feature = "relay"),
     };
     axum::Router::new().route(
         "/v1/capabilities",
@@ -486,7 +486,7 @@ async fn build_application_runtime_after_startup(
     config: Config,
     startup_report: &startup::FinishStartupReport,
     options: Option<&TalosServerOptions>,
-    product_owner: talos_types::NodeProductOwner,
+    node_type: talos_types::NodeType,
 ) -> TalosResult<TalosApplicationRuntime> {
     application_runtime::build_application_runtime_with_policy(
         config,
@@ -494,7 +494,7 @@ async fn build_application_runtime_after_startup(
         options
             .and_then(|options| options.session_ownership)
             .unwrap_or_default(),
-        product_owner,
+        node_type,
     )
     .await
 }

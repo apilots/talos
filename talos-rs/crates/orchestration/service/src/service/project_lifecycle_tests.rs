@@ -104,7 +104,7 @@ async fn retained_project_metadata_and_deletion_do_not_require_its_worker_or_dir
         .register(
             &principal,
             agent_protocol::RegisterParams {
-                product_owner: talos_types::NodeProductOwner::Server,
+                node_type: talos_types::NodeType::Managed,
                 system_info: None,
                 deployments: vec![agent_protocol::Deployment {
                     agent_id: "default".into(),

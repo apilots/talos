@@ -47,13 +47,10 @@ async fn capability_discovery_reports_assembled_modules_without_starting_them() 
     use tower::ServiceExt;
     for (owner, relay) in [
         (
-            talos_types::NodeProductOwner::Computer,
+            talos_types::NodeType::Personal,
             cfg!(feature = "relay-client"),
         ),
-        (
-            talos_types::NodeProductOwner::Server,
-            cfg!(feature = "relay"),
-        ),
+        (talos_types::NodeType::Managed, cfg!(feature = "relay")),
     ] {
         let response = crate::product_capability_routes(owner)
             .oneshot(

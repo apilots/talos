@@ -232,7 +232,7 @@ pub(super) async fn start_server_after_startup(
         config.clone(),
         startup_report,
         options.as_ref(),
-        talos_types::NodeProductOwner::Server,
+        talos_types::NodeType::Managed,
     )
     .await?;
 
@@ -287,9 +287,7 @@ pub(super) async fn start_server_after_startup(
         config.gateway.host.clone(),
         config.gateway.port,
     )
-    .with_routes(product_capability_routes(
-        talos_types::NodeProductOwner::Server,
-    ));
+    .with_routes(product_capability_routes(talos_types::NodeType::Managed));
 
     let auth_disabled = options
         .as_ref()

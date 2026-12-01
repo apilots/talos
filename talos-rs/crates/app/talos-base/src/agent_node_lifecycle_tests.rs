@@ -111,7 +111,8 @@ impl Fixture {
         Request::new(pb::RegisterRequest {
             auth: Some(self.credential_auth()),
             params: Some(pb::RegisterParams {
-                product_owner: agent_pb::NodeProductOwner::Server as i32,
+                product_owner: 0,
+                r#type: Some("managed".into()),
                 system_info: None,
                 deployments: agent_ids
                     .iter()

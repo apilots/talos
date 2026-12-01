@@ -37,7 +37,10 @@ enum NodeProductOwner {
 message RegisterParams {
   repeated Deployment deployments = 1;
   NodeSystemInfo system_info = 2;
+  // Retained for registration by Workers released before the string type.
   NodeProductOwner product_owner = 3;
+  // Required for new clients. Valid values are personal and managed.
+  optional string type = 4;
 }
 message Registration {
   string lease_token = 1; LeaseValidity validity = 2; string owner_user_id = 3;

@@ -8,9 +8,30 @@ use ts_rs::TS;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
-pub enum NodeProductOwner {
-    Computer,
-    Server,
+pub enum NodeType {
+    Personal,
+    Managed,
+}
+
+impl NodeType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Personal => "personal",
+            Self::Managed => "managed",
+        }
+    }
+}
+
+impl TryFrom<&str> for NodeType {
+    type Error = ();
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        match value {
+            "personal" => Ok(Self::Personal),
+            "managed" => Ok(Self::Managed),
+            _ => Err(()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]

@@ -216,28 +216,24 @@ impl ProductNodeAccess {
         }
         self.management()?.delete(actor, request).await
     }
-    pub async fn product_owner(
-        &self,
-        actor: &Actor,
-        node_id: &str,
-    ) -> TalosResult<Option<NodeProductOwner>> {
+    pub async fn node_type(&self, actor: &Actor, node_id: &str) -> TalosResult<Option<NodeType>> {
         #[cfg(feature = "control-plane")]
         if let ProductNodes::Server(server) = &self.kind {
-            return server.product_owner(actor, node_id).await;
+            return server.node_type(actor, node_id).await;
         }
         let _ = (actor, node_id);
         Err(denied())
     }
-    pub async fn ensure_execution_product_owner(
+    pub async fn ensure_execution_node_type(
         &self,
         node_id: &str,
         user_id: &str,
-        expected: NodeProductOwner,
+        expected: NodeType,
     ) -> TalosResult<()> {
         #[cfg(feature = "control-plane")]
         if let ProductNodes::Server(server) = &self.kind {
             return server
-                .ensure_execution_product_owner(node_id, user_id, expected)
+                .ensure_execution_node_type(node_id, user_id, expected)
                 .await;
         }
         let _ = (user_id, expected);

@@ -34,7 +34,7 @@ def registration(cluster):
     denied(cluster.manage('bob', 'GetNode', {'node_id': cluster.nodes['alice-a']['node_id']}), 'RESOURCE_NOT_FOUND')
     denied(cluster.rpc('AgentNodeManagement', 'GetNode', {'node_id': cluster.nodes['alice-a']['node_id']}), 'UNAUTHENTICATED')
     denied(cluster.rpc('AgentNodeControl', 'Register', {
-        'auth': {'node_id': cluster.nodes['alice-a']['node_id'], 'token': 'invalid-credential'}, 'params': {}}), 'UNAUTHENTICATED')
+        'auth': {'node_id': cluster.nodes['alice-a']['node_id'], 'token': 'invalid-credential'}, 'params': {'type': 'managed'}}), 'UNAUTHENTICATED')
     passed('registration_api_owner_and_auth')
 
     before = cluster.info('alice-a')
@@ -91,7 +91,7 @@ def registration(cluster):
                                                     'status': 'NODE_STATUS_ENABLED'})
     require('node' in enabled, 'Enable failed')
     denied(cluster.rpc('AgentNodeControl', 'Register', {
-        'auth': {'node_id': cluster.nodes['alice-a']['node_id'], 'token': old_token}, 'params': {}}), 'UNAUTHENTICATED')
+        'auth': {'node_id': cluster.nodes['alice-a']['node_id'], 'token': old_token}, 'params': {'type': 'managed'}}), 'UNAUTHENTICATED')
     node['credential'].write_text(rotated['credential']['token'])
     cluster.start_worker('alice-a')
     cluster.healthy_all()

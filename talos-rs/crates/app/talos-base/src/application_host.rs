@@ -37,7 +37,7 @@ pub(crate) struct ApplicationHost {
     pub config: talos_config::Config,
     #[cfg(feature = "relay-client")]
     pub host_id: String,
-    pub product_owner: talos_types::NodeProductOwner,
+    pub node_type: talos_types::NodeType,
     #[cfg(feature = "sync")]
     pub sync: Arc<talos_sync::TalosSync>,
     pub stores: Arc<ApplicationStores>,
@@ -111,7 +111,7 @@ impl ApplicationHost {
 
     #[cfg(feature = "relay-client")]
     pub(crate) async fn refresh_product_relay(&self) -> TalosResult<()> {
-        if self.product_owner != talos_types::NodeProductOwner::Computer {
+        if self.node_type != talos_types::NodeType::Personal {
             return Ok(());
         }
         let mut task = self.product_relay.lock().await;
@@ -181,7 +181,7 @@ impl ApplicationHost {
             config: self.config.clone(),
         });
         self.service.files.set_peer_access(peer.clone());
-        if self.product_owner == talos_types::NodeProductOwner::Computer {
+        if self.node_type == talos_types::NodeType::Personal {
             self.service.nodes.set_remote_management(peer.clone());
         }
     }

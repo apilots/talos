@@ -16,16 +16,16 @@ impl TalosService {
 
     async fn ensure_product_config_access(&self, actor: &Actor) -> TalosResult<()> {
         if actor.user_id.trim().is_empty()
-            || (self.product_owner == NodeProductOwner::Server && actor.auth_disabled)
+            || (self.node_type == NodeType::Managed && actor.auth_disabled)
         {
             return Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::Unauthenticated,
                 "Product configuration requires an authenticated actor.",
             ));
         }
-        match self.product_owner {
-            NodeProductOwner::Computer => self.access.ensure_worker_access(actor, "embedded").await,
-            NodeProductOwner::Server => {
+        match self.node_type {
+            NodeType::Personal => self.access.ensure_worker_access(actor, "embedded").await,
+            NodeType::Managed => {
                 if actor.role != talos_auth::UserRole::Admin {
                     return Err(talos_error::TalosError::authorization_denied());
                 }

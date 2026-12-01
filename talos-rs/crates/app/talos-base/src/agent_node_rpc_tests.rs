@@ -231,7 +231,8 @@ async fn rpc_adapter_enforces_user_owner_and_node_lease_boundaries() {
                 token: credential,
             }),
             params: Some(pb::RegisterParams {
-                product_owner: agent_pb::NodeProductOwner::Server as i32,
+                product_owner: 0,
+                r#type: Some("managed".into()),
                 system_info: None,
                 deployments: vec![pb::Deployment {
                     agent_id: "talos".into(),
