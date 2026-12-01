@@ -71,6 +71,7 @@ def stop_processes(roots, *, owner=None):
     deadline = time.monotonic() + 5
     while True:
         if not pending:
+            # Discover the next generation only after freezing its parents.
             frozen = {(pid, info[1]) for pid, info in stopped}
             parents = {pid for pid, _ in stopped}
             if owner is not None:
@@ -95,8 +96,6 @@ def stop_processes(roots, *, owner=None):
             if time.monotonic() >= deadline:
                 raise RuntimeError(f"Could not freeze Bench process {pid}")
             time.sleep(0.01)
-        # Freeze parents before discovering children, including other process groups.
-        pending.extend((child, info) for child, info in process_snapshot().items() if info[0] == pid)
     for pid, identity in reversed(stopped):
         current = process_snapshot().get(pid)
         if current is not None and current[1] == identity[1]:
