@@ -2,7 +2,7 @@
 
 [Chinese](RUST_MODULES_zh.md)
 
-The Talos Rust workspace currently contains 61 members. `talos-rs/Cargo.toml`
+The Talos Rust workspace currently contains 65 members. `talos-rs/Cargo.toml`
 is the authoritative membership source; this document explains ownership rather
 than replacing the manifest.
 
@@ -13,7 +13,7 @@ than replacing the manifest.
 | Perception | 1 | `talos-channel` |
 | Cognition | 1 | `talos-memory` |
 | Action | 11 | `talos-browser`, `talos-mcp`, `talos-plugin`, `talos-skills`, tools, policy, sandbox SPI, and platform sandboxes |
-| Orchestration | 13 | `agent-pb`, `agent-protocol`, `agent-client`, `talos-agent-api`, `talos-run-control`, `talos-agent-kernel`, `talos-agent-provider-kernel`, `talos-agent`, `talos-store`, `talos-control-plane`, `talos-service`, `talos-router`, `talos-coordinator` |
+| Orchestration | 17 | `agent-pb`, `agent-protocol`, `agent-client`, `talos-agent-api`, `talos-run-control`, `talos-agent-kernel`, `talos-agent-provider-kernel`, ACP and three vendor adapters, `talos-agent`, `talos-store`, `talos-control-plane`, `talos-service`, `talos-router`, `talos-coordinator` |
 | Gateway | 5 | `talos-gateway`, `talos-gateway-http`, `talos-app-protocol`, `talos-app-server`, `talos-relay-server` |
 | Application composition | 3 | `talos-base`, `talos-worker`, `talos-upgrade` |
 | Apps and SDKs | 4 | `talos-sdk`, `talos-sdk-embedded`, `talos-app-server-test-client`, `talos-tui` |
@@ -52,6 +52,9 @@ than replacing the manifest.
 - `crates/orchestration/run-control/`: cancellation and task cleanup primitives.
 - `crates/orchestration/agent-provider-kernel/`: the SPI-to-Kernel adaptation boundary.
 - `crates/orchestration/agent-kernel/`: private model-driven execution engine.
+- `crates/orchestration/agent-provider-acp/`: shared Worker-side ACP execution.
+  `agent-provider-codex`, `agent-provider-antigravity`, and `agent-provider-pi`
+  own the vendor launch profiles.
 - `crates/gateway/`: shared Gateway API, HTTP, JSON-RPC app-server, and protocol definitions.
 
 ## Composition and entry points

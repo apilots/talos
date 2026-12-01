@@ -46,7 +46,11 @@ members = [
     "crates/orchestration/agent-protocol",
     "crates/orchestration/run-control",
     "crates/orchestration/agent-kernel",
+    "crates/orchestration/agent-provider-acp",
+    "crates/orchestration/agent-provider-codex",
+    "crates/orchestration/agent-provider-antigravity",
     "crates/orchestration/agent-provider-kernel",
+    "crates/orchestration/agent-provider-pi",
     "crates/orchestration/agent",
     "crates/orchestration/store",
     "crates/orchestration/service",
@@ -174,7 +178,11 @@ talos-gateway = { path = "crates/gateway/core" }
 talos-app-protocol = { path = "crates/gateway/app-protocol" }
 talos-app-server = { path = "crates/gateway/app-server" }
 talos-agent-kernel = { path = "crates/orchestration/agent-kernel" }
+talos-agent-provider-acp = { path = "crates/orchestration/agent-provider-acp" }
+talos-agent-provider-codex = { path = "crates/orchestration/agent-provider-codex" }
+talos-agent-provider-antigravity = { path = "crates/orchestration/agent-provider-antigravity" }
 talos-agent-provider-kernel = { path = "crates/orchestration/agent-provider-kernel" }
+talos-agent-provider-pi = { path = "crates/orchestration/agent-provider-pi" }
 talos-agent-api = { path = "crates/orchestration/agent-api" }
 agent-pb = { path = "crates/orchestration/agent-pb" }
 agent-client = { path = "crates/orchestration/agent-client" }

@@ -56,9 +56,9 @@ Agent configuration
     |
     +-- AgentDefinition: default  -> kind=kernel -> KernelAgentProvider
     +-- AgentDefinition: reviewer -> kind=kernel -> KernelAgentProvider
-    +-- AgentDefinition: coder    -> kind=codex  -> CodexAgentProvider [planned]
-    +-- AgentDefinition: analyst  -> kind=claude -> ClaudeCodeAgentProvider [planned]
-    `-- AgentDefinition: pi       -> kind=pi     -> PiAgentProvider [planned]
+    +-- AgentDefinition: coder    -> kind=codex       -> CodexAgentProvider
+    +-- AgentDefinition: analyst  -> kind=antigravity -> AntigravityAgentProvider
+    `-- AgentDefinition: pi       -> kind=pi          -> PiAgentProvider
     |
     v
 AgentDefinitionLoader
@@ -83,12 +83,25 @@ new implementation targets `AgentProvider` plus `AgentSession` and remains
 behind the common Harness lifecycle; Coordinator must not downcast or branch on
 a concrete Provider kind.
 
-This extension boundary is implemented and Provider-neutral. The Harness stores
-only the SPI; Kernel-specific request, event, continuation, and transcript types
-stay behind `KernelAgentProvider`. Current composition registers only the typed
-Kernel Provider. Codex, Claude Code, and Pi are not exposed as selectable kinds
-until their Provider implementations, typed configs, capabilities, and
-composition-root branches exist; there is no fallback to Kernel.
+The Harness stores only the SPI. Kernel-specific request, event, continuation,
+and transcript types stay behind `KernelAgentProvider`. When the Worker has no
+explicit Agent definitions, it registers the default Kernel Provider.
+
+The Worker also accepts `agent.agents[].provider.type` values `codex`,
+`antigravity`, and `pi`. The selected Worker must have the corresponding
+`codex acp`, `agy acp`, or `pi-acp` executable available on its PATH.
+Use a trusted Worker with the vendor's local login already set up. ACP runs
+with the Worker process's user and environment. These providers require the
+Full Access Session permission mode and decline ACP permission requests until
+Talos can route them through its UserAction flow. The provider owns its model
+and vendor billing. Server routing uses the existing Agent deployment ID.
+
+ACP Providers share one stdio runtime using the official ACP Rust SDK. It prefers
+v2 and supports v1 peers through SDK negotiation. The Worker persists the vendor
+session binding and keeps Talos history in its execution journal. Reconnection
+uses v2 resume and replay completion or v1 load when the peer advertises it.
+Neither operation resends a previous user prompt. Clearing a Talos Session
+releases its provider binding so the next Turn opens a fresh vendor session.
 
 Host shutdown first stops product scheduling and new admission. The owning
 Worker stops its local Harness execution and joins its execution recorders while

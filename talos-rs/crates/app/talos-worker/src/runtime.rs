@@ -234,20 +234,21 @@ impl TalosWorker {
             crate::resource_binding::ResourceBindings::new(local_history.clone());
         let mut harnesses = Vec::new();
         let mut providers = Vec::new();
+        let acp_state = config.talos_paths().data_dir.join("worker/acp");
         for definition in AgentDefinitionLoader::load(&config.agent)? {
             if !definition.enabled {
                 continue;
             }
-            let provider = match definition.provider {
+            let (kernel, execution) = match definition.provider {
                 AgentProviderConfig::Kernel { kernel } => {
                     crate::output_logs::validate_policy(&config, &kernel)?;
-                    KernelAgentProvider::new(KernelAgentProviderParams {
+                    let provider = KernelAgentProvider::new(KernelAgentProviderParams {
                         agent_id: definition.id.clone(),
                         name: definition.name,
                         description: definition.description,
                         llm_provider_router: llm_provider_router.clone(),
                         tool_registry: tool_registry.clone(),
-                        kernel_config: kernel,
+                        kernel_config: *kernel,
                         skill_roots_resolver: skill_roots_resolver.clone(),
                         session_artifact_store: session_artifact_store.clone(),
                         session_history_reader: local_history.clone(),
@@ -260,33 +261,61 @@ impl TalosWorker {
                             AgentUserContentKind::File,
                         ],
                     })?
-                    .with_resource_resolver(resource_bindings.resolver(tool_registry.clone()))
+                    .with_resource_resolver(resource_bindings.resolver(tool_registry.clone()));
+                    providers.push((definition.id.clone(), provider.clone()));
+                    let execution = create_agent_harness(
+                        definition.id.clone(),
+                        provider.clone(),
+                        execution_store.clone(),
+                    );
+                    (Some(provider), execution)
                 }
-            };
-            providers.push((definition.id.clone(), provider.clone()));
-            harnesses.push((
-                definition.id.clone(),
-                Arc::new(crate::harness::WorkerHarness {
-                    provider: provider.clone(),
-                    execution: Arc::new(
-                        talos_agent::LocalExecutionHarness::new(
-                            create_agent_harness(definition.id, provider, execution_store.clone()),
-                            execution_store.clone(),
-                        )
-                        .with_terminal_observer({
-                            let reflection =
-                                crate::memory_reflection::UserWorkspaceMemoryReflection {
-                                    config: active_config.clone(),
-                                    provider: llm_provider_router.clone(),
-                                    history: execution_store.clone(),
-                                    memory: user_workspace_memory.clone(),
-                                };
-                            Arc::new(move |context, event| {
-                                let reflection = reflection.clone();
-                                Box::pin(async move { reflection.reflect(&context, &event).await })
-                            })
-                        }),
+                AgentProviderConfig::Codex => (
+                    None,
+                    create_agent_harness(
+                        definition.id.clone(),
+                        talos_agent_provider_codex::CodexAgentProvider::new(acp_state.clone()),
+                        execution_store.clone(),
                     ),
+                ),
+                AgentProviderConfig::Antigravity => (
+                    None,
+                    create_agent_harness(
+                        definition.id.clone(),
+                        talos_agent_provider_antigravity::AntigravityAgentProvider::new(
+                            acp_state.clone(),
+                        ),
+                        execution_store.clone(),
+                    ),
+                ),
+                AgentProviderConfig::Pi => (
+                    None,
+                    create_agent_harness(
+                        definition.id.clone(),
+                        talos_agent_provider_pi::PiAgentProvider::new(acp_state.clone()),
+                        execution_store.clone(),
+                    ),
+                ),
+            };
+            let mut execution =
+                talos_agent::LocalExecutionHarness::new(execution, execution_store.clone());
+            if kernel.is_some() {
+                let reflection = crate::memory_reflection::UserWorkspaceMemoryReflection {
+                    config: active_config.clone(),
+                    provider: llm_provider_router.clone(),
+                    history: execution_store.clone(),
+                    memory: user_workspace_memory.clone(),
+                };
+                execution = execution.with_terminal_observer(Arc::new(move |context, event| {
+                    let reflection = reflection.clone();
+                    Box::pin(async move { reflection.reflect(&context, &event).await })
+                }));
+            }
+            harnesses.push((
+                definition.id,
+                Arc::new(crate::harness::WorkerHarness {
+                    kernel,
+                    execution: Arc::new(execution),
                     model_router: llm_provider_router.clone(),
                     history: execution_store.clone(),
                     title_requests: Default::default(),

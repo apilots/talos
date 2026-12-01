@@ -59,7 +59,7 @@ fn synthesized_default_definition(config: &AgentConfig) -> AgentDefinition {
         enabled: true,
         description: "Default AI assistant".to_string(),
         provider: AgentProviderConfig::Kernel {
-            kernel: config.kernel.clone(),
+            kernel: Box::new(config.kernel.clone()),
         },
     }
 }
@@ -79,7 +79,7 @@ fn definition_from_config(
         .provider
         .clone()
         .unwrap_or_else(|| AgentProviderConfig::Kernel {
-            kernel: config.kernel.clone(),
+            kernel: Box::new(config.kernel.clone()),
         });
 
     Ok(AgentDefinition {

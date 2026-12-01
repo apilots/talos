@@ -94,14 +94,17 @@ impl Default for MessageQueueConfig {
 pub enum AgentProviderConfig {
     Kernel {
         #[serde(default)]
-        kernel: AgentKernelConfig,
+        kernel: Box<AgentKernelConfig>,
     },
+    Codex,
+    Antigravity,
+    Pi,
 }
 
 impl Default for AgentProviderConfig {
     fn default() -> Self {
         Self::Kernel {
-            kernel: AgentKernelConfig::default(),
+            kernel: Box::default(),
         }
     }
 }

@@ -181,18 +181,25 @@ llm:
         .expect("Provider config should exist")
     {
         AgentProviderConfig::Kernel { kernel } => assert_eq!(kernel.tool_result_max_bytes, 4096),
+        provider => panic!("Expected Kernel provider, got {provider:?}"),
     }
 }
 
 #[test]
-fn test_agent_definition_rejects_unsupported_provider_config() {
-    let yaml = r#"
+fn agent_definitions_select_each_external_provider() {
+    let config: Config = serde_yaml::from_str(
+        r#"
 agent:
   agents:
     - id: codex
-      name: Codex
       provider:
         type: codex
+    - id: antigravity
+      provider:
+        type: antigravity
+    - id: pi
+      provider:
+        type: pi
 gateway:
   host: 127.0.0.1
   port: 18789
@@ -202,10 +209,26 @@ llm:
   model: qwen-plus
   ollama:
     base_url: http://localhost:11434
-"#;
-
-    let err = serde_yaml::from_str::<Config>(yaml).expect_err("unsupported Provider must fail");
-    assert!(err.to_string().contains("codex"));
+"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        config.agent.agents.as_slice(),
+        [
+            AgentDefinitionConfig {
+                provider: Some(AgentProviderConfig::Codex),
+                ..
+            },
+            AgentDefinitionConfig {
+                provider: Some(AgentProviderConfig::Antigravity),
+                ..
+            },
+            AgentDefinitionConfig {
+                provider: Some(AgentProviderConfig::Pi),
+                ..
+            },
+        ]
+    ));
 }
 
 #[test]

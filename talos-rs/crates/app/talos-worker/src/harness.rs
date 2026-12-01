@@ -7,7 +7,7 @@ use talos_service::UserWorkspaceMemoryService;
 /// Adds execution-node Workspace access to the original execution Harness.
 /// Both embedded and standalone hosts construct this same adapter.
 pub(crate) struct WorkerHarness {
-    pub provider: talos_agent_provider_kernel::KernelAgentProvider,
+    pub kernel: Option<talos_agent_provider_kernel::KernelAgentProvider>,
     pub execution: Arc<dyn AgentHarness>,
     pub config: Arc<std::sync::RwLock<talos_config::Config>>,
     pub execution_gate: Arc<tokio::sync::RwLock<()>>,
@@ -25,6 +25,9 @@ impl WorkerHarness {
             &context.session.workspace.workspace_id,
             &context.session.workspace.user_id,
         )?;
+        if self.kernel.is_none() {
+            return Ok(());
+        }
         let catalog = talos_types::resolve_model_catalog(&config.llm);
         context.model = catalog
             .into_iter()
@@ -79,13 +82,13 @@ impl AgentHarness for WorkerHarness {
             let guard = self.execution_gate.clone().read_owned().await;
             let mut params = params;
             self.resolve_context(&mut params.context)?;
-            let browser_guard = BrowserTurnGuard {
+            let browser_guard = self.kernel.as_ref().map(|_| BrowserTurnGuard {
                 browser: self.browser.clone(),
                 session_id: params.context.session.session_id.clone(),
                 turn_id: params.context.turn_id.clone(),
-            };
+            });
             let execution = self.execution.start(params).await?;
-            Ok(guard_execution(execution, guard, Some(browser_guard)))
+            Ok(guard_execution(execution, guard, browser_guard))
         })
     }
     fn submit_input(
@@ -148,7 +151,13 @@ impl AgentHarness for WorkerHarness {
         &self,
         params: AgentSessionTitleParams,
     ) -> AgentFuture<'_, AgentResult<Option<AgentSessionTitleResult>>> {
-        Box::pin(self.generate_title(params))
+        Box::pin(async move {
+            if self.kernel.is_some() {
+                self.generate_title(params).await
+            } else {
+                Ok(None)
+            }
+        })
     }
 
     fn form_dream_memory(
@@ -157,6 +166,12 @@ impl AgentHarness for WorkerHarness {
     ) -> AgentFuture<'_, AgentResult<DreamMemoryResult>> {
         Box::pin(async move {
             let _guard = self.execution_gate.clone().read_owned().await;
+            let kernel = self.kernel.as_ref().ok_or_else(|| {
+                talos_error::TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "External Agent sessions do not support Talos Dream Memory",
+                )
+            })?;
             let mut params = params;
             {
                 let config = self.config.read().expect("Worker config lock poisoned");
@@ -174,8 +189,7 @@ impl AgentHarness for WorkerHarness {
             let observed = observation.clone();
             let history = self.history.clone();
             let session = context.clone();
-            let result = self
-                .provider
+            let result = kernel
                 .resources_for(&context)?
                 .form_dream_memory(
                     talos_agent_provider_kernel::KernelDreamMemoryParams {

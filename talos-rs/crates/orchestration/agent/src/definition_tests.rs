@@ -27,7 +27,9 @@ fn loader_resolves_explicit_agent_definition() {
             name: "Reviewer".to_string(),
             enabled: true,
             description: None,
-            provider: Some(AgentProviderConfig::Kernel { kernel }),
+            provider: Some(AgentProviderConfig::Kernel {
+                kernel: Box::new(kernel),
+            }),
         }],
         ..Default::default()
     };

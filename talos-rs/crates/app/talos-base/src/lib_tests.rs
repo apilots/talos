@@ -232,7 +232,7 @@ async fn application_runtime_registers_configured_default_agent() {
         enabled: true,
         description: Some("Review agent".to_string()),
         provider: Some(AgentProviderConfig::Kernel {
-            kernel: config.agent.kernel.clone(),
+            kernel: Box::new(config.agent.kernel.clone()),
         }),
     }];
 
@@ -271,7 +271,7 @@ async fn application_runtime_skips_disabled_agent_definitions() {
             enabled: true,
             description: None,
             provider: Some(AgentProviderConfig::Kernel {
-                kernel: config.agent.kernel.clone(),
+                kernel: Box::new(config.agent.kernel.clone()),
             }),
         },
     ];

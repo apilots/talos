@@ -50,30 +50,34 @@ pub(crate) fn service(
             .into_iter()
             .filter(|definition| definition.enabled)
             .collect::<Vec<_>>();
-        if enabled.len() != providers.len()
-            || enabled
-                .iter()
-                .any(|definition| !providers.iter().any(|(id, _)| id == &definition.id))
+        let previous = talos_agent::AgentDefinitionLoader::load(&current.agent)?
+            .into_iter()
+            .filter(|definition| definition.enabled)
+            .map(|definition| (definition.id, std::mem::discriminant(&definition.provider)))
+            .collect::<std::collections::HashMap<_, _>>();
+        if enabled.len() != previous.len()
+            || enabled.iter().any(|definition| {
+                previous.get(&definition.id) != Some(&std::mem::discriminant(&definition.provider))
+            })
         {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "Agent deployment changes require restarting the Worker",
             ));
         }
-        let kernel_updates = enabled
-            .into_iter()
-            .map(|definition| {
+        let mut kernel_updates = Vec::new();
+        for definition in enabled {
+            if let talos_config::AgentProviderConfig::Kernel { kernel } = definition.provider {
                 let provider = providers
                     .iter()
                     .find(|(id, _)| id == &definition.id)
                     .expect("validated deployment")
                     .1
                     .clone();
-                let talos_config::AgentProviderConfig::Kernel { kernel } = definition.provider;
                 crate::output_logs::validate_policy(&candidate, &kernel)?;
-                Ok((provider, kernel))
-            })
-            .collect::<talos_error::TalosResult<Vec<_>>>()?;
+                kernel_updates.push((provider, *kernel));
+            }
+        }
         crate::create_llm_provider(&candidate)?;
         let update = crate::prepare_mcp(
             &mcp,

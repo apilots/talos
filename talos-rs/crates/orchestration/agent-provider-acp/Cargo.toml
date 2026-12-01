@@ -1,0 +1,31 @@
+[package]
+name = "talos-agent-provider-acp"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Shared ACP stdio implementation for Talos Agent Providers"
+
+[dependencies]
+agent-client-protocol = { version = "=5.6.1", features = ["process", "unstable_protocol_v2"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+talos-fs = { workspace = true }
+talos-agent = { workspace = true }
+talos-agent-api = { workspace = true }
+talos-error = { workspace = true }
+talos-run-control = { workspace = true }
+talos-tools = { workspace = true }
+talos-types = { workspace = true }
+tokio = { workspace = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+agent-protocol = { workspace = true }
+talos-config = { workspace = true }
+talos-store = { workspace = true }
+tempfile = "3.8"
