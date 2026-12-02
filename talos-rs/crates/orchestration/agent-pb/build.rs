@@ -27,6 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Keep the typed automation receipt from inflating its result enum.
         .boxed(".talos.agent.v1.ExecuteAutomationResponse.result")
         // Keep protocol oneof carriers small without changing their wire representation.
+        .boxed(".talos.agent.v1.PendingUserAction.params.external_permission")
         .boxed(".talos.agent.v1.CompactSessionParams.body")
         .boxed(".talos.agent.v1.ConfigRead.value.llm")
         .boxed(".talos.agent.v1.ConfigRead.value.web_search")
