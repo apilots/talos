@@ -391,7 +391,7 @@ exit "${FIXTURE_STATUS}"
         root = E2E / "scenarios"
         cases = runner.select(root, group="01_models")
         self.assertEqual(cases, ["01_models/custom_providers.sh", "01_models/health_and_models.sh",
-                                "01_models/protocol_compatibility.sh"])
+                                "01_models/protocol_compatibility.sh", "01_models/session_fork.sh"])
         for case in cases:
             with self.subTest(case=case):
                 self.assertEqual(runner.select(root, case=case.removesuffix(".sh")), [case])

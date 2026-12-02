@@ -40,6 +40,7 @@ message WorkerRpcCall {
   uint32 response_window = 5;
   // Only reverse resource calls carry this context on their first frame.
   oneof request {
+    ForkSessionHistoryRequest fork_session_history = 134;
     ReadSessionEventsRequest read_session_events = 128;
     ReadExecutionPayloadRequest read_execution_payload = 130;
     ExecuteAutomationRequest execute_automation = 126;
@@ -122,6 +123,7 @@ message WorkerRpcResult {
   uint64 sequence = 2;
   bool completed = 3;
   oneof response {
+    ForkSessionHistoryResponse session_fork = 134;
     ReadSessionEventsResponse session_events = 128;
     ReadExecutionPayloadResponse execution_payload = 130;
     ExecuteAutomationResponse execute_automation = 126;

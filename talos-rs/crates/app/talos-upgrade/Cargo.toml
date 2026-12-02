@@ -26,10 +26,11 @@ talos-store = { workspace = true }
 talos-storage = { workspace = true }
 talos-types = { workspace = true }
 tracing = { workspace = true }
+tokio = { workspace = true }
 
 [dev-dependencies]
+agent-protocol = { workspace = true }
 tempfile = "3"
-tokio = { workspace = true }
 
 [lints]
 workspace = true

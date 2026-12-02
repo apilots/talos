@@ -24,6 +24,7 @@ interface MessageTimelineBlockProps {
   copiedLabel: string;
   copyLabel: string;
   helpfulLabel: string;
+  responseActions?: ReactNode;
   notHelpfulLabel: string;
   pendingUserAction?: PendingUserAction;
   renderUserAction?: (action: PendingUserAction) => ReactNode;
@@ -39,6 +40,7 @@ export function MessageTimelineBlock({
   copiedLabel,
   copyLabel,
   helpfulLabel,
+  responseActions,
   notHelpfulLabel,
   pendingUserAction,
   renderUserAction,
@@ -77,7 +79,7 @@ export function MessageTimelineBlock({
     inputRows.length === 0 && rows.length > 0;
   const waitingForUpdate = activeItems.every((item) => item.kind === "reasoning");
 
-  if (!block.error && items.length === 0) {
+  if (!block.error && items.length === 0 && !responseActions) {
     return null;
   }
 
@@ -155,6 +157,7 @@ export function MessageTimelineBlock({
             helpfulLabel={helpfulLabel}
             key={itemKey}
             notHelpfulLabel={notHelpfulLabel}
+            responseActions={index === answers.length - 1 ? responseActions : undefined}
             variant="response"
           >
             <section
@@ -175,6 +178,7 @@ export function MessageTimelineBlock({
           </CopyableBlock>
         );
       })}
+      {answers.length === 0 && responseActions ? <div className="px-1">{responseActions}</div> : null}
       {block.error ? (
         <div role="alert" className="flex items-start gap-2 px-1 py-2 text-sm leading-6 text-danger">
           <TriangleAlert aria-hidden="true" className="mt-1 shrink-0" size={14} />

@@ -327,7 +327,7 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
             source_turn.as_deref(),
             Some(active.active_turn.identity.turn_id.as_str())
         );
-        let terminal = "SELECT event_json FROM agent_events WHERE session_id=? AND turn_id=? AND json_extract(settlement_json,'$.type')='finished'";
+        let terminal = "SELECT event_kind FROM agent_events WHERE session_id=? AND turn_id=? AND json_extract(settlement_json,'$.type')='finished'";
         assert!(source
             .query(terminal, &[&session, &active.active_turn.identity.turn_id])
             .await
@@ -340,25 +340,21 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
         .unwrap();
         let finished = tokio::time::timeout(Duration::from_secs(30), async {
             loop {
-                if let Some(raw) = source
+                if let Some(kind) = source
                     .query(terminal, &[&session, &active.active_turn.identity.turn_id])
                     .await
                     .unwrap()
                     .first()
-                    .and_then(|row| row.get_string("event_json"))
+                    .and_then(|row| row.get_string("event_kind"))
                 {
-                    break serde_json::from_str::<talos_agent_api::AgentEvent>(&raw).unwrap();
+                    break kind;
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         })
         .await
         .expect("independent Worker must finish its admitted Turn after management shutdown");
-        assert_eq!(finished.identity, active.active_turn.identity);
-        assert!(matches!(
-            finished.payload,
-            talos_agent_api::AgentEventPayload::TurnCompleted(_)
-        ));
+        assert_eq!(finished, "turnCompleted");
         assert_eq!(
             runtime
                 .host

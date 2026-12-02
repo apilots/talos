@@ -163,7 +163,7 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
     queue.add("s1", test_user_input("next")).unwrap();
     let active = store.get_agent_active_turn("s1").await.unwrap().unwrap();
     service
-        .recover_active_turn(test_session(), active)
+        .recover_active_turn(test_session(), active, /*dispatch*/ true)
         .await
         .unwrap();
     wait_for_stream_requests(execution.as_ref(), 1).await;
@@ -547,7 +547,7 @@ async fn automation_settlement_warning_preserves_usage_cleanup_and_queued_work()
         .unwrap();
     let active = store.get_agent_active_turn("s1").await.unwrap().unwrap();
     service
-        .recover_active_turn(test_session(), active)
+        .recover_active_turn(test_session(), active, /*dispatch*/ true)
         .await
         .unwrap();
     wait_for_stream_requests(execution.as_ref(), 1).await;

@@ -261,6 +261,60 @@ impl SessionService {
         Ok(record)
     }
 
+    pub(crate) async fn publish_fork_worker_copy(
+        &self,
+        binding: &SessionRecord,
+        source_id: &str,
+        child_exists: bool,
+        child_id: &str,
+        turn: String,
+    ) -> TalosResult<(SessionRecord, i64)> {
+        let scope = self.build_agent_session_context(binding).await?;
+        let target = agent_protocol::AgentSessionContext {
+            session_id: child_id.into(),
+            ..scope.clone()
+        };
+        let worker = self.coordinator.session_harness(&scope).await?;
+        let copied_through = worker
+            .fork_session_history(agent_protocol::AgentSessionForkParams {
+                source: agent_protocol::AgentSessionContext {
+                    session_id: source_id.into(),
+                    ..scope.clone()
+                },
+                target,
+                at_turn_id: turn,
+            })
+            .await?;
+        if child_exists {
+            return Ok((binding.clone(), copied_through));
+        }
+        if copied_through <= 0 {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::Conflict,
+                "The Worker did not publish a completed Fork prefix.",
+            ));
+        }
+        let mut child = binding.clone();
+        child.id = child_id.into();
+        child.tree_identity = SessionTreeIdentity::Primary;
+        child.channel_id = None;
+        child.thread_id = None;
+        child.created_at = chrono::Utc::now()
+            .timestamp_millis()
+            .try_into()
+            .map_err(|_| TalosError::internal("System time precedes Session creation."))?;
+        child.last_activity = child.created_at;
+        child.message_count = 0;
+        child.latest_turn_seq = 0;
+        child.memory_processed_until_event_seq = 0;
+        child.usage = Default::default();
+        child.pinned = false;
+        self.session_store
+            .insert_session_with_fork_boundary(&child, &scope.workspace.user_id, copied_through)
+            .await?;
+        Ok((child, copied_through))
+    }
+
     pub(crate) async fn active_session_ids(
         &self,
         session_ids: &[String],

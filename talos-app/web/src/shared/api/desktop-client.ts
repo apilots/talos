@@ -120,6 +120,8 @@ export function createDesktopTalosClient(
         client.compactSession(request),
       clear: (request: Parameters<TalosWebClient["sessions"]["clear"]>[0]) =>
         client.clearSession(request),
+      fork: (request: Parameters<TalosWebClient["sessions"]["fork"]>[0]) =>
+        client.forkSession(request),
       activeTurn: (request: Parameters<TalosWebClient["sessions"]["activeTurn"]>[0]) =>
         client.getActiveTurn(request),
       history: (

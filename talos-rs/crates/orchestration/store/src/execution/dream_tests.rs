@@ -117,7 +117,7 @@ async fn dream_usage_replays_after_restart_and_is_isolated_by_session_generation
         .await
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
-    reopened.clear(&session()).await.unwrap();
+    reopened.clear(&session(), 0).await.unwrap();
     assert!(reopened
         .read_dream_formation(&DreamMemoryParams {
             session: session(),

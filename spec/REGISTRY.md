@@ -8,7 +8,7 @@ This file owns spec ID allocation. Update it in the same change that creates, ar
 | --- | ---: |
 | `feat` | 064 |
 | `fix` | 014 |
-| `refactor` | 048 |
+| `refactor` | 049 |
 | `docs` | 001 |
 
 ## Active Specs
@@ -17,6 +17,7 @@ This file owns spec ID allocation. Update it in the same change that creates, ar
 | --- | --- | --- |
 | feat-063 | [Session file access and composer placement](feat-063-session-preview-and-composer/design.md) | active |
 | feat-062 | [Worker outbound WebSocket](feat-062-worker-outbound-websocket/design.md) | implemented |
+| refactor-048 | [Worker Turn JSONL and Session Fork](refactor-048-incremental-session-history/design.md) | draft |
 | refactor-047 | [Embedded Worker library calls](refactor-047-embedded-worker-library/design.md) | implemented |
 | refactor-046 | [Talos 产品架构与数据归属](refactor-046-worker-session-execution/design.md) | draft |
 | feat-061 | [Worker tool PATH resolution](feat-061-worker-tool-path/design.md) | draft |

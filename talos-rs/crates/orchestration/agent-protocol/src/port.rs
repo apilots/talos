@@ -18,6 +18,19 @@ pub type AgentFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// bounded Provider lifecycle. They must not own product persistence, queues,
 /// complete Session aggregates, transport DTOs, or Provider-native APIs.
 pub trait AgentHarness: Send + Sync {
+    /// Copy a Session's completed prefix into a separately owned Worker Session.
+    fn fork_session_history(
+        &self,
+        _params: crate::AgentSessionForkParams,
+    ) -> AgentFuture<'_, AgentResult<i64>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Worker Session Fork is unavailable.",
+            ))
+        })
+    }
+
     /// Read already committed execution facts. Every transport preserves the
     /// same authorization, generation, byte and record limits.
     fn read_session_events(

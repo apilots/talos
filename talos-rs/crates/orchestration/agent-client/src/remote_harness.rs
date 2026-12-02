@@ -36,6 +36,35 @@ impl AgentHarness for RemoteAgentClient {
         })
     }
 
+    fn fork_session_history(
+        &self,
+        params: agent_protocol::AgentSessionForkParams,
+    ) -> AgentFuture<'_, AgentResult<i64>> {
+        Box::pin(async move {
+            self.check_agent(&params.source.agent_id)?;
+            let caller = self.execution_caller(&params.source, None, None);
+            let request = pb::ForkSessionHistoryRequest {
+                auth: Some(node_pb::encode_auth(self.auth.clone())),
+                caller: Some(caller),
+                params: Some(agent_protocol::session_fork_pb::encode_params(params)),
+            };
+            let wait = Duration::from_secs(300);
+            let response = rpc_response(
+                self.transport
+                    .fork_session_history(rpc_request(request, wait)),
+                wait,
+            )
+            .await?
+            .into_inner();
+            match response.result.ok_or_else(invalid_response)? {
+                pb::fork_session_history_response::Result::CopiedThrough(offset) => Ok(offset),
+                pb::fork_session_history_response::Result::Failure(error) => {
+                    Err(error_pb::decode_failure(error)?)
+                }
+            }
+        })
+    }
+
     fn read_execution_payload(
         &self,
         params: agent_protocol::AgentExecutionPayloadParams,

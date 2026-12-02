@@ -42,35 +42,71 @@ async fn maximum_execution_event_can_be_paged_and_overflow_is_rejected_atomicall
             text: "x".repeat(agent_protocol::MAX_EXECUTION_EVENT_BYTES - overhead),
         },
     );
+    let mut started = message.clone();
+    started.blocks.clear();
+    started.status = AgentMessageStatus::InProgress;
+    started.completed_at = None;
+    let mut running_block = message.blocks[0].clone();
+    running_block.status = talos_agent_api::AgentMessageBlockStatus::Running;
+    running_block.completed_at = None;
     store
         .append(
             &session(),
-            vec![event(
-                2,
-                AgentEventPayload::MessageCompleted(message.clone()),
-            )],
-            &checkpoint(2),
+            vec![
+                event(
+                    2,
+                    AgentEventPayload::MessageStarted(talos_agent_api::AgentMessageStarted {
+                        message: started,
+                    }),
+                ),
+                event(
+                    3,
+                    AgentEventPayload::MessageBlockStarted(
+                        talos_agent_api::AgentMessageBlockStarted {
+                            message_id: message.message_id.clone(),
+                            block: running_block,
+                        },
+                    ),
+                ),
+                event(
+                    4,
+                    AgentEventPayload::MessageBlockCompleted(
+                        talos_agent_api::AgentMessageBlockCompleted {
+                            message_id: message.message_id.clone(),
+                            block: message.blocks[0].clone(),
+                        },
+                    ),
+                ),
+                event(5, AgentEventPayload::MessageCompleted(message.clone())),
+            ],
+            &checkpoint(5),
             None,
         )
         .await
         .unwrap();
-    let first = store
-        .read_events(AgentSessionEventsParams {
-            session: session(),
-            after_cursor: None,
-            limit: 1,
-        })
-        .await
-        .unwrap();
+    let mut before = None;
+    for _ in 0..4 {
+        let page = store
+            .read_events(AgentSessionEventsParams {
+                session: session(),
+                after_cursor: before,
+                limit: 1,
+            })
+            .await
+            .unwrap();
+        assert_eq!(page.events.len(), 1);
+        before = Some(page.next_cursor);
+    }
+    let before = before.unwrap();
     let page = store
         .read_events(AgentSessionEventsParams {
             session: session(),
-            after_cursor: Some(first.next_cursor.clone()),
+            after_cursor: Some(before.clone()),
             limit: 1,
         })
         .await
         .unwrap();
-    assert!(page.next_cursor.offset > first.next_cursor.offset);
+    assert!(page.next_cursor.offset > before.offset);
     assert_eq!(page.events.len(), 1);
     assert!(!page.has_more);
     let decoded = agent_protocol::execution_events_pb::decode_page(
@@ -89,8 +125,8 @@ async fn maximum_execution_event_can_be_paged_and_overflow_is_rejected_atomicall
     let error = store
         .append(
             &session(),
-            vec![event(3, AgentEventPayload::MessageCompleted(message))],
-            &checkpoint(3),
+            vec![event(6, AgentEventPayload::MessageCompleted(message))],
+            &checkpoint(6),
             None,
         )
         .await
@@ -113,7 +149,7 @@ async fn maximum_execution_event_can_be_paged_and_overflow_is_rejected_atomicall
             .unwrap()
             .unwrap()
             .last_sequence,
-        2
+        5
     );
 }
 

@@ -35,16 +35,16 @@ use talos_types::{
     ProjectPatchResponse, ProjectReadRequest, ProjectReadResponse, RecoverTimelineRequest,
     RetryTurnRequest, SessionActiveTurnRequest, SessionClearRequest, SessionClearResponse,
     SessionCloseRequest, SessionCloseResponse, SessionCompactRequest, SessionCompactResponse,
-    SessionDeleteRequest, SessionDeleteResponse, SessionGetRequest, SessionGetResponse,
-    SessionHistoryRequest, SessionListRequest, SessionListResponse, SessionPatchRequest,
-    SessionRebuildViewRequest, SessionRebuildViewResponse, SessionUpdateResponse,
-    SkillsListRequest, SkillsListResponse, SkillsReadRequest, SkillsReadResponse,
-    SkillsRefreshRequest, SkillsResolveRequest, SkillsResolveResponse, SkillsSuggestRequest,
-    SkillsSuggestResponse, StartTurnRequest, StartTurnResponse, SubscribeTimelineRequest,
-    SubscribeTimelineResponse, UserCurrentRequest, UserCurrentResponse, WorkspaceDocListRequest,
-    WorkspaceDocListResponse, WorkspaceDocReadRequest, WorkspaceDocReadResponse,
-    WorkspaceDocWriteRequest, WorkspaceDocWriteResponse, WorkspaceInfoRequest,
-    WorkspaceInfoResponse,
+    SessionDeleteRequest, SessionDeleteResponse, SessionForkRequest, SessionGetRequest,
+    SessionGetResponse, SessionHistoryRequest, SessionInfo, SessionListRequest,
+    SessionListResponse, SessionPatchRequest, SessionRebuildViewRequest,
+    SessionRebuildViewResponse, SessionUpdateResponse, SkillsListRequest, SkillsListResponse,
+    SkillsReadRequest, SkillsReadResponse, SkillsRefreshRequest, SkillsResolveRequest,
+    SkillsResolveResponse, SkillsSuggestRequest, SkillsSuggestResponse, StartTurnRequest,
+    StartTurnResponse, SubscribeTimelineRequest, SubscribeTimelineResponse, UserCurrentRequest,
+    UserCurrentResponse, WorkspaceDocListRequest, WorkspaceDocListResponse,
+    WorkspaceDocReadRequest, WorkspaceDocReadResponse, WorkspaceDocWriteRequest,
+    WorkspaceDocWriteResponse, WorkspaceInfoRequest, WorkspaceInfoResponse,
 };
 
 #[async_trait]
@@ -343,6 +343,12 @@ pub trait Gateway: Send + Sync {
         actor: &Actor,
         request: SessionClearRequest,
     ) -> TalosResult<SessionClearResponse>;
+
+    async fn fork_session(
+        &self,
+        actor: &Actor,
+        request: SessionForkRequest,
+    ) -> TalosResult<SessionInfo>;
 
     async fn rebuild_session_view(
         &self,

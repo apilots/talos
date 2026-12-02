@@ -7,6 +7,14 @@ use talos_store::session::WorkerProjectionParams;
 
 impl AgentExecutionDriver {
     pub(crate) async fn project_worker(&self, session: &AgentSessionContext) -> TalosResult<()> {
+        self.project_worker_through(session, None).await
+    }
+
+    pub(crate) async fn project_worker_through(
+        &self,
+        session: &AgentSessionContext,
+        cutoff: Option<i64>,
+    ) -> TalosResult<()> {
         let record = self
             .sessions
             .load_record(&session.session_id)
@@ -19,7 +27,10 @@ impl AgentExecutionDriver {
                 .execution_store
                 .worker_event_cursor(&session.session_id)
                 .await?;
-            let page = self
+            if cutoff.is_some_and(|end| after.as_ref().map_or(0, |cursor| cursor.offset) >= end) {
+                return Ok(());
+            }
+            let mut page = self
                 .coordinator
                 .read_session_events(AgentSessionEventsParams {
                     session: session.clone(),
@@ -27,6 +38,18 @@ impl AgentExecutionDriver {
                     limit: agent_protocol::MAX_EXECUTION_PAGE_EVENTS,
                 })
                 .await?;
+            if let Some(end) = cutoff {
+                page.events.retain(|fact| fact.cursor.offset <= end);
+                let last = page.events.last().ok_or_else(|| {
+                    TalosError::new(
+                        ErrorCode::Conflict,
+                        "Worker replay ended before the copied Fork boundary.",
+                    )
+                })?;
+                page.next_cursor = last.cursor.clone();
+                page.has_more = page.next_cursor.offset < end;
+                page.active_turn = None;
+            }
             let more = page.has_more;
             let commit = self
                 .execution_store

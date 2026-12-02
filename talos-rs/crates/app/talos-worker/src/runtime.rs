@@ -78,15 +78,24 @@ impl TalosWorker {
                     )
                 })?,
         );
-        let execution_store = Arc::new(
-            talos_store::execution::WorkerExecutionStore::open(
-                &config
-                    .talos_paths()
-                    .data_dir
-                    .join("worker/execution.sqlite"),
-            )
-            .await?,
-        );
+        let execution_path = config
+            .talos_paths()
+            .data_dir
+            .join("worker/execution.sqlite");
+        let startup_namespace = execution_namespace.clone();
+        let execution_store = tokio::spawn(async move {
+            let _namespace = startup_namespace;
+            talos_upgrade::run_worker_execution_upgrade(&execution_path).await?;
+            let store = Arc::new(
+                talos_store::execution::WorkerExecutionStore::open(&execution_path).await?,
+            );
+            store.recover_turn_logs().await?;
+            Ok::<_, talos_error::TalosError>(store)
+        })
+        .await
+        .map_err(|error| {
+            talos_error::TalosError::internal_with_source("Initialize Worker history.", error)
+        })??;
         let worktrees = Arc::new(talos_service::WorkerWorktreeService::new(
             execution_store.clone(),
             config.talos_paths().talos_home.clone(),

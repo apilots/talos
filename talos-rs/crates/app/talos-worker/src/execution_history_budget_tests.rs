@@ -82,26 +82,20 @@ async fn compaction_budget_reloads_the_real_source_before_future_tool_outputs() 
     extra.message_id = "future-tool-result".into();
     extra.blocks[0].block_id = "future-result".into();
     checkpoint.messages.push(extra.clone());
-    checkpoint.last_sequence = 5;
+    let mut events = completed_message_events(&identity, &extra, checkpoint.last_sequence);
+    checkpoint.last_sequence = events.last().unwrap().sequence + 1;
+    events.push(AgentEvent {
+        identity: identity.clone(),
+        sequence: checkpoint.last_sequence,
+        occurred_at: 1,
+        payload: AgentEventPayload::TurnCompleted(AgentTurnCompleted {
+            stop_reason: AgentStopReason::EndTurn,
+        }),
+    });
     store
         .append(
             &session,
-            vec![
-                AgentEvent {
-                    identity: identity.clone(),
-                    sequence: 4,
-                    occurred_at: 1,
-                    payload: AgentEventPayload::MessageCompleted(extra),
-                },
-                AgentEvent {
-                    identity,
-                    sequence: 5,
-                    occurred_at: 1,
-                    payload: AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                        stop_reason: AgentStopReason::EndTurn,
-                    }),
-                },
-            ],
+            events,
             &checkpoint,
             Some(AgentExecutionSettlement::Finished {
                 memory_usage: vec![],
@@ -110,6 +104,16 @@ async fn compaction_budget_reloads_the_real_source_before_future_tool_outputs() 
         )
         .await
         .unwrap();
+    let positions = store
+        .history_messages(&identity, Some(0), 3, MAX_LOCAL_HISTORY_BYTES)
+        .await
+        .unwrap()
+        .message_event_sequences;
+    let terminal_offset = store
+        .terminal_events(&session.session_id, None, 1)
+        .await
+        .unwrap()[0]
+        .0 as u64;
     let history = WorkerExecutionHistory(store.clone());
     let artifacts = Arc::new(talos_agent_provider_kernel::FileKernelSessionArtifactStore);
     let source = talos_agent_provider_kernel::KernelSessionPromptContextSource::new(
@@ -152,8 +156,18 @@ async fn compaction_budget_reloads_the_real_source_before_future_tool_outputs() 
         .unwrap();
         covered.push(result.covers_until_seq);
     }
-    assert_eq!(covered, vec![Some(2), Some(3), Some(5)]);
-    assert_eq!(store.memory_progress(&session.session_id).await.unwrap(), 5);
+    assert_eq!(
+        covered,
+        vec![
+            Some(positions[0].1 as u64),
+            Some(positions[1].1 as u64),
+            Some(terminal_offset)
+        ],
+    );
+    assert_eq!(
+        store.memory_progress(&session.session_id).await.unwrap(),
+        terminal_offset
+    );
     let requests = model.0.lock().unwrap();
     assert_eq!(requests.len(), 3);
     assert!(!requests[0].messages[1]

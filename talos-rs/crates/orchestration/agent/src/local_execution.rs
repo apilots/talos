@@ -667,7 +667,7 @@ impl AgentHarness for LocalExecutionHarness {
                     && state.history_cursor.completed_turn_id.is_none()
                     && state.active_turn.is_none()
                 {
-                    return Ok(());
+                    return self.store.reclaim_cleared_log(&session).await;
                 }
                 if state.history_cursor.history_generation != expected.history_generation {
                     return Err(TalosError::new(
@@ -676,8 +676,9 @@ impl AgentHarness for LocalExecutionHarness {
                     ));
                 }
             }
+            let generation = expected.history_generation;
             self.inner.clear_session(session.clone(), expected).await?;
-            self.store.clear(&session).await
+            self.store.clear(&session, generation).await
         })
     }
     fn retire_session(
@@ -687,7 +688,7 @@ impl AgentHarness for LocalExecutionHarness {
     ) -> AgentFuture<'_, AgentResult<()>> {
         Box::pin(async move {
             if self.store.is_retired(&session.session_id).await? {
-                return Ok(());
+                return self.store.reclaim_cleared_log(&session).await;
             }
             self.inner
                 .clear_session(session.clone(), expected.clone())

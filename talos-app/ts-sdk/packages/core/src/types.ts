@@ -278,6 +278,7 @@ export type {
   SendMessageResult,
   SessionActiveTurnRequest,
   SessionClearRequest,
+  SessionForkRequest,
   SessionRebuildViewRequest,
   SessionClearResponse,
   SessionRebuildViewResponse,

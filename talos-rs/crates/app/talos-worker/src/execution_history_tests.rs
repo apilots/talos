@@ -9,6 +9,46 @@ use talos_agent_api::{
     AgentTurnRef, AgentTurnStarted, AgentUserContent,
 };
 
+fn completed_message_events(
+    identity: &AgentTurnRef,
+    message: &AgentMessage,
+    after_sequence: u64,
+) -> Vec<AgentEvent> {
+    let mut started = message.clone();
+    started.status = AgentMessageStatus::InProgress;
+    started.completed_at = None;
+    started.blocks.clear();
+    let mut payloads = vec![AgentEventPayload::MessageStarted(
+        talos_agent_api::AgentMessageStarted { message: started },
+    )];
+    for block in &message.blocks {
+        let mut started = block.clone();
+        started.status = AgentMessageBlockStatus::Running;
+        started.completed_at = None;
+        payloads.extend([
+            AgentEventPayload::MessageBlockStarted(talos_agent_api::AgentMessageBlockStarted {
+                message_id: message.message_id.clone(),
+                block: started,
+            }),
+            AgentEventPayload::MessageBlockCompleted(talos_agent_api::AgentMessageBlockCompleted {
+                message_id: message.message_id.clone(),
+                block: block.clone(),
+            }),
+        ]);
+    }
+    payloads.push(AgentEventPayload::MessageCompleted(message.clone()));
+    payloads
+        .into_iter()
+        .enumerate()
+        .map(|(index, payload)| AgentEvent {
+            identity: identity.clone(),
+            sequence: after_sequence + index as u64 + 1,
+            occurred_at: message.created_at,
+            payload,
+        })
+        .collect()
+}
+
 pub(crate) async fn admit_turn(
     store: &WorkerExecutionStore,
     scope: &AgentSessionContext,
@@ -43,7 +83,7 @@ pub(crate) async fn admit_turn(
         }),
     };
     let mut checkpoint = AgentRunCheckpoint {
-        last_sequence: 3,
+        last_sequence: 1,
         messages: vec![
             message.clone(),
             AgentMessage {
@@ -74,41 +114,32 @@ pub(crate) async fn admit_turn(
         ],
         metrics: AgentRunMetrics::default(),
     };
+    let mut events = vec![AgentEvent {
+        identity: identity.clone(),
+        sequence: 1,
+        occurred_at: 1,
+        payload: AgentEventPayload::TurnStarted(AgentTurnStarted {}),
+    }];
+    for message in &checkpoint.messages {
+        events.extend(completed_message_events(
+            &identity,
+            message,
+            checkpoint.last_sequence,
+        ));
+        checkpoint.last_sequence = events.last().unwrap().sequence;
+    }
     store
-        .admit(
-            scope,
-            &command,
-            std::iter::once(AgentEvent {
-                identity: identity.clone(),
-                sequence: 1,
-                occurred_at: 1,
-                payload: AgentEventPayload::TurnStarted(AgentTurnStarted {}),
-            })
-            .chain(
-                checkpoint
-                    .messages
-                    .iter()
-                    .enumerate()
-                    .map(|(index, message)| AgentEvent {
-                        identity: identity.clone(),
-                        sequence: index as u64 + 2,
-                        occurred_at: 1,
-                        payload: AgentEventPayload::MessageCompleted(message.clone()),
-                    }),
-            )
-            .collect(),
-            &checkpoint,
-        )
+        .admit(scope, &command, events, &checkpoint)
         .await
         .unwrap();
     if terminal {
-        checkpoint.last_sequence = 4;
+        checkpoint.last_sequence += 1;
         store
             .append(
                 scope,
                 vec![AgentEvent {
                     identity,
-                    sequence: 4,
+                    sequence: checkpoint.last_sequence,
                     occurred_at: 2,
                     payload: AgentEventPayload::TurnCompleted(AgentTurnCompleted {
                         stop_reason: AgentStopReason::EndTurn,
@@ -286,13 +317,12 @@ async fn oversized_persisted_turn_remains_readable_in_local_windows() {
         let mut message = template.clone();
         message.message_id = format!("large-message-{index}");
         checkpoint.messages.push(message.clone());
-        checkpoint.last_sequence += 1;
-        events.push(AgentEvent {
-            identity: identity.clone(),
-            sequence: checkpoint.last_sequence,
-            occurred_at: 2,
-            payload: AgentEventPayload::MessageCompleted(message),
-        });
+        events.extend(completed_message_events(
+            &identity,
+            &message,
+            checkpoint.last_sequence,
+        ));
+        checkpoint.last_sequence = events.last().unwrap().sequence;
     }
     checkpoint.last_sequence += 1;
     events.push(AgentEvent {

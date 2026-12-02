@@ -8,8 +8,8 @@ use talos_agent_api::SessionHistoryResponse;
 use talos_auth::RequestIdentity;
 use talos_types::{
     SessionClearRequest, SessionCloseRequest, SessionCloseResponse, SessionCompactRequest,
-    SessionDeleteRequest, SessionGetRequest, SessionHistoryRequest, SessionListRequest,
-    SessionPatchRequest, SessionRebuildViewRequest,
+    SessionDeleteRequest, SessionForkRequest, SessionGetRequest, SessionHistoryRequest,
+    SessionListRequest, SessionPatchRequest, SessionRebuildViewRequest,
 };
 
 use super::access::shared_actor;
@@ -140,6 +140,26 @@ pub(super) async fn clear_session_handler(
     let session = state
         .gateway
         .clear_session(&shared_actor(&actor.0), SessionClearRequest { session_id })
+        .await
+        .map_err(ApiError::from_talos_error)?;
+    Ok(api_success(session))
+}
+
+pub(super) async fn fork_session_handler(
+    State(state): State<Arc<HttpApiState>>,
+    actor: axum::extract::Extension<RequestIdentity>,
+    Path(session_id): Path<String>,
+    Json(request): Json<SessionForkRequest>,
+) -> Result<JsonResponse<talos_types::SessionInfo>, ApiError> {
+    if request.session_id != session_id {
+        return Err(ApiError::from_talos_error(talos_error::TalosError::new(
+            talos_error::ErrorCode::InvalidRequest,
+            "Fork Session identity does not match the route.",
+        )));
+    }
+    let session = state
+        .gateway
+        .fork_session(&shared_actor(&actor.0), request)
         .await
         .map_err(ApiError::from_talos_error)?;
     Ok(api_success(session))

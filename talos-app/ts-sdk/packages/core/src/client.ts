@@ -113,6 +113,8 @@ import type {
   SkillsSuggestResponse,
   SessionPatchRequest,
   SessionClearRequest,
+  SessionForkRequest,
+  SessionInfo,
   SessionRebuildViewRequest,
   SessionCompactResponse,
   SessionCompactRequest,
@@ -461,6 +463,10 @@ export class TalosClient {
       }),
     clearById: (sessionId: string): Promise<SessionClearResponse> =>
       this.sessions.clear({ sessionId }),
+    fork: (request: SessionForkRequest) =>
+      this.http.request<SessionInfo>(this.url(`/v1/sessions/${encodeURIComponent(request.sessionId)}/fork`), {
+        method: "POST", body: JSON.stringify(request),
+      }),
     rebuildView: (request: SessionRebuildViewRequest) =>
       this.http.request<SessionRebuildViewResponse>(this.url(`/v1/sessions/${request.sessionId}/rebuild-view`), {
         method: "POST",

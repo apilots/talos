@@ -229,8 +229,18 @@ def paged_history_profile(browser, origin):
     page.route('https://fonts.googleapis.com/**', lambda route: route.abort())
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
+    stream_opened = threading.Event()
+    page.on('response', lambda response: stream_opened.set()
+            if urlparse(response.url).path.endswith(('/events', '/paged')) else None)
     try:
-        page.goto(origin + '/sessions/' + PAGED)
+        # Finish the open-time state read before measuring steady-state delivery.
+        with page.expect_request(lambda request: PAGED in request.url
+                                 and urlparse(request.url).path.endswith('/active-turn')
+                                 and stream_opened.is_set()) as opened_state:
+            page.goto(origin + '/sessions/' + PAGED)
+        response = opened_state.value.response()
+        assert response is not None and response.ok
+        response.finished()
         anchors = page.locator('[data-history-anchor]')
         expect(anchors).to_have_count(20)
         assert fixture.history_requests == [None], fixture.history_requests

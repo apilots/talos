@@ -14,9 +14,14 @@ mod history;
 mod read;
 mod session_title;
 pub(crate) mod supplement_merge;
+mod turn;
 mod worktree;
 mod write;
+pub use turn::{RecordRange, TurnLog};
 pub use worktree::{WorktreeOperationRecord, WorktreeRemoval};
+
+/// First Worker execution schema with JSONL bodies.
+pub const TURN_LOG_SCHEMA_VERSION: i64 = 8;
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./src/execution/migrations/sqlite");
 
@@ -25,6 +30,8 @@ static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./src/execution/migra
 #[derive(Clone)]
 pub struct WorkerExecutionStore {
     pool: SqlitePool,
+    turn_log: turn::TurnLog,
+    session_gates: turn::events::SessionGates,
 }
 
 impl WorkerExecutionStore {
@@ -46,10 +53,35 @@ impl WorkerExecutionStore {
             )
             .await
             .map_err(database_error)?;
+        let has_ledger: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='_sqlx_migrations')",
+        )
+        .fetch_one(&pool)
+        .await
+        .map_err(database_error)?;
+        if has_ledger {
+            let published: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version >= ? AND success)",
+            )
+            .bind(TURN_LOG_SCHEMA_VERSION)
+            .fetch_one(&pool)
+            .await
+            .map_err(database_error)?;
+            if !published {
+                return Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "Run Worker Upgrade before opening this execution database.",
+                ));
+            }
+        }
         MIGRATOR.run(&pool).await.map_err(|error| {
             TalosError::internal_with_source("Initialize Worker execution storage.", error)
         })?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            turn_log: turn::TurnLog::new(path),
+            session_gates: Default::default(),
+        })
     }
 
     async fn binding(

@@ -12,7 +12,6 @@ mod event_sink;
 mod harness;
 mod history;
 mod provider;
-mod reducer;
 mod rpc;
 mod session_owner;
 
@@ -20,6 +19,7 @@ use std::sync::Arc;
 
 use harness::Harness;
 
+pub use agent_protocol::AgentEventReducer;
 pub use agent_protocol::{
     AgentAdmission, AgentAdmissionPermit, AgentCapabilities, AgentContext, AgentFuture,
     AgentHarness, AgentInputParams, AgentInterruptParams, AgentProgressEventReceiver, AgentResult,
@@ -39,7 +39,6 @@ pub use provider::{
     SessionCompactionResult, SessionTurnInputDelivery, SessionTurnInputReceiver, SessionTurnParams,
     SessionTurnResult,
 };
-pub use reducer::AgentEventReducer;
 pub use rpc::{AgentHarnessRpcAdapter, AgentInvocationResourceBinder};
 pub use session_owner::{SessionHold, SessionLease, SessionOwner};
 

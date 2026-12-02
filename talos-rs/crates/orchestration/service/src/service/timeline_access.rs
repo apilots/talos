@@ -65,7 +65,7 @@ impl TalosService {
         {
             return Ok(());
         }
-        if let Err(error) = self.turns.reconcile_worker_events(&session.id).await {
+        if let Err(error) = self.turns.refresh_worker_state(session).await {
             if error.is_code(talos_error::ErrorCode::ServiceUnavailable)
                 || error.is_code(talos_error::ErrorCode::Timeout)
             {
@@ -77,9 +77,7 @@ impl TalosService {
         }
         if let Some(active) = self.turns.canonical_active_turn(&session.id).await? {
             if !self.turns.is_turn_execution_active(&active.identity) {
-                self.turns
-                    .recover_active_turn(session.clone(), active)
-                    .await?;
+                self.turns.observe_active_turn(session).await?;
             }
         }
         if let Err(error) = self.reconcile_session_goal(&session.id).await {

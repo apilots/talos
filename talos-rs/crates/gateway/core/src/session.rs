@@ -4,12 +4,13 @@ use talos_service::Actor;
 use talos_types::{
     SessionActiveTurnRequest, SessionClearRequest, SessionClearResponse, SessionCloseRequest,
     SessionCloseResponse, SessionCompactRequest, SessionCompactResponse, SessionDeleteRequest,
-    SessionDeleteResponse, SessionGetRequest, SessionGetResponse, SessionHistoryRequest,
-    SessionListRequest, SessionListResponse, SessionPatchRequest, SessionRebuildViewRequest,
-    SessionRebuildViewResponse, SessionUpdateResponse,
+    SessionDeleteResponse, SessionForkRequest, SessionGetRequest, SessionGetResponse,
+    SessionHistoryRequest, SessionInfo, SessionListRequest, SessionListResponse,
+    SessionPatchRequest, SessionRebuildViewRequest, SessionRebuildViewResponse,
+    SessionUpdateResponse,
 };
 
-use crate::gateway_service::{require_non_empty, ServiceGateway};
+use crate::{require_non_empty, ServiceGateway};
 
 impl ServiceGateway {
     pub(crate) async fn list_sessions(
@@ -105,6 +106,17 @@ impl ServiceGateway {
             .clear_session(actor, &request.session_id)
             .await?;
         Ok(SessionClearResponse { session })
+    }
+
+    pub(crate) async fn fork_session(
+        &self,
+        actor: &Actor,
+        request: SessionForkRequest,
+    ) -> TalosResult<SessionInfo> {
+        require_non_empty(&request.session_id, "Session ID")?;
+        require_non_empty(&request.at_turn_id, "Turn ID")?;
+        require_non_empty(&request.request_id, "Fork request ID")?;
+        self.service.fork_session(actor, request).await
     }
 
     pub(crate) async fn rebuild_session_view(

@@ -4,6 +4,32 @@ use super::*;
 
 #[tonic::async_trait]
 impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
+    async fn fork_session_history(
+        &self,
+        request: Request<pb::ForkSessionHistoryRequest>,
+    ) -> Result<Response<pb::ForkSessionHistoryResponse>, Status> {
+        let request = request.into_inner();
+        let result = async {
+            let auth = node_pb::decode_auth(request.auth)?;
+            self.authorize(&auth)?;
+            let params = agent_protocol::session_fork_pb::decode_params(
+                request.params,
+                &self.config.read().expect("Worker config lock"),
+            )?;
+            self.coordinator_id(request.caller.as_ref(), &params.source)?;
+            self.harness(&params.source.agent_id)?
+                .fork_session_history(params)
+                .await
+        }
+        .await;
+        Ok(Response::new(pb::ForkSessionHistoryResponse {
+            result: Some(match result {
+                Ok(offset) => pb::fork_session_history_response::Result::CopiedThrough(offset),
+                Err(error) => pb::fork_session_history_response::Result::Failure(failure(&error)),
+            }),
+        }))
+    }
+
     async fn read_execution_payload(
         &self,
         request: Request<pb::ReadExecutionPayloadRequest>,
@@ -185,9 +211,14 @@ impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
             .await
             .map_err(status_from_error)?
         {
-            return Ok(Response::new(empty_response(
-                self.finish_clear(&params, &harness).await,
-            )));
+            let result = async {
+                harness
+                    .clear_session(params.clone(), expected_history_cursor)
+                    .await?;
+                self.finish_clear(&params, &harness).await
+            }
+            .await;
+            return Ok(Response::new(empty_response(result)));
         }
         let (_ownership, _reservation, harness) = self
             .prepare_maintenance(&params, peer, &expected_history_cursor)

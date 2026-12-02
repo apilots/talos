@@ -9,6 +9,7 @@ export function CopyableBlock({
   copyText,
   helpfulLabel,
   notHelpfulLabel,
+  responseActions,
   responseActionInset = false,
   variant = "hover",
 }: {
@@ -18,6 +19,7 @@ export function CopyableBlock({
   copyText: string;
   helpfulLabel?: string;
   notHelpfulLabel?: string;
+  responseActions?: ReactNode;
   responseActionInset?: boolean;
   variant?: "hover" | "response";
 }) {
@@ -58,6 +60,7 @@ export function CopyableBlock({
           >
             <ThumbsDown size={14} />
           </button>
+          {responseActions}
         </div>
       ) : (
         <button

@@ -52,6 +52,18 @@ impl AgentHarness for WorkerHarness {
         self.execution.read_session_execution_state(session)
     }
 
+    fn fork_session_history(
+        &self,
+        params: agent_protocol::AgentSessionForkParams,
+    ) -> AgentFuture<'_, AgentResult<i64>> {
+        Box::pin(async move {
+            let _admission = self.execution_gate.read().await;
+            self.history
+                .fork_session_history(&params.source, &params.target, &params.at_turn_id)
+                .await
+        })
+    }
+
     fn read_execution_payload(
         &self,
         params: AgentExecutionPayloadParams,

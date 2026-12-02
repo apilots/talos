@@ -124,7 +124,7 @@ pub(in crate::session) async fn finish_rebuild(
         generation,
         offset,
     };
-    let (_, current) = projection_state(
+    let (_, current, fork_cutoff) = projection_state(
         tx.as_mut(),
         &WorkerProjectionParams {
             session_id: session_id.clone(),
@@ -316,15 +316,18 @@ pub(in crate::session) async fn finish_rebuild(
         } else {
             None
         };
-        let record = project_event(tx.as_mut(), &fact, preserved_position).await?;
+        let imported = fact.cursor.offset <= fork_cutoff;
+        let record = project_event(tx.as_mut(), &fact, preserved_position, imported).await?;
         if let Some(saved) = saved {
             restore_start(tx.as_mut(), &record, &saved).await?;
         }
-        if mapping.is_some() {
+        if mapping.is_some() || imported {
             metadata::restore(tx.as_mut(), &fact).await?;
         } else {
             metadata::project(tx.as_mut(), &fact, &record).await?;
-            map_event(tx.as_mut(), &fact, &record).await?;
+        }
+        if mapping.is_none() {
+            map_event(tx.as_mut(), &fact, &record, imported).await?;
         }
         after = fact.cursor.offset;
         count += 1;
