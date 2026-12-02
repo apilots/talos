@@ -635,3 +635,59 @@ fn custom_catalog_keeps_same_upstream_ids_and_display_names_distinct() {
         ]
     );
 }
+
+#[test]
+fn external_permission_preserves_native_scope_and_validates_opaque_choices() {
+    let params = ExternalPermissionParams {
+        native_session_id: "native/session-4".into(),
+        title: "Run build".into(),
+        description: Some("Build the project".into()),
+        subject: Some(Box::new(ExternalPermissionSubject::Command {
+            command: "cargo build".into(),
+            cwd: "/workspace".into(),
+            tool_call_id: Some("native-call-8".into()),
+            terminal_id: Some("native-terminal-3".into()),
+        })),
+        options: vec![ExternalPermissionOption {
+            id: "opaque:remember:4".into(),
+            label: "Allow for this project".into(),
+            kind: ExternalPermissionOptionKind::AllowAlways,
+        }],
+    };
+    let action = UserActionParams::ExternalPermission(params);
+    let wire = serde_json::to_value(&action).unwrap();
+    assert_eq!(
+        wire,
+        serde_json::json!({
+            "type": "externalPermission", "params": {
+                "nativeSessionId": "native/session-4", "title": "Run build",
+                "description": "Build the project",
+                "subject": { "type": "command", "command": "cargo build", "cwd": "/workspace",
+                    "toolCallId": "native-call-8", "terminalId": "native-terminal-3" },
+                "options": [{ "id": "opaque:remember:4", "label": "Allow for this project", "kind": "allowAlways" }]
+            }
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<UserActionParams>(wire).unwrap(),
+        action
+    );
+    for response in [
+        ExternalPermissionResponse::SelectedOption {
+            option_id: "opaque:remember:4".into(),
+        },
+        ExternalPermissionResponse::Cancelled,
+    ] {
+        action
+            .validate_response(&UserActionResponse::ExternalPermission(response))
+            .unwrap();
+    }
+    let unavailable = action
+        .validate_response(&UserActionResponse::ExternalPermission(
+            ExternalPermissionResponse::SelectedOption {
+                option_id: "allowAlways".into(),
+            },
+        ))
+        .unwrap_err();
+    assert!(unavailable.is_code(talos_error::ErrorCode::InvalidRequest));
+}

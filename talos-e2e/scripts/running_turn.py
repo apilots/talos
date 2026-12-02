@@ -378,13 +378,22 @@ def profile(browser, origin, steps):
 def live_approval_profile(browser, origin):
     fixture = Data(0)
     blocks = fixture.turn['messages'][-1]['blocks']
-    for action_id in ('first', 'second'):
+    params = [
+        ('first', {'type': 'sandboxApproval', 'params': {'toolName': 'first',
+            'reason': 'networkAccess', 'presentation': {'type': 'network', 'scope': 'first.test'},
+            'availableDecisions': ['allowOnce']}}),
+        ('second', {'type': 'externalPermission', 'params': {
+            'nativeSessionId': 'native-session', 'title': 'Run build', 'description': None,
+            'subject': {'type': 'command', 'command': 'cargo build', 'cwd': '/workspace',
+                'toolCallId': 'native-call', 'terminalId': 'native-terminal'},
+            'options': [{'id': 'opaque:project-7', 'label': 'Remember project', 'kind': 'allowAlways'},
+                {'id': 'opaque:deny-8', 'label': 'Skip build', 'kind': 'rejectOnce'}]}}),
+    ]
+    for action_id, action_params in params:
         blocks.append(dict(blockId=action_id, status='running', startedAt=int(time.time()), completedAt=None,
             content={'type': 'userAction', 'data': {
                 'actionId': action_id, 'callId': action_id, 'state': 'pending', 'itemId': None,
-                'params': {'type': 'sandboxApproval', 'params': {'toolName': action_id,
-                    'reason': 'networkAccess', 'presentation': {'type': 'network', 'scope': action_id + '.test'},
-                    'availableDecisions': ['allowOnce']}},
+                'params': action_params,
             }}))
     fixture.refresh()
     events = ThreadingHTTPServer(('127.0.0.1', 0), event_handler(fixture))
@@ -397,11 +406,14 @@ def live_approval_profile(browser, origin):
     page.route('https://fonts.googleapis.com/**', lambda route: route.abort())
     try:
         page.goto(origin + '/sessions/' + LONG)
-        approvals = page.locator('[data-user-action="sandbox-approval"]')
-        expect(approvals).to_have_count(2)
+        first_panel = page.locator('[data-user-action="sandbox-approval"]')
+        native_panel = page.locator('[data-user-action="external-permission"]')
+        expect(first_panel).to_have_count(1)
+        expect(native_panel).to_have_count(1)
         page.locator('[data-timeline-overview]').click()
-        second = approvals.filter(has_text='second.test').get_by_role('button', name='Allow once', exact=True)
-        first = approvals.filter(has_text='first.test').get_by_role('button', name='Allow once', exact=True)
+        expect(native_panel).to_contain_text('cargo build')
+        second = native_panel.get_by_role('button', name='Remember project Always allow this scope', exact=True)
+        first = first_panel.get_by_role('button', name='Allow once', exact=True)
         second.click()
         expect(second).to_be_disabled()
         expect(first).to_be_enabled()
@@ -410,6 +422,8 @@ def live_approval_profile(browser, origin):
         expect(first).to_be_enabled()
         assert [request['input']['actionId'] for request in fixture.action_responses] == ['second', 'first']
         assert all(request['identity'] == fixture.turn['identity'] for request in fixture.action_responses)
+        assert fixture.action_responses[0]['input']['response'] == {
+            'type': 'externalPermission', 'response': {'type': 'selectedOption', 'optionId': 'opaque:project-7'}}
         page.screenshot(path=str(REPORT / 'live-approvals.png'))
         return {'liveApprovals': 'PASS', 'replyOrder': ['second', 'first'], 'collapsedActionsReachable': True}
     finally:

@@ -1081,12 +1081,23 @@ mod replay;
 
 #[tokio::test]
 async fn rpc_live_approvals_keep_one_running_turn_and_one_canonical_history() {
+    rpc_live_approval_round_trip(FakeMode::LiveActions).await;
+}
+
+#[tokio::test]
+async fn rpc_external_permissions_preserve_options_and_cancellation_in_canonical_history() {
+    rpc_live_approval_round_trip(FakeMode::LivePermissions).await;
+}
+
+async fn rpc_live_approval_round_trip(mode: FakeMode) {
     let (_directory, journal) = super::test_support::execution_store().await;
-    let provider =
-        FakeProvider::new(FakeMode::LiveActions).with_capabilities(crate::AgentCapabilities {
-            user_actions: vec![crate::AgentUserActionKind::Question],
-            ..Default::default()
-        });
+    let provider = FakeProvider::new(mode).with_capabilities(crate::AgentCapabilities {
+        user_actions: vec![
+            crate::AgentUserActionKind::Question,
+            crate::AgentUserActionKind::ExternalPermission,
+        ],
+        ..Default::default()
+    });
     let harness = Arc::new(Harness::new(
         TEST_AGENT_ID.into(),
         provider,
@@ -1110,8 +1121,29 @@ async fn rpc_live_approvals_keep_one_running_turn_and_one_canonical_history() {
             }
         }
     }
-    for action in requested.iter().rev() {
-        let input = super::live_action_tests::reply(&identity, &action.action_id);
+    let mut expected_responses = Vec::new();
+    for (index, action) in requested.iter().rev().enumerate() {
+        let mut input = super::live_action_tests::reply(&identity, &action.action_id);
+        if matches!(mode, FakeMode::LivePermissions) {
+            assert_eq!(
+                *action,
+                super::test_support::live_permission(&action.action_id)
+            );
+            let response = talos_types::UserActionResponse::ExternalPermission(if index == 0 {
+                talos_types::ExternalPermissionResponse::SelectedOption {
+                    option_id: "opaque:project-7".into(),
+                }
+            } else {
+                talos_types::ExternalPermissionResponse::Cancelled
+            });
+            input.blocks[0].content = talos_agent_api::AgentMessageBlockContent::UserContent(
+                talos_types::AgentUserContent::UserActionResponse {
+                    action_id: action.action_id.clone(),
+                    response,
+                },
+            );
+        }
+        expected_responses.push(input.blocks[0].content.clone());
         let admission = client
             .submit_input(AgentInputParams {
                 command: None,
@@ -1127,6 +1159,21 @@ async fn rpc_live_approvals_keep_one_running_turn_and_one_canonical_history() {
     let settlement = run.settlement.recv().await.unwrap();
     commit_received_settlement(&client, settlement).await;
     let checkpoint = journal.checkpoint(&identity).await.unwrap().unwrap();
+    let received_responses = checkpoint
+        .messages
+        .iter()
+        .flat_map(|message| &message.blocks)
+        .filter(|block| {
+            matches!(
+                block.content,
+                talos_agent_api::AgentMessageBlockContent::UserContent(
+                    talos_types::AgentUserContent::UserActionResponse { .. }
+                )
+            )
+        })
+        .map(|block| block.content.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(received_responses, expected_responses);
     let actions = checkpoint
         .messages
         .iter()

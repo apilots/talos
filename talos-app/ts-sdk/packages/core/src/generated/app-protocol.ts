@@ -116,13 +116,27 @@ export type UserPermissionMode = "askForApproval" | "approveForMe" | "fullAccess
 
 export type PendingUserAction = { actionId: string, callId: string, itemId?: string, state: UserActionState, params: UserActionParams, };
 
-export type UserActionParams = { "type": "dynamicToolResult", "params": DynamicToolResultParams } | { "type": "question", "params": QuestionParams } | { "type": "sandboxApproval", "params": SandboxApprovalParams };
+export type UserActionParams = { "type": "dynamicToolResult", "params": DynamicToolResultParams } | { "type": "question", "params": QuestionParams } | { "type": "sandboxApproval", "params": SandboxApprovalParams } | { "type": "externalPermission", "params": ExternalPermissionParams };
 
-export type UserActionResponse = { "type": "dynamicToolResult", "response": DynamicToolResult } | { "type": "question", "response": QuestionAnswer } | { "type": "sandboxApproval", "response": SandboxApprovalDecision };
+export type UserActionResponse = { "type": "dynamicToolResult", "response": DynamicToolResult } | { "type": "question", "response": QuestionAnswer } | { "type": "sandboxApproval", "response": SandboxApprovalDecision } | { "type": "externalPermission", "response": ExternalPermissionResponse };
 
 export type UserActionState = "pending" | "responseAccepted" | "resuming" | "resumeFailed" | "executionUnknown" | "resolved" | "cancelled";
 
 export type TimelineUserActionEvent = { "type": "requested", action: PendingUserAction, } | { "type": "finished", actionId: string, state: UserActionState, response?: UserActionResponse, };
+
+export type ExternalPermissionParams = {
+/**
+ * Provider-native owner; never used as the Talos routing identity.
+ */
+nativeSessionId: string, title: string, description: string | null, subject: ExternalPermissionSubject | null, options: Array<ExternalPermissionOption>, };
+
+export type ExternalPermissionSubject = { "type": "toolCall", callId: string, title: string | null, } | { "type": "command", command: string, cwd: string, toolCallId: string | null, terminalId: string | null, } | { "type": "other", kind: string, };
+
+export type ExternalPermissionOption = { id: string, label: string, kind: ExternalPermissionOptionKind, };
+
+export type ExternalPermissionOptionKind = "allowOnce" | "allowAlways" | "rejectOnce" | "rejectAlways" | "unknown";
+
+export type ExternalPermissionResponse = { "type": "selectedOption", optionId: string, } | { "type": "cancelled" };
 
 export type DynamicToolResultParams = { toolName: string, };
 

@@ -138,6 +138,9 @@ where
                         talos_types::UserActionResponse::Question(_) => {
                             AgentUserActionKind::Question
                         }
+                        talos_types::UserActionResponse::ExternalPermission(_) => {
+                            AgentUserActionKind::ExternalPermission
+                        }
                         talos_types::UserActionResponse::SandboxApproval(_) => {
                             AgentUserActionKind::SandboxApproval
                         }
@@ -164,6 +167,9 @@ where
             return Ok(());
         };
         let kind = match action.params {
+            talos_types::UserActionParams::ExternalPermission(_) => {
+                AgentUserActionKind::ExternalPermission
+            }
             talos_types::UserActionParams::DynamicToolResult(_) => {
                 AgentUserActionKind::DynamicToolResult
             }

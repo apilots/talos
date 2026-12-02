@@ -42,6 +42,9 @@ pub(super) fn encode_action(value: PendingUserAction) -> pb::PendingUserAction {
         item_id: value.item_id,
         state: encode_state(value.state),
         params: Some(match value.params {
+            UserActionParams::ExternalPermission(value) => {
+                Params::ExternalPermission(super::permission::encode_params(value))
+            }
             UserActionParams::DynamicToolResult(value) => Params::DynamicToolName(value.tool_name),
             UserActionParams::Question(value) => Params::Question(pb::Question {
                 header: value.header,
@@ -66,6 +69,9 @@ pub(super) fn encode_action(value: PendingUserAction) -> pb::PendingUserAction {
 pub(super) fn decode_action(value: pb::PendingUserAction) -> TalosResult<PendingUserAction> {
     use pb::pending_user_action::Params;
     let params = match value.params.ok_or_else(invalid)? {
+        Params::ExternalPermission(value) => {
+            UserActionParams::ExternalPermission(super::permission::decode_params(value)?)
+        }
         Params::DynamicToolName(tool_name) => {
             UserActionParams::DynamicToolResult(DynamicToolResultParams { tool_name })
         }

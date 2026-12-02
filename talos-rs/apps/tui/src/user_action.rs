@@ -5,8 +5,8 @@ use ratatui::{
     widgets::{Block, Borders, Clear, Paragraph, Wrap},
 };
 use talos_sdk::{
-    PendingUserAction, QuestionAnswer, SandboxApprovalDecision, SandboxApprovalPresentation,
-    UserActionParams, UserActionResponse, UserActionState,
+    ExternalPermissionResponse, PendingUserAction, QuestionAnswer, SandboxApprovalDecision,
+    SandboxApprovalPresentation, UserActionParams, UserActionResponse, UserActionState,
 };
 
 use crate::render::frame::RenderFrame;
@@ -98,6 +98,17 @@ impl PendingActionState {
                     })
                 })
             }
+            UserActionParams::ExternalPermission(params) => {
+                Some(UserActionResponse::ExternalPermission(
+                    params
+                        .options
+                        .get(self.selected)
+                        .map(|option| ExternalPermissionResponse::SelectedOption {
+                            option_id: option.id.clone(),
+                        })
+                        .unwrap_or(ExternalPermissionResponse::Cancelled),
+                ))
+            }
             UserActionParams::SandboxApproval(params) => params
                 .available_decisions
                 .get(self.selected)
@@ -132,6 +143,7 @@ impl PendingActionState {
     fn option_count(&self) -> usize {
         match &self.action.params {
             UserActionParams::Question(params) => params.options.len() + 1,
+            UserActionParams::ExternalPermission(params) => params.options.len() + 1,
             UserActionParams::SandboxApproval(params) => params.available_decisions.len(),
             UserActionParams::DynamicToolResult(_) => 0,
         }
@@ -163,6 +175,32 @@ impl PendingActionState {
                 if self.editing_other {
                     lines.push(Line::from(format!("> {}", self.other_input)));
                 }
+                lines
+            }
+            UserActionParams::ExternalPermission(params) => {
+                let mut lines = vec![Line::from(params.title.clone())];
+                if let Some(description) = &params.description {
+                    lines.push(Line::from(description.clone()));
+                }
+                if let Some(talos_sdk::ExternalPermissionSubject::Command {
+                    command, cwd, ..
+                }) = params.subject.as_deref()
+                {
+                    lines.push(Line::from(cwd.clone()));
+                    lines.push(Line::from(format!("$ {command}")));
+                }
+                for (index, option) in params.options.iter().enumerate() {
+                    lines.push(option_line(
+                        index == self.selected,
+                        &option.label,
+                        permission_option_kind(option.kind),
+                    ));
+                }
+                lines.push(option_line(
+                    self.selected == params.options.len(),
+                    "Cancel request",
+                    "",
+                ));
                 lines
             }
             UserActionParams::SandboxApproval(params) => {
@@ -231,8 +269,20 @@ fn decision_label(decision: SandboxApprovalDecision) -> &'static str {
     }
 }
 
+fn permission_option_kind(kind: talos_sdk::ExternalPermissionOptionKind) -> &'static str {
+    use talos_sdk::ExternalPermissionOptionKind;
+    match kind {
+        ExternalPermissionOptionKind::AllowOnce => "Allow once",
+        ExternalPermissionOptionKind::AllowAlways => "Always allow this scope",
+        ExternalPermissionOptionKind::RejectOnce => "Reject once",
+        ExternalPermissionOptionKind::RejectAlways => "Always reject this scope",
+        ExternalPermissionOptionKind::Unknown => "Agent-defined option",
+    }
+}
+
 pub(crate) fn action_summary(action: &PendingUserAction) -> String {
     let label = match &action.params {
+        UserActionParams::ExternalPermission(permission) => permission.title.clone(),
         UserActionParams::Question(question) => question.question.clone(),
         UserActionParams::SandboxApproval(approval) => approval_scope(&approval.presentation),
         UserActionParams::DynamicToolResult(tool) => tool.tool_name.clone(),

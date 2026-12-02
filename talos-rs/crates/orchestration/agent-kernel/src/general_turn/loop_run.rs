@@ -398,6 +398,12 @@ async fn apply_general_turn_resume(
     let mut replay_dynamic_tool_results = resume.replay_dynamic_tool_results;
     let mut user_action_responses = std::collections::HashMap::new();
     match &resume.response {
+        talos_types::UserActionResponse::ExternalPermission(_) => {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Kernel continuations do not accept external Agent permission responses.",
+            ));
+        }
         talos_types::UserActionResponse::DynamicToolResult(result) => {
             replay_dynamic_tool_results.insert(
                 resume.call_id.clone(),

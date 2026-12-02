@@ -4,6 +4,7 @@ import type {
 } from "@talos/sdk-browser";
 import { useTranslation } from "react-i18next";
 
+import { ExternalPermissionPanel } from "./ExternalPermissionPanel";
 import { QuestionPanel } from "./QuestionPanel";
 import { SandboxApprovalPanel } from "./SandboxApprovalPanel";
 
@@ -24,6 +25,12 @@ export function UserActionPanel({
   const isActionable = action.state === "pending";
   let content;
   switch (action.params.type) {
+    case "externalPermission":
+      content = <ExternalPermissionPanel
+        disabled={disabled || !isActionable} error={error} params={action.params.params}
+        onSubmit={(response) => onSubmit({ type: "externalPermission", response })}
+      />;
+      break;
     case "question":
       content = (
         <QuestionPanel

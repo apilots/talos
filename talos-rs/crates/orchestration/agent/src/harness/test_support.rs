@@ -25,6 +25,7 @@ pub(super) enum FakeMode {
     LargeHistory,
     Input,
     LiveActions,
+    LivePermissions,
     PendingInput,
     RejectInput,
     Waiting,
@@ -66,10 +67,14 @@ impl FakeProvider {
             capabilities: AgentCapabilities {
                 rich_input: Vec::new(),
                 dynamic_input: true,
-                user_actions: if matches!(mode, FakeMode::Waiting | FakeMode::LiveActions) {
+                user_actions: if matches!(
+                    mode,
+                    FakeMode::Waiting | FakeMode::LiveActions | FakeMode::LivePermissions
+                ) {
                     vec![
                         crate::AgentUserActionKind::Question,
                         crate::AgentUserActionKind::SandboxApproval,
+                        crate::AgentUserActionKind::ExternalPermission,
                     ]
                 } else {
                     Vec::new()
@@ -248,7 +253,7 @@ impl AgentSession for FakeSession {
                     () = turn.control.cancellation().requested() => interrupted(),
                 }
             }
-            FakeMode::LiveActions => {
+            FakeMode::LiveActions | FakeMode::LivePermissions => {
                 let message = turn.events.start_message(AgentMessageRole::Agent).await?;
                 let mut requests = Vec::new();
                 for action_id in ["action-1", "action-2"] {
@@ -256,7 +261,13 @@ impl AgentSession for FakeSession {
                         .events
                         .start_block(
                             &message,
-                            AgentMessageBlockContent::UserAction(live_question(action_id)),
+                            AgentMessageBlockContent::UserAction(
+                                if matches!(self.provider.mode, FakeMode::LivePermissions) {
+                                    live_permission(action_id)
+                                } else {
+                                    live_question(action_id)
+                                },
+                            ),
                         )
                         .await?;
                     requests.push((action_id, block));
@@ -566,4 +577,23 @@ pub(super) fn live_question(action_id: &str) -> talos_types::PendingUserAction {
             options: Vec::new(),
         }),
     }
+}
+
+pub(super) fn live_permission(action_id: &str) -> talos_types::PendingUserAction {
+    use talos_types::{
+        ExternalPermissionOption, ExternalPermissionOptionKind, ExternalPermissionParams,
+    };
+    let mut action = live_question(action_id);
+    action.params = talos_types::UserActionParams::ExternalPermission(ExternalPermissionParams {
+        native_session_id: "native-session".into(),
+        title: "Run build".into(),
+        description: None,
+        subject: None,
+        options: vec![ExternalPermissionOption {
+            id: "opaque:project-7".into(),
+            label: "Remember project".into(),
+            kind: ExternalPermissionOptionKind::AllowAlways,
+        }],
+    });
+    action
 }

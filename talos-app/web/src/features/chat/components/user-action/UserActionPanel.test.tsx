@@ -4,6 +4,8 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "@/shared/i18n/setup";
+import type { PendingUserAction } from "@talos/sdk-browser";
+
 import { UserActionPanel } from "./UserActionPanel";
 
 describe("UserActionPanel", () => {
@@ -78,4 +80,39 @@ describe("UserActionPanel", () => {
       response: "allowOnce",
     });
   });
+});
+
+
+it("submits native option IDs and cancellation while preserving permission meaning", () => {
+  const onSubmit = vi.fn();
+  const options = [
+    { id: "native:1", label: "Build once", kind: "allowOnce" },
+    { id: "native:2", label: "Remember project", kind: "allowAlways" },
+    { id: "native:3", label: "Skip build", kind: "rejectOnce" },
+    { id: "native:4", label: "Never build", kind: "rejectAlways" },
+    { id: "native:5", label: "Custom policy", kind: "unknown" },
+  ] as const;
+  const action: PendingUserAction = {
+    actionId: "native-action", callId: "native-call", state: "pending",
+    params: { type: "externalPermission", params: {
+      nativeSessionId: "native-session", title: "Run build", description: "Build project",
+      subject: { type: "command", command: "cargo build", cwd: "/workspace", toolCallId: "tool-4", terminalId: "terminal-2" },
+      options: [...options],
+    } },
+  };
+  const { rerender } = render(<UserActionPanel action={action} onSubmit={onSubmit} />);
+  expect(screen.getByText("cargo build")).toBeTruthy();
+  for (const option of options) {
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(option.label) }));
+    expect(onSubmit).toHaveBeenLastCalledWith({
+      type: "externalPermission", response: { type: "selectedOption", optionId: option.id },
+    });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Cancel permission request" }));
+  expect(onSubmit).toHaveBeenLastCalledWith({ type: "externalPermission", response: { type: "cancelled" } });
+  rerender(<UserActionPanel action={{ ...action, state: "responseAccepted" }} onSubmit={onSubmit} />);
+  for (const button of screen.getAllByRole("button")) {
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+  }
+  cleanup();
 });

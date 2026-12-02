@@ -297,3 +297,75 @@ fn live_action_blocks_preserve_identity_options_and_lifecycle_over_protobuf() {
         );
     }
 }
+
+#[test]
+fn external_permission_keeps_native_identity_subjects_and_option_semantics_over_protobuf() {
+    use talos_types::{
+        ExternalPermissionOption, ExternalPermissionOptionKind as Kind, ExternalPermissionParams,
+        ExternalPermissionResponse, ExternalPermissionSubject, UserActionResponse,
+    };
+    for subject in [
+        None,
+        Some(ExternalPermissionSubject::ToolCall {
+            call_id: "native-call".into(),
+            title: Some("Build".into()),
+        }),
+        Some(ExternalPermissionSubject::Command {
+            command: "cargo build".into(),
+            cwd: "/workspace".into(),
+            tool_call_id: Some("native-call".into()),
+            terminal_id: Some("native-terminal".into()),
+        }),
+        Some(ExternalPermissionSubject::Other {
+            kind: "vendor-resource".into(),
+        }),
+    ] {
+        let action = PendingUserAction {
+            action_id: "talos-action".into(),
+            call_id: "talos-call".into(),
+            item_id: None,
+            state: UserActionState::Pending,
+            params: UserActionParams::ExternalPermission(ExternalPermissionParams {
+                native_session_id: "native-session".into(),
+                title: "Build".into(),
+                description: None,
+                subject: subject.map(Box::new),
+                options: [
+                    Kind::AllowOnce,
+                    Kind::AllowAlways,
+                    Kind::RejectOnce,
+                    Kind::RejectAlways,
+                    Kind::Unknown,
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(index, kind)| ExternalPermissionOption {
+                    id: format!("opaque:{index}"),
+                    label: format!("Choice {index}"),
+                    kind,
+                })
+                .collect(),
+            }),
+        };
+        let input = AgentPendingInput::UserAction { action };
+        assert_eq!(
+            decode_pending_input(encode_pending_input(input.clone())).unwrap(),
+            input
+        );
+    }
+    for response in [
+        ExternalPermissionResponse::SelectedOption {
+            option_id: "opaque:3".into(),
+        },
+        ExternalPermissionResponse::Cancelled,
+    ] {
+        let content = AgentUserContent::UserActionResponse {
+            action_id: "talos-action".into(),
+            response: UserActionResponse::ExternalPermission(response),
+        };
+        assert_eq!(
+            decode_user_content(encode_user_content(content.clone())).unwrap(),
+            content
+        );
+    }
+}

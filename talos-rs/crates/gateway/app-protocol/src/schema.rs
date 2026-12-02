@@ -210,6 +210,11 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::UserActionResponse>());
     output.push_str(&export::<talos_types::UserActionState>());
     output.push_str(&export::<talos_types::TimelineUserActionEvent>());
+    output.push_str(&export::<talos_types::ExternalPermissionParams>());
+    output.push_str(&export::<talos_types::ExternalPermissionSubject>());
+    output.push_str(&export::<talos_types::ExternalPermissionOption>());
+    output.push_str(&export::<talos_types::ExternalPermissionOptionKind>());
+    output.push_str(&export::<talos_types::ExternalPermissionResponse>());
     output.push_str(&export::<talos_types::DynamicToolResultParams>());
     output.push_str(&export::<talos_types::DynamicToolResult>());
     output.push_str(&export::<talos_types::QuestionParams>());

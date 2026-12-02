@@ -812,6 +812,8 @@ function formatProtocolLabel(value: string) {
 
 function userActionToolName(action: PendingUserAction) {
   switch (action.params.type) {
+    case "externalPermission":
+      return action.params.params.title;
     case "dynamicToolResult":
       return action.params.params.toolName;
     case "question":
@@ -823,6 +825,8 @@ function userActionToolName(action: PendingUserAction) {
 
 function userActionPrompt(action: PendingUserAction) {
   switch (action.params.type) {
+    case "externalPermission":
+      return action.params.params.description ?? action.params.params.title;
     case "dynamicToolResult":
       return undefined;
     case "question":

@@ -405,6 +405,7 @@ fn waiting_input_line(session_id: &str, turn_id: &str, pending: &AgentPendingInp
         ),
         AgentPendingInput::UserAction { action } => {
             let (kind, tool_name) = match &action.params {
+                UserActionParams::ExternalPermission(_) => ("externalPermission", "ExternalAgent"),
                 UserActionParams::SandboxApproval(params) => {
                     ("approval", params.tool_name.as_str())
                 }

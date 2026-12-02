@@ -210,6 +210,15 @@ parameters under the existing input reservation. User-action capability permits
 these replies without advertising ordinary mid-Turn text input. Kernel durable
 WaitingForInput retains its existing continuation and same-Turn resume contract.
 
+External permission requests retain the Provider-native Session ID, a typed
+display subject and ordered opaque options. Talos routes responses by its own
+Turn and action identities, validates the selected option ID and returns it
+unchanged. Once/always allow/reject kinds describe the external Agent's policy;
+they never create a Talos sandbox grant. Cancellation is an explicit response,
+and an unknown option kind carries no inferred approval semantics. Kernel
+continuations do not accept external permission responses. Workers and clients
+must be upgraded together before a Provider advertises this action kind.
+
 `AgentRunSettlement::Finished` retains the original in-process `TalosResult<()>`
 alongside the terminal event and metrics. Canonical messages travel as progress;
 the terminal receipt stays bounded as history grows. Service reads the committed

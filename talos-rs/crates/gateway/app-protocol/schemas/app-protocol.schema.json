@@ -7257,6 +7257,201 @@
       ],
       "type": "object"
     },
+    "ExternalPermissionOption": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/ExternalPermissionOptionKind"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label"
+      ],
+      "type": "object"
+    },
+    "ExternalPermissionOptionKind": {
+      "description": "Unknown options retain their identity without implying approval semantics.",
+      "enum": [
+        "allowOnce",
+        "allowAlways",
+        "rejectOnce",
+        "rejectAlways",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "ExternalPermissionParams": {
+      "additionalProperties": false,
+      "description": "A permission decision requested by an external Agent, distinct from semantic questions.",
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "nativeSessionId": {
+          "description": "Provider-native owner; never used as the Talos routing identity.",
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/definitions/ExternalPermissionOption"
+          },
+          "type": "array"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ExternalPermissionSubject"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "nativeSessionId",
+        "options",
+        "title"
+      ],
+      "type": "object"
+    },
+    "ExternalPermissionResponse": {
+      "description": "Permission responses cannot contain a free-form semantic answer.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "option_id": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "selectedOption"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "option_id",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "cancelled"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ExternalPermissionSubject": {
+      "description": "Displayable scope supplied by the external Agent; this is not a sandbox grant.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "call_id": {
+              "type": "string"
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "toolCall"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "call_id",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "terminal_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tool_call_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "command"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "cwd",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "other"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "FileContentResponse": {
       "description": "Wire response for authenticated file content; SDKs decode bytes for callers.",
       "properties": {
@@ -16344,6 +16539,24 @@
             "type"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "params": {
+              "$ref": "#/definitions/ExternalPermissionParams"
+            },
+            "type": {
+              "enum": [
+                "externalPermission"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "params",
+            "type"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -16394,6 +16607,24 @@
             "type": {
               "enum": [
                 "sandboxApproval"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "response",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "response": {
+              "$ref": "#/definitions/ExternalPermissionResponse"
+            },
+            "type": {
+              "enum": [
+                "externalPermission"
               ],
               "type": "string"
             }

@@ -468,3 +468,60 @@ async fn next_live_action_remains_submittable_until_the_previous_command_slot_is
         .collect::<Vec<_>>();
     assert_eq!((can_retry, sent), (true, vec!["action-2".into()]));
 }
+
+#[test]
+fn external_permission_selects_opaque_options_and_explicit_cancel() {
+    use talos_sdk::{
+        ExternalPermissionOption, ExternalPermissionOptionKind as Kind, ExternalPermissionParams,
+    };
+    let action = pending(UserActionParams::ExternalPermission(
+        ExternalPermissionParams {
+            native_session_id: "native-session".into(),
+            title: "Run build".into(),
+            description: None,
+            subject: None,
+            options: vec![
+                ExternalPermissionOption {
+                    id: "opaque-allow".into(),
+                    label: "Build once".into(),
+                    kind: Kind::AllowOnce,
+                },
+                ExternalPermissionOption {
+                    id: "opaque-deny".into(),
+                    label: "Never build".into(),
+                    kind: Kind::RejectAlways,
+                },
+            ],
+        },
+    ));
+    let mut state = PendingActionState::new("turn-1".into(), action);
+    for expected in [
+        ExternalPermissionResponse::SelectedOption {
+            option_id: "opaque-allow".into(),
+        },
+        ExternalPermissionResponse::SelectedOption {
+            option_id: "opaque-deny".into(),
+        },
+        ExternalPermissionResponse::Cancelled,
+    ] {
+        assert_eq!(
+            state.confirm(),
+            Some(UserActionResponse::ExternalPermission(expected))
+        );
+        state.move_selection(1);
+    }
+    let backend = TestBackend::new(90, 20);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal
+        .draw(|frame| state.render(frame, frame.area()))
+        .unwrap();
+    let text = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect::<String>();
+    assert!(text.contains("Never build  Always reject this scope"));
+    assert!(text.contains("Cancel request"));
+}

@@ -1,3 +1,4 @@
+import { externalPermissionResources } from "./externalPermissionResources";
 import { automationResources } from "./automationResources";
 import { tracingResources } from "./tracingResources";
 import { timelineResources } from "./timelineResources";
@@ -108,6 +109,7 @@ export const resources = {
       helpful: "Helpful",
       notHelpful: "Not helpful",
       ...timelineResources.en,
+      externalPermission: externalPermissionResources,
       turnAverageMetrics: "Turn average execution metrics", tokensPerSecond: "{{value}} tokens/s",
       turnOutputThroughputHelp: "Average output tokens per second over the whole Turn, including model waiting and tool execution. Not model decode speed.",
       tokens: "{{value}} tokens", round: "{{value}} round", rounds: "{{value}} rounds",
@@ -602,6 +604,7 @@ export const resources = {
       helpful: "赞",
       notHelpful: "不赞",
       ...timelineResources.zh,
+      externalPermission: externalPermissionResources,
       turnAverageMetrics: "本轮平均执行指标", tokensPerSecond: "{{value}} tokens/s",
       turnOutputThroughputHelp: "本轮输出 tokens ÷ 整轮执行秒数，包含模型等待和工具执行；不是模型纯生成速度。",
       tokens: "{{value}} tokens", round: "{{value}} round", rounds: "{{value}} rounds",

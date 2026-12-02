@@ -84,6 +84,11 @@ fn decode_media_source(value: Option<pb::MediaSource>) -> TalosResult<AgentMedia
 fn encode_action_response(value: UserActionResponse) -> pb::UserActionResponse {
     pb::UserActionResponse {
         response: Some(match value {
+            UserActionResponse::ExternalPermission(value) => {
+                pb::user_action_response::Response::ExternalPermission(
+                    super::permission::encode_response(value),
+                )
+            }
             UserActionResponse::DynamicToolResult(value) => {
                 pb::user_action_response::Response::DynamicToolResult(pb::DynamicToolResult {
                     output: value.output,
@@ -118,6 +123,9 @@ fn decode_action_response(
 ) -> TalosResult<UserActionResponse> {
     use pb::user_action_response::Response;
     match value.ok_or_else(invalid)?.response.ok_or_else(invalid)? {
+        Response::ExternalPermission(value) => Ok(UserActionResponse::ExternalPermission(
+            super::permission::decode_response(value)?,
+        )),
         Response::DynamicToolResult(value) => {
             Ok(UserActionResponse::DynamicToolResult(DynamicToolResult {
                 output: value.output,
