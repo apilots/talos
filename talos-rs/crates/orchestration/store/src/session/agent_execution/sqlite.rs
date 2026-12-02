@@ -333,7 +333,9 @@ impl AgentExecutionStore for DatabaseSessionStore {
         before_event_seq: Option<i64>,
         limit: usize,
     ) -> TalosResult<Vec<AgentEventRecord>> {
-        let before_event_seq = before_event_seq.unwrap_or(i64::MAX).to_string();
+        let through_event_seq = before_event_seq
+            .map_or(i64::MAX, |sequence| sequence.saturating_sub(1))
+            .to_string();
         let limit = limit.clamp(1, MAX_EVENT_READ_LIMIT).to_string();
         let rows = self
             .storage
@@ -347,7 +349,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
                     FROM committed_agent_events
                     WHERE session_id = ?1
                       AND history_generation = COALESCE((SELECT history_generation FROM sessions WHERE session_key = ?1), 0)
-                      AND event_seq < ?2
+                      AND event_seq <= ?2
                       AND json_extract(payload_json, '$.type')
                           IN ('turnCompleted', 'turnFailed')
                     ORDER BY event_seq DESC
@@ -355,7 +357,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
                 ) AS latest_terminal_events
                 ORDER BY event_seq ASC
                 "#,
-                &[session_id, before_event_seq.as_str(), limit.as_str()],
+                &[session_id, through_event_seq.as_str(), limit.as_str()],
             )
             .await?;
         rows.iter().map(parse_event_record).collect()

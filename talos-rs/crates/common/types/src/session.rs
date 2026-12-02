@@ -329,10 +329,22 @@ pub struct SessionActiveTurnRequest {
     pub session_id: String,
 }
 
+/// Terminal-event ordering for Session history pagination.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SessionHistorySort {
+    #[default]
+    Asc,
+    Desc,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct SessionHistoryRequest {
+    /// Omitted or null selects ascending order. Keep the same sort across pages.
+    #[ts(optional = nullable)]
+    pub sort: Option<SessionHistorySort>,
     pub session_id: String,
     pub cursor: Option<String>,
     pub limit: Option<usize>,

@@ -289,6 +289,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<
         talos_agent_api::trajectory::TrajectoryPayloadEncoding,
     >());
+    output.push_str(&export::<talos_types::SessionHistorySort>());
     output.push_str(&export::<talos_types::SessionHistoryRequest>());
     output.push_str(&export::<talos_agent_api::SessionHistoryResponse>());
     output.push_str(&export::<talos_agent_api::SessionHistoryTurn>());

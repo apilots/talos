@@ -7,6 +7,16 @@ import {
 } from "../app-server";
 
 describe("AppServerClient", () => {
+  it.each([undefined, null])("preserves history's omitted or null sort (%s)", async (sort) => {
+    const transport = new RecordingTransport();
+    const client = new AppServerClient(transport);
+    const request: AppProtocol.SessionHistoryRequest = {
+      sessionId: "s1", cursor: null, limit: 20, ...(sort === undefined ? {} : { sort }),
+    };
+    await client.getSessionHistory(request);
+    expect(transport.requests).toEqual([{ method: "session/history", params: request }]);
+  });
+
   it("maps message queue management to the canonical JSON-RPC methods", async () => {
     const transport = new RecordingTransport();
     const client = new AppServerClient(transport);

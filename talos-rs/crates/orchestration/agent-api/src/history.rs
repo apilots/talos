@@ -29,8 +29,9 @@ pub struct SessionHistoryTurn {
 pub struct SessionHistoryResponse {
     pub data: Vec<SessionHistoryTurn>,
     pub next_cursor: Option<String>,
-    /// Exclusive Timeline replay boundary for the completed Turns in this page.
-    /// Clients must finish pagination before using the final page's boundary.
+    /// Newest completed Turn in this page, independent of sort order.
+    /// Ascending consumers finish pagination before replay; descending consumers
+    /// use the first page boundary and load older pages independently.
     /// This never advances past unfinished execution; null means no completed Turn.
     pub last_stable_event_id: Option<String>,
 }
