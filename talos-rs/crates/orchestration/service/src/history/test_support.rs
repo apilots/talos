@@ -9,6 +9,7 @@ use talos_storage::{Row, SqliteStorage, Storage, StorageTransaction};
 pub(super) struct CountingStorage {
     pub(super) inner: SqliteStorage,
     reads: AtomicUsize,
+    checkpoint_reads: AtomicUsize,
     notice_reads: AtomicUsize,
     event_rows: AtomicUsize,
     terminal_read_pause: std::sync::Mutex<Option<std::sync::Arc<TerminalReadPause>>>,
@@ -19,6 +20,7 @@ impl CountingStorage {
         Self {
             inner,
             reads: AtomicUsize::new(0),
+            checkpoint_reads: AtomicUsize::new(0),
             notice_reads: AtomicUsize::new(0),
             event_rows: AtomicUsize::new(0),
             terminal_read_pause: Default::default(),
@@ -33,6 +35,10 @@ impl CountingStorage {
         });
         *self.terminal_read_pause.lock().unwrap() = Some(pause.clone());
         pause
+    }
+
+    pub(super) fn take_checkpoint_reads(&self) -> usize {
+        self.checkpoint_reads.swap(0, Ordering::Relaxed)
     }
 
     pub(super) fn take_reads(&self) -> usize {
@@ -66,6 +72,9 @@ impl Storage for CountingStorage {
 
     async fn query(&self, sql: &str, params: &[&str]) -> TalosResult<Vec<Row>> {
         self.reads.fetch_add(1, Ordering::Relaxed);
+        if sql.contains("WHERE session_id = ? AND turn_id = ? AND sequence IS NOT NULL") {
+            self.checkpoint_reads.fetch_add(1, Ordering::Relaxed);
+        }
         if sql.contains("notice_position") {
             self.notice_reads.fetch_add(1, Ordering::Relaxed);
         }

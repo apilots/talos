@@ -209,13 +209,14 @@ The durable Store deletion occurs only after successful preflight,
 outside that timeout. UI completion updates retained list caches immediately and
 does not wait for background list reconciliation.
 
-The Web/Desktop transcript drains every history page on entry before subscribing
-to unfinished execution. `lastStableEventId` is the opaque exclusive event cursor
-of the last completed Turn returned by a history page; use the final page's value
-after pagination. It is not the Session's current event high water, which can
-include an unfinished Turn. The history pagination cursor is not an event cursor.
-This response field requires coordinated backend and generated-client deployment;
-HTTP and JSON-RPC return the same history contract. Rust SDK/TUI readers may ignore it.
+The Web/Desktop transcript currently reads ascending history on entry.
+`GET /v1/sessions/:session_id/history` and `session/history` accept optional
+`sort` (`asc` or `desc`). An omitted or null value keeps ascending order.
+A page cursor retains the starting high-water mark and sort. Changing sort,
+switching Sessions or clearing history invalidates an existing cursor.
+`lastStableEventId` is the exclusive Timeline cursor for the newest completed
+Turn in that page. Use the final ascending page or the first descending page
+as the live replay boundary. HTTP and JSON-RPC return the same contract.
 
 Web/Desktop keeps the consumed event cursor while rendering an unfinished Turn,
 then reconciles its terminal output with history without replaying completed

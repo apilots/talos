@@ -17792,6 +17792,17 @@
         },
         "sessionId": {
           "type": "string"
+        },
+        "sort": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SessionHistorySort"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Omitted or null selects ascending order. Keep the same sort across pages."
         }
       },
       "required": [
@@ -17810,7 +17821,7 @@
           "type": "array"
         },
         "lastStableEventId": {
-          "description": "Exclusive Timeline replay boundary for the completed Turns in this page. Clients must finish pagination before using the final page's boundary. This never advances past unfinished execution; null means no completed Turn.",
+          "description": "Newest completed Turn in this page, independent of sort order. Ascending consumers finish pagination before replay; descending consumers use the first page boundary and load older pages independently. This never advances past unfinished execution; null means no completed Turn.",
           "type": [
             "string",
             "null"
@@ -17827,6 +17838,14 @@
         "data"
       ],
       "type": "object"
+    },
+    "SessionHistorySort": {
+      "description": "Terminal-event ordering for Session history pagination.",
+      "enum": [
+        "asc",
+        "desc"
+      ],
+      "type": "string"
     },
     "SessionHistoryTurn": {
       "additionalProperties": false,

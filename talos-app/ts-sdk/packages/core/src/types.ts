@@ -109,6 +109,7 @@ export type {
   SessionActiveTurnResponse,
   SessionActiveTurnChangedNotification,
   SessionHistoryRequest,
+  SessionHistorySort,
   SessionHistoryResponse,
   TalosToolProgressKind,
   FsDirectoryCreateRequest,

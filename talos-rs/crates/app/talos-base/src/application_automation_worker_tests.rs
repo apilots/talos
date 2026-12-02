@@ -421,6 +421,7 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
                     .get_session_history(
                         &actor,
                         SessionHistoryRequest {
+                            sort: None,
                             session_id: session.clone(),
                             cursor: None,
                             limit: Some(100),

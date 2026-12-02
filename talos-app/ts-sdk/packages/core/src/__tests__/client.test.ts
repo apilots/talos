@@ -4,6 +4,13 @@ import { TalosClient } from "../client";
 import type { HttpAdapter, StreamAdapter } from "../adapters";
 
 describe("TalosClient", () => {
+  it("preserves history sort and cursor in the HTTP request", async () => {
+    const request = vi.fn().mockResolvedValue({ data: [], nextCursor: null, lastStableEventId: null });
+    const client = new TalosClient({ request } as HttpAdapter, noopStreamAdapter(), "http://localhost:8080");
+    await client.sessions.history({ sessionId: "session-1", cursor: "history_desc_100_50", limit: 20, sort: "desc" });
+    expect(request).toHaveBeenCalledExactlyOnceWith("http://localhost:8080/v1/sessions/session-1/history?cursor=history_desc_100_50&limit=20&sort=desc");
+  });
+
   it("lists the account Computer directory with unchanged filters and optional cancellation", async () => {
     const directory = { data: [{ nodeId: "worker-1" }], nextCursor: null, total: 1 };
     const request = vi.fn().mockResolvedValue(directory);

@@ -500,8 +500,32 @@ async fn failed_git_placement_survives_later_completed_turns_and_pagination() {
         .read(session, first.next_cursor.as_deref(), Some(1))
         .await
         .unwrap();
-    assert_eq!(later.data[0].preceding_notices, vec![failed]);
+    assert_eq!(later.data[0].preceding_notices, vec![failed.clone()]);
     assert!(later.data[0].notices.is_empty());
+
+    commit_completed_turn(store.as_ref(), AgentTurnRef::new(session, "newest"), "3").await;
+    let newest = history
+        .read_sorted(
+            session,
+            None,
+            Some(1),
+            talos_types::SessionHistorySort::Desc,
+        )
+        .await
+        .unwrap();
+    assert!(newest.data[0].preceding_notices.is_empty());
+    let later = history
+        .read_sorted(
+            session,
+            newest.next_cursor.as_deref(),
+            Some(2),
+            talos_types::SessionHistorySort::Desc,
+        )
+        .await
+        .unwrap();
+    assert_eq!(later.data[0].identity.turn_id, "later");
+    assert_eq!(later.data[0].preceding_notices, vec![failed]);
+    assert!(later.data[1].preceding_notices.is_empty());
 }
 
 #[tokio::test]
@@ -573,7 +597,11 @@ async fn history_cursor_rejects_a_nonterminal_page_boundary() {
         .expect("admission has a tail")
         .event_seq;
     let nonterminal_boundary = admission.events[0].event_seq;
-    let cursor = super::format_history_cursor(high_water, nonterminal_boundary);
+    let cursor = super::format_history_cursor(
+        high_water,
+        nonterminal_boundary,
+        talos_types::SessionHistorySort::Asc,
+    );
 
     let error = history
         .read("session-1", Some(&cursor), Some(10))
@@ -581,4 +609,115 @@ async fn history_cursor_rejects_a_nonterminal_page_boundary() {
         .expect_err("forged nonterminal history boundary must fail");
 
     assert_eq!(error.error_code(), talos_error::ErrorCode::InvalidRequest);
+}
+
+#[tokio::test]
+async fn history_reduces_only_returned_turns() {
+    let (store, history, storage) = fixture().await;
+    for suffix in ["1", "2", "3"] {
+        commit_completed_turn(
+            store.as_ref(),
+            AgentTurnRef::new("session-1", format!("turn-{suffix}")),
+            suffix,
+        )
+        .await;
+    }
+    storage.take_checkpoint_reads();
+    let page = history.read("session-1", None, Some(1)).await.unwrap();
+    let checkpoints = storage.take_checkpoint_reads();
+    assert_eq!(
+        (page.data.len(), page.next_cursor.is_some(), checkpoints),
+        (1, true, 1)
+    );
+}
+
+#[tokio::test]
+async fn descending_history_keeps_snapshot_and_newest_replay_boundary() {
+    use talos_types::SessionHistorySort::{Asc, Desc};
+    let (store, history, storage) = fixture().await;
+    for suffix in ["1", "2", "3"] {
+        commit_completed_turn(
+            store.as_ref(),
+            AgentTurnRef::new("session-1", format!("turn-{suffix}")),
+            suffix,
+        )
+        .await;
+    }
+    storage.take_checkpoint_reads();
+    let first = history
+        .read_sorted("session-1", None, Some(2), Desc)
+        .await
+        .unwrap();
+    assert_eq!(storage.take_checkpoint_reads(), 2);
+    assert_eq!(
+        first
+            .data
+            .iter()
+            .map(|turn| turn.identity.turn_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["turn-3", "turn-2"]
+    );
+    assert_eq!(
+        first.last_stable_event_id,
+        Some(
+            crate::timeline::TimelineEventId::from_seq(first.data[0].completed_event_seq)
+                .to_string()
+        )
+    );
+    let cursor = first.next_cursor.unwrap();
+    assert_eq!(
+        history
+            .read_sorted("session-1", Some(&cursor), Some(2), Asc)
+            .await
+            .unwrap_err()
+            .error_code(),
+        talos_error::ErrorCode::InvalidRequest
+    );
+    publish_warning(&history, AgentTurnRef::new("session-1", "turn-1")).await;
+    commit_completed_turn(
+        store.as_ref(),
+        AgentTurnRef::new("session-1", "turn-4"),
+        "4",
+    )
+    .await;
+    let older = history
+        .read_sorted("session-1", Some(&cursor), Some(2), Desc)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            older.data.len(),
+            older.data[0].identity.turn_id.as_str(),
+            older.next_cursor,
+            older.data[0].notices.len()
+        ),
+        (1, "turn-1", None, 0)
+    );
+}
+
+#[tokio::test]
+async fn descending_history_does_not_reduce_the_lookahead() {
+    use talos_types::SessionHistorySort::Desc;
+    let (store, history, storage) = fixture().await;
+    for suffix in ["1", "2"] {
+        commit_completed_turn(
+            store.as_ref(),
+            AgentTurnRef::new("session-1", format!("turn-{suffix}")),
+            suffix,
+        )
+        .await;
+    }
+    storage.take_checkpoint_reads();
+    let page = history
+        .read_sorted("session-1", None, Some(1), Desc)
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            page.data[0].identity.turn_id.as_str(),
+            page.next_cursor.is_some(),
+            storage.take_checkpoint_reads()
+        ),
+        ("turn-2", true, 1)
+    );
 }

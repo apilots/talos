@@ -259,6 +259,7 @@ async fn permanently_removed_cloud_worker_retains_idle_product_history_and_clean
         .get_session_history(
             &actor,
             talos_types::SessionHistoryRequest {
+                sort: None,
                 session_id: session.id.clone(),
                 cursor: None,
                 limit: Some(20)

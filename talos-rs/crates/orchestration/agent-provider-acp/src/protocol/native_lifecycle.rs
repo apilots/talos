@@ -1,5 +1,7 @@
 use super::*;
-use talos_agent_api::{AgentNativeSessionCommand, AgentNativeSessionResult};
+use talos_agent_api::{
+    AgentNativeSessionCommand, AgentNativeSessionResult, AgentNativeSessionTarget,
+};
 
 impl Peer {
     pub(crate) fn selection_state(&self) -> crate::configuration::SelectionState {
@@ -119,16 +121,19 @@ impl Peer {
         })
     }
 
-    pub(crate) async fn command_targets_current(
-        &self,
-        command: &AgentNativeSessionCommand,
-    ) -> AgentResult<bool> {
-        let target = match command {
-            AgentNativeSessionCommand::Delete { target }
-            | AgentNativeSessionCommand::Close { target } => target,
-            _ => return Ok(false),
+    pub(crate) fn command_targets_current(&self, command: &AgentNativeSessionCommand) -> bool {
+        let Connection::V2(_, Some(current)) = &self.connection else {
+            return false;
         };
-        let id = self.native_target(target).await?;
-        Ok(matches!(&self.connection, Connection::V2(_, Some(current)) if current == &id))
+        match command {
+            AgentNativeSessionCommand::Delete { target }
+            | AgentNativeSessionCommand::Close { target } => match target {
+                AgentNativeSessionTarget::Current => true,
+                AgentNativeSessionTarget::ListEntry { session_id, .. } => {
+                    current.0.as_ref() == session_id
+                }
+            },
+            _ => false,
+        }
     }
 }

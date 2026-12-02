@@ -599,6 +599,7 @@ impl<C: SdkRequestSource> GatewayClient for C {
         SdkGatewayClient::get_session_history(
             client.client(),
             SessionHistoryRequest {
+                sort: None,
                 session_id: session_id.to_string(),
                 cursor: None,
                 limit: Some(1000),

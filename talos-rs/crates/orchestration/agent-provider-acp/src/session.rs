@@ -230,7 +230,7 @@ impl<P: AcpLaunch> AcpSession<P> {
                 setup
             }
             command => {
-                let targets_current = peer.command_targets_current(command).await?;
+                let targets_current = peer.command_targets_current(command);
                 let result = peer.manage_native(command).await?;
                 if matches!(result, AgentNativeSessionResult::Configured { .. }) {
                     let cwd = self.working_directory(&context)?;

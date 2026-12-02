@@ -19,6 +19,7 @@ use super::state::HttpApiState;
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct SessionHistoryQuery {
+    sort: Option<talos_types::SessionHistorySort>,
     cursor: Option<String>,
     limit: Option<usize>,
 }
@@ -135,6 +136,7 @@ pub(super) async fn get_session_history_handler(
         .get_session_history(
             &shared_actor(&actor.0),
             SessionHistoryRequest {
+                sort: query.sort,
                 session_id,
                 cursor: query.cursor,
                 limit: query.limit,
@@ -232,3 +234,7 @@ pub(super) async fn rebuild_session_view_handler(
         .map_err(ApiError::from_talos_error)?;
     Ok(api_success(session))
 }
+
+#[cfg(test)]
+#[path = "sessions_tests.rs"]
+mod tests;
