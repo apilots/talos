@@ -1,0 +1,122 @@
+use super::*;
+use crate::execution_history::tests::{admit_turn, scope};
+use talos_tools::{ToolDispatchOutcome, ToolRegistry};
+
+async fn call(
+    registry: &ToolRegistry,
+    root: &std::path::Path,
+    id: &str,
+    name: &str,
+    args: serde_json::Value,
+) -> serde_json::Value {
+    let invocation = registry.build_function_invocation(id, name, args).unwrap();
+    let context = registry
+        .build_context("session-1", "alice", None)
+        .with_turn_id("turn-0")
+        .with_agent_id("agent-1")
+        .with_project_root(root);
+    let ToolDispatchOutcome::Executed { payload } = registry
+        .execute_invocation_with_context(invocation, context)
+        .await
+        .unwrap()
+    else {
+        panic!("The built-in worktree tool should execute in its trusted invocation.");
+    };
+    payload.structured_content().unwrap().clone()
+}
+
+#[tokio::test]
+async fn deferred_tool_discovers_the_worker_and_binds_without_a_product_callback() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let repository = root.join("repo");
+    std::fs::create_dir(&repository).unwrap();
+    for args in [
+        vec!["init", "--initial-branch=main", "--template="],
+        vec![
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.test",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "Initial",
+        ],
+    ] {
+        assert!(std::process::Command::new("git")
+            .current_dir(&repository)
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
+    }
+    let store = Arc::new(
+        talos_store::execution::WorkerExecutionStore::open(&root.join("worker.sqlite"))
+            .await
+            .unwrap(),
+    );
+    admit_turn(&store, &scope(), 0, 10, false).await;
+    let service = Arc::new(WorkerWorktreeService::new(store, root.join(".talos")));
+    let registry = ToolRegistry::new();
+    talos_tools::register_core_local_tools(&registry);
+    registry.set_worktree_control(Arc::new(WorkerWorktreeToolControl(service.clone())));
+
+    let result = call(
+        &registry,
+        &repository,
+        "search",
+        "ToolSearch",
+        serde_json::json!({"query":"worktree"}),
+    )
+    .await;
+    assert_eq!(result["activated_tools"], serde_json::json!(["worktree"]));
+    let created = call(
+        &registry,
+        &repository,
+        "create",
+        "worktree",
+        serde_json::json!({"action":"create"}),
+    )
+    .await;
+    let binding: talos_types::SessionWorktreeBinding =
+        serde_json::from_value(created["binding"].clone()).unwrap();
+    assert_eq!(
+        service
+            .current_checkout("alice", "session-1")
+            .await
+            .unwrap(),
+        Some(binding.checkout_root.clone())
+    );
+    let replay = call(
+        &registry,
+        &binding.checkout_root,
+        "create",
+        "worktree",
+        serde_json::json!({"action":"create"}),
+    )
+    .await;
+    assert_eq!(replay, created);
+    let list = call(
+        &registry,
+        &binding.checkout_root,
+        "list",
+        "worktree",
+        serde_json::json!({"action":"list"}),
+    )
+    .await;
+    assert!(list["worktrees"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["sessionId"] == "session-1"));
+    assert_eq!(
+        service
+            .current_checkout("alice", "session-1")
+            .await
+            .unwrap(),
+        Some(binding.checkout_root)
+    );
+}

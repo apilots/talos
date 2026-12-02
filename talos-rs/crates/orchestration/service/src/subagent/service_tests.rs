@@ -390,7 +390,7 @@ async fn test_services_with_config(config: TalosConfig) -> TestServices {
         delegate: recording_coordinator.clone(),
     });
     let (coordinator, journal) = crate::test_worker::durable_with_store(
-        crate::test_support::with_environment(coordinator, config.clone()),
+        crate::test_support::with_environment(coordinator, config.clone()).await,
     )
     .await;
     let sessions = Arc::new(SessionService::new(
@@ -593,6 +593,7 @@ async fn create_live_running_child(
         .submit_subagent_turn_owned(
             child.clone(),
             talos_types::StartTurnRequest {
+                git_placement: None,
                 node_id: None,
                 session_id: child.id.clone(),
                 input: crate::test_support::test_user_input("running child"),

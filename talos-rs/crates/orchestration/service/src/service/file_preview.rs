@@ -21,8 +21,13 @@ enum PreviewBinding {
     },
     Session {
         session_id: String,
-        worktree_binding: Option<SessionWorktreeBinding>,
+        scope: SessionPreviewScope,
     },
+}
+
+enum SessionPreviewScope {
+    Absolute,
+    Relative(Option<SessionWorktreeBinding>),
 }
 
 struct PreviewWorker {
@@ -119,17 +124,28 @@ impl TalosService {
                     username: actor.username.clone(),
                     workspace_id: Some(saved.workspace.workspace_id),
                 };
-                let root = self
-                    .sessions
-                    .resolve_working_directory(&session)
-                    .await?
-                    .unwrap_or(saved.workspace.root);
+                let path = std::path::PathBuf::from(path);
+                let binding = if path.is_absolute() {
+                    self.sessions.worker_worktree_snapshot(&session).await?
+                } else {
+                    self.sessions.worker_worktree_binding(&session).await?
+                };
+                let directory = match &binding {
+                    Some(binding) => Some(binding.checkout_root.clone()),
+                    None => self.sessions.resolve_unbound_directory(&session).await?,
+                };
+                let scope = if path.is_absolute() {
+                    SessionPreviewScope::Absolute
+                } else {
+                    SessionPreviewScope::Relative(binding)
+                };
+                let root = directory.unwrap_or(saved.workspace.root);
                 let resource = environment
                     .preview_resource(
                         context.clone(),
                         WorkerPreviewRequest::Open {
                             root,
-                            path: path.into(),
+                            path,
                             expires_at: chrono::Utc::now().timestamp() + PREVIEW_LIFETIME_SECONDS,
                         },
                     )
@@ -143,10 +159,7 @@ impl TalosService {
                     return Err(unexpected_result());
                 };
                 (
-                    PreviewBinding::Session {
-                        session_id,
-                        worktree_binding: session.worktree_binding,
-                    },
+                    PreviewBinding::Session { session_id, scope },
                     resource_path,
                     metadata,
                     Some(PreviewWorker {
@@ -296,13 +309,8 @@ impl TalosService {
                             )
                             .await?;
                     }
-                    PreviewBinding::Session {
-                        session_id,
-                        worktree_binding,
-                        ..
-                    } => {
-                        self.check_session_preview(actor, session_id, worktree_binding.as_ref())
-                            .await?;
+                    PreviewBinding::Session { session_id, scope } => {
+                        self.check_session_preview(actor, session_id, scope).await?;
                     }
                 }
                 let worker = grant.worker.as_ref().ok_or_else(unexpected_result)?;
@@ -359,14 +367,17 @@ impl TalosService {
         &self,
         actor: &Actor,
         session_id: &str,
-        authorized: Option<&SessionWorktreeBinding>,
+        scope: &SessionPreviewScope,
     ) -> TalosResult<()> {
         let session = self.access.load_session(actor, session_id).await?;
-        if authorized != session.worktree_binding.as_ref() {
-            return Err(TalosError::new(
-                ErrorCode::PermissionDenied,
-                "The Session working directory changed. Open the file again.",
-            ));
+        if let SessionPreviewScope::Relative(authorized) = scope {
+            let current = self.sessions.worker_worktree_snapshot(&session).await?;
+            if *authorized != current {
+                return Err(TalosError::new(
+                    ErrorCode::PermissionDenied,
+                    "The Session working directory changed. Open the file again.",
+                ));
+            }
         }
         Ok(())
     }
@@ -394,12 +405,8 @@ impl TalosService {
                     data: content.bytes,
                 })
             }
-            PreviewBinding::Session {
-                session_id,
-                worktree_binding,
-            } => {
-                self.check_session_preview(actor, session_id, worktree_binding.as_ref())
-                    .await?;
+            PreviewBinding::Session { session_id, scope } => {
+                self.check_session_preview(actor, session_id, scope).await?;
                 let worker = grant.worker.as_ref().ok_or_else(unexpected_result)?;
                 read_worker_preview(worker, request).await
             }

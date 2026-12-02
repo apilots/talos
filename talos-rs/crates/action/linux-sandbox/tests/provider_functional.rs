@@ -194,3 +194,47 @@ fn restricted_network_fails_after_enabled_positive_control_succeeds() {
     );
     assert!(!restricted.status.success());
 }
+
+#[test]
+fn preserves_large_multiline_environment_and_target_stdin() {
+    let workspace = tempfile::tempdir().unwrap();
+    let large_value = "x".repeat(32 * 1024);
+    let multiline_value = "first\nsecond=value";
+    let stdin = b"target stdin\n";
+    for network in [
+        NetworkIsolationSpec::Restricted,
+        NetworkIsolationSpec::Enabled,
+    ] {
+        let command = SandboxExecutionCommand::new(
+            absolute(Path::new("/bin/sh")),
+            vec![
+                "-c".into(),
+                "printf '%s\\0' \"$LARGE_TOOL_ENV\" \"$TOOL_MULTILINE_ENV\"; /bin/cat".into(),
+            ],
+            BTreeMap::from([
+                ("LARGE_TOOL_ENV".into(), large_value.clone()),
+                ("TOOL_MULTILINE_ENV".into(), multiline_value.into()),
+            ]),
+            absolute(workspace.path()),
+            SandboxStdin::Bytes(stdin.to_vec()),
+        )
+        .unwrap();
+        let request = SandboxExecutionRequest::new(
+            SandboxProviderPlatform::LinuxBubblewrap,
+            command,
+            FileSystemIsolationSpec::new(vec![absolute(workspace.path())], vec![], vec![]).unwrap(),
+            network,
+            SandboxRuntimeRequirements { private_tmp: false },
+        )
+        .unwrap();
+        let output = run(&provider(), request);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let mut expected = format!("{large_value}\0{multiline_value}\0").into_bytes();
+        expected.extend_from_slice(stdin);
+        assert_eq!(output.stdout, expected);
+    }
+}

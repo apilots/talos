@@ -462,7 +462,21 @@ message CompactionDelta {
 }
 message SystemNotice {
   NoticeLevel level = 1;
-  oneof content { string text = 2; ApiError error = 3; PromptWarningNotice prompt_warning = 4; }
+  oneof content { string text = 2; ApiError error = 3; PromptWarningNotice prompt_warning = 4; GitPlacementNotice git_placement = 5; }
+}
+enum GitPlacementAction {
+  GIT_PLACEMENT_ACTION_UNSPECIFIED = 0;
+  GIT_PLACEMENT_ACTION_BRANCH = 1;
+  GIT_PLACEMENT_ACTION_WORKTREE = 2;
+  GIT_PLACEMENT_ACTION_BIND = 3;
+  GIT_PLACEMENT_ACTION_REMOVE = 4;
+  GIT_PLACEMENT_ACTION_CHECKOUT = 5;
+}
+message GitPlacementSucceeded { string branch = 1; optional string checkout = 2; }
+message GitPlacementNotice {
+  string operation_id = 1;
+  GitPlacementAction action = 2;
+  oneof status { bool started = 3; GitPlacementSucceeded succeeded = 4; ApiError failed = 5; }
 }
 message PromptTruncated { PromptFile file = 1; uint32 injected_chars = 2; uint32 raw_chars = 3; }
 message PromptWarningNotice {

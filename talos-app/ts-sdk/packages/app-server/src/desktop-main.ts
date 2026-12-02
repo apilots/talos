@@ -15,6 +15,7 @@ import {
 } from "./stdio";
 
 export type { AppServerClientOptions } from "./stdio";
+export { filterAppServerEnvironment } from "./stdio";
 
 export class DesktopMainAppServerBridge {
   constructor(readonly client: StdioAppServerClient) {}

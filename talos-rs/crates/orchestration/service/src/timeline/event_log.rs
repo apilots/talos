@@ -179,6 +179,24 @@ impl TimelineEventService {
             .map(|records| records.into_iter().map(map_timeline_record).collect())
     }
 
+    pub(crate) async fn unadmitted_placement_notices(
+        &self,
+        session_id: &str,
+        after_event_seq: i64,
+        through_event_seq: i64,
+        high_water: i64,
+    ) -> TalosResult<Vec<TimelineEvent>> {
+        self.execution_store
+            .list_unadmitted_placement_notices(
+                session_id,
+                after_event_seq,
+                through_event_seq,
+                high_water,
+            )
+            .await
+            .map(|records| records.into_iter().map(map_timeline_record).collect())
+    }
+
     pub(crate) async fn get_event(&self, event_seq: i64) -> TalosResult<Option<TimelineEvent>> {
         self.execution_store
             .get_timeline_event(event_seq)

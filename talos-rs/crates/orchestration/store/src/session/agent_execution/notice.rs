@@ -56,30 +56,92 @@ pub(super) async fn list(
     rows.iter().map(parse).collect()
 }
 
+pub(super) async fn unadmitted_placements(
+    store: &DatabaseSessionStore,
+    session_id: &str,
+    after_event_seq: i64,
+    through_event_seq: i64,
+    high_water: i64,
+) -> TalosResult<Vec<TimelineEventRecord>> {
+    const MAX_NOTICES: usize = 10_000;
+    let rows = store.storage.query(
+        "SELECT n.event_seq, n.session_id, n.turn_id, n.sequence, n.occurred_at, n.persisted_at, n.payload_json
+         FROM visible_agent_events n
+         WHERE n.session_id = ?1 AND n.event_seq > ?2 AND n.event_seq <= ?3
+           AND n.sequence IS NULL
+           AND NOT EXISTS (
+               SELECT 1 FROM visible_agent_events a WHERE a.session_id = n.session_id
+               AND a.turn_id = n.turn_id AND a.sequence = 1 AND a.event_seq <= ?4
+           )
+         ORDER BY n.event_seq LIMIT ?5",
+        &[session_id, &after_event_seq.to_string(), &through_event_seq.to_string(), &high_water.to_string(),
+          &(MAX_NOTICES + 1).to_string()],
+    ).await?;
+    if rows.len() > MAX_NOTICES {
+        return Err(TalosError::internal(
+            "The placement notice history exceeds the supported limit.",
+        ));
+    }
+    rows.iter().map(parse).collect()
+}
+
 pub(super) async fn append(
     store: &DatabaseSessionStore,
     notice: TimelineSystemNotice,
 ) -> TalosResult<TimelineEventRecord> {
-    let raw = serde_json::to_string(&notice.notice).map_err(|error| {
-        TalosError::internal_with_source("Could not encode the session notice.", error)
-    })?;
     let persisted_at = chrono::Utc::now().timestamp().to_string();
     let occurred_at = notice.occurred_at.to_string();
     // Existence and insertion share one statement, including concurrent Session deletion.
     let mut transaction = store.storage.begin_transaction().await?;
+    let stage = match &notice.notice.content {
+        talos_agent_api::SystemNoticeContent::GitPlacement(placement) => {
+            Some(match placement.status {
+                talos_agent_api::GitPlacementStatus::Started => "started",
+                talos_agent_api::GitPlacementStatus::Succeeded { .. }
+                | talos_agent_api::GitPlacementStatus::Failed { .. } => "finished",
+            })
+        }
+        talos_agent_api::SystemNoticeContent::Text(_)
+        | talos_agent_api::SystemNoticeContent::Error(_)
+        | talos_agent_api::SystemNoticeContent::PromptWarning(_) => None,
+    };
+    if let Some(stage) = stage {
+        let query = "SELECT event_seq, session_id, turn_id, sequence, occurred_at, persisted_at, payload_json
+            FROM visible_agent_events WHERE session_id = ?1 AND turn_id = ?2 AND placement_stage = ?3";
+        let existing = transaction
+            .query(
+                query,
+                &[&notice.identity.session_id, &notice.identity.turn_id, stage],
+            )
+            .await?;
+        if let Some(entry) = existing.first() {
+            let entry = parse(entry)?;
+            transaction.commit().await?;
+            return Ok(entry);
+        }
+    }
+    let raw = serde_json::to_string(&notice.notice).map_err(|error| {
+        TalosError::internal_with_source("Could not encode the session notice.", error)
+    })?;
     let rows = transaction.query(
-        "INSERT INTO agent_events (session_id, turn_id, sequence, occurred_at, persisted_at, payload_json, history_generation)
-         SELECT ?1, ?2, NULL, ?3, ?4, ?5, COALESCE((SELECT history_generation FROM sessions WHERE session_key = ?1), 0)
-         WHERE EXISTS (SELECT 1 FROM visible_agent_events WHERE session_id = ?1 AND turn_id = ?2 AND sequence IS NOT NULL)
+        "INSERT INTO agent_events (session_id, turn_id, sequence, occurred_at, persisted_at, payload_json, history_generation, placement_stage)
+         SELECT session_key, ?2, NULL, ?3, ?4, ?5, history_generation, NULLIF(?6, '') FROM sessions WHERE session_key = ?1
+         AND (?6 <> '' OR EXISTS (
+            SELECT 1 FROM visible_agent_events WHERE session_id = ?1 AND turn_id = ?2 AND sequence IS NOT NULL
+         ))
          RETURNING event_seq, session_id, turn_id, sequence, occurred_at, persisted_at, payload_json",
-        &[&notice.identity.session_id, &notice.identity.turn_id, &occurred_at, &persisted_at, &raw],
+        &[&notice.identity.session_id, &notice.identity.turn_id, &occurred_at, &persisted_at, &raw, stage.unwrap_or_default()],
     ).await?;
     let result = rows
         .first()
         .ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ResourceNotFound,
-                "The notice target Turn no longer exists.",
+                if stage.is_some() {
+                    "The placement Session no longer exists."
+                } else {
+                    "The notice target Turn no longer exists."
+                },
             )
         })
         .and_then(parse)?;

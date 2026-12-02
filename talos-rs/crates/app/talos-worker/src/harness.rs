@@ -13,6 +13,7 @@ pub(crate) struct WorkerHarness {
     pub execution_gate: Arc<tokio::sync::RwLock<()>>,
     pub model_router: Arc<dyn talos_llm_provider::LlmProviderRouter>,
     pub history: Arc<talos_store::execution::WorkerExecutionStore>,
+    pub worktrees: Arc<talos_service::WorkerWorktreeService>,
     pub title_requests: NodeAdmissionGates,
     pub workspace_memory: Arc<UserWorkspaceMemoryService>,
     pub browser: Arc<talos_browser::BrowserRuntime>,
@@ -51,7 +52,28 @@ impl AgentHarness for WorkerHarness {
         &self,
         params: AgentNativeSessionParams,
     ) -> AgentFuture<'_, AgentResult<talos_agent_api::AgentNativeSessionResult>> {
-        self.execution.manage_native_session(params)
+        Box::pin(async move {
+            if matches!(
+                params.command,
+                talos_agent_api::AgentNativeSessionCommand::New { .. }
+                    | talos_agent_api::AgentNativeSessionCommand::Open { .. }
+                    | talos_agent_api::AgentNativeSessionCommand::Fork { .. }
+                    | talos_agent_api::AgentNativeSessionCommand::SetConfig { .. }
+            ) {
+                let _checkout_guard = self.worktrees.execution_guard().await;
+                let directory = params
+                    .working_directory
+                    .as_deref()
+                    .unwrap_or(&params.session.workspace.root);
+                if params.working_directory.is_none() {
+                    talos_fs::create_directory(directory, /*recursive*/ true)?;
+                }
+                self.worktrees
+                    .prepare_session_admission(&params.session, Some(directory))
+                    .await?;
+            }
+            self.execution.manage_native_session(params).await
+        })
     }
 
     fn respond_session_activity(
@@ -115,14 +137,17 @@ impl AgentHarness for WorkerHarness {
     fn start(&self, params: AgentRunParams) -> AgentFuture<'_, AgentResult<AgentRunExecution>> {
         Box::pin(async move {
             let guard = self.execution_gate.clone().read_owned().await;
+            let checkout_guard = self.worktrees.execution_guard().await;
             let mut params = params;
             self.resolve_context(&mut params.context)?;
+            self.worktrees.prepare_admission(&params.context).await?;
             let browser_guard = self.kernel.as_ref().map(|_| BrowserTurnGuard {
                 browser: self.browser.clone(),
                 session_id: params.context.session.session_id.clone(),
                 turn_id: params.context.turn_id.clone(),
             });
             let execution = self.execution.start(params).await?;
+            let execution = crate::worktree::guard_admission(execution, checkout_guard);
             Ok(guard_execution(execution, guard, browser_guard))
         })
     }
@@ -163,8 +188,12 @@ impl AgentHarness for WorkerHarness {
         context: AgentSessionContext,
         expected_history_cursor: talos_types::SessionHistoryCursor,
     ) -> AgentFuture<'_, AgentResult<()>> {
-        self.execution
-            .retire_session(context, expected_history_cursor)
+        Box::pin(async move {
+            let _checkout_guard = self.worktrees.execution_guard().await;
+            self.execution
+                .retire_session(context, expected_history_cursor)
+                .await
+        })
     }
     fn close_session(
         &self,

@@ -18,7 +18,6 @@ import {
   parseTalosJson,
 } from "@talos/sdk-core";
 
-const PASSTHROUGH_ENV_KEYS = new Set(["HOME", "PATH", "SHELL", "TMPDIR", "USER"]);
 const APP_SERVER_ERROR_CODE_VALUES = new Set<number>(
   Object.values(AppProtocol.AppServerErrorCode),
 );
@@ -485,13 +484,29 @@ export function createStdioAppServerClient(options: AppServerClientOptions) {
   return new StdioAppServerClient(options);
 }
 
+// Preserve the executing host's runtime environment without forwarding unrelated credentials.
 export function filterAppServerEnvironment(baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(baseEnv)) {
     if (value === undefined) {
       continue;
     }
-    if (key.startsWith("TALOS_") || PASSTHROUGH_ENV_KEYS.has(key)) {
+    const normalized = key.toUpperCase();
+    const segments = normalized.split("_");
+    const sensitive = segments.some((segment) =>
+      ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "CREDENTIALS",
+        "PASS", "AUTH", "PAT", "COOKIE"].includes(segment))
+      || (normalized !== "PWD" && segments.includes("PWD"))
+      || segments.some((segment, index) =>
+        ["API", "ACCESS", "PRIVATE", "SIGNING", "ENCRYPTION", "MASTER", "SECRET", "AUTH"]
+          .includes(segment) && segments[index + 1] === "KEY")
+      || ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "CREDENTIALS",
+        "APIKEY", "SECRETKEY", "PRIVATEKEY", "SIGNINGKEY", "ENCRYPTIONKEY",
+        "MASTERKEY", "ACCESSKEY", "AUTHKEY"].some((suffix) => normalized.endsWith(suffix));
+    const startup = ["LD_", "DYLD_", "_RLD_", "BASH_FUNC_"].some((prefix) => normalized.startsWith(prefix))
+      || ["BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "GLIBC_TUNABLES",
+        "GCONV_PATH", "NODE_OPTIONS", "ELECTRON_RUN_AS_NODE"].includes(normalized);
+    if (!startup && (key.startsWith("TALOS_") || !sensitive)) {
       env[key] = value;
     }
   }

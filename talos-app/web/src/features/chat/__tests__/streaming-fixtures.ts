@@ -377,6 +377,7 @@ export function sessionHistory(
       automationInput: null,
       identity: { sessionId: "sess-1", turnId: "turn-1" },
       notices: [],
+      precedingNotices: [],
       completedEventSeq: 9,
       completedAt: 2,
       result: {

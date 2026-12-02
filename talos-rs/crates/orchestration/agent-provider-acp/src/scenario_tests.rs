@@ -311,7 +311,8 @@ async fn official_mcp_bridge_runs_host_question_and_revokes_tools_after_foregrou
         registry.register(Arc::new(talos_tools::AskUserQuestionTool));
         let resolver:crate::AcpResourceResolver=Arc::new(move |context| {
             let tool_context=registry.build_context(context.session.session_id.clone(),context.session.workspace.user_id.clone(),None).with_turn_id(context.turn_id.clone());
-            Ok(crate::AcpToolResources::new(registry.clone(),tool_context,Arc::new(||Ok(()))))
+            let registry = registry.clone();
+            Box::pin(async move { Ok(crate::AcpToolResources::new(registry,tool_context,Arc::new(||Ok(())))) })
         });
         let worker=LocalExecutionHarness::new(create_agent_harness("mock".into(),AcpProvider::<Mock<5>>::new(dir.path().join("acp")).with_resource_resolver(resolver),store.clone()),store);
         let request=params(dir.path(),"mcp");
@@ -462,11 +463,14 @@ async fn old_background_entities_cannot_borrow_the_next_turns_official_mcp_resou
                     None,
                 )
                 .with_turn_id(context.turn_id.clone());
-            Ok(crate::AcpToolResources::new(
-                registry.clone(),
-                tool_context,
-                Arc::new(|| Ok(())),
-            ))
+            let registry = registry.clone();
+            Box::pin(async move {
+                Ok(crate::AcpToolResources::new(
+                    registry,
+                    tool_context,
+                    Arc::new(|| Ok(())),
+                ))
+            })
         });
         let worker = LocalExecutionHarness::new(
             create_agent_harness(

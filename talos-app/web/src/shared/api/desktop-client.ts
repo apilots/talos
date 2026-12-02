@@ -156,6 +156,7 @@ export function createDesktopTalosClient(
       resourceUrl: (preview, resourcePath = preview.entryPath) => `talos-preview://${preview.previewId}/${resourcePath.split("/").map(encodeURIComponent).join("/")}`,
     } },
     fs: {
+      gitCheckout: (request) => client.readGitCheckout(request),
       directory: {
         read: (query?: Parameters<TalosWebClient["fs"]["directory"]["read"]>[0]) =>
           client.readFsDirectory({ ...query, path: query?.path ?? null }),

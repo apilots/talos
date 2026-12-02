@@ -178,6 +178,20 @@ native children cannot receive these management operations. Fork positions come
 from the Agent's actual cursor announcements, with immutable anchors and patched
 capabilities; the view retains the most recent activity-budget-sized set.
 
+Native new/open/fork and configuration that activates a saved session use the
+same Worker checkout admission owner as a Turn, including empty destinations.
+Checkout admission locks end before waiting for native interactions. Each host
+MCP request resolves its current admitted checkout and sandbox roots through the
+shared tool-context builder. An existing native process remains bound to its
+original cwd: a changed binding fails explicitly rather than silently creating a
+replacement conversation. Native session/cursor forks remain independent from
+portable canonical-history imports.
+If native setup is acknowledged but the local binding write fails, the Worker
+closes the new native session and preserves the original typed persistence error
+and previous binding. The caller must inspect native history before retrying:
+closing retains vendor history, and a failed response does not roll back the
+acknowledged native fork.
+
 Read-only initialization does not create or resume a native Session. In particular,
 closing a native Session and querying its status does not reopen it. Capability
 checks distinguish unsupported operations from unreported values. Optional

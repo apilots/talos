@@ -10,7 +10,11 @@ impl<const PROFILE: u8> AcpLaunch for NativeMock<PROFILE> {
         "-u",
         "-c",
         include_str!("../tests/native_management_peer.py"),
-        if PROFILE == 4 {
+        if PROFILE == 6 {
+            "fork-save-failure"
+        } else if PROFILE == 5 {
+            "fork-lifecycle"
+        } else if PROFILE == 4 {
             "selection"
         } else if PROFILE == 3 {
             "query-only"
@@ -533,3 +537,6 @@ async fn native_management_talos_clear_reacquires_the_activity_sink_for_the_next
     .await
     .unwrap();
 }
+
+#[path = "native_fork_tests.rs"]
+mod native_fork_tests;

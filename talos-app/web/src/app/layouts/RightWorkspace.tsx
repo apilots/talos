@@ -1,3 +1,6 @@
+import { useQuery } from "@tanstack/react-query";
+import type { FilePreviewSource } from "@talos/sdk-core";
+import { sessionCheckoutQuery } from "@/shared/api/session-checkout";
 import { selectionClasses } from "@/shared/ui/controlStyles";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject, type KeyboardEvent, type CSSProperties } from "react";
 import "./RightWorkspace.css";
@@ -9,7 +12,7 @@ import { cn } from "@/shared/lib/cn";
 import { AppResizeHandle } from "./AppResizeHandle";
 import { WORKSPACE_WIDTH } from "@/shared/store/ui-slice";
 import { AppTopBar, WorkspaceControls } from "./AppTopBar";
-import { FilePreview, useFileMetadata } from "@/features/files";
+import { FilePreview, isRelativePreviewPath, useFileMetadata } from "@/features/files";
 import { DesktopBrowserPage, desktopBrowserRequest, OpenWebpageButton, WebPagePreview } from "@/features/web-preview";
 import { workspaceWindowKey, type WorkspaceWindow } from "@/shared/store/workspace-window";
 import { workspaceBelongsToScope, workspaceOwnerKey } from "@/shared/store/workspace-state";
@@ -45,6 +48,17 @@ function WorkspaceTab({ window, scope, sessionId, ...props }: TabProps & { windo
     case "sessionFile": return <WindowTab {...props} kind="sessionFile" name={window.path.split(/[\\/]/).pop() || window.path} />;
     case "webpage": return <WindowTab {...props} kind="webpage" name={window.title || (window.url ? new URL(window.url).host : t("newTab"))} />;
   }
+}
+
+function SessionFileWindow({ source, connectionKey, ...props }: Omit<Parameters<typeof FilePreview>[0], "source"> & {
+  source: Extract<FilePreviewSource, { kind: "sessionPath" }>;
+}) {
+  const relative = isRelativePreviewPath(source.path);
+  const checkout = useQuery({ ...sessionCheckoutQuery(connectionKey, source.sessionId), enabled: relative });
+  const active = checkout.data?.checkout;
+  const checkoutKey = active ? JSON.stringify([active.checkoutRoot, active.currentBranch]) : undefined;
+  return <FilePreview {...props} source={source} connectionKey={connectionKey} checkoutKey={checkoutKey}
+    resolvingCheckout={relative && checkout.isPending && checkout.isFetching} />;
 }
 
 const tabId = (key: string) => `talos-workspace-tab-${encodeURIComponent(key)}`;
@@ -203,7 +217,7 @@ export function RightWorkspace({ modal, width, maxWidth, toggleRef }: {
           {window.kind === "browser" ? activeWindow ? <DesktopBrowserPage tab={window} selected={selected} /> : null
             : window.kind === "webpage" ? <WebPagePreview url={window.url} onNavigate={(url, title) => navigateWebpage(context.key,key,url,title)} />
             : selected && window.kind === "computer" ? <ComputerDesktop nodeId={window.nodeId} expanded={expanded} onExitInput={() => toggleRef.current?.focus()} />
-            : window.kind === "file" ? <FilePreview source={{ kind: "file", fileId: window.fileId }} owner={{ sessionId: context.sessionId, nodeId: window.nodeId }} connectionKey={scope} instanceKey={context.key} position={window.position} onPositionChange={position => setPreviewPosition(context.key, key, position)} /> : window.kind === "sessionFile" ? <FilePreview source={{ kind: "sessionPath", sessionId: window.sessionId, path: window.path }} connectionKey={scope} instanceKey={context.key} position={window.position} onPositionChange={position => setPreviewPosition(context.key, key, position)} /> : null}
+            : window.kind === "file" ? <FilePreview source={{ kind: "file", fileId: window.fileId }} owner={{ sessionId: context.sessionId, nodeId: window.nodeId }} connectionKey={scope} instanceKey={context.key} position={window.position} onPositionChange={position => setPreviewPosition(context.key, key, position)} /> : window.kind === "sessionFile" ? <SessionFileWindow source={{ kind: "sessionPath", sessionId: window.sessionId, path: window.path }} connectionKey={scope} instanceKey={context.key} position={window.position} onPositionChange={position => setPreviewPosition(context.key, key, position)} /> : null}
         </div>;
       }))}
     </div>

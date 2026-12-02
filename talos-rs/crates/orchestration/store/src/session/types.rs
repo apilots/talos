@@ -39,8 +39,6 @@ pub struct SessionRecord {
     #[serde(default)]
     pub current_directory: Option<PathBuf>,
     #[serde(default)]
-    pub worktree_binding: Option<talos_types::SessionWorktreeBinding>,
-    #[serde(default)]
     pub pinned: bool,
 }
 
@@ -105,7 +103,6 @@ pub enum SessionRecordPatch {
         pinned: Option<bool>,
     },
     Pinned(bool),
-    Worktree(talos_types::SessionWorktreeBinding),
 }
 
 /// Token delta accumulated into the latest persisted Session usage.

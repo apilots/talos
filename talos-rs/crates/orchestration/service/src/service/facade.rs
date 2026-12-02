@@ -53,6 +53,8 @@ mod native_session;
 #[path = "session_creation.rs"]
 mod session_creation;
 pub use mcp_oauth::McpPersonalCallback;
+#[path = "git_checkout.rs"]
+mod git_checkout;
 #[path = "maintenance.rs"]
 mod maintenance;
 #[path = "message_queue.rs"]
@@ -371,6 +373,12 @@ impl TalosService {
             )
             .await?;
         let managed_conversation = conversation_node.is_some();
+        if managed_conversation && request.git_placement.is_some() {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "The Talo conversation does not accept Git placement.",
+            ));
+        }
         if let Some(node) = conversation_node.or(request.node_id.take()) {
             request.node_id = Some(self.connect_selected_computer(actor, &node).await?);
         }
@@ -462,18 +470,26 @@ impl TalosService {
                 return Err(error);
             }
         };
-        let rollback_session = (creating_session && !managed_conversation).then(|| session.clone());
+        let rollback_session = creating_session && !managed_conversation;
         // The original Turn admission acquires its own shared execution guard.
         drop(admission);
         let result = self
             .turns
             .submit_start_turn(session, request, prepared)
             .await;
-        if let (Some(session), Err(error)) = (rollback_session, &result) {
-            if agent_protocol::AgentAdmissionUnconfirmed::contains(error) {
+        if let (true, Err(error)) = (rollback_session, &result) {
+            if agent_protocol::AgentAdmissionUnconfirmed::contains(error)
+                || crate::turn::WorkerPlacementAccepted::contains(error)
+            {
                 return result;
             }
-            if let Err(error) = self.sessions.delete_session(session).await {
+            if let Err(error) = self
+                .turns
+                .run_when_session_idle(&session_id, || {
+                    self.sessions.discard_unstarted_session(&session_id)
+                })
+                .await
+            {
                 tracing::error!(
                     session_id = %session_id,
                     error = %error,
@@ -528,29 +544,28 @@ impl TalosService {
                 selection,
             ));
         }
-        if session.worktree_binding.is_none() {
-            if let Some(current_directory) = request.current_directory.clone() {
-                match session.current_directory.as_ref() {
-                    Some(bound) if bound != &current_directory => {
-                        return Err(talos_error::TalosError::new(
-                            talos_error::ErrorCode::InvalidRequest,
-                            format!(
-                                "session {} is bound to current_directory {}, but request used {}",
-                                session.id,
-                                bound.display(),
-                                current_directory.display()
-                            ),
-                        ));
-                    }
-                    None => {
-                        patch.current_directory = Some(OptionalCurrentDirectoryPatch::Set {
-                            path: current_directory,
-                        });
-                    }
-                    Some(_) => {}
+        if let Some(current_directory) = request.current_directory.clone() {
+            match session.current_directory.as_ref() {
+                Some(bound) if bound != &current_directory => {
+                    return Err(talos_error::TalosError::new(
+                        talos_error::ErrorCode::InvalidRequest,
+                        format!(
+                            "session {} is bound to current_directory {}, but request used {}",
+                            session.id,
+                            bound.display(),
+                            current_directory.display()
+                        ),
+                    ));
                 }
+                None => {
+                    patch.current_directory = Some(OptionalCurrentDirectoryPatch::Set {
+                        path: current_directory,
+                    });
+                }
+                Some(_) => {}
             }
         }
+
         Ok(patch)
     }
 

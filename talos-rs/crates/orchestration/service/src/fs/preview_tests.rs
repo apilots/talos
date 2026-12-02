@@ -58,6 +58,58 @@ async fn preview_handle_pins_the_directory_and_enforces_owner_and_close() {
         .is_code(ErrorCode::ResourceNotFound));
 }
 
+#[tokio::test]
+async fn outside_file_preview_pins_the_opened_file_and_does_not_grant_directory_reads() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("workspace");
+    std::fs::create_dir(&root).unwrap();
+    let outside = temp.path().join("report.html");
+    std::fs::write(&outside, b"<p>original</p>").unwrap();
+    std::fs::write(temp.path().join("other.txt"), b"other").unwrap();
+    let resources = PreviewRoots::default();
+    let WorkerPreviewResponse::Opened {
+        handle,
+        resource_path,
+        ..
+    } = resources
+        .operate(
+            "owner".into(),
+            WorkerPreviewRequest::Open {
+                root,
+                path: outside.clone(),
+                expires_at: chrono::Utc::now().timestamp() + 60,
+            },
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected open")
+    };
+    std::fs::rename(&outside, temp.path().join("original.html")).unwrap();
+    std::fs::write(&outside, b"replacement").unwrap();
+    let read = |path| WorkerPreviewRequest::Read {
+        handle: handle.clone(),
+        path,
+        offset: 0,
+        limit: 100,
+    };
+    let WorkerPreviewResponse::Content(content) = resources
+        .operate("owner".into(), read(resource_path.into()))
+        .await
+        .unwrap()
+    else {
+        panic!("expected content")
+    };
+    assert_eq!(content.data.as_ref(), b"<p>original</p>");
+    for path in ["other.txt".into(), temp.path().join("other.txt")] {
+        assert!(resources
+            .operate("owner".into(), read(path))
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::ResourceNotFound));
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn preview_uses_scoped_symlinks_and_rejects_non_regular_files() {

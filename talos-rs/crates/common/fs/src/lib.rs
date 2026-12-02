@@ -1,5 +1,5 @@
 mod rooted;
-pub use rooted::{RootedDirectory, RootedFileRead};
+pub use rooted::{FileRangeRead, PreviewFile, RootedDirectory};
 
 use std::fs::{self, File, OpenOptions};
 use std::future::Future;

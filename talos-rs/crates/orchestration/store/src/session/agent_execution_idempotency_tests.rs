@@ -296,7 +296,10 @@ async fn pre_admission_failure_releases_only_its_exact_lease() {
             .await
             .unwrap(),
     );
-    store.release_command(lease).await.unwrap();
+    store
+        .release_command(lease, CommandRelease::Discard)
+        .await
+        .unwrap();
 
     let next = store
         .reserve_command(reservation(

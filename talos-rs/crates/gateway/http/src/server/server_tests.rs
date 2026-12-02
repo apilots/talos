@@ -361,9 +361,13 @@ async fn build_test_state_with_stores(
     }
     let harness = Arc::new(talos_agent::LocalExecutionHarness::new(
         Arc::new(HttpFixtureHarness(worker_store.clone())),
-        worker_store,
+        worker_store.clone(),
     ));
     let coordinator = Arc::new(TestAgentCoordinator {
+        worktrees: Arc::new(talos_service::WorkerWorktreeService::new(
+            worker_store.clone(),
+            execution_directory.path().to_owned(),
+        )),
         config: config.base_config.clone(),
         memory,
         plugins: plugins.clone(),
@@ -465,6 +469,7 @@ async fn test_state_with_gateway_event_store_config(
 }
 
 struct TestAgentCoordinator {
+    worktrees: Arc<talos_service::WorkerWorktreeService>,
     config: talos_types::TalosConfig,
     memory: talos_service::MemoryService,
     plugins: talos_service::PluginManagerService,
@@ -489,6 +494,10 @@ impl TestAgentCoordinator {
             .unwrap(),
         );
         Self {
+            worktrees: Arc::new(talos_service::WorkerWorktreeService::new(
+                store.clone(),
+                directory.path().to_owned(),
+            )),
             config,
             memory,
             plugins,
@@ -514,6 +523,7 @@ impl AgentCoordinator for TestAgentCoordinator {
                 Arc::new(std::sync::RwLock::new(self.config.clone())),
                 Some(std::env::temp_dir()),
             )
+            .with_worktrees(self.worktrees.clone())
             .with_config_service(self.configuration.clone())
             .with_memory_service(self.memory.clone())
             .with_plugin_manager(self.plugins.clone()),

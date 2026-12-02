@@ -40,10 +40,10 @@ message WorkerRpcCall {
   uint32 response_window = 5;
   // Only reverse resource calls carry this context on their first frame.
   oneof request {
-    ManageNativeSessionRequest manage_native_session = 135;
-    ReadSessionActivityRequest read_session_activity = 132;
-    CancelSessionActivityRequest cancel_session_activity = 133;
-    RespondSessionActivityRequest respond_session_activity = 134;
+    ManageNativeSessionRequest manage_native_session = 140;
+    ReadSessionActivityRequest read_session_activity = 137;
+    CancelSessionActivityRequest cancel_session_activity = 138;
+    RespondSessionActivityRequest respond_session_activity = 139;
     ReadSessionEventsRequest read_session_events = 128;
     ReadExecutionPayloadRequest read_execution_payload = 130;
     ExecuteAutomationRequest execute_automation = 126;
@@ -108,7 +108,8 @@ message WorkerRpcCall {
     GetWorkspaceInfoRequest workspace_info = 30;
     ListWorkerModelsRequest list_models = 31;
     PreviewResourceRequest preview_resource = 122;
-    SessionWorktreeRequest session_worktree = 127;
+    GitCheckoutRequest git_checkout = 132;
+    WorktreeOperationRequest worktree_operation = 133;
     ReadDirectoryRequest read_directory = 32;
     CreateDirectoryRequest create_directory = 33;
     GetProjectStatusRequest project_status = 34;
@@ -125,8 +126,8 @@ message WorkerRpcResult {
   uint64 sequence = 2;
   bool completed = 3;
   oneof response {
-    ManageNativeSessionResponse native_session = 135;
-    ReadSessionActivityResponse session_activity = 132;
+    ManageNativeSessionResponse native_session = 140;
+    ReadSessionActivityResponse session_activity = 137;
     ReadSessionEventsResponse session_events = 128;
     ReadExecutionPayloadResponse execution_payload = 130;
     ExecuteAutomationResponse execute_automation = 126;
@@ -187,7 +188,8 @@ message WorkerRpcResult {
     GetWorkspaceInfoResponse workspace_info = 30;
     ListWorkerModelsResponse list_models = 31;
     PreviewResourceResponse preview_resource = 122;
-    SessionWorktreeResponse session_worktree = 127;
+    GitCheckoutResponse git_checkout = 132;
+    WorktreeOperationResponse worktree_operation = 133;
     ReadDirectoryResponse read_directory = 32;
     CreateDirectoryResponse create_directory = 33;
     GetProjectStatusResponse project_status = 34;

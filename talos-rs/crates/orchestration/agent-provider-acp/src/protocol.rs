@@ -226,7 +226,7 @@ impl Peer {
                                 &context.turn_id,
                             )
                             .await?;
-                        let resources = resolver(&context)?;
+                        let resources = resolver(&context).await?;
                         resources.check_active()?;
                         Ok(resources)
                     })

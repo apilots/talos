@@ -89,6 +89,10 @@ async fn external_fixture() -> (
         config: Arc::new(RwLock::new(config)),
         execution_gate: Arc::default(),
         model_router: Arc::new(AuxiliaryRouter(model.clone())),
+        worktrees: Arc::new(talos_service::WorkerWorktreeService::new(
+            history.clone(),
+            directory.path().join(".talos"),
+        )),
         history,
         title_requests: Default::default(),
         workspace_memory: Arc::new(talos_service::UserWorkspaceMemoryService::new()),

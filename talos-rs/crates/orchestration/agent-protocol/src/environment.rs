@@ -12,6 +12,8 @@ use talos_types::{
     WorkspaceDocWriteResponse, WorkspaceInfoResponse,
 };
 
+pub type WorktreeUpdateStream =
+    futures_util::stream::BoxStream<'static, AgentResult<talos_types::WorktreeUpdate>>;
 use crate::{AgentFuture, AgentResult};
 
 /// Trusted actor and optional saved Workspace binding; never a fabricated Session.
@@ -19,22 +21,7 @@ use crate::{AgentFuture, AgentResult};
 pub struct WorkerEnvironmentContext {
     pub user_id: String,
     pub username: Option<String>,
-    /// None selects the Worker's configured default. An explicit ID must exist.
     pub workspace_id: Option<String>,
-}
-
-/// A checked operation scoped to the Session's execution Worker.
-pub enum WorkerWorktreeRequest {
-    Bind {
-        repository: Option<PathBuf>,
-        checkout: PathBuf,
-    },
-    CreateFromOriginMain {
-        repository: PathBuf,
-        operation_id: uuid::Uuid,
-        expected_common_directory: Option<PathBuf>,
-    },
-    Verify(talos_types::SessionWorktreeBinding),
 }
 
 /// Node-local environment owner. Clients hide local/direct/outbound transport.
@@ -263,11 +250,29 @@ pub trait WorkerEnvironment: Send + Sync {
         context: WorkerEnvironmentContext,
         params: FsDirectoryCreateRequest,
     ) -> AgentFuture<'_, AgentResult<FsDirectoryCreateResponse>>;
-    fn session_worktree(
+    fn git_checkout(
         &self,
         context: WorkerEnvironmentContext,
-        request: WorkerWorktreeRequest,
-    ) -> AgentFuture<'_, AgentResult<talos_types::SessionWorktreeBinding>>;
+        directory: PathBuf,
+    ) -> AgentFuture<'_, AgentResult<talos_types::GitCheckoutResponse>>;
+    fn worktree(
+        &self,
+        context: WorkerEnvironmentContext,
+        request: talos_types::WorktreeRequest,
+    ) -> AgentFuture<
+        '_,
+        AgentResult<
+            futures_util::stream::BoxStream<'static, AgentResult<talos_types::WorktreeUpdate>>,
+        >,
+    > {
+        let _ = (context, request);
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Worker worktree operations are unavailable.",
+            ))
+        })
+    }
     fn project_status(
         &self,
         context: WorkerEnvironmentContext,

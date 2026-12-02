@@ -5,7 +5,7 @@ use talos_tools::{ToolContext, ToolExecutorPort};
 
 /// Resolve only the resources admitted for this exact invocation.
 pub type AcpResourceResolver =
-    Arc<dyn Fn(&AgentContext) -> AgentResult<AcpToolResources> + Send + Sync>;
+    Arc<dyn Fn(&AgentContext) -> AgentFuture<'static, AgentResult<AcpToolResources>> + Send + Sync>;
 
 /// A revocable invocation loan. It must never become a Session-lifetime grant.
 #[derive(Clone)]

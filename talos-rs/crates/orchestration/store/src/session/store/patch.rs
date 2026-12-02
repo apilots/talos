@@ -142,15 +142,6 @@ impl DatabaseSessionStore {
                     )
                     .await?
             }
-            SessionRecordPatch::Worktree(binding) => {
-                let binding = Self::serialize_worktree_binding(&binding)?;
-                transaction
-                    .execute(
-                        "UPDATE sessions SET worktree_binding_json = ?, last_activity = ? WHERE session_key = ?",
-                        &[&binding, &last_activity, &params.session_id],
-                    )
-                    .await?
-            }
         };
         if affected == 0 {
             transaction.rollback().await?;

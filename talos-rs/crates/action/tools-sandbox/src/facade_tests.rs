@@ -190,6 +190,12 @@ async fn evaluate_spawn_uses_provider_and_cached_probe_snapshot() {
     command
         .env
         .insert("SECRET_SENTINEL".to_string(), "hidden".to_string());
+    command
+        .env
+        .insert("JAVA_HOME".to_string(), "/fixture/java".to_string());
+    command
+        .env
+        .insert("LD_PRELOAD".to_string(), "/fixture/inject.so".to_string());
     let mut process = permit
         .spawn(command)
         .await
@@ -244,6 +250,15 @@ async fn evaluate_spawn_uses_provider_and_cached_probe_snapshot() {
         Some("1")
     );
     assert!(!prepared.command().env().contains_key("SECRET_SENTINEL"));
+    assert!(!prepared.command().env().contains_key("LD_PRELOAD"));
+    assert_eq!(
+        prepared
+            .command()
+            .env()
+            .get("JAVA_HOME")
+            .map(String::as_str),
+        Some("/fixture/java")
+    );
     assert!(prepared.runtime().private_tmp);
     assert_eq!(prepared_home, host_home);
     assert_eq!(

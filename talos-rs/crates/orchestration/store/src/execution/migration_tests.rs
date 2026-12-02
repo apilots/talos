@@ -393,3 +393,65 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
     );
     assert_eq!(reopened.memory_progress("session").await.unwrap(), 8);
 }
+
+#[tokio::test]
+async fn worktree_schema_upgrade_preserves_execution_and_adds_durable_activity() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("execution.sqlite");
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            SqliteConnectOptions::new()
+                .filename(&path)
+                .create_if_missing(true)
+                .foreign_keys(true),
+        )
+        .await
+        .unwrap();
+    let previous = sqlx::migrate::Migrator {
+        migrations: std::borrow::Cow::Owned(
+            MIGRATOR
+                .iter()
+                .filter(|migration| migration.version <= 7)
+                .cloned()
+                .collect(),
+        ),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    previous.run(&pool).await.unwrap();
+    let old = WorkerExecutionStore { pool };
+    admit(&old).await;
+    let checksums: Vec<(i64, Vec<u8>)> =
+        sqlx::query_as("SELECT version, checksum FROM _sqlx_migrations ORDER BY version")
+            .fetch_all(&old.pool)
+            .await
+            .unwrap();
+    old.pool.close().await;
+
+    let upgraded = WorkerExecutionStore::open(&path).await.unwrap();
+    let preserved: Vec<(i64, Vec<u8>)> = sqlx::query_as(
+        "SELECT version, checksum FROM _sqlx_migrations WHERE version <= 7 ORDER BY version",
+    )
+    .fetch_all(&upgraded.pool)
+    .await
+    .unwrap();
+    assert_eq!(preserved, checksums);
+    assert_eq!(
+        upgraded
+            .turn_events(&AgentTurnRef::new("session", "turn"))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    let activity = upgraded
+        .append_activity(&session(), 0, Default::default(), 100)
+        .await
+        .unwrap();
+    upgraded.pool.close().await;
+    let reopened = WorkerExecutionStore::open(&path).await.unwrap();
+    assert_eq!(
+        reopened.activity_snapshot(&session()).await.unwrap(),
+        Some(activity)
+    );
+}

@@ -101,86 +101,93 @@ impl ResourceBindings {
     ) -> talos_agent_provider_acp::AcpResourceResolver {
         let bindings = self.clone();
         Arc::new(move |context| {
-            let key = (
-                context.session.agent_id.clone(),
-                context.session.session_id.clone(),
-            );
-            let bound = {
-                let mut active = bindings
-                    .active
-                    .write()
-                    .expect("Worker resource lock poisoned");
-                let bound = active.get_mut(&key).ok_or_else(unavailable)?;
-                if bound
-                    .turn_id
-                    .as_ref()
-                    .is_some_and(|id| *id != context.turn_id)
-                {
-                    return Err(unavailable());
-                }
-                bound.turn_id = Some(context.turn_id.clone());
-                bound.clone()
-            };
-            let expected = bound.invocation_id.clone();
-            let active = bindings.active.clone();
-            let check: Arc<dyn Fn() -> TalosResult<()> + Send + Sync> = Arc::new(move || {
-                if active
+            let context = context.clone();
+            let tools = tools.clone();
+            let config = config.clone();
+            let bindings = bindings.clone();
+            Box::pin(async move {
+                let key = (
+                    context.session.agent_id.clone(),
+                    context.session.session_id.clone(),
+                );
+                let bound = {
+                    let mut active = bindings
+                        .active
+                        .write()
+                        .expect("Worker resource lock poisoned");
+                    let bound = active.get_mut(&key).ok_or_else(unavailable)?;
+                    if bound
+                        .turn_id
+                        .as_ref()
+                        .is_some_and(|id| *id != context.turn_id)
+                    {
+                        return Err(unavailable());
+                    }
+                    bound.turn_id = Some(context.turn_id.clone());
+                    bound.clone()
+                };
+                let expected = bound.invocation_id.clone();
+                let active = bindings.active.clone();
+                let check: Arc<dyn Fn() -> TalosResult<()> + Send + Sync> = Arc::new(move || {
+                    if active
+                        .read()
+                        .expect("Worker resource lock poisoned")
+                        .get(&key)
+                        .is_some_and(|bound| bound.invocation_id == expected)
+                    {
+                        Ok(())
+                    } else {
+                        Err(unavailable())
+                    }
+                });
+                let executor = Arc::new(ResourceTools {
+                    registry: tools.clone(),
+                    check: Some(check.clone()),
+                    images: bound.product.tool_image_store,
+                    control: bound.product.agent_control,
+                    automation: bound.product.automation_control,
+                });
+                let mut kernel_config = config
                     .read()
-                    .expect("Worker resource lock poisoned")
-                    .get(&key)
-                    .is_some_and(|bound| bound.invocation_id == expected)
-                {
-                    Ok(())
-                } else {
-                    Err(unavailable())
-                }
-            });
-            let executor = Arc::new(ResourceTools {
-                registry: tools.clone(),
-                check: Some(check.clone()),
-                images: bound.product.tool_image_store,
-                control: bound.product.agent_control,
-                automation: bound.product.automation_control,
-            });
-            let mut kernel_config = config
-                .read()
-                .expect("Worker config lock poisoned")
-                .agent
-                .kernel
-                .clone();
-            kernel_config.workspace_dir = context
-                .session
-                .workspace
-                .root
-                .to_string_lossy()
-                .into_owned();
-            let params = talos_tools::ToolExecutionContextParams {
-                session_id: context.session.session_id.clone(),
-                turn_id: context.turn_id.clone(),
-                agent_id: context.session.agent_id.clone(),
-                workspace_id: context.session.workspace.workspace_id.clone(),
-                user_id: context.session.workspace.user_id.clone(),
-                project_root: context.working_directory.clone(),
-                kernel_config: Arc::new(kernel_config),
-            };
-            let cancellation = bound.cancellation;
-            let tool_context =
-                talos_tools::build_tool_execution_context(executor.as_ref(), &params)?
-                    .with_sandbox_user_permission_mode(context.permission_mode)
-                    .with_cancellation(talos_tools::InvocationCancellation::new(async move {
-                        cancellation.cancelled().await;
-                    }));
-            check()?;
-            Ok(
-                talos_agent_provider_acp::AcpToolResources::new(executor, tool_context, check)
-                    .with_attachment_reader(
-                        bound.product.attachment_reader,
-                        talos_agent::TurnFileScope {
-                            owner_user_id: context.session.workspace.user_id.clone(),
-                            project_id: context.project_id.clone(),
-                        },
-                    ),
-            )
+                    .expect("Worker config lock poisoned")
+                    .agent
+                    .kernel
+                    .clone();
+                kernel_config.workspace_dir = context
+                    .session
+                    .workspace
+                    .root
+                    .to_string_lossy()
+                    .into_owned();
+                let params = talos_tools::ToolExecutionContextParams {
+                    session_id: context.session.session_id.clone(),
+                    turn_id: context.turn_id.clone(),
+                    agent_id: context.session.agent_id.clone(),
+                    workspace_id: context.session.workspace.workspace_id.clone(),
+                    user_id: context.session.workspace.user_id.clone(),
+                    project_root: context.working_directory.clone(),
+                    kernel_config: Arc::new(kernel_config),
+                };
+                let cancellation = bound.cancellation;
+                let tool_context =
+                    talos_tools::build_tool_execution_context(executor.as_ref(), &params)
+                        .await?
+                        .with_sandbox_user_permission_mode(context.permission_mode)
+                        .with_cancellation(talos_tools::InvocationCancellation::new(async move {
+                            cancellation.cancelled().await;
+                        }));
+                check()?;
+                Ok(
+                    talos_agent_provider_acp::AcpToolResources::new(executor, tool_context, check)
+                        .with_attachment_reader(
+                            bound.product.attachment_reader,
+                            talos_agent::TurnFileScope {
+                                owner_user_id: context.session.workspace.user_id.clone(),
+                                project_id: context.project_id.clone(),
+                            },
+                        ),
+                )
+            })
         })
     }
     async fn bind(
@@ -339,6 +346,24 @@ mod tests {
     use crate::rpc_host::tests::UnusedFiles;
     use talos_agent::{SessionHistoryReadParams, SessionHistoryWindow};
 
+    struct CheckoutOnly(RwLock<std::path::PathBuf>);
+    impl talos_tools::WorktreeControl for CheckoutOnly {
+        fn execute(
+            &self,
+            _: String,
+            _: talos_types::WorktreeRequest,
+        ) -> talos_tools::WorktreeUpdateStream {
+            unreachable!("This fixture only resolves the current checkout")
+        }
+        fn current_checkout<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a str,
+        ) -> talos_tools::CheckoutFuture<'a> {
+            Box::pin(async { Ok(Some(self.0.read().unwrap().clone())) })
+        }
+    }
+
     #[tokio::test]
     async fn acp_tool_loans_expire_and_cannot_rebind_to_the_next_turn() {
         let directory = tempfile::tempdir().unwrap();
@@ -410,12 +435,23 @@ mod tests {
             key: key.clone(),
             id: "first".into(),
         };
-        let resolve = bindings.acp_resolver(
-            Arc::new(talos_tools::ToolRegistry::default()),
-            Arc::new(RwLock::new(config)),
-        );
-        let first = resolve(&context).unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let first_checkout = root.join("first-checkout");
+        let next_checkout = root.join("next-checkout");
+        std::fs::create_dir(&first_checkout).unwrap();
+        std::fs::create_dir(&next_checkout).unwrap();
+        let checkout = Arc::new(CheckoutOnly(RwLock::new(first_checkout.clone())));
+        let registry = Arc::new(talos_tools::ToolRegistry::default());
+        registry.set_worktree_control(checkout.clone());
+        let resolve = bindings.acp_resolver(registry, Arc::new(RwLock::new(config)));
+        let first = resolve(&context).await.unwrap();
         assert!(first.check_active().is_ok());
+        assert_eq!(first.context.project_root(), Some(first_checkout));
+        *checkout.0.write().unwrap() = next_checkout.clone();
+        assert_eq!(
+            resolve(&context).await.unwrap().context.project_root(),
+            Some(next_checkout)
+        );
         drop(guard);
         assert!(first
             .check_active()
@@ -438,9 +474,10 @@ mod tests {
                 cancellation: Default::default(),
             },
         );
-        assert!(resolve(&context).is_ok());
+        assert!(resolve(&context).await.is_ok());
         context.turn_id = "turn-1".into();
         assert!(resolve(&context)
+            .await
             .err()
             .unwrap()
             .is_code(ErrorCode::ServiceUnavailable));

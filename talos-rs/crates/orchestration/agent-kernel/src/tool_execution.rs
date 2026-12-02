@@ -119,7 +119,7 @@ pub trait ToolExecutor: Send + Sync {
 
 pub struct SequentialToolExecutor;
 
-fn build_tool_context(
+async fn build_tool_context(
     execution_context: &ToolExecutionContext,
     registry: &dyn ToolExecutorPort,
     call_id: &str,
@@ -136,7 +136,8 @@ fn build_tool_context(
             project_root: execution_context.project_root.clone(),
             kernel_config: execution_context.kernel_config.clone(),
         },
-    )?
+    )
+    .await?
     .with_browser_uploads(execution_context.browser_uploads.clone());
     let ctx = if let Some(assessor) = execution_context.command_risk_assessor.clone() {
         ctx.with_command_risk_assessor(assessor)
@@ -180,7 +181,8 @@ async fn execute_single_tool_call(
         registry.as_ref(),
         &call.call_id,
         progress_emitter,
-    );
+    )
+    .await;
     let result: ToolDispatchResult<ToolDispatchOutcome> = async {
         let tool_context = tool_context.map_err(ToolDispatchFailure::from)?;
         let tool_context = if scheduling_class == ToolSchedulingClass::ParallelSafe {

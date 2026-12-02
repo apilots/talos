@@ -135,6 +135,9 @@ pub trait SessionStore: Send + Sync {
 
     async fn delete_session_record(&self, session_id: &str) -> TalosResult<bool>;
 
+    /// Discards a just-created Session only while it has no durable work.
+    async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool>;
+
     /// Deletes one Primary Session and every Session in its Agent tree.
     async fn delete_session_tree(&self, tree_root_session_id: &str) -> TalosResult<bool>;
 }
@@ -322,7 +325,6 @@ impl SessionStore for DatabaseSessionStore {
                 "workspace_id".to_string(),
                 "project_id".to_string(),
                 "current_directory".to_string(),
-                "worktree_binding_json".to_string(),
                 "pinned".to_string(),
             ],
             vec![
@@ -371,13 +373,6 @@ impl SessionStore for DatabaseSessionStore {
                     .current_directory
                     .clone()
                     .map(|path| Value::String(path.display().to_string()))
-                    .unwrap_or(Value::Null),
-                record
-                    .worktree_binding
-                    .as_ref()
-                    .map(Self::serialize_worktree_binding)
-                    .transpose()?
-                    .map(Value::String)
                     .unwrap_or(Value::Null),
                 Value::Number(serde_json::Number::from(i64::from(record.pinned))),
             ],
@@ -435,7 +430,7 @@ impl SessionStore for DatabaseSessionStore {
         let rows = self
             .storage
             .query(
-                "SELECT session_key, session_kind, agent_id, execution_node_id, parent_session_id, parent_turn_id, tree_root_session_id, agent_path, title, user_id, source_type, source_provider, channel_id, thread_id, environment_json, created_at, last_activity, message_count, latest_turn_seq, memory_processed_until_event_seq, usage_json, conf_json, workspace_id, project_id, current_directory, worktree_binding_json, pinned FROM sessions WHERE tree_root_session_id = ? AND agent_path = ?",
+                "SELECT session_key, session_kind, agent_id, execution_node_id, parent_session_id, parent_turn_id, tree_root_session_id, agent_path, title, user_id, source_type, source_provider, channel_id, thread_id, environment_json, created_at, last_activity, message_count, latest_turn_seq, memory_processed_until_event_seq, usage_json, conf_json, workspace_id, project_id, current_directory, pinned FROM sessions WHERE tree_root_session_id = ? AND agent_path = ?",
                 &[tree_root_session_id, agent_path.as_str()],
             )
             .await?;
@@ -443,7 +438,7 @@ impl SessionStore for DatabaseSessionStore {
     }
 
     async fn list_session_records(&self, query: &SessionQuery) -> TalosResult<Vec<SessionRecord>> {
-        let mut sql = "SELECT session_key, session_kind, agent_id, execution_node_id, parent_session_id, parent_turn_id, tree_root_session_id, agent_path, title, user_id, source_type, source_provider, channel_id, thread_id, environment_json, created_at, last_activity, message_count, latest_turn_seq, memory_processed_until_event_seq, usage_json, conf_json, workspace_id, project_id, current_directory, worktree_binding_json, pinned FROM sessions".to_string();
+        let mut sql = "SELECT session_key, session_kind, agent_id, execution_node_id, parent_session_id, parent_turn_id, tree_root_session_id, agent_path, title, user_id, source_type, source_provider, channel_id, thread_id, environment_json, created_at, last_activity, message_count, latest_turn_seq, memory_processed_until_event_seq, usage_json, conf_json, workspace_id, project_id, current_directory, pinned FROM sessions".to_string();
         let mut clauses = Vec::new();
         let mut params = Vec::new();
         Self::append_tree_scope(&query.tree_scope, &mut clauses, &mut params);
@@ -753,6 +748,17 @@ impl SessionStore for DatabaseSessionStore {
         let affected = transaction
             .execute("DELETE FROM sessions WHERE session_key = ?", &[session_id])
             .await?;
+        transaction.commit().await?;
+        Ok(affected > 0)
+    }
+
+    async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool> {
+        let mut transaction = self.storage.begin_transaction().await?;
+        let query = "DELETE FROM sessions WHERE session_key = ?1
+            AND NOT EXISTS (SELECT 1 FROM visible_agent_events WHERE session_id = ?1)
+            AND NOT EXISTS (SELECT 1 FROM sessions AS child
+                            WHERE child.tree_root_session_id = ?1 AND child.session_key <> ?1)";
+        let affected = transaction.execute(query, &[session_id]).await?;
         transaction.commit().await?;
         Ok(affected > 0)
     }

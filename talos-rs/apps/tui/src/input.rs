@@ -527,11 +527,9 @@ impl TuiApp {
     }
 
     pub(crate) fn is_command_input(&self) -> bool {
-        let input = self.input_buffer.trim();
         self.pasted_blocks.is_empty()
             && self.pasted_image_attachments.is_empty()
-            && input.starts_with('/')
-            && input.split_whitespace().next() != Some("/worktree")
+            && self.input_buffer.trim().starts_with('/')
     }
 
     pub(crate) async fn refresh_skill_suggestions(&mut self) {

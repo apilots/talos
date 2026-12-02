@@ -52,13 +52,16 @@ pub(crate) fn resolve_path(base_dir: &Path, raw_path: &str) -> PathBuf {
     }
 }
 
-pub(crate) fn process_environment(path: &ToolSearchPath) -> BTreeMap<String, String> {
+pub(crate) fn process_environment(path: &ToolSearchPath) -> TalosResult<BTreeMap<String, String>> {
     let mut environment =
         filter_inherited_tool_environment(env::vars_os().filter_map(|(name, value)| {
             Some((name.into_string().ok()?, value.into_string().ok()?))
         }));
-    environment.insert("PATH".to_string(), path.as_str().to_string());
-    environment
+    environment.retain(|name, _| {
+        !name.to_ascii_uppercase().starts_with("TALOS_") && !name.eq_ignore_ascii_case("ZDOTDIR")
+    });
+    path.apply_environment(&mut environment)?;
+    Ok(environment)
 }
 
 /// Project sandbox failures once for filesystem and process tools. Preserve

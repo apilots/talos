@@ -52,6 +52,7 @@ pub(super) async fn start(
 ) -> Result<()> {
     client
         .start_turn(StartTurnRequest {
+            git_placement: None,
             node_id: None,
             session_id: session.into(),
             input,

@@ -18,7 +18,16 @@ const desktopOpenParams = (params:unknown) => isRecord(params) && ["nodeId","tar
 );
 const emptyParams = (params: unknown) => isRecord(params);
 const sessionParams = (params: unknown) => hasString(params, "sessionId");
+const sessionActivityParams = (params: unknown) =>
+  sessionParams(params) && isRecord(params) &&
+  typeof params.generation === "number" && Number.isSafeInteger(params.generation) && params.generation >= 0;
 const projectParams = (params: unknown) => hasString(params, "project_id");
+const gitCheckoutParams = (params: unknown) => {
+  if (!isRecord(params) || !isRecord(params.source)) return false;
+  const source = params.source;
+  return (source.kind === "project" && hasString(source, "projectId"))
+    || (source.kind === "session" && hasString(source, "sessionId"));
+};
 const fsDirectoryReadParams = (params: unknown) =>
   isRecord(params) && (params.path == null || typeof params.path === "string") &&
   (params.wakeIfSleeping == null || typeof params.wakeIfSleeping === "boolean");
@@ -167,6 +176,7 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
   "file/delete": fileIdParams,
   "fs/directory/create": fsDirectoryCreateParams,
   "fs/directory/read": fsDirectoryReadParams,
+  "git/checkout/read": gitCheckoutParams,
   "memory/file/list": emptyParams,
   "memory/file/read": (params) => hasString(params, "date"),
   "memory/file/write": (params) => hasString(params, "date") && hasString(params, "content"),
@@ -201,6 +211,14 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
   "project/patch": projectParams,
   "project/read": projectParams,
   "session/active_turn": sessionParams,
+  "session/create": sessionParams,
+  "session/manageNative": (params) => sessionParams(params) && isRecord(params) &&
+    isRecord(params.command) && hasString(params.command, "type"),
+  "session/activity": sessionParams,
+  "session/cancelActivity": (params) => sessionActivityParams(params) && isRecord(params) &&
+    isRecord(params.target) && hasString(params.target, "type"),
+  "session/respondActivity": (params) => sessionActivityParams(params) && isRecord(params) &&
+    hasString(params, "actionId") && isRecord(params.response) && hasString(params.response, "type"),
   "session/clear": sessionParams,
   "session/rebuildView": sessionParams,
   "session/close": sessionParams,

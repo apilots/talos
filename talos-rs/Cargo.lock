@@ -102,6 +102,7 @@ name = "agent-protocol"
 version = "0.1.20-SNAPSHOT"
 dependencies = [
  "agent-pb",
+ "futures-util",
  "prost",
  "serde",
  "serde_json",

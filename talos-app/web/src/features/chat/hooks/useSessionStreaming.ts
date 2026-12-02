@@ -1,4 +1,5 @@
-import { useMutation } from "@tanstack/react-query";
+import { sessionCheckoutKey } from "@/shared/api/product-queries";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { cancelActiveTurn, isActiveTurnRunningError, retryTimelineTurn, startTimelineTurn } from "../api";
 import { useConnectionKey } from "./useChatQueries";
@@ -19,6 +20,7 @@ export function useSessionStreaming(
   const setSessionStatus = useAppStore((state) => state.setSessionStatus);
   const resetStream = useAppStore((state) => state.resetStream);
   const setPendingInput = useAppStore((state) => state.setPendingInput);
+  const queryClient = useQueryClient();
   const { invalidateSessionQueries } =
     useSessionQueryInvalidation(sessionId);
 
@@ -84,6 +86,9 @@ export function useSessionStreaming(
       }, (messageId) => {
         if (currentActor()) markPendingInputAccepted(sessionId, clientMessageId, messageId);
       });
+    },
+    onSuccess: () => {
+      if (currentActor()) void queryClient.invalidateQueries({ queryKey: sessionCheckoutKey(scope, sessionId) });
     },
     onError: async (error) => {
       if (!currentActor()) return;

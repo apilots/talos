@@ -1,42 +1,68 @@
-//! Worker-owned executable search path for the local Bash and Grep tools.
+//! Worker-owned account environment and executable paths for local Bash and Grep.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::{env, fs};
 
 use talos_config::ToolEnvironmentConfig;
-use talos_tools_sandbox::AbsolutePathBuf;
+use talos_error::{TalosError, TalosResult};
+use talos_tools_sandbox::{
+    AbsolutePathBuf, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_ENTRIES, MAX_ENVIRONMENT_KEY_BYTES,
+    MAX_ENVIRONMENT_VALUE_BYTES,
+};
 
 mod ripgrep;
 pub(crate) use ripgrep::RipgrepRecovery;
 
-/// Immutable executable search path for one executing Worker. Construct at Worker
+/// Immutable account environment for one executing Worker. Construct at Worker
 /// startup from trusted operator configuration, not from an invocation or client.
 #[derive(Clone)]
 pub struct WorkerToolEnvironment {
     configured: Vec<PathBuf>,
     implicit: Vec<PathBuf>,
+    variables: Arc<BTreeMap<String, String>>,
     packaged_ripgrep: bool,
     ripgrep_recovery: Option<Arc<RipgrepRecovery>>,
 }
 
 impl WorkerToolEnvironment {
-    /// Probe the Worker account once and merge its PATH with configured and inherited entries.
+    /// Capture the Worker account exports once and merge its PATH with trusted entries.
     /// Probe failures use only the configured and inherited entries; no global state is changed.
     pub async fn discover(configured: &[PathBuf], workspace_root: &Path) -> Self {
         let inherited = env::var_os("PATH");
-        let result = probe::discover_path(inherited.as_deref(), workspace_root).await;
+        let result = probe::discover_environment(inherited.as_deref(), workspace_root).await;
         match &result {
-            Ok(_) => tracing::info!(os = env::consts::OS, "Worker tool PATH discovered"),
-            Err(reason) => tracing::info!(
+            Ok(variables) => tracing::info!(
+                os = env::consts::OS,
+                variable_count = variables.len(),
+                "Worker tool environment discovered"
+            ),
+            Err(reason) => tracing::warn!(
                 os = env::consts::OS,
                 ?reason,
-                "Worker tool PATH discovery unavailable; using configured and inherited entries"
+                "Worker tool environment discovery unavailable; using configured and inherited entries"
             ),
         }
-        Self::assemble(configured, result.ok().as_deref(), inherited.as_deref())
+        Self::from_discovery(configured, result.unwrap_or_default(), inherited.as_deref())
+    }
+
+    pub(crate) fn from_discovery(
+        configured: &[PathBuf],
+        variables: BTreeMap<String, String>,
+        inherited: Option<&OsStr>,
+    ) -> Self {
+        let mut variables = talos_tools_sandbox::filter_inherited_tool_environment(variables);
+        let discovered = variables.remove("PATH");
+        let mut environment =
+            Self::assemble(configured, discovered.as_deref().map(OsStr::new), inherited);
+        variables.retain(|name, _| {
+            !name.to_ascii_uppercase().starts_with("TALOS_")
+                && !name.eq_ignore_ascii_case("ZDOTDIR")
+        });
+        environment.variables = Arc::new(variables);
+        environment
     }
 
     pub(crate) fn inherited() -> Self {
@@ -61,6 +87,7 @@ impl WorkerToolEnvironment {
                 .flat_map(env::split_paths)
                 .filter(valid)
                 .collect(),
+            variables: Arc::new(BTreeMap::new()),
             packaged_ripgrep: false,
             ripgrep_recovery: None,
         }
@@ -129,9 +156,15 @@ impl WorkerToolEnvironment {
         // Some shells search the working directory when PATH is empty.
         #[cfg(unix)]
         if path.is_empty() {
-            return ToolSearchPath("/dev/null".into());
+            return ToolSearchPath {
+                path: "/dev/null".into(),
+                variables: self.variables.clone(),
+            };
         }
-        ToolSearchPath(path)
+        ToolSearchPath {
+            path,
+            variables: self.variables.clone(),
+        }
     }
 }
 
@@ -148,11 +181,27 @@ fn outside_workspace(path: &Path, roots: &[AbsolutePathBuf]) -> bool {
         })
 }
 
-pub(crate) struct ToolSearchPath(String);
+pub(crate) struct ToolSearchPath {
+    path: String,
+    variables: Arc<BTreeMap<String, String>>,
+}
 
 impl ToolSearchPath {
     pub(crate) fn as_str(&self) -> &str {
-        &self.0
+        &self.path
+    }
+
+    pub(crate) fn apply_environment(
+        &self,
+        environment: &mut BTreeMap<String, String>,
+    ) -> TalosResult<()> {
+        environment.extend(
+            self.variables
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone())),
+        );
+        environment.insert("PATH".to_owned(), self.path.clone());
+        limit_environment(environment)
     }
 
     pub(crate) fn resolve(&self, program: &str) -> Option<PathBuf> {
@@ -169,6 +218,91 @@ impl ToolSearchPath {
             .map(|directory| directory.join(path))
             .find(|candidate| is_executable(candidate))
     }
+}
+
+/// Bound the final inherited and captured exports before constructing tool commands.
+fn limit_environment(environment: &mut BTreeMap<String, String>) -> TalosResult<()> {
+    let required = |name: &str| matches!(name, "PATH" | "HOME" | "SHELL" | "USER" | "LOGNAME");
+    let failure = || {
+        TalosError::new(
+            talos_error::ErrorCode::ToolExecutionFailed,
+            concat!(
+                "The executing Worker's required tool environment exceeds sandbox limits. ",
+                "Correct its environment and restart the Worker."
+            ),
+        )
+    };
+    let mut entries = 0;
+    let mut bytes = 0;
+    for (name, value) in environment.iter().filter(|(name, _)| required(name)) {
+        if value.len() > MAX_ENVIRONMENT_VALUE_BYTES {
+            return Err(
+                failure().context(format!("required environment value exceeds limit: {name}"))
+            );
+        }
+        entries += 1;
+        bytes += name.len() + value.len();
+    }
+    // The sandbox compiler replaces TMPDIR and adds xcrun_nocache on macOS;
+    // Bash can replace TERM for a TTY. Reserve their final entries and bytes.
+    // TMPDIR conservatively reserves the largest SPI-valid path because its
+    // private directory is created later by the sandbox compiler.
+    let injections = [
+        ("TMPDIR", MAX_ENVIRONMENT_VALUE_BYTES),
+        ("TERM", "xterm-256color".len()),
+        ("xcrun_nocache", "1".len()),
+    ];
+    for (name, value_bytes) in injections {
+        entries += 1;
+        bytes += name.len() + value_bytes;
+    }
+    if entries > MAX_ENVIRONMENT_ENTRIES || bytes > MAX_ENVIRONMENT_BYTES {
+        return Err(failure()
+            .context("required environment and sandbox injections exceed the environment budget"));
+    }
+    let mut omitted_count = 0;
+    environment.retain(|name, value| {
+        if required(name) {
+            return true;
+        }
+        let (added_entries, added_bytes) = injections
+            .iter()
+            .find_map(|(key, reserved)| (*key == name.as_str()).then_some(*reserved))
+            .map_or((1, name.len() + value.len()), |reserved| {
+                (0, value.len().saturating_sub(reserved))
+            });
+        let reason = if name.len() > MAX_ENVIRONMENT_KEY_BYTES {
+            Some("key_bytes")
+        } else if value.len() > MAX_ENVIRONMENT_VALUE_BYTES {
+            Some("value_bytes")
+        } else if entries + added_entries > MAX_ENVIRONMENT_ENTRIES {
+            Some("entry_count")
+        } else if bytes + added_bytes > MAX_ENVIRONMENT_BYTES {
+            Some("total_bytes")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            omitted_count += 1;
+            tracing::debug!(
+                name,
+                reason,
+                "Worker tool export omitted because it exceeds sandbox environment limits"
+            );
+            false
+        } else {
+            entries += added_entries;
+            bytes += added_bytes;
+            true
+        }
+    });
+    if omitted_count > 0 {
+        tracing::warn!(
+            omitted_count,
+            "Worker tool exports omitted because they exceed sandbox environment limits"
+        );
+    }
+    Ok(())
 }
 
 fn is_executable(path: &Path) -> bool {
@@ -199,13 +333,12 @@ mod probe;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod probe {
-    use super::{OsStr, Path};
-    use std::ffi::OsString;
+    use super::{BTreeMap, OsStr, Path};
 
-    pub(super) async fn discover_path(
+    pub(super) async fn discover_environment(
         _: Option<&OsStr>,
         _: &Path,
-    ) -> Result<OsString, &'static str> {
+    ) -> Result<BTreeMap<String, String>, &'static str> {
         Err("unsupported_os")
     }
 }

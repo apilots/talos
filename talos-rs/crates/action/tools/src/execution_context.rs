@@ -19,19 +19,26 @@ pub struct ToolExecutionContextParams {
     pub project_root: Option<PathBuf>,
     pub kernel_config: Arc<AgentKernelConfig>,
 }
-impl ToolExecutionContextParams {
-    fn workspace_roots(&self) -> impl Iterator<Item = &Path> {
-        std::iter::once(Path::new(&self.kernel_config.workspace_dir))
-            .chain(self.project_root.as_deref())
-    }
-}
 /// Build the shared ToolContext without introducing a new permission owner.
-pub fn build_tool_execution_context(
+pub async fn build_tool_execution_context(
     executor: &dyn ToolExecutorPort,
     params: &ToolExecutionContextParams,
 ) -> TalosResult<ToolContext> {
-    let workspace_roots = params
-        .workspace_roots()
+    let initial = executor.build_context(
+        params.session_id.clone(),
+        params.user_id.clone(),
+        Some(params.kernel_config.clone()),
+    );
+    let project_root = if let Some(control) = initial.worktree_control() {
+        control
+            .current_checkout(&params.user_id, &params.session_id)
+            .await?
+            .or_else(|| params.project_root.clone())
+    } else {
+        params.project_root.clone()
+    };
+    let workspace_roots = std::iter::once(Path::new(&params.kernel_config.workspace_dir))
+        .chain(project_root.as_deref())
         .map(|root| {
             let root = std::fs::canonicalize(root).map_err(|error| {
                 let diagnostic = format!("resolve sandbox root {}: {error}", root.display());
@@ -59,16 +66,11 @@ pub fn build_tool_execution_context(
             )
         })?
         .with_readable_roots(readable_roots);
-    let ctx = executor
-        .build_context(
-            params.session_id.clone(),
-            params.user_id.clone(),
-            Some(params.kernel_config.clone()),
-        )
+    let ctx = initial
         .with_turn_id(params.turn_id.clone())
         .with_agent_id(params.agent_id.clone())
         .with_sandbox_environment(sandbox_environment);
-    let ctx = if let Some(project_root) = params.project_root.clone() {
+    let ctx = if let Some(project_root) = project_root {
         ctx.with_project_root(project_root)
     } else {
         ctx

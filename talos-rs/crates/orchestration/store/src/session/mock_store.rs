@@ -70,7 +70,6 @@ impl SessionStore for MockSessionStore {
             conf: SessionConf::default(),
             workspace_id: "default".to_string(),
             project_id: None,
-            worktree_binding: None,
             current_directory: None,
             pinned: false,
         }))
@@ -133,10 +132,6 @@ impl SessionStore for MockSessionStore {
             SessionRecordPatch::Pinned(pinned) => {
                 record.pinned = pinned;
             }
-            SessionRecordPatch::Worktree(binding) => {
-                record.worktree_binding = Some(binding);
-                record.last_activity = params.last_activity;
-            }
         }
         Ok(Some(record))
     }
@@ -192,6 +187,10 @@ impl SessionStore for MockSessionStore {
 
     async fn delete_session_record(&self, _session_id: &str) -> TalosResult<bool> {
         Ok(true)
+    }
+
+    async fn discard_unstarted_session(&self, _session_id: &str) -> TalosResult<bool> {
+        unreachable!("This fixture does not discard Sessions.")
     }
 
     async fn delete_session_tree(&self, _tree_root_session_id: &str) -> TalosResult<bool> {

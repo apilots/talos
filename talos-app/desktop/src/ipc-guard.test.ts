@@ -42,6 +42,18 @@ describe("desktop IPC guard", () => {
     );
   });
 
+  it("only accepts saved project or Session identities for Git checkout inspection", () => {
+    expect(() => assertDesktopRendererInvoke("git/checkout/read", {
+      source: { kind: "project", projectId: "project-1" },
+    })).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("git/checkout/read", {
+      source: { kind: "session", sessionId: "session-1" },
+    })).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("git/checkout/read", {
+      source: { kind: "directory", path: "/unscoped" },
+    })).toThrow("Invalid desktop renderer params for method: git/checkout/read");
+  });
+
   it("allows ordinary desktop renderer methods with valid params", () => {
     expect(() =>
       assertDesktopRendererInvoke("session/get", { sessionId: "session-1" }),

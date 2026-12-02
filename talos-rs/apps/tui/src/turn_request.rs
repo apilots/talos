@@ -20,6 +20,7 @@ impl TerminalTurnRequest {
         let input = build_terminal_input(self.message, &self.skills, self.file_ids);
 
         StartTurnRequest {
+            git_placement: None,
             node_id: None,
             session_id: self.session_id,
             input,

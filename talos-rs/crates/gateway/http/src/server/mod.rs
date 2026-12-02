@@ -237,6 +237,7 @@ impl HttpServer {
                 "/v1/fs/directory",
                 get(read_directory_handler).post(create_directory_handler),
             )
+            .route("/v1/git/checkout/read", post(fs::read_git_checkout_handler))
             .merge(computers::routes())
             .merge(worker_runtime::routes())
             .route(

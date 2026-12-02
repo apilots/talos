@@ -51,6 +51,18 @@ def setup(request, session_id, replay=False):
             selected = value["value"]
         elif value["configId"] == "toggle" and value["type"] == "boolean":
             enabled = value["value"]
+    if profile.startswith("fork-"):
+        state_file = Path(request["params"]["cwd"]) / "native-fork-state.json"
+        if request["method"] == "session/fork":
+            state_file.write_text(json.dumps({"source": request["params"]["sessionId"], "fork": session_id, "enabled": enabled}))
+            if profile == "fork-save-failure":
+                binding_dir = Path(request["params"]["cwd"]).parent / "acp"
+                binding_dir.rename(binding_dir.with_name("acp-held"))
+                binding_dir.write_text("Block binding persistence after native Fork creation")
+        elif request["method"] == "session/resume" and state_file.exists():
+            state = json.loads(state_file.read_text())
+            if session_id == state["fork"]:
+                enabled = state["enabled"]
     active_ids.add(session_id)
     result = {"configOptions": options(), "availableCommands": commands}
     if request["method"] in ["session/new", "session/fork"]:
@@ -79,9 +91,14 @@ for line in sys.stdin:
     request = json.loads(line)
     method = request.get("method")
     params = request.get("params", {})
+    if profile.startswith("fork-"):
+        session_cwd = params.get("cwd", session_cwd)
+        if session_cwd is not None:
+            with (Path(session_cwd) / "native-fork-events.jsonl").open("a") as events:
+                events.write(json.dumps({"method": method, "params": params}) + "\n")
     if method == "initialize":
         capabilities = {"session": {}}
-        if profile in ["supported", "signed-out", "query-only", "selection"]:
+        if profile in ["supported", "signed-out", "query-only", "selection", "fork-lifecycle", "fork-save-failure"]:
             capabilities["session"].update({key: {} for key in ["delete", "fork", "archive", "status", "options", "title"]})
             capabilities["providers"] = {}
             capabilities["auth"] = {"status": {}}
@@ -173,6 +190,15 @@ for line in sys.stdin:
             reply(request, {})
     elif method == "session/cancel":
         pass
+    elif method == "session/prompt" and profile.startswith("fork-"):
+        state = json.loads((Path(session_cwd) / "native-fork-state.json").read_text())
+        assert params["sessionId"] == state["fork"], "Prompt must target the acknowledged fork, never the source"
+        assert enabled is True, "Fork initial configuration must survive active use and resume"
+        prompt = next(block["text"] for block in params["prompt"] if block["type"] == "text")
+        reply(request, {"messageId": f"user-{prompt}"})
+        update(params["sessionId"], "state_update", state="running", background=[])
+        update(params["sessionId"], "agent_message", messageId=f"answer-{prompt}", content=[{"type": "text", "text": f"fork={state['fork']};input={prompt}"}])
+        update(params["sessionId"], "state_update", state="idle", stopReason="end_turn", background=[])
     elif method == "session/prompt" and profile == "selection":
         prompt = next(block["text"] for block in params["prompt"] if block["type"] == "text")
         expected = {"native-baseline": "exact-a", "native-after-choice": "exact-b", "native-after-resume": "exact-b", "native-canonical-change": "exact-c"}[prompt]

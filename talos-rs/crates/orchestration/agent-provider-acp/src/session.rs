@@ -284,7 +284,9 @@ impl<P: AcpLaunch> AcpSession<P> {
             if let Err(cleanup) = peer.close().await {
                 talos_logging::report_error(&cleanup);
             }
-            return Err(error);
+            return Err(error.context(
+                "Native Session setup was acknowledged; inspect native Session history before retrying",
+            ));
         }
         *self.live.lock().await = Some(LiveSession {
             cwd,

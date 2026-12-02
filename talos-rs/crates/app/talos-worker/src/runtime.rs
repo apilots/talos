@@ -50,6 +50,7 @@ pub struct TalosWorker {
     config_service: talos_service::ConfigService,
     background_tasks: Arc<talos_guard_task::GuardTasks>,
     execution_store: Arc<talos_store::execution::WorkerExecutionStore>,
+    worktrees: Arc<talos_service::WorkerWorktreeService>,
     pub(crate) _execution_namespace: Arc<talos_fs::FileLock>,
     pub(crate) execution_boundary: Arc<std::sync::Mutex<Option<crate::rpc_host::WorkerBoundary>>>,
 }
@@ -86,6 +87,10 @@ impl TalosWorker {
             )
             .await?,
         );
+        let worktrees = Arc::new(talos_service::WorkerWorktreeService::new(
+            execution_store.clone(),
+            config.talos_paths().talos_home.clone(),
+        ));
         crate::execution_history::recover_interrupted(&execution_store).await?;
         let local_history = Arc::new(crate::execution_history::WorkerExecutionHistory(
             execution_store.clone(),
@@ -127,6 +132,9 @@ impl TalosWorker {
         let tool_registry = Arc::new(
             ToolRegistry::new_with_sandbox(sandbox).with_worker_environment(tool_environment),
         );
+        tool_registry.set_worktree_control(Arc::new(crate::worktree::WorkerWorktreeToolControl(
+            worktrees.clone(),
+        )));
         tool_registry.set_image_store(resources.tool_image_store.clone());
         if let Some(automation) = resources.automation_control {
             tool_registry.set_automation_control(automation);
@@ -339,6 +347,7 @@ impl TalosWorker {
                     execution: Arc::new(execution),
                     model_router: llm_provider_router.clone(),
                     history: execution_store.clone(),
+                    worktrees: worktrees.clone(),
                     title_requests: Default::default(),
                     workspace_memory: user_workspace_memory.clone(),
                     execution_gate: plugin_manager.execution_gate(),
@@ -390,6 +399,7 @@ impl TalosWorker {
         );
         Ok(Self {
             execution_store,
+            worktrees,
             _execution_namespace: execution_namespace,
             execution_boundary: Default::default(),
             background_tasks,
@@ -427,6 +437,7 @@ impl TalosWorker {
                 self.config.clone(),
                 std::env::var_os("HOME").map(std::path::PathBuf::from),
             )
+            .with_worktrees(self.worktrees.clone())
             .with_user_workspace_memory(self.user_workspace_memory.clone())
             .with_memory_service(self.memory_service.clone())
             .with_plugin_manager(self.plugin_manager.clone())

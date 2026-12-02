@@ -37,3 +37,31 @@ it("reports a failed host cleanup instead of resolving shutdown successfully", a
   transport.start();
   await expect(transport.close()).rejects.toThrow("App-server exited before graceful shutdown completed.");
 });
+
+it("passes runtime overrides to the child without forwarding unrelated credentials", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "talos-stdio-environment-"));
+  const marker = path.join(directory, "environment.json");
+  const transport = new JsonRpcStdioTransport({
+    command: process.execPath,
+    args: ["-e", `const fs = require("node:fs");
+      process.stdin.resume();
+      process.stdin.on("end", () => {
+        fs.writeFileSync(process.argv[1], JSON.stringify({
+          javaHome: process.env.JAVA_HOME,
+          zdotdir: process.env.ZDOTDIR,
+          secret: process.env.CLIENT_SECRET ?? null,
+        }));
+      });`, marker],
+    env: { JAVA_HOME: "/fixture/java", ZDOTDIR: "/fixture/zsh", CLIENT_SECRET: "private" },
+  });
+  try {
+    transport.start();
+    await transport.close();
+    expect(JSON.parse(await readFile(marker, "utf8")) as unknown).toEqual({
+      javaHome: "/fixture/java", zdotdir: "/fixture/zsh", secret: null,
+    });
+  } finally {
+    await transport.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

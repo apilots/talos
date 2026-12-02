@@ -235,6 +235,7 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
             &actor,
             talos_types::talos::SessionSource::http(),
             StartTurnRequest {
+                git_placement: None,
                 node_id: Some(node_id.clone()),
                 session_id: session.clone(),
                 input: AgentUserInput {

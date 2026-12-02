@@ -9,6 +9,7 @@ mod event;
 mod input;
 mod message;
 mod notice;
+pub use notice::{decode_git_placement, encode_git_placement};
 mod run;
 mod tool_content;
 

@@ -461,7 +461,7 @@ fn build_command(
         args.push(search_path.as_str().to_owned());
     }
 
-    let mut env = process_environment(&search_path);
+    let mut env = process_environment(&search_path)?;
     if request.tty {
         env.insert("TERM".to_string(), "xterm-256color".to_string());
     }

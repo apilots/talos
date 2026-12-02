@@ -180,6 +180,10 @@ async fn test_worker_coordinator(
                     Arc::new(std::sync::RwLock::new(config.clone())),
                     Some(std::env::temp_dir()),
                 )
+                .with_worktrees(Arc::new(talos_service::WorkerWorktreeService::new(
+                    journal.clone(),
+                    config.talos_paths().talos_home.clone(),
+                )))
                 .with_config_service(settings),
             ),
         )
@@ -348,6 +352,7 @@ async fn gateway_start_turn_delegates_to_service() {
             &Actor::regular("user-1"),
             request_source(),
             StartTurnRequest {
+                git_placement: None,
                 node_id: None,
                 session_id: "session-1".to_string(),
                 input: AgentUserInput {
@@ -378,6 +383,7 @@ async fn gateway_start_turn_rejects_invalid_request() {
             &Actor::regular("user-1"),
             request_source(),
             StartTurnRequest {
+                git_placement: None,
                 node_id: None,
                 session_id: "session-1".to_string(),
                 input: AgentUserInput {

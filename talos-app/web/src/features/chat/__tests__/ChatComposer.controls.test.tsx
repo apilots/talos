@@ -2,7 +2,7 @@
 
 import "@testing-library/jest-dom/vitest";
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "@/shared/i18n/setup";
@@ -129,4 +129,27 @@ describe("ChatComposer controls", () => {
 
     expect(await screen.findByDisplayValue("/Users/xujiang")).toBeInTheDocument();
   });
+});
+
+it("offers the remote-tracking branch as the base only in worktree mode", async () => {
+  const stage = vi.fn();
+  const settings = {
+    context: {
+      checkoutRoot: "/repository",
+      currentBranch: "refs/heads/main",
+      branches: [
+        { name: "main", fullRef: "refs/heads/main", kind: "local" as const },
+        { name: "origin/release", fullRef: "refs/remotes/origin/release", kind: "remoteTracking" as const },
+      ],
+    },
+    onChange: stage,
+  };
+  renderComposer({ gitSettings: { ...settings, placement: { kind: "createWorktree" } } });
+  fireEvent.click(screen.getByRole("button", { name: "Additional settings" }));
+  expect(screen.getByRole("switch", { name: "New worktree" })).toHaveAttribute("aria-checked", "true");
+  fireEvent.click(screen.getByRole("button", { name: "Branch main" }));
+  expect(screen.queryByRole("button", { name: "Create and checkout new branch…" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "origin/release" }));
+  expect(stage).toHaveBeenCalledWith({ kind: "createWorktree", baseRef: "refs/remotes/origin/release" });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Additional settings" })).toHaveFocus());
 });

@@ -129,6 +129,13 @@ delegate_gateway! {
         start() -> TalosResult<()>;
     }
     overrides {
+        async fn read_git_checkout(
+            &self,
+            actor: &Actor,
+            request: GitCheckoutRequest,
+        ) -> TalosResult<GitCheckoutResponse> {
+            self.service.read_git_checkout(actor, request).await
+        }
         async fn trajectory_capabilities(
             &self,
             actor: &Actor,

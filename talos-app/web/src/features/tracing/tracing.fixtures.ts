@@ -15,6 +15,7 @@ export const history: API.SessionHistoryResponse = {
       automationInput: null,
       identity,
       completedAt: 2,
+      precedingNotices: [],
       completedEventSeq: 3,
       notices: [],
       result: {

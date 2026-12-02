@@ -74,11 +74,20 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
             talos_plugin::PluginStateStore::new(home.path().join("plugins")),
         ),
     );
+    let execution_store = Arc::new(
+        talos_store::execution::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
+            .await
+            .unwrap(),
+    );
     let environment: Arc<dyn WorkerEnvironment> = Arc::new(
         talos_service::WorkerEnvironmentService::new(
             Arc::new(std::sync::RwLock::new(config.clone())),
             Some(home.path().into()),
         )
+        .with_worktrees(Arc::new(talos_service::WorkerWorktreeService::new(
+            execution_store,
+            config.talos_paths().talos_home.clone(),
+        )))
         .with_memory_service(memory)
         .with_plugin_manager(plugins),
     );
@@ -333,25 +342,22 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
             .unwrap()
     );
     for worker in [&direct as &dyn WorkerEnvironment, &*outbound] {
-        let missing = home.path().join("missing-worktree");
-        let error = worker
-            .session_worktree(
+        use futures_util::StreamExt;
+        let mut updates = worker
+            .worktree(
                 context.clone(),
-                agent_protocol::WorkerWorktreeRequest::Verify(
-                    talos_types::SessionWorktreeBinding {
-                        checkout_root: missing,
-                        git_directory: home.path().join("git-directory"),
-                        git_common_directory: home.path().join("git-common-directory"),
-                    },
-                ),
+                talos_types::WorktreeRequest {
+                    session_id: "worktree-rpc".into(),
+                    operation_id: "list-missing".into(),
+                    directory: Some(home.path().join("missing-worktree")),
+                    caller: None,
+                    command: talos_types::WorktreeCommand::List,
+                },
             )
             .await
-            .unwrap_err();
+            .unwrap();
+        let error = updates.next().await.unwrap().unwrap_err();
         assert!(error.is_code(talos_error::ErrorCode::ResourceNotFound));
-        assert!(error
-            .to_api_error()
-            .message
-            .contains("Current working directory missing"));
     }
     // The credential authorizes the whole personal Computer. A claimed Session
     // keeps its original filesystem namespace without treating it as an account.

@@ -60,7 +60,7 @@ it("opens a service-owned copy and removes it with its preview lifecycle", async
   await protocol.open({ resource: { kind: "file", previewId: descriptor.previewId, resourcePath: descriptor.entryPath }, targetId: "system" }, owner);
   const copy = electron.open.mock.calls[0][2];
   if (copy.kind !== "file") throw new Error("Expected a file preview copy.");
-  expect(await readFile(copy.path)).toEqual(source);
+  expect((await readFile(copy.path)).equals(source)).toBe(true);
   expect(invoke.mock.calls.filter(([method]) => method === "file/preview/read").map(([, request]) => request.limit)).toEqual([0, 1024 * 1024, 17]);
   await protocol.clear();
   await expect(stat(copy.directory)).rejects.toMatchObject({ code: "ENOENT" });

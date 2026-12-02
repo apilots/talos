@@ -16,8 +16,8 @@ mod scope_tests;
 
 pub use agent_execution::{
     AgentActiveTurnRecord, AgentCancellationAdmission, AgentEventRecord, AgentExecutionStore,
-    CommandLease, CommandReservation, IdempotencyRecord, IdempotencyReservation, IdempotentCommand,
-    TimelineEventRecord,
+    CommandLease, CommandRelease, CommandReservation, IdempotencyRecord, IdempotencyReservation,
+    IdempotentCommand, TimelineEventRecord,
 };
 pub use mock_store::MockSessionStore;
 pub use store::{DatabaseSessionStore, SessionStore};

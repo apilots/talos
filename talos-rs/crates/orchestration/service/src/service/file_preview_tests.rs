@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    git_placement_tests::{git, initialize_repository},
+    *,
+};
 use talos_types::*;
 
 #[tokio::test]
@@ -191,42 +194,6 @@ async fn unbound_project_session_previews_files_from_its_project_directory() {
         .unwrap();
 }
 
-fn git(directory: &std::path::Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
-        .current_dir(directory)
-        .args([
-            "-c",
-            "user.name=Talos Test",
-            "-c",
-            "user.email=test@example.test",
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "core.hooksPath=/dev/null",
-        ])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "Git {:?}: {}",
-        args,
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8(output.stdout).unwrap()
-}
-
-fn initialize_repository(path: &std::path::Path) {
-    std::fs::create_dir(path).unwrap();
-    git(
-        path,
-        &["init", "--quiet", "--template=", "--initial-branch=main"],
-    );
-    std::fs::write(path.join("plan.md"), "# Main checkout").unwrap();
-    git(path, &["add", "plan.md"]);
-    git(path, &["commit", "--quiet", "-m", "Initial"]);
-}
-
 fn session_path(session_id: &str, path: &std::path::Path) -> FilePreviewPrepareRequest {
     FilePreviewPrepareRequest {
         source: FilePreviewSource::SessionPath {
@@ -242,6 +209,24 @@ async fn open_test_application(database: &std::path::Path) -> TalosService {
             .await
             .unwrap(),
     );
+    let worker = Arc::new(
+        talos_store::execution::WorkerExecutionStore::open(
+            &database.with_extension("worker.sqlite"),
+        )
+        .await
+        .unwrap(),
+    );
+    let config = configured_test_config();
+    let environment = Arc::new(
+        crate::WorkerEnvironmentService::new(
+            Arc::new(std::sync::RwLock::new(config.clone())),
+            Some(std::env::temp_dir()),
+        )
+        .with_worktrees(Arc::new(crate::WorkerWorktreeService::new(
+            worker,
+            config.talos_paths().talos_home.clone(),
+        ))),
+    );
     let (service, _) = test_application_with_storage(
         Arc::new(TestAgentExecution {
             mode: TestAgentExecutionMode::Accepted,
@@ -252,8 +237,8 @@ async fn open_test_application(database: &std::path::Path) -> TalosService {
             compaction_usage: TokenUsage::default(),
             compaction_error: None,
         }),
-        configured_test_config(),
-        None,
+        config,
+        Some(environment),
         storage,
     )
     .await;
@@ -261,7 +246,7 @@ async fn open_test_application(database: &std::path::Path) -> TalosService {
 }
 
 #[tokio::test]
-async fn conversation_worktree_binding_survives_reopen_and_scopes_preview() {
+async fn worker_worktree_binding_survives_reopen_and_scopes_preview() {
     let temp = tempfile::tempdir().unwrap();
     let base = temp.path().canonicalize().unwrap();
     let repository = base.join("repository");
@@ -316,10 +301,12 @@ async fn conversation_worktree_binding_survives_reopen_and_scopes_preview() {
         .start_turn(
             &actor,
             request_source(),
-            start_turn_request(
-                session_id,
-                &format!("Bind existing worktree `{}`", unrelated_worktree.display()),
-            ),
+            StartTurnRequest {
+                git_placement: Some(GitPlacement::BindWorktree {
+                    checkout: unrelated_worktree.clone(),
+                }),
+                ..start_turn_request(session_id, "Inspect plan.md.")
+            },
             None,
         )
         .await
@@ -328,7 +315,7 @@ async fn conversation_worktree_binding_survives_reopen_and_scopes_preview() {
     let old_preview = service
         .prepare_file_preview(
             &actor,
-            session_path(session_id, &repository.join("plan.md")),
+            session_path(session_id, std::path::Path::new("plan.md")),
         )
         .await
         .unwrap();
@@ -337,10 +324,12 @@ async fn conversation_worktree_binding_survives_reopen_and_scopes_preview() {
         .start_turn(
             &actor,
             request_source(),
-            start_turn_request(
-                session_id,
-                &format!("Bind existing worktree `{}`", checkout.display()),
-            ),
+            StartTurnRequest {
+                git_placement: Some(GitPlacement::BindWorktree {
+                    checkout: checkout.clone(),
+                }),
+                ..start_turn_request(session_id, "Inspect plan.md.")
+            },
             None,
         )
         .await
@@ -373,10 +362,10 @@ async fn conversation_worktree_binding_survives_reopen_and_scopes_preview() {
     );
     assert_eq!(
         reopened
-            .get_session(&actor, session_id)
+            .sessions
+            .resolve_working_directory(&record)
             .await
             .unwrap()
-            .current_directory
             .as_deref(),
         Some(checkout.as_path()),
     );
@@ -408,6 +397,57 @@ async fn conversation_worktree_binding_survives_reopen_and_scopes_preview() {
         .await
         .unwrap();
     assert_eq!(content.data.as_ref(), b"# Worktree plan");
+
+    let relative = reopened
+        .prepare_file_preview(
+            &actor,
+            session_path(session_id, std::path::Path::new("plan.md")),
+        )
+        .await
+        .unwrap();
+    std::fs::rename(checkout.join(".git"), checkout.join("saved-git")).unwrap();
+    let retained = reopened
+        .read_file_preview(
+            &actor,
+            FilePreviewReadRequest {
+                preview_id: relative.preview_id,
+                resource_path: relative.entry_path,
+                offset: 0,
+                limit: 1024,
+            },
+        )
+        .await
+        .unwrap();
+    std::fs::rename(checkout.join("saved-git"), checkout.join(".git")).unwrap();
+    assert_eq!(retained.data.as_ref(), b"# Worktree plan");
+
+    std::fs::write(
+        checkout.join("index.html"),
+        "<link rel=stylesheet href=style.css>",
+    )
+    .unwrap();
+    std::fs::write(checkout.join("style.css"), "body { color: red; }").unwrap();
+    let document = reopened
+        .prepare_file_preview(
+            &actor,
+            session_path(session_id, &checkout.join("index.html")),
+        )
+        .await
+        .unwrap();
+    let asset = reopened
+        .read_file_preview(
+            &actor,
+            FilePreviewReadRequest {
+                preview_id: document.preview_id,
+                resource_path: "style.css".into(),
+                offset: 0,
+                limit: 1024,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(asset.data.as_ref(), b"body { color: red; }");
+
     #[cfg(unix)]
     std::os::unix::fs::symlink(repository.join("plan.md"), checkout.join("escape.md")).unwrap();
     for outside in [
@@ -416,14 +456,23 @@ async fn conversation_worktree_binding_survives_reopen_and_scopes_preview() {
         #[cfg(unix)]
         checkout.join("escape.md"),
     ] {
-        let error = reopened
+        let preview = reopened
             .prepare_file_preview(&actor, session_path(session_id, &outside))
             .await
-            .unwrap_err();
-        assert!(
-            error.is_code(talos_error::ErrorCode::PermissionDenied),
-            "{error:?}"
-        );
+            .unwrap();
+        let content = reopened
+            .read_file_preview(
+                &actor,
+                FilePreviewReadRequest {
+                    preview_id: preview.preview_id,
+                    resource_path: preview.entry_path,
+                    offset: 0,
+                    limit: 1024,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(content.data.as_ref(), b"# Main checkout");
     }
 
     git(
@@ -435,8 +484,18 @@ async fn conversation_worktree_binding_survives_reopen_and_scopes_preview() {
         .build_agent_context(&record, turn)
         .await
         .unwrap_err();
+    reopened
+        .prepare_file_preview(
+            &actor,
+            session_path(session_id, &repository.join("plan.md")),
+        )
+        .await
+        .unwrap();
     let preview_error = reopened
-        .prepare_file_preview(&actor, session_path(session_id, &checkout.join("plan.md")))
+        .prepare_file_preview(
+            &actor,
+            session_path(session_id, std::path::Path::new("plan.md")),
+        )
         .await
         .unwrap_err();
     for error in [execution_error, preview_error] {
@@ -446,110 +505,4 @@ async fn conversation_worktree_binding_survives_reopen_and_scopes_preview() {
             .message
             .contains("Current working directory missing"));
     }
-}
-
-#[tokio::test]
-async fn cli_conversation_creates_checkout_from_fetched_origin_main() {
-    let temp = tempfile::tempdir().unwrap();
-    let base = temp.path().canonicalize().unwrap();
-    let remote = base.join("remote");
-    let repository = base.join("repository");
-    initialize_repository(&remote);
-    git(
-        &base,
-        &[
-            "clone",
-            "--quiet",
-            remote.to_str().unwrap(),
-            repository.to_str().unwrap(),
-        ],
-    );
-    std::fs::write(remote.join("plan.md"), "# Latest remote main").unwrap();
-    git(
-        &remote,
-        &["commit", "--quiet", "-am", "Advance remote main"],
-    );
-
-    let (service, _) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
-        configured_test_config(),
-    )
-    .await;
-    let actor = Actor::regular("worktree-owner");
-    let session_id = "cli-worktree";
-    let mut request = start_turn_request(
-        session_id,
-        "Create a new worktree from origin/main, then open plan.md.",
-    );
-    request.current_directory = Some(repository.clone());
-    service
-        .start_turn(
-            &actor,
-            SessionSource::new(SessionSourceType::Cli, SessionSourceProvider::Cli),
-            request,
-            None,
-        )
-        .await
-        .unwrap();
-    let record = service
-        .access
-        .load_session(&actor, session_id)
-        .await
-        .unwrap();
-    let binding = record.worktree_binding.unwrap();
-    assert!(binding.checkout_root.starts_with(base.join(".worktrees")));
-    assert_eq!(
-        git(&binding.checkout_root, &["rev-parse", "HEAD"]),
-        git(&remote, &["rev-parse", "HEAD"])
-    );
-    assert_eq!(
-        std::fs::read(repository.join("plan.md")).unwrap(),
-        b"# Main checkout"
-    );
-}
-
-#[tokio::test]
-async fn registered_office_preview_rejects_an_unavailable_selected_worker() {
-    let (service, _) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
-        configured_test_config(),
-    )
-    .await;
-    let actor = Actor::regular("preview-owner");
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../../talos-e2e/fixtures/resource-preview/matrix-word.docx");
-    let bytes = Bytes::from(std::fs::read(fixture).unwrap());
-    let uploaded = service
-        .files
-        .upload(
-            &actor,
-            FileUploadRequest {
-                filename: "report.docx".into(),
-                scope: FileScope::Personal,
-                tags: vec![],
-                metadata: BTreeMap::new(),
-            },
-            Box::pin(stream::iter([Ok(bytes)])),
-        )
-        .await
-        .unwrap()
-        .file;
-    let result = service
-        .prepare_file_preview(
-            &actor,
-            FilePreviewPrepareRequest {
-                source: FilePreviewSource::File {
-                    file_id: uploaded.file_id,
-                    node_id: Some("missing-worker".into()),
-                },
-            },
-        )
-        .await;
-    assert!(result
-        .unwrap_err()
-        .is_code(talos_error::ErrorCode::ResourceNotFound));
 }

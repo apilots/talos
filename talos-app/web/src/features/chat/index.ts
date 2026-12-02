@@ -1,5 +1,6 @@
 export {
   createInitialTurnRequest,
+  createTaloConversationTurnRequest,
   generateSessionId,
   startTimelineTurn,
 } from "./api";
@@ -41,3 +42,6 @@ export { isContextCompactionRunning, type ChatContextCompactionItem } from "./ti
 
 export { restoreComposerRequest } from "./composer-request";
 export { useSessionActivityQuery, useSessionActivityActions } from "./hooks/useSessionActivity";
+
+export type { ComposerComputerTarget } from "./components/ComposerComputerPicker";
+export { useComposerGitPlacement, type ComposerGitDraft } from "./hooks/useComposerGitPlacement";
