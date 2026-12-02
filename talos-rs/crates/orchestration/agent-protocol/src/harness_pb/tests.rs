@@ -253,3 +253,47 @@ fn maximum_reasoning_selection_preserves_its_wire_value() {
     assert_eq!(wire.reasoning_effort, Some(5));
     assert_eq!(decode_model_selection(Some(wire)).unwrap(), selection);
 }
+
+#[test]
+fn live_action_blocks_preserve_identity_options_and_lifecycle_over_protobuf() {
+    for state in [
+        UserActionState::Pending,
+        UserActionState::ResponseAccepted,
+        UserActionState::Resolved,
+        UserActionState::Cancelled,
+    ] {
+        let message = AgentMessage {
+            message_id: "live-approval".into(),
+            turn_id: "turn-1".into(),
+            role: AgentMessageRole::Agent,
+            status: AgentMessageStatus::InProgress,
+            created_at: 1,
+            completed_at: None,
+            blocks: vec![AgentMessageBlock {
+                block_id: "approval-block".into(),
+                status: AgentMessageBlockStatus::Running,
+                started_at: 1,
+                completed_at: None,
+                content: AgentMessageBlockContent::UserAction(PendingUserAction {
+                    action_id: "approval-1".into(),
+                    call_id: "call-1".into(),
+                    item_id: Some("tool-1".into()),
+                    state,
+                    params: UserActionParams::Question(talos_types::QuestionParams {
+                        header: "Confirm".into(),
+                        question: "Proceed?".into(),
+                        options: vec![talos_types::QuestionOption {
+                            id: "continue".into(),
+                            label: "Continue".into(),
+                            description: "Run the task".into(),
+                        }],
+                    }),
+                }),
+            }],
+        };
+        assert_eq!(
+            decode_message(encode_message(message.clone()).unwrap()).unwrap(),
+            message
+        );
+    }
+}

@@ -34,7 +34,7 @@ pub fn decode_pending_input(value: pb::PendingInput) -> TalosResult<AgentPending
     }
 }
 
-fn encode_action(value: PendingUserAction) -> pb::PendingUserAction {
+pub(super) fn encode_action(value: PendingUserAction) -> pb::PendingUserAction {
     use pb::pending_user_action::Params;
     pb::PendingUserAction {
         action_id: value.action_id,
@@ -63,7 +63,7 @@ fn encode_action(value: PendingUserAction) -> pb::PendingUserAction {
     }
 }
 
-fn decode_action(value: pb::PendingUserAction) -> TalosResult<PendingUserAction> {
+pub(super) fn decode_action(value: pb::PendingUserAction) -> TalosResult<PendingUserAction> {
     use pb::pending_user_action::Params;
     let params = match value.params.ok_or_else(invalid)? {
         Params::DynamicToolName(tool_name) => {

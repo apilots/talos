@@ -39,13 +39,16 @@ impl TurnService {
         }
 
         let ownership = self.pin_session(&identity.session_id)?;
-        self.canonical_active_turn(&identity.session_id)
+        let active = self
+            .canonical_active_turn(&identity.session_id)
             .await?
             .filter(|active| {
                 active.identity == identity
-                    && active.state == ActiveTurnState::WaitingForInput
                     && !active.cancellation_requested
-                    && active.current_action_id.as_deref() == Some(action_id)
+                    && ((active.state == ActiveTurnState::Running
+                        && action.state == UserActionState::Pending)
+                        || (active.state == ActiveTurnState::WaitingForInput
+                            && active.current_action_id.as_deref() == Some(action_id)))
             })
             .ok_or_else(|| {
                 TalosError::new(
@@ -53,11 +56,6 @@ impl TurnService {
                     "The pending user action identity does not match the active turn.",
                 )
             })?;
-        let context = self
-            .execution
-            .sessions
-            .build_agent_context(&session, identity.clone())
-            .await?;
         let message = crate::turn::completed_user_action_message(
             turn_id,
             &format!("msg_action_{action_id}"),
@@ -68,12 +66,33 @@ impl TurnService {
                 |command| command.created_at / 1_000,
             ),
         )?;
-        let completion = match self
-            .execution
-            .resume_waiting_input(context, message, command)
-            .await
-        {
-            Ok(completion) => completion,
+        let result = if active.state == ActiveTurnState::Running {
+            self.execution
+                .admit_running_input(
+                    talos_agent::AgentInputParams {
+                        command: None,
+                        agent_id: session.agent_id.clone(),
+                        identity: identity.clone(),
+                        input: message,
+                    },
+                    command,
+                )
+                .await
+                .map(|()| None)
+        } else {
+            let context = self
+                .execution
+                .sessions
+                .build_agent_context(&session, identity.clone())
+                .await?;
+            self.execution
+                .resume_waiting_input(context, message, command)
+                .await
+                .map(Some)
+        };
+        let completion = match result {
+            Ok(Some(completion)) => completion,
+            Ok(None) => return Ok(UserActionState::Resuming),
             Err(error) => {
                 let current = self
                     .canonical_user_action_events(&identity, action_id)
@@ -186,6 +205,7 @@ impl TurnService {
                         | CanonicalAgentEventPayload::TurnFailed(_)
                 ) || matches!(&event.payload, CanonicalAgentEventPayload::WaitingForInput(pending)
                     if pending.action_id() == action_id)
+                    || action_from_event(&event).is_some_and(|action| action.action_id == action_id)
                     || submitted_user_action_response(std::slice::from_ref(&event), action_id)
                         .is_some()
                 {
@@ -204,6 +224,14 @@ impl TurnService {
         events: &[AgentEventRecord],
         response: &UserActionResponse,
     ) -> TalosResult<UserActionState> {
+        if let Some(action) = events
+            .iter()
+            .rev()
+            .find_map(action_from_event)
+            .filter(|action| action.state != UserActionState::Pending)
+        {
+            return Ok(action.state);
+        }
         if let Some(terminal) = events.iter().rev().find_map(|event| match &event.payload {
             CanonicalAgentEventPayload::TurnCompleted(_) => Some(UserActionState::Resolved),
             CanonicalAgentEventPayload::TurnFailed(_) => Some(
@@ -246,8 +274,21 @@ fn requested_user_action<'a>(
         {
             Some(action)
         }
-        _ => None,
+        _ => action_from_event(event)
+            .filter(|action| action_id.is_none_or(|action_id| action.action_id == action_id)),
     })
+}
+
+fn action_from_event(event: &AgentEventRecord) -> Option<&talos_types::PendingUserAction> {
+    let block = match &event.payload {
+        CanonicalAgentEventPayload::MessageBlockStarted(started) => &started.block,
+        CanonicalAgentEventPayload::MessageBlockCompleted(completed) => &completed.block,
+        _ => return None,
+    };
+    match &block.content {
+        AgentMessageBlockContent::UserAction(action) => Some(action),
+        _ => None,
+    }
 }
 
 fn submitted_user_action_response<'a>(

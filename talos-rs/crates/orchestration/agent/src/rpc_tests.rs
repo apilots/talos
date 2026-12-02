@@ -1078,3 +1078,73 @@ async fn rpc_shutdown_keeps_lookup_status_distinct_from_operation_failure() {
 
 #[path = "rpc_replay_tests.rs"]
 mod replay;
+
+#[tokio::test]
+async fn rpc_live_approvals_keep_one_running_turn_and_one_canonical_history() {
+    let (_directory, journal) = super::test_support::execution_store().await;
+    let provider =
+        FakeProvider::new(FakeMode::LiveActions).with_capabilities(crate::AgentCapabilities {
+            user_actions: vec![crate::AgentUserActionKind::Question],
+            ..Default::default()
+        });
+    let harness = Arc::new(Harness::new(
+        TEST_AGENT_ID.into(),
+        provider,
+        journal.clone(),
+    ));
+    let (client, _, _, _, stop, server) = server(harness).await;
+    let identity = AgentTurnRef::new("session-1", "rpc-live-approvals");
+    let mut run = client
+        .start(run_params(identity.clone(), "message-1"))
+        .await
+        .unwrap();
+    run.admission.permit.consume().await.unwrap();
+    let mut requested = Vec::new();
+    while requested.len() < 2 {
+        let event = run.events.recv().await.unwrap();
+        if let talos_agent_api::AgentEventPayload::MessageBlockStarted(started) = event.payload {
+            if let talos_agent_api::AgentMessageBlockContent::UserAction(action) =
+                started.block.content
+            {
+                requested.push(action);
+            }
+        }
+    }
+    for action in requested.iter().rev() {
+        let input = super::live_action_tests::reply(&identity, &action.action_id);
+        let admission = client
+            .submit_input(AgentInputParams {
+                command: None,
+                agent_id: TEST_AGENT_ID.into(),
+                identity: identity.clone(),
+                input,
+            })
+            .await
+            .unwrap();
+        admission.permit.consume().await.unwrap();
+    }
+    while run.events.recv().await.is_some() {}
+    let settlement = run.settlement.recv().await.unwrap();
+    commit_received_settlement(&client, settlement).await;
+    let checkpoint = journal.checkpoint(&identity).await.unwrap().unwrap();
+    let actions = checkpoint
+        .messages
+        .iter()
+        .flat_map(|message| &message.blocks)
+        .filter_map(|block| match &block.content {
+            talos_agent_api::AgentMessageBlockContent::UserAction(action) => {
+                Some((action.action_id.clone(), action.state))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    stop.cancel();
+    server.await.unwrap();
+    assert_eq!(
+        actions,
+        vec![
+            ("action-1".into(), talos_types::UserActionState::Resolved),
+            ("action-2".into(), talos_types::UserActionState::Resolved)
+        ]
+    );
+}

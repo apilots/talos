@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 
 import { cn } from "@/shared/lib/cn";
 import { MessageList } from "@/widgets/message-list/MessageList";
-import { UserActionPanel } from "@/features/chat";
 import { ChatSessionReconnectPanel } from "./ChatSessionReconnectPanel";
 import { ChatSessionErrorPanel, ChatSessionMessageActions } from "./ChatSessionStatusPanels";
 
@@ -20,11 +19,9 @@ interface ChatSessionTimelineProps {
   isCancelling: boolean;
   isReconnecting: boolean;
   pendingUserAction?: ComponentProps<typeof MessageList>["pendingUserAction"];
-  userActionDisabled?: boolean;
-  userActionError?: string;
   onOpenFiles?: () => void;
   onOpenSettings?: () => void;
-  onUserActionSubmit?: ComponentProps<typeof UserActionPanel>["onSubmit"];
+  renderUserAction?: ComponentProps<typeof MessageList>["renderUserAction"];
   onRetryResponse: () => Promise<void> | void;
   onRetryStream: () => Promise<void> | void;
   onScroll: (element: HTMLDivElement) => void;
@@ -50,11 +47,9 @@ export function ChatSessionTimeline({
   isCancelling,
   isReconnecting,
   pendingUserAction,
-  userActionDisabled,
-  userActionError,
   onOpenFiles,
   onOpenSettings,
-  onUserActionSubmit,
+  renderUserAction,
   onRetryResponse,
   onRetryStream,
   onScroll,
@@ -98,16 +93,7 @@ export function ChatSessionTimeline({
             emptyTitle={t("emptyReadyTitle")}
             liveUpdatesPaused={isCancelling || isReconnecting || showReconnectControls}
             pendingUserAction={pendingUserAction}
-            renderUserAction={onUserActionSubmit
-              ? (action) => (
-                  <UserActionPanel
-                    action={action}
-                    disabled={userActionDisabled}
-                    error={userActionError}
-                    onSubmit={onUserActionSubmit}
-                  />
-                )
-              : undefined}
+            renderUserAction={renderUserAction}
           />
         ) : null}
         {streamError ? <ChatSessionErrorPanel title={streamError} /> : null}

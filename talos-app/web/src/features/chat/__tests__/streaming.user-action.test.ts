@@ -8,6 +8,7 @@ import {
 import { useAppStore } from "@/shared/store/app-store";
 import {
   activeTurn,
+  baseEvent,
   itemStarted,
   pendingUserAction,
   textDelta,
@@ -158,5 +159,36 @@ describe("timeline user action events", () => {
         items: expect.arrayContaining([expect.objectContaining({ text: "done" }) as unknown]) as unknown,
       }) as unknown,
     ]));
+  });
+});
+
+describe("live action blocks", () => {
+  it("restores concurrent approvals and accepts one reply without pausing the stream", () => {
+    useAppStore.getState().resetStream("sess-1");
+    const snapshot = runningTurn({ messages: [{
+      messageId: "requests", turnId: "turn-1", role: "agent", status: "inProgress",
+      createdAt: 1, completedAt: null,
+      blocks: ["action-1", "action-2"].map((actionId) => ({
+        blockId: `block-${actionId}`, status: "running", startedAt: 1, completedAt: null,
+        content: { type: "userAction", data: pendingUserAction({ actionId, itemId: undefined }) },
+      })),
+    }] });
+    restoreActiveTurn("sess-1", snapshot);
+    applyStreamEvent("sess-1", baseEvent({ type: "messageCompleted", data: {
+      messageId: "reply-2", turnId: "turn-1", role: "user", status: "completed", createdAt: 2, completedAt: 2,
+      blocks: [{ blockId: "reply-block", status: "completed", startedAt: 2, completedAt: 2,
+        content: { type: "userContent", data: { type: "userActionResponse", actionId: "action-2",
+          response: { type: "dynamicToolResult", response: { output: "ok", success: true } },
+        } },
+      }],
+    } }, 10));
+    const stream = useAppStore.getState().streams["sess-1"];
+    const actions = stream?.blocks.flatMap((block) => block.kind === "timeline"
+      ? block.items.flatMap((item) => item.kind === "user_action" ? [item.action] : []) : []);
+    expect({ isStreaming: stream?.isStreaming, pending: stream?.pendingUserAction,
+      actions: actions?.map(({ actionId, state }) => ({ actionId, state })),
+    }).toEqual({ isStreaming: true, pending: undefined,
+      actions: [{ actionId: "action-1", state: "pending" }, { actionId: "action-2", state: "responseAccepted" }],
+    });
   });
 });

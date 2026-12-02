@@ -20,6 +20,7 @@ pub(crate) fn apply_block_started(
             TranscriptBlockKind::UserInput,
             &user_content_display(content),
         ),
+        AgentMessageBlockContent::UserAction(_) => Vec::new(),
         AgentMessageBlockContent::Reasoning(reasoning) => {
             live.start_text(&block.block_id, LiveTextKind::Thinking, &reasoning.text);
             Vec::new()
@@ -90,6 +91,10 @@ pub(crate) fn apply_block_completed(
     tool_call_block_id: Option<&str>,
 ) -> Vec<FinalizedTranscriptBlock> {
     match &block.content {
+        AgentMessageBlockContent::UserAction(action) => text_finalized_block(
+            TranscriptBlockKind::SystemNotice,
+            &crate::user_action::action_summary(action),
+        ),
         AgentMessageBlockContent::Reasoning(reasoning) => {
             live.replace_text(&block.block_id, reasoning.text.clone());
             live.complete_text(&block.block_id).into_iter().collect()

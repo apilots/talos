@@ -142,6 +142,7 @@ impl AgentEventPipeline {
                 "Agent event pipeline already has a pending admission",
             ));
         }
+        state.reducer.validate_live_input(&message)?;
         let previous_reducer = state.reducer.clone();
         let events = crate::event_admission::apply_user_message(&mut state.reducer, message)?;
         let reservation_id = format!("reservation_{}", Uuid::new_v4().simple());

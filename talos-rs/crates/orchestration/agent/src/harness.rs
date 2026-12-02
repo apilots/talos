@@ -261,3 +261,7 @@ mod rpc_connect_tests;
 #[cfg(test)]
 #[path = "local_execution_tests.rs"]
 mod local_execution_tests;
+
+#[cfg(test)]
+#[path = "harness_live_action_tests.rs"]
+mod live_action_tests;

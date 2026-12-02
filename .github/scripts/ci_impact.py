@@ -90,6 +90,7 @@ OWNER_CONTROLS_INPUTS = (
 BROWSER_CASES = (WORKSPACE_CASES['webui'] | WORKSPACE_CASES['desktop']
                  | NATIVE_BROWSER_CASES | CONTAINER_CASES['desktop'])
 RUNNING_TURN_TARGET = 'case:09_app_server/running_turn'
+LIVE_APPROVALS_TARGET = 'case:09_app_server/live_approvals'
 TUI_TARGET = 'case:08_tui/controlled_chat'
 EXEC_TARGET = 'case:05_cli/exec_unattended'
 IMAGE_EVIDENCE_TARGET = 'case:05_cli/exec_image_evidence'
@@ -183,7 +184,7 @@ class Impact:
         self.targets['server'].add(PLUGIN_API_TARGET)
         self.targets['server'].update(CONTAINER_CASES['server'])
         self.targets['desktop'].update(BROWSER_CASES - WORKSPACE_CASES['webui'])
-        self.targets['webui'].update(WORKSPACE_CASES['webui'] | {RUNNING_TURN_TARGET})
+        self.targets['webui'].update(WORKSPACE_CASES['webui'] | {RUNNING_TURN_TARGET, LIVE_APPROVALS_TARGET})
         for category, cases in PREVIEW_CASES.items():
             self.targets[category].update(cases)
         self.targets['tui'].update({TUI_TARGET, AUTOMATION_TUI_TARGET, EXEC_TARGET, IMAGE_EVIDENCE_TARGET, PLUGIN_CLI_TARGET})
@@ -357,8 +358,9 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                 result.installer = True
             elif path.startswith(('talos-e2e/scenarios/08_tui/', 'talos-e2e/scripts/tui')):
                 result.targets['tui'].add(TUI_TARGET)
-            elif path in ('talos-e2e/scripts/running_turn.py', 'talos-e2e/scenarios/09_app_server/running_turn.sh'):
-                result.targets['webui'].add(RUNNING_TURN_TARGET)
+            elif path in ('talos-e2e/scripts/running_turn.py', 'talos-e2e/scenarios/09_app_server/running_turn.sh',
+                          'talos-e2e/scenarios/09_app_server/live_approvals.sh'):
+                result.targets['webui'].update({RUNNING_TURN_TARGET, LIVE_APPROVALS_TARGET})
             elif path in ('talos-e2e/scripts/automation_model_fixture.py',
                           'talos-e2e/scenarios/24_automation/requirements.json'):
                 if path.endswith('automation_model_fixture.py'):
@@ -422,7 +424,7 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                             'talos-app/web/src/widgets/message-list/',
                             'talos-rs/crates/orchestration/service/src/timeline/',
                             'talos-rs/crates/orchestration/agent-api/src/event.rs')) for path in paths):
-        result.targets['webui'].update({RUNNING_TURN_TARGET, AUTOMATION_WEB_TARGET})
+        result.targets['webui'].update({RUNNING_TURN_TARGET, LIVE_APPROVALS_TARGET, AUTOMATION_WEB_TARGET})
     if any(path.startswith(('talos-app/web/src/features/automation/',
                             'talos-app/web/src/pages/automation/')) for path in paths):
         result.targets['webui'].add(AUTOMATION_WEB_TARGET)

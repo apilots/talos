@@ -202,9 +202,11 @@ class ChangeScopeTests(unittest.TestCase):
                      'talos-rs/crates/orchestration/service/src/timeline/active_turn_snapshot.rs',
                      'talos-rs/crates/orchestration/agent-api/src/event.rs',
                      'talos-e2e/scripts/running_turn.py',
-                     'talos-e2e/scenarios/09_app_server/running_turn.sh']:
+                     'talos-e2e/scenarios/09_app_server/running_turn.sh',
+                     'talos-e2e/scenarios/09_app_server/live_approvals.sh']:
             selected = impact([path])
             self.assertIn('case:09_app_server/running_turn', selected.targets['webui'], path)
+            self.assertIn('case:09_app_server/live_approvals', selected.targets['webui'], path)
 
     def test_workspace_helper_directory_and_frontend_changes_keep_their_consumers(self):
         paths = ['talos-app/web/src/features/web-preview/BrowserToolbar.tsx',

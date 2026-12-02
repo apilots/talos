@@ -76,19 +76,43 @@ impl TuiApp {
                 if started.message.role == AgentMessageRole::User {
                     self.active_message
                         .get_or_insert_with(|| "Session task".into());
-                    self.pending_user_action = None;
+                    if self
+                        .pending_user_action
+                        .as_ref()
+                        .is_some_and(|action| !action.is_live)
+                    {
+                        self.pending_user_action = None;
+                    }
                 }
             }
             AgentEventPayload::MessageBlockStarted(started) => {
+                if let AgentMessageBlockContent::UserAction(action) = &started.block.content {
+                    self.queue_live_user_action(event.identity.turn_id.clone(), action.clone());
+                }
                 self.observe_started_block(&started.block.content, &started.block.block_id);
             }
             AgentEventPayload::MessageBlockDelta(delta) => {
                 self.observe_block_delta(&delta.block_id, delta.delta);
             }
             AgentEventPayload::MessageBlockCompleted(completed) => {
+                if let AgentMessageBlockContent::UserAction(action) = &completed.block.content {
+                    self.remove_live_user_action(&action.action_id);
+                }
                 self.observe_completed_block(&completed.block.content);
             }
             AgentEventPayload::MessageCompleted(message) => {
+                for block in message
+                    .blocks
+                    .iter()
+                    .filter(|_| message.role == AgentMessageRole::User)
+                {
+                    if let AgentMessageBlockContent::UserContent(
+                        AgentUserContent::UserActionResponse { action_id, .. },
+                    ) = &block.content
+                    {
+                        self.remove_live_user_action(action_id);
+                    }
+                }
                 if message.role == AgentMessageRole::User {
                     self.active_message
                         .get_or_insert_with(|| "Session task".into());
@@ -108,6 +132,7 @@ impl TuiApp {
                 self.turn_metrics_live = true;
             }
             AgentEventPayload::TurnCompleted(_) => {
+                self.queued_user_actions.clear();
                 if let Some(metrics) = &self.turn_metrics {
                     self.session_usage.accumulate(&metrics.usage);
                 }
@@ -122,6 +147,7 @@ impl TuiApp {
                 self.last_stream_event_id = user_action_cursor;
             }
             AgentEventPayload::TurnFailed(_) => {
+                self.queued_user_actions.clear();
                 self.turn_metrics_live = false;
                 self.context_compaction_stage = None;
                 self.finish_active_stream("stream error", true, false);

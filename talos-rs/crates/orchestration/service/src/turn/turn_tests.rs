@@ -597,7 +597,13 @@ impl AgentCoordinator for RecordingExecutionCoordinator {
                 .unwrap()
                 .replace(params.identity.turn_id.clone());
         }
-        let sequence = 6;
+        let journal = self.execution.worker_store.lock().unwrap().clone().unwrap();
+        let sequence = journal
+            .checkpoint(&params.identity)
+            .await?
+            .expect("running fixture checkpoint")
+            .last_sequence
+            .saturating_add(1);
         let events = canonical_user_admission(
             params.identity.clone(),
             params.input.clone(),

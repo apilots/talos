@@ -302,6 +302,9 @@ impl TuiApp {
                     return;
                 };
                 match result {
+                    Ok(_) if action.is_live => {
+                        self.remove_live_user_action(&action_id);
+                    }
                     Ok(_) => {
                         action.action.state = talos_sdk::UserActionState::Resuming;
                         action.submitting = false;

@@ -8,6 +8,7 @@ use talos_agent_api::{
 use talos_error::TalosResult;
 use talos_types::{TalosToolProgressKind, ToolArguments};
 
+use super::action::{decode_action, encode_action};
 use super::compaction::{decode_compaction, encode_compaction};
 use super::input::{decode_user_content, encode_user_content};
 use super::invalid;
@@ -57,6 +58,9 @@ pub fn encode_block(value: AgentMessageBlock) -> TalosResult<pb::MessageBlock> {
             AgentMessageBlockContent::UserContent(value) => {
                 Content::UserContent(encode_user_content(value))
             }
+            AgentMessageBlockContent::UserAction(value) => {
+                Content::UserAction(encode_action(value))
+            }
             AgentMessageBlockContent::Reasoning(value) => Content::Reasoning(value.text),
             AgentMessageBlockContent::AssistantText(value) => {
                 Content::AssistantText(pb::AssistantText {
@@ -103,6 +107,7 @@ pub fn decode_block(value: pb::MessageBlock) -> TalosResult<AgentMessageBlock> {
         Content::UserContent(value) => {
             AgentMessageBlockContent::UserContent(decode_user_content(value)?)
         }
+        Content::UserAction(value) => AgentMessageBlockContent::UserAction(decode_action(value)?),
         Content::Reasoning(text) => AgentMessageBlockContent::Reasoning(AgentReasoning { text }),
         Content::AssistantText(value) => {
             AgentMessageBlockContent::AssistantText(AgentAssistantText {

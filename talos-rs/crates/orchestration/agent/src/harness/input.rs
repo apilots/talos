@@ -93,7 +93,18 @@ where
     }
 
     fn validate_running_input_capabilities(&self, input: &AgentMessage) -> AgentResult<()> {
-        self.require_capability(self.inner.capabilities.dynamic_input, "dynamicInput")?;
+        if input.blocks.is_empty()
+            || input.blocks.iter().any(|block| {
+                !matches!(
+                    block.content,
+                    AgentMessageBlockContent::UserContent(
+                        AgentUserContent::UserActionResponse { .. }
+                    )
+                )
+            })
+        {
+            self.require_capability(self.inner.capabilities.dynamic_input, "dynamicInput")?;
+        }
         self.validate_content_capabilities(input)
     }
 

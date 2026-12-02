@@ -127,6 +127,7 @@ type ChatTimelineStatus =
   | "cancelled";
 
 type ChatTimelineKind =
+  | "user_action"
   | "user_input"
   | "reasoning"
   | "assistant_text"
@@ -139,7 +140,18 @@ export type ChatTimelineItem =
   | {
       itemId: string;
       sourceItemId?: string;
-      kind: Exclude<ChatTimelineKind, "tool_call" | "context_compaction">;
+      kind: "user_action";
+      phase: ChatTimelinePhase;
+      status: ChatTimelineStatus;
+      action: PendingUserAction;
+      text: string;
+      startedAtMs: number;
+      completedAtMs?: number | null;
+    }
+  | {
+      itemId: string;
+      sourceItemId?: string;
+      kind: Exclude<ChatTimelineKind, "tool_call" | "context_compaction" | "user_action">;
       phase: ChatTimelinePhase;
       status: ChatTimelineStatus;
       title?: string | null;

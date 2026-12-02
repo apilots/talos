@@ -14,7 +14,7 @@ import {
   useModelsQuery,
   useProjectsView,
   useSessionQuery,
-  useSubmitUserActionMutation,
+  SessionUserActionPanel,
 } from "@/features/chat";
 import {
   useComputer,
@@ -115,7 +115,6 @@ export function ChatSessionContent({ sessionId, talo }: {
     activeTurnId,
     pendingUserAction,
   } = chat;
-  const submitUserAction = useSubmitUserActionMutation(sessionId);
   const sessionHistoryError = sessionHistoryQuery.error;
   const shouldShowMessageList =
     firstTaloTurn || blocks.length > 0 ||
@@ -198,16 +197,14 @@ export function ChatSessionContent({ sessionId, talo }: {
           onOpenFiles={isTaloSession && instance ? () => triggerTaloAction("files") : undefined}
           onOpenSettings={isTaloSession && instance ? () => triggerTaloAction("models") : undefined}
           taloMode={isTaloSession}
-          onUserActionSubmit={(response) => {
-            if (!pendingUserAction || !activeTurnId) {
-              return;
-            }
-            submitUserAction.mutate({
-              turnId: activeTurnId,
-              actionId: pendingUserAction.actionId,
-              response,
-            });
-          }}
+          renderUserAction={(action) => (
+            <SessionUserActionPanel
+              sessionId={sessionId}
+              turnId={activeTurnId}
+              action={action}
+              disabled={isCancelling || streamConnectionState === "reconnecting" || showReconnectControls}
+            />
+          )}
           onRetryResponse={() => {
             autoScroll.followLatest();
             return retryResponse();
@@ -221,17 +218,6 @@ export function ChatSessionContent({ sessionId, talo }: {
           streamError={streamError}
           topClearance={workerPhase != null && Boolean(instance)}
           pendingUserAction={pendingUserAction}
-          userActionDisabled={
-            submitUserAction.isPending || pendingUserAction?.state !== "pending"
-          }
-          userActionError={
-            submitUserAction.error
-              ? userVisibleErrorMessage(
-                  submitUserAction.error,
-                  "Failed to submit the response.",
-                )
-              : undefined
-          }
           viewportRef={autoScroll.viewportRef}
         />
         <ChatTurnNavigation blocks={blocks} viewportRef={autoScroll.viewportRef} />

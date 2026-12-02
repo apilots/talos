@@ -61,6 +61,17 @@ export class LiveTurnProjection {
         break;
       case "messageCompleted":
         this.upsertMessage(event.payload.data);
+        for (const reply of event.payload.data.blocks) {
+          if (event.payload.data.role !== "user" || reply.content.type !== "userContent" || reply.content.data.type !== "userActionResponse") continue;
+          const actionId = reply.content.data.actionId;
+          for (const blocks of this.blocksByMessageId.values()) {
+            for (const block of blocks.values()) {
+              if (block.content.type === "userAction" && block.content.data.actionId === actionId) {
+                block.content.data.state = "responseAccepted";
+              }
+            }
+          }
+        }
         break;
       case "waitingForInput":
         this.pendingInputValue = clone(event.payload.data);

@@ -24,6 +24,7 @@ pub(super) enum FakeMode {
     BurstProgress,
     LargeHistory,
     Input,
+    LiveActions,
     PendingInput,
     RejectInput,
     Waiting,
@@ -65,7 +66,7 @@ impl FakeProvider {
             capabilities: AgentCapabilities {
                 rich_input: Vec::new(),
                 dynamic_input: true,
-                user_actions: if matches!(mode, FakeMode::Waiting) {
+                user_actions: if matches!(mode, FakeMode::Waiting | FakeMode::LiveActions) {
                     vec![
                         crate::AgentUserActionKind::Question,
                         crate::AgentUserActionKind::SandboxApproval,
@@ -246,6 +247,44 @@ impl AgentSession for FakeSession {
                     },
                     () = turn.control.cancellation().requested() => interrupted(),
                 }
+            }
+            FakeMode::LiveActions => {
+                let message = turn.events.start_message(AgentMessageRole::Agent).await?;
+                let mut requests = Vec::new();
+                for action_id in ["action-1", "action-2"] {
+                    let block = turn
+                        .events
+                        .start_block(
+                            &message,
+                            AgentMessageBlockContent::UserAction(live_question(action_id)),
+                        )
+                        .await?;
+                    requests.push((action_id, block));
+                }
+                while !requests.is_empty() {
+                    let delivery = tokio::select! {
+                        delivery = turn.input.receive() => delivery.expect("input remains open"),
+                        () = turn.control.cancellation().requested() => return interrupted(),
+                    };
+                    let action_id = match &delivery.input().blocks[0].content {
+                        AgentMessageBlockContent::UserContent(
+                            talos_agent_api::AgentUserContent::UserActionResponse {
+                                action_id, ..
+                            },
+                        ) => action_id,
+                        _ => panic!("expected an action response"),
+                    };
+                    let index = requests.iter().position(|(id, _)| id == action_id).unwrap();
+                    let (_, block) = requests.remove(index);
+                    delivery.accept();
+                    turn.events
+                        .complete_block(&block, talos_agent_api::AgentMessageBlockStatus::Completed)
+                        .await?;
+                }
+                turn.events
+                    .complete_message(&message, talos_agent_api::AgentMessageStatus::Completed)
+                    .await?;
+                completed()
             }
             FakeMode::Input => {
                 tokio::select! {
@@ -513,4 +552,18 @@ pub(super) fn response_params(
             ),
         });
     params
+}
+
+pub(super) fn live_question(action_id: &str) -> talos_types::PendingUserAction {
+    talos_types::PendingUserAction {
+        action_id: action_id.into(),
+        call_id: format!("call-{action_id}"),
+        item_id: None,
+        state: talos_types::UserActionState::Pending,
+        params: talos_types::UserActionParams::Question(talos_types::QuestionParams {
+            header: "Confirm".into(),
+            question: "Continue?".into(),
+            options: Vec::new(),
+        }),
+    }
 }

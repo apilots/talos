@@ -3,6 +3,7 @@
 Session views and SSE are explicit contract fixtures; Computer selection
 and static assets use the real Server. No model or production data.
 """
+import argparse
 import json
 import os
 from pathlib import Path
@@ -83,6 +84,8 @@ class Data:
         self.requests = []
         self.stale = []
         self.history_requests = []
+        self.action_responses = []
+        self.action_routes = []
         self.paged_events = []
         self.paged_turns = 60
         self.fail_older = False
@@ -183,6 +186,16 @@ def route_content(route, fixture, event_origin):
         if LONG in path:
             route.continue_(url=event_origin + '/events?' + parsed.query); return
         route.continue_(url=event_origin + '/idle'); return
+    elif path == '/v1/turns/input':
+        fixture.action_responses.append(route.request.post_data_json)
+        fixture.action_routes.append(route)
+        if len(fixture.action_routes) < 2: return
+        for pending in fixture.action_routes:
+            request = pending.request.post_data_json
+            pending.fulfill(json={'status': 'success', 'data': {
+                'requestId': 'reply-' + request['input']['actionId'], 'identity': request['identity'],
+                'messageId': 'reply-' + request['input']['actionId']}})
+        return
     elif path == '/v1/automation/read':
         body = {'sessionId': route.request.post_data_json['sessionId'], 'goal': None, 'loops': []}
     elif path.startswith('/v1/message-queue/'):
@@ -362,7 +375,51 @@ def profile(browser, origin, steps):
         fixture.stopped.set(); context.close(); events.shutdown(); events.server_close()
 
 
+def live_approval_profile(browser, origin):
+    fixture = Data(0)
+    blocks = fixture.turn['messages'][-1]['blocks']
+    for action_id in ('first', 'second'):
+        blocks.append(dict(blockId=action_id, status='running', startedAt=int(time.time()), completedAt=None,
+            content={'type': 'userAction', 'data': {
+                'actionId': action_id, 'callId': action_id, 'state': 'pending', 'itemId': None,
+                'params': {'type': 'sandboxApproval', 'params': {'toolName': action_id,
+                    'reason': 'networkAccess', 'presentation': {'type': 'network', 'scope': action_id + '.test'},
+                    'availableDecisions': ['allowOnce']}},
+            }}))
+    fixture.refresh()
+    events = ThreadingHTTPServer(('127.0.0.1', 0), event_handler(fixture))
+    events.daemon_threads = True
+    threading.Thread(target=events.serve_forever, daemon=True).start()
+    context = browser.new_context(viewport={'width': 1280, 'height': 900})
+    context.add_init_script('localStorage.setItem("talos-web-ui",JSON.stringify({state:{locale:"en",uiTheme:"light"},version:0}))')
+    page = context.new_page()
+    page.route('**/v1/**', lambda route: route_content(route, fixture, f'http://127.0.0.1:{events.server_port}'))
+    page.route('https://fonts.googleapis.com/**', lambda route: route.abort())
+    try:
+        page.goto(origin + '/sessions/' + LONG)
+        approvals = page.locator('[data-user-action="sandbox-approval"]')
+        expect(approvals).to_have_count(2)
+        page.locator('[data-timeline-overview]').click()
+        second = approvals.filter(has_text='second.test').get_by_role('button', name='Allow once', exact=True)
+        first = approvals.filter(has_text='first.test').get_by_role('button', name='Allow once', exact=True)
+        second.click()
+        expect(second).to_be_disabled()
+        expect(first).to_be_enabled()
+        first.click()
+        expect(second).to_be_enabled()
+        expect(first).to_be_enabled()
+        assert [request['input']['actionId'] for request in fixture.action_responses] == ['second', 'first']
+        assert all(request['identity'] == fixture.turn['identity'] for request in fixture.action_responses)
+        page.screenshot(path=str(REPORT / 'live-approvals.png'))
+        return {'liveApprovals': 'PASS', 'replyOrder': ['second', 'first'], 'collapsedActionsReachable': True}
+    finally:
+        fixture.stopped.set(); context.close(); events.shutdown(); events.server_close()
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--case', choices=('running-turn', 'live-approvals'), default='running-turn')
+    selected = parser.parse_args().case
     REPORT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='talos-turn-json-') as home:
         port = free_port()
@@ -391,15 +448,18 @@ def main():
                     browser = playwright.chromium.launch(executable_path=os.environ.get('TALOS_E2E_CHROME_BIN',
                         '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), headless=True)
                     try:
-                        results = []
-                        print(json.dumps(paged_history_profile(browser, origin)), flush=True)
-                        for steps in (8, 500, 3000):
-                            result = profile(browser, origin, steps)
-                            results.append(result)
-                            REPORT.joinpath('performance.json').write_text(json.dumps(results, indent=2))
-                            print(json.dumps({key: value for key, value in result.items() if key != 'longTasks'}), flush=True)
+                        if selected == 'live-approvals':
+                            print(json.dumps(live_approval_profile(browser, origin)), flush=True)
+                        else:
+                            results = []
+                            print(json.dumps(paged_history_profile(browser, origin)), flush=True)
+                            for steps in (8, 500, 3000):
+                                result = profile(browser, origin, steps)
+                                results.append(result)
+                                REPORT.joinpath('performance.json').write_text(json.dumps(results, indent=2))
+                                print(json.dumps({key: value for key, value in result.items() if key != 'longTasks'}), flush=True)
                     finally: browser.close()
-                print('CASE running_turn_json PASS cold_offset=true content_exact=true navigation=responsive quiet_tool_timer=true')
+                print(f'CASE {selected} PASS')
             finally:
                 server.terminate()
                 try: server.wait(timeout=15)

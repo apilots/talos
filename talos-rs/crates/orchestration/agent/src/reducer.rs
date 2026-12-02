@@ -117,6 +117,10 @@ impl AgentEventReducer {
         self.checkpoint.clone()
     }
 
+    pub(crate) fn validate_live_input(&self, input: &AgentMessage) -> AgentResult<()> {
+        crate::live_user_actions::validate_response(&self.checkpoint.messages, input)
+    }
+
     pub(crate) fn metrics(&self) -> AgentRunMetrics {
         self.checkpoint.metrics.clone()
     }
@@ -283,6 +287,10 @@ impl AgentEventReducer {
                 self.checkpoint.messages.push(started.message);
             }
             AgentEventPayload::MessageBlockStarted(started) => {
+                crate::live_user_actions::validate_request(
+                    &self.checkpoint.messages,
+                    &started.block,
+                )?;
                 let message = find_message_mut(&mut self.checkpoint.messages, &started.message_id)?;
                 validate_started_block(message, &started.block)?;
                 message.blocks.push(started.block);
@@ -327,7 +335,24 @@ impl AgentEventReducer {
                         "completed Agent message snapshot does not match reducer state",
                     ));
                 }
+                let response_ids = completed
+                    .blocks
+                    .iter()
+                    .filter(|_| completed.role == talos_agent_api::AgentMessageRole::User)
+                    .filter_map(|block| match &block.content {
+                        AgentMessageBlockContent::UserContent(
+                            talos_agent_api::AgentUserContent::UserActionResponse {
+                                action_id, ..
+                            },
+                        ) => Some(action_id.clone()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
                 *message = completed;
+                crate::live_user_actions::accept_response(
+                    &mut self.checkpoint.messages,
+                    &response_ids,
+                );
             }
             AgentEventPayload::WaitingForInput(pending) => {
                 let waiting_block_id = match &pending {
@@ -496,6 +521,14 @@ fn finalized_content(
     status: AgentMessageBlockStatus,
 ) -> AgentResult<AgentMessageBlockContent> {
     let mut content = content.clone();
+    if let AgentMessageBlockContent::UserAction(action) = &mut content {
+        action.state = match status {
+            AgentMessageBlockStatus::Completed => talos_types::UserActionState::Resolved,
+            AgentMessageBlockStatus::Cancelled => talos_types::UserActionState::Cancelled,
+            AgentMessageBlockStatus::Failed => talos_types::UserActionState::ResumeFailed,
+            _ => action.state,
+        };
+    }
     if status != AgentMessageBlockStatus::Completed {
         return Ok(content);
     }

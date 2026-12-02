@@ -72,6 +72,8 @@ pub enum AgentMessageBlockStatus {
 #[serde(tag = "type", content = "data", rename_all = "camelCase")]
 pub enum AgentMessageBlockContent {
     UserContent(AgentUserContent),
+    /// A connection-bound request; completion follows this block lifecycle.
+    UserAction(talos_types::PendingUserAction),
     Reasoning(AgentReasoning),
     AssistantText(AgentAssistantText),
     ToolCall(AgentToolCall),

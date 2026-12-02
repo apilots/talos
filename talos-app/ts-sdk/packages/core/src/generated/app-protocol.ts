@@ -1286,7 +1286,7 @@ export type AgentMessageBlock = { blockId: string, status: AgentMessageBlockStat
 
 export type AgentMessageBlockStatus = "queued" | "running" | "waitingForInput" | "completed" | "failed" | "cancelled";
 
-export type AgentMessageBlockContent = { "type": "userContent", "data": AgentUserContent } | { "type": "reasoning", "data": AgentReasoning } | { "type": "assistantText", "data": AgentAssistantText } | { "type": "toolCall", "data": AgentToolCall } | { "type": "toolResult", "data": AgentToolResult } | { "type": "executionSummary", "data": AgentExecutionSummary } | { "type": "contextCompaction", "data": AgentContextCompaction } | { "type": "systemNotice", "data": AgentSystemNotice };
+export type AgentMessageBlockContent = { "type": "userContent", "data": AgentUserContent } | { "type": "userAction", "data": PendingUserAction } | { "type": "reasoning", "data": AgentReasoning } | { "type": "assistantText", "data": AgentAssistantText } | { "type": "toolCall", "data": AgentToolCall } | { "type": "toolResult", "data": AgentToolResult } | { "type": "executionSummary", "data": AgentExecutionSummary } | { "type": "contextCompaction", "data": AgentContextCompaction } | { "type": "systemNotice", "data": AgentSystemNotice };
 
 export type AgentUserInput = { content: Array<AgentUserContent>, };
 

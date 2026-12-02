@@ -684,6 +684,25 @@
           "type": "object"
         },
         {
+          "description": "A connection-bound request; completion follows this block lifecycle.",
+          "properties": {
+            "data": {
+              "$ref": "#/definitions/PendingUserAction"
+            },
+            "type": {
+              "enum": [
+                "userAction"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "data": {
               "$ref": "#/definitions/AgentReasoning"

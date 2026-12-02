@@ -105,6 +105,7 @@ impl TuiApp {
             model_picker: None,
             permission_picker: None,
             pending_user_action: None,
+            queued_user_actions: Default::default(),
             session_picker: None,
             input_history: crate::input_history::InputHistoryState::default(),
             show_command_autocomplete: false,

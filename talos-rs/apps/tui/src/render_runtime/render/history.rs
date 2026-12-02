@@ -26,6 +26,10 @@ pub(crate) fn agent_message_to_blocks(message: &AgentMessage) -> Vec<FinalizedTr
             AgentMessageBlockContent::UserContent(content) => {
                 text_block(TranscriptBlockKind::UserInput, &user_content_text(content))
             }
+            AgentMessageBlockContent::UserAction(action) => text_block(
+                TranscriptBlockKind::SystemNotice,
+                &crate::user_action::action_summary(action),
+            ),
             AgentMessageBlockContent::Reasoning(reasoning) => {
                 text_block(TranscriptBlockKind::Thinking, &reasoning.text)
             }

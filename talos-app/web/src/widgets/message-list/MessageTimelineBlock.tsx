@@ -17,7 +17,7 @@ import { TurnMetricsFooter } from "./TurnMetricsFooter";
 import { groupTimelineItems, TIMELINE_PAGE_SIZE, timelineProcessTiming } from "./timelineDisplay";
 
 type TimelineBlock = Extract<ChatRenderBlock, { kind: "timeline" }>;
-type TimelineTextItem = Exclude<ChatTimelineItem, { kind: "tool_call" }>;
+type TimelineTextItem = Exclude<ChatTimelineItem, { kind: "tool_call" | "user_action" }>;
 
 interface MessageTimelineBlockProps {
   block: TimelineBlock;
@@ -61,7 +61,10 @@ export function MessageTimelineBlock({
   const active = block.live ?? (activeItems.length > 0);
   const live = active && !liveUpdatesPaused;
   const expanded = processExpanded ?? (active || inspectedTools.size > 0);
-  const inputRows = rows.filter((row) => row.kind === "tool_call" && row.status === "waitingForInput");
+  const needsInput = (row: (typeof rows)[number]) =>
+    row.kind === "user_action" ? row.action.state === "pending" :
+      row.kind === "tool_call" && row.status === "waitingForInput";
+  const inputRows = rows.filter(needsInput);
   const firstRecentRow = Math.max(0, rows.length - rowLimit);
   const latestCommentary = firstRecentRow > 0 ? lastCommentary(processItems) : undefined;
   const activeTools = new Set(activeItems.filter((item) => item.kind === "tool_call"));
@@ -69,8 +72,8 @@ export function MessageTimelineBlock({
     const tool = row.kind === "tool_call" ? row : undefined;
     if (tool && inspectedTools.has(tool.itemId)) return true;
     return expanded
-      ? index >= firstRecentRow || row === latestCommentary || (tool && activeTools.has(tool))
-      : tool?.status === "waitingForInput";
+      ? index >= firstRecentRow || row === latestCommentary || (tool && activeTools.has(tool)) || needsInput(row)
+      : needsInput(row);
   });
   const showEarlier = expanded && visibleRows.length < rows.length;
   const showWorkingIndicator = expanded && live && showWaitingIndicator && answers.length === 0 &&
@@ -106,6 +109,11 @@ export function MessageTimelineBlock({
                 const itemKey = `${block.id}:${row.itemId}`;
                 if (row.kind === "activity") {
                   return <TimelineActivityGroup group={row} key={itemKey} timelineId={block.id} />;
+                }
+                if (row.kind === "user_action") {
+                  return <TimelineRailRow icon={MessageCircle} key={itemKey}>
+                    {renderUserAction?.(row.action)}
+                  </TimelineRailRow>;
                 }
                 if (row.kind === "assistant_text") {
                   return row.text.trim() ? (

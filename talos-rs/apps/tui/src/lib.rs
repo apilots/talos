@@ -148,6 +148,7 @@ pub struct TuiApp {
     pub(crate) model_picker: Option<ModelPickerState>,
     pub(crate) permission_picker: Option<PermissionPickerState>,
     pub(crate) pending_user_action: Option<user_action::PendingActionState>,
+    pub(crate) queued_user_actions: std::collections::VecDeque<user_action::PendingActionState>,
     pub(crate) session_picker: Option<SessionPickerState>,
     pub(crate) input_history: InputHistoryState,
     pub(crate) show_command_autocomplete: bool,

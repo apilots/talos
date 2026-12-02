@@ -594,6 +594,9 @@ function applyMessageCompleted(
 ) {
   if (message.role === "user") {
     applyMessageStarted(sessionId, turnId, message);
+    for (const request of accumulator.messages().flatMap((entry) => entry.blocks)) {
+      if (request.content.type === "userAction") applyBlockStarted(sessionId, turnId, request);
+    }
     return;
   }
   const state = chatState();
@@ -662,6 +665,8 @@ function blockToChatItem(block: AgentMessageBlock): ChatTimelineItem | undefined
   switch (block.content.type) {
     case "userContent":
       return undefined;
+    case "userAction":
+      return { ...base, kind: "user_action", phase: "acting", action: block.content.data, text: "" };
     case "reasoning":
       return {
         ...base,

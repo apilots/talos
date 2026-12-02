@@ -348,3 +348,70 @@ async fn recovery_restores_the_server_owned_pending_action() {
     );
     app.abort_pending_stream_task();
 }
+
+#[test]
+fn live_approvals_queue_and_remove_exact_replies_without_reconnecting() {
+    let mut app = TuiApp::build(None);
+    app.session_id = Some("sess-test".into());
+    for (index, id) in ["first", "second"].into_iter().enumerate() {
+        let mut action = pending(UserActionParams::Question(QuestionParams {
+            header: id.into(),
+            question: "Continue?".into(),
+            options: Vec::new(),
+        }));
+        action.action_id = id.into();
+        app.handle_stream_event(timeline_event(
+            "sess-test",
+            index as u64 + 1,
+            talos_sdk::AgentEventPayload::MessageBlockStarted(
+                talos_sdk::AgentMessageBlockStarted {
+                    message_id: "requests".into(),
+                    block: talos_sdk::AgentMessageBlock {
+                        block_id: id.into(),
+                        status: talos_sdk::AgentMessageBlockStatus::Running,
+                        started_at: 1,
+                        completed_at: None,
+                        content: talos_sdk::AgentMessageBlockContent::UserAction(action),
+                    },
+                },
+            ),
+        ));
+    }
+    app.handle_stream_event(timeline_event(
+        "sess-test",
+        3,
+        talos_sdk::AgentEventPayload::MessageCompleted(talos_sdk::AgentMessage {
+            message_id: "reply".into(),
+            turn_id: "turn-test".into(),
+            role: talos_sdk::AgentMessageRole::User,
+            status: talos_sdk::AgentMessageStatus::Completed,
+            created_at: 2,
+            completed_at: Some(2),
+            blocks: vec![talos_sdk::AgentMessageBlock {
+                block_id: "reply-block".into(),
+                status: talos_sdk::AgentMessageBlockStatus::Completed,
+                started_at: 2,
+                completed_at: Some(2),
+                content: talos_sdk::AgentMessageBlockContent::UserContent(
+                    talos_sdk::AgentUserContent::UserActionResponse {
+                        action_id: "second".into(),
+                        response: UserActionResponse::Question(QuestionAnswer::FreeForm {
+                            text: "Yes".into(),
+                        }),
+                    },
+                ),
+            }],
+        }),
+    ));
+    assert_eq!(
+        (
+            app.pending_user_action
+                .as_ref()
+                .map(|state| (&*state.action.action_id, state.is_live)),
+            app.queued_user_actions.len(),
+            app.last_stream_sequence,
+            app.pending_stream_connect.is_none()
+        ),
+        (Some(("first", true)), 0, Some(3), true)
+    );
+}

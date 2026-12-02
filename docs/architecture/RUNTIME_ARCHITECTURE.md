@@ -194,6 +194,22 @@ tasks and cleanup. A waiting invocation releases live execution without ending
 the logical Turn. Input reservations prevent settlement from overtaking an
 uncommitted input. Terminal commits compare the expected durable tail.
 
+Connection-bound User actions use `AgentMessageBlockContent::UserAction` in the
+canonical message lifecycle. Multiple requests can remain open while their Turn
+stays Running. The exact typed User response is durably admitted through
+`submit_input`; it updates only the matching action to ResponseAccepted. Provider
+acknowledgement and block completion remain separate facts. Normal block completion
+resolves the request; abnormal Harness cleanup cancels or fails every open request.
+Snapshots, history, protobuf and clients consume these same blocks, without a
+second approval journal. Providers use a fresh action identity for each native
+request and finish every open request before returning a completed Turn.
+Replaying history cannot recreate a native responder.
+
+Live response admission validates the exact Turn, pending request and response
+parameters under the existing input reservation. User-action capability permits
+these replies without advertising ordinary mid-Turn text input. Kernel durable
+WaitingForInput retains its existing continuation and same-Turn resume contract.
+
 `AgentRunSettlement::Finished` retains the original in-process `TalosResult<()>`
 alongside the terminal event and metrics. Canonical messages travel as progress;
 the terminal receipt stays bounded as history grows. Service reads the committed

@@ -590,6 +590,7 @@ impl TuiApp {
             self.session_subscription = None;
             self.session_subscription_session_id = None;
             self.pending_user_action = None;
+            self.queued_user_actions.clear();
         }
         self.session_id = Some(session_id.clone());
         self.session_read_only = false;

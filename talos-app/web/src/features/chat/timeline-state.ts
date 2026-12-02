@@ -300,7 +300,7 @@ export function commitTimelineAssistantTextInStream(
       ...block,
       items: block.items.map((item) => {
         const sameSource = item.itemId === itemId || item.sourceItemId === itemId;
-        if (!sameSource || item.kind === "tool_call") {
+        if (!sameSource || item.kind === "tool_call" || item.kind === "user_action") {
           return item;
         }
         return {

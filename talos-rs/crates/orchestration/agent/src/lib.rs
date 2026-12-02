@@ -11,6 +11,7 @@ mod event_handle;
 mod event_sink;
 mod harness;
 mod history;
+mod live_user_actions;
 mod provider;
 mod reducer;
 mod rpc;

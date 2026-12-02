@@ -68,6 +68,7 @@ export function blockText(block: API.AgentMessageBlock): string {
     case "toolResult":
       return `${c.data.toolName}\n${c.data.content.map((c) => (c.type === "text" ? c.text : JSON.stringify(c, null, 2))).join("\n")}`;
     case "contextCompaction":
+    case "userAction":
     case "systemNotice":
       return JSON.stringify(c.data, null, 2);
   }

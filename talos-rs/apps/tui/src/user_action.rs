@@ -20,6 +20,7 @@ use tracing::error;
 pub(crate) struct PendingActionState {
     pub(crate) turn_id: String,
     pub(crate) action: PendingUserAction,
+    pub(crate) is_live: bool,
     selected: usize,
     editing_other: bool,
     other_input: String,
@@ -32,6 +33,7 @@ impl PendingActionState {
         Self {
             turn_id,
             action,
+            is_live: false,
             selected: 0,
             editing_other: false,
             other_input: String::new(),
@@ -229,7 +231,38 @@ fn decision_label(decision: SandboxApprovalDecision) -> &'static str {
     }
 }
 
+pub(crate) fn action_summary(action: &PendingUserAction) -> String {
+    let label = match &action.params {
+        UserActionParams::Question(question) => question.question.clone(),
+        UserActionParams::SandboxApproval(approval) => approval_scope(&approval.presentation),
+        UserActionParams::DynamicToolResult(tool) => tool.tool_name.clone(),
+    };
+    format!("{label} ({:?})", action.state)
+}
+
 impl TuiApp {
+    pub(crate) fn queue_live_user_action(&mut self, turn_id: String, action: PendingUserAction) {
+        let mut state = PendingActionState::new(turn_id, action);
+        state.is_live = true;
+        if self.pending_user_action.is_none() {
+            self.pending_user_action = Some(state);
+        } else {
+            self.queued_user_actions.push_back(state);
+        }
+    }
+
+    pub(crate) fn remove_live_user_action(&mut self, action_id: &str) {
+        self.queued_user_actions
+            .retain(|state| state.action.action_id != action_id);
+        if self
+            .pending_user_action
+            .as_ref()
+            .is_some_and(|state| state.is_live && state.action.action_id == action_id)
+        {
+            self.pending_user_action = self.queued_user_actions.pop_front();
+        }
+    }
+
     pub(crate) fn submit_pending_user_action(&mut self) {
         let Some(response) = self
             .pending_user_action

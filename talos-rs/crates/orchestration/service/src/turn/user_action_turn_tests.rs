@@ -239,3 +239,137 @@ async fn settle_pending_turn(store: &DatabaseSessionStore) {
         })
         .expect("terminal canonical fact should commit");
 }
+
+#[tokio::test]
+async fn live_actions_reply_out_of_order_without_starting_a_continuation() {
+    let execution = Arc::new(RecordingAgentExecution::default());
+    *execution.hold_running_turn.lock().unwrap() = true;
+    let (service, _, store, _) = test_service(execution.clone()).await;
+    create_test_session_record(store.clone()).await;
+    let start = submit_test_start(
+        &service,
+        test_session(),
+        StartTurnRequest {
+            git_placement: None,
+            node_id: None,
+            session_id: "s1".into(),
+            input: test_user_input("running"),
+            model_selection: None,
+            user_permission_mode: None,
+            project_id: None,
+            current_directory: None,
+            client_request_id: None,
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let identity = AgentTurnRef::new("s1", &start.turn_id);
+    let sender = execution.active_progress.lock().unwrap().clone().unwrap();
+    sender
+        .send(CanonicalAgentEvent {
+            identity: identity.clone(),
+            sequence: 6,
+            occurred_at: 2,
+            payload: CanonicalAgentEventPayload::MessageStarted(AgentMessageStarted {
+                message: AgentMessage {
+                    message_id: "live-requests".into(),
+                    turn_id: start.turn_id.clone(),
+                    role: AgentMessageRole::Agent,
+                    status: AgentMessageStatus::InProgress,
+                    blocks: vec![],
+                    created_at: 2,
+                    completed_at: None,
+                },
+            }),
+        })
+        .await
+        .unwrap();
+    for (index, action_id) in ["action-1", "action-2"].into_iter().enumerate() {
+        sender
+            .send(CanonicalAgentEvent {
+                identity: identity.clone(),
+                sequence: 7 + index as u64,
+                occurred_at: 2,
+                payload: CanonicalAgentEventPayload::MessageBlockStarted(
+                    AgentMessageBlockStarted {
+                        message_id: "live-requests".into(),
+                        block: AgentMessageBlock {
+                            block_id: format!("request-{action_id}"),
+                            status: AgentMessageBlockStatus::Running,
+                            started_at: 2,
+                            completed_at: None,
+                            content: AgentMessageBlockContent::UserAction(PendingUserAction {
+                                action_id: action_id.into(),
+                                call_id: format!("call-{action_id}"),
+                                item_id: None,
+                                state: UserActionState::Pending,
+                                params: UserActionParams::DynamicToolResult(
+                                    talos_types::DynamicToolResultParams {
+                                        tool_name: "External".into(),
+                                    },
+                                ),
+                            }),
+                        },
+                    },
+                ),
+            })
+            .await
+            .unwrap();
+    }
+    let journal = execution.worker_store.lock().unwrap().clone().unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while journal
+            .checkpoint(&identity)
+            .await
+            .unwrap()
+            .unwrap()
+            .last_sequence
+            < 8
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut results = Vec::new();
+    for action_id in ["action-2", "action-1"] {
+        let request = SubmitTurnInputRequest {
+            identity: identity.clone(),
+            client_request_id: Some(format!("reply-{action_id}")),
+            input: SubmitTurnInput::UserActionResponse {
+                action_id: action_id.into(),
+                response: UserActionResponse::DynamicToolResult(DynamicToolResult {
+                    output: "done".into(),
+                    success: true,
+                }),
+            },
+        };
+        let first = service
+            .submit_turn_input(test_session(), request.clone())
+            .await
+            .unwrap();
+        let replay = service
+            .submit_turn_input(test_session(), request)
+            .await
+            .unwrap();
+        results.push(first == replay);
+    }
+    let snapshot = service.canonical_active_turn("s1").await.unwrap().unwrap();
+    assert_eq!(
+        (
+            results,
+            execution.submitted_inputs.lock().unwrap().len(),
+            execution.stream_requests.lock().unwrap().len(),
+            snapshot.identity,
+            snapshot.state
+        ),
+        (
+            vec![true, true],
+            2,
+            1,
+            identity,
+            talos_agent_api::ActiveTurnState::Running
+        )
+    );
+}

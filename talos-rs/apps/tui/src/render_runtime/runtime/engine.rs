@@ -216,7 +216,8 @@ impl RenderRuntimeEngine {
                             AgentMessageBlockContent::Reasoning(reasoning) => {
                                 reasoning.text.push_str(&text);
                             }
-                            AgentMessageBlockContent::UserContent(_)
+                            AgentMessageBlockContent::UserAction(_)
+                            | AgentMessageBlockContent::UserContent(_)
                             | AgentMessageBlockContent::ToolCall(_)
                             | AgentMessageBlockContent::ToolResult(_)
                             | AgentMessageBlockContent::ExecutionSummary(_)

@@ -567,6 +567,12 @@ fn render_event(
 
 fn render_started_block(block: &AgentMessageBlock) {
     match &block.content {
+        AgentMessageBlockContent::UserAction(action) => {
+            eprintln!(
+                "USER_ACTION_REQUESTED action_id={} {:?}",
+                action.action_id, action.params
+            );
+        }
         AgentMessageBlockContent::Reasoning(_) => {
             eprintln!("THINKING block={}", block.block_id);
         }
