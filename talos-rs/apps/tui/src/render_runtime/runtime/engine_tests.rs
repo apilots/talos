@@ -102,3 +102,45 @@ fn canonical_turn_failure_adds_one_system_notice() {
 
     assert_eq!(pending_plain_text(&engine), vec!["Stream error: boom"]);
 }
+
+#[test]
+fn text_snapshots_replace_and_clear_live_output_without_changing_block_identity() {
+    let mut engine = RenderRuntimeEngine::default();
+    engine.apply_agent_event_payload(AgentEventPayload::MessageBlockStarted(
+        AgentMessageBlockStarted {
+            message_id: "message-1".into(),
+            block: AgentMessageBlock {
+                block_id: "answer-1".into(),
+                status: AgentMessageBlockStatus::Running,
+                content: AgentMessageBlockContent::AssistantText(AgentAssistantText {
+                    phase: AgentAssistantTextPhase::FinalAnswer,
+                    text: "draft".into(),
+                }),
+                started_at: 1,
+                completed_at: None,
+            },
+        },
+    ));
+    for text in ["edited", "", "final"] {
+        engine.apply_agent_event_payload(AgentEventPayload::MessageBlockDelta(
+            AgentMessageBlockDelta {
+                message_id: "message-1".into(),
+                block_id: "answer-1".into(),
+                delta: AgentMessageBlockDeltaContent::TextSnapshot(text.into()),
+            },
+        ));
+        let lines = engine
+            .live_projection_lines()
+            .iter()
+            .map(|line| line.plain_text())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            lines,
+            if text.is_empty() {
+                vec![]
+            } else {
+                vec![text.to_owned()]
+            }
+        );
+    }
+}

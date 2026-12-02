@@ -26,6 +26,7 @@ pub(super) enum FakeMode {
     Input,
     LiveActions,
     LivePermissions,
+    TextSnapshots,
     PendingInput,
     RejectInput,
     Waiting,
@@ -241,6 +242,35 @@ impl AgentSession for FakeSession {
                         .complete_message(&message, talos_agent_api::AgentMessageStatus::Completed)
                         .await?;
                 }
+                completed()
+            }
+            FakeMode::TextSnapshots => {
+                let message = turn.events.start_message(AgentMessageRole::Agent).await?;
+                let block = turn
+                    .events
+                    .start_block(
+                        &message,
+                        AgentMessageBlockContent::AssistantText(
+                            talos_agent_api::AgentAssistantText {
+                                phase: talos_agent_api::AgentAssistantTextPhase::FinalAnswer,
+                                text: "draft".into(),
+                            },
+                        ),
+                    )
+                    .await?;
+                for delta in [
+                    talos_agent_api::AgentMessageBlockDeltaContent::TextSnapshot("edited".into()),
+                    talos_agent_api::AgentMessageBlockDeltaContent::TextSnapshot(String::new()),
+                    talos_agent_api::AgentMessageBlockDeltaContent::Text("final".into()),
+                ] {
+                    turn.events.append_block_delta(&block, delta).await?;
+                }
+                turn.events
+                    .complete_block(&block, talos_agent_api::AgentMessageBlockStatus::Completed)
+                    .await?;
+                turn.events
+                    .complete_message(&message, talos_agent_api::AgentMessageStatus::Completed)
+                    .await?;
                 completed()
             }
             FakeMode::ProgressThenRelease => {

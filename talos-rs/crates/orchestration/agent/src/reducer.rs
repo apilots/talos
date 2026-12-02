@@ -442,6 +442,18 @@ fn apply_block_delta(
     match (&mut block.content, delta.delta) {
         (
             AgentMessageBlockContent::Reasoning(content),
+            AgentMessageBlockDeltaContent::TextSnapshot(text),
+        ) => content.text = text,
+        (
+            AgentMessageBlockContent::AssistantText(content),
+            AgentMessageBlockDeltaContent::TextSnapshot(text),
+        ) => content.text = text,
+        (
+            AgentMessageBlockContent::ExecutionSummary(content),
+            AgentMessageBlockDeltaContent::TextSnapshot(text),
+        ) => content.text = text,
+        (
+            AgentMessageBlockContent::Reasoning(content),
             AgentMessageBlockDeltaContent::Text(delta),
         ) => content.text.push_str(&delta),
         (

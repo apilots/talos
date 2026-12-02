@@ -1079,6 +1079,9 @@ async fn rpc_shutdown_keeps_lookup_status_distinct_from_operation_failure() {
 #[path = "rpc_replay_tests.rs"]
 mod replay;
 
+#[path = "rpc_text_snapshot_tests.rs"]
+mod text_snapshots;
+
 #[tokio::test]
 async fn rpc_live_approvals_keep_one_running_turn_and_one_canonical_history() {
     rpc_live_approval_round_trip(FakeMode::LiveActions).await;

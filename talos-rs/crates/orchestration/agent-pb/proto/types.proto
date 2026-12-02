@@ -500,6 +500,7 @@ message BlockDelta {
   oneof delta {
     string text = 3; AssistantPhase assistant_text_phase = 4; string tool_call_arguments_fragment = 5;
     ToolProgress tool_progress = 6; CompactionDelta context_compaction = 7;
+    string text_snapshot = 8;
   }
 }
 message TurnFailed { ApiError error = 1; bool retryable = 2; }

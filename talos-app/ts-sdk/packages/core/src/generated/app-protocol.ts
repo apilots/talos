@@ -1264,7 +1264,7 @@ export type AgentMessageBlockStarted = { messageId: string, block: AgentMessageB
 
 export type AgentMessageBlockDelta = { messageId: string, blockId: string, delta: AgentMessageBlockDeltaContent, };
 
-export type AgentMessageBlockDeltaContent = { "type": "text", "data": string } | { "type": "assistantTextPhase", "data": AgentAssistantTextPhase } | { "type": "toolCallArguments", "data": AgentToolCallArgumentsDelta } | { "type": "toolProgress", "data": AgentToolProgress } | { "type": "contextCompaction", "data": AgentContextCompactionDelta };
+export type AgentMessageBlockDeltaContent = { "type": "text", "data": string } | { "type": "textSnapshot", "data": string } | { "type": "assistantTextPhase", "data": AgentAssistantTextPhase } | { "type": "toolCallArguments", "data": AgentToolCallArgumentsDelta } | { "type": "toolProgress", "data": AgentToolProgress } | { "type": "contextCompaction", "data": AgentContextCompactionDelta };
 
 export type AgentMessageBlockCompleted = { messageId: string, block: AgentMessageBlock, };
 

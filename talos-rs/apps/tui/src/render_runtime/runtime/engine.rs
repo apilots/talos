@@ -224,6 +224,19 @@ impl RenderRuntimeEngine {
                             | AgentMessageBlockContent::ContextCompaction(_)
                             | AgentMessageBlockContent::SystemNotice(_) => {}
                         },
+                        AgentMessageBlockDeltaContent::TextSnapshot(text) => match &mut block
+                            .content
+                        {
+                            AgentMessageBlockContent::AssistantText(value) => value.text = text,
+                            AgentMessageBlockContent::Reasoning(value) => value.text = text,
+                            AgentMessageBlockContent::ExecutionSummary(value) => value.text = text,
+                            AgentMessageBlockContent::UserAction(_)
+                            | AgentMessageBlockContent::UserContent(_)
+                            | AgentMessageBlockContent::ToolCall(_)
+                            | AgentMessageBlockContent::ToolResult(_)
+                            | AgentMessageBlockContent::ContextCompaction(_)
+                            | AgentMessageBlockContent::SystemNotice(_) => {}
+                        },
                         AgentMessageBlockDeltaContent::AssistantTextPhase(phase) => {
                             if let AgentMessageBlockContent::AssistantText(assistant) =
                                 &mut block.content

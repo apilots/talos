@@ -223,6 +223,8 @@ pub struct AgentMessageBlockDelta {
 #[serde(tag = "type", content = "data", rename_all = "camelCase")]
 pub enum AgentMessageBlockDeltaContent {
     Text(String),
+    /// Replace the current text, including an authoritative empty value.
+    TextSnapshot(String),
     AssistantTextPhase(crate::AgentAssistantTextPhase),
     ToolCallArguments(AgentToolCallArgumentsDelta),
     ToolProgress(AgentToolProgress),

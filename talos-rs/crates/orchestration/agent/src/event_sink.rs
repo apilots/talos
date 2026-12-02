@@ -400,7 +400,7 @@ impl AgentEventSink {
         })
     }
 
-    /// Append one kind-checked delta to an open block.
+    /// Record one kind-checked update to an open block.
     pub async fn append_block_delta(
         &self,
         block: &AgentMessageBlockHandle,

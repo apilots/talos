@@ -34,6 +34,9 @@ pub fn encode_event(value: AgentEvent) -> TalosResult<pb::AgentEvent> {
             block_id: value.block_id,
             delta: Some(match value.delta {
                 AgentMessageBlockDeltaContent::Text(text) => pb::block_delta::Delta::Text(text),
+                AgentMessageBlockDeltaContent::TextSnapshot(text) => {
+                    pb::block_delta::Delta::TextSnapshot(text)
+                }
                 AgentMessageBlockDeltaContent::AssistantTextPhase(phase) => {
                     pb::block_delta::Delta::AssistantTextPhase(encode_phase(phase))
                 }
@@ -96,6 +99,9 @@ pub fn decode_event(value: pb::AgentEvent) -> TalosResult<AgentEvent> {
                 block_id: value.block_id,
                 delta: match value.delta.ok_or_else(invalid)? {
                     pb::block_delta::Delta::Text(text) => AgentMessageBlockDeltaContent::Text(text),
+                    pb::block_delta::Delta::TextSnapshot(text) => {
+                        AgentMessageBlockDeltaContent::TextSnapshot(text)
+                    }
                     pb::block_delta::Delta::AssistantTextPhase(phase) => {
                         AgentMessageBlockDeltaContent::AssistantTextPhase(decode_phase(phase)?)
                     }

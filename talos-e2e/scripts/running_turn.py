@@ -115,6 +115,19 @@ class Data:
         self.turn.update(lastEventId=self.events[-1]['eventId'], lastEventSeq=self.events[-1]['eventSeq'], lastSequence=SEQUENCE + len(deltas))
         self.refresh()
 
+    def emit_text(self, block_id, kind, text):
+        index = len(self.events) + 1
+        seq = OFFSET + index
+        self.events.append(dict(eventId=f'ev_{seq:020d}', eventSeq=seq, persistedAt=int(time.time()),
+            event={'type': 'agent', 'data': {'identity': self.turn['identity'],
+                'sequence': SEQUENCE + index, 'occurredAt': int(time.time()),
+                'payload': {'type': 'messageBlockDelta', 'data': {'messageId': 'live',
+                    'blockId': block_id, 'delta': {'type': kind, 'data': text}}}}}))
+        target = next(entry for entry in self.turn['messages'][-1]['blocks'] if entry['blockId'] == block_id)
+        target['content']['data']['text'] = text if kind == 'textSnapshot' else target['content']['data']['text'] + text
+        self.turn.update(lastEventId=self.events[-1]['eventId'], lastEventSeq=seq, lastSequence=SEQUENCE + index)
+        self.refresh()
+
 
 def event_handler(fixture):
     class Events(BaseHTTPRequestHandler):
@@ -395,6 +408,8 @@ def live_approval_profile(browser, origin):
                 'actionId': action_id, 'callId': action_id, 'state': 'pending', 'itemId': None,
                 'params': action_params,
             }}))
+    blocks.append(dict(blockId='snapshot-answer', status='running', startedAt=int(time.time()), completedAt=None,
+        content={'type': 'assistantText', 'data': {'phase': 'finalAnswer', 'text': 'SNAPSHOT_OLD'}}))
     fixture.refresh()
     events = ThreadingHTTPServer(('127.0.0.1', 0), event_handler(fixture))
     events.daemon_threads = True
@@ -424,8 +439,18 @@ def live_approval_profile(browser, origin):
         assert all(request['identity'] == fixture.turn['identity'] for request in fixture.action_responses)
         assert fixture.action_responses[0]['input']['response'] == {
             'type': 'externalPermission', 'response': {'type': 'selectedOption', 'optionId': 'opaque:project-7'}}
+        expect(page.get_by_text('SNAPSHOT_OLD', exact=True)).to_be_visible()
+        fixture.emit_text('snapshot-answer', 'textSnapshot', 'SNAPSHOT_EDITED')
+        expect(page.get_by_text('SNAPSHOT_EDITED', exact=True)).to_be_visible()
+        expect(page.get_by_text('SNAPSHOT_OLD', exact=True)).to_have_count(0)
+        fixture.emit_text('snapshot-answer', 'textSnapshot', '')
+        expect(page.get_by_text('SNAPSHOT_EDITED', exact=True)).to_have_count(0)
+        fixture.emit_text('snapshot-answer', 'text', 'SNAPSHOT_FINAL')
+        expect(page.get_by_text('SNAPSHOT_FINAL', exact=True)).to_be_visible()
+        page.reload()
+        expect(page.get_by_text('SNAPSHOT_FINAL', exact=True)).to_be_visible()
         page.screenshot(path=str(REPORT / 'live-approvals.png'))
-        return {'liveApprovals': 'PASS', 'replyOrder': ['second', 'first'], 'collapsedActionsReachable': True}
+        return {'liveApprovals': 'PASS', 'replyOrder': ['second', 'first'], 'collapsedActionsReachable': True, 'textSnapshotReplaceClearReload': True}
     finally:
         fixture.stopped.set(); context.close(); events.shutdown(); events.server_close()
 

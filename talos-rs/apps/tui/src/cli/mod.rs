@@ -445,7 +445,7 @@ fn render_event(
     item_texts: &mut HashMap<String, String>,
     written_final_items: &mut HashSet<String>,
     output_text: &mut String,
-    output_stream: &mut std::io::Stdout,
+    output_stream: &mut impl Write,
 ) -> Result<bool, Box<dyn std::error::Error>> {
     let event = match &envelope.event {
         talos_sdk::TimelineEventPayload::Agent(event) => event,
@@ -480,6 +480,27 @@ fn render_event(
                     output_stream.flush()?;
                 } else if !text.trim().is_empty() {
                     eprintln!("TIMELINE_TEXT block={} {}", payload.block_id, text);
+                }
+            }
+            AgentMessageBlockDeltaContent::TextSnapshot(text) => {
+                let previous = item_texts.insert(payload.block_id.clone(), text.clone());
+                eprintln!(
+                    "TIMELINE_TEXT_SNAPSHOT block={} text={}",
+                    payload.block_id,
+                    serde_json::to_string(text)?
+                );
+                if item_phases.get(&payload.block_id) == Some(&AgentAssistantTextPhase::FinalAnswer)
+                    && previous.as_ref() != Some(text)
+                {
+                    // Plain stdout is append-only; separate a revised answer from prior bytes.
+                    if written_final_items.contains(&payload.block_id) {
+                        writeln!(output_stream)?;
+                        output_text.push('\n');
+                    }
+                    write!(output_stream, "{text}")?;
+                    output_stream.flush()?;
+                    output_text.push_str(text);
+                    written_final_items.insert(payload.block_id.clone());
                 }
             }
             AgentMessageBlockDeltaContent::AssistantTextPhase(phase) => {

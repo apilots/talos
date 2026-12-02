@@ -873,6 +873,25 @@
           "type": "object"
         },
         {
+          "description": "Replace the current text, including an authoritative empty value.",
+          "properties": {
+            "data": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "textSnapshot"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "data": {
               "$ref": "#/definitions/AgentAssistantTextPhase"

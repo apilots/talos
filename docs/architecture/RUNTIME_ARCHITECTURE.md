@@ -205,6 +205,11 @@ second approval journal. Providers use a fresh action identity for each native
 request and finish every open request before returning a completed Turn.
 Replaying history cannot recreate a native responder.
 
+Text deltas append to a running text block. TextSnapshot replaces its full text,
+including an empty value; later chunks append to that replacement. The canonical
+reducer, transport and live projections retain the same block identity. Snapshots
+do not reopen completed blocks or replace non-text content.
+
 Live response admission validates the exact Turn, pending request and response
 parameters under the existing input reservation. User-action capability permits
 these replies without advertising ordinary mid-Turn text input. Kernel durable

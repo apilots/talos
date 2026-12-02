@@ -505,6 +505,11 @@ function applyBlockDelta(
   }
   const state = chatState();
   switch (delta.type) {
+    case "textSnapshot": {
+      const item = blockToChatItem(block);
+      if (item) state.replaceTimelineItem(sessionId, turnId, item);
+      return;
+    }
     case "text": {
       const item = blockToChatItem(block);
       if (item) {

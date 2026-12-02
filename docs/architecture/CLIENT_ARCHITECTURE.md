@@ -327,6 +327,12 @@ carries the reserved Skill name. The Server wakes the Worker when needed,
 confirms RPC readiness, and resolves the protected Skill on that Worker during
 Turn or queue admission. The waiting row displays the reported Computer phase.
 
+Canonical TextSnapshot updates replace existing text, including clearing it,
+in Web and interactive TUI. Plain `talos exec` stdout is an append-only stream:
+a revised final answer starts a new line, identical snapshots do not repeat it,
+and stderr records the exact quoted replacement as TIMELINE_TEXT_SNAPSHOT.
+Canonical history and transcript export retain only the latest block text.
+
 ### Running Turn reads and stream offsets
 
 `GET /v1/sessions/:session_id/active-turn` and `session/active_turn` return

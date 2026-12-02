@@ -472,3 +472,37 @@ fn definition_commands_do_not_start_a_second_executor() {
         assert!(!product_only(&command));
     }
 }
+
+#[test]
+fn exec_keeps_append_only_stdout_readable_when_final_text_is_revised() {
+    let mut phases = HashMap::from([("answer-1".into(), AgentAssistantTextPhase::FinalAnswer)]);
+    let mut texts = HashMap::new();
+    let mut written = HashSet::new();
+    let mut output = String::new();
+    let mut writer = Vec::new();
+    for delta in [
+        talos_sdk::AgentMessageBlockDeltaContent::Text("draft".into()),
+        talos_sdk::AgentMessageBlockDeltaContent::TextSnapshot("edited".into()),
+        talos_sdk::AgentMessageBlockDeltaContent::TextSnapshot("edited".into()),
+        talos_sdk::AgentMessageBlockDeltaContent::TextSnapshot(String::new()),
+        talos_sdk::AgentMessageBlockDeltaContent::Text("final".into()),
+    ] {
+        render_event(
+            &timeline_event(AgentEventPayload::MessageBlockDelta(
+                talos_sdk::AgentMessageBlockDelta {
+                    message_id: "message-1".into(),
+                    block_id: "answer-1".into(),
+                    delta,
+                },
+            )),
+            &mut phases,
+            &mut texts,
+            &mut written,
+            &mut output,
+            &mut writer,
+        )
+        .unwrap();
+    }
+    assert_eq!(String::from_utf8(writer).unwrap(), "draft\nedited\nfinal");
+    assert_eq!(texts["answer-1"], "final");
+}

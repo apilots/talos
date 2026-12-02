@@ -291,3 +291,71 @@ fn failed_tool_block_preserves_incomplete_streaming_arguments() {
         }
     );
 }
+
+#[test]
+fn text_snapshots_replace_and_clear_streamed_text_before_more_chunks() {
+    for content in [
+        started_block().content,
+        AgentMessageBlockContent::Reasoning(talos_agent_api::AgentReasoning {
+            text: String::new(),
+        }),
+        AgentMessageBlockContent::ExecutionSummary(talos_agent_api::AgentExecutionSummary {
+            text: String::new(),
+        }),
+    ] {
+        let mut reducer = AgentEventReducer::new(AgentTurnRef::new("session-1", "turn-1"));
+        reducer
+            .apply(event(
+                1,
+                AgentEventPayload::TurnStarted(AgentTurnStarted {}),
+            ))
+            .unwrap();
+        reducer
+            .apply(event(
+                2,
+                AgentEventPayload::MessageStarted(AgentMessageStarted {
+                    message: started_message(),
+                }),
+            ))
+            .unwrap();
+        let mut block = started_block();
+        block.content = content;
+        reducer
+            .apply(event(
+                3,
+                AgentEventPayload::MessageBlockStarted(AgentMessageBlockStarted {
+                    message_id: "message-1".into(),
+                    block: block.clone(),
+                }),
+            ))
+            .unwrap();
+        let updates = [
+            ("text", "draft", "draft"),
+            ("textSnapshot", "edited", "edited"),
+            ("textSnapshot", "edited", "edited"),
+            ("textSnapshot", "", ""),
+            ("text", "final", "final"),
+        ];
+        for (index, (kind, value, expected)) in updates.into_iter().enumerate() {
+            let delta =
+                serde_json::from_value(serde_json::json!({"type": kind, "data": value})).unwrap();
+            reducer
+                .apply(event(
+                    4 + index as u64,
+                    AgentEventPayload::MessageBlockDelta(AgentMessageBlockDelta {
+                        message_id: "message-1".into(),
+                        block_id: "block-1".into(),
+                        delta,
+                    }),
+                ))
+                .unwrap();
+            match &mut block.content {
+                AgentMessageBlockContent::AssistantText(value) => value.text = expected.into(),
+                AgentMessageBlockContent::Reasoning(value) => value.text = expected.into(),
+                AgentMessageBlockContent::ExecutionSummary(value) => value.text = expected.into(),
+                _ => unreachable!(),
+            }
+            assert_eq!(reducer.checkpoint().messages[0].blocks[0], block);
+        }
+    }
+}

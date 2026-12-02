@@ -62,6 +62,10 @@ pub(crate) fn apply_block_delta(
     delta: AgentMessageBlockDeltaContent,
 ) -> Vec<FinalizedTranscriptBlock> {
     match delta {
+        AgentMessageBlockDeltaContent::TextSnapshot(text) => {
+            live.replace_text(&block.block_id, text);
+            Vec::new()
+        }
         AgentMessageBlockDeltaContent::Text(text) => {
             live.append_text(&block.block_id, &text);
             Vec::new()

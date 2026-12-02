@@ -171,6 +171,11 @@ export class LiveTurnProjection {
       return;
     }
     switch (delta.type) {
+      case "textSnapshot":
+        if (block.content.type === "assistantText" || block.content.type === "reasoning" || block.content.type === "executionSummary") {
+          block.content.data.text = delta.data;
+        }
+        return;
       case "text":
         if (block.content.type === "assistantText" || block.content.type === "reasoning") {
           block.content.data.text += delta.data;
