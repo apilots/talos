@@ -15,16 +15,44 @@ pub struct AgentSessionEventCursor {
 /// Durable settlement facts needed to recover a missed live delivery.
 /// Original in-process errors remain on the live settlement; replay uses the
 /// canonical terminal event and never reconstructs diagnostics from JSON.
+/// Absent model receipts retain their original stored shape so replay fingerprints
+/// from released Workers remain stable; transports use explicit optional fields.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 pub enum AgentExecutionSettlement {
     WaitingForInput {
+        #[serde(
+            default,
+            rename = "executionModel",
+            skip_serializing_if = "Option::is_none"
+        )]
+        execution_model: Option<talos_types::ModelRef>,
         metrics: AgentRunMetrics,
     },
     Finished {
+        #[serde(
+            default,
+            rename = "executionModel",
+            skip_serializing_if = "Option::is_none"
+        )]
+        execution_model: Option<talos_types::ModelRef>,
         memory_usage: Vec<AgentMemoryModelUsage>,
         metrics: AgentRunMetrics,
     },
+}
+
+impl AgentExecutionSettlement {
+    /// Configured model attribution reported by the execution owner, when known.
+    pub fn execution_model(&self) -> Option<&talos_types::ModelRef> {
+        match self {
+            Self::WaitingForInput {
+                execution_model, ..
+            }
+            | Self::Finished {
+                execution_model, ..
+            } => execution_model.as_ref(),
+        }
+    }
 }
 
 /// Durable operation kind selected by the original Worker admission.

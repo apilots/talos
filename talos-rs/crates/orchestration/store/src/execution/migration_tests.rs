@@ -114,6 +114,7 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
         opaque_id: "provider-state".into(),
     };
     let settlement = AgentExecutionSettlement::WaitingForInput {
+        execution_model: None,
         metrics: AgentRunMetrics::default(),
     };
     let legacy_settlement = serde_json::json!({"type":"waitingForInput","continuation":continuation,"metrics":AgentRunMetrics::default()});
@@ -332,6 +333,7 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
             )],
             &saved_checkpoint,
             Some(AgentExecutionSettlement::Finished {
+                execution_model: None,
                 memory_usage: vec![],
                 metrics: Default::default(),
             }),

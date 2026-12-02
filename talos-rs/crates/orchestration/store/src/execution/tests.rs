@@ -128,6 +128,7 @@ async fn retiring_an_already_cleared_source_preserves_its_generation_and_fence()
             )],
             &checkpoint(2),
             Some(AgentExecutionSettlement::Finished {
+                execution_model: None,
                 memory_usage: vec![],
                 metrics: AgentRunMetrics::default(),
             }),
@@ -428,6 +429,7 @@ async fn sealed_capture_keeps_clock_metadata_and_pages_source_payload_without_pr
             )],
             &checkpoint(2),
             Some(agent_protocol::AgentExecutionSettlement::Finished {
+                execution_model: None,
                 memory_usage: vec![],
                 metrics: Default::default(),
             }),
@@ -638,6 +640,7 @@ async fn overflowing_message_snapshot_keeps_last_safe_checkpoint_for_terminal_fa
             )],
             &checkpoint(2),
             Some(agent_protocol::AgentExecutionSettlement::Finished {
+                execution_model: None,
                 memory_usage: vec![],
                 metrics: Default::default(),
             }),
@@ -670,6 +673,7 @@ async fn waiting_private_reference_requires_its_exact_committed_fact_and_survive
         opaque_id: "private-worker-reference".into(),
     };
     let settlement = AgentExecutionSettlement::WaitingForInput {
+        execution_model: None,
         metrics: AgentRunMetrics::default(),
     };
     assert!(store
@@ -761,6 +765,7 @@ async fn waiting_private_reference_requires_its_exact_committed_fact_and_survive
             vec![terminal],
             &checkpoint(3),
             Some(AgentExecutionSettlement::Finished {
+                execution_model: None,
                 metrics: AgentRunMetrics::default(),
                 memory_usage: vec![],
             }),

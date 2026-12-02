@@ -765,6 +765,7 @@ async fn seed_worker_turn(
                 metrics: Default::default(),
             },
             Some(agent_protocol::AgentExecutionSettlement::Finished {
+                execution_model: None,
                 memory_usage: vec![],
                 metrics: Default::default(),
             }),

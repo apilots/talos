@@ -56,11 +56,11 @@ message SessionRequest { NodeAuth auth = 1; SessionContext params = 2; Coordinat
 message ShutdownParams { string agent_id = 1; uint64 timeout_ms = 2; }
 message ShutdownRequest { NodeAuth auth = 1; ShutdownParams params = 2; }
 message EmptyResponse { oneof result { Empty completed = 1; Failure failure = 2; } }
-message WaitingSettlement { reserved 2; reserved "continuation"; AgentEvent event = 1; RunMetrics metrics = 3; }
+message WaitingSettlement { reserved 2; reserved "continuation"; AgentEvent event = 1; RunMetrics metrics = 3; ModelRef execution_model = 4; }
 message FinishedSettlement {
   reserved 2; // Turn messages already travel in canonical progress.
   reserved "messages";
-  AgentEvent event = 1; RunMetrics metrics = 3;
+  AgentEvent event = 1; RunMetrics metrics = 3; ModelRef execution_model = 6;
   oneof result { Empty success = 4; Failure failure = 5; }
 }
 message Settlement {
@@ -116,7 +116,7 @@ message ReadSessionEventsRequest { NodeAuth auth = 1; SessionContext params = 2;
 message ReadSessionEventsResponse { oneof result { AgentSessionEventsPage page = 1; Failure failure = 2; } }
 
 message AgentMemoryModelUsage { string request_id = 1; ModelSelection model_ref = 2; TokenUsage usage = 3; int64 completed_at = 4; string timezone = 5; }
-message AgentFinishedSettlement { RunMetrics metrics = 1; repeated AgentMemoryModelUsage memory_usage = 2; }
+message AgentFinishedSettlement { RunMetrics metrics = 1; repeated AgentMemoryModelUsage memory_usage = 2; ModelRef execution_model = 3; }
 
 message ReadExecutionPayloadParams {SessionContext session=1;TurnRef identity=2;string payload_id=3;uint64 offset=4;uint32 limit=5;}
 message ReadExecutionPayloadRequest {NodeAuth auth=1;CoordinatorCallContext caller=2;ReadExecutionPayloadParams params=3;}

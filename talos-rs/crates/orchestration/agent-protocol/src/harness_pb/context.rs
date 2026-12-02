@@ -393,6 +393,22 @@ fn decode_permission(value: i32) -> TalosResult<UserPermissionMode> {
     }
 }
 
+pub(crate) fn encode_model_ref(value: talos_types::ModelRef) -> pb::ModelRef {
+    pb::ModelRef {
+        provider: value.provider,
+        model_id: value.id,
+    }
+}
+pub(crate) fn decode_model_ref(value: pb::ModelRef) -> TalosResult<talos_types::ModelRef> {
+    if value.provider.is_empty() || value.model_id.is_empty() {
+        return Err(invalid());
+    }
+    Ok(talos_types::ModelRef {
+        provider: value.provider,
+        id: value.model_id,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use talos_config::{EffectiveWorkspace, TalosPaths};

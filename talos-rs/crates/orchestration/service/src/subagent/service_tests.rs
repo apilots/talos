@@ -194,6 +194,7 @@ impl AgentCoordinator for RecordingExecutionCoordinator {
                     settlement_tx
                         .expect("completed test Turn settlement sender")
                         .send(Ok(AgentRunSettlement::Finished {
+                            execution_model: None,
                             result: Ok(()),
                             event: terminal,
                             metrics: AgentRunMetrics::default(),

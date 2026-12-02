@@ -338,11 +338,13 @@ pub(crate) async fn seed_worker_events(
                     .await
                     .unwrap();
                 Some(agent_protocol::AgentExecutionSettlement::WaitingForInput {
+                    execution_model: None,
                     metrics: reducer.checkpoint().metrics.clone(),
                 })
             }
             payload if payload.is_terminal() => {
                 Some(agent_protocol::AgentExecutionSettlement::Finished {
+                    execution_model: None,
                     memory_usage: vec![],
                     metrics: reducer.checkpoint().metrics.clone(),
                 })

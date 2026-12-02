@@ -36,6 +36,7 @@ pub(super) async fn settle_provider_completion(
                 .await?;
             Ok(AgentRunSettlement::WaitingForInput {
                 event,
+                execution_model: pipeline.execution_model().await,
                 metrics: pipeline.metrics().await,
             })
         }
@@ -93,6 +94,7 @@ async fn finished_settlement(
 ) -> AgentResult<AgentRunSettlement> {
     Ok(AgentRunSettlement::Finished {
         event,
+        execution_model: pipeline.execution_model().await,
         metrics: pipeline.metrics().await,
         result,
     })

@@ -369,6 +369,7 @@ pub(crate) async fn mock_agent_execution(
         let checkpoint = settlement_pipeline.checkpoint().await;
         settlement_tx
             .send(Ok(AgentRunSettlement::Finished {
+                execution_model: None,
                 result: Ok(()),
                 event: terminal,
                 metrics: checkpoint.metrics,

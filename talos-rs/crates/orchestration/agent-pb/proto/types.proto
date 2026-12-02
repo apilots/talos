@@ -551,3 +551,6 @@ message AutomationTurnOrigin {
 message AutomationGoalOrigin { string goal_id = 1; uint64 objective_revision = 2; }
 message AutomationLoopOrigin { string loop_id = 1; string occurrence_id = 2; uint64 config_revision = 3; }
 message AutomationInputOrigin { string message_id = 1; AutomationTurnOrigin origin = 2; }
+
+// Configured execution attribution, independent of request selection policy.
+message ModelRef { string provider = 1; string model_id = 2; }

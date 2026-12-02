@@ -416,6 +416,10 @@ async fn append(
                     .ok_or_else(|| TalosError::internal("Worker event admission is missing."))?,
             ),
         };
+        let execution_model = terminal_metadata
+            .and_then(AgentExecutionSettlement::execution_model)
+            .cloned()
+            .or(execution_model);
         let fact = agent_protocol::AgentCommittedEvent {
             execution_purpose,
             history_supplement,

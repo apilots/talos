@@ -20,6 +20,7 @@ const AGENT_PROGRESS_EVENT_CAPACITY: usize = 256;
 
 struct AgentEventPipelineState {
     reducer: AgentEventReducer,
+    execution_model: Option<talos_types::ModelRef>,
     event_tx: mpsc::Sender<AgentEvent>,
     reservation: Option<AgentEventReservationState>,
 }
@@ -77,6 +78,10 @@ impl AgentEventPipeline {
     /// Snapshot canonical reducer state after all recorded events.
     pub async fn checkpoint(&self) -> AgentRunCheckpoint {
         self.inner.state.lock().await.reducer.checkpoint()
+    }
+
+    pub(crate) async fn execution_model(&self) -> Option<talos_types::ModelRef> {
+        self.inner.state.lock().await.execution_model.clone()
     }
 
     pub(crate) async fn metrics(&self) -> AgentRunMetrics {
@@ -181,6 +186,7 @@ impl AgentEventPipeline {
             resume_checkpoint,
             state: Mutex::new(AgentEventPipelineState {
                 reducer,
+                execution_model: None,
                 event_tx,
                 reservation: None,
             }),
@@ -233,7 +239,7 @@ impl Drop for AgentEventReservation {
     }
 }
 
-/// Provider-restricted typed capability for canonical message and metrics events.
+/// Provider-restricted message, metrics and execution-receipt capabilities.
 #[derive(Clone)]
 pub struct AgentEventSink {
     inner: Arc<AgentEventPipelineInner>,
@@ -461,6 +467,12 @@ impl AgentEventSink {
         self.emit(AgentEventPayload::MessageCompleted(snapshot))
             .await?;
         Ok(())
+    }
+
+    /// Retain a known configured LLM identity with this invocation's settlement.
+    /// Native model choice IDs are not configured ModelRefs and must not be passed here.
+    pub async fn record_execution_model(&self, model: talos_types::ModelRef) {
+        self.inner.state.lock().await.execution_model = Some(model);
     }
 
     /// Publish a cumulative metrics snapshot.

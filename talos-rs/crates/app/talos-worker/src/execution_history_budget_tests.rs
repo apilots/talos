@@ -104,6 +104,7 @@ async fn compaction_budget_reloads_the_real_source_before_future_tool_outputs() 
             ],
             &checkpoint,
             Some(AgentExecutionSettlement::Finished {
+                execution_model: None,
                 memory_usage: vec![],
                 metrics: checkpoint.metrics.clone(),
             }),

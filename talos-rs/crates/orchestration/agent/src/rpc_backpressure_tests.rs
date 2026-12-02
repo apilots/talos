@@ -316,6 +316,7 @@ async fn assert_disconnected_cleanup(finished: bool) {
     if finished {
         settle
             .send(Ok(agent_protocol::AgentRunSettlement::Finished {
+                execution_model: None,
                 event: AgentEvent {
                     identity: identity.clone(),
                     sequence: 2,
