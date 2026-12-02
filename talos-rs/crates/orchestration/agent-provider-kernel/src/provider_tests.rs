@@ -43,6 +43,9 @@ use crate::FileKernelSessionArtifactStore;
 #[path = "persisted_resume_tests.rs"]
 mod persisted_resume_tests;
 
+#[path = "model_resolution_tests.rs"]
+mod model_resolution_tests;
+
 struct StaticRouter(Arc<dyn LlmProvider>);
 #[derive(Default)]
 struct TextProvider {

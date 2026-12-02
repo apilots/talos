@@ -1,3 +1,5 @@
+mod execution_context;
+pub use execution_context::{build_tool_execution_context, ToolExecutionContextParams};
 mod automation_control;
 mod worktree_control;
 pub use worktree_control::{CheckoutFuture, WorktreeControl, WorktreeUpdateStream};

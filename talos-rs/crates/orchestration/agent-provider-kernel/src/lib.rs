@@ -22,7 +22,7 @@ pub use dream_memory::{KernelDreamMemoryParams, KernelDreamMemoryResult};
 pub use history::KernelSessionPromptContextSource;
 pub use provider::{
     KernelAgentProvider, KernelAgentProviderParams, KernelAgentSession, KernelExecutionResources,
-    KernelResourceResolver,
+    KernelModelResolver, KernelResourceResolver,
 };
 pub use skill_roots::{empty_skill_roots_resolver, EmptySkillRootsResolver, SkillRootsResolver};
 pub use talos_agent_kernel::{KernelMemoryProgressStore, KernelSessionArtifactStore};

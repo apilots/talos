@@ -67,6 +67,11 @@ pub type KernelResourceResolver = Arc<
     dyn Fn(&AgentSessionContext) -> AgentResult<Option<KernelExecutionResources>> + Send + Sync,
 >;
 
+/// Resolve the Worker's live model catalog without exposing host configuration.
+/// Direct Provider callers may continue supplying an already-resolved Context.
+pub type KernelModelResolver =
+    Arc<dyn Fn(&talos_types::ModelRef) -> AgentResult<talos_types::ModelInfo> + Send + Sync>;
+
 /// Built-in Provider adapter that exclusively owns Agent API/Kernel mapping.
 #[derive(Clone)]
 pub struct KernelAgentProvider {
@@ -84,6 +89,7 @@ pub struct KernelAgentProvider {
     pub(crate) user_workspace_memory_reader: Arc<dyn UserWorkspaceMemoryReader>,
     pub(crate) attachment_reader: Arc<dyn AttachmentReader>,
     resource_resolver: Option<KernelResourceResolver>,
+    model_resolver: Option<KernelModelResolver>,
     pub(crate) tool_executor: Arc<dyn ToolExecutorPort>,
     capabilities: AgentCapabilities,
 }
@@ -111,6 +117,7 @@ impl KernelAgentProvider {
             tool_executor: params.tool_registry.clone(),
             tool_registry: params.tool_registry,
             resource_resolver: None,
+            model_resolver: None,
             base_kernel_config: Arc::new(std::sync::RwLock::new(normalize_kernel_config(
                 params.kernel_config,
             ))),
@@ -131,6 +138,21 @@ impl KernelAgentProvider {
     pub fn with_resource_resolver(mut self, resolver: KernelResourceResolver) -> Self {
         self.resource_resolver = Some(resolver);
         self
+    }
+
+    /// Resolve selected models at each invocation so catalog reloads affect cached Sessions.
+    #[must_use]
+    pub fn with_model_resolver(mut self, resolver: KernelModelResolver) -> Self {
+        self.model_resolver = Some(resolver);
+        self
+    }
+
+    fn resolve_model(&self, context: &mut AgentContext) -> AgentResult<()> {
+        if let Some(resolve) = &self.model_resolver {
+            context.model = resolve(&context.model_selection.model_ref)?;
+        }
+        context.model_selection.resolve_reasoning(&context.model)?;
+        Ok(())
     }
 
     /// Snapshot the already-bound ports for this Session invocation. The Worker
@@ -276,8 +298,9 @@ impl AgentProvider for KernelAgentProvider {
 }
 
 impl AgentSession for KernelAgentSession {
-    async fn turn(&self, turn: SessionTurnParams) -> AgentResult<SessionTurnResult> {
+    async fn turn(&self, mut turn: SessionTurnParams) -> AgentResult<SessionTurnResult> {
         self.validate_context(&turn.context)?;
+        self.provider.resolve_model(&mut turn.context)?;
         let provider = self.provider.resources_for(&self.context)?;
         let session = provider.build_session(self.context.clone())?;
         crate::execution::execute(&session, turn).await
@@ -285,9 +308,10 @@ impl AgentSession for KernelAgentSession {
 
     async fn compact(
         &self,
-        params: SessionCompactionParams,
+        mut params: SessionCompactionParams,
     ) -> AgentResult<SessionCompactionResult> {
         self.validate_context(&params.context)?;
+        self.provider.resolve_model(&mut params.context)?;
         let provider = self.provider.resources_for(&self.context)?;
         let session = provider.build_session(self.context.clone())?;
         crate::compaction::compact_session(&session, params).await

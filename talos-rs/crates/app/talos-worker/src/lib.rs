@@ -6,6 +6,7 @@
 mod browser_host;
 mod builtin_model;
 mod config;
+mod dream_memory;
 mod execution_history;
 mod harness;
 mod mcp;
