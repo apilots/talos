@@ -60,8 +60,6 @@ pub enum UserActionResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExternalPermissionParams {
-    /// Provider-native owner; never used as the Talos routing identity.
-    pub native_session_id: String,
     pub title: String,
     pub description: Option<String>,
     pub subject: Option<Box<ExternalPermissionSubject>>,

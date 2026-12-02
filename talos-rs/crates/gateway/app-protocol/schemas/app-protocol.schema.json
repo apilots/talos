@@ -7416,10 +7416,6 @@
             "null"
           ]
         },
-        "nativeSessionId": {
-          "description": "Provider-native owner; never used as the Talos routing identity.",
-          "type": "string"
-        },
         "options": {
           "items": {
             "$ref": "#/definitions/ExternalPermissionOption"
@@ -7441,7 +7437,6 @@
         }
       },
       "required": [
-        "nativeSessionId",
         "options",
         "title"
       ],

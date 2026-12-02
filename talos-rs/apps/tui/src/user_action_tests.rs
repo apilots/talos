@@ -476,7 +476,6 @@ fn external_permission_selects_opaque_options_and_explicit_cancel() {
     };
     let action = pending(UserActionParams::ExternalPermission(
         ExternalPermissionParams {
-            native_session_id: "native-session".into(),
             title: "Run build".into(),
             description: None,
             subject: None,

@@ -124,11 +124,7 @@ export type UserActionState = "pending" | "responseAccepted" | "resuming" | "res
 
 export type TimelineUserActionEvent = { "type": "requested", action: PendingUserAction, } | { "type": "finished", actionId: string, state: UserActionState, response?: UserActionResponse, };
 
-export type ExternalPermissionParams = {
-/**
- * Provider-native owner; never used as the Talos routing identity.
- */
-nativeSessionId: string, title: string, description: string | null, subject: ExternalPermissionSubject | null, options: Array<ExternalPermissionOption>, };
+export type ExternalPermissionParams = { title: string, description: string | null, subject: ExternalPermissionSubject | null, options: Array<ExternalPermissionOption>, };
 
 export type ExternalPermissionSubject = { "type": "toolCall", callId: string, title: string | null, } | { "type": "command", command: string, cwd: string, toolCallId: string | null, terminalId: string | null, } | { "type": "other", kind: string, };
 

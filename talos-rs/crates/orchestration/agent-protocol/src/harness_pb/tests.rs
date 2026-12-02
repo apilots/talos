@@ -326,7 +326,6 @@ fn external_permission_keeps_native_identity_subjects_and_option_semantics_over_
             item_id: None,
             state: UserActionState::Pending,
             params: UserActionParams::ExternalPermission(ExternalPermissionParams {
-                native_session_id: "native-session".into(),
                 title: "Build".into(),
                 description: None,
                 subject: subject.map(Box::new),

@@ -95,7 +95,7 @@ it("submits native option IDs and cancellation while preserving permission meani
   const action: PendingUserAction = {
     actionId: "native-action", callId: "native-call", state: "pending",
     params: { type: "externalPermission", params: {
-      nativeSessionId: "native-session", title: "Run build", description: "Build project",
+      title: "Run build", description: "Build project",
       subject: { type: "command", command: "cargo build", cwd: "/workspace", toolCallId: "tool-4", terminalId: "terminal-2" },
       options: [...options],
     } },

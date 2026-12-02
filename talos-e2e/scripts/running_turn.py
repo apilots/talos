@@ -402,7 +402,7 @@ def live_approval_profile(browser, origin):
             'reason': 'networkAccess', 'presentation': {'type': 'network', 'scope': 'first.test'},
             'availableDecisions': ['allowOnce']}}),
         ('second', {'type': 'externalPermission', 'params': {
-            'nativeSessionId': 'native-session', 'title': 'Run build', 'description': None,
+            'title': 'Run build', 'description': None,
             'subject': {'type': 'command', 'command': 'cargo build', 'cwd': '/workspace',
                 'toolCallId': 'native-call', 'terminalId': 'native-terminal'},
             'options': [{'id': 'opaque:project-7', 'label': 'Remember project', 'kind': 'allowAlways'},

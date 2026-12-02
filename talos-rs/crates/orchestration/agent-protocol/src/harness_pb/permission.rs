@@ -9,7 +9,6 @@ use super::invalid;
 
 pub(super) fn encode_params(value: ExternalPermissionParams) -> pb::ExternalPermission {
     pb::ExternalPermission {
-        native_session_id: value.native_session_id,
         title: value.title,
         description: value.description,
         subject: value.subject.map(|subject| encode_subject(*subject)),
@@ -35,7 +34,6 @@ pub(super) fn decode_params(
     value: pb::ExternalPermission,
 ) -> TalosResult<ExternalPermissionParams> {
     Ok(ExternalPermissionParams {
-        native_session_id: value.native_session_id,
         title: value.title,
         description: value.description,
         subject: value.subject.map(decode_subject).transpose()?.map(Box::new),

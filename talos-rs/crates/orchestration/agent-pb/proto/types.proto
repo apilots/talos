@@ -364,7 +364,8 @@ message ExternalPermissionSubject {
   oneof subject { ExternalPermissionToolCall tool_call = 1; ExternalPermissionCommand command = 2; string other_kind = 3; }
 }
 message ExternalPermission {
-  string native_session_id = 1; string title = 2; optional string description = 3;
+  reserved 1;
+  string title = 2; optional string description = 3;
   optional ExternalPermissionSubject subject = 4; repeated ExternalPermissionOption options = 5;
 }
 message ExternalPermissionResponse { oneof decision { string option_id = 1; Empty cancelled = 2; } }

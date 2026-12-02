@@ -615,7 +615,6 @@ pub(super) fn live_permission(action_id: &str) -> talos_types::PendingUserAction
     };
     let mut action = live_question(action_id);
     action.params = talos_types::UserActionParams::ExternalPermission(ExternalPermissionParams {
-        native_session_id: "native-session".into(),
         title: "Run build".into(),
         description: None,
         subject: None,

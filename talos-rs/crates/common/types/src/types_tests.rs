@@ -637,9 +637,8 @@ fn custom_catalog_keeps_same_upstream_ids_and_display_names_distinct() {
 }
 
 #[test]
-fn external_permission_preserves_native_scope_and_validates_opaque_choices() {
+fn external_permission_preserves_subject_and_validates_opaque_choices() {
     let params = ExternalPermissionParams {
-        native_session_id: "native/session-4".into(),
         title: "Run build".into(),
         description: Some("Build the project".into()),
         subject: Some(Box::new(ExternalPermissionSubject::Command {
@@ -660,7 +659,7 @@ fn external_permission_preserves_native_scope_and_validates_opaque_choices() {
         wire,
         serde_json::json!({
             "type": "externalPermission", "params": {
-                "nativeSessionId": "native/session-4", "title": "Run build",
+                "title": "Run build",
                 "description": "Build the project",
                 "subject": { "type": "command", "command": "cargo build", "cwd": "/workspace",
                     "toolCallId": "native-call-8", "terminalId": "native-terminal-3" },
