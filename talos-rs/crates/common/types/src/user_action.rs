@@ -79,16 +79,16 @@ pub struct ExternalPermissionParams {
 #[ts(tag = "type", rename_all = "camelCase")]
 pub enum ExternalPermissionSubject {
     ToolCall {
-        #[ts(rename = "callId")]
+        #[serde(rename = "callId")]
         call_id: String,
         title: Option<String>,
     },
     Command {
         command: String,
         cwd: String,
-        #[ts(rename = "toolCallId")]
+        #[serde(rename = "toolCallId")]
         tool_call_id: Option<String>,
-        #[ts(rename = "terminalId")]
+        #[serde(rename = "terminalId")]
         terminal_id: Option<String>,
     },
     Other {
@@ -126,7 +126,7 @@ pub enum ExternalPermissionOptionKind {
 #[ts(tag = "type", rename_all = "camelCase")]
 pub enum ExternalPermissionResponse {
     SelectedOption {
-        #[ts(rename = "optionId")]
+        #[serde(rename = "optionId")]
         option_id: String,
     },
     Cancelled,

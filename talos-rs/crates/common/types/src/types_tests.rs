@@ -691,3 +691,58 @@ fn external_permission_preserves_native_scope_and_validates_opaque_choices() {
         .unwrap_err();
     assert!(unavailable.is_code(talos_error::ErrorCode::InvalidRequest));
 }
+
+#[test]
+fn external_permission_schema_accepts_serialized_variant_fields() {
+    let cases = [
+        (
+            serde_json::to_value(schemars::schema_for!(ExternalPermissionSubject)).unwrap(),
+            serde_json::to_value(ExternalPermissionSubject::ToolCall {
+                call_id: "native-call".into(),
+                title: None,
+            })
+            .unwrap(),
+        ),
+        (
+            serde_json::to_value(schemars::schema_for!(ExternalPermissionSubject)).unwrap(),
+            serde_json::to_value(ExternalPermissionSubject::Command {
+                command: "cargo build".into(),
+                cwd: "/workspace".into(),
+                tool_call_id: Some("native-call".into()),
+                terminal_id: Some("native-terminal".into()),
+            })
+            .unwrap(),
+        ),
+        (
+            serde_json::to_value(schemars::schema_for!(ExternalPermissionResponse)).unwrap(),
+            serde_json::to_value(ExternalPermissionResponse::SelectedOption {
+                option_id: "opaque:4".into(),
+            })
+            .unwrap(),
+        ),
+        (
+            serde_json::to_value(schemars::schema_for!(ExternalPermissionResponse)).unwrap(),
+            serde_json::to_value(ExternalPermissionResponse::Cancelled).unwrap(),
+        ),
+    ];
+    for (schema, value) in cases {
+        let variant = schema["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|branch| branch["properties"]["type"]["enum"][0] == value["type"])
+            .unwrap();
+        assert_eq!(
+            variant["properties"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .collect::<std::collections::BTreeSet<_>>(),
+            value
+                .as_object()
+                .unwrap()
+                .keys()
+                .collect::<std::collections::BTreeSet<_>>(),
+        );
+    }
+}

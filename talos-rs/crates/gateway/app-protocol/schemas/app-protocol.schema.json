@@ -7335,7 +7335,7 @@
         {
           "additionalProperties": false,
           "properties": {
-            "option_id": {
+            "optionId": {
               "type": "string"
             },
             "type": {
@@ -7346,7 +7346,7 @@
             }
           },
           "required": [
-            "option_id",
+            "optionId",
             "type"
           ],
           "type": "object"
@@ -7374,7 +7374,7 @@
         {
           "additionalProperties": false,
           "properties": {
-            "call_id": {
+            "callId": {
               "type": "string"
             },
             "title": {
@@ -7391,7 +7391,7 @@
             }
           },
           "required": [
-            "call_id",
+            "callId",
             "type"
           ],
           "type": "object"
@@ -7405,13 +7405,13 @@
             "cwd": {
               "type": "string"
             },
-            "terminal_id": {
+            "terminalId": {
               "type": [
                 "string",
                 "null"
               ]
             },
-            "tool_call_id": {
+            "toolCallId": {
               "type": [
                 "string",
                 "null"
