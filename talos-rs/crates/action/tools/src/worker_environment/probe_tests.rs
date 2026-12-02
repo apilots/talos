@@ -195,7 +195,10 @@ async fn synthetic_probe_term_does_not_replace_the_tool_terminal() {
     let variables = capture(command, TIMEOUT).await.unwrap();
     let worker = WorkerToolEnvironment::from_discovery(&[], variables, None);
     let mut environment = BTreeMap::from([("TERM".into(), "xterm-256color".into())]);
-    worker.search_path(&[]).apply_environment(&mut environment);
+    worker
+        .search_path(&[])
+        .apply_environment(&mut environment)
+        .unwrap();
     assert_eq!(
         environment.get("TERM").map(String::as_str),
         Some("xterm-256color")

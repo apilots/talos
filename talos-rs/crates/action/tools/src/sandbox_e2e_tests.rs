@@ -143,6 +143,8 @@ async fn worker_tool_path() {
 [ "${#LARGE_TOOL_ENV}" -eq 32768 ] || exit 24
 [ "$TOOL_MULTILINE_ENV" = "$(printf 'first\nsecond=value')" ] || exit 25
 [ "${CLIENT_SECRET-unset}" = "unset" ] || exit 23
+[ "${OVERSIZED_EXPORT-unset}" = "unset" ] || exit 26
+[ "${ZZ_EXPORT_256-unset}" = "unset" ] || exit 27
 if [ "$1" = "--version" ]; then
     printf '%s\n' 'configured rg fixture'
 else
@@ -166,16 +168,24 @@ fi
     .unwrap();
     std::fs::set_permissions(&installed_command, std::fs::Permissions::from_mode(0o700)).unwrap();
     let inherited = std::env::join_paths([implicit, alias, installed.path().to_owned()]).unwrap();
-    let worker = WorkerToolEnvironment::from_discovery(
-        &[bin],
-        std::collections::BTreeMap::from([
-            ("JAVA_HOME".into(), "/fixture/java".into()),
-            ("LARGE_TOOL_ENV".into(), "x".repeat(32768)),
-            ("TOOL_MULTILINE_ENV".into(), "first\nsecond=value".into()),
-            ("CLIENT_SECRET".into(), "private".into()),
-        ]),
-        Some(&inherited),
+    let mut exports = std::collections::BTreeMap::from([
+        ("JAVA_HOME".into(), "/fixture/java".into()),
+        (
+            "LARGE_TOOL_ENV".into(),
+            "x".repeat(talos_tools_sandbox::MAX_ENVIRONMENT_VALUE_BYTES),
+        ),
+        (
+            "OVERSIZED_EXPORT".into(),
+            "x".repeat(talos_tools_sandbox::MAX_ENVIRONMENT_VALUE_BYTES + 1),
+        ),
+        ("TOOL_MULTILINE_ENV".into(), "first\nsecond=value".into()),
+        ("CLIENT_SECRET".into(), "private".into()),
+    ]);
+    exports.extend(
+        (0..=talos_tools_sandbox::MAX_ENVIRONMENT_ENTRIES)
+            .map(|i| (format!("ZZ_EXPORT_{i:03}"), "value".into())),
     );
+    let worker = WorkerToolEnvironment::from_discovery(&[bin], exports, Some(&inherited));
     let (sandbox, audit) = sandbox();
     let tools = registry(sandbox).with_worker_environment(worker);
     let ctx = || {

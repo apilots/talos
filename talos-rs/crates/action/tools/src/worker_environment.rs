@@ -7,7 +7,11 @@ use std::sync::Arc;
 use std::{env, fs};
 
 use talos_config::ToolEnvironmentConfig;
-use talos_tools_sandbox::AbsolutePathBuf;
+use talos_error::{TalosError, TalosResult};
+use talos_tools_sandbox::{
+    AbsolutePathBuf, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_ENTRIES, MAX_ENVIRONMENT_KEY_BYTES,
+    MAX_ENVIRONMENT_VALUE_BYTES,
+};
 
 mod ripgrep;
 pub(crate) use ripgrep::RipgrepRecovery;
@@ -187,13 +191,17 @@ impl ToolSearchPath {
         &self.path
     }
 
-    pub(crate) fn apply_environment(&self, environment: &mut BTreeMap<String, String>) {
+    pub(crate) fn apply_environment(
+        &self,
+        environment: &mut BTreeMap<String, String>,
+    ) -> TalosResult<()> {
         environment.extend(
             self.variables
                 .iter()
                 .map(|(key, value)| (key.clone(), value.clone())),
         );
         environment.insert("PATH".to_owned(), self.path.clone());
+        limit_environment(environment)
     }
 
     pub(crate) fn resolve(&self, program: &str) -> Option<PathBuf> {
@@ -210,6 +218,91 @@ impl ToolSearchPath {
             .map(|directory| directory.join(path))
             .find(|candidate| is_executable(candidate))
     }
+}
+
+/// Bound the final inherited and captured exports before constructing tool commands.
+fn limit_environment(environment: &mut BTreeMap<String, String>) -> TalosResult<()> {
+    let required = |name: &str| matches!(name, "PATH" | "HOME" | "SHELL" | "USER" | "LOGNAME");
+    let failure = || {
+        TalosError::new(
+            talos_error::ErrorCode::ToolExecutionFailed,
+            concat!(
+                "The executing Worker's required tool environment exceeds sandbox limits. ",
+                "Correct its environment and restart the Worker."
+            ),
+        )
+    };
+    let mut entries = 0;
+    let mut bytes = 0;
+    for (name, value) in environment.iter().filter(|(name, _)| required(name)) {
+        if value.len() > MAX_ENVIRONMENT_VALUE_BYTES {
+            return Err(
+                failure().context(format!("required environment value exceeds limit: {name}"))
+            );
+        }
+        entries += 1;
+        bytes += name.len() + value.len();
+    }
+    // The sandbox compiler replaces TMPDIR and adds xcrun_nocache on macOS;
+    // Bash can replace TERM for a TTY. Reserve their final entries and bytes.
+    // TMPDIR conservatively reserves the largest SPI-valid path because its
+    // private directory is created later by the sandbox compiler.
+    let injections = [
+        ("TMPDIR", MAX_ENVIRONMENT_VALUE_BYTES),
+        ("TERM", "xterm-256color".len()),
+        ("xcrun_nocache", "1".len()),
+    ];
+    for (name, value_bytes) in injections {
+        entries += 1;
+        bytes += name.len() + value_bytes;
+    }
+    if entries > MAX_ENVIRONMENT_ENTRIES || bytes > MAX_ENVIRONMENT_BYTES {
+        return Err(failure()
+            .context("required environment and sandbox injections exceed the environment budget"));
+    }
+    let mut omitted_count = 0;
+    environment.retain(|name, value| {
+        if required(name) {
+            return true;
+        }
+        let (added_entries, added_bytes) = injections
+            .iter()
+            .find_map(|(key, reserved)| (*key == name.as_str()).then_some(*reserved))
+            .map_or((1, name.len() + value.len()), |reserved| {
+                (0, value.len().saturating_sub(reserved))
+            });
+        let reason = if name.len() > MAX_ENVIRONMENT_KEY_BYTES {
+            Some("key_bytes")
+        } else if value.len() > MAX_ENVIRONMENT_VALUE_BYTES {
+            Some("value_bytes")
+        } else if entries + added_entries > MAX_ENVIRONMENT_ENTRIES {
+            Some("entry_count")
+        } else if bytes + added_bytes > MAX_ENVIRONMENT_BYTES {
+            Some("total_bytes")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            omitted_count += 1;
+            tracing::debug!(
+                name,
+                reason,
+                "Worker tool export omitted because it exceeds sandbox environment limits"
+            );
+            false
+        } else {
+            entries += added_entries;
+            bytes += added_bytes;
+            true
+        }
+    });
+    if omitted_count > 0 {
+        tracing::warn!(
+            omitted_count,
+            "Worker tool exports omitted because they exceed sandbox environment limits"
+        );
+    }
+    Ok(())
 }
 
 fn is_executable(path: &Path) -> bool {

@@ -102,7 +102,7 @@ fn discovered_exports_reach_tool_children_and_configured_path_keeps_precedence()
         Some(OsStr::new("/inherited")),
     );
     let path = worker.search_path(&[]);
-    let environment = crate::runtimes::process_environment(&path);
+    let environment = crate::runtimes::process_environment(&path).unwrap();
     let output = std::process::Command::new("/bin/sh")
         .env_clear()
         .envs(environment)
@@ -149,4 +149,185 @@ async fn structured_grep_ignores_personal_ripgrep_configuration() {
         .await
         .unwrap();
     assert_eq!((sensitive.total_matches, insensitive.total_matches), (0, 1));
+}
+
+#[test]
+fn oversized_discovered_export_does_not_hide_valid_exports() {
+    let worker = WorkerToolEnvironment::from_discovery(
+        &[],
+        BTreeMap::from([
+            (
+                "LARGE_EXPORT".into(),
+                "x".repeat(MAX_ENVIRONMENT_VALUE_BYTES + 1),
+            ),
+            ("JAVA_HOME".into(), "/fixture/java".into()),
+        ]),
+        Some(OsStr::new("/usr/bin:/bin")),
+    );
+    let mut environment = BTreeMap::new();
+    worker
+        .search_path(&[])
+        .apply_environment(&mut environment)
+        .unwrap();
+    assert_eq!(environment.get("LARGE_EXPORT"), None);
+    assert_eq!(
+        environment.get("JAVA_HOME").map(String::as_str),
+        Some("/fixture/java")
+    );
+}
+
+#[test]
+fn oversized_inherited_export_does_not_block_worker_environment() {
+    let worker = WorkerToolEnvironment::assemble(&[], None, Some(OsStr::new("/usr/bin:/bin")));
+    let mut environment = BTreeMap::from([
+        (
+            "LARGE_EXPORT".into(),
+            "x".repeat(MAX_ENVIRONMENT_VALUE_BYTES + 1),
+        ),
+        ("GOPROXY".into(), "https://proxy.invalid".into()),
+    ]);
+    worker
+        .search_path(&[])
+        .apply_environment(&mut environment)
+        .unwrap();
+    assert_eq!(environment.get("LARGE_EXPORT"), None);
+    assert_eq!(
+        environment.get("GOPROXY").map(String::as_str),
+        Some("https://proxy.invalid")
+    );
+}
+
+#[test]
+fn merged_export_budget_preserves_required_environment_and_later_injections() {
+    let worker = WorkerToolEnvironment::from_discovery(
+        &[],
+        (0..200)
+            .map(|i| (format!("DISCOVERED_{i:03}"), "value".into()))
+            .collect(),
+        Some(OsStr::new("/usr/bin:/bin")),
+    );
+    let mut environment: BTreeMap<_, _> = (0..200)
+        .map(|i| (format!("INHERITED_{i:03}"), "value".into()))
+        .collect();
+    environment.insert("HOME".into(), "/fixture/home".into());
+    environment.insert("TMPDIR".into(), "/fixture/tmp".into());
+    environment.insert("TERM".into(), "xterm-256color".into());
+    environment.insert("xcrun_nocache".into(), "1".into());
+    worker
+        .search_path(&[])
+        .apply_environment(&mut environment)
+        .unwrap();
+    assert_eq!(
+        environment.get("TMPDIR").map(String::as_str),
+        Some("/fixture/tmp")
+    );
+    assert_eq!(
+        environment.get("TERM").map(String::as_str),
+        Some("xterm-256color")
+    );
+    assert_eq!(
+        environment.get("xcrun_nocache").map(String::as_str),
+        Some("1")
+    );
+    environment.insert("TMPDIR".into(), "x".repeat(MAX_ENVIRONMENT_VALUE_BYTES));
+    environment.insert("xcrun_nocache".into(), "1".into());
+    environment.insert("TERM".into(), "xterm-256color".into());
+    assert!(environment.len() <= MAX_ENVIRONMENT_ENTRIES);
+    assert_eq!(
+        environment.get("HOME").map(String::as_str),
+        Some("/fixture/home")
+    );
+    assert_eq!(
+        environment.get("PATH").map(String::as_str),
+        Some("/usr/bin:/bin")
+    );
+}
+
+#[test]
+fn merged_export_bytes_leave_room_for_sandbox_injections() {
+    let worker = WorkerToolEnvironment::assemble(&[], None, Some(OsStr::new("/usr/bin:/bin")));
+    let mut environment = (0..12)
+        .map(|i| {
+            (
+                format!("EXPORT_{i:03}"),
+                "x".repeat(MAX_ENVIRONMENT_VALUE_BYTES),
+            )
+        })
+        .collect();
+    worker
+        .search_path(&[])
+        .apply_environment(&mut environment)
+        .unwrap();
+    environment.insert("TMPDIR".into(), "x".repeat(MAX_ENVIRONMENT_VALUE_BYTES));
+    environment.insert("xcrun_nocache".into(), "1".into());
+    environment.insert("TERM".into(), "xterm-256color".into());
+    assert!(
+        environment
+            .iter()
+            .map(|(key, value)| key.len() + value.len())
+            .sum::<usize>()
+            <= MAX_ENVIRONMENT_BYTES
+    );
+}
+
+#[test]
+fn oversized_required_export_fails_without_discarding_it() {
+    let worker = WorkerToolEnvironment::assemble(&[], None, Some(OsStr::new("/usr/bin:/bin")));
+    let mut environment =
+        BTreeMap::from([("HOME".into(), "x".repeat(MAX_ENVIRONMENT_VALUE_BYTES + 1))]);
+    let error = worker
+        .search_path(&[])
+        .apply_environment(&mut environment)
+        .unwrap_err();
+    assert_eq!(
+        error.error_code(),
+        talos_error::ErrorCode::ToolExecutionFailed
+    );
+    assert!(environment.contains_key("HOME"));
+}
+
+#[test]
+fn required_exports_keep_priority_when_replaceable_exports_exhaust_the_budget() {
+    let mut environment = [
+        "PATH",
+        "HOME",
+        "SHELL",
+        "USER",
+        "LOGNAME",
+        "TMPDIR",
+        "TERM",
+        "xcrun_nocache",
+    ]
+    .into_iter()
+    .map(|name| (name.into(), "x".repeat(MAX_ENVIRONMENT_VALUE_BYTES)))
+    .collect();
+    limit_environment(&mut environment).unwrap();
+    for name in ["PATH", "HOME", "SHELL", "USER", "LOGNAME"] {
+        assert_eq!(
+            environment.get(name).map(String::len),
+            Some(MAX_ENVIRONMENT_VALUE_BYTES)
+        );
+    }
+    assert!(!environment.contains_key("xcrun_nocache"));
+}
+
+#[test]
+fn oversized_replaceable_exports_do_not_block_tool_environment() {
+    let worker = WorkerToolEnvironment::assemble(&[], None, Some(OsStr::new("/usr/bin:/bin")));
+    let mut environment: BTreeMap<_, _> = ["TMPDIR", "TERM", "xcrun_nocache"]
+        .into_iter()
+        .map(|name| (name.into(), "x".repeat(MAX_ENVIRONMENT_VALUE_BYTES + 1)))
+        .collect();
+    environment.insert("JAVA_HOME".into(), "/fixture/java".into());
+    worker
+        .search_path(&[])
+        .apply_environment(&mut environment)
+        .unwrap();
+    assert_eq!(
+        environment,
+        BTreeMap::from([
+            ("PATH".into(), "/usr/bin:/bin".into()),
+            ("JAVA_HOME".into(), "/fixture/java".into()),
+        ])
+    );
 }

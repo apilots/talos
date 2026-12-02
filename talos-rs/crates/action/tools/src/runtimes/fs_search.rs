@@ -229,7 +229,7 @@ async fn run_rg(
     let command = ToolProcessCommand {
         program,
         args,
-        env: process_environment(&tool_path),
+        env: process_environment(&tool_path)?,
         cwd: cwd.to_path_buf(),
         stdin: SandboxStdin::Closed,
     };

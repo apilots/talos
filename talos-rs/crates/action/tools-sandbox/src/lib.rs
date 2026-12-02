@@ -34,6 +34,8 @@ pub use permission::{
 
 pub use talos_sandbox_spi::{
     AbsolutePathBuf, SandboxIsolationCapability, SandboxProviderPlatform, SandboxStdin,
+    MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_ENTRIES, MAX_ENVIRONMENT_KEY_BYTES,
+    MAX_ENVIRONMENT_VALUE_BYTES,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
