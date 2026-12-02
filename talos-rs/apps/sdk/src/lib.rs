@@ -39,6 +39,18 @@ pub use talos_agent_api::{
     SubmitTurnInputResponse, SystemNoticeContent, TimelineActiveTurn, TimelineCursorStatus,
     TimelineEvent, TimelineEventPayload, TimelineReplay, TimelineSystemNotice,
 };
+pub use talos_agent_api::{
+    AgentNativeArchiveFilter, AgentNativeAuthAccount, AgentNativeAuthState,
+    AgentNativeAvailableCommand, AgentNativeCommandInput, AgentNativeConfigCategory,
+    AgentNativeConfigChoice, AgentNativeConfigChoices, AgentNativeConfigGroup,
+    AgentNativeConfigKind, AgentNativeConfigOption, AgentNativeConfigValue, AgentNativeCursor,
+    AgentNativeCursorAnchor, AgentNativeCursorCapabilities, AgentNativeCursorPosition,
+    AgentNativeInitialConfigOption, AgentNativeLlmProtocol, AgentNativeProviderConfig,
+    AgentNativeProviderInfo, AgentNativeSessionCapabilities, AgentNativeSessionCommand,
+    AgentNativeSessionInfo, AgentNativeSessionResult, AgentNativeSessionState,
+    AgentNativeSessionStatus, AgentNativeSessionTarget, AgentNativeStopReason,
+    NativeSessionRequest, SessionCreateRequest,
+};
 pub use talos_app_protocol::events::timeline_event_method;
 pub use talos_auth::{
     AuthResponse, CloudLoginCancelRequest, CloudLoginClientKind, CloudLoginStartRequest,

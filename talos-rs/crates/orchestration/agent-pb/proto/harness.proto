@@ -6,6 +6,7 @@ import "memory.proto";
 
 // Ordinary per-method gRPC. Each node serves its existing local Harness instances.
 service AgentHarnessRpc {
+  rpc ManageNativeSession(ManageNativeSessionRequest) returns (ManageNativeSessionResponse);
   rpc ReadSessionActivity(ReadSessionActivityRequest) returns (ReadSessionActivityResponse);
   rpc CancelSessionActivity(CancelSessionActivityRequest) returns (EmptyResponse);
   rpc RespondSessionActivity(RespondSessionActivityRequest) returns (EmptyResponse);
@@ -26,6 +27,118 @@ service AgentHarnessRpc {
   rpc FormDreamMemory(stream FormDreamMemoryRequest) returns (stream FormDreamMemoryResponse);
   rpc Shutdown(ShutdownRequest) returns (EmptyResponse);
 }
+
+// Native provider history and configuration are executed only at the owning Worker.
+message ManageNativeSessionRequest {
+  NodeAuth auth = 1;
+  SessionContext session = 2;
+  CoordinatorCallContext caller = 3;
+  optional string working_directory = 4;
+  SessionHistoryCursor expected_history_cursor = 5;
+  AgentNativeSessionCommand command = 6;
+}
+message ManageNativeSessionResponse { oneof result { AgentNativeSessionResult value = 1; Failure failure = 2; } }
+enum AgentNativeArchiveFilter {
+  AGENT_NATIVE_ARCHIVE_FILTER_UNSPECIFIED = 0;
+  AGENT_NATIVE_ARCHIVE_FILTER_EXCLUDE = 1;
+  AGENT_NATIVE_ARCHIVE_FILTER_INCLUDE = 2;
+  AGENT_NATIVE_ARCHIVE_FILTER_ONLY = 3;
+}
+message AgentNativeListEntryTarget { string session_id = 1; optional string page_cursor = 2; optional AgentNativeArchiveFilter archived = 3; }
+message AgentNativeSessionTarget { oneof target { Empty current = 1; AgentNativeListEntryTarget list_entry = 2; } }
+message AgentNativeConfigValue { oneof value { string id = 1; bool boolean = 2; } }
+message AgentNativeInitialConfigOption { string config_id = 1; AgentNativeConfigValue value = 2; }
+message AgentNativeInitialConfigOptions { repeated AgentNativeInitialConfigOption options = 1; }
+message AgentNativeSessionListCommand { optional string cursor = 1; optional AgentNativeArchiveFilter archived = 2; }
+message AgentNativeSessionOptionsCommand { AgentNativeSessionTarget target = 1; }
+message AgentNativeSessionSetConfigCommand { string config_id = 1; AgentNativeConfigValue value = 2; }
+message AgentNativeSessionSetTitleCommand { AgentNativeSessionTarget target = 1; string title = 2; }
+message AgentNativeSessionForkCommand { AgentNativeSessionTarget target = 1; optional string cursor_id = 2; AgentNativeInitialConfigOptions config_options = 3; }
+message AgentNativeSessionArchiveCommand { AgentNativeSessionTarget target = 1; bool archived = 2; }
+message AgentNativeSessionOpenCommand { AgentNativeSessionTarget target = 1; AgentNativeInitialConfigOptions config_options = 2; }
+message AgentNativeSessionNewCommand { AgentNativeInitialConfigOptions config_options = 1; }
+message AgentNativeSessionCommand {
+  oneof command {
+    Empty capabilities = 1;
+    AgentNativeSessionNewCommand new = 2;
+    AgentNativeSessionListCommand list = 3;
+    AgentNativeSessionTarget status = 4;
+    AgentNativeSessionOptionsCommand options = 5;
+    AgentNativeSessionSetConfigCommand set_config = 6;
+    AgentNativeSessionSetTitleCommand set_title = 7;
+    AgentNativeSessionForkCommand fork = 8;
+    AgentNativeSessionArchiveCommand archive = 9;
+    AgentNativeSessionTarget delete = 10;
+    AgentNativeSessionTarget close = 11;
+    AgentNativeSessionOpenCommand open = 12;
+    Empty providers = 13;
+    AgentNativeSetProviderCommand set_provider = 14;
+    Empty cursors = 15;
+    string disable_provider_id = 16;
+    Empty auth_status = 17;
+  }
+}
+message AgentNativeSessionCapabilities { bool new = 1; bool list = 2; bool status = 3; bool options = 4; bool set_config = 5; bool set_title = 6; bool fork = 7; bool archive = 8; bool delete = 9; bool close = 10; bool open = 11; bool providers = 12; bool cursors = 13; bool auth_status = 14; }
+message AgentNativeSessionInfo { string session_id = 1; string cwd = 2; repeated string additional_directories = 3; optional string title = 4; optional string updated_at = 5; optional bool archived = 6; }
+message AgentNativeSessionStatus { oneof status { Empty open = 1; Empty saved = 2; string unsupported_kind = 3; } }
+message AgentNativeStopError { ApiError error = 1; }
+message AgentNativeStopReason { oneof reason { Empty end_turn = 1; Empty max_tokens = 2; Empty max_turn_requests = 3; Empty refusal = 4; Empty cancelled = 5; AgentNativeStopError error = 6; string unsupported_kind = 7; } }
+message AgentNativeBackgroundState { AgentBackgroundWorkSnapshot background = 1; }
+message AgentNativeIdleState { AgentNativeStopReason stop_reason = 1; AgentExternalTokenUsage usage = 2; AgentBackgroundWorkSnapshot background = 3; }
+message AgentNativeSessionState { oneof state { AgentNativeBackgroundState running = 1; AgentNativeIdleState idle = 2; AgentNativeBackgroundState requires_action = 3; AgentNativeBackgroundState unknown = 4; string unsupported_kind = 5; } }
+message AgentNativeConfigCategory { oneof category { Empty mode = 1; Empty model = 2; Empty model_config = 3; Empty thought_level = 4; Empty speed = 5; string unsupported_kind = 6; } }
+message AgentNativeConfigChoice { string value = 1; string name = 2; optional string description = 3; }
+message AgentNativeConfigGroup { string group_id = 1; string name = 2; repeated AgentNativeConfigChoice options = 3; }
+message AgentNativeConfigChoiceList { repeated AgentNativeConfigChoice options = 1; }
+message AgentNativeConfigGroupList { repeated AgentNativeConfigGroup groups = 1; }
+message AgentNativeConfigChoices { oneof choices { AgentNativeConfigChoiceList ungrouped = 1; AgentNativeConfigGroupList grouped = 2; } }
+message AgentNativeConfigSelect { string current_value = 1; AgentNativeConfigChoices options = 2; }
+message AgentNativeConfigKind { oneof kind { AgentNativeConfigSelect select = 1; bool boolean = 2; string unsupported_kind = 3; } }
+message AgentNativeConfigOption { string config_id = 1; string name = 2; optional string description = 3; AgentNativeConfigCategory category = 4; AgentNativeConfigKind kind = 5; }
+message AgentNativeCommandInput { oneof input { string text_hint = 1; string unsupported_kind = 2; } }
+message AgentNativeCommand { string name = 1; string description = 2; AgentNativeCommandInput input = 3; }
+message AgentNativeSkill { string name = 1; string description = 2; optional string path = 3; }
+message AgentNativeUnsupportedCommand { string kind = 1; string name = 2; string description = 3; }
+message AgentNativeAvailableCommand { oneof value { AgentNativeCommand command = 1; AgentNativeSkill skill = 2; AgentNativeUnsupportedCommand unsupported = 3; } }
+message AgentNativeSessionListResult { repeated AgentNativeSessionInfo data = 1; optional string next_cursor = 2; }
+message AgentNativeSessionStatusResult { AgentNativeSessionStatus status = 1; AgentNativeSessionState state = 2; }
+message AgentNativeSessionOptionsResult { repeated AgentNativeConfigOption config_options = 1; repeated AgentNativeAvailableCommand available_commands = 2; }
+message AgentNativeSessionOpenedResult { string session_id = 1; repeated AgentNativeConfigOption config_options = 2; repeated AgentNativeAvailableCommand available_commands = 3; }
+message AgentNativeSessionConfiguredResult { repeated AgentNativeConfigOption config_options = 1; }
+message AgentNativeSessionResult {
+  oneof value {
+    AgentNativeSessionCapabilities capabilities = 1;
+    AgentNativeSessionListResult list = 2;
+    AgentNativeSessionStatusResult status = 3;
+    AgentNativeSessionOptionsResult options = 4;
+    AgentNativeSessionOpenedResult fork = 5;
+    AgentNativeSessionOpenedResult opened = 6;
+    AgentNativeSessionConfiguredResult configured = 7;
+    string title = 8;
+    bool archived = 9;
+    Empty deleted = 10;
+    Empty closed = 11;
+    AgentNativeProvidersResult providers = 12;
+    Empty provider_configured = 13;
+    AgentNativeCursorsResult cursors = 14;
+    Empty provider_disabled = 15;
+    AgentNativeAuthStatusResult auth_status = 16;
+  }
+}
+message AgentNativeLlmProtocol { oneof protocol { Empty anthropic = 1; Empty open_ai = 2; Empty azure = 3; Empty vertex = 4; Empty bedrock = 5; string unsupported_kind = 6; } }
+message AgentNativeProviderConfig { AgentNativeLlmProtocol api_type = 1; string base_url = 2; }
+message AgentNativeProviderInfo { string provider_id = 1; repeated AgentNativeLlmProtocol supported = 2; bool required = 3; AgentNativeProviderConfig current = 4; }
+message AgentNativeSetProviderCommand { string provider_id = 1; AgentNativeLlmProtocol api_type = 2; string base_url = 3; map<string,string> headers = 4; }
+message AgentNativeProvidersResult { repeated AgentNativeProviderInfo providers = 1; }
+message AgentNativeCursorPosition { oneof position { Empty before = 1; Empty after = 2; string unsupported_kind = 3; } }
+message AgentNativeCursorAnchorEntry { string entity_id = 1; AgentNativeCursorPosition position = 2; }
+message AgentNativeCursorAnchor { oneof anchor { AgentNativeCursorAnchorEntry user_message = 1; AgentNativeCursorAnchorEntry agent_message = 2; AgentNativeCursorAnchorEntry agent_thought = 3; AgentNativeCursorAnchorEntry session_message = 4; AgentNativeCursorAnchorEntry tool_call = 5; AgentNativeCursorAnchorEntry compaction = 6; string unsupported_kind = 7; } }
+message AgentNativeCursorCapabilities { bool fork = 1; }
+message AgentNativeCursor { string cursor_id = 1; AgentNativeCursorAnchor anchor = 2; AgentNativeCursorCapabilities capabilities = 3; }
+message AgentNativeCursorsResult { repeated AgentNativeCursor cursors = 1; }
+message AgentNativeAuthState { oneof state { Empty authenticated = 1; Empty unauthenticated = 2; Empty not_required = 3; Empty unknown = 4; string unsupported_kind = 5; } }
+message AgentNativeAuthAccount { string label = 1; optional string description = 2; optional bool active = 3; optional string name = 4; optional string email = 5; optional string organization = 6; }
+message AgentNativeAuthStatusResult { AgentNativeAuthState state = 1; repeated AgentNativeAuthAccount accounts = 2; }
 // First frame supplies business params. Exactly one commit follows admission.
 // Dropping the request stream before commit releases the unconsumed local permit.
 message StartRequest { NodeAuth auth = 1; StartParams params = 2; CoordinatorCallContext caller = 3; }

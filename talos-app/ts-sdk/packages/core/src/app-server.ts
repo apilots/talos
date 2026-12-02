@@ -396,6 +396,14 @@ export class AppServerClient {
     return this.transport.request("session/active_turn", params);
   }
 
+  createSession(params: AppProtocol.SessionCreateRequest): Promise<AppProtocol.SessionInfo> {
+    return this.transport.request("session/create", params);
+  }
+
+  manageNativeSession(params: AppProtocol.NativeSessionRequest): Promise<AppProtocol.AgentNativeSessionResult> {
+    return this.transport.request("session/manageNative", params);
+  }
+
   getSessionActivity(params: AppProtocol.SessionActivityRequest): Promise<AppProtocol.AgentSessionActivityEvent | null> {
     return this.transport.request("session/activity", params);
   }

@@ -25,6 +25,9 @@ pub(crate) enum Commands {
     #[command(subcommand)]
     Session(SessionCommands),
 
+    /// Inspect native history and manage the authorized external Agent.
+    NativeSession(super::native_session::NativeSessionCmd),
+
     /// Available models.
     Models(ModelsCmd),
 

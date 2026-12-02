@@ -44,7 +44,7 @@ async fn fixture_with_worker() -> (
         .unwrap();
     for (id, user) in [("alice", "alice"), ("bob", "bob")] {
         service
-            .create_session(
+            .create_test_session(
                 &Actor::regular(user),
                 create_session_params(id, request_source(), None),
             )

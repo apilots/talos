@@ -6,10 +6,12 @@ mod automation;
 mod browser;
 mod desktop;
 mod file_preview;
+mod native_session;
 mod session_activity;
 pub use browser::generate_typescript as generate_browser_typescript;
 pub use desktop::generate_typescript as generate_desktop_typescript;
 pub use file_preview::generate_typescript as generate_file_preview_typescript;
+pub use native_session::generate_typescript as generate_native_session_typescript;
 pub use session_activity::generate_typescript as generate_session_activity_typescript;
 mod error_codes;
 use error_codes::{export_app_server_error_code, export_error_code_runtime_enum};
@@ -119,6 +121,7 @@ pub struct AppProtocolSchemaRoot {
     pub trajectory_payload: talos_agent_api::trajectory::TrajectoryPayload,
     pub session_history_response: talos_agent_api::SessionHistoryResponse,
     pub session_activity: Option<talos_agent_api::AgentSessionActivityEvent>,
+    pub native_session_result: talos_agent_api::AgentNativeSessionResult,
     pub session_active_turn_response: talos_agent_api::SessionActiveTurnResponse,
     pub pending_user_action: talos_types::PendingUserAction,
     pub timeline_recovery_response: talos_agent_api::RecoverTimelineResponse,
@@ -164,6 +167,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&desktop::imports());
     output.push_str(&file_preview::imports());
     output.push_str(&session_activity::imports());
+    output.push_str(&native_session::imports());
     output.push_str(&export::<crate::version::ProtocolVersion>());
     let version = serde_json::to_string(&crate::version::ProtocolVersion::CURRENT)
         .expect("serialize protocol version");

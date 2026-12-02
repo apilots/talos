@@ -227,6 +227,13 @@ struct EnvironmentCoordinator {
 }
 #[async_trait]
 impl AgentCoordinator for EnvironmentCoordinator {
+    async fn manage_native_session(
+        &self,
+        params: agent_protocol::AgentNativeSessionParams,
+    ) -> TalosResult<talos_agent_api::AgentNativeSessionResult> {
+        self.delegate.manage_native_session(params).await
+    }
+
     async fn read_session_execution_state(
         &self,
         context: AgentSessionContext,

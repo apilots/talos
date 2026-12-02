@@ -12,6 +12,7 @@ use tokio::sync::{watch, Notify};
 mod execution;
 mod input;
 mod maintenance;
+mod native_session;
 mod port;
 mod session_cache;
 mod settlement;

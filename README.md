@@ -36,6 +36,7 @@ client SDKs.
 - Built-in tools, Skills, MCP server plugins, policy, and sandbox execution
 - Parent-child subagent collaboration through the same runtime dispatch path
 - SDK-first access and shared domain semantics across Web, Desktop, TUI, and gateways
+- Worker-side native agent history, model/configuration management and read-only account status through typed SDK and CLI APIs
 - Capability parity as the required contract for TypeScript, Rust, and embedded SDK evolution
 
 ## Architecture direction

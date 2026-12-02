@@ -93,6 +93,7 @@ use self::sessions::{
     get_session_handler, get_session_history_handler, list_sessions_handler, patch_session_handler,
     rebuild_session_view_handler, respond_session_activity_handler,
 };
+mod native_sessions;
 use self::skills::{
     list_skills_handler, read_skill_handler, refresh_skills_handler, resolve_skills_handler,
     suggest_skills_handler,
@@ -104,6 +105,7 @@ use self::workspace_docs::{
     workspace_info_handler,
 };
 use errors::ApiError;
+use native_sessions::{create_session_handler, manage_native_session_handler};
 use talos_auth::AuthService;
 use talos_error::{ErrorCode, TalosResult};
 use talos_service::TalosService;
@@ -257,7 +259,10 @@ impl HttpServer {
                 "/v1/trajectory/payload/read",
                 post(trajectory::read_trajectory_payload),
             )
-            .route("/v1/sessions", get(list_sessions_handler))
+            .route(
+                "/v1/sessions",
+                get(list_sessions_handler).post(create_session_handler),
+            )
             .route(
                 "/v1/projects",
                 get(list_projects_handler).post(create_project_handler),
@@ -362,6 +367,10 @@ impl HttpServer {
             .route(
                 "/v1/sessions/:session_id/activity/respond",
                 post(respond_session_activity_handler),
+            )
+            .route(
+                "/v1/sessions/:session_id/native-management",
+                post(manage_native_session_handler),
             )
             .route(
                 "/v1/sessions/:session_id/timeline/recovery",

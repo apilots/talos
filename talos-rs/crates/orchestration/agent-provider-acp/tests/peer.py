@@ -178,7 +178,7 @@ for line in sys.stdin:
         reply(request, {
             "protocolVersion": version,
             **({"info": {"name": "mock", "version": "1"}, "capabilities": {"session": {"mcp":{"acp":{}}} if mcp else {"prompt": {"image":{}, "audio":{}, "embeddedContext":{}, "skill":{}}} if rich else {"systemPrompt":{}, "additionalDirectories":{}} if trusted else {"additionalDirectories":{}} if trusted_unadvertised else {"systemPrompt":{}} if trusted_dirs_unadvertised else {}}} if version == 2 else {
-                "agentCapabilities": {"loadSession": True},
+                "agentCapabilities": {"loadSession": True, **({"sessionCapabilities":{"systemPrompt":{},"additionalDirectories":{}}} if trusted else {})},
             }),
         })
     elif method == "session/new":
@@ -278,9 +278,13 @@ for line in sys.stdin:
             update("state_update", state="idle", stopReason="end_turn", background=background)
             continue
         if trusted:
-            assert trusted_setup in ("session/new", "session/resume")
-            update("agent_message_chunk", messageId=f"trusted-answer:{current_prompt}", content={"type":"text", "text":f"Trusted setup accepted: {trusted_setup}"})
-            update("state_update", state="idle", stopReason="end_turn")
+            assert trusted_setup in ("session/new", "session/resume", "session/load")
+            update("agent_message_chunk", content={"type":"text", "text":f"Trusted setup accepted: {trusted_setup}"},
+                   **({"messageId":f"trusted-answer:{current_prompt}"} if version == 2 else {}))
+            if version == 2:
+                update("state_update", state="idle", stopReason="end_turn")
+            else:
+                reply(request, {"stopReason":"end_turn"})
             continue
         if prompt == "blocked-live":
             assert rich and not live_cancelled

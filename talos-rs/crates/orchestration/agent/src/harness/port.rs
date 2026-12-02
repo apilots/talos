@@ -13,6 +13,13 @@ impl<P> AgentHarness for Harness<P>
 where
     P: AgentProvider,
 {
+    fn manage_native_session(
+        &self,
+        params: agent_protocol::AgentNativeSessionParams,
+    ) -> AgentFuture<'_, AgentResult<talos_agent_api::AgentNativeSessionResult>> {
+        Box::pin(Harness::manage_native_session(self, params))
+    }
+
     fn respond_session_activity(
         &self,
         context: AgentSessionContext,

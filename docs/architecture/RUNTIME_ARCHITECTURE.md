@@ -152,10 +152,43 @@ client-owned interactive terminal operations have no equivalent native ACP v2
 operation. The SPI returns explicit unsupported results where applicable.
 Dream Memory remains Kernel-owned: its current canonical memory-context
 projection has no cross-provider contract, and external providers reject it
-before invoking a model. Native session administration/authentication features
-outside the current Talos management contract are not inferred from local clear
-or metadata operations. These are product integration limits, not claims that
-ACP lacks those methods.
+before invoking a model.
+
+Native history and configuration use the typed experimental `session/manageNative`
+API, forwarded through the same authorized Session binding and Worker maintenance
+reservation. HTTP uses `POST /v1/sessions/{id}/native-management`; Rust/TypeScript
+SDKs expose `manageNativeSession`, and the CLI exposes `talos native-session`.
+The Worker handles listing and opaque pagination, status, defaults/options, exact
+configuration values, title, archive/unarchive, deletion, native close, new,
+resume and fork. Known select groups, Boolean values, command/skill descriptors,
+nullable state and full-width usage survive every transport. Unknown option kinds
+are displayed as unsupported, never interpreted as text fields. A native model
+or reasoning choice persists in the private binding across reconnects and is
+not overwritten by an unchanged Talos model selection. An explicit change to the
+canonical Talos selection restores that selection's authority. Imported native
+history retains its own model configuration until such a change.
+
+`session/create` (HTTP `POST /v1/sessions`) creates an empty product Session using
+the existing creation owner, without submitting a Turn. Native new/open/fork bind
+only an empty, quiescent Talos destination; native replay remains in Session
+activity rather than being rewritten into canonical Talos Turns. Native IDs and
+list cursors never grant access by themselves. A listed target is revalidated
+against the same authoritative cwd, page cursor and archive filter. Restricted
+native children cannot receive these management operations. Fork positions come
+from the Agent's actual cursor announcements, with immutable anchors and patched
+capabilities; the view retains the most recent activity-budget-sized set.
+
+Read-only initialization does not create or resume a native Session. In particular,
+closing a native Session and querying its status does not reopen it. Capability
+checks distinguish unsupported operations from unreported values. Optional
+`auth/status` returns only reported authentication/account metadata, including
+unknown state; it does not prove subscription entitlement or available quota.
+Native token/context/cost reports do not imply remaining subscription allowance,
+reset time or rate-limit windows. Login/logout remain outside this integration;
+the user signs in through the vendor CLI before real integration acceptance.
+Negotiated provider endpoint configuration accepts only explicit caller values
+and never forwards stored Talos credentials automatically. Account and provider
+configuration responses do not enter canonical Turn history.
 
 Host shutdown first stops product scheduling and new admission. The owning
 Worker stops its local Harness execution and joins its execution recorders while

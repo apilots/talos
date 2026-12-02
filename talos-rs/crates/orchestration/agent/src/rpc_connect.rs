@@ -51,6 +51,7 @@ impl AgentHarnessRpcAdapter {
             }};
         }
         match first {
+            Call::ManageNativeSession(value) => unary!(value, manage_native_session, NativeSession),
             Call::SetRegistrationAdmission(value) => {
                 unary!(value, set_registration_admission, Empty)
             }

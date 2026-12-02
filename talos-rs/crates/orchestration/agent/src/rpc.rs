@@ -25,6 +25,8 @@ mod connect;
 mod environment;
 #[path = "rpc_execution_state.rs"]
 mod execution_state;
+#[path = "rpc_native_session.rs"]
+mod native_session;
 #[path = "rpc_registration.rs"]
 mod registration;
 #[path = "rpc_service.rs"]

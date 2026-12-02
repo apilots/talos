@@ -14,6 +14,9 @@ use super::types::Actor;
 use crate::project::ProjectService;
 use crate::session::{CreateSessionParams, SessionService};
 
+#[path = "native_session.rs"]
+mod native_session;
+
 #[derive(Clone)]
 pub(crate) struct ResourceAccessService {
     coordinator: Arc<dyn AgentCoordinator>,

@@ -309,6 +309,45 @@ impl AppServerApplication for DesktopApplication {
             .map_err(project_error)
     }
 
+    async fn create_session(
+        &self,
+        actor: &Actor,
+        source: talos_types::talos::SessionSource,
+        request: talos_agent_api::SessionCreateRequest,
+    ) -> ApplicationResult<ApplicationResponse> {
+        let mut routed = ClientRequest {
+            computer_id: None,
+            method: talos_app_protocol::ClientMethod::SessionCreate,
+            params: ClientRequestParams::SessionCreate(request.clone()),
+        };
+        if let Some(call) = CloudCall::for_request(actor, &routed, &self.host)
+            .await
+            .map_err(project_error)?
+        {
+            return Ok(ApplicationResponse {
+                body: self
+                    .cloud()
+                    .await
+                    .map_err(project_error)?
+                    .send(actor, call)
+                    .await
+                    .map_err(project_error)?,
+                started_turn: None,
+            });
+        }
+        let local_node = self.host.local_computer_id().await.map_err(project_error)?;
+        routed
+            .params
+            .bind_computer_target_from_alias("embedded", Some(local_node.as_str()))
+            .map_err(project_error)?;
+        let ClientRequestParams::SessionCreate(request) = routed.params else {
+            return Err(project_error(TalosError::internal(
+                "Session creation routing lost its typed request.",
+            )));
+        };
+        self.local.create_session(actor, source, request).await
+    }
+
     async fn start_turn(
         &self,
         actor: &Actor,

@@ -22,6 +22,7 @@ use talos_tui::{
 use tokio::sync::{mpsc, Mutex};
 
 mod automation;
+mod native_session;
 mod plugin;
 mod trajectory;
 mod types;
@@ -109,6 +110,14 @@ pub(crate) async fn run_cli_with_client(
         println!("{}", serde_json::to_string_pretty(&response)?);
         return Ok(());
     }
+    if let Commands::NativeSession(command) = command {
+        let result = native_session::execute(&mut client, command).await;
+        let shutdown_result = talos_sdk::GatewayClient::shutdown(&mut client).await;
+        let response = result?;
+        shutdown_result?;
+        println!("{}", serde_json::to_string_pretty(&response)?);
+        return Ok(());
+    }
     let client = Arc::new(Mutex::new(client));
     let result = match command {
         Commands::Exec(cmd) => execute_exec_command(client.clone(), cmd).await,
@@ -128,7 +137,7 @@ pub(crate) async fn run_cli_with_client(
         Commands::Automation(cmd) => {
             print_automation_result(automation::management(client.clone(), cmd).await)
         }
-        Commands::Tui | Commands::Plugin(_) => unreachable!(),
+        Commands::Tui | Commands::Plugin(_) | Commands::NativeSession(_) => unreachable!(),
     };
     let shutdown_result = client.shutdown().await;
     result?;

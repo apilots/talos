@@ -9,7 +9,11 @@ mod event;
 mod history;
 mod lifecycle;
 mod message;
+mod native_session;
+pub use native_session::*;
 mod session_activity;
+mod session_creation;
+pub use session_creation::SessionCreateRequest;
 mod session_presentation;
 pub use session_activity::*;
 pub use session_presentation::{

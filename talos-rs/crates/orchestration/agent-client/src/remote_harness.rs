@@ -3,6 +3,48 @@
 use super::*;
 
 impl AgentHarness for RemoteAgentClient {
+    fn manage_native_session(
+        &self,
+        params: agent_protocol::AgentNativeSessionParams,
+    ) -> AgentFuture<'_, AgentResult<talos_agent_api::AgentNativeSessionResult>> {
+        Box::pin(async move {
+            self.check_agent(&params.session.agent_id)?;
+            let caller = self.execution_caller(&params.session, None, None);
+            let response = rpc_response(
+                self.transport.manage_native_session(rpc_request(
+                    pb::ManageNativeSessionRequest {
+                        auth: Some(node_pb::encode_auth(self.auth.clone())),
+                        session: Some(harness_pb::encode_session_context(params.session)),
+                        caller: Some(caller),
+                        working_directory: params
+                            .working_directory
+                            .map(|path| path.to_string_lossy().into_owned()),
+                        expected_history_cursor: Some(
+                            agent_protocol::execution_state_pb::encode_history_cursor(
+                                params.expected_history_cursor,
+                            ),
+                        ),
+                        command: Some(agent_protocol::native_session_pb::encode_command(
+                            params.command,
+                        )),
+                    },
+                    RPC_WAIT,
+                )),
+                RPC_WAIT,
+            )
+            .await?
+            .into_inner();
+            match response.result.ok_or_else(invalid_response)? {
+                pb::manage_native_session_response::Result::Value(value) => {
+                    agent_protocol::native_session_pb::decode_result(value)
+                }
+                pb::manage_native_session_response::Result::Failure(error) => {
+                    Err(error_pb::decode_failure(error)?)
+                }
+            }
+        })
+    }
+
     fn respond_session_activity(
         &self,
         session: AgentSessionContext,

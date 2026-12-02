@@ -1,3 +1,6 @@
+mod native;
+mod native_lifecycle;
+mod native_mapping;
 mod startup;
 
 use futures_util::FutureExt;
@@ -80,15 +83,39 @@ struct InputCapabilities {
 
 enum Connection {
     V1(v1::ConnectionTo<Agent>, v1::schema::SessionId),
-    V2(v2::ConnectionTo<Agent>, v2::schema::SessionId),
+    V2(v2::ConnectionTo<Agent>, Option<v2::schema::SessionId>),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum PeerMode {
+    Execution,
+    Management,
+}
+
+pub(crate) struct PeerSetup {
+    pub management_only: bool,
+    pub selection_state: crate::configuration::SelectionState,
+    pub cwd: PathBuf,
+    pub workspace_root: PathBuf,
+    pub saved: Option<SessionId>,
+    pub fork: Option<(v2::schema::SessionId, Option<String>)>,
+    pub initial_context: Option<talos_agent::AgentContext>,
+    pub initial_config: Option<Vec<talos_agent_api::AgentNativeInitialConfigOption>>,
+    pub trusted_context: crate::AcpTrustedContext,
 }
 
 #[derive(Clone)]
 struct Startup {
+    management_only: bool,
     cwd: PathBuf,
-    workspace_root: PathBuf,
     trusted_context: crate::AcpTrustedContext,
     saved: Option<SessionId>,
+    fork: Option<(v2::schema::SessionId, Option<String>)>,
+    initial_config: Option<Vec<talos_agent_api::AgentNativeInitialConfigOption>>,
+    native_capabilities: Arc<Mutex<Option<v2::schema::SessionCapabilities>>>,
+    providers_capability: Arc<Mutex<bool>>,
+    auth_status_capability: Arc<Mutex<bool>>,
+    native_directories: Vec<v2::schema::AbsolutePath>,
     replay: Arc<Mutex<Option<oneshot::Sender<()>>>>,
     ready: Arc<Mutex<Option<oneshot::Sender<Connection>>>>,
     updates: UpdateRoute,
@@ -101,6 +128,13 @@ struct Startup {
 
 /// Single owner of the negotiated session and its stdio driver.
 pub(crate) struct Peer {
+    selection_state: Mutex<crate::configuration::SelectionState>,
+    pub(crate) management_only: bool,
+    native_directories: Vec<v2::schema::AbsolutePath>,
+    cwd: PathBuf,
+    native_capabilities: Arc<Mutex<Option<v2::schema::SessionCapabilities>>>,
+    providers_capability: Arc<Mutex<bool>>,
+    auth_status_capability: Arc<Mutex<bool>>,
     connection: Connection,
     error: Arc<Mutex<Option<Error>>>,
     activity: Arc<crate::activity::Activity>,
@@ -115,26 +149,47 @@ pub(crate) struct Peer {
 
 impl Peer {
     pub(crate) async fn start<P: AcpLaunch>(
-        cwd: PathBuf,
-        saved: Option<SessionId>,
+        setup: PeerSetup,
         control: &AgentOperationControl,
         activity: Arc<crate::activity::Activity>,
-        context: talos_agent::AgentContext,
         resolver: Option<crate::AcpResourceResolver>,
-        trusted_context: crate::AcpTrustedContext,
     ) -> AgentResult<Self> {
+        let PeerSetup {
+            management_only,
+            selection_state,
+            cwd,
+            workspace_root,
+            saved,
+            fork,
+            initial_context,
+            initial_config,
+            trusted_context,
+        } = setup;
+        let mut native_directories = Vec::new();
+        for root in std::iter::once(&workspace_root).chain(&trusted_context.additional_directories)
+        {
+            if root != &cwd
+                && !native_directories
+                    .iter()
+                    .any(|path: &v2::schema::AbsolutePath| &path.0 == root)
+            {
+                native_directories.push(v2::schema::AbsolutePath::new(root.clone()));
+            }
+        }
         let (ready, connected) = oneshot::channel();
         let (shutdown, closed) = oneshot::channel();
         let updates = UpdateRoute::default();
         let options = Arc::new(Mutex::new(None));
         let input = Arc::new(Mutex::new(InputCapabilities::default()));
-        if saved.is_some() {
+        let native_capabilities = Arc::new(Mutex::new(None));
+        let providers_capability = Arc::new(Mutex::new(false));
+        let auth_status_capability = Arc::new(Mutex::new(false));
+        if saved.is_some() && !management_only {
             activity.begin_replay().await;
         }
         let output = activity.output.clone();
-        let workspace_root = context.session.workspace.root.clone();
         let resource_context = Arc::new(Mutex::new(if saved.is_none() {
-            Some(context)
+            initial_context
         } else {
             None
         }));
@@ -183,10 +238,16 @@ impl Peer {
             }
         });
         let startup = Startup {
-            cwd,
-            workspace_root,
+            management_only,
+            cwd: cwd.clone(),
             trusted_context,
             saved,
+            fork,
+            initial_config,
+            native_capabilities: native_capabilities.clone(),
+            providers_capability: providers_capability.clone(),
+            auth_status_capability: auth_status_capability.clone(),
+            native_directories: native_directories.clone(),
             replay: Default::default(),
             ready: Arc::new(Mutex::new(Some(ready))),
             updates: updates.clone(),
@@ -211,7 +272,12 @@ impl Peer {
                 *failure.lock().expect("ACP connection failure poisoned") =
                     result.as_ref().err().cloned();
                 route.close();
-                let result = match observer.disconnected().await {
+                let observation = if management_only {
+                    Ok(())
+                } else {
+                    observer.disconnected().await
+                };
+                let result = match observation {
                     Ok(()) => result,
                     Err(error) => Err(Error::into_internal_error(error)),
                 };
@@ -232,6 +298,13 @@ impl Peer {
             },
         };
         Ok(Self {
+            selection_state: Mutex::new(selection_state),
+            management_only,
+            native_directories,
+            cwd,
+            native_capabilities,
+            providers_capability,
+            auth_status_capability,
             connection,
             error,
             activity,
@@ -275,6 +348,14 @@ impl Peer {
         &self,
         selection: &talos_types::ModelSelection,
     ) -> AgentResult<()> {
+        let (model_override, reasoning_override) = {
+            let mut state = self
+                .selection_state
+                .lock()
+                .expect("ACP selection state poisoned");
+            state.reconcile(selection);
+            (state.model_override, state.reasoning_override)
+        };
         for _ in 0..2 {
             let previous = self
                 .options
@@ -300,8 +381,23 @@ impl Peer {
                     }
                     Options::V1(response.config_options)
                 }
-                (Connection::V2(connection, id), Some(Options::V2(options))) => {
-                    let Some(request) = crate::configuration::v2_next(id, options, selection)
+                (Connection::V2(connection, Some(id)), Some(Options::V2(options))) => {
+                    let mut effective = selection.clone();
+                    if reasoning_override {
+                        effective.reasoning_effort = None;
+                    }
+                    if model_override {
+                        let Some(model) = options.iter().find(|option| {
+                            option.category == Some(v2::schema::SessionConfigOptionCategory::Model)
+                        }) else {
+                            return Ok(());
+                        };
+                        let v2::schema::SessionConfigKind::Select(model) = &model.kind else {
+                            return Ok(());
+                        };
+                        effective.model_ref.id = model.current_value.0.to_string();
+                    }
+                    let Some(request) = crate::configuration::v2_next(id, options, &effective)
                     else {
                         return Ok(());
                     };
@@ -332,7 +428,7 @@ impl Peer {
         scope: &talos_agent::TurnFileScope,
         cancellation: &talos_run_control::Cancellation,
     ) -> AgentResult<()> {
-        let Connection::V2(connection, id) = &self.connection else {
+        let Connection::V2(connection, Some(id)) = &self.connection else {
             delivery.reject(TalosError::new(
                 ErrorCode::InvalidRequest,
                 "ACP v1 does not support input during a running prompt",
@@ -448,7 +544,7 @@ impl Peer {
                         Ok(())
                     })
             }
-            Connection::V2(connection, id) => {
+            Connection::V2(connection, Some(id)) => {
                 let (caps, commands) = self.v2_input_capabilities()?;
                 let contents = crate::input::v2(message, reader, scope, &caps, &commands).await?;
                 let key =
@@ -464,15 +560,25 @@ impl Peer {
                         Ok(())
                     })
             }
+            Connection::V2(_, None) => {
+                return Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "The external Agent has no active native Session",
+                ))
+            }
         }
         .map_err(protocol_error)?;
         Ok(updates)
     }
 
-    pub(crate) fn session_id(&self) -> SessionId {
+    pub(crate) fn session_id(&self) -> AgentResult<SessionId> {
         match &self.connection {
-            Connection::V1(_, id) => SessionId::V1(id.0.to_string()),
-            Connection::V2(_, id) => SessionId::V2(id.0.to_string()),
+            Connection::V1(_, id) => Ok(SessionId::V1(id.0.to_string())),
+            Connection::V2(_, Some(id)) => Ok(SessionId::V2(id.0.to_string())),
+            Connection::V2(_, None) => Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "The external Agent has no native Session binding",
+            )),
         }
     }
 
@@ -481,7 +587,7 @@ impl Peer {
     }
 
     pub(crate) fn is_v2_session(&self, id: &v2::schema::SessionId) -> bool {
-        matches!(&self.connection, Connection::V2(_, session) if session == id)
+        matches!(&self.connection, Connection::V2(_, Some(session)) if session == id)
     }
 
     pub(crate) fn cancel(&self) -> AgentResult<()> {
@@ -489,8 +595,14 @@ impl Peer {
             Connection::V1(connection, id) => {
                 connection.send_notification(v1::schema::CancelNotification::new(id.clone()))
             }
-            Connection::V2(connection, id) => {
+            Connection::V2(connection, Some(id)) => {
                 connection.send_notification(v2::schema::CancelSessionNotification::new(id.clone()))
+            }
+            Connection::V2(_, None) => {
+                return Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "The external Agent has no active native Session",
+                ))
             }
         }
         .map_err(protocol_error)
@@ -504,7 +616,7 @@ impl Peer {
         match (&self.connection, target) {
             (_, AgentActivityTarget::Foreground) => return self.cancel(),
             (
-                Connection::V2(connection, id),
+                Connection::V2(connection, Some(id)),
                 AgentActivityTarget::ToolCall {
                     scope,
                     tool_call_id,
@@ -523,7 +635,7 @@ impl Peer {
                 .await
                 .map(|_| ()),
             (
-                Connection::V2(connection, id),
+                Connection::V2(connection, Some(id)),
                 AgentActivityTarget::Terminal { scope, terminal_id },
             ) => connection
                 .send_request(v2::schema::CancelTerminalRequest::new(
@@ -541,7 +653,7 @@ impl Peer {
             (Connection::V2(connection, _), AgentActivityTarget::Child { session_id }) => {
                 connection.send_notification(v2::schema::CancelSessionNotification::new(session_id))
             }
-            (Connection::V1(_, _), _) => {
+            (Connection::V2(_, None), _) | (Connection::V1(_, _), _) => {
                 return Err(TalosError::new(
                     ErrorCode::InvalidRequest,
                     "ACP v1 does not support individual activity cancellation",
@@ -551,9 +663,9 @@ impl Peer {
         .map_err(protocol_error)
     }
 
-    pub(crate) async fn close(mut self) -> AgentResult<()> {
-        let close = if let Connection::V2(connection, id) = &self.connection {
-            tokio::time::timeout(
+    pub(crate) async fn close(self) -> AgentResult<()> {
+        let close = match &self.connection {
+            Connection::V2(connection, Some(id)) if !self.management_only => tokio::time::timeout(
                 CLOSE_TIMEOUT,
                 connection
                     .send_request(v2::schema::CloseSessionRequest::new(id.clone()))
@@ -563,18 +675,21 @@ impl Peer {
             .map_err(|_| {
                 TalosError::new(ErrorCode::Timeout, "External Agent session close timed out")
             })
-            .and_then(|result| result.map(|_| ()).map_err(protocol_error))
-        } else {
-            Ok(())
+            .and_then(|result| result.map(|_| ()).map_err(protocol_error)),
+            _ => Ok(()),
         };
+        self.disconnect().await?;
+        close
+    }
+
+    pub(crate) async fn disconnect(mut self) -> AgentResult<()> {
         drop(self.shutdown.take());
         self.task
             .await
             .map_err(|error| {
                 TalosError::internal_with_source("External Agent task stopped", error)
             })?
-            .map_err(protocol_error)?;
-        close
+            .map_err(protocol_error)
     }
 }
 

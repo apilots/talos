@@ -42,6 +42,18 @@ pub(super) async fn dispatch(
         );
         return Ok(response);
     }
+    if let ClientRequestParams::SessionCreate(request) = params {
+        let response = state
+            .gateway
+            .create_session(
+                &shared_actor(&identity),
+                talos_types::SessionSource::http(),
+                request,
+            )
+            .await
+            .map_err(ApiError::from_talos_error)?;
+        return Ok(api_success(response).into_response());
+    }
     let preview = matches!(params, ClientRequestParams::FilePreviewPrepare(_));
     let method = params.method();
     let adapter = TalosApplicationAdapter::new(

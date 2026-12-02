@@ -62,7 +62,7 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
         let actor = Actor::regular("member-user");
         let session_id = "title-session";
         service
-            .create_session(
+            .create_test_session(
                 &actor,
                 create_session_params(session_id, request_source(), None),
             )

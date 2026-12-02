@@ -74,6 +74,15 @@ pub trait AppServerApplication: Send + Sync + 'static {
         request: ClientRequest,
     ) -> ApplicationResult<ApplicationResponse>;
 
+    async fn create_session(
+        &self,
+        _actor: &Actor,
+        _source: talos_types::talos::SessionSource,
+        _request: talos_agent_api::SessionCreateRequest,
+    ) -> ApplicationResult<ApplicationResponse> {
+        Err(ApiError::new(ErrorCode::ServiceUnavailable))
+    }
+
     async fn start_turn(
         &self,
         actor: &Actor,
@@ -203,6 +212,20 @@ impl AppServerApplication for TalosApplicationAdapter {
         } else {
             Ok(())
         }
+    }
+
+    async fn create_session(
+        &self,
+        actor: &Actor,
+        source: talos_types::talos::SessionSource,
+        request: talos_agent_api::SessionCreateRequest,
+    ) -> ApplicationResult<ApplicationResponse> {
+        to_value(
+            self.gateway
+                .create_session(actor, source, request)
+                .await
+                .map_err(talos_error_to_api_error)?,
+        )
     }
 
     async fn start_turn(

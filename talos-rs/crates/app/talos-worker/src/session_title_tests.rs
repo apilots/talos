@@ -157,3 +157,6 @@ async fn external_provider_dream_memory_rejects_missing_kernel_projection_withou
     assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
     assert!(model.0.lock().unwrap().is_empty());
 }
+
+#[path = "native_session_tests.rs"]
+mod native_session_tests;

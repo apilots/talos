@@ -27,6 +27,7 @@ macro_rules! delegate_gateway {
 
 delegate_gateway! {
     delegates {
+        manage_native_session(talos_sdk::NativeSessionRequest) -> talos_sdk::AgentNativeSessionResult;
         respond_session_activity(talos_sdk::RespondSessionActivityRequest) -> ();
         read_session_activity(talos_sdk::SessionActivityRequest) -> Option<talos_sdk::AgentSessionActivityEvent>;
         cancel_session_activity(talos_sdk::CancelSessionActivityRequest) -> ();
@@ -74,6 +75,18 @@ delegate_gateway! {
         delete_file(FileDeleteRequest) -> FileDeleteResponse;
     }
     overrides {
+        async fn create_session(
+            &mut self,
+            mut request: talos_sdk::SessionCreateRequest,
+        ) -> TalosResult<talos_types::SessionInfo> {
+            self.select_optional_computer(&mut request.node_id)?;
+            if let Some(remote) = &self.remote {
+                return remote.lock().await.create_session(request).await;
+            }
+            let (request, source) = crate::request_context::prepare_embedded_create_session(request)?;
+            self.gateway().create_session(&self.actor, source, request).await
+        }
+
         async fn list_builtin_jobs(
             &mut self,
             mut request: talos_types::BuiltinJobListRequest,

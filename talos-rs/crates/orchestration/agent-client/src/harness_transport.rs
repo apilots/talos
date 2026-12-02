@@ -86,6 +86,16 @@ macro_rules! unary {
 }
 impl HarnessTransport {
     unary!(
+        manage_native_session,
+        ManageNativeSessionRequest,
+        ManageNativeSessionResponse,
+        ManageNativeSession,
+        NativeSession,
+        |_: &pb::ManageNativeSessionRequest| Duration::from_secs(30),
+        ControlUnary
+    );
+
+    unary!(
         respond_session_activity,
         RespondSessionActivityRequest,
         EmptyResponse,

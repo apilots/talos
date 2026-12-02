@@ -11,7 +11,7 @@ async fn view_rebuild_authorizes_before_contacting_an_unavailable_worker() {
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params("rebuild-target", request_source(), None),
         )
@@ -57,7 +57,7 @@ async fn view_rebuild_preserves_empty_session_configuration_and_releases_mainten
     .await;
     let actor = Actor::regular("member-user");
     let created = service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params("rebuild-empty", request_source(), None),
         )

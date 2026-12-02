@@ -13,7 +13,7 @@ async fn session_maintenance_excludes_turn_admission_until_it_finishes() {
     let actor = Actor::regular("member-user");
     let session_id = "session-maintenance-admission";
     service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params(session_id, request_source(), None),
         )

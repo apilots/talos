@@ -8,6 +8,7 @@ import type { WorkerRuntimeCandidate, WorkerRuntimeSettingsResponse } from "./ge
 import type { DesktopStreamAdapter, FileUploadOptions, HttpAdapter, StreamAdapter } from "./adapters";
 import { decodeManagedWorkerResponse, parseTalosJson, parseTimelineEvent } from "./adapters";
 import type {
+  NativeSessionRequest, AgentNativeSessionResult, SessionCreateRequest, SessionInfo,
   AgentSessionActivityEvent, SessionActivityRequest, CancelSessionActivityRequest, RespondSessionActivityRequest,
   BrowserRequest, BrowserSnapshot, DesktopOpenRequest, DesktopViewGrant,  ComputerListRequest,
   ComputerListResponse,
@@ -403,6 +404,12 @@ export class TalosClient {
   };
 
   sessions = {
+    create: (request: SessionCreateRequest): Promise<SessionInfo> =>
+      this.http.request(this.url("/v1/sessions"), { method: "POST", body: JSON.stringify(this.withComputer(request)) }),
+    manageNative: (request: NativeSessionRequest): Promise<AgentNativeSessionResult> =>
+      this.http.request(this.url(`/v1/sessions/${encodeURIComponent(request.sessionId)}/native-management`), {
+        method: "POST", body: JSON.stringify({ command: request.command }),
+      }),
     activity: (request: SessionActivityRequest): Promise<AgentSessionActivityEvent | null> =>
       this.http.request(this.url(`/v1/sessions/${encodeURIComponent(request.sessionId)}/activity`)),
     cancelActivity: (request: CancelSessionActivityRequest): Promise<void> =>

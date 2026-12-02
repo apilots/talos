@@ -11,7 +11,7 @@ async fn patch_session_updates_permission_mode_when_idle() {
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params("session-patch-permission", request_source(), None),
         )
@@ -58,7 +58,7 @@ async fn patch_session_rejects_running_active_turn() {
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params("session-patch-active", request_source(), None),
         )
@@ -94,7 +94,7 @@ async fn patch_session_toggles_pinned_while_active_turn_is_running_without_updat
     .await;
     let actor = Actor::regular("member-user");
     let created = service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params("session-pin-active", request_source(), None),
         )

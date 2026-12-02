@@ -204,6 +204,18 @@ impl LocalAgentHarness {
     }
 }
 impl AgentHarness for LocalAgentHarness {
+    fn manage_native_session(
+        &self,
+        mut params: agent_protocol::AgentNativeSessionParams,
+    ) -> crate::AgentFuture<'_, TalosResult<talos_agent_api::AgentNativeSessionResult>> {
+        Box::pin(async move {
+            params.session = self.session(params.session)?;
+            self.adapter
+                .manage_native_session_owned(params, &self.coordinator_id)
+                .await
+        })
+    }
+
     fn respond_session_activity(
         &self,
         session: agent_protocol::AgentSessionContext,

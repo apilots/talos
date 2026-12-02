@@ -9,6 +9,31 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use super::{conflict, database_error, decode, encode, WorkerExecutionStore};
 
 impl WorkerExecutionStore {
+    /// Bind an empty Session for native management without admitting a Turn.
+    /// Existing history, generations and retirement fences remain authoritative.
+    pub async fn initialize_session(&self, session: &AgentSessionContext) -> TalosResult<()> {
+        let mut tx = self.pool.begin().await.map_err(database_error)?;
+        sqlx::query("INSERT OR IGNORE INTO sessions(session_id,binding_json) VALUES (?,?)")
+            .bind(&session.session_id)
+            .bind(encode(session)?)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
+        Self::binding(&mut tx, session).await?;
+        let retired: i64 = sqlx::query_scalar("SELECT retired FROM sessions WHERE session_id=?")
+            .bind(&session.session_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(database_error)?;
+        if retired != 0 {
+            return Err(TalosError::new(
+                ErrorCode::SessionNotFound,
+                "Worker Session was permanently deleted.",
+            ));
+        }
+        tx.commit().await.map_err(database_error)
+    }
+
     /// Commit the original input and admission facts before releasing execution.
     pub async fn admit(
         &self,

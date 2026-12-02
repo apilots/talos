@@ -1014,6 +1014,15 @@ fn trusted_request(dir: &Path, text: &str) -> AgentRunParams {
 }
 #[tokio::test]
 async fn trusted_context_reaches_mock_stdio_new_and_resumed_sessions_without_losing_fields() {
+    assert_trusted_context_setup::<6>("session/resume").await;
+}
+
+#[tokio::test]
+async fn trusted_context_reaches_v1_advertised_new_and_loaded_sessions_without_losing_fields() {
+    assert_trusted_context_setup::<9>("session/load").await;
+}
+
+async fn assert_trusted_context_setup<const VERSION: u8>(resumed_method: &str) {
     tokio::time::timeout(Duration::from_secs(20), async {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(
@@ -1021,7 +1030,7 @@ async fn trusted_context_reaches_mock_stdio_new_and_resumed_sessions_without_los
                 .await
                 .unwrap(),
         );
-        let worker = trusted_harness::<6>(dir.path(), store.clone(), trusted_source());
+        let worker = trusted_harness::<VERSION>(dir.path(), store.clone(), trusted_source());
         let first = trusted_request(dir.path(), "trusted-new");
         let scope = first.context.session.clone();
         run(&worker, first).await;
@@ -1030,13 +1039,13 @@ async fn trusted_context_reaches_mock_stdio_new_and_resumed_sessions_without_los
             ["Trusted setup accepted: session/new"]
         );
         worker.shutdown(Duration::from_secs(5)).await.unwrap();
-        let resumed = trusted_harness::<6>(dir.path(), store, trusted_source());
+        let resumed = trusted_harness::<VERSION>(dir.path(), store, trusted_source());
         run(&resumed, trusted_request(dir.path(), "trusted-resume")).await;
         assert_eq!(
             persisted_texts(&resumed, scope).await,
             [
                 "Trusted setup accepted: session/new",
-                "Trusted setup accepted: session/resume"
+                &format!("Trusted setup accepted: {resumed_method}")
             ]
         );
         resumed.shutdown(Duration::from_secs(5)).await.unwrap();
@@ -1092,11 +1101,12 @@ async fn trusted_context_requires_advertised_v2_system_prompt_support() {
     assert_trusted_context_unsupported::<7>(trusted_source(), "session.systemPrompt").await;
 }
 #[tokio::test]
-async fn trusted_context_rejects_v1_system_prompt_instead_of_silently_dropping_it() {
+async fn trusted_context_rejects_unadvertised_v1_system_prompt_instead_of_silently_dropping_it() {
     assert_trusted_context_unsupported::<1>(trusted_source(), "session.systemPrompt").await;
 }
 #[tokio::test]
-async fn trusted_context_rejects_v1_additional_directories_instead_of_silently_dropping_them() {
+async fn trusted_context_rejects_unadvertised_v1_additional_directories_instead_of_silently_dropping_them(
+) {
     let source: crate::AcpTrustedContextSource = Arc::new(|context| {
         Box::pin(async move {
             Ok(crate::AcpTrustedContext {

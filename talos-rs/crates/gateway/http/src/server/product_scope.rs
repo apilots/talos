@@ -31,6 +31,7 @@ macro_rules! scoped {
 }
 
 scoped! {
+    SessionCreate(talos_agent_api::SessionCreateRequest),
     SessionList(talos_types::SessionListRequest), ProjectList(talos_types::ProjectListRequest),
     ProjectCreate(talos_types::ProjectCreateRequest), TurnStart(talos_types::StartTurnRequest),
     ModelList(talos_types::ModelListRequest), ConfigReload(talos_types::ConfigReloadRequest),

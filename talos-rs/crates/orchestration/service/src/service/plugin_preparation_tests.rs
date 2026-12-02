@@ -70,7 +70,7 @@ async fn publication_conflicts_release_preparations_and_running_turns_allow_retr
         .await;
         let actor = Actor::regular("member-user");
         service
-            .create_session(
+            .create_test_session(
                 &actor,
                 create_session_params("blocked", request_source(), None),
             )

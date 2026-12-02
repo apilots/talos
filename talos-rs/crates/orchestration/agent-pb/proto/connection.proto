@@ -40,6 +40,7 @@ message WorkerRpcCall {
   uint32 response_window = 5;
   // Only reverse resource calls carry this context on their first frame.
   oneof request {
+    ManageNativeSessionRequest manage_native_session = 135;
     ReadSessionActivityRequest read_session_activity = 132;
     CancelSessionActivityRequest cancel_session_activity = 133;
     RespondSessionActivityRequest respond_session_activity = 134;
@@ -124,6 +125,7 @@ message WorkerRpcResult {
   uint64 sequence = 2;
   bool completed = 3;
   oneof response {
+    ManageNativeSessionResponse native_session = 135;
     ReadSessionActivityResponse session_activity = 132;
     ReadSessionEventsResponse session_events = 128;
     ReadExecutionPayloadResponse execution_payload = 130;

@@ -38,9 +38,6 @@ pub(crate) async fn execute(
             true,
         );
     }
-    if let Err(error) = peer.configure(&params.context.model_selection).await {
-        return (Err(error), !peer.is_terminated());
-    }
     let mut updates = match peer
         .prompt(&params.initial_input, &params.context, reader, &scope)
         .await

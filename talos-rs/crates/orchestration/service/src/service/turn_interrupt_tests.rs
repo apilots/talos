@@ -17,7 +17,7 @@ async fn interrupt_turn_without_matching_active_turn_returns_not_found() {
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params("session-interrupt-idempotent", request_source(), None),
         )
@@ -87,7 +87,7 @@ async fn interrupt_turn_finalizes_orphaned_canonical_turn() {
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params("session-interrupt-live-missing", request_source(), None),
         )

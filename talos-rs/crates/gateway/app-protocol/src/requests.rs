@@ -106,6 +106,8 @@ pub enum ClientRequestParams {
     TrajectoryReadTool(talos_agent_api::trajectory::TrajectoryReadToolRequest),
     #[serde(rename = "trajectory/readPayload")]
     TrajectoryReadPayload(talos_agent_api::trajectory::TrajectoryReadPayloadRequest),
+    #[serde(rename = "session/create")]
+    SessionCreate(talos_agent_api::SessionCreateRequest),
     #[serde(rename = "session/list")]
     SessionList(SessionListRequest),
     #[serde(rename = "session/get")]
@@ -118,6 +120,8 @@ pub enum ClientRequestParams {
     SessionClose(SessionCloseRequest),
     #[serde(rename = "session/compact")]
     SessionCompact(SessionCompactRequest),
+    #[serde(rename = "session/manageNative")]
+    SessionManageNative(talos_agent_api::NativeSessionRequest),
     #[serde(rename = "session/activity")]
     SessionActivity(talos_agent_api::SessionActivityRequest),
     #[serde(rename = "session/cancelActivity")]
@@ -404,9 +408,15 @@ impl ClientRequest {
             ClientMethod::TrajectoryReadPayload => {
                 ClientRequestParams::TrajectoryReadPayload(decode(params_value)?)
             }
+            ClientMethod::SessionCreate => {
+                ClientRequestParams::SessionCreate(decode(params_value)?)
+            }
             ClientMethod::SessionList => ClientRequestParams::SessionList(decode(params_value)?),
             ClientMethod::SessionRespondActivity => {
                 ClientRequestParams::SessionRespondActivity(decode(params_value)?)
+            }
+            ClientMethod::SessionManageNative => {
+                ClientRequestParams::SessionManageNative(decode(params_value)?)
             }
             ClientMethod::SessionActivity => {
                 ClientRequestParams::SessionActivity(decode(params_value)?)
@@ -716,8 +726,10 @@ impl ClientRequestParams {
             Self::TrajectoryReadRequest(..) => ClientMethod::TrajectoryReadRequest,
             Self::TrajectoryReadTool(..) => ClientMethod::TrajectoryReadTool,
             Self::TrajectoryReadPayload(..) => ClientMethod::TrajectoryReadPayload,
+            Self::SessionCreate(..) => ClientMethod::SessionCreate,
             Self::SessionList(..) => ClientMethod::SessionList,
             Self::SessionRespondActivity(..) => ClientMethod::SessionRespondActivity,
+            Self::SessionManageNative(..) => ClientMethod::SessionManageNative,
             Self::SessionActivity(..) => ClientMethod::SessionActivity,
             Self::SessionCancelActivity(..) => ClientMethod::SessionCancelActivity,
             Self::SessionGet(..) => ClientMethod::SessionGet,

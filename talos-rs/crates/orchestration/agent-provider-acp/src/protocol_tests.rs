@@ -30,14 +30,18 @@ impl<const VERSION: u8> AcpLaunch for Mock<VERSION> {
         "-u",
         "-c",
         include_str!("../tests/peer.py"),
-        if VERSION == 1 { "1" } else { "2" },
+        if VERSION == 1 || VERSION == 9 {
+            "1"
+        } else {
+            "2"
+        },
         if VERSION == 3 {
             "rich"
         } else if VERSION == 4 {
             "startup"
         } else if VERSION == 5 {
             "mcp"
-        } else if VERSION == 6 {
+        } else if VERSION == 6 || VERSION == 9 {
             "trusted"
         } else if VERSION == 7 {
             "trusted-unadvertised"
@@ -616,3 +620,6 @@ async fn concurrent_background_and_child_permissions_respond_without_creating_a_
 
 #[path = "scenario_tests.rs"]
 mod scenarios;
+
+#[path = "native_management_tests.rs"]
+mod native_management;

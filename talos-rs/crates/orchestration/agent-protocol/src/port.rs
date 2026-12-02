@@ -16,8 +16,22 @@ pub type AgentFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 ///
 /// Implementations own live admission, event settlement, input delivery, and
 /// bounded Provider lifecycle. They must not own product persistence, queues,
-/// complete Session aggregates, transport DTOs, or Provider-native APIs.
+/// complete Session aggregates, transport DTOs, or Provider-private protocols.
+/// Native management uses the typed SPI below; it never replaces product history.
 pub trait AgentHarness: Send + Sync {
+    /// Manage native history and configuration without admitting a Talos Turn.
+    /// Hosts without a native management implementation reject explicitly.
+    fn manage_native_session(
+        &self,
+        _params: crate::AgentNativeSessionParams,
+    ) -> AgentFuture<'_, AgentResult<talos_agent_api::AgentNativeSessionResult>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "This Agent host does not support native Session management",
+            ))
+        })
+    }
     fn respond_session_activity(
         &self,
         _session: AgentSessionContext,

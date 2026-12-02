@@ -409,8 +409,17 @@ pub struct AcpTrustedContext {
     pub system_prompt_append: Option<String>,
     pub additional_directories: Vec<std::path::PathBuf>,
 }
-pub type AcpTrustedContextSource =
-    Arc<dyn Fn(AgentContext) -> AgentFuture<'static, AgentResult<AcpTrustedContext>> + Send + Sync>;
+#[derive(Clone)]
+pub struct AcpTrustedContextParams {
+    pub session: talos_agent::AgentSessionContext,
+    pub working_directory: Option<std::path::PathBuf>,
+}
+
+pub type AcpTrustedContextSource = Arc<
+    dyn Fn(AcpTrustedContextParams) -> AgentFuture<'static, AgentResult<AcpTrustedContext>>
+        + Send
+        + Sync,
+>;
 
 #[cfg(test)]
 #[path = "resources_tests.rs"]

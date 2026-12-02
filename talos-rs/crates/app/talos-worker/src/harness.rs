@@ -47,6 +47,13 @@ impl WorkerHarness {
 }
 
 impl AgentHarness for WorkerHarness {
+    fn manage_native_session(
+        &self,
+        params: AgentNativeSessionParams,
+    ) -> AgentFuture<'_, AgentResult<talos_agent_api::AgentNativeSessionResult>> {
+        self.execution.manage_native_session(params)
+    }
+
     fn respond_session_activity(
         &self,
         session: AgentSessionContext,

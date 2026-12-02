@@ -57,6 +57,17 @@ pub trait AgentCoordinator: Send + Sync {
         ))
     }
 
+    /// Manage native history and configuration through the Session's pinned Worker.
+    async fn manage_native_session(
+        &self,
+        params: agent_protocol::AgentNativeSessionParams,
+    ) -> TalosResult<talos_agent_api::AgentNativeSessionResult> {
+        self.session_harness(&params.session)
+            .await?
+            .manage_native_session(params)
+            .await
+    }
+
     /// Read the latest Session-owned activity from its pinned Worker.
     async fn read_session_activity(
         &self,

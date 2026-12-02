@@ -106,7 +106,7 @@ async fn session_preview_uses_saved_directory_and_rechecks_session_access() {
     .await;
     let actor = crate::Actor::regular("preview-owner");
     service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params(
                 "preview-session",
@@ -183,7 +183,7 @@ async fn unbound_project_session_previews_files_from_its_project_directory() {
         .unwrap();
     let mut params = create_session_params("project-preview", request_source(), None);
     params.project_id = Some(project.project_id);
-    service.create_session(&actor, params).await.unwrap();
+    service.create_test_session(&actor, params).await.unwrap();
 
     service
         .prepare_file_preview(&actor, session_path("project-preview", &file))
@@ -311,7 +311,7 @@ async fn conversation_worktree_binding_survives_reopen_and_scopes_preview() {
     let session_id = "bound-worktree";
     let mut params = create_session_params(session_id, request_source(), None);
     params.project_id = Some(project.project_id.clone());
-    service.create_session(&actor, params).await.unwrap();
+    service.create_test_session(&actor, params).await.unwrap();
     let unrelated = service
         .start_turn(
             &actor,

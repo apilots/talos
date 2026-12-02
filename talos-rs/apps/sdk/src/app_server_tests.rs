@@ -845,3 +845,43 @@ async fn account_bootstrap_failure_or_second_unauthorized_response_never_loops()
         task.abort();
     }
 }
+
+#[tokio::test]
+async fn native_session_sdk_preserves_typed_management_without_a_turn_request() {
+    use axum::{routing::post, Json, Router};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let router = Router::new().route("/v1/app/request", post(|Json(params): Json<talos_app_protocol::requests::ClientRequestParams>| async move {
+        let talos_app_protocol::requests::ClientRequestParams::SessionManageNative(request) = params else { panic!("native management"); };
+        assert_eq!(request.session_id, "authorized-anchor");
+        assert_eq!(request.command, talos_agent_api::AgentNativeSessionCommand::Options { target: Some(talos_agent_api::AgentNativeSessionTarget::Current) });
+        Json(serde_json::json!({"status":"success","data":{"type":"options","configOptions":[],"availableCommands":[]}}))
+    }));
+    let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let mut client = AppServerClient::connect_product_http(
+        &endpoint,
+        "fixture-token".into(),
+        "computer-a".into(),
+        None,
+    )
+    .unwrap();
+    let result = crate::GatewayClient::manage_native_session(
+        &mut client,
+        talos_agent_api::NativeSessionRequest {
+            session_id: "authorized-anchor".into(),
+            command: talos_agent_api::AgentNativeSessionCommand::Options {
+                target: Some(talos_agent_api::AgentNativeSessionTarget::Current),
+            },
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        result,
+        talos_agent_api::AgentNativeSessionResult::Options {
+            config_options: vec![],
+            available_commands: vec![]
+        }
+    );
+    task.abort();
+}

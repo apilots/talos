@@ -3,6 +3,39 @@
 use agent_client_protocol::{v1, v2};
 use talos_types::{ModelSelection, ReasoningEffort};
 
+/// Explicit native choices survive reconnects until the product selection changes.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SelectionState {
+    pub(crate) last_selection: Option<ModelSelection>,
+    pub(crate) model_override: bool,
+    pub(crate) reasoning_override: bool,
+}
+
+impl SelectionState {
+    pub(crate) fn reconcile(&mut self, selection: &ModelSelection) {
+        if self
+            .last_selection
+            .as_ref()
+            .is_some_and(|previous| previous != selection)
+        {
+            self.model_override = false;
+            self.reasoning_override = false;
+        }
+        self.last_selection = Some(selection.clone());
+    }
+
+    pub(crate) fn protect(&mut self, category: Option<&v2::schema::SessionConfigOptionCategory>) {
+        match category {
+            Some(v2::schema::SessionConfigOptionCategory::Model) => self.model_override = true,
+            Some(v2::schema::SessionConfigOptionCategory::ThoughtLevel) => {
+                self.reasoning_override = true
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Choose one change; callers must replace options with the response before choosing another.
 /// Mode values have no standardized permission meaning and are deliberately not inferred.
 pub(crate) fn v1_next(

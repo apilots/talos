@@ -61,7 +61,7 @@ impl Fixture {
             .is_none()
         {
             self.service
-                .create_session(
+                .create_test_session(
                     &self.actor,
                     create_session_params(session_id, request_source(), None),
                 )

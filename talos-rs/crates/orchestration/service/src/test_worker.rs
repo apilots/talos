@@ -15,6 +15,13 @@ struct CoordinatorHarness(
     Arc<Mutex<AdmissionFault>>,
 );
 impl AgentHarness for CoordinatorHarness {
+    fn manage_native_session(
+        &self,
+        params: AgentNativeSessionParams,
+    ) -> AgentFuture<'_, AgentResult<talos_agent_api::AgentNativeSessionResult>> {
+        Box::pin(self.0.manage_native_session(params))
+    }
+
     fn generate_session_title(
         &self,
         params: AgentSessionTitleParams,

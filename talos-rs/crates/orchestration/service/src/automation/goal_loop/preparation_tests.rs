@@ -41,7 +41,7 @@ async fn enqueue_during_resolution_fixture() -> (TalosService, Arc<DatabaseSessi
         )
         .unwrap();
     service
-        .create_session(
+        .create_test_session(
             &Actor::regular("alice"),
             create_session_params("alice", request_source(), None),
         )

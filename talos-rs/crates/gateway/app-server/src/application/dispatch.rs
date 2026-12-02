@@ -132,6 +132,12 @@ impl TalosApplicationAdapter {
                     .await
                     .map_err(talos_error_to_api_error)?,
             ),
+            ClientRequestParams::SessionManageNative(params) => to_value(
+                self.gateway
+                    .manage_native_session(actor, params)
+                    .await
+                    .map_err(talos_error_to_api_error)?,
+            ),
             ClientRequestParams::SessionActivity(params) => to_value(
                 self.gateway
                     .read_session_activity(actor, params)
@@ -328,6 +334,7 @@ impl TalosApplicationAdapter {
                     .await
                     .map_err(talos_error_to_api_error)?,
             ),
+            ClientRequestParams::SessionCreate(_) => Err(ApiError::new(ErrorCode::InvalidRequest)),
             ClientRequestParams::TurnStart(_) => Err(ApiError::new(ErrorCode::InvalidRequest)),
             ClientRequestParams::TurnInterrupt(params) => to_value(
                 self.gateway

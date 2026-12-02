@@ -1,3 +1,6 @@
+#[path = "native_session_request_tests.rs"]
+mod native_session;
+
 use super::*;
 use serde_json::json;
 use std::str::FromStr;

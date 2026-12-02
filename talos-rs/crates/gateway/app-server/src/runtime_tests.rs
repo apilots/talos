@@ -102,6 +102,30 @@ impl AppServerApplication for MockApp {
         Ok(ApplicationResponse { body, started_turn })
     }
 
+    async fn create_session(
+        &self,
+        actor: &Actor,
+        source: talos_types::talos::SessionSource,
+        request: talos_agent_api::SessionCreateRequest,
+    ) -> ApplicationResult<ApplicationResponse> {
+        self.dispatched
+            .lock()
+            .expect("dispatch lock")
+            .push("session/create".into());
+        self.dispatched_actors
+            .lock()
+            .expect("actor lock")
+            .push(actor.user_id.clone());
+        self.session_sources
+            .lock()
+            .expect("session source lock")
+            .push(source);
+        Ok(ApplicationResponse {
+            body: json!({"id":request.session_id,"messageCount":0}),
+            started_turn: None,
+        })
+    }
+
     async fn start_turn(
         &self,
         actor: &Actor,
@@ -1172,3 +1196,27 @@ mod request_admission_tests;
 
 #[path = "runtime/request_scheduler_tests.rs"]
 mod request_scheduler_tests;
+
+#[tokio::test]
+async fn empty_creation_uses_initialized_source_without_owning_a_turn() {
+    let app = Arc::new(MockApp::default());
+    let creation = json!({"jsonrpc":"2.0","id":2,"method":"session/create","params":{
+        "nodeId":null,"sessionId":"destination","modelSelection":null,"userPermissionMode":null,"projectId":null,"currentDirectory":"/workspace"
+    }});
+    let output = run_with_app(
+        format!("{}{}\n", initialize_request_for_kind("cli"), creation),
+        app.clone(),
+    )
+    .await;
+    let messages = parse_output(&output);
+    assert_eq!(result_data(&messages[1])["id"], "destination");
+    assert_eq!(
+        app.session_sources.lock().unwrap().as_slice(),
+        &[talos_types::talos::SessionSource::cli()]
+    );
+    assert_eq!(
+        app.dispatched.lock().unwrap().as_slice(),
+        &["session/create"]
+    );
+    assert!(app.cancelled_turns.lock().unwrap().is_empty());
+}

@@ -23,7 +23,7 @@ async fn explicit_compaction_returns_original_failure_after_durable_settlement()
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params("compact-failed", request_source(), None),
         )
@@ -84,7 +84,7 @@ async fn explicit_compaction_records_maintenance_usage_and_preserves_measured_co
     let session_id = "session-compact-usage";
 
     service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params(session_id, request_source(), None),
         )
@@ -144,7 +144,7 @@ async fn explicit_compaction_persists_one_canonical_lifecycle() {
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params("session-compact-events", request_source(), None),
         )

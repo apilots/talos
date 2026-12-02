@@ -23,7 +23,7 @@ async fn fixture() -> (
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params("trajectory-session", request_source(), None),
         )

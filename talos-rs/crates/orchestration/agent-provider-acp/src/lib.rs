@@ -11,8 +11,10 @@ mod permission;
 mod presentation;
 mod protocol;
 mod resources;
+mod session;
 pub use resources::{
-    AcpResourceResolver, AcpToolResources, AcpTrustedContext, AcpTrustedContextSource,
+    AcpResourceResolver, AcpToolResources, AcpTrustedContext, AcpTrustedContextParams,
+    AcpTrustedContextSource,
 };
 mod terminals;
 mod tools;
@@ -29,7 +31,6 @@ use talos_agent::{
 use talos_error::{ErrorCode, TalosError};
 use tokio::sync::Mutex;
 
-use binding::Binding;
 use protocol::Peer;
 
 #[cfg(test)]
@@ -127,6 +128,7 @@ impl<P: AcpLaunch> AgentProvider for AcpProvider<P> {
     ) -> AgentResult<Self::Session> {
         Ok(AcpSession {
             launch: PhantomData,
+            context: context.clone(),
             control,
             binding_file: binding::path(&self.state_root, P::EXECUTABLE, &context),
             live: Mutex::new(None),
@@ -152,6 +154,7 @@ struct LiveSession {
 /// One lazy ACP session handle. The owning Harness serializes Turn and maintenance operations.
 pub struct AcpSession<P> {
     launch: PhantomData<P>,
+    context: AgentSessionContext,
     control: AgentOperationControl,
     binding_file: PathBuf,
     live: Mutex<Option<LiveSession>>,
@@ -164,88 +167,41 @@ pub struct AcpSession<P> {
 }
 
 impl<P: AcpLaunch> AgentSession for AcpSession<P> {
-    async fn turn(&self, params: SessionTurnParams) -> AgentResult<SessionTurnResult> {
-        let cwd = params
-            .context
-            .working_directory
-            .clone()
-            .unwrap_or_else(|| params.context.session.workspace.root.clone());
-        if !cwd.is_absolute() {
-            return Err(TalosError::new(
-                ErrorCode::InvalidPath,
-                "External Agent working directory must be absolute",
-            ));
+    async fn manage_native(
+        &self,
+        params: talos_agent::AgentNativeSessionParams,
+        control: AgentOperationControl,
+    ) -> AgentResult<talos_agent_api::AgentNativeSessionResult> {
+        let cancellation = control.cancellation();
+        tokio::select! {
+            biased;
+            _ = cancellation.requested() => Err(TalosError::new(ErrorCode::Cancelled,
+                "Native Session management was cancelled; inspect native state before retrying")),
+            result = self.manage_native_session(params) => result,
         }
+    }
 
-        let mut live = self.live.lock().await;
-        if live
-            .as_ref()
-            .is_some_and(|session| session.peer.is_terminated())
-        {
-            live.take();
+    async fn turn(&self, params: SessionTurnParams) -> AgentResult<SessionTurnResult> {
+        let peer = self
+            .ensure_peer(
+                AcpTrustedContextParams {
+                    session: params.context.session.clone(),
+                    working_directory: params.context.working_directory.clone(),
+                },
+                Some(params.context.clone()),
+                params.context.history_cursor.as_ref(),
+                protocol::PeerMode::Execution,
+            )
+            .await?;
+        if params.continuation.is_none() {
+            peer.configure(&params.context.model_selection).await?;
+            let cwd = params
+                .context
+                .working_directory
+                .clone()
+                .unwrap_or_else(|| params.context.session.workspace.root.clone());
+            self.save_peer_binding(&cwd, &peer)?;
         }
-        if let Some(session) = live.as_ref() {
-            binding::require_same_cwd(&session.cwd, &cwd)?;
-        }
-        let session = match live.take() {
-            Some(session) => session,
-            None => {
-                if params.context.working_directory.is_none() {
-                    talos_fs::create_directory(&cwd, /*recursive*/ true)?;
-                }
-                let stored = Binding::load(&self.binding_file)?;
-                if let Some(binding) = &stored {
-                    binding::require_same_cwd(&binding.cwd, &cwd)?;
-                } else if params
-                    .context
-                    .history_cursor
-                    .as_ref()
-                    .is_some_and(|cursor| cursor.completed_turn_id.is_some())
-                {
-                    return Err(TalosError::new(
-                        ErrorCode::ProviderUnavailable,
-                        "The external Agent session binding is missing",
-                    ));
-                }
-                let activity = std::sync::Arc::new(activity::Activity::new(
-                    self.activity.clone(),
-                    self.control.clone(),
-                    std::sync::Arc::new(output::Output::new(
-                        self.output_store.clone(),
-                        params.context.session.workspace.user_id.clone(),
-                    )),
-                ));
-                *self.interactions.lock().await = Some(activity.clone());
-                activity.begin_turn(&params.context.turn_id).await;
-                let trusted_context = match &self.trusted_context_source {
-                    Some(source) => source(params.context.clone()).await?,
-                    None => AcpTrustedContext {
-                        system_prompt_append: None,
-                        additional_directories: Vec::new(),
-                    },
-                };
-                let cancellation = params.control.cancellation();
-                let peer = tokio::select! {
-                    biased;
-                    _ = cancellation.requested() => return Err(cancelled()),
-                    result = Peer::start::<P>(cwd.clone(), stored.as_ref().map(|binding| binding.session.clone()), &self.control, activity, params.context.clone(), self.resource_resolver.clone(), trusted_context) => result?,
-                };
-                if stored.is_none() {
-                    Binding {
-                        cwd: cwd.clone(),
-                        session: peer.session_id(),
-                    }
-                    .save(&self.binding_file)?;
-                }
-                LiveSession {
-                    cwd,
-                    peer: std::sync::Arc::new(peer),
-                }
-            }
-        };
-        let peer = session.peer.clone();
-        *live = Some(session);
-        drop(live);
         let (result, reusable) =
             turn::execute(&peer, params, self.attachment_reader.as_deref()).await;
         if !reusable {

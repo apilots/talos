@@ -4,6 +4,23 @@ use super::*;
 
 #[tonic::async_trait]
 impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
+    async fn manage_native_session(
+        &self,
+        request: Request<pb::ManageNativeSessionRequest>,
+    ) -> Result<Response<pb::ManageNativeSessionResponse>, Status> {
+        let result = self
+            .manage_native_session_request(request.into_inner())
+            .await;
+        Ok(Response::new(pb::ManageNativeSessionResponse {
+            result: Some(match result {
+                Ok(value) => pb::manage_native_session_response::Result::Value(
+                    agent_protocol::native_session_pb::encode_result(value),
+                ),
+                Err(error) => pb::manage_native_session_response::Result::Failure(failure(&error)),
+            }),
+        }))
+    }
+
     async fn read_session_activity(
         &self,
         request: Request<pb::ReadSessionActivityRequest>,

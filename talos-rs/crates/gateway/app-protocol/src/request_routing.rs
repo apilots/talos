@@ -22,6 +22,7 @@ impl ClientRequestParams {
         match self {
             Self::BuiltinJobList(request) => Some(request.computer_id.as_str()),
             Self::BuiltinJobControl(request) => Some(request.computer_id.as_str()),
+            Self::SessionCreate(request) => request.node_id.as_deref(),
             Self::SessionList(request) => request.node_id.as_deref(),
             Self::ProjectCreate(request) => request.node_id.as_deref(),
             Self::ProjectList(request) => request.node_id.as_deref(),
@@ -88,6 +89,9 @@ impl ClientRequestParams {
             }
             Self::BuiltinJobControl(request) => {
                 bind_required_target(&mut request.computer_id, target, alias)
+            }
+            Self::SessionCreate(request) => {
+                bind_optional_target(&mut request.node_id, target, alias)
             }
             Self::SessionList(request) => bind_optional_target(&mut request.node_id, target, alias),
             Self::ProjectCreate(request) => {

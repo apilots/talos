@@ -18,7 +18,7 @@ async fn interrupt_requires_the_current_turn_and_pauses_until_explicit_queue_sta
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params("session-interrupt-queue", request_source(), None),
         )
@@ -121,7 +121,7 @@ async fn interrupt_restores_active_turn_when_harness_rejects_interruption() {
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params("session-interrupt-rejected", request_source(), None),
         )
@@ -181,7 +181,7 @@ async fn unconfirmed_cleanup_survives_interrupt_and_timeline_reconnection() {
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params("session-cleanup-unconfirmed", request_source(), None),
         )
@@ -307,7 +307,7 @@ async fn interrupting_a_waiting_action_commits_one_canonical_terminal_fact() {
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params("session-waiting-cancel", request_source(), None),
         )

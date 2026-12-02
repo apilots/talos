@@ -50,6 +50,29 @@ use talos_types::{
 
 #[async_trait]
 pub trait Gateway: Send + Sync {
+    async fn create_session(
+        &self,
+        _actor: &Actor,
+        _source: talos_types::talos::SessionSource,
+        _request: talos_agent_api::SessionCreateRequest,
+    ) -> TalosResult<talos_types::SessionInfo> {
+        Err(talos_error::TalosError::new(
+            talos_error::ErrorCode::ServiceUnavailable,
+            "Empty Session creation is unavailable on this Gateway.",
+        ))
+    }
+
+    async fn manage_native_session(
+        &self,
+        _actor: &Actor,
+        _request: talos_agent_api::NativeSessionRequest,
+    ) -> TalosResult<talos_agent_api::AgentNativeSessionResult> {
+        Err(talos_error::TalosError::new(
+            talos_error::ErrorCode::ServiceUnavailable,
+            "Native session management is unavailable on this Gateway.",
+        ))
+    }
+
     async fn respond_session_activity(
         &self,
         _actor: &Actor,

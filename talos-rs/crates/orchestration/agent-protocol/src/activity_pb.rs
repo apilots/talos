@@ -417,12 +417,14 @@ fn decode_tool_status(value: i32) -> TalosResult<AgentSessionToolStatus> {
         _ => Err(invalid()),
     }
 }
-fn encode_background_snapshot(work: Vec<AgentBackgroundWork>) -> pb::AgentBackgroundWorkSnapshot {
+pub(super) fn encode_background_snapshot(
+    work: Vec<AgentBackgroundWork>,
+) -> pb::AgentBackgroundWorkSnapshot {
     pb::AgentBackgroundWorkSnapshot {
         work: work.into_iter().map(encode_background).collect(),
     }
 }
-fn decode_background_snapshot(
+pub(super) fn decode_background_snapshot(
     snapshot: pb::AgentBackgroundWorkSnapshot,
 ) -> TalosResult<Vec<AgentBackgroundWork>> {
     snapshot.work.into_iter().map(decode_background).collect()

@@ -12,6 +12,25 @@ use talos_types::{
 use crate::gateway_service::{require_non_empty, ServiceGateway};
 
 impl ServiceGateway {
+    pub(crate) async fn create_session(
+        &self,
+        actor: &Actor,
+        source: talos_types::talos::SessionSource,
+        request: talos_agent_api::SessionCreateRequest,
+    ) -> TalosResult<talos_types::SessionInfo> {
+        require_non_empty(&request.session_id, "session_id")?;
+        self.service.create_session(actor, source, request).await
+    }
+
+    pub(crate) async fn manage_native_session(
+        &self,
+        actor: &Actor,
+        request: talos_agent_api::NativeSessionRequest,
+    ) -> TalosResult<talos_agent_api::AgentNativeSessionResult> {
+        require_non_empty(&request.session_id, "session_id")?;
+        self.service.manage_native_session(actor, request).await
+    }
+
     pub(crate) async fn respond_session_activity(
         &self,
         actor: &Actor,

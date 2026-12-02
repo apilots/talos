@@ -49,7 +49,21 @@ pub(super) async fn authenticated_actor_from_access_token(
 pub(super) fn prepare_embedded_start_turn(
     mut request: StartTurnRequest,
 ) -> TalosResult<(StartTurnRequest, SessionSource)> {
-    let directory = match request.current_directory.clone() {
+    let source = embedded_source(&mut request.current_directory)?;
+    Ok((request, source))
+}
+
+pub(super) fn prepare_embedded_create_session(
+    mut request: talos_sdk::SessionCreateRequest,
+) -> TalosResult<(talos_sdk::SessionCreateRequest, SessionSource)> {
+    let source = embedded_source(&mut request.current_directory)?;
+    Ok((request, source))
+}
+
+fn embedded_source(
+    current_directory: &mut Option<std::path::PathBuf>,
+) -> TalosResult<SessionSource> {
+    let directory = match current_directory.clone() {
         Some(directory) => directory,
         None => env::current_dir().map_err(|err| {
             TalosError::new(
@@ -58,13 +72,12 @@ pub(super) fn prepare_embedded_start_turn(
             )
         })?,
     };
-
     let source = SessionSource::cli().with_environment(TalosSessionEnvironment {
         directory: directory.clone(),
         connection_mode: TalosConnectionMode::Embedded,
     });
-    if request.current_directory.is_none() {
-        request.current_directory = Some(directory);
+    if current_directory.is_none() {
+        *current_directory = Some(directory);
     }
-    Ok((request, source))
+    Ok(source)
 }

@@ -104,7 +104,7 @@ enum TestCancelMode {
 }
 
 impl TalosService {
-    async fn create_session(
+    async fn create_test_session(
         &self,
         actor: &Actor,
         params: CreateSessionRequest,
@@ -158,6 +158,35 @@ fn configured_test_config_with_turn_model() -> TalosConfig {
 
 #[async_trait]
 impl AgentCoordinator for TestAgentCoordinator {
+    async fn manage_native_session(
+        &self,
+        params: agent_protocol::AgentNativeSessionParams,
+    ) -> TalosResult<talos_agent_api::AgentNativeSessionResult> {
+        assert_eq!(params.expected_history_cursor, Default::default());
+        assert_eq!(
+            params.command,
+            talos_agent_api::AgentNativeSessionCommand::List {
+                cursor: Some(String::new()),
+                archived: Some(talos_agent_api::AgentNativeArchiveFilter::Include),
+            }
+        );
+        Ok(talos_agent_api::AgentNativeSessionResult::List {
+            data: vec![talos_agent_api::AgentNativeSessionInfo {
+                session_id: "saved-native-session".into(),
+                cwd: params
+                    .working_directory
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+                additional_directories: Vec::new(),
+                title: Some("Native history".into()),
+                updated_at: Some("2026-12-02T12:34:56.123456+08:00".into()),
+                archived: Some(false),
+            }],
+            next_cursor: Some("next-native-page".into()),
+        })
+    }
+
     async fn resolve_agent(&self, _params: AgentSelectionParams) -> TalosResult<String> {
         Ok("default".to_string())
     }
@@ -390,6 +419,13 @@ impl AgentCoordinator for TestAgentCoordinator {
 
 #[async_trait]
 impl AgentCoordinator for TestExecutionCoordinator {
+    async fn manage_native_session(
+        &self,
+        params: agent_protocol::AgentNativeSessionParams,
+    ) -> TalosResult<talos_agent_api::AgentNativeSessionResult> {
+        self.delegate.manage_native_session(params).await
+    }
+
     async fn read_session_execution_state(
         &self,
         session: AgentSessionContext,
@@ -813,7 +849,7 @@ async fn delete_session_clears_its_message_queue() {
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params("session-delete-queue", request_source(), None),
         )
@@ -854,7 +890,7 @@ async fn existing_session_start_turn_applies_model_selection_before_dispatch() {
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params("session-model-ref", request_source(), None),
         )
@@ -891,7 +927,7 @@ async fn start_replay_returns_before_reapplying_session_metadata() {
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params("session-start-replay", request_source(), None),
         )
@@ -938,7 +974,7 @@ async fn start_key_rejects_different_metadata_before_session_patch() {
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params("session-start-conflict", request_source(), None),
         )
@@ -986,7 +1022,7 @@ async fn existing_session_start_turn_does_not_change_permission_mode() {
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params("session-existing-permission", request_source(), None),
         )
@@ -1046,7 +1082,7 @@ async fn existing_session_start_turn_rejects_a_project_override() {
     let mut params = create_session_params("session-project-binding", request_source(), None);
     params.project_id = Some(first_project.project_id.clone());
     service
-        .create_session(&actor, params)
+        .create_test_session(&actor, params)
         .await
         .expect("project session should be created");
 
@@ -1167,3 +1203,6 @@ async fn seed_worker_fixture(
     )
     .await;
 }
+
+#[path = "native_session_tests.rs"]
+mod native_session_tests;

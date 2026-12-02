@@ -38,6 +38,13 @@ pub(super) struct ActivityCalls {
     pub(super) responses: Vec<(String, talos_types::UserActionResponse)>,
 }
 
+#[derive(Default)]
+pub(super) struct NativePause {
+    pub(super) entered: Notify,
+    pub(super) release: Notify,
+    pub(super) finished: Notify,
+}
+
 #[derive(Clone)]
 pub(super) struct FakeProvider {
     mode: FakeMode,
@@ -58,6 +65,10 @@ pub(super) struct FakeProvider {
     pub(super) shutdown_called: Arc<AtomicBool>,
     pub(super) shutdown_count: Arc<AtomicUsize>,
     pub(super) activity_calls: Option<Arc<std::sync::Mutex<ActivityCalls>>>,
+    native_result: Option<talos_agent_api::AgentNativeSessionResult>,
+    native_error: Option<talos_error::ErrorCode>,
+    pub(super) native_pause: Option<Arc<NativePause>>,
+    pub(super) native_calls: Arc<std::sync::Mutex<Vec<agent_protocol::AgentNativeSessionParams>>>,
 }
 
 #[derive(Clone)]
@@ -99,6 +110,10 @@ impl FakeProvider {
             shutdown_called: Arc::new(AtomicBool::new(false)),
             shutdown_count: Default::default(),
             activity_calls: None,
+            native_result: None,
+            native_error: None,
+            native_pause: None,
+            native_calls: Default::default(),
         }
     }
 
@@ -119,6 +134,24 @@ impl FakeProvider {
 
     pub(super) fn with_capabilities(mut self, capabilities: AgentCapabilities) -> Self {
         self.capabilities = capabilities;
+        self
+    }
+
+    pub(super) fn with_native_management(
+        mut self,
+        result: talos_agent_api::AgentNativeSessionResult,
+    ) -> Self {
+        self.native_result = Some(result);
+        self
+    }
+
+    pub(super) fn with_native_failure(mut self, code: talos_error::ErrorCode) -> Self {
+        self.native_error = Some(code);
+        self
+    }
+
+    pub(super) fn with_blocked_native_management(mut self) -> Self {
+        self.native_pause = Some(Arc::default());
         self
     }
 
@@ -193,6 +226,30 @@ impl AgentProvider for FakeProvider {
 }
 
 impl AgentSession for FakeSession {
+    async fn manage_native(
+        &self,
+        params: agent_protocol::AgentNativeSessionParams,
+        _control: AgentOperationControl,
+    ) -> AgentResult<talos_agent_api::AgentNativeSessionResult> {
+        if let Some(code) = self.provider.native_error {
+            self.provider.native_calls.lock().unwrap().push(params);
+            return Err(TalosError::new(code, "Fixture native lifecycle failure"));
+        }
+        let result = self.provider.native_result.clone().ok_or_else(|| {
+            TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Native Session management is not supported by this fixture.",
+            )
+        })?;
+        self.provider.native_calls.lock().unwrap().push(params);
+        if let Some(pause) = &self.provider.native_pause {
+            pause.entered.notify_one();
+            pause.release.notified().await;
+            pause.finished.notify_one();
+        }
+        Ok(result)
+    }
+
     async fn cancel_activity(
         &self,
         target: talos_agent_api::AgentActivityTarget,

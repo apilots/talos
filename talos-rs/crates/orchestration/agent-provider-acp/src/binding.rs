@@ -18,6 +18,8 @@ pub(crate) enum SessionId {
 pub(crate) struct Binding {
     pub(crate) cwd: PathBuf,
     pub(crate) session: SessionId,
+    #[serde(default)]
+    pub(crate) selection_state: crate::configuration::SelectionState,
 }
 
 impl Binding {

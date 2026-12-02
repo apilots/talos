@@ -64,9 +64,13 @@ pub(super) struct Reservation {
     session_id: Option<String>,
     consumed: bool,
     previous_marker: Option<Marker>,
+    retained_for_recovery: bool,
 }
 impl Drop for Reservation {
     fn drop(&mut self) {
+        if self.retained_for_recovery {
+            return;
+        }
         let mut state = self.gate.state.lock().expect("Worker Session gate lock");
         let Some(session_id) = &self.session_id else {
             state.configuration_reserved = false;
@@ -90,6 +94,12 @@ impl Drop for Reservation {
     }
 }
 impl Reservation {
+    /// Keep only the in-memory admission fence until this Host Runtime restarts.
+    /// No recovery marker is persisted and the reservation's Arc is dropped normally.
+    pub(super) fn retain_for_host_recovery(mut self) {
+        self.retained_for_recovery = true;
+    }
+
     pub(super) fn consuming(&mut self, identity: &AgentTurnRef) -> TalosResult<()> {
         self.gate.consuming(identity)?;
         self.consumed = true;
@@ -134,6 +144,7 @@ impl SessionGate {
             session_id: None,
             consumed: true,
             previous_marker: None,
+            retained_for_recovery: false,
         })
     }
 
@@ -313,6 +324,7 @@ impl SessionGate {
             session_id: Some(context.session_id.clone()),
             consumed: false,
             previous_marker,
+            retained_for_recovery: false,
         })
     }
     pub(super) fn consuming(&self, identity: &AgentTurnRef) -> TalosResult<()> {
@@ -512,6 +524,7 @@ impl SessionGate {
             session_id: Some(context.session_id.clone()),
             consumed: true,
             previous_marker: None,
+            retained_for_recovery: false,
         })
     }
 }

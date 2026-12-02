@@ -391,6 +391,13 @@ impl LocalExecutionHarness {
 }
 
 impl AgentHarness for LocalExecutionHarness {
+    fn manage_native_session(
+        &self,
+        params: AgentNativeSessionParams,
+    ) -> AgentFuture<'_, AgentResult<talos_agent_api::AgentNativeSessionResult>> {
+        self.inner.manage_native_session(params)
+    }
+
     fn respond_session_activity(
         &self,
         session: AgentSessionContext,
@@ -704,7 +711,11 @@ impl AgentHarness for LocalExecutionHarness {
                     ));
                 }
             }
-            self.inner.clear_session(session.clone(), expected).await?;
+            self.inner
+                .clear_session(session.clone(), expected.clone())
+                .await?;
+            // Retire the generation-bound handle before the journal advances.
+            self.inner.close_session(session.clone(), expected).await?;
             self.store.clear(&session).await
         })
     }

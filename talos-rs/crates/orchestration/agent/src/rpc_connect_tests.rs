@@ -1029,3 +1029,6 @@ async fn another_valid_coordinator_can_read_but_cannot_cancel_idle_session_activ
         .is_code(talos_error::ErrorCode::Conflict));
     fixture.close().await;
 }
+
+#[path = "rpc_connect_tests/native_session_tests.rs"]
+mod native_session;

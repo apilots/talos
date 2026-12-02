@@ -9,7 +9,7 @@ async fn deletion_fixture(
     )
     .await;
     service
-        .create_session(
+        .create_test_session(
             &Actor::regular("member-user"),
             create_session_params("delete-target", request_source(), None),
         )

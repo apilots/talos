@@ -183,3 +183,35 @@ fn context_binding_and_configuration_exclusion_are_shared() {
         .is_err());
     drop(configuration);
 }
+
+#[test]
+fn retained_native_maintenance_blocks_configuration_until_host_restart_without_persisting_failure()
+{
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("gate");
+    let gate = SessionGate::new(root.clone());
+    let peer = uuid::Uuid::new_v4().to_string();
+    let scope = context();
+    gate.maintenance(&scope, &peer, &Default::default())
+        .unwrap()
+        .retain_for_host_recovery();
+    assert!(gate
+        .reserve_configuration()
+        .unwrap_err()
+        .is_code(ErrorCode::ActiveTurnRunning));
+    assert!(gate
+        .maintenance(&scope, &peer, &Default::default())
+        .unwrap_err()
+        .is_code(ErrorCode::ActiveTurnRunning));
+    assert!(!gate.read(&scope).unwrap().handoff_ready);
+
+    // Host restart discards the in-memory fence; the saved idle facts remain usable.
+    let restarted = SessionGate::new(root);
+    assert!(restarted.read(&scope).unwrap().handoff_ready);
+    drop(restarted.reserve_configuration().unwrap());
+    drop(
+        restarted
+            .maintenance(&scope, &peer, &Default::default())
+            .unwrap(),
+    );
+}

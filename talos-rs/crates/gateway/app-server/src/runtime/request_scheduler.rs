@@ -67,6 +67,7 @@ impl RequestClass {
             | ClientMethod::DesktopStreamClose
             | ClientMethod::AuthLogout
             | ClientMethod::AuthSessionClear => Self::Control,
+            ClientMethod::SessionManageNative | ClientMethod::SessionCreate => Self::General,
             ClientMethod::ComputerList => Self::RemoteRead,
             ClientMethod::SessionDelete | ClientMethod::ProjectDelete => Self::Deletion,
             ClientMethod::EventSubscribe
@@ -155,6 +156,12 @@ impl RequestScheduler {
                 ClientRequestParams::EventUnsubscribe(params) => {
                     return Box::pin(async move {
                         let _ = subscriptions.unsubscribe(params, outgoing, id).await;
+                    });
+                }
+                ClientRequestParams::SessionCreate(params) if computer_id.is_none() => {
+                    return Box::pin(async move {
+                        let response = app.create_session(&actor, source, params).await;
+                        reply(outgoing, id, response).await;
                     });
                 }
                 ClientRequestParams::TurnStart(params) if computer_id.is_none() => params,

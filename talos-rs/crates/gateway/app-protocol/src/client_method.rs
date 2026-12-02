@@ -74,6 +74,8 @@ pub enum ClientMethod {
     TrajectoryReadTool,
     #[serde(rename = "trajectory/readPayload")]
     TrajectoryReadPayload,
+    #[serde(rename = "session/create")]
+    SessionCreate,
     #[serde(rename = "session/list")]
     SessionList,
     #[serde(rename = "session/get")]
@@ -86,6 +88,8 @@ pub enum ClientMethod {
     SessionClose,
     #[serde(rename = "session/compact")]
     SessionCompact,
+    #[serde(rename = "session/manageNative")]
+    SessionManageNative,
     #[serde(rename = "session/activity")]
     SessionActivity,
     #[serde(rename = "session/cancelActivity")]
@@ -288,12 +292,14 @@ impl ClientMethod {
             Self::TrajectoryReadRequest => "trajectory/readRequest",
             Self::TrajectoryReadTool => "trajectory/readTool",
             Self::TrajectoryReadPayload => "trajectory/readPayload",
+            Self::SessionCreate => "session/create",
             Self::SessionList => "session/list",
             Self::SessionGet => "session/get",
             Self::SessionPatch => "session/patch",
             Self::SessionDelete => "session/delete",
             Self::SessionClose => "session/close",
             Self::SessionCompact => "session/compact",
+            Self::SessionManageNative => "session/manageNative",
             Self::SessionActivity => "session/activity",
             Self::SessionCancelActivity => "session/cancelActivity",
             Self::SessionRespondActivity => "session/respondActivity",
@@ -425,12 +431,14 @@ impl FromStr for ClientMethod {
             "trajectory/readRequest" => Ok(Self::TrajectoryReadRequest),
             "trajectory/readTool" => Ok(Self::TrajectoryReadTool),
             "trajectory/readPayload" => Ok(Self::TrajectoryReadPayload),
+            "session/create" => Ok(Self::SessionCreate),
             "session/list" => Ok(Self::SessionList),
             "session/get" => Ok(Self::SessionGet),
             "session/patch" => Ok(Self::SessionPatch),
             "session/delete" => Ok(Self::SessionDelete),
             "session/close" => Ok(Self::SessionClose),
             "session/compact" => Ok(Self::SessionCompact),
+            "session/manageNative" => Ok(Self::SessionManageNative),
             "session/activity" => Ok(Self::SessionActivity),
             "session/cancelActivity" => Ok(Self::SessionCancelActivity),
             "session/respondActivity" => Ok(Self::SessionRespondActivity),

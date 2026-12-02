@@ -11,7 +11,7 @@ async fn session_activity_read_and_cancel_require_product_session_ownership() {
     )
     .await;
     service
-        .create_session(
+        .create_test_session(
             &Actor::regular("activity-owner"),
             create_session_params("owned-activity", request_source(), None),
         )
@@ -113,7 +113,10 @@ async fn product_ownership_rejects_personal_worker_without_relay_scope() {
         .unwrap();
     let mut request = create_session_params("personal-without-relay", request_source(), None);
     request.node_id = Some(created.node.node_id.clone());
-    let error = service.create_session(&actor, request).await.unwrap_err();
+    let error = service
+        .create_test_session(&actor, request)
+        .await
+        .unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::PermissionDenied));
     assert!(store
         .get_session_record("personal-without-relay")
@@ -133,7 +136,7 @@ async fn product_ownership_rejects_personal_worker_without_relay_scope() {
         .unwrap()
         .is_none());
     let session = service
-        .create_session(
+        .create_test_session(
             &actor,
             create_session_params("wrong-product-binding", request_source(), None),
         )
@@ -237,7 +240,7 @@ async fn permanently_removed_cloud_worker_retains_idle_product_history_and_clean
         .unwrap();
     let mut request = create_session_params("retained-cloud-history", request_source(), None);
     request.node_id = Some(node.node.node_id.clone());
-    let session = service.create_session(&actor, request).await.unwrap();
+    let session = service.create_test_session(&actor, request).await.unwrap();
     service
         .nodes
         .delete_computer(

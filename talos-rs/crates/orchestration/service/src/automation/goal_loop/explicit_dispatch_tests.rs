@@ -123,7 +123,7 @@ async fn deferred_creation_does_not_resume_user_queue_or_override_a_new_cancel()
         .install_session_automation(store.automation_store(), skills.clone())
         .unwrap();
     service
-        .create_session(
+        .create_test_session(
             &Actor::regular("alice"),
             create_session_params("alice", request_source(), None),
         )

@@ -1342,6 +1342,2269 @@
       ],
       "type": "string"
     },
+    "AgentNativeArchiveFilter": {
+      "enum": [
+        "exclude",
+        "include",
+        "only"
+      ],
+      "type": "string"
+    },
+    "AgentNativeAuthAccount": {
+      "additionalProperties": false,
+      "description": "Display-only account information. Never use fields as identity keys or telemetry.",
+      "properties": {
+        "active": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "email": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "organization": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "type": "object"
+    },
+    "AgentNativeAuthState": {
+      "description": "Configured credentials do not guarantee they are valid or that subscription quota remains.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "authenticated"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "unauthenticated"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "notRequired"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "unsupported"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentNativeAvailableCommand": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "description": {
+              "type": "string"
+            },
+            "input": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/AgentNativeCommandInput"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "command"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "description",
+            "name",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "description": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "skill"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "description",
+            "name",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "description": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "unsupported"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "description",
+            "kind",
+            "name",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentNativeCommandInput": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "hint": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "text"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "hint",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "unsupported"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentNativeConfigCategory": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "mode"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "model"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "modelConfig"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "thoughtLevel"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "speed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "unsupported"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentNativeConfigChoice": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "type": "object"
+    },
+    "AgentNativeConfigChoices": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "data": {
+              "items": {
+                "$ref": "#/definitions/AgentNativeConfigChoice"
+              },
+              "type": "array"
+            },
+            "type": {
+              "enum": [
+                "ungrouped"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "data": {
+              "items": {
+                "$ref": "#/definitions/AgentNativeConfigGroup"
+              },
+              "type": "array"
+            },
+            "type": {
+              "enum": [
+                "grouped"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentNativeConfigGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "groupId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/definitions/AgentNativeConfigChoice"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "groupId",
+        "name",
+        "options"
+      ],
+      "type": "object"
+    },
+    "AgentNativeConfigKind": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "current_value": {
+              "type": "string"
+            },
+            "options": {
+              "$ref": "#/definitions/AgentNativeConfigChoices"
+            },
+            "type": {
+              "enum": [
+                "select"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "current_value",
+            "options",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "current_value": {
+              "type": "boolean"
+            },
+            "type": {
+              "enum": [
+                "boolean"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "current_value",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "unsupported"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentNativeConfigOption": {
+      "additionalProperties": false,
+      "description": "Known advertised options are mutable. ACP defines no readOnly or immutable flag.",
+      "properties": {
+        "category": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentNativeConfigCategory"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A display hint only; missing or unknown categories do not disable known controls."
+        },
+        "configId": {
+          "type": "string"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/definitions/AgentNativeConfigKind"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "configId",
+        "kind",
+        "name"
+      ],
+      "type": "object"
+    },
+    "AgentNativeConfigValue": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "id"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "boolean"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentNativeCursor": {
+      "additionalProperties": false,
+      "description": "An Agent-owned position. IDs are opaque and are never reconstructed by a client.",
+      "properties": {
+        "anchor": {
+          "$ref": "#/definitions/AgentNativeCursorAnchor"
+        },
+        "capabilities": {
+          "$ref": "#/definitions/AgentNativeCursorCapabilities"
+        },
+        "cursorId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "anchor",
+        "capabilities",
+        "cursorId"
+      ],
+      "type": "object"
+    },
+    "AgentNativeCursorAnchor": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "message_id": {
+              "type": "string"
+            },
+            "position": {
+              "$ref": "#/definitions/AgentNativeCursorPosition"
+            },
+            "type": {
+              "enum": [
+                "userMessage"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "message_id",
+            "position",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "message_id": {
+              "type": "string"
+            },
+            "position": {
+              "$ref": "#/definitions/AgentNativeCursorPosition"
+            },
+            "type": {
+              "enum": [
+                "agentMessage"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "message_id",
+            "position",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "message_id": {
+              "type": "string"
+            },
+            "position": {
+              "$ref": "#/definitions/AgentNativeCursorPosition"
+            },
+            "type": {
+              "enum": [
+                "agentThought"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "message_id",
+            "position",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "message_id": {
+              "type": "string"
+            },
+            "position": {
+              "$ref": "#/definitions/AgentNativeCursorPosition"
+            },
+            "type": {
+              "enum": [
+                "sessionMessage"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "message_id",
+            "position",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "position": {
+              "$ref": "#/definitions/AgentNativeCursorPosition"
+            },
+            "tool_call_id": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "toolCall"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "position",
+            "tool_call_id",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "compaction_id": {
+              "type": "string"
+            },
+            "position": {
+              "$ref": "#/definitions/AgentNativeCursorPosition"
+            },
+            "type": {
+              "enum": [
+                "compaction"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "compaction_id",
+            "position",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "unsupported"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentNativeCursorCapabilities": {
+      "additionalProperties": false,
+      "properties": {
+        "fork": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "fork"
+      ],
+      "type": "object"
+    },
+    "AgentNativeCursorPosition": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "before"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "after"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "unsupported"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentNativeInitialConfigOption": {
+      "additionalProperties": false,
+      "description": "Ordered setup override. None omits setup overrides; Some([]) explicitly sends none. Unlike SetConfig, the Agent ignores unknown IDs and disallowed known values at setup.",
+      "properties": {
+        "configId": {
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/definitions/AgentNativeConfigValue"
+        }
+      },
+      "required": [
+        "configId",
+        "value"
+      ],
+      "type": "object"
+    },
+    "AgentNativeLlmProtocol": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "anthropic"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "openAi"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "azure"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "vertex"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "bedrock"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "unsupported"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentNativeProviderConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "apiType": {
+          "$ref": "#/definitions/AgentNativeLlmProtocol"
+        },
+        "baseUrl": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "apiType",
+        "baseUrl"
+      ],
+      "type": "object"
+    },
+    "AgentNativeProviderInfo": {
+      "additionalProperties": false,
+      "description": "Current provider routing contains no secret headers; null means disabled.",
+      "properties": {
+        "current": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentNativeProviderConfig"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "providerId": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "supported": {
+          "items": {
+            "$ref": "#/definitions/AgentNativeLlmProtocol"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "providerId",
+        "required",
+        "supported"
+      ],
+      "type": "object"
+    },
+    "AgentNativeSessionCapabilities": {
+      "additionalProperties": false,
+      "properties": {
+        "archive": {
+          "type": "boolean"
+        },
+        "authStatus": {
+          "type": "boolean"
+        },
+        "close": {
+          "type": "boolean"
+        },
+        "cursors": {
+          "type": "boolean"
+        },
+        "delete": {
+          "type": "boolean"
+        },
+        "fork": {
+          "type": "boolean"
+        },
+        "list": {
+          "type": "boolean"
+        },
+        "new": {
+          "type": "boolean"
+        },
+        "open": {
+          "type": "boolean"
+        },
+        "options": {
+          "type": "boolean"
+        },
+        "providers": {
+          "type": "boolean"
+        },
+        "setConfig": {
+          "type": "boolean"
+        },
+        "setTitle": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "archive",
+        "authStatus",
+        "close",
+        "cursors",
+        "delete",
+        "fork",
+        "list",
+        "new",
+        "open",
+        "options",
+        "providers",
+        "setConfig",
+        "setTitle",
+        "status"
+      ],
+      "type": "object"
+    },
+    "AgentNativeSessionCommand": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "capabilities"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "providers"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Read display-only authentication state; never initiate login or logout.",
+          "properties": {
+            "type": {
+              "enum": [
+                "authStatus"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Return only cursors announced on the currently bound native root.",
+          "properties": {
+            "type": {
+              "enum": [
+                "cursors"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "provider_id": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "disableProvider"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "provider_id",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Configure the external Agent with explicit caller input. Never copy Talos credentials.",
+          "properties": {
+            "api_type": {
+              "$ref": "#/definitions/AgentNativeLlmProtocol"
+            },
+            "base_url": {
+              "type": "string"
+            },
+            "headers": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "provider_id": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "setProvider"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "api_type",
+            "base_url",
+            "headers",
+            "provider_id",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Create and bind a native session to this empty, quiescent Talos destination.",
+          "properties": {
+            "config_options": {
+              "items": {
+                "$ref": "#/definitions/AgentNativeInitialConfigOption"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "new"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "archived": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/AgentNativeArchiveFilter"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "cursor": {
+              "description": "Null requests the first page; an empty string is a valid subsequent-page token.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "list"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "target": {
+              "$ref": "#/definitions/AgentNativeSessionTarget"
+            },
+            "type": {
+              "enum": [
+                "status"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "target",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Null resolves defaults for a new native session without creating one.",
+          "properties": {
+            "target": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/AgentNativeSessionTarget"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "enum": [
+                "options"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "config_id": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "setConfig"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/AgentNativeConfigValue"
+            }
+          },
+          "required": [
+            "config_id",
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "target": {
+              "$ref": "#/definitions/AgentNativeSessionTarget"
+            },
+            "title": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "setTitle"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "target",
+            "title",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Bind the active fork to this empty, quiescent Talos destination. Never orphan it.",
+          "properties": {
+            "config_options": {
+              "items": {
+                "$ref": "#/definitions/AgentNativeInitialConfigOption"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "cursor_id": {
+              "description": "Only an announced source cursor with a currently enabled fork capability is valid.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "target": {
+              "$ref": "#/definitions/AgentNativeSessionTarget"
+            },
+            "type": {
+              "enum": [
+                "fork"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "target",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "archived": {
+              "type": "boolean"
+            },
+            "target": {
+              "$ref": "#/definitions/AgentNativeSessionTarget"
+            },
+            "type": {
+              "enum": [
+                "archive"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "archived",
+            "target",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "target": {
+              "$ref": "#/definitions/AgentNativeSessionTarget"
+            },
+            "type": {
+              "enum": [
+                "delete"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "target",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Close native runtime resources while retaining any saved native history.",
+          "properties": {
+            "target": {
+              "$ref": "#/definitions/AgentNativeSessionTarget"
+            },
+            "type": {
+              "enum": [
+                "close"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "target",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Resume with complete retained-history replay and bind only an empty, quiescent Talos destination. This activates the native session; it is not a read-only query.",
+          "properties": {
+            "config_options": {
+              "items": {
+                "$ref": "#/definitions/AgentNativeInitialConfigOption"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "target": {
+              "$ref": "#/definitions/AgentNativeSessionTarget"
+            },
+            "type": {
+              "enum": [
+                "open"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "target",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentNativeSessionInfo": {
+      "additionalProperties": false,
+      "description": "Provider-owned metadata. Null archived means unreported, rather than false.",
+      "properties": {
+        "additionalDirectories": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "archived": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "updatedAt": {
+          "description": "Original provider RFC 3339 timestamp, preserving its precision and time zone. This is external metadata, not a Talos lifecycle timestamp.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "additionalDirectories",
+        "cwd",
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "AgentNativeSessionResult": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "capabilities": {
+              "$ref": "#/definitions/AgentNativeSessionCapabilities"
+            },
+            "type": {
+              "enum": [
+                "capabilities"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "capabilities",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "providers": {
+              "items": {
+                "$ref": "#/definitions/AgentNativeProviderInfo"
+              },
+              "type": "array"
+            },
+            "type": {
+              "enum": [
+                "providers"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "providers",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "providerConfigured"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "accounts": {
+              "items": {
+                "$ref": "#/definitions/AgentNativeAuthAccount"
+              },
+              "type": "array"
+            },
+            "state": {
+              "$ref": "#/definitions/AgentNativeAuthState"
+            },
+            "type": {
+              "enum": [
+                "authStatus"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "accounts",
+            "state",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "providerDisabled"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "cursors": {
+              "items": {
+                "$ref": "#/definitions/AgentNativeCursor"
+              },
+              "type": "array"
+            },
+            "type": {
+              "enum": [
+                "cursors"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "cursors",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "data": {
+              "items": {
+                "$ref": "#/definitions/AgentNativeSessionInfo"
+              },
+              "type": "array"
+            },
+            "next_cursor": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "list"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/AgentNativeSessionState"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "status": {
+              "$ref": "#/definitions/AgentNativeSessionStatus"
+            },
+            "type": {
+              "enum": [
+                "status"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "available_commands": {
+              "items": {
+                "$ref": "#/definitions/AgentNativeAvailableCommand"
+              },
+              "type": "array"
+            },
+            "config_options": {
+              "items": {
+                "$ref": "#/definitions/AgentNativeConfigOption"
+              },
+              "type": "array"
+            },
+            "type": {
+              "enum": [
+                "options"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "available_commands",
+            "config_options",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The active native fork is owned by the authorized, formerly empty Talos destination.",
+          "properties": {
+            "available_commands": {
+              "items": {
+                "$ref": "#/definitions/AgentNativeAvailableCommand"
+              },
+              "type": "array"
+            },
+            "config_options": {
+              "items": {
+                "$ref": "#/definitions/AgentNativeConfigOption"
+              },
+              "type": "array"
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "fork"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "available_commands",
+            "config_options",
+            "session_id",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Retained history is projected through the existing Session activity owner.",
+          "properties": {
+            "available_commands": {
+              "items": {
+                "$ref": "#/definitions/AgentNativeAvailableCommand"
+              },
+              "type": "array"
+            },
+            "config_options": {
+              "items": {
+                "$ref": "#/definitions/AgentNativeConfigOption"
+              },
+              "type": "array"
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "opened"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "available_commands",
+            "config_options",
+            "session_id",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Full authoritative replacement, including any dependent option changes.",
+          "properties": {
+            "config_options": {
+              "items": {
+                "$ref": "#/definitions/AgentNativeConfigOption"
+              },
+              "type": "array"
+            },
+            "type": {
+              "enum": [
+                "configured"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "config_options",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The stored title, which may differ from the submitted title after normalization.",
+          "properties": {
+            "title": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "title"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "title",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "archived": {
+              "type": "boolean"
+            },
+            "type": {
+              "enum": [
+                "archived"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "archived",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "deleted"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "closed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentNativeSessionState": {
+      "description": "A read-only foreground snapshot. Repeated idle snapshots are not completions or billing.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "background": {
+              "items": {
+                "$ref": "#/definitions/AgentBackgroundWork"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "running"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "background": {
+              "items": {
+                "$ref": "#/definitions/AgentBackgroundWork"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "stop_reason": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/AgentNativeStopReason"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "enum": [
+                "idle"
+              ],
+              "type": "string"
+            },
+            "usage": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/AgentExternalTokenUsage"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "background": {
+              "items": {
+                "$ref": "#/definitions/AgentBackgroundWork"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "requiresAction"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "background": {
+              "items": {
+                "$ref": "#/definitions/AgentBackgroundWork"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "unknown"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "unsupported"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentNativeSessionStatus": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "open"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "saved"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Consumers treat an unrecognized native status conservatively as saved.",
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "unsupported"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentNativeSessionTarget": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "current"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "archived": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/AgentNativeArchiveFilter"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Null means the protocol default, Exclude. Keep this filter across all pages."
+            },
+            "page_cursor": {
+              "description": "Cursor of the page containing the entry, including a valid empty-string token.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "listEntry"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "session_id",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentNativeStopReason": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "endTurn"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "maxTokens"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "maxTurnRequests"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "refusal"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "cancelled"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The adapter translates a provider failure through the existing public error owner.",
+          "properties": {
+            "error": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/ApiError"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "enum": [
+                "error"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "unsupported"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "AgentPath": {
       "description": "Canonical logical address of one node inside a Primary Session Agent tree.\n\nThis type owns path parsing and ancestry rules. Session IDs remain the durable execution identity and must not be inferred from this path.",
       "type": "string"
@@ -5842,6 +8105,24 @@
           "properties": {
             "method": {
               "enum": [
+                "session/create"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SessionCreateRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "session/list"
               ],
               "type": "string"
@@ -5938,6 +8219,24 @@
             },
             "params": {
               "$ref": "#/definitions/SessionCompactRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "session/manageNative"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/NativeSessionRequest"
             }
           },
           "required": [
@@ -12526,6 +14825,23 @@
       ],
       "type": "string"
     },
+    "NativeSessionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "$ref": "#/definitions/AgentNativeSessionCommand"
+        },
+        "sessionId": {
+          "description": "The authorized Talos Session, including the destination for Open and Fork.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "command",
+        "sessionId"
+      ],
+      "type": "object"
+    },
     "NodeCredential": {
       "description": "A one-time management response that must never be logged or re-readable.",
       "properties": {
@@ -15035,6 +17351,57 @@
           "default": null
         }
       },
+      "type": "object"
+    },
+    "SessionCreateRequest": {
+      "additionalProperties": false,
+      "description": "Create an empty product Session using the existing execution and project owners. Omitted optional fields use the same defaults as first-Turn creation.",
+      "properties": {
+        "currentDirectory": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "modelSelection": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ModelSelection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nodeId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "userPermissionMode": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UserPermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
       "type": "object"
     },
     "SessionDeleteRequest": {
@@ -19446,6 +21813,9 @@
     "message_queue_update_request": {
       "$ref": "#/definitions/MessageQueueUpdateRequest"
     },
+    "native_session_result": {
+      "$ref": "#/definitions/AgentNativeSessionResult"
+    },
     "node_credential": {
       "$ref": "#/definitions/NodeCredential"
     },
@@ -19641,6 +22011,7 @@
     "message_queue_reorder_request",
     "message_queue_start_request",
     "message_queue_update_request",
+    "native_session_result",
     "node_credential",
     "node_info",
     "pending_user_action",

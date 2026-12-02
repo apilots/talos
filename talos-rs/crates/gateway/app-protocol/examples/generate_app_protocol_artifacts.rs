@@ -47,6 +47,11 @@ fn main() {
         talos_app_protocol::schema::generate_session_activity_typescript(),
     )
     .expect("session activity typescript fixture should be written");
+    fs::write(
+        ts_path.with_file_name("native-session.ts"),
+        talos_app_protocol::schema::generate_native_session_typescript(),
+    )
+    .expect("native session typescript fixture should be written");
     fs::write(ts_path, talos_app_protocol::schema::generate_typescript())
         .expect("typescript fixture should be written");
 }

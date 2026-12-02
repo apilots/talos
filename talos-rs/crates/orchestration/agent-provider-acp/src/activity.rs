@@ -1,6 +1,8 @@
 mod interactions;
 mod legacy;
 mod messages;
+mod native_cursors;
+mod native_management;
 mod ownership;
 
 use agent_client_protocol::{schema::MaybeUndefined, v2::schema::*};
@@ -25,6 +27,7 @@ struct State {
     snapshot: AgentSessionActivity,
     ownership: ownership::Ownership,
     dirty_messages: bool,
+    native_cursors: native_cursors::NativeCursors,
     entities: Entities,
     legacy_tools: std::collections::HashMap<String, agent_client_protocol::v1::schema::ToolCall>,
     children: std::collections::HashMap<String, Entities>,
@@ -123,6 +126,20 @@ impl Activity {
         ))
     }
 
+    pub(crate) async fn is_child(&self, session: &SessionId) -> bool {
+        self.state
+            .lock()
+            .await
+            .snapshot
+            .children
+            .iter()
+            .any(|child| child.session_id == session.0.as_ref())
+    }
+
+    pub(crate) async fn require_quiescent(&self) -> AgentResult<()> {
+        native_management::require_quiescent(&self.state.lock().await.snapshot)
+    }
+
     pub(crate) async fn is_foreground_running(&self) -> bool {
         matches!(
             self.state.lock().await.snapshot.foreground,
@@ -175,6 +192,11 @@ impl Activity {
             }
         }
         state.ownership.observe(notification, root)?;
+        if parent.is_none() {
+            if let SessionUpdate::CursorUpdate(update) = &notification.update {
+                state.native_cursors.update(update)?;
+            }
+        }
         let defer_text_chunk = parent.is_none()
             && state.ownership.should_forward(notification, root)
             && matches!(
@@ -440,7 +462,7 @@ impl State {
     }
 }
 
-fn background(state: &StateUpdate) -> Option<Vec<AgentBackgroundWork>> {
+pub(crate) fn background(state: &StateUpdate) -> Option<Vec<AgentBackgroundWork>> {
     state.background().map(|work| {
         work.iter()
             .map(|work| match work {

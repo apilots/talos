@@ -761,8 +761,19 @@ async fn library_client_with_binder(
     AgentHarnessRpcAdapter,
     Arc<dyn AgentHarness>,
 ) {
+    library_client_with_provider(FakeProvider::new(mode), binder).await
+}
+
+async fn library_client_with_provider(
+    provider: FakeProvider,
+    binder: Option<crate::AgentInvocationResourceBinder>,
+) -> (
+    tempfile::TempDir,
+    FakeProvider,
+    AgentHarnessRpcAdapter,
+    Arc<dyn AgentHarness>,
+) {
     let home = tempfile::tempdir().unwrap();
-    let provider = FakeProvider::new(mode);
     let journal = Arc::new(
         talos_store::execution::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
             .await
@@ -1081,3 +1092,6 @@ mod activity;
 
 #[path = "rpc_replay_tests.rs"]
 mod replay;
+
+#[path = "rpc_tests/native_session_tests.rs"]
+pub(super) mod native_session;

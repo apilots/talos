@@ -222,7 +222,7 @@ pub(crate) async fn serve_calls(
                             if frame.call_id <= newest_call { return Err(invalid_frame()); }
                             if frame.request.is_none() { return Err(invalid_frame()); }
                             newest_call = frame.call_id;
-                            let control = matches!(&frame.request, Some(Call::Interrupt(_) | Call::CancelSessionActivity(_) | Call::RespondSessionActivity(_) | Call::Shutdown(_) | Call::SubmitInput(_)));
+                            let control = matches!(&frame.request, Some(Call::ManageNativeSession(_) | Call::Interrupt(_) | Call::CancelSessionActivity(_) | Call::RespondSessionActivity(_) | Call::Shutdown(_) | Call::SubmitInput(_)));
                             if calls.len() >= MAX_CALLS + if control { CONTROL_CALLS } else { 0 } {
                                 send_failure(&writer, frame.call_id, 1, overloaded())?;
                                 continue;

@@ -48,6 +48,10 @@ mod environment;
 mod interrupt;
 #[path = "mcp_oauth.rs"]
 mod mcp_oauth;
+#[path = "native_session.rs"]
+mod native_session;
+#[path = "session_creation.rs"]
+mod session_creation;
 pub use mcp_oauth::McpPersonalCallback;
 #[path = "maintenance.rs"]
 mod maintenance;

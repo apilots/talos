@@ -109,6 +109,26 @@ impl MessageQueueChangeStream {
 
 #[async_trait]
 pub trait GatewayClient: Send {
+    async fn create_session(
+        &mut self,
+        _request: talos_agent_api::SessionCreateRequest,
+    ) -> TalosResult<talos_types::SessionInfo> {
+        Err(TalosError::new(
+            talos_error::ErrorCode::ServiceUnavailable,
+            "Empty Session creation is unavailable on this client.",
+        ))
+    }
+
+    async fn manage_native_session(
+        &mut self,
+        _request: talos_agent_api::NativeSessionRequest,
+    ) -> TalosResult<talos_agent_api::AgentNativeSessionResult> {
+        Err(TalosError::new(
+            talos_error::ErrorCode::ServiceUnavailable,
+            "Native session management is unavailable on this client.",
+        ))
+    }
+
     async fn respond_session_activity(
         &mut self,
         _request: talos_agent_api::RespondSessionActivityRequest,

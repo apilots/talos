@@ -363,7 +363,7 @@ where
         self.validate_agent_id(&params.agent_id)?;
         let session_id = params.session_id.clone();
         let (operation_id, control, previous_pending) =
-            self.reserve_session_operation(&session_id, kind)?;
+            self.reserve_session_operation(&session_id, Some(kind))?;
         let cached = match self.session(params, &control).await {
             Ok(session) => session,
             Err(error) => {
@@ -409,10 +409,10 @@ where
         result
     }
 
-    fn reserve_session_operation(
+    pub(super) fn reserve_session_operation(
         &self,
         session_id: &str,
-        kind: SessionOperationKind,
+        kind: Option<SessionOperationKind>,
     ) -> AgentResult<(String, Arc<ActiveRunControl>, Option<ActiveOperation>)> {
         if !self
             .inner
@@ -438,7 +438,7 @@ where
                 (operation_id, control, None)
             }
             Entry::Occupied(mut entry)
-                if matches!(kind, SessionOperationKind::Close)
+                if matches!(kind, Some(SessionOperationKind::Close))
                     && self.inner.sessions.contains_key(session_id)
                     && matches!(
                         entry.get(),
@@ -474,7 +474,7 @@ where
         Ok(reservation)
     }
 
-    fn remove_session_operation(&self, session_id: &str, operation_id: &str) {
+    pub(super) fn remove_session_operation(&self, session_id: &str, operation_id: &str) {
         if self.inner.active.get(session_id).is_some_and(|active| {
             matches!(
                 active.value(),
@@ -489,7 +489,7 @@ where
         }
     }
 
-    fn keep_session_cleanup_pending(
+    pub(super) fn keep_session_cleanup_pending(
         &self,
         session_id: &str,
         operation_id: &str,

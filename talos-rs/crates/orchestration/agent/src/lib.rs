@@ -24,9 +24,10 @@ use harness::Harness;
 
 pub use agent_protocol::{
     AgentAdmission, AgentAdmissionPermit, AgentCapabilities, AgentContext, AgentFuture,
-    AgentHarness, AgentInputParams, AgentInterruptParams, AgentProgressEventReceiver, AgentResult,
-    AgentRunCheckpoint, AgentRunExecution, AgentRunIntent, AgentRunParams, AgentRunSettlement,
-    AgentRunSettlementReceiver, AgentSessionContext, AgentUserActionKind, AgentUserContentKind,
+    AgentHarness, AgentInputParams, AgentInterruptParams, AgentNativeSessionParams,
+    AgentProgressEventReceiver, AgentResult, AgentRunCheckpoint, AgentRunExecution, AgentRunIntent,
+    AgentRunParams, AgentRunSettlement, AgentRunSettlementReceiver, AgentSessionContext,
+    AgentUserActionKind, AgentUserContentKind,
 };
 pub use attachment::{AttachmentReader, ResolvedAttachment, TurnFileScope};
 pub use definition::{AgentDefinition, AgentDefinitionLoader};

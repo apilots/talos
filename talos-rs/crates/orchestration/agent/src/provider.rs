@@ -238,6 +238,20 @@ pub trait AgentProvider: Clone + Send + Sync + 'static {
 /// must not import Talos Session Records, Timeline, idempotency, or recovery
 /// policy. Every spawned task or process must use the supplied control.
 pub trait AgentSession: Send + Sync + 'static {
+    /// Manage native history/configuration under the existing idle Session owner.
+    /// Native history is distinct from Talos canonical execution history.
+    fn manage_native(
+        &self,
+        _params: agent_protocol::AgentNativeSessionParams,
+        _control: AgentOperationControl,
+    ) -> impl Future<Output = AgentResult<talos_agent_api::AgentNativeSessionResult>> + Send {
+        async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "This Agent Provider does not support native Session management",
+            ))
+        }
+    }
     /// Execute or continue one logical Turn invocation.
     fn turn(
         &self,
