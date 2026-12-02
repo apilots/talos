@@ -46,6 +46,7 @@ fn status_for_error_code(code: ErrorCode) -> StatusCode {
         | ErrorCode::NotDirectory
         | ErrorCode::InvalidName
         | ErrorCode::UnsupportedAttachment
+        | ErrorCode::UnsupportedOperation
         | ErrorCode::FileInputRejected
         | ErrorCode::ContextWindowExceeded => StatusCode::BAD_REQUEST,
         ErrorCode::Unauthenticated => StatusCode::UNAUTHORIZED,

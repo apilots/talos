@@ -10,6 +10,7 @@ description = "Talos Agent Harness and Provider SPI"
 talos-store = { workspace = true, default-features = false }
 talos-fs = { workspace = true }
 talos-memory = { workspace = true }
+talos-llm-provider = { workspace = true }
 bytes = { workspace = true }
 prost = { workspace = true }
 chrono = { workspace = true }

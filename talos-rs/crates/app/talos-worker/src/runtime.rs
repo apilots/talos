@@ -293,13 +293,7 @@ impl TalosWorker {
             harnesses.push((
                 definition.id.clone(),
                 Arc::new(crate::harness::WorkerHarness {
-                    dream_memory: crate::dream_memory::KernelDreamMemory {
-                        provider: provider.clone(),
-                        config: active_config.clone(),
-                        model_router: llm_provider_router.clone(),
-                        history: execution_store.clone(),
-                    }
-                    .into_handler(),
+                    provider: provider.clone(),
                     execution: Arc::new(
                         talos_agent::LocalExecutionHarness::new(
                             create_agent_harness(definition.id, provider, execution_store.clone()),

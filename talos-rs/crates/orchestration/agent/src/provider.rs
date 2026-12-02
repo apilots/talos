@@ -38,6 +38,13 @@ pub struct SessionCompactionResult {
     pub usage: TokenUsage,
 }
 
+/// Provider-owned outcome of one bounded Dream Memory formation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentMemoryFormationResult {
+    /// Canonical source sequence covered by the committed memory batch.
+    pub covers_until_seq: Option<u64>,
+}
+
 impl std::fmt::Debug for SessionTurnParams {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
@@ -215,6 +222,28 @@ pub trait AgentProvider: Clone + Send + Sync + 'static {
         context: AgentSessionContext,
         control: AgentOperationControl,
     ) -> impl Future<Output = AgentResult<Self::Session>> + Send;
+
+    /// Form a bounded memory batch for the supplied authoritative Session scope.
+    ///
+    /// The Worker supplies the model call and retains its usage receipt before
+    /// returning the response. Provider owns memory formation, not accounting,
+    /// journal replay or scheduling. Unsupported Providers do not call the model.
+    fn form_dream_memory<F, Fut>(
+        &self,
+        _context: AgentSessionContext,
+        _model_call: F,
+    ) -> impl Future<Output = AgentResult<AgentMemoryFormationResult>> + Send
+    where
+        F: FnOnce(Vec<talos_llm_provider::ChatMessage>) -> Fut + Send,
+        Fut: Future<Output = AgentResult<talos_llm_provider::ChatResponse>> + Send,
+    {
+        async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::UnsupportedOperation,
+                "This Agent Provider does not support Dream Memory formation.",
+            ))
+        }
+    }
 
     /// Release all idle process-wide Provider resources during shutdown.
     fn shutdown(

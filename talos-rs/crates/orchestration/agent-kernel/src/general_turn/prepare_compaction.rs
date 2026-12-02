@@ -136,6 +136,7 @@ pub(super) fn context_compaction_failure_outcome(error: &TalosError) -> ContextC
         talos_error::ErrorCode::ServiceUnavailable
         | talos_error::ErrorCode::ProviderUnavailable
         | talos_error::ErrorCode::Timeout
+        | talos_error::ErrorCode::UnsupportedOperation
         | talos_error::ErrorCode::ToolExecutionFailed => {
             ContextCompactionOutcome::FailedProviderError
         }

@@ -36,9 +36,9 @@ pub use history::{
     SessionHistoryReadParams, SessionHistoryReadTurn, SessionHistoryReader, SessionHistoryWindow,
 };
 pub use provider::{
-    AgentOperationControl, AgentProvider, AgentSession, SessionCompactionParams,
-    SessionCompactionResult, SessionTurnInputDelivery, SessionTurnInputReceiver, SessionTurnParams,
-    SessionTurnResult,
+    AgentMemoryFormationResult, AgentOperationControl, AgentProvider, AgentSession,
+    SessionCompactionParams, SessionCompactionResult, SessionTurnInputDelivery,
+    SessionTurnInputReceiver, SessionTurnParams, SessionTurnResult,
 };
 pub use reducer::AgentEventReducer;
 pub use rpc::{AgentHarnessRpcAdapter, AgentInvocationResourceBinder};

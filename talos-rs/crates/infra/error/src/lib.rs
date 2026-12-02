@@ -62,6 +62,7 @@ pub enum ErrorCode {
     RunForcedAbort,
     RunCleanupUnconfirmed,
     SessionHeld,
+    UnsupportedOperation,
     InternalError,
 }
 
@@ -109,6 +110,7 @@ impl ErrorCode {
             Self::RunForcedAbort => "Run required forced cancellation",
             Self::RunCleanupUnconfirmed => "Run cleanup could not be confirmed",
             Self::SessionHeld => "Session is held by another owner",
+            Self::UnsupportedOperation => "Operation is not supported",
             Self::InternalError => "An internal error occurred",
         }
     }

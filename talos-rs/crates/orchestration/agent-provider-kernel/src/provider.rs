@@ -292,6 +292,19 @@ impl AgentProvider for KernelAgentProvider {
         self.build_session(context)
     }
 
+    async fn form_dream_memory<F, Fut>(
+        &self,
+        context: AgentSessionContext,
+        model_call: F,
+    ) -> AgentResult<talos_agent::AgentMemoryFormationResult>
+    where
+        F: FnOnce(Vec<talos_llm_provider::ChatMessage>) -> Fut + Send,
+        Fut: std::future::Future<Output = AgentResult<talos_llm_provider::ChatResponse>> + Send,
+    {
+        self.validate_agent_id(&context.agent_id)?;
+        crate::dream_memory::form(&self.resources_for(&context)?, context, model_call).await
+    }
+
     async fn shutdown(&self, _control: AgentOperationControl) -> AgentResult<()> {
         Ok(())
     }

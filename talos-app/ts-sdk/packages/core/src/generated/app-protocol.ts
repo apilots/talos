@@ -1340,7 +1340,7 @@ export type ContextCompactionOutcome = "applied" | "no_changes" | "rejected_miss
 
 export type ContextCompactionMetrics = { covers_from_seq: number | null, covers_until_seq: number | null, pre_compaction_total_tokens: number, post_compaction_total_tokens: number, compaction_input_tokens: number, compaction_output_tokens: number, trimmed_context_unit_count: number, raw_tail_preferred_count: number | null, raw_tail_backfilled_count: number | null, working_context_input_messages: number | null, working_context_compacted_messages: number | null, working_context_preserved_recent_exchanges: number | null, };
 
-export type ErrorCode = "invalidRequest" | "invalidRetryRequest" | "unauthenticated" | "permissionDenied" | "resourceNotFound" | "sessionNotFound" | "resourceExpired" | "conflict" | "activeTurnRunning" | "messageQueueFull" | "messageQueueBusy" | "retrySourceCompleted" | "retrySourceMismatch" | "idempotencyConflict" | "invalidCursor" | "eventCursorExpired" | "fsDisabled" | "invalidPath" | "pathOutsideRoot" | "symlinkNotSupported" | "pathNotFound" | "notDirectory" | "invalidName" | "alreadyExists" | "uploadTooLarge" | "unsupportedMediaType" | "attachmentLimitExceeded" | "unsupportedAttachment" | "fileInputRejected" | "contextWindowExceeded" | "sessionBudgetExceeded" | "usageLimitExceeded" | "contextCompactionFailed" | "providerUnavailable" | "toolExecutionFailed" | "timeout" | "cancelled" | "serviceUnavailable" | "runForcedAbort" | "runCleanupUnconfirmed" | "sessionHeld" | "internalError";
+export type ErrorCode = "invalidRequest" | "invalidRetryRequest" | "unauthenticated" | "permissionDenied" | "resourceNotFound" | "sessionNotFound" | "resourceExpired" | "conflict" | "activeTurnRunning" | "messageQueueFull" | "messageQueueBusy" | "retrySourceCompleted" | "retrySourceMismatch" | "idempotencyConflict" | "invalidCursor" | "eventCursorExpired" | "fsDisabled" | "invalidPath" | "pathOutsideRoot" | "symlinkNotSupported" | "pathNotFound" | "notDirectory" | "invalidName" | "alreadyExists" | "uploadTooLarge" | "unsupportedMediaType" | "attachmentLimitExceeded" | "unsupportedAttachment" | "fileInputRejected" | "contextWindowExceeded" | "sessionBudgetExceeded" | "usageLimitExceeded" | "contextCompactionFailed" | "providerUnavailable" | "toolExecutionFailed" | "timeout" | "cancelled" | "serviceUnavailable" | "runForcedAbort" | "runCleanupUnconfirmed" | "sessionHeld" | "unsupportedOperation" | "internalError";
 
 export const ErrorCode = {
   InvalidRequest: "invalidRequest",
@@ -1384,6 +1384,7 @@ export const ErrorCode = {
   RunForcedAbort: "runForcedAbort",
   RunCleanupUnconfirmed: "runCleanupUnconfirmed",
   SessionHeld: "sessionHeld",
+  UnsupportedOperation: "unsupportedOperation",
   InternalError: "internalError",
 } as const satisfies Record<string, ErrorCode>;
 

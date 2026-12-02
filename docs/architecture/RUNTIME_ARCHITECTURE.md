@@ -97,9 +97,11 @@ may supply resolved metadata in `AgentContext`. Model rejection follows the
 normal Provider failure and canonical Turn settlement path; committed execution
 replay does not require a fresh Kernel model lookup.
 
-Kernel-only Dream formation is composed behind the existing Harness maintenance
-entry point. `WorkerHarness` holds that handler rather than a concrete Kernel
-Provider; unsupported Providers must report the capability as unavailable.
+Dream formation uses `AgentProvider::form_dream_memory` behind the existing
+Harness maintenance entry point. `WorkerHarness` holds the same Provider passed
+to execution; it retains journal replay, model usage receipts and recovery. The
+Provider consumes the authoritative Session scope and performs memory formation.
+Unsupported Providers return `unsupportedOperation` without calling a model.
 Title generation and User Workspace Memory reflection remain Worker services.
 All tool borrowers reuse `talos_tools::build_tool_execution_context` for identity,
 checkout, sandbox roots and memory scope. Browser cleanup stays tied to the shared

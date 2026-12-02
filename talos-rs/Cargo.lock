@@ -5844,6 +5844,7 @@ dependencies = [
  "talos-config",
  "talos-error",
  "talos-fs",
+ "talos-llm-provider",
  "talos-logging",
  "talos-memory",
  "talos-run-control",

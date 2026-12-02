@@ -1,13 +1,14 @@
 use agent_protocol::*;
 use std::sync::Arc;
 use std::time::Duration;
+use talos_agent::AgentProvider;
 use talos_memory::{MemoryScope, UserWorkspaceMemoryUpdate};
 use talos_service::UserWorkspaceMemoryService;
 
 /// Adds execution-node Workspace access to the original execution Harness.
 /// Both embedded and standalone hosts construct this same adapter.
-pub(crate) struct WorkerHarness {
-    pub dream_memory: crate::dream_memory::DreamMemoryHandler,
+pub(crate) struct WorkerHarness<P> {
+    pub provider: P,
     pub execution: Arc<dyn AgentHarness>,
     pub config: Arc<std::sync::RwLock<talos_config::Config>>,
     pub execution_gate: Arc<tokio::sync::RwLock<()>>,
@@ -19,7 +20,7 @@ pub(crate) struct WorkerHarness {
     pub browser: Arc<talos_browser::BrowserRuntime>,
 }
 
-impl WorkerHarness {
+impl<P> WorkerHarness<P> {
     fn resolve_context(&self, context: &mut AgentContext) -> talos_error::TalosResult<()> {
         let config = self.config.read().expect("Worker config lock poisoned");
         context.session.workspace = config.resolve_workspace(
@@ -30,7 +31,7 @@ impl WorkerHarness {
     }
 }
 
-impl AgentHarness for WorkerHarness {
+impl<P: AgentProvider> AgentHarness for WorkerHarness<P> {
     fn read_session_execution_state(
         &self,
         session: AgentSessionContext,
@@ -158,7 +159,7 @@ impl AgentHarness for WorkerHarness {
                     &params.session.workspace.user_id,
                 )?;
             }
-            (self.dream_memory)(params).await
+            self.form_memory(params).await
         })
     }
 

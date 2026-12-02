@@ -132,6 +132,7 @@ pub fn encode_status(error: &TalosError) -> tonic::Status {
         ErrorCode::Timeout => tonic::Code::DeadlineExceeded,
         ErrorCode::Cancelled => tonic::Code::Cancelled,
         ErrorCode::ServiceUnavailable => tonic::Code::Unavailable,
+        ErrorCode::UnsupportedOperation => tonic::Code::Unimplemented,
         _ => tonic::Code::Internal,
     };
     tonic::Status::with_details(
@@ -213,6 +214,7 @@ fn encode_code(code: ErrorCode) -> pb::ErrorCode {
         ErrorCode::UsageLimitExceeded => pb::ErrorCode::UsageLimitExceeded,
         ErrorCode::ContextCompactionFailed => pb::ErrorCode::ContextCompactionFailed,
         ErrorCode::ProviderUnavailable => pb::ErrorCode::ProviderUnavailable,
+        ErrorCode::UnsupportedOperation => pb::ErrorCode::UnsupportedOperation,
         ErrorCode::ToolExecutionFailed => pb::ErrorCode::ToolExecutionFailed,
         ErrorCode::Timeout => pb::ErrorCode::Timeout,
         ErrorCode::Cancelled => pb::ErrorCode::Cancelled,
@@ -261,6 +263,7 @@ fn decode_code(value: i32) -> TalosResult<ErrorCode> {
         pb::ErrorCode::UsageLimitExceeded => ErrorCode::UsageLimitExceeded,
         pb::ErrorCode::ContextCompactionFailed => ErrorCode::ContextCompactionFailed,
         pb::ErrorCode::ProviderUnavailable => ErrorCode::ProviderUnavailable,
+        pb::ErrorCode::UnsupportedOperation => ErrorCode::UnsupportedOperation,
         pb::ErrorCode::ToolExecutionFailed => ErrorCode::ToolExecutionFailed,
         pb::ErrorCode::Timeout => ErrorCode::Timeout,
         pb::ErrorCode::Cancelled => ErrorCode::Cancelled,

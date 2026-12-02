@@ -57,6 +57,11 @@ not repeat validation in its constructor.
 
 Electron main returns this same plain envelope. Preload forwards it; renderer SDK reconstructs TalosApiError. Never send native Error objects as IPC error payloads. Concurrent initialization shares one handshake. Bootstrap connection failure must not masquerade as logout or discard valid credentials.
 
+`unsupportedOperation` means the selected capability owner does not implement
+the requested operation. It is distinct from unknown or temporarily unavailable
+capabilities. HTTP returns 400; gRPC returns Unimplemented with the same typed
+ApiError details. Clients branch on the code rather than the display explanation.
+
 ## Presentation
 
 - Branch on code, not text; render through apiErrorMessage/userVisibleErrorMessage.
