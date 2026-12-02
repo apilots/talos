@@ -415,3 +415,56 @@ fn live_approvals_queue_and_remove_exact_replies_without_reconnecting() {
         (Some(("first", true)), 0, Some(3), true)
     );
 }
+
+#[tokio::test]
+async fn next_live_action_remains_submittable_until_the_previous_command_slot_is_released() {
+    let client = Arc::new(MockGatewayClient::new());
+    let mut app = TuiApp::new_with_gateway_client(client.clone());
+    app.session_id = Some("sess-test".into());
+    let first = pending(UserActionParams::Question(QuestionParams {
+        header: "Confirm".into(),
+        question: "Continue?".into(),
+        options: vec![QuestionOption {
+            id: "yes".into(),
+            label: "Yes".into(),
+            description: "Proceed".into(),
+        }],
+    }));
+    let mut second = first.clone();
+    second.action_id = "action-2".into();
+    app.queue_live_user_action("turn-1".into(), first);
+    app.queue_live_user_action("turn-1".into(), second);
+    let (previous_reply, previous_result) = tokio::sync::mpsc::channel(1);
+    app.pending_command_update = Some(previous_result);
+    app.remove_live_user_action("action-1");
+    app.submit_pending_user_action();
+    let can_retry = !app.pending_user_action.as_ref().unwrap().submitting;
+    previous_reply
+        .send(CommandUpdate::UserActionSubmitted {
+            action_id: "action-1".into(),
+            result: Ok(talos_sdk::SubmitTurnInputResponse {
+                request_id: "reply-1".into(),
+                identity: talos_sdk::AgentTurnRef::new("sess-test", "turn-1"),
+                message_id: "reply-1".into(),
+            }),
+        })
+        .await
+        .unwrap();
+    app.poll_command_updates();
+    app.submit_pending_user_action();
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    let sent = client
+        .state
+        .lock()
+        .unwrap()
+        .submitted_turn_inputs
+        .iter()
+        .map(|request| match &request.input {
+            SubmitTurnInput::UserActionResponse { action_id, .. } => action_id.clone(),
+            _ => panic!("expected an action response"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!((can_retry, sent), (true, vec!["action-2".into()]));
+}

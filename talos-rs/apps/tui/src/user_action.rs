@@ -264,6 +264,13 @@ impl TuiApp {
     }
 
     pub(crate) fn submit_pending_user_action(&mut self) {
+        if self.pending_command_update.is_some() {
+            self.show_status_hint(
+                "Another command is still running.",
+                std::time::Duration::from_secs(2),
+            );
+            return;
+        }
         let Some(response) = self
             .pending_user_action
             .as_mut()

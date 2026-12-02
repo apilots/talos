@@ -130,18 +130,19 @@ impl AgentEventPipeline {
     /// Reserve one User message while the Worker persists its admission facts.
     ///
     /// Provider progress waits behind this reservation. Committing preserves
-    /// the staged reducer state; dropping or aborting restores it.
+    /// the staged reducer state; dropping or aborting restores it. Overlapping
+    /// inputs wait for the existing reservation before validation and admission.
     pub(crate) async fn reserve_user_message(
         &self,
         message: AgentMessage,
     ) -> AgentResult<(Vec<AgentEvent>, AgentEventReservation)> {
-        let mut state = self.inner.state.lock().await;
-        if state.reservation.is_some() {
-            return Err(TalosError::new(
-                ErrorCode::Conflict,
-                "Agent event pipeline already has a pending admission",
-            ));
-        }
+        let mut state = loop {
+            self.wait_until_unreserved().await;
+            let state = self.inner.state.lock().await;
+            if state.reservation.is_none() {
+                break state;
+            }
+        };
         state.reducer.validate_live_input(&message)?;
         let previous_reducer = state.reducer.clone();
         let events = crate::event_admission::apply_user_message(&mut state.reducer, message)?;

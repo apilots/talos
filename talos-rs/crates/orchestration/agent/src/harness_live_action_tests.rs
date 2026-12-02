@@ -159,3 +159,38 @@ async fn live_action_replies_cannot_cross_turn_ownership() {
     settlement.recv().await.unwrap();
     assert_eq!(error.error_code(), talos_error::ErrorCode::ResourceNotFound);
 }
+
+#[tokio::test]
+async fn overlapping_live_replies_wait_for_the_existing_admission() {
+    use std::future::Future;
+    use std::task::Poll;
+
+    let (_directory, harness, mut events, settlement, identity) = start_live_actions().await;
+    let first = harness
+        .submit_input(AgentInputParams {
+            command: None,
+            agent_id: TEST_AGENT_ID.into(),
+            identity: identity.clone(),
+            input: reply(&identity, "action-1"),
+        })
+        .await
+        .unwrap();
+    let mut second = Box::pin(harness.submit_input(AgentInputParams {
+        command: None,
+        agent_id: TEST_AGENT_ID.into(),
+        identity: identity.clone(),
+        input: reply(&identity, "action-2"),
+    }));
+    let waits = std::future::poll_fn(|cx| Poll::Ready(second.as_mut().poll(cx).is_pending())).await;
+    first.permit.consume().await.unwrap();
+    assert!(
+        waits,
+        "another action must wait for durable admission instead of failing"
+    );
+    second.await.unwrap().permit.consume().await.unwrap();
+    while events.recv().await.is_some() {}
+    assert!(matches!(
+        settlement.recv().await.unwrap(),
+        crate::AgentRunSettlement::Finished { result: Ok(_), .. }
+    ));
+}
