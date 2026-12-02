@@ -152,3 +152,30 @@ async fn repeated_resets_exhaust_the_bounded_history_read_attempts() {
         talos_error::ErrorCode::Conflict
     );
 }
+
+#[tokio::test]
+async fn reset_invalidates_a_descending_history_cursor() {
+    use talos_types::SessionHistorySort::Desc;
+    let (_home, store, history, _storage) = reset_fixture().await;
+    commit_completed_turn(
+        store.as_ref(),
+        AgentTurnRef::new("session-1", "turn-2"),
+        "2",
+    )
+    .await;
+    let cursor = history
+        .read_sorted("session-1", None, Some(1), Desc)
+        .await
+        .unwrap()
+        .next_cursor
+        .unwrap();
+    store.clear_session_history("session-1", 100).await.unwrap();
+    assert_eq!(
+        history
+            .read_sorted("session-1", Some(&cursor), Some(1), Desc)
+            .await
+            .unwrap_err()
+            .error_code(),
+        talos_error::ErrorCode::InvalidRequest
+    );
+}

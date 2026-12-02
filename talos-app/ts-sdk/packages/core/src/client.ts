@@ -474,6 +474,7 @@ export class TalosClient {
         this.urlWithQuery(`/v1/sessions/${request.sessionId}/history`, {
           cursor: request.cursor ?? undefined,
           limit: request.limit ?? undefined,
+          sort: request.sort ?? undefined,
         }),
       );
     },

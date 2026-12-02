@@ -330,10 +330,11 @@ impl TalosService {
     ) -> ServiceResult<talos_agent_api::SessionHistoryResponse> {
         let _session = self.access.load_session(actor, &request.session_id).await?;
         self.history
-            .read(
+            .read_sorted(
                 &request.session_id,
                 request.cursor.as_deref(),
                 request.limit,
+                request.sort.unwrap_or_default(),
             )
             .await
     }
