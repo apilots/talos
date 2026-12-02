@@ -1,0 +1,99 @@
+.navigation {
+  position: absolute;
+  inset-block: 16px;
+  left: 12px;
+  z-index: 20;
+  display: flex;
+  width: 32px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+}
+
+.marker {
+  display: flex;
+  width: 32px;
+  height: 10px;
+  flex: 0 0 10px;
+  align-items: center;
+  padding-inline: 4px;
+  border-radius: 2px;
+}
+
+.marker:focus-visible {
+  outline: 1px solid rgb(var(--color-ink) / 0.5);
+  outline-offset: 2px;
+}
+
+.tick {
+  height: 2px;
+  flex-shrink: 0;
+  background: rgb(var(--color-ink) / 0.21);
+  transition: width 120ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 120ms ease, opacity 120ms ease;
+}
+
+.current {
+  background: rgb(var(--color-ink) / 0.55);
+}
+
+.highlight {
+  background: rgb(var(--color-ink));
+}
+
+.continuation {
+  width: 6px;
+  opacity: 0.3;
+}
+
+.preview {
+  position: absolute;
+  left: calc(100% + 8px);
+  width: 320px;
+  transform: translateY(-50%);
+  border: 1px solid rgb(var(--color-ink) / 0.16);
+  border-radius: 12px;
+  background: rgb(var(--color-card));
+  padding: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.08), 0 1px 2px rgb(0 0 0 / 0.04);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  pointer-events: none;
+  transition: top 120ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.question {
+  overflow: hidden;
+  padding-right: 24px;
+  color: rgb(var(--color-ink));
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.answer {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 4px;
+  color: rgb(var(--color-ink) / 0.52);
+  font-size: 15px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.bookmark {
+  position: absolute;
+  top: 10px;
+  right: 8px;
+  color: rgb(var(--color-ink) / 0.5);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tick,
+  .preview {
+    transition: none;
+  }
+}

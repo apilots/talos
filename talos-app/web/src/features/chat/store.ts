@@ -113,6 +113,7 @@ export function createChatSlice(commit: ChatSliceSetter): ChatSlice {
           blocks.push({
             id,
             kind: "user",
+            turnId,
             ...input,
             live: false,
           });

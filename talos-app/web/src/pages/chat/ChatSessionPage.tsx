@@ -28,6 +28,7 @@ import { isDesktopRuntime } from "@/shared/api/desktop-client";
 import { isServiceUnavailable } from "@/shared/api/is-service-unavailable";
 import { AttachmentSessionContext } from "@/shared/api/attachment-session";
 import { ChatSessionTimeline } from "./ChatSessionTimeline";
+import { ChatTurnNavigation } from "./ChatTurnNavigation";
 import { useChatSessionAutoScroll } from "./useChatSessionAutoScroll";
 import { useChatSessionComposer } from "./useChatSessionComposer";
 import { sessionRouteComputer } from "@/shared/api/session-route";
@@ -171,7 +172,7 @@ export function ChatSessionContent({ sessionId, talo }: {
         role={talo ? undefined : "tabpanel"}
         aria-labelledby={talo ? undefined : "session-view-conversation"}
         className={
-          view === "conversation" ? "relative flex min-h-0 flex-1 flex-col" : "hidden"
+          view === "conversation" ? "relative flex min-h-0 flex-1 flex-col pl-5 sm:px-5" : "hidden"
         }
       >
         {workerPhase != null && instance ? (
@@ -220,6 +221,7 @@ export function ChatSessionContent({ sessionId, talo }: {
           }
           viewportRef={autoScroll.viewportRef}
         />
+        <ChatTurnNavigation blocks={blocks} viewportRef={autoScroll.viewportRef} />
       </div>
       {!talo ? <div
         id="session-panel-tracing"
