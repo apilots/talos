@@ -199,6 +199,12 @@ def route_content(route, fixture, event_origin):
         if LONG in path:
             route.continue_(url=event_origin + '/events?' + parsed.query); return
         route.continue_(url=event_origin + '/idle'); return
+    elif path == '/v1/files/output-image/content':
+        fixture.requests.append(path)
+        body = {'file': {'fileId': 'output-image', 'scope': {'type': 'personal'},
+            'originalFilename': 'Result.png', 'mimeType': 'image/png', 'sizeBytes': 68,
+            'tags': [], 'metadata': {}, 'createdAt': 1, 'updatedAt': 1},
+            'dataBase64': 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jSdYAAAAASUVORK5CYII='}
     elif path == '/v1/turns/input':
         fixture.action_responses.append(route.request.post_data_json)
         fixture.action_routes.append(route)
@@ -410,6 +416,20 @@ def live_approval_profile(browser, origin):
             }}))
     blocks.append(dict(blockId='snapshot-answer', status='running', startedAt=int(time.time()), completedAt=None,
         content={'type': 'assistantText', 'data': {'phase': 'finalAnswer', 'text': 'SNAPSHOT_OLD'}}))
+    for key, content in [
+        ('output-image', {'type': 'attachment', 'data': {'fileId': 'output-image',
+            'mimeType': 'image/png', 'label': 'Result.png', 'role': 'assistant'}}),
+        ('output-file', {'type': 'attachment', 'data': {'fileId': 'output-report',
+            'mimeType': 'application/pdf', 'label': 'Build report', 'role': 'user'}}),
+        ('resource', {'type': 'resourceReference', 'data': {'uri': 'mcp://docs/build',
+            'mimeType': 'text/markdown', 'title': 'Build notes', 'role': 'reasoning'}}),
+        ('unsafe-resource', {'type': 'resourceReference', 'data': {'uri': 'javascript:alert(1)',
+            'mimeType': None, 'title': 'Unsafe source', 'role': 'assistant'}}),
+        ('web-resource', {'type': 'resourceReference', 'data': {'uri': 'https://example.test/reference',
+            'mimeType': None, 'title': 'Reference', 'role': 'assistant'}}),
+    ]:
+        blocks.append(dict(blockId=key, status='completed', startedAt=int(time.time()),
+            completedAt=int(time.time()), content=content))
     fixture.refresh()
     events = ThreadingHTTPServer(('127.0.0.1', 0), event_handler(fixture))
     events.daemon_threads = True
@@ -419,6 +439,8 @@ def live_approval_profile(browser, origin):
     page = context.new_page()
     page.route('**/v1/**', lambda route: route_content(route, fixture, f'http://127.0.0.1:{events.server_port}'))
     page.route('https://fonts.googleapis.com/**', lambda route: route.abort())
+    external_requests = []
+    page.route('https://example.test/**', lambda route: (external_requests.append(route.request.url), route.abort()))
     try:
         page.goto(origin + '/sessions/' + LONG)
         first_panel = page.locator('[data-user-action="sandbox-approval"]')
@@ -449,8 +471,22 @@ def live_approval_profile(browser, origin):
         expect(page.get_by_text('SNAPSHOT_FINAL', exact=True)).to_be_visible()
         page.reload()
         expect(page.get_by_text('SNAPSHOT_FINAL', exact=True)).to_be_visible()
+        expect(page.get_by_role('link', name='Build report', exact=True)).to_be_visible()
+        expect(page.get_by_text('User attachment', exact=True)).to_be_visible()
+        expect(page.get_by_role('link', name='Build notes', exact=True)).to_have_count(0)
+        expect(page.get_by_role('link', name='Unsafe source', exact=True)).to_have_count(0)
+        expect(page.get_by_text('mcp://docs/build', exact=True)).to_be_visible()
+        expect(page.get_by_role('link', name='Reference', exact=True)).to_have_attribute('href', 'https://example.test/reference')
+        preview = page.get_by_role('button', name='Preview Result.png', exact=True)
+        expect(preview).to_be_visible()
+        preview.click()
+        expect(page.get_by_role('dialog')).to_be_visible()
+        page.get_by_role('button', name='Close image preview', exact=True).click()
+        expect(page.get_by_role('dialog')).not_to_be_visible()
+        assert '/v1/files/output-image/content' in fixture.requests
+        assert not external_requests, external_requests
         page.screenshot(path=str(REPORT / 'live-approvals.png'))
-        return {'liveApprovals': 'PASS', 'replyOrder': ['second', 'first'], 'collapsedActionsReachable': True, 'textSnapshotReplaceClearReload': True}
+        return {'liveApprovals': 'PASS', 'replyOrder': ['second', 'first'], 'collapsedActionsReachable': True, 'textSnapshotReplaceClearReload': True, 'managedImagePreview': True, 'outputReferencesReload': True, 'externalResourcesNotFetched': True}
     finally:
         fixture.stopped.set(); context.close(); events.shutdown(); events.server_close()
 

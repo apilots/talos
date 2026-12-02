@@ -55,6 +55,14 @@ pub(crate) fn agent_message_to_blocks(message: &AgentMessage) -> Vec<FinalizedTr
                 })
                 .unwrap_or_default(),
             AgentMessageBlockContent::ExecutionSummary(_) => Vec::new(),
+            AgentMessageBlockContent::Attachment(value) => text_block(
+                TranscriptBlockKind::SystemNotice,
+                &super::attachment_display(value),
+            ),
+            AgentMessageBlockContent::ResourceReference(value) => text_block(
+                TranscriptBlockKind::SystemNotice,
+                &super::resource_reference_display(value),
+            ),
             AgentMessageBlockContent::ContextCompaction(compaction) => text_block(
                 TranscriptBlockKind::SystemNotice,
                 compaction

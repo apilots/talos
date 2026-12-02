@@ -25,9 +25,10 @@ pub use event::{
 pub use history::{SessionHistoryResponse, SessionHistoryTurn};
 pub use lifecycle::ActiveTurnState;
 pub use message::{
-    AgentAssistantText, AgentAssistantTextPhase, AgentContextCompaction, AgentExecutionSummary,
-    AgentMessage, AgentMessageBlock, AgentMessageBlockContent, AgentMessageBlockStatus,
-    AgentMessageRole, AgentMessageStatus, AgentReasoning, AgentSystemNotice, AgentToolCall,
+    AgentAssistantText, AgentAssistantTextPhase, AgentAttachment, AgentAttachmentRole,
+    AgentContextCompaction, AgentExecutionSummary, AgentMessage, AgentMessageBlock,
+    AgentMessageBlockContent, AgentMessageBlockStatus, AgentMessageRole, AgentMessageStatus,
+    AgentReasoning, AgentResourceReference, AgentSystemNotice, AgentToolCall,
     AgentToolCallArguments, AgentToolProgress, AgentToolResult, GitPlacementAction,
     GitPlacementNotice, GitPlacementStatus, PromptWarning, PromptWarningFile, PromptWarningNotice,
     SystemNoticeContent,

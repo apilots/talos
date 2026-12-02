@@ -333,6 +333,14 @@ a revised final answer starts a new line, identical snapshots do not repeat it,
 and stderr records the exact quoted replacement as TIMELINE_TEXT_SNAPSHOT.
 Canonical history and transcript export retain only the latest block text.
 
+Managed Agent outputs reuse the Session-scoped File Service, image preview and
+file workspace. File and resource references stay visible outside collapsed
+execution activity and retain their order with final-answer text. Resource URIs
+are display-only until user activation; the existing Markdown URL sanitizer and
+resource opener determine which links can be activated. Unsupported schemes remain
+plain text. TUI history/live views show the same provenance and file/URI identity;
+CLI reports references on stderr without downloading their content.
+
 ### Running Turn reads and stream offsets
 
 `GET /v1/sessions/:session_id/active-turn` and `session/active_turn` return

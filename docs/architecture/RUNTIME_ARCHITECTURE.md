@@ -210,6 +210,12 @@ including an empty value; later chunks append to that replacement. The canonical
 reducer, transport and live projections retain the same block identity. Snapshots
 do not reopen completed blocks or replace non-text content.
 
+Canonical Attachment blocks hold file identity, MIME type, label and native
+content provenance. The Provider must first register and authorize bytes through
+the existing file owner; message journals never contain media bytes. ResourceReference
+blocks retain a URI and optional display metadata without authorizing retrieval.
+The provenance role does not change Talos message authorship or grant file access.
+
 Live response admission validates the exact Turn, pending request and response
 parameters under the existing input reservation. User-action capability permits
 these replies without advertising ordinary mid-Turn text input. Kernel durable

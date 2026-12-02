@@ -98,6 +98,8 @@ impl Transcript {
                     AgentMessageBlockContent::UserContent(_)
                         | AgentMessageBlockContent::Reasoning(_)
                         | AgentMessageBlockContent::AssistantText(_)
+                        | AgentMessageBlockContent::Attachment(_)
+                        | AgentMessageBlockContent::ResourceReference(_)
                         | AgentMessageBlockContent::ToolCall(_)
                         | AgentMessageBlockContent::ToolResult(_)
                 ) =>
@@ -140,4 +142,85 @@ async fn read_trajectory(
         }
     }
     Ok(first)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use talos_sdk::{
+        AgentAttachment, AgentAttachmentRole, AgentMessageBlockCompleted, AgentMessageBlockStarted,
+        AgentMessageBlockStatus, AgentResourceReference,
+    };
+
+    #[test]
+    fn transcript_exports_output_references_in_start_order_with_complete_metadata() {
+        let blocks = vec![
+            AgentMessageBlock {
+                block_id: "file".into(),
+                status: AgentMessageBlockStatus::Completed,
+                content: AgentMessageBlockContent::Attachment(AgentAttachment {
+                    file_id: "report-1".into(),
+                    mime_type: "application/pdf".into(),
+                    label: "Build report".into(),
+                    role: AgentAttachmentRole::User,
+                }),
+                started_at: 1,
+                completed_at: Some(2),
+            },
+            AgentMessageBlock {
+                block_id: "resource".into(),
+                status: AgentMessageBlockStatus::Completed,
+                content: AgentMessageBlockContent::ResourceReference(AgentResourceReference {
+                    uri: "mcp://docs/build".into(),
+                    mime_type: Some("text/markdown".into()),
+                    title: Some("Build notes".into()),
+                    role: AgentAttachmentRole::Reasoning,
+                }),
+                started_at: 1,
+                completed_at: Some(2),
+            },
+        ];
+        let event = |payload, sequence| AgentEvent {
+            identity: AgentTurnRef {
+                session_id: "session-1".into(),
+                turn_id: "turn-1".into(),
+            },
+            sequence,
+            occurred_at: 1,
+            payload,
+        };
+        let mut observation = ExecObservation::new(true);
+        for (index, block) in blocks.iter().enumerate() {
+            observation
+                .record(&event(
+                    AgentEventPayload::MessageBlockStarted(AgentMessageBlockStarted {
+                        message_id: "outputs".into(),
+                        block: block.clone(),
+                    }),
+                    index as u64,
+                ))
+                .unwrap();
+        }
+        for block in blocks.iter().rev() {
+            observation
+                .record(&event(
+                    AgentEventPayload::MessageBlockCompleted(AgentMessageBlockCompleted {
+                        message_id: "outputs".into(),
+                        block: block.clone(),
+                    }),
+                    3,
+                ))
+                .unwrap();
+        }
+        let transcript = observation.content.unwrap();
+        let file = tempfile::NamedTempFile::new().unwrap();
+        write_json(
+            file.reopen().unwrap(),
+            &transcript.completed.values().collect::<Vec<_>>(),
+        )
+        .unwrap();
+        let exported: Vec<AgentMessageBlock> =
+            serde_json::from_reader(file.reopen().unwrap()).unwrap();
+        assert_eq!(exported, blocks);
+    }
 }

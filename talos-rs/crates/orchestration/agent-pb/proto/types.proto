@@ -381,9 +381,18 @@ message MessageBlock {
     ToolCall tool_call = 13; ToolResult tool_result = 14; string execution_summary = 15;
     ContextCompaction context_compaction = 16; SystemNotice system_notice = 17;
     PendingUserAction user_action = 18;
+    AgentAttachment attachment = 19; AgentResourceReference resource_reference = 20;
   }
 }
 message AssistantText { AssistantPhase phase = 1; string text = 2; }
+enum AttachmentRole {
+  ATTACHMENT_ROLE_UNSPECIFIED = 0;
+  ATTACHMENT_ROLE_USER = 1;
+  ATTACHMENT_ROLE_ASSISTANT = 2;
+  ATTACHMENT_ROLE_REASONING = 3;
+}
+message AgentAttachment { string file_id = 1; string mime_type = 2; string label = 3; AttachmentRole role = 4; }
+message AgentResourceReference { string uri = 1; optional string mime_type = 2; optional string title = 3; AttachmentRole role = 4; }
 // JSON is confined to the existing ToolArguments/JsonContentValue extension points.
 // Validate UTF-8 JSON losslessly (including integers); never encode whole messages here.
 message ToolArguments { string json_utf8 = 1; }

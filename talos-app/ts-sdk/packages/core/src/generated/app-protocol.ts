@@ -1300,7 +1300,13 @@ export type AgentMessageBlock = { blockId: string, status: AgentMessageBlockStat
 
 export type AgentMessageBlockStatus = "queued" | "running" | "waitingForInput" | "completed" | "failed" | "cancelled";
 
-export type AgentMessageBlockContent = { "type": "userContent", "data": AgentUserContent } | { "type": "userAction", "data": PendingUserAction } | { "type": "reasoning", "data": AgentReasoning } | { "type": "assistantText", "data": AgentAssistantText } | { "type": "toolCall", "data": AgentToolCall } | { "type": "toolResult", "data": AgentToolResult } | { "type": "executionSummary", "data": AgentExecutionSummary } | { "type": "contextCompaction", "data": AgentContextCompaction } | { "type": "systemNotice", "data": AgentSystemNotice };
+export type AgentMessageBlockContent = { "type": "userContent", "data": AgentUserContent } | { "type": "userAction", "data": PendingUserAction } | { "type": "reasoning", "data": AgentReasoning } | { "type": "assistantText", "data": AgentAssistantText } | { "type": "attachment", "data": AgentAttachment } | { "type": "resourceReference", "data": AgentResourceReference } | { "type": "toolCall", "data": AgentToolCall } | { "type": "toolResult", "data": AgentToolResult } | { "type": "executionSummary", "data": AgentExecutionSummary } | { "type": "contextCompaction", "data": AgentContextCompaction } | { "type": "systemNotice", "data": AgentSystemNotice };
+
+export type AgentAttachment = { fileId: string, mimeType: string, label: string, role: AgentAttachmentRole, };
+
+export type AgentAttachmentRole = "user" | "assistant" | "reasoning";
+
+export type AgentResourceReference = { uri: string, mimeType: string | null, title: string | null, role: AgentAttachmentRole, };
 
 export type AgentUserInput = { content: Array<AgentUserContent>, };
 

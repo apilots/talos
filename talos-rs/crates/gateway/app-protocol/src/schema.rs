@@ -653,6 +653,9 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_agent_api::AgentMessageBlock>());
     output.push_str(&export::<talos_agent_api::AgentMessageBlockStatus>());
     output.push_str(&export::<talos_agent_api::AgentMessageBlockContent>());
+    output.push_str(&export::<talos_agent_api::AgentAttachment>());
+    output.push_str(&export::<talos_agent_api::AgentAttachmentRole>());
+    output.push_str(&export::<talos_agent_api::AgentResourceReference>());
     output.push_str(&export::<talos_agent_api::AgentUserInput>());
     output.push_str(&export::<talos_agent_api::AgentUserContent>());
     output.push_str(&export::<talos_agent_api::AgentMediaSource>());

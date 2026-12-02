@@ -1,8 +1,9 @@
 use agent_pb as pb;
 use talos_agent_api::{
-    AgentAssistantText, AgentAssistantTextPhase, AgentExecutionSummary, AgentMessage,
-    AgentMessageBlock, AgentMessageBlockContent, AgentMessageBlockStatus, AgentMessageRole,
-    AgentMessageStatus, AgentReasoning, AgentToolCall, AgentToolCallArguments, AgentToolProgress,
+    AgentAssistantText, AgentAssistantTextPhase, AgentAttachment, AgentAttachmentRole,
+    AgentExecutionSummary, AgentMessage, AgentMessageBlock, AgentMessageBlockContent,
+    AgentMessageBlockStatus, AgentMessageRole, AgentMessageStatus, AgentReasoning,
+    AgentResourceReference, AgentToolCall, AgentToolCallArguments, AgentToolProgress,
     AgentToolResult,
 };
 use talos_error::TalosResult;
@@ -62,6 +63,22 @@ pub fn encode_block(value: AgentMessageBlock) -> TalosResult<pb::MessageBlock> {
                 Content::UserAction(encode_action(value))
             }
             AgentMessageBlockContent::Reasoning(value) => Content::Reasoning(value.text),
+            AgentMessageBlockContent::Attachment(value) => {
+                Content::Attachment(pb::AgentAttachment {
+                    file_id: value.file_id,
+                    mime_type: value.mime_type,
+                    label: value.label,
+                    role: encode_attachment_role(value.role),
+                })
+            }
+            AgentMessageBlockContent::ResourceReference(value) => {
+                Content::ResourceReference(pb::AgentResourceReference {
+                    uri: value.uri,
+                    mime_type: value.mime_type,
+                    title: value.title,
+                    role: encode_attachment_role(value.role),
+                })
+            }
             AgentMessageBlockContent::AssistantText(value) => {
                 Content::AssistantText(pb::AssistantText {
                     phase: encode_phase(value.phase),
@@ -109,6 +126,20 @@ pub fn decode_block(value: pb::MessageBlock) -> TalosResult<AgentMessageBlock> {
         }
         Content::UserAction(value) => AgentMessageBlockContent::UserAction(decode_action(value)?),
         Content::Reasoning(text) => AgentMessageBlockContent::Reasoning(AgentReasoning { text }),
+        Content::Attachment(value) => AgentMessageBlockContent::Attachment(AgentAttachment {
+            file_id: value.file_id,
+            mime_type: value.mime_type,
+            label: value.label,
+            role: decode_attachment_role(value.role)?,
+        }),
+        Content::ResourceReference(value) => {
+            AgentMessageBlockContent::ResourceReference(AgentResourceReference {
+                uri: value.uri,
+                mime_type: value.mime_type,
+                title: value.title,
+                role: decode_attachment_role(value.role)?,
+            })
+        }
         Content::AssistantText(value) => {
             AgentMessageBlockContent::AssistantText(AgentAssistantText {
                 phase: decode_phase(value.phase)?,
@@ -236,6 +267,23 @@ pub fn decode_phase(value: i32) -> TalosResult<AgentAssistantTextPhase> {
         Ok(pb::AssistantPhase::Pending) => Ok(AgentAssistantTextPhase::Pending),
         Ok(pb::AssistantPhase::Commentary) => Ok(AgentAssistantTextPhase::Commentary),
         Ok(pb::AssistantPhase::FinalAnswer) => Ok(AgentAssistantTextPhase::FinalAnswer),
+        _ => Err(invalid()),
+    }
+}
+
+fn encode_attachment_role(value: AgentAttachmentRole) -> i32 {
+    match value {
+        AgentAttachmentRole::User => pb::AttachmentRole::User as i32,
+        AgentAttachmentRole::Assistant => pb::AttachmentRole::Assistant as i32,
+        AgentAttachmentRole::Reasoning => pb::AttachmentRole::Reasoning as i32,
+    }
+}
+
+fn decode_attachment_role(value: i32) -> TalosResult<AgentAttachmentRole> {
+    match pb::AttachmentRole::try_from(value) {
+        Ok(pb::AttachmentRole::User) => Ok(AgentAttachmentRole::User),
+        Ok(pb::AttachmentRole::Assistant) => Ok(AgentAttachmentRole::Assistant),
+        Ok(pb::AttachmentRole::Reasoning) => Ok(AgentAttachmentRole::Reasoning),
         _ => Err(invalid()),
     }
 }

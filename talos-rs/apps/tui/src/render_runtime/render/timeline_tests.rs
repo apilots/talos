@@ -99,3 +99,61 @@ fn tool_result_completes_the_call_identified_by_call_id() {
         "● Read(/tmp/demo.py) completed"
     );
 }
+
+#[test]
+fn output_references_match_history_without_creating_user_input_or_duplicate_notices() {
+    use talos_sdk::{
+        AgentAttachment, AgentAttachmentRole, AgentMessage, AgentMessageRole, AgentMessageStatus,
+        AgentResourceReference,
+    };
+    let blocks = vec![
+        block(
+            "file",
+            AgentMessageBlockContent::Attachment(AgentAttachment {
+                file_id: "report-1".into(),
+                mime_type: "application/pdf".into(),
+                label: "Build report".into(),
+                role: AgentAttachmentRole::User,
+            }),
+        ),
+        block(
+            "resource",
+            AgentMessageBlockContent::ResourceReference(AgentResourceReference {
+                uri: "mcp://docs/build".into(),
+                mime_type: None,
+                title: Some("Build notes".into()),
+                role: AgentAttachmentRole::Reasoning,
+            }),
+        ),
+    ];
+    let mut live = LiveReducer::default();
+    let mut rendered = Vec::new();
+    for value in &blocks {
+        assert!(apply_block_started(&mut live, value).is_empty());
+        rendered.extend(apply_block_completed(&mut live, value, None));
+    }
+    let history = super::super::history::agent_message_to_blocks(&AgentMessage {
+        message_id: "outputs".into(),
+        turn_id: "turn-1".into(),
+        role: AgentMessageRole::Agent,
+        status: AgentMessageStatus::Completed,
+        blocks,
+        created_at: 1,
+        completed_at: Some(2),
+    });
+    let summarize =
+        |values: Vec<crate::render_runtime::transcript::block::FinalizedTranscriptBlock>| {
+            values
+                .into_iter()
+                .map(|value| (value.kind, value.lines[0].plain_text()))
+                .collect::<Vec<_>>()
+        };
+    let rendered = summarize(rendered);
+    assert_eq!(rendered, summarize(history));
+    assert_eq!(rendered.len(), 2);
+    assert!(rendered
+        .iter()
+        .all(|(kind, _)| *kind == TranscriptBlockKind::SystemNotice));
+    assert!(rendered[0].1.contains("User") && rendered[0].1.contains("report-1"));
+    assert!(rendered[1].1.contains("Reasoning") && rendered[1].1.contains("mcp://docs/build"));
+}

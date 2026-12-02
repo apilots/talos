@@ -369,3 +369,39 @@ fn external_permission_keeps_native_identity_subjects_and_option_semantics_over_
         );
     }
 }
+
+#[test]
+fn output_references_keep_file_identity_source_and_resource_metadata_over_protobuf() {
+    use prost::Message;
+    for role in ["user", "assistant", "reasoning"] {
+        let values = [
+            serde_json::json!({ "type": "attachment", "data": {
+                "fileId": "managed-file-1", "mimeType": "application/pdf", "label": "Build report", "role": role,
+            } }),
+            serde_json::json!({ "type": "resourceReference", "data": {
+                "uri": "mcp://docs/build", "mimeType": "text/markdown", "title": "Build notes", "role": role,
+            } }),
+            serde_json::json!({ "type": "resourceReference", "data": {
+                "uri": "mcp://docs/untitled", "mimeType": null, "title": null, "role": role,
+            } }),
+        ];
+        let content = values
+            .into_iter()
+            .map(|value| serde_json::from_value::<AgentMessageBlockContent>(value).unwrap());
+        let message = AgentMessage {
+            message_id: "output-message".into(),
+            turn_id: "turn-1".into(),
+            role: AgentMessageRole::Agent,
+            status: AgentMessageStatus::Completed,
+            blocks: content
+                .enumerate()
+                .map(|(index, content)| block(&format!("output-{index}"), content))
+                .collect(),
+            created_at: 1,
+            completed_at: Some(2),
+        };
+        let bytes = encode_message(message.clone()).unwrap().encode_to_vec();
+        let wire = agent_pb::AgentMessage::decode(bytes.as_slice()).unwrap();
+        assert_eq!(decode_message(wire).unwrap(), message);
+    }
+}

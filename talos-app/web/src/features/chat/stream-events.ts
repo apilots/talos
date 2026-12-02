@@ -672,6 +672,9 @@ function blockToChatItem(block: AgentMessageBlock): ChatTimelineItem | undefined
       return undefined;
     case "userAction":
       return { ...base, kind: "user_action", phase: "acting", action: block.content.data, text: "" };
+    case "attachment":
+    case "resourceReference":
+      return { ...base, kind: "rich_content", phase: "commentary", content: block.content };
     case "reasoning":
       return {
         ...base,

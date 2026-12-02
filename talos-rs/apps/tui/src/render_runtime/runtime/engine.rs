@@ -216,7 +216,9 @@ impl RenderRuntimeEngine {
                             AgentMessageBlockContent::Reasoning(reasoning) => {
                                 reasoning.text.push_str(&text);
                             }
-                            AgentMessageBlockContent::UserAction(_)
+                            AgentMessageBlockContent::Attachment(_)
+                            | AgentMessageBlockContent::ResourceReference(_)
+                            | AgentMessageBlockContent::UserAction(_)
                             | AgentMessageBlockContent::UserContent(_)
                             | AgentMessageBlockContent::ToolCall(_)
                             | AgentMessageBlockContent::ToolResult(_)
@@ -230,7 +232,9 @@ impl RenderRuntimeEngine {
                             AgentMessageBlockContent::AssistantText(value) => value.text = text,
                             AgentMessageBlockContent::Reasoning(value) => value.text = text,
                             AgentMessageBlockContent::ExecutionSummary(value) => value.text = text,
-                            AgentMessageBlockContent::UserAction(_)
+                            AgentMessageBlockContent::Attachment(_)
+                            | AgentMessageBlockContent::ResourceReference(_)
+                            | AgentMessageBlockContent::UserAction(_)
                             | AgentMessageBlockContent::UserContent(_)
                             | AgentMessageBlockContent::ToolCall(_)
                             | AgentMessageBlockContent::ToolResult(_)

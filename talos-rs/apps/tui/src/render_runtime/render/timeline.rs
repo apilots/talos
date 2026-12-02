@@ -50,6 +50,8 @@ pub(crate) fn apply_block_started(
             text_finalized_block(TranscriptBlockKind::SystemNotice, notice.message())
         }
         AgentMessageBlockContent::ToolResult(_)
+        | AgentMessageBlockContent::Attachment(_)
+        | AgentMessageBlockContent::ResourceReference(_)
         | AgentMessageBlockContent::ExecutionSummary(_)
         | AgentMessageBlockContent::ContextCompaction(_) => Vec::new(),
     }
@@ -116,6 +118,14 @@ pub(crate) fn apply_block_completed(
             .into_iter()
             .collect(),
         AgentMessageBlockContent::ExecutionSummary(_) => Vec::new(),
+        AgentMessageBlockContent::Attachment(value) => text_finalized_block(
+            TranscriptBlockKind::SystemNotice,
+            &super::attachment_display(value),
+        ),
+        AgentMessageBlockContent::ResourceReference(value) => text_finalized_block(
+            TranscriptBlockKind::SystemNotice,
+            &super::resource_reference_display(value),
+        ),
         AgentMessageBlockContent::ContextCompaction(compaction) => text_finalized_block(
             TranscriptBlockKind::SystemNotice,
             compaction

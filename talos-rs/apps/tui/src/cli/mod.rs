@@ -589,6 +589,12 @@ fn render_event(
 
 fn render_started_block(block: &AgentMessageBlock) {
     match &block.content {
+        AgentMessageBlockContent::Attachment(value) => {
+            eprintln!("ATTACHMENT block={} {:?}", block.block_id, value);
+        }
+        AgentMessageBlockContent::ResourceReference(value) => {
+            eprintln!("RESOURCE_REFERENCE block={} {:?}", block.block_id, value);
+        }
         AgentMessageBlockContent::UserAction(action) => {
             eprintln!(
                 "USER_ACTION_REQUESTED action_id={} {:?}",

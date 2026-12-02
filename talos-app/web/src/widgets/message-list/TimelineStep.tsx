@@ -3,7 +3,7 @@ import { Activity, Brain, ChevronDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { systemNoticeMessage } from "@/shared/i18n/systemNoticeMessage";
-import type { ChatTimelineItem } from "@/shared/types/ui";
+import type { ProcessTimelineItem } from "./timelineDisplay";
 import { ContextCompactionTimelineItem } from "./context-compaction/ContextCompactionTimelineItem";
 import { TimelineRailRow } from "./TimelineRailRow";
 import { timelineToolStatus } from "./timelineDisplay";
@@ -18,7 +18,7 @@ export function TimelineStep({
   onToolOpen,
   children,
 }: {
-  item: ChatTimelineItem;
+  item: ProcessTimelineItem;
   itemKey: string;
   live?: boolean;
   placement?: "rail" | "tool-group" | "thinking-group";

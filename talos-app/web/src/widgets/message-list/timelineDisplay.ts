@@ -1,19 +1,21 @@
 import type { ChatRenderBlock, ChatTimelineItem, ChatToolStatus } from "@/shared/types/ui";
 import { toolActivity } from "./toolDisplay";
 
+export type ProcessTimelineItem = Exclude<ChatTimelineItem, { kind: "rich_content" }>;
+
 type ToolItem = Extract<ChatTimelineItem, { kind: "tool_call" }>;
 type ProcessOutcome = Pick<Extract<ChatRenderBlock, { kind: "timeline" }>, "error" | "metrics">;
 
 export interface TimelineActivity {
   kind: "activity";
   itemId: string;
-  items: ChatTimelineItem[];
+  items: ProcessTimelineItem[];
 }
 
 export const TIMELINE_PAGE_SIZE = 64;
 
-export function groupTimelineItems(items: ChatTimelineItem[], inspectedTools?: ReadonlySet<string>) {
-  const rows: Array<TimelineActivity | ChatTimelineItem> = [];
+export function groupTimelineItems(items: ProcessTimelineItem[], inspectedTools?: ReadonlySet<string>) {
+  const rows: Array<TimelineActivity | ProcessTimelineItem> = [];
   let lastGroupedTool: ToolItem | undefined;
 
   for (const item of items) {

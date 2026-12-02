@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { apiErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import type { ChatRenderBlock, ChatTimelineItem } from "@/shared/types/ui";
 import { Button } from "@/shared/ui/Button";
+import { AgentOutputContent } from "./AgentOutputContent";
 import { CopyableBlock } from "./CopyableBlock";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { TimelineActivityGroup } from "./TimelineActivityGroup";
@@ -14,10 +15,11 @@ import { TimelineProcessHeader } from "./TimelineProcessHeader";
 import { TimelineRailRow } from "./TimelineRailRow";
 import { TimelineStep } from "./TimelineStep";
 import { TurnMetricsFooter } from "./TurnMetricsFooter";
+import type { ProcessTimelineItem } from "./timelineDisplay";
 import { groupTimelineItems, TIMELINE_PAGE_SIZE, timelineProcessTiming } from "./timelineDisplay";
 
 type TimelineBlock = Extract<ChatRenderBlock, { kind: "timeline" }>;
-type TimelineTextItem = Exclude<ChatTimelineItem, { kind: "tool_call" | "user_action" }>;
+type FinalAnswerItem = Extract<ChatTimelineItem, { text: string }> & { kind: "assistant_text"; phase: "final_answer" };
 
 interface MessageTimelineBlockProps {
   block: TimelineBlock;
@@ -50,7 +52,8 @@ export function MessageTimelineBlock({
     (item) => item.kind !== "context_compaction" || item.trigger !== "user_requested",
   );
   const answers = items.filter(isFinalAnswer);
-  const processItems = items.filter((item) => !isFinalAnswer(item));
+  const outputItems = items.filter((item): item is FinalAnswerItem | Extract<ChatTimelineItem, { kind: "rich_content" }> => isFinalAnswer(item) || item.kind === "rich_content");
+  const processItems = items.filter((item): item is ProcessTimelineItem => !isFinalAnswer(item) && item.kind !== "rich_content");
   const [inspectedTools, setInspectedTools] = useState<ReadonlySet<string>>(() => new Set());
   const rows = groupTimelineItems(processItems, inspectedTools);
   const [processExpanded, setProcessExpanded] = useState<boolean>();
@@ -153,8 +156,11 @@ export function MessageTimelineBlock({
           ) : null}
         </div>
       ) : null}
-      {answers.map((item, index) => {
+      {outputItems.map((item) => {
         const itemKey = `${block.id}:${item.itemId}`;
+        if (item.kind === "rich_content") {
+          return <AgentOutputContent content={item.content} key={itemKey} />;
+        }
         return (
           <CopyableBlock
             copiedLabel={copiedLabel}
@@ -178,7 +184,7 @@ export function MessageTimelineBlock({
                   className="mt-2 inline-block size-1.5 rounded-full bg-brand motion-safe:animate-pulse"
                 />
               ) : null}
-              {block.metrics && index === answers.length - 1 ? <TurnMetricsFooter metrics={block.metrics} /> : null}
+              {block.metrics && item === answers.at(-1) ? <TurnMetricsFooter metrics={block.metrics} /> : null}
             </section>
           </CopyableBlock>
         );
@@ -201,11 +207,11 @@ function lastCommentary(items: ChatTimelineItem[]) {
   return undefined;
 }
 
-function isFinalAnswer(item: ChatTimelineItem): item is TimelineTextItem & { kind: "assistant_text"; phase: "final_answer" } {
+function isFinalAnswer(item: ChatTimelineItem): item is FinalAnswerItem {
   return item.kind === "assistant_text" && item.phase === "final_answer";
 }
 
-function FinalAnswerTextContent({ item }: { item: TimelineTextItem }) {
+function FinalAnswerTextContent({ item }: { item: FinalAnswerItem }) {
   const [visibleText, setVisibleText] = useState(() => item.replayFinalAnswer ? "" : item.text);
 
   useEffect(() => {

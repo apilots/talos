@@ -127,6 +127,7 @@ type ChatTimelineStatus =
   | "cancelled";
 
 type ChatTimelineKind =
+  | "rich_content"
   | "user_action"
   | "user_input"
   | "reasoning"
@@ -137,6 +138,16 @@ type ChatTimelineKind =
   | "tool_call";
 
 export type ChatTimelineItem =
+  | {
+      itemId: string;
+      sourceItemId?: string;
+      kind: "rich_content";
+      phase: "commentary";
+      status: ChatTimelineStatus;
+      content: Extract<import("@talos/sdk-core").AgentMessageBlockContent, { type: "attachment" | "resourceReference" }>;
+      startedAtMs: number;
+      completedAtMs?: number | null;
+    }
   | {
       itemId: string;
       sourceItemId?: string;
@@ -151,7 +162,7 @@ export type ChatTimelineItem =
   | {
       itemId: string;
       sourceItemId?: string;
-      kind: Exclude<ChatTimelineKind, "tool_call" | "context_compaction" | "user_action">;
+      kind: Exclude<ChatTimelineKind, "tool_call" | "context_compaction" | "user_action" | "rich_content">;
       phase: ChatTimelinePhase;
       status: ChatTimelineStatus;
       title?: string | null;

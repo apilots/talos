@@ -13,6 +13,8 @@ import { modelSettingsResources } from "./modelSettings";
 import { settingsResources } from "./settingsResources";
 import { webPreviewResources } from "./webPreviewResources";
 
+const outputSource = { user: "User attachment", assistant: "Agent output", reasoning: "Reasoning attachment" };
+
 export const resources = {
   en: {
     automation: automationResources.en,
@@ -110,6 +112,7 @@ export const resources = {
       notHelpful: "Not helpful",
       ...timelineResources.en,
       externalPermission: externalPermissionResources,
+      outputSource,
       turnAverageMetrics: "Turn average execution metrics", tokensPerSecond: "{{value}} tokens/s",
       turnOutputThroughputHelp: "Average output tokens per second over the whole Turn, including model waiting and tool execution. Not model decode speed.",
       tokens: "{{value}} tokens", round: "{{value}} round", rounds: "{{value}} rounds",
@@ -605,6 +608,7 @@ export const resources = {
       notHelpful: "不赞",
       ...timelineResources.zh,
       externalPermission: externalPermissionResources,
+      outputSource,
       turnAverageMetrics: "本轮平均执行指标", tokensPerSecond: "{{value}} tokens/s",
       turnOutputThroughputHelp: "本轮输出 tokens ÷ 整轮执行秒数，包含模型等待和工具执行；不是模型纯生成速度。",
       tokens: "{{value}} tokens", round: "{{value}} round", rounds: "{{value}} rounds",

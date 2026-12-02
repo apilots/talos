@@ -76,6 +76,8 @@ pub enum AgentMessageBlockContent {
     UserAction(talos_types::PendingUserAction),
     Reasoning(AgentReasoning),
     AssistantText(AgentAssistantText),
+    Attachment(AgentAttachment),
+    ResourceReference(AgentResourceReference),
     ToolCall(AgentToolCall),
     ToolResult(AgentToolResult),
     ExecutionSummary(AgentExecutionSummary),
@@ -105,6 +107,36 @@ pub enum AgentAssistantTextPhase {
 pub struct AgentAssistantText {
     pub phase: AgentAssistantTextPhase,
     pub text: String,
+}
+
+/// Native content provenance, not Talos message authorship or file authorization.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentAttachmentRole {
+    User,
+    Assistant,
+    Reasoning,
+}
+
+/// File already registered with the existing Session-scoped file service.
+/// Providers must authorize and store bytes there before publishing this reference.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentAttachment {
+    pub file_id: String,
+    pub mime_type: String,
+    pub label: String,
+    pub role: AgentAttachmentRole,
+}
+
+/// Display-only resource identity. Publishing a URI grants no retrieval authority.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentResourceReference {
+    pub uri: String,
+    pub mime_type: Option<String>,
+    pub title: Option<String>,
+    pub role: AgentAttachmentRole,
 }
 
 /// Typed Tool invocation emitted by an Agent Provider.

@@ -162,6 +162,40 @@
       ],
       "type": "string"
     },
+    "AgentAttachment": {
+      "additionalProperties": false,
+      "description": "File already registered with the existing Session-scoped file service. Providers must authorize and store bytes there before publishing this reference.",
+      "properties": {
+        "fileId": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "mimeType": {
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/definitions/AgentAttachmentRole"
+        }
+      },
+      "required": [
+        "fileId",
+        "label",
+        "mimeType",
+        "role"
+      ],
+      "type": "object"
+    },
+    "AgentAttachmentRole": {
+      "description": "Native content provenance, not Talos message authorship or file authorization.",
+      "enum": [
+        "user",
+        "assistant",
+        "reasoning"
+      ],
+      "type": "string"
+    },
     "AgentContextCompaction": {
       "additionalProperties": false,
       "description": "Typed context-compaction progress or final outcome.",
@@ -741,6 +775,42 @@
         {
           "properties": {
             "data": {
+              "$ref": "#/definitions/AgentAttachment"
+            },
+            "type": {
+              "enum": [
+                "attachment"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
+              "$ref": "#/definitions/AgentResourceReference"
+            },
+            "type": {
+              "enum": [
+                "resourceReference"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "data": {
               "$ref": "#/definitions/AgentToolCall"
             },
             "type": {
@@ -1086,6 +1156,35 @@
       },
       "required": [
         "text"
+      ],
+      "type": "object"
+    },
+    "AgentResourceReference": {
+      "additionalProperties": false,
+      "description": "Display-only resource identity. Publishing a URI grants no retrieval authority.",
+      "properties": {
+        "mimeType": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "$ref": "#/definitions/AgentAttachmentRole"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "uri": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "uri"
       ],
       "type": "object"
     },
