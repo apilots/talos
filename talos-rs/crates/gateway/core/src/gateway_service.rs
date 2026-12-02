@@ -10,15 +10,12 @@ use talos_auth::{
 };
 use talos_error::TalosResult;
 use talos_service::{Actor, FileByteStream};
-use talos_types::*;
+use talos_types::{SessionForkRequest as ForkRequest, *};
 
-use crate::gateway::Gateway;
-
-pub(crate) use crate::require_non_empty;
 pub use crate::ServiceGateway;
 
 #[async_trait]
-impl Gateway for ServiceGateway {
+impl crate::Gateway for ServiceGateway {
     async fn session_automation(
         &self,
         actor: &Actor,
@@ -366,6 +363,10 @@ impl Gateway for ServiceGateway {
         request: SessionClearRequest,
     ) -> TalosResult<SessionClearResponse> {
         ServiceGateway::clear_session(self, actor, request).await
+    }
+
+    async fn fork_session(&self, actor: &Actor, request: ForkRequest) -> TalosResult<SessionInfo> {
+        ServiceGateway::fork_session(self, actor, request).await
     }
 
     async fn rebuild_session_view(

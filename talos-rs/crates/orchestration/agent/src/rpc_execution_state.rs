@@ -165,6 +165,20 @@ impl LocalAgentHarness {
     }
 }
 impl AgentHarness for LocalAgentHarness {
+    fn fork_session_history(
+        &self,
+        mut params: agent_protocol::AgentSessionForkParams,
+    ) -> crate::AgentFuture<'_, TalosResult<i64>> {
+        Box::pin(async move {
+            params.source = self.session(params.source)?;
+            params.target = self.session(params.target)?;
+            self.adapter
+                .harness(&self.agent_id)?
+                .fork_session_history(params)
+                .await
+        })
+    }
+
     fn read_execution_payload(
         &self,
         mut params: agent_protocol::AgentExecutionPayloadParams,
@@ -277,6 +291,7 @@ impl AgentHarness for LocalAgentHarness {
                 .already_cleared(&session, &expected, &harness)
                 .await?
             {
+                harness.clear_session(session.clone(), expected).await?;
                 return self.adapter.finish_clear(&session, &harness).await;
             }
             let (_ownership, _reservation, harness) = self

@@ -130,6 +130,7 @@ impl AgentHarnessRpcAdapter {
             }
             Call::Interrupt(value) => unary!(value, interrupt, Interrupt),
             Call::ClearSession(value) => unary!(value, clear_session, Empty),
+            Call::ForkSessionHistory(value) => unary!(value, fork_session_history, SessionFork),
             Call::RetireSession(value) => unary!(value, retire_session, Empty),
             Call::CloseSession(value) => unary!(value, close_session, Empty),
             Call::ReadWorkspaceMemory(value) => {

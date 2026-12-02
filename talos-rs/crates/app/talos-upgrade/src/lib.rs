@@ -10,6 +10,7 @@ use runner::UpgradeRunner;
 
 mod database_migration;
 mod dream_memory;
+mod execution_history;
 mod execution_metrics;
 mod history_repair_0_1_8;
 mod preparation;
@@ -17,6 +18,7 @@ mod runner;
 mod workspace_layout;
 
 pub use database_migration::DatabaseMigrationReport;
+pub use execution_history::run_worker_execution_upgrade;
 pub use preparation::{BeforeConfigLoadReport, RuntimeResourcesReport};
 pub use runner::UpgradeRunReport;
 

@@ -171,6 +171,15 @@ impl HarnessTransport {
         ControlUnary
     );
     unary!(
+        fork_session_history,
+        ForkSessionHistoryRequest,
+        ForkSessionHistoryResponse,
+        ForkSessionHistory,
+        SessionFork,
+        |_: &pb::ForkSessionHistoryRequest| Duration::from_secs(300),
+        Unary
+    );
+    unary!(
         clear_session,
         SessionRequest,
         EmptyResponse,

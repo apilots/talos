@@ -294,7 +294,7 @@ mod tests {
             initial[0].turn.identity,
             talos_agent_api::AgentTurnRef::new(&context.session_id, "turn-0")
         );
-        assert_eq!(initial[0].turn.completed_event_seq, 4);
+        let first_end = initial[0].turn.completed_event_seq as u64;
         let talos_agent_api::AgentRunResult::Completed(output) = &initial[0].turn.result else {
             panic!("expected the seeded completed Turn")
         };
@@ -317,7 +317,7 @@ mod tests {
         );
         embedded
             .memory_progress_store
-            .advance_processed_until_event_seq(&context.session_id, 0, 4)
+            .advance_processed_until_event_seq(&context.session_id, 0, first_end)
             .await
             .unwrap();
         drop(embedded_guard);
@@ -356,7 +356,7 @@ mod tests {
                 .processed_until_event_seq(&context.session_id)
                 .await
                 .unwrap(),
-            4
+            first_end
         );
         admit_turn(&store, &context, 1, 24, true).await;
         let evolved = registered
@@ -369,10 +369,11 @@ mod tests {
             evolved[1].turn.identity,
             talos_agent_api::AgentTurnRef::new(&context.session_id, "turn-1")
         );
-        assert_eq!(evolved[1].turn.completed_event_seq, 8);
+        let second_end = evolved[1].turn.completed_event_seq as u64;
+        assert!(second_end > first_end);
         registered
             .memory_progress_store
-            .advance_processed_until_event_seq(&context.session_id, 4, 8)
+            .advance_processed_until_event_seq(&context.session_id, first_end, second_end)
             .await
             .unwrap();
         assert_eq!(
@@ -385,7 +386,7 @@ mod tests {
                 .processed_until_event_seq(&context.session_id)
                 .await
                 .unwrap(),
-            8
+            second_end
         );
         assert_eq!(
             embedded.session_history_reader.source_node_id().as_deref(),

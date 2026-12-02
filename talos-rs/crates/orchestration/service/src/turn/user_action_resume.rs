@@ -96,22 +96,13 @@ pub(super) fn recover_erased(
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = TalosResult<()>> + Send>> {
     Box::pin(async move {
         service
-            .recover_active_turn_with_dispatch(session, active, /*dispatch*/ false)
+            .recover_active_turn(session, active, /*dispatch*/ false)
             .await
     })
 }
 
 impl TurnService {
     pub(crate) async fn recover_active_turn(
-        &self,
-        session: talos_store::session::SessionRecord,
-        active: AgentActiveTurnRecord,
-    ) -> TalosResult<()> {
-        self.recover_active_turn_with_dispatch(session, active, /*dispatch*/ true)
-            .await
-    }
-
-    async fn recover_active_turn_with_dispatch(
         &self,
         session: talos_store::session::SessionRecord,
         active: AgentActiveTurnRecord,
@@ -132,10 +123,22 @@ impl TurnService {
         _active: AgentActiveTurnRecord,
         dispatch: bool,
     ) -> TalosResult<()> {
+        self.observe_active_turn(&session).await?;
+        if !self.execution.has_live_execution(&session.id) {
+            self.recover_worker_settlements(&session.id, dispatch)
+                .await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn observe_active_turn(
+        &self,
+        session: &talos_store::session::SessionRecord,
+    ) -> TalosResult<()> {
         let context = self
             .execution
             .sessions
-            .build_agent_session_context(&session)
+            .build_agent_session_context(session)
             .await?;
         self.execution.project_worker(&context).await?;
         let state = self
@@ -155,10 +158,6 @@ impl TurnService {
                 talos_error::ErrorCode::ServiceUnavailable,
                 "Product execution view is awaiting Worker facts.",
             ));
-        }
-        if !self.execution.has_live_execution(&session.id) {
-            self.recover_worker_settlements(&session.id, dispatch)
-                .await?;
         }
         Ok(())
     }

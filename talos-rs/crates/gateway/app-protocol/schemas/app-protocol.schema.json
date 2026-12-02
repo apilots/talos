@@ -4545,6 +4545,24 @@
           "properties": {
             "method": {
               "enum": [
+                "session/fork"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SessionForkRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "session/rebuildView"
               ],
               "type": "string"
@@ -12986,6 +13004,27 @@
         }
       },
       "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SessionForkRequest": {
+      "additionalProperties": false,
+      "description": "Create an independent Session through the selected completed Turn.",
+      "properties": {
+        "atTurnId": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "atTurnId",
+        "requestId",
         "sessionId"
       ],
       "type": "object"

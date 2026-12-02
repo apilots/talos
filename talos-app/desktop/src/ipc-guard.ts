@@ -217,6 +217,7 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
   "session/list": emptyParams,
   "session/patch": sessionParams,
   "session/get": sessionParams,
+  "session/fork": (params) => sessionParams(params) && hasString(params, "atTurnId") && hasString(params, "requestId"),
   "timeline/recover": sessionParams,
   "plugin/source/list": emptyParams,
   "plugin/source/add": pluginSourceAddParams,

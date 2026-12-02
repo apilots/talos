@@ -199,6 +199,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::SessionCompactResponse>());
     output.push_str(&export::<talos_types::SessionClearRequest>());
     output.push_str(&export::<talos_types::SessionClearResponse>());
+    output.push_str(&export::<talos_types::SessionForkRequest>());
     output.push_str(&export::<talos_types::SessionRebuildViewRequest>());
     output.push_str(&export::<talos_types::SessionRebuildViewResponse>());
     output.push_str(&export::<talos_types::SessionInfo>());

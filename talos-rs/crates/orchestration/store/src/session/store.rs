@@ -19,6 +19,21 @@ mod record;
 pub trait SessionStore: Send + Sync {
     async fn insert_session_record(&self, record: &SessionRecord) -> TalosResult<()>;
 
+    async fn insert_session_with_fork_boundary(
+        &self,
+        record: &SessionRecord,
+        workspace_owner: &str,
+        fork_cutoff: i64,
+    ) -> TalosResult<()> {
+        if workspace_owner != record.user_id || fork_cutoff != 0 {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "The Session Store cannot publish Fork history.",
+            ));
+        }
+        self.insert_session_record(record).await
+    }
+
     /// Rejects legacy or imported history before any execution, wakeup, or memory work.
     /// New products create a fresh Session rather than adopting old execution state.
     async fn ensure_worker_execution_session(&self, session_id: &str) -> TalosResult<()>;
@@ -283,6 +298,16 @@ impl SessionStore for DatabaseSessionStore {
     }
 
     async fn insert_session_record(&self, record: &SessionRecord) -> TalosResult<()> {
+        self.insert_session_with_fork_boundary(record, &record.user_id, 0)
+            .await
+    }
+
+    async fn insert_session_with_fork_boundary(
+        &self,
+        record: &SessionRecord,
+        workspace_owner: &str,
+        fork_cutoff: i64,
+    ) -> TalosResult<()> {
         let (parent_session_id, parent_turn_id, tree_root_session_id, agent_path) =
             match &record.tree_identity {
                 SessionTreeIdentity::Primary => (None, None, None, None),
@@ -297,7 +322,7 @@ impl SessionStore for DatabaseSessionStore {
                     Some(path.to_string()),
                 ),
             };
-        let row = Row::new(
+        let mut row = Row::new(
             vec![
                 "execution_architecture".to_string(),
                 "session_key".to_string(),
@@ -377,6 +402,14 @@ impl SessionStore for DatabaseSessionStore {
                 Value::Number(serde_json::Number::from(i64::from(record.pinned))),
             ],
         );
+        if workspace_owner != record.user_id {
+            row.columns.push("workspace_user_id".into());
+            row.values.push(Value::String(workspace_owner.into()));
+        }
+        if fork_cutoff != 0 {
+            row.columns.push("fork_copied_through".into());
+            row.values.push(Value::Number(fork_cutoff.into()));
+        }
         let mut transaction = self.storage.begin_transaction().await?;
         let columns = row.columns.join(", ");
         let values = row

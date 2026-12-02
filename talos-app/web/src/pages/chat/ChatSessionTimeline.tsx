@@ -19,6 +19,7 @@ interface ChatSessionTimelineProps {
   endRef: RefObject<HTMLDivElement | null>;
   isCancelling: boolean;
   isReconnecting: boolean;
+  renderTurnActions?: ComponentProps<typeof MessageList>["renderTurnActions"];
   pendingUserAction?: ComponentProps<typeof MessageList>["pendingUserAction"];
   userActionDisabled?: boolean;
   userActionError?: string;
@@ -49,6 +50,7 @@ export function ChatSessionTimeline({
   endRef,
   isCancelling,
   isReconnecting,
+  renderTurnActions,
   pendingUserAction,
   userActionDisabled,
   userActionError,
@@ -98,6 +100,7 @@ export function ChatSessionTimeline({
             emptyTitle={t("emptyReadyTitle")}
             liveUpdatesPaused={isCancelling || isReconnecting || showReconnectControls}
             pendingUserAction={pendingUserAction}
+            renderTurnActions={renderTurnActions}
             renderUserAction={onUserActionSubmit
               ? (action) => (
                   <UserActionPanel

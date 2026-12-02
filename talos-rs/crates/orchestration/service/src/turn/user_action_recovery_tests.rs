@@ -16,7 +16,7 @@ async fn waiting_continuation_survives_manager_restart_without_reissuing_input()
     .await;
     let active = store.get_agent_active_turn("s1").await.unwrap().unwrap();
     service
-        .recover_active_turn(test_session(), active)
+        .recover_active_turn(test_session(), active, /*dispatch*/ true)
         .await
         .unwrap();
     assert!(execution.stream_requests.lock().unwrap().is_empty());
@@ -48,7 +48,7 @@ async fn manager_restart_observes_running_worker_without_interrupting_or_resubmi
         service.execution.sessions.clone(),
     );
     service
-        .recover_active_turn(test_session(), active.clone())
+        .recover_active_turn(test_session(), active.clone(), /*dispatch*/ true)
         .await
         .unwrap();
     assert_eq!(execution.stream_requests.lock().unwrap().len(), 1);
@@ -78,7 +78,11 @@ async fn product_history_without_worker_facts_cannot_manufacture_a_terminal() {
     .unwrap();
     let admitted = commit_test_running_turn(store.as_ref(), identity.clone(), input).await;
     let failure = service
-        .recover_active_turn(test_session(), admitted.active_turn.unwrap())
+        .recover_active_turn(
+            test_session(),
+            admitted.active_turn.unwrap(),
+            /*dispatch*/ true,
+        )
         .await
         .unwrap_err();
     // The Worker rejects a product cursor that has no matching execution facts.
@@ -114,7 +118,7 @@ async fn released_node_type_lock_does_not_terminate_a_running_worker() {
         talos_agent::SessionHold::Attached,
     ));
     service
-        .recover_active_turn(test_session(), active)
+        .recover_active_turn(test_session(), active, /*dispatch*/ true)
         .await
         .unwrap();
     assert!(store

@@ -322,6 +322,16 @@ pub struct SessionRebuildViewRequest {
     pub session_id: String,
 }
 
+/// Create an independent Session through the selected completed Turn.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct SessionForkRequest {
+    pub session_id: String,
+    pub at_turn_id: String,
+    pub request_id: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]

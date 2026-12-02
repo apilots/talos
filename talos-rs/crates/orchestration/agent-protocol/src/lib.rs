@@ -8,6 +8,7 @@ mod checkpoint;
 pub mod connection_pb;
 mod context;
 pub mod desktop_pb;
+mod reducer;
 mod session_title;
 pub mod session_title_pb;
 pub use session_title::{
@@ -50,6 +51,7 @@ pub use node::{
     Registration, RegistrationAdmission, RotateCredentialRequest, UpdateNodeRequest,
 };
 pub use port::{AgentFuture, AgentHarness};
+pub use reducer::AgentEventReducer;
 pub use run::{
     AgentAdmission, AgentAdmissionPermit, AgentAdmissionUnconfirmed, AgentCommandIdentity,
     AgentInputParams, AgentInterruptParams, AgentProgressEventReceiver, AgentRunExecution,
@@ -83,6 +85,8 @@ pub use execution_events::{
     MAX_EXECUTION_PAGE_BYTES, MAX_EXECUTION_PAGE_EVENTS,
 };
 
+pub mod session_fork_pb;
+pub use session_fork_pb::AgentSessionForkParams;
 pub mod execution_events_pb;
 
 mod node_admission;

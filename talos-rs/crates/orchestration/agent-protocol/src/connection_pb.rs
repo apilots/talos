@@ -51,6 +51,7 @@ pub fn auth(request: &pb::worker_rpc_call::Request) -> Option<&pb::NodeAuth> {
         Interrupt,
         CompactSession,
         ClearSession,
+        ForkSessionHistory,
         RetireSession,
         CloseSession,
         ReadWorkspaceMemory,

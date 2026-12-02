@@ -150,7 +150,7 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
         )
         .await
         .unwrap();
-    store.clear(&session()).await.unwrap();
+    store.clear(&session(), 0).await.unwrap();
     assert!(store
         .read_session_title(&params)
         .await

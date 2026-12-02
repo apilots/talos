@@ -1,0 +1,238 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use agent_protocol::{AgentExecutionCommand, AgentSessionContext};
+use talos_error::{ErrorCode, TalosError, TalosResult};
+
+use super::super::{conflict, database_error, decode, encode, WorkerExecutionStore};
+use super::{events::commit_index, RecordRange};
+
+type ForkCheckpoint = (String, i64, String, Option<i64>, Option<i64>);
+
+impl WorkerExecutionStore {
+    /// Copy the committed prefix into a fresh, independently owned Worker Session.
+    pub async fn fork_session_history(
+        &self,
+        source: &AgentSessionContext,
+        target: &AgentSessionContext,
+        turn: &str,
+    ) -> TalosResult<i64> {
+        if source.session_id == target.session_id
+            || source.workspace != target.workspace
+            || source.agent_id != target.agent_id
+        {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Fork requires a fresh Session in the same Agent and Workspace.",
+            ));
+        }
+        let mut sessions = [&source.session_id, &target.session_id];
+        sessions.sort_unstable();
+        let first = Arc::new(self.session_gate(sessions[0])?.write_owned().await);
+        let second = Arc::new(self.session_gate(sessions[1])?.write_owned().await);
+
+        let existing: Option<(String, Option<String>, Option<String>, bool)> = sqlx::query_as(
+            "SELECT binding_json,forked_from_session_id,forked_at_turn_id,retired FROM sessions WHERE session_id=?",
+        )
+        .bind(&target.session_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(database_error)?;
+        if let Some((binding, parent, boundary, retired)) = existing {
+            if !retired
+                && decode::<AgentSessionContext>(&binding)? == *target
+                && parent.as_deref() == Some(source.session_id.as_str())
+                && boundary.as_deref() == Some(turn)
+            {
+                let cutoff: Option<i64> = sqlx::query_scalar(
+                    "SELECT MAX(event_offset) FROM agent_events WHERE session_id=? AND generation=0 AND turn_id=?
+                     AND json_extract(settlement_json,'$.type')='finished'",
+                ).bind(&target.session_id).bind(turn).fetch_one(&self.pool).await.map_err(database_error)?;
+                return Ok(cutoff.unwrap_or_default());
+            }
+            return Err(conflict());
+        }
+
+        let mut snapshot = self.pool.begin().await.map_err(database_error)?;
+        let (generation, _) = Self::binding(&mut snapshot, source).await?;
+        let boundary: Option<i64> = sqlx::query_scalar(
+            "SELECT event_offset FROM agent_events
+             WHERE session_id=? AND generation=? AND turn_id=? AND json_extract(settlement_json,'$.type')='finished'
+             ORDER BY event_offset DESC LIMIT 1",
+        )
+        .bind(&source.session_id)
+        .bind(generation as i64)
+        .bind(turn)
+        .fetch_optional(&mut *snapshot)
+        .await
+        .map_err(database_error)?;
+        let cutoff = boundary.ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Fork requires a committed terminal Turn.",
+            )
+        })?;
+        let source_records: Vec<(i64, i64, i64)> = sqlx::query_as(
+            "SELECT event_offset,body_offset,body_bytes FROM agent_events
+             WHERE session_id=? AND generation=? AND event_offset<=? ORDER BY event_offset",
+        )
+        .bind(&source.session_id)
+        .bind(generation as i64)
+        .bind(cutoff)
+        .fetch_all(&mut *snapshot)
+        .await
+        .map_err(database_error)?;
+        let checkpoints: Vec<ForkCheckpoint> = sqlx::query_as(
+            "SELECT c.turn_id,c.last_sequence,c.metrics_json,c.anchor_offset,c.anchor_bytes FROM turn_checkpoints c
+             WHERE c.session_id=? AND c.generation=? AND EXISTS(
+                 SELECT 1 FROM agent_events e WHERE e.session_id=c.session_id AND e.generation=c.generation
+                 AND e.turn_id=c.turn_id AND e.event_offset<=? AND json_extract(e.settlement_json,'$.type')='finished')
+             ORDER BY c.turn_id",
+        ).bind(&source.session_id).bind(generation as i64).bind(cutoff)
+        .fetch_all(&mut *snapshot).await.map_err(database_error)?;
+        let events = source_records
+            .iter()
+            .map(|(_, offset, bytes)| RecordRange {
+                offset: *offset,
+                bytes: *bytes,
+            })
+            .collect::<Vec<_>>();
+        let anchors = checkpoints
+            .iter()
+            .filter_map(|(_, _, _, offset, bytes)| match (offset, bytes) {
+                (Some(offset), Some(bytes)) => Some(RecordRange {
+                    offset: *offset,
+                    bytes: *bytes,
+                }),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        snapshot.commit().await.map_err(database_error)?;
+
+        let log = self.turn_log.clone();
+        let parent = source.session_id.clone();
+        let child = target.session_id.clone();
+        let leases = (first.clone(), second.clone());
+        let (ranges, anchors) = tokio::task::spawn_blocking(move || {
+            let _leases = leases;
+            log.copy_prefix(&parent, generation, &events, &anchors, &child)
+        })
+        .await
+        .map_err(|error| TalosError::internal_with_source("Copy Worker Turn history.", error))??;
+
+        let mut tx = self.pool.begin().await.map_err(database_error)?;
+        sqlx::query(
+            "INSERT INTO sessions(session_id,binding_json,forked_from_session_id,forked_at_turn_id,log_end)
+             VALUES (?,?,?,?,?)",
+        )
+        .bind(&target.session_id)
+        .bind(encode(target)?)
+        .bind(&source.session_id)
+        .bind(turn)
+        .bind(anchors.last().or_else(|| ranges.last()).copied().ok_or_else(conflict)?.end())
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+
+        let mut offsets = HashMap::with_capacity(ranges.len());
+        for ((original, _, _), RecordRange { offset, bytes }) in
+            source_records.into_iter().zip(&ranges)
+        {
+            let new: i64 = sqlx::query_scalar(
+                    "INSERT INTO agent_events(session_id,generation,turn_id,sequence,body_offset,body_bytes,event_kind,message_id,message_role,has_title_text,settlement_json)
+                     SELECT ?,0,turn_id,sequence,?,?,event_kind,message_id,message_role,has_title_text,settlement_json
+                     FROM agent_events WHERE event_offset=? RETURNING event_offset",
+                )
+                .bind(&target.session_id)
+                .bind(offset)
+                .bind(bytes)
+                .bind(original)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(database_error)?;
+            sqlx::query(
+                    "INSERT INTO agent_event_tools(event_offset,call_id,is_result,successful_tool_name)
+                     SELECT ?,call_id,is_result,successful_tool_name FROM agent_event_tools WHERE event_offset=?",
+                )
+                .bind(new)
+                .bind(original)
+                .execute(&mut *tx)
+                .await
+                .map_err(database_error)?;
+            offsets.insert(original, new);
+        }
+
+        let mut after = 0;
+        loop {
+            let admissions: Vec<(String, String, i64, i64)> = sqlx::query_as(
+            "SELECT turn_id,request_json,first_offset,last_offset FROM turn_admissions
+             WHERE session_id=? AND generation=? AND last_offset<=? AND first_offset>? ORDER BY first_offset LIMIT 16",
+        )
+        .bind(&source.session_id)
+        .bind(generation as i64)
+        .bind(cutoff)
+        .bind(after)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(database_error)?;
+            if admissions.is_empty() {
+                break;
+            }
+            for (turn, request, start, end) in admissions {
+                after = start;
+                let mut command: AgentExecutionCommand = decode(&request)?;
+                match &mut command {
+                    AgentExecutionCommand::Run { params } => {
+                        params.context.session = target.clone()
+                    }
+                    AgentExecutionCommand::Input { params } => {
+                        params.identity.session_id = target.session_id.clone()
+                    }
+                    AgentExecutionCommand::Compaction { context } => {
+                        context.session = target.clone()
+                    }
+                }
+                let start = offsets.get(&start).ok_or_else(conflict)?;
+                let end = offsets.get(&end).ok_or_else(conflict)?;
+                sqlx::query(
+                "INSERT INTO turn_admissions(session_id,generation,turn_id,input_id,request_json,first_offset,last_offset)
+                 VALUES (?,0,?,?,?,?,?)",
+            )
+            .bind(&target.session_id)
+            .bind(turn)
+            .bind(format!("fork-history:{start}"))
+            .bind(encode(&command)?)
+            .bind(start)
+            .bind(end)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
+            }
+        }
+
+        let copied_through = *offsets.get(&cutoff).ok_or_else(conflict)?;
+        sqlx::query("UPDATE sessions SET memory_processed_until=? WHERE session_id=?")
+            .bind(copied_through)
+            .bind(&target.session_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
+
+        let mut anchors = anchors.into_iter();
+        for (turn, last_sequence, metrics, previous_anchor, _) in checkpoints {
+            let anchor = if previous_anchor.is_some() {
+                Some(anchors.next().ok_or_else(conflict)?)
+            } else {
+                None
+            };
+            sqlx::query(
+                "INSERT INTO turn_checkpoints(session_id,generation,turn_id,last_sequence,metrics_json,anchor_offset,anchor_bytes)
+                 VALUES (?,0,?,?,?,?,?)",
+            ).bind(&target.session_id).bind(turn).bind(last_sequence).bind(metrics)
+                .bind(anchor.map(|range| range.offset)).bind(anchor.map(|range| range.bytes))
+                .execute(&mut *tx).await.map_err(database_error)?;
+        }
+        commit_index(tx, (first, second)).await?;
+        Ok(copied_through)
+    }
+}

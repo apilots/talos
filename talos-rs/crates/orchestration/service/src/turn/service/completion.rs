@@ -102,23 +102,29 @@ impl TurnService {
         let Some(record) = self.execution.sessions.load_record(session_id).await? else {
             return Ok(());
         };
+        self.refresh_worker_state(&record).await?;
+        if !self.execution.has_live_execution(session_id) {
+            self.recover_worker_settlements(session_id, true).await?;
+        }
+        Ok(())
+    }
+
+    /// Refresh committed facts without applying product effects on a Timeline read.
+    pub(crate) async fn refresh_worker_state(&self, record: &SessionRecord) -> TalosResult<()> {
         self.execution
             .sessions
-            .ensure_execution_supported(session_id)
+            .ensure_execution_supported(&record.id)
             .await?;
         let context = self
             .execution
             .sessions
-            .build_agent_session_context(&record)
+            .build_agent_session_context(record)
             .await?;
         self.execution.project_worker(&context).await?;
         self.execution
             .coordinator
             .read_session_execution_state(context)
             .await?;
-        if !self.execution.has_live_execution(session_id) {
-            self.recover_worker_settlements(session_id, true).await?;
-        }
         Ok(())
     }
 

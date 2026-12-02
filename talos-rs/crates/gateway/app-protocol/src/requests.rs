@@ -20,11 +20,11 @@ use talos_types::{
     PluginUninstallRequest, PluginUpdateRequest, ProfileReadRequest, ProjectCreateRequest,
     ProjectDeleteRequest, ProjectListRequest, ProjectPatchRequest, ProjectReadRequest,
     RecoverTimelineRequest, RetryTurnRequest, SessionActiveTurnRequest, SessionClearRequest,
-    SessionCloseRequest, SessionCompactRequest, SessionDeleteRequest, SessionGetRequest,
-    SessionHistoryRequest, SessionListRequest, SessionPatchRequest, SessionRebuildViewRequest,
-    SkillsListRequest, SkillsReadRequest, SkillsRefreshRequest, SkillsResolveRequest,
-    SkillsSuggestRequest, StartTurnRequest, SubscribeTimelineRequest, UserCurrentRequest,
-    WorkspaceDocListRequest, WorkspaceDocReadRequest, WorkspaceDocWriteRequest,
+    SessionCloseRequest, SessionCompactRequest, SessionDeleteRequest, SessionForkRequest,
+    SessionGetRequest, SessionHistoryRequest, SessionListRequest, SessionPatchRequest,
+    SessionRebuildViewRequest, SkillsListRequest, SkillsReadRequest, SkillsRefreshRequest,
+    SkillsResolveRequest, SkillsSuggestRequest, StartTurnRequest, SubscribeTimelineRequest,
+    UserCurrentRequest, WorkspaceDocListRequest, WorkspaceDocReadRequest, WorkspaceDocWriteRequest,
     WorkspaceInfoRequest,
 };
 
@@ -121,6 +121,8 @@ pub enum ClientRequestParams {
     SessionCompact(SessionCompactRequest),
     #[serde(rename = "session/clear")]
     SessionClear(SessionClearRequest),
+    #[serde(rename = "session/fork")]
+    SessionFork(SessionForkRequest),
     #[serde(rename = "session/rebuildView")]
     SessionRebuildView(SessionRebuildViewRequest),
     #[serde(rename = "session/active_turn")]
@@ -412,6 +414,7 @@ impl ClientRequest {
                 ClientRequestParams::SessionCompact(decode(params_value)?)
             }
             ClientMethod::SessionClear => ClientRequestParams::SessionClear(decode(params_value)?),
+            ClientMethod::SessionFork => ClientRequestParams::SessionFork(decode(params_value)?),
             ClientMethod::SessionRebuildView => {
                 ClientRequestParams::SessionRebuildView(decode(params_value)?)
             }
@@ -714,6 +717,7 @@ impl ClientRequestParams {
             Self::SessionClose(..) => ClientMethod::SessionClose,
             Self::SessionCompact(..) => ClientMethod::SessionCompact,
             Self::SessionClear(..) => ClientMethod::SessionClear,
+            Self::SessionFork(..) => ClientMethod::SessionFork,
             Self::SessionRebuildView(..) => ClientMethod::SessionRebuildView,
             Self::SessionActiveTurn(..) => ClientMethod::SessionActiveTurn,
             Self::SessionHistory(..) => ClientMethod::SessionHistory,

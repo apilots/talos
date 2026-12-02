@@ -17,6 +17,7 @@ interface MessageListProps {
   emptyDetail: string;
   actions?: ReactNode;
   pendingUserAction?: PendingUserAction;
+  renderTurnActions?: (turnId: string) => ReactNode;
   renderUserAction?: (action: PendingUserAction) => ReactNode;
   liveUpdatesPaused?: boolean;
 }
@@ -27,6 +28,7 @@ export function MessageList({
   emptyDetail,
   actions,
   pendingUserAction,
+  renderTurnActions,
   renderUserAction,
   liveUpdatesPaused,
 }: MessageListProps) {
@@ -68,6 +70,7 @@ export function MessageList({
               key={block.id}
               liveUpdatesPaused={liveUpdatesPaused}
               notHelpfulLabel={notHelpfulLabel}
+              responseActions={block.completedTurnId ? renderTurnActions?.(block.completedTurnId) : undefined}
               pendingUserAction={pendingUserAction}
               renderUserAction={renderUserAction}
               showWaitingIndicator={index >= lastUserIndex && !showingWaitStatus}

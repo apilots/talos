@@ -1,4 +1,120 @@
 use super::*;
+use agent_protocol::{
+    AgentExecutionCommand, AgentExecutionSettlement, AgentInputParams, AgentRunCheckpoint,
+    AgentSessionContext, AgentSessionEventsParams,
+};
+use sqlx::sqlite::SqlitePoolOptions;
+use talos_agent_api::{
+    AgentEventPayload, AgentMessage, AgentMessageRole, AgentMessageStatus, AgentRunMetrics,
+    AgentTurnRef, AgentTurnStarted,
+};
+use talos_error::ErrorCode;
+use talos_store::execution::WorkerExecutionStore;
+
+fn session() -> AgentSessionContext {
+    AgentSessionContext {
+        agent_id: "agent".into(),
+        session_id: "session".into(),
+        workspace: talos_config::EffectiveWorkspace {
+            workspace_id: "workspace".into(),
+            user_id: "alice".into(),
+            root: "/tmp/workspace/alice".into(),
+        },
+    }
+}
+fn event(sequence: u64, payload: AgentEventPayload) -> AgentEvent {
+    AgentEvent {
+        identity: AgentTurnRef::new("session", "turn"),
+        sequence,
+        occurred_at: 1,
+        payload,
+    }
+}
+fn command() -> AgentExecutionCommand {
+    AgentExecutionCommand::Input {
+        params: Box::new(AgentInputParams {
+            command: None,
+            agent_id: "agent".into(),
+            identity: AgentTurnRef::new("session", "turn"),
+            input: AgentMessage {
+                message_id: "message".into(),
+                turn_id: "turn".into(),
+                role: AgentMessageRole::User,
+                status: AgentMessageStatus::Completed,
+                blocks: vec![],
+                created_at: 1,
+                completed_at: Some(1),
+            },
+        }),
+    }
+}
+fn checkpoint(sequence: u64) -> AgentRunCheckpoint {
+    AgentRunCheckpoint {
+        last_sequence: sequence,
+        messages: vec![],
+        metrics: AgentRunMetrics::default(),
+    }
+}
+
+fn history_supplement() -> (
+    talos_agent_api::trajectory::SessionHistorySupplement,
+    talos_agent_api::trajectory::TrajectoryPayload,
+) {
+    use talos_agent_api::trajectory::{
+        ClockRelation, ClockSegment, SessionHistorySupplement, TrajectoryPayload,
+    };
+    let mut supplement = SessionHistorySupplement {
+        identity: AgentTurnRef::new("session", "turn"),
+        clock_segments: vec![ClockSegment {
+            segment_id: "clock".into(),
+            source_node_id: "embedded".into(),
+            started_at: 1,
+            relation: ClockRelation::TurnStart,
+            observed_through_offset_ms: 1.0,
+        }],
+        requests: vec![],
+        tools: vec![],
+        payloads: Default::default(),
+    };
+    let payload = TrajectoryPayload::Prompt {
+        messages: vec![talos_agent_api::trajectory::SnapshotMessage {
+            index: 0,
+            role: talos_agent_api::trajectory::SnapshotRole::User,
+            content: "unicode sample \u{4e2d}\u{6587}🙂".repeat(1024),
+            reasoning: None,
+            name: None,
+            tool_call_id: None,
+            tool_calls: None,
+            attachments: None,
+            cache_control: None,
+            input_origin: None,
+        }],
+    };
+    supplement.requests.push(
+        talos_agent_api::trajectory::TrajectoryReadModelRequestResponse {
+            identity: supplement.identity.clone(),
+            request: talos_agent_api::trajectory::ModelRequestTrace {
+                model_request_id: "request".into(),
+                ordinal: 1,
+                purpose: talos_agent_api::trajectory::ModelRequestPurpose::Working,
+                connection_id: "main".into(),
+                model_id: "model".into(),
+                call_records: vec![],
+            },
+            prompt: Some(talos_agent_api::trajectory::PayloadRef {
+                payload_id: "payload".into(),
+                complete: Some(true),
+            }),
+            tools: None,
+            parameters: None,
+            outputs: vec![],
+        },
+    );
+    supplement
+        .payloads
+        .insert("payload".into(), payload.clone());
+    (supplement, payload)
+}
 
 #[tokio::test]
 async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
@@ -130,10 +246,10 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
     saved_checkpoint.messages = vec![start.input.clone(), response.input.clone()];
     let (supplement, payload) = history_supplement();
     sqlx::query("INSERT INTO worker_sessions(session_id,binding_json,active_turn_id,memory_processed_until) VALUES ('session',?,'turn',8)")
-        .bind(encode(&session()).unwrap()).execute(&pool).await.unwrap();
+        .bind(serde_json::to_string(&session()).unwrap()).execute(&pool).await.unwrap();
     for (offset, event) in (7_i64..).zip(&events) {
         sqlx::query("INSERT INTO worker_events(event_offset,session_id,generation,turn_id,sequence,event_json,settlement_json) VALUES (?,'session',0,'turn',?,?,?)")
-            .bind(offset).bind(event.sequence as i64).bind(encode(event).unwrap())
+            .bind(offset).bind(event.sequence as i64).bind(serde_json::to_string(event).unwrap())
             .bind(matches!(event.payload, AgentEventPayload::WaitingForInput(_)).then(|| legacy_settlement.to_string()))
             .execute(&pool).await.unwrap();
     }
@@ -143,9 +259,19 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
     let response_command = AgentExecutionCommand::Run {
         params: Box::new(response.clone()),
     };
-    for (command, offset, continuation) in [
-        (&start_command, 7_i64, None),
-        (&response_command, 9, Some(&continuation)),
+    for (command, offset, continuation, input_id) in [
+        (
+            &start_command,
+            7_i64,
+            None,
+            r#"{"type":"Product","command":"turn_submission","key":"start-key"}"#,
+        ),
+        (
+            &response_command,
+            9,
+            Some(&continuation),
+            r#"{"type":"Product","command":"turn_input","key":"answer-key"}"#,
+        ),
     ] {
         let mut legacy = serde_json::to_value(command).unwrap();
         let params = legacy["params"].as_object_mut().unwrap();
@@ -159,42 +285,53 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
             serde_json::to_value(continuation).unwrap(),
         );
         sqlx::query("INSERT INTO worker_admissions(session_id,generation,turn_id,input_id,request_json,first_offset,last_offset) VALUES ('session',0,'turn',?,?,?,?)")
-            .bind(command_key(command).unwrap()).bind(legacy.to_string()).bind(offset).bind(offset).execute(&pool).await.unwrap();
+            .bind(input_id).bind(legacy.to_string()).bind(offset).bind(offset).execute(&pool).await.unwrap();
     }
     sqlx::query("INSERT INTO worker_checkpoints VALUES ('session',0,'turn',?)")
-        .bind(encode(&saved_checkpoint).unwrap())
+        .bind(serde_json::to_string(&saved_checkpoint).unwrap())
         .execute(&pool)
         .await
         .unwrap();
     sqlx::query("INSERT INTO worker_supplements VALUES ('session',0,'turn',?)")
-        .bind(encode(&supplement).unwrap())
+        .bind(serde_json::to_string(&supplement).unwrap())
         .execute(&pool)
         .await
         .unwrap();
     pool.close().await;
 
+    let Err(error) = WorkerExecutionStore::open(&path).await else {
+        panic!("The Store accepted an execution database that requires Upgrade.");
+    };
+    assert!(error.is_code(ErrorCode::InvalidRequest));
+
+    run_worker_execution_upgrade(&path).await.unwrap();
+    run_worker_execution_upgrade(&path).await.unwrap();
     let store = WorkerExecutionStore::open(&path).await.unwrap();
-    let upgraded: Vec<(i64, String)> = sqlx::query_as("SELECT version, lower(hex(checksum)) FROM _sqlx_migrations WHERE version <= 2 ORDER BY version").fetch_all(&store.pool).await.unwrap();
+    let pool = SqlitePoolOptions::new()
+        .connect_with(SqliteConnectOptions::new().filename(&path).read_only(true))
+        .await
+        .unwrap();
+    let upgraded: Vec<(i64, String)> = sqlx::query_as("SELECT version, lower(hex(checksum)) FROM _sqlx_migrations WHERE version <= 2 ORDER BY version").fetch_all(&pool).await.unwrap();
     assert_eq!(upgraded, checksums);
     assert!(sqlx::query("PRAGMA foreign_key_check")
-        .fetch_all(&store.pool)
+        .fetch_all(&pool)
         .await
         .unwrap()
         .is_empty());
-    let indexes: Vec<String> = sqlx::query_scalar(
-        "SELECT name FROM sqlite_master WHERE type='index' AND sql IS NOT NULL ORDER BY name",
+    let body_column: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('agent_events') WHERE name='event_json')",
     )
-    .fetch_all(&store.pool)
+    .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(
-        indexes,
-        [
-            "agent_events_replay",
-            "dream_formations_replay",
-            "turn_admissions_command_identity"
-        ]
-    );
+    assert!(!body_column);
+    let staging_tables: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('turn_log_upgrade','turn_checkpoint_upgrade')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(staging_tables, 0);
     let page = store
         .read_events(AgentSessionEventsParams {
             session: session(),
@@ -238,9 +375,9 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
         .contains("provider-state"));
     assert_eq!(store.memory_progress("session").await.unwrap(), 8);
     assert!(store.interrupted_executions().await.unwrap().is_empty());
-    for (command, expected) in [
-        (&start_command, &events[0]),
-        (&response_command, &events[2]),
+    for (command, expected, source_offset) in [
+        (&start_command, &events[0], 7_i64),
+        (&response_command, &events[2], 9_i64),
     ] {
         assert_eq!(
             store
@@ -250,17 +387,20 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
             Some(vec![expected.clone()])
         );
         let raw: String =
-            sqlx::query_scalar("SELECT request_json FROM turn_admissions WHERE input_id=?")
-                .bind(command_key(command).unwrap())
-                .fetch_one(&store.pool)
+            sqlx::query_scalar("SELECT request_json FROM turn_admissions WHERE first_offset=?")
+                .bind(source_offset)
+                .fetch_one(&pool)
                 .await
                 .unwrap();
         assert_ne!(
             raw,
-            encode(command).unwrap(),
+            serde_json::to_string(command).unwrap(),
             "migration JSON order must not become command identity"
         );
-        assert_eq!(decode::<AgentExecutionCommand>(&raw).unwrap(), *command);
+        assert_eq!(
+            serde_json::from_str::<AgentExecutionCommand>(&raw).unwrap(),
+            *command
+        );
         assert!(store
             .admit(
                 &session(),
@@ -376,7 +516,7 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
         serde_json::from_str::<talos_agent_api::trajectory::TrajectoryPayload>(&body.data).unwrap(),
         payload
     );
-    store.pool.close().await;
+    drop(store);
     let reopened = WorkerExecutionStore::open(&path).await.unwrap();
     assert_eq!(
         reopened
@@ -386,4 +526,57 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
         Some(vec![events[0].clone()])
     );
     assert_eq!(reopened.memory_progress("session").await.unwrap(), 8);
+}
+
+#[tokio::test]
+async fn failed_upgrade_preserves_legacy_data_without_staging_tables() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("execution.sqlite");
+    let mut connection = SqliteConnection::connect_with(
+        &SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true),
+    )
+    .await
+    .unwrap();
+    let previous = Migrator {
+        migrations: Cow::Owned(
+            MIGRATOR
+                .iter()
+                .filter(|migration| migration.version < TURN_LOG_SCHEMA_VERSION)
+                .cloned()
+                .collect(),
+        ),
+        ..Migrator::DEFAULT
+    };
+    previous.run_direct(&mut connection).await.unwrap();
+    sqlx::query("INSERT INTO sessions(session_id,binding_json) VALUES ('session','{}')")
+        .execute(&mut connection)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO agent_events(session_id,generation,turn_id,sequence,event_json) VALUES ('session',0,'turn',1,'invalid')")
+        .execute(&mut connection)
+        .await
+        .unwrap();
+    connection.close().await.unwrap();
+
+    assert!(run_worker_execution_upgrade(&path).await.is_err());
+
+    let mut connection = SqliteConnection::connect_with(
+        &SqliteConnectOptions::new().filename(&path).read_only(true),
+    )
+    .await
+    .unwrap();
+    let body: String = sqlx::query_scalar("SELECT event_json FROM agent_events")
+        .fetch_one(&mut connection)
+        .await
+        .unwrap();
+    assert_eq!(body, "invalid");
+    let staging_tables: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('turn_log_upgrade','turn_checkpoint_upgrade')",
+    )
+    .fetch_one(&mut connection)
+    .await
+    .unwrap();
+    assert_eq!(staging_tables, 0);
 }

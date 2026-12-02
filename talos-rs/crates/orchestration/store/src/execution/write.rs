@@ -1,11 +1,20 @@
+use std::sync::Arc;
+
 use agent_protocol::{
     AgentExecutionCommand, AgentExecutionSettlement, AgentRunCheckpoint, AgentSessionContext,
     MAX_EXECUTION_EVENT_BYTES,
 };
 use sqlx::{Sqlite, Transaction};
-use talos_agent_api::{trajectory::SessionHistorySupplement, AgentEvent, AgentTurnRef};
+use talos_agent_api::{
+    trajectory::SessionHistorySupplement, AgentEvent, AgentEventPayload, AgentMessageBlockContent,
+    AgentMessageStatus, AgentTurnRef,
+};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
+use super::turn::{
+    events::{commit_index, EventIndex},
+    RecordRange,
+};
 use super::{conflict, database_error, decode, encode, WorkerExecutionStore};
 
 impl WorkerExecutionStore {
@@ -17,15 +26,18 @@ impl WorkerExecutionStore {
         events: Vec<AgentEvent>,
         checkpoint: &AgentRunCheckpoint,
     ) -> TalosResult<()> {
-        if self.is_retired(&session.session_id).await? {
-            return Err(TalosError::new(
-                ErrorCode::SessionNotFound,
-                "Worker Session was permanently deleted.",
-            ));
-        }
+        let lease = Arc::new(self.session_gate(&session.session_id)?.write_owned().await);
         let first = events.first().ok_or_else(conflict)?;
         let identity = first.identity.clone();
         let input_id = super::command_key(command)?;
+        let (staged_generation, ranges) = self
+            .stage_events(
+                session,
+                &events,
+                /* requires_active_turn */ false,
+                lease.clone(),
+            )
+            .await?;
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         sqlx::query("INSERT OR IGNORE INTO sessions(session_id, binding_json) VALUES (?, ?)")
             .bind(&session.session_id)
@@ -45,7 +57,8 @@ impl WorkerExecutionStore {
                 "Worker Session was permanently deleted.",
             ));
         }
-        if identity.session_id != session.session_id
+        if generation != staged_generation
+            || identity.session_id != session.session_id
             || active
                 .as_ref()
                 .is_some_and(|turn| *turn != identity.turn_id)
@@ -84,20 +97,21 @@ impl WorkerExecutionStore {
             }
         }
         let (first_offset, last_offset) =
-            append(&mut tx, generation, &events, None, Some(command)).await?;
+            append(&mut tx, generation, &events, &ranges, None, Some(command)).await?;
         write_checkpoint(&mut tx, generation, &identity, checkpoint).await?;
         sqlx::query("UPDATE turn_checkpoints SET waiting_sequence=NULL,provider_continuation_json=NULL WHERE session_id=? AND generation=? AND turn_id=?")
             .bind(&session.session_id).bind(generation as i64).bind(&identity.turn_id).execute(&mut *tx).await.map_err(database_error)?;
         sqlx::query("INSERT INTO turn_admissions(session_id,generation,turn_id,input_id,request_json,first_offset,last_offset) VALUES (?,?,?,?,?,?,?)")
             .bind(&session.session_id).bind(generation as i64).bind(&identity.turn_id).bind(input_id).bind(request).bind(first_offset).bind(last_offset)
             .execute(&mut *tx).await.map_err(database_error)?;
-        sqlx::query("UPDATE sessions SET active_turn_id = ? WHERE session_id = ?")
+        sqlx::query("UPDATE sessions SET active_turn_id = ?,log_end=? WHERE session_id = ?")
             .bind(&identity.turn_id)
+            .bind(ranges.last().copied().ok_or_else(conflict)?.end())
             .bind(&session.session_id)
             .execute(&mut *tx)
             .await
             .map_err(database_error)?;
-        tx.commit().await.map_err(database_error)
+        commit_index(tx, lease).await
     }
 
     /// Register a Provider-local candidate before its exact waiting fact is committed.
@@ -122,14 +136,13 @@ impl WorkerExecutionStore {
         if active.as_deref() != Some(identity.turn_id.as_str()) {
             return Err(conflict());
         }
-        let current: Option<(String, Option<i64>, Option<String>)> = sqlx::query_as("SELECT checkpoint_json,waiting_sequence,provider_continuation_json FROM turn_checkpoints WHERE session_id=? AND generation=? AND turn_id=?")
+        let current: Option<(i64, Option<i64>, Option<String>)> = sqlx::query_as("SELECT last_sequence,waiting_sequence,provider_continuation_json FROM turn_checkpoints WHERE session_id=? AND generation=? AND turn_id=?")
             .bind(&session.session_id).bind(generation as i64).bind(&identity.turn_id)
             .fetch_optional(&mut *tx).await.map_err(database_error)?;
-        let (checkpoint, previous_sequence, previous_ref) = current.ok_or_else(conflict)?;
-        let checkpoint: AgentRunCheckpoint = decode(&checkpoint)?;
+        let (last_sequence, previous_sequence, previous_ref) = current.ok_or_else(conflict)?;
         let sequence = i64::try_from(waiting_sequence).map_err(|_| conflict())?;
         let encoded = encode(continuation)?;
-        if waiting_sequence <= checkpoint.last_sequence
+        if sequence <= last_sequence
             || previous_sequence.is_some_and(|previous| previous >= sequence)
         {
             return if previous_sequence == Some(sequence)
@@ -162,14 +175,26 @@ impl WorkerExecutionStore {
     ) -> TalosResult<()> {
         let last = events.last().ok_or_else(conflict)?;
         let terminal = last.payload.is_terminal();
+        let lease = Arc::new(self.session_gate(&session.session_id)?.write_owned().await);
+        let (staged_generation, ranges) = self
+            .stage_events(
+                session,
+                &events,
+                /* requires_active_turn */ true,
+                lease.clone(),
+            )
+            .await?;
         let mut tx = self.pool.begin().await.map_err(database_error)?;
-        sqlx::query("UPDATE sessions SET generation = generation WHERE session_id = ?")
+        sqlx::query("UPDATE sessions SET log_end=? WHERE session_id = ?")
+            .bind(ranges.last().copied().ok_or_else(conflict)?.end())
             .bind(&session.session_id)
             .execute(&mut *tx)
             .await
             .map_err(database_error)?;
         let (generation, active) = Self::binding(&mut tx, session).await?;
-        if active.as_deref() != Some(last.identity.turn_id.as_str()) {
+        if generation != staged_generation
+            || active.as_deref() != Some(last.identity.turn_id.as_str())
+        {
             return Err(conflict());
         }
         if matches!(
@@ -202,7 +227,7 @@ impl WorkerExecutionStore {
         ) {
             return Err(conflict());
         }
-        append(&mut tx, generation, &events, settlement, None).await?;
+        append(&mut tx, generation, &events, &ranges, settlement, None).await?;
         write_checkpoint(&mut tx, generation, &last.identity, checkpoint).await?;
         if terminal {
             sqlx::query("UPDATE turn_checkpoints SET waiting_sequence=NULL,provider_continuation_json=NULL WHERE session_id=? AND generation=? AND turn_id=?")
@@ -210,7 +235,7 @@ impl WorkerExecutionStore {
             sqlx::query("UPDATE sessions SET active_turn_id = NULL WHERE session_id = ? AND active_turn_id = ?")
                 .bind(&session.session_id).bind(&last.identity.turn_id).execute(&mut *tx).await.map_err(database_error)?;
         }
-        tx.commit().await.map_err(database_error)
+        commit_index(tx, lease).await
     }
 
     pub async fn advance_memory_progress(
@@ -273,19 +298,28 @@ impl WorkerExecutionStore {
     }
 
     /// Remove payloads atomically while retaining the generation fence.
-    pub async fn clear(&self, session: &AgentSessionContext) -> TalosResult<()> {
-        self.reset(session, false).await
+    pub async fn clear(
+        &self,
+        session: &AgentSessionContext,
+        expected_generation: u64,
+    ) -> TalosResult<()> {
+        self.reset(session, Some(expected_generation)).await
     }
 
     /// Keep a durable retirement fence after deleting execution payloads.
     pub async fn retire(&self, session: &AgentSessionContext) -> TalosResult<()> {
-        if self.is_retired(&session.session_id).await? {
-            return Ok(());
-        }
-        self.reset(session, true).await
+        self.reset(session, None).await
     }
 
-    async fn reset(&self, session: &AgentSessionContext, retire: bool) -> TalosResult<()> {
+    async fn reset(
+        &self,
+        session: &AgentSessionContext,
+        expected_generation: Option<u64>,
+    ) -> TalosResult<()> {
+        let retire = expected_generation.is_none();
+        let lease = Arc::new(self.session_gate(&session.session_id)?.write_owned().await);
+        self.reclaim_session_log(&session.session_id, lease.clone())
+            .await?;
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         sqlx::query("UPDATE sessions SET generation = generation WHERE session_id = ?")
             .bind(&session.session_id)
@@ -299,16 +333,31 @@ impl WorkerExecutionStore {
             .await
             .map_err(database_error)?;
         let (generation, active) = Self::binding(&mut tx, session).await?;
-        let retired: i64 = sqlx::query_scalar("SELECT retired FROM sessions WHERE session_id=?")
-            .bind(&session.session_id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(database_error)?;
-        if !retire && retired != 0 {
-            return Err(TalosError::new(
-                ErrorCode::SessionNotFound,
-                "Worker Session was permanently deleted.",
-            ));
+        let (retired, log_end): (bool, i64) =
+            sqlx::query_as("SELECT retired,log_end FROM sessions WHERE session_id=?")
+                .bind(&session.session_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(database_error)?;
+        if retired {
+            return if retire {
+                Ok(())
+            } else {
+                Err(TalosError::new(
+                    ErrorCode::SessionNotFound,
+                    "Worker Session was permanently deleted.",
+                ))
+            };
+        }
+        if let Some(expected) = expected_generation.filter(|expected| generation != *expected) {
+            return if generation == expected.saturating_add(1) && active.is_none() && log_end == 0 {
+                Ok(())
+            } else {
+                Err(TalosError::new(
+                    ErrorCode::EventCursorExpired,
+                    "Worker clear targets another Session generation.",
+                ))
+            };
         }
         if active.is_some() {
             return Err(TalosError::new(
@@ -354,8 +403,10 @@ impl WorkerExecutionStore {
                 .await
                 .map_err(database_error)?;
         }
-        sqlx::query("UPDATE sessions SET generation = generation + ?, memory_processed_until = 0, retired = ? WHERE session_id = ?").bind(generation_increment).bind(i64::from(retire)).bind(&session.session_id).execute(&mut *tx).await.map_err(database_error)?;
-        tx.commit().await.map_err(database_error)
+        sqlx::query("UPDATE sessions SET generation = generation + ?, memory_processed_until = 0, retired = ?, retired_log_generation=?,log_end=0 WHERE session_id = ?")
+            .bind(generation_increment).bind(i64::from(retire)).bind(generation as i64).bind(&session.session_id).execute(&mut *tx).await.map_err(database_error)?;
+        commit_index(tx, lease.clone()).await?;
+        self.reclaim_session_log(&session.session_id, lease).await
     }
 }
 
@@ -363,6 +414,7 @@ async fn append(
     tx: &mut Transaction<'_, Sqlite>,
     generation: u64,
     events: &[AgentEvent],
+    ranges: &[RecordRange],
     settlement: Option<AgentExecutionSettlement>,
     admission: Option<&AgentExecutionCommand>,
 ) -> TalosResult<(i64, i64)> {
@@ -370,13 +422,28 @@ async fn append(
     let previous: Option<i64> = sqlx::query_scalar("SELECT MAX(sequence) FROM agent_events WHERE session_id = ? AND generation = ? AND turn_id = ?")
         .bind(&first.identity.session_id).bind(generation as i64).bind(&first.identity.turn_id).fetch_one(&mut **tx).await.map_err(database_error)?;
     let mut sequence = previous.unwrap_or(0) as u64;
+    let execution_purpose = match admission {
+        Some(command) => super::command_purpose(command),
+        None => {
+            let request: Option<String> = sqlx::query_scalar(
+                "SELECT request_json FROM turn_admissions WHERE session_id=? AND generation=? AND turn_id=? ORDER BY first_offset LIMIT 1",
+            )
+            .bind(&first.identity.session_id).bind(generation as i64).bind(&first.identity.turn_id)
+            .fetch_optional(&mut **tx).await.map_err(database_error)?;
+            super::command_purpose(&decode::<AgentExecutionCommand>(
+                request
+                    .as_deref()
+                    .ok_or_else(|| TalosError::internal("Worker event admission is missing."))?,
+            )?)
+        }
+    };
     let mut first_offset = 0;
     let mut last_offset = 0;
-    for (index, event) in events.iter().enumerate() {
+    for (index, (event, range)) in events.iter().zip(ranges).enumerate() {
         if event.identity != first.identity || event.sequence != sequence + 1 {
             return Err(conflict());
         }
-        let json = encode(event)?;
+        let metadata = EventIndex::from(event);
         let terminal_metadata = (index + 1 == events.len())
             .then_some(settlement.as_ref())
             .flatten();
@@ -405,17 +472,6 @@ async fn append(
             None
         };
         let capture_json = history_supplement.as_ref().map(encode).transpose()?;
-        let original: Option<String>=sqlx::query_scalar("SELECT request_json FROM turn_admissions WHERE session_id=? AND generation=? AND turn_id=? ORDER BY first_offset LIMIT 1").bind(&event.identity.session_id).bind(generation as i64).bind(&event.identity.turn_id).fetch_optional(&mut **tx).await.map_err(database_error)?;
-        let execution_purpose = match admission {
-            Some(command) => super::command_purpose(command),
-            None => super::command_purpose(
-                &original
-                    .as_deref()
-                    .map(decode::<agent_protocol::AgentExecutionCommand>)
-                    .transpose()?
-                    .ok_or_else(|| TalosError::internal("Worker event admission is missing."))?,
-            ),
-        };
         let fact = agent_protocol::AgentCommittedEvent {
             execution_purpose,
             history_supplement,
@@ -436,9 +492,24 @@ async fn append(
                 "Agent event exceeds the bounded execution event limit.",
             ));
         }
-        let offset: i64 = sqlx::query_scalar("INSERT INTO agent_events(session_id,generation,turn_id,sequence,event_json,settlement_json,capture_json) VALUES (?,?,?,?,?,?,?) RETURNING event_offset")
-            .bind(&event.identity.session_id).bind(generation as i64).bind(&event.identity.turn_id).bind(event.sequence as i64).bind(json)
+        let offset: i64 = sqlx::query_scalar("INSERT INTO agent_events(session_id,generation,turn_id,sequence,body_offset,body_bytes,event_kind,message_id,message_role,has_title_text,settlement_json,capture_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING event_offset")
+            .bind(&event.identity.session_id).bind(generation as i64).bind(&event.identity.turn_id).bind(event.sequence as i64)
+            .bind(range.offset).bind(range.bytes).bind(metadata.kind).bind(metadata.message_id).bind(metadata.role).bind(metadata.has_title_text)
             .bind(terminal_metadata.map(encode).transpose()?).bind(capture_json).fetch_one(&mut **tx).await.map_err(database_error)?;
+        if let AgentEventPayload::MessageCompleted(message) = &event.payload {
+            for block in &message.blocks {
+                let (call_id, tool_name) = match &block.content {
+                    AgentMessageBlockContent::ToolCall(call) => (&call.call_id, None),
+                    AgentMessageBlockContent::ToolResult(result) if !result.is_error => {
+                        (&result.call_id, Some(&result.tool_name))
+                    }
+                    _ => continue,
+                };
+                sqlx::query("INSERT OR IGNORE INTO agent_event_tools(event_offset,call_id,is_result,successful_tool_name) VALUES (?,?,?,?)")
+                    .bind(offset).bind(call_id).bind(tool_name.is_some()).bind(tool_name)
+                    .execute(&mut **tx).await.map_err(database_error)?;
+            }
+        }
         if first_offset == 0 {
             first_offset = offset;
         }
@@ -464,7 +535,11 @@ async fn write_checkpoint(
             "Agent metrics exceed the bounded terminal snapshot limit.",
         ));
     }
-    for message in &checkpoint.messages {
+    for message in checkpoint
+        .messages
+        .iter()
+        .filter(|message| message.status == AgentMessageStatus::InProgress)
+    {
         if encode(message)?.len() > MAX_EXECUTION_EVENT_BYTES - 16 * 1024 {
             return Err(TalosError::new(
                 ErrorCode::SessionBudgetExceeded,
@@ -472,7 +547,7 @@ async fn write_checkpoint(
             ));
         }
     }
-    sqlx::query("INSERT INTO turn_checkpoints(session_id,generation,turn_id,checkpoint_json) VALUES (?,?,?,?) ON CONFLICT(session_id,generation,turn_id) DO UPDATE SET checkpoint_json = excluded.checkpoint_json")
-        .bind(&identity.session_id).bind(generation as i64).bind(&identity.turn_id).bind(encode(checkpoint)?).execute(&mut **tx).await.map_err(database_error)?;
+    sqlx::query("INSERT INTO turn_checkpoints(session_id,generation,turn_id,last_sequence,metrics_json) VALUES (?,?,?,?,?) ON CONFLICT(session_id,generation,turn_id) DO UPDATE SET last_sequence=excluded.last_sequence,metrics_json=excluded.metrics_json")
+        .bind(&identity.session_id).bind(generation as i64).bind(&identity.turn_id).bind(checkpoint.last_sequence as i64).bind(encode(&checkpoint.metrics)?).execute(&mut **tx).await.map_err(database_error)?;
     Ok(())
 }

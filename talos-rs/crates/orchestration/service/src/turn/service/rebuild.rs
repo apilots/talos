@@ -5,6 +5,21 @@ use talos_error::ErrorCode;
 use talos_store::session::{WorkerProjectionParams, WorkerProjectionRebuildParams};
 
 impl TurnService {
+    pub(crate) async fn project_fork_history(
+        &self,
+        child: &SessionRecord,
+        cutoff: i64,
+    ) -> TalosResult<()> {
+        let context = self
+            .execution
+            .sessions
+            .build_agent_session_context(child)
+            .await?;
+        self.execution
+            .project_worker_through(&context, Some(cutoff))
+            .await
+    }
+
     /// The caller holds the node admission gate and product Session lease. This
     /// operation never clears Worker history or dispatches follow-up automation.
     pub(crate) async fn rebuild_session_view(&self, session: &SessionRecord) -> TalosResult<()> {

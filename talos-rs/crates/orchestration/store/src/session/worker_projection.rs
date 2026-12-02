@@ -77,7 +77,7 @@ pub(super) async fn project(
         // An unchanged source still receives identical ownership/generation
         // checks, but local replay must not wait on a concurrent Sync writer.
         let mut snapshot = store.storage.begin_read_transaction().await?;
-        let (generation, current) = projection_state(snapshot.as_mut(), &params).await?;
+        let (generation, current, _) = projection_state(snapshot.as_mut(), &params).await?;
         let active_turn = load_active_turn(snapshot.as_mut(), &params.session_id).await?;
         snapshot.commit().await?;
         return Ok(WorkerProjectionCommit {
@@ -91,7 +91,7 @@ pub(super) async fn project(
         });
     }
     let mut tx = store.storage.begin_transaction().await?;
-    let (generation, current) = projection_state(tx.as_mut(), &params).await?;
+    let (generation, current, fork_cutoff) = projection_state(tx.as_mut(), &params).await?;
     let mut output = Vec::new();
     for fact in &params.page.events {
         let previous = tx.query("SELECT product_event_seq,event_fingerprint,settlement_json,command_json,execution_model_json,execution_purpose FROM worker_event_projection WHERE session_id=? AND history_generation=? AND worker_offset=?", &[&params.session_id, &generation.to_string(), &fact.cursor.offset.to_string()]).await?;
@@ -104,9 +104,20 @@ pub(super) async fn project(
                 "Worker source mapping has a gap before the product cursor",
             ));
         }
-        let event = project_event(tx.as_mut(), fact, /*preserved_position*/ None).await?;
-        metadata::project(tx.as_mut(), fact, &event).await?;
-        map_event(tx.as_mut(), fact, &event).await?;
+        let imported = fact.cursor.offset <= fork_cutoff;
+        let event = project_event(
+            tx.as_mut(),
+            fact,
+            /*preserved_position*/ None,
+            imported,
+        )
+        .await?;
+        if imported {
+            metadata::restore(tx.as_mut(), fact).await?;
+        } else {
+            metadata::project(tx.as_mut(), fact, &event).await?;
+        }
+        map_event(tx.as_mut(), fact, &event, imported).await?;
         output.push(event);
     }
     let offset = current.max(params.page.next_cursor.offset);
@@ -128,12 +139,18 @@ async fn map_event(
     tx: &mut dyn StorageTransaction,
     fact: &AgentCommittedEvent,
     event: &AgentEventRecord,
+    imported: bool,
 ) -> TalosResult<()> {
     let fingerprint = format!("{:x}", Sha256::digest(encode(fact)?.as_bytes()));
     let settlement = fact.settlement.as_ref().map(encode).transpose()?;
     let command = fact.command.as_ref().map(encode).transpose()?;
     let execution_model = fact.execution_model.as_ref().map(encode).transpose()?;
-    tx.execute("INSERT INTO worker_event_projection(session_id,history_generation,worker_offset,product_event_seq,product_persisted_at,event_fingerprint,settlement_json,command_json,execution_model_json,execution_purpose) VALUES (?,?,?,?,?,?,?,?,?,?)", &[&fact.cursor.session_id, &fact.cursor.generation.to_string(), &fact.cursor.offset.to_string(), &event.event_seq.to_string(), &event.persisted_at.to_string(), &fingerprint, settlement.as_deref().unwrap_or("null"), command.as_deref().unwrap_or("null"), execution_model.as_deref().unwrap_or("null"), &encode(&fact.execution_purpose)?]).await?;
+    let settlement_applied_at = if imported && fact.settlement.is_some() {
+        event.persisted_at.to_string()
+    } else {
+        String::new()
+    };
+    tx.execute("INSERT INTO worker_event_projection(session_id,history_generation,worker_offset,product_event_seq,product_persisted_at,event_fingerprint,settlement_json,command_json,execution_model_json,execution_purpose,settlement_applied_at) VALUES (?,?,?,?,?,?,?,?,?,?,NULLIF(?,''))", &[&fact.cursor.session_id, &fact.cursor.generation.to_string(), &fact.cursor.offset.to_string(), &event.event_seq.to_string(), &event.persisted_at.to_string(), &fingerprint, settlement.as_deref().unwrap_or("null"), command.as_deref().unwrap_or("null"), execution_model.as_deref().unwrap_or("null"), &encode(&fact.execution_purpose)?,&settlement_applied_at]).await?;
     Ok(())
 }
 
@@ -206,10 +223,10 @@ async fn validate_replayed_fact(
 async fn projection_state(
     tx: &mut dyn StorageTransaction,
     params: &WorkerProjectionParams,
-) -> TalosResult<(u64, i64)> {
+) -> TalosResult<(u64, i64, i64)> {
     let sessions = tx
         .query(
-            "SELECT execution_node_id, history_generation FROM sessions WHERE session_key=?",
+            "SELECT execution_node_id, history_generation, fork_copied_through FROM sessions WHERE session_key=?",
             &[&params.session_id],
         )
         .await?;
@@ -252,13 +269,19 @@ async fn projection_state(
             "Worker event page starts beyond the committed product cursor",
         ));
     }
-    Ok((generation, current))
+    let fork_cutoff = if generation == 0 {
+        session.get_i64("fork_copied_through").ok_or_else(corrupt)?
+    } else {
+        0
+    };
+    Ok((generation, current, fork_cutoff))
 }
 
 async fn project_event(
     tx: &mut dyn StorageTransaction,
     fact: &AgentCommittedEvent,
     preserved_position: Option<PreservedEventPosition>,
+    imported: bool,
 ) -> TalosResult<AgentEventRecord> {
     let event = &fact.event;
     let rows = tx.query("SELECT event_seq,session_id,turn_id,sequence,occurred_at,persisted_at,payload_json FROM visible_agent_events WHERE session_id=? AND turn_id=? AND sequence=?", &[&event.identity.session_id,&event.identity.turn_id,&event.sequence.to_string()]).await?;
@@ -317,11 +340,15 @@ async fn project_event(
             Some(AgentExecutionSettlement::Finished { metrics, .. }),
         ) = (&event.payload, &fact.settlement)
         {
+            let mut metrics = metrics.clone();
+            if imported {
+                metrics.usage = Default::default();
+            }
             if fact.execution_purpose == agent_protocol::AgentExecutionPurpose::Compaction {
                 update_compacted_session(
                     tx,
                     &event.identity.session_id,
-                    metrics.clone(),
+                    metrics,
                     event.occurred_at,
                 )
                 .await?;
@@ -332,7 +359,7 @@ async fn project_event(
                 update_completed_turn_session(
                     tx,
                     &event.identity.session_id,
-                    metrics.clone(),
+                    metrics,
                     event.occurred_at,
                 )
                 .await?;

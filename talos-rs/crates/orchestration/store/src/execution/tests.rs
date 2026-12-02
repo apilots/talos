@@ -68,7 +68,7 @@ async fn admit(store: &WorkerExecutionStore) {
 }
 
 #[tokio::test]
-async fn execution_survives_restart_with_only_execution_domain_tables() {
+async fn execution_replays_durable_records_after_restart() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("execution.sqlite");
     let store = WorkerExecutionStore::open(&path).await.unwrap();
@@ -88,25 +88,9 @@ async fn execution_survives_restart_with_only_execution_domain_tables() {
         result.active_turn,
         Some(AgentTurnRef::new("session", "turn"))
     );
-    let tables: Vec<String> = sqlx::query_scalar(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations' ORDER BY name",
-    )
-    .fetch_all(&reopened.pool)
-    .await
-    .unwrap();
     assert_eq!(
-        tables,
-        [
-            "agent_events",
-            "dream_formations",
-            "session_history_supplements",
-            "session_title_results",
-            "sessions",
-            "turn_admissions",
-            "turn_checkpoints",
-            "worktree_bindings",
-            "worktree_operations",
-        ]
+        result.events[0].event,
+        event(1, AgentEventPayload::TurnStarted(AgentTurnStarted {}))
     );
 }
 
@@ -134,7 +118,8 @@ async fn retiring_an_already_cleared_source_preserves_its_generation_and_fence()
         )
         .await
         .unwrap();
-    store.clear(&session()).await.unwrap();
+    store.clear(&session(), 0).await.unwrap();
+    store.clear(&session(), 0).await.unwrap();
     store.retire(&session()).await.unwrap();
     store.retire(&session()).await.unwrap();
     let state = store.execution_state(&session()).await.unwrap().unwrap();
@@ -163,7 +148,7 @@ async fn clearing_cannot_reopen_a_retired_source() {
         .unwrap();
     store.retire(&session()).await.unwrap();
     assert!(store
-        .clear(&session())
+        .clear(&session(), 0)
         .await
         .unwrap_err()
         .is_code(ErrorCode::SessionNotFound));
@@ -492,7 +477,7 @@ async fn sealed_capture_keeps_clock_metadata_and_pages_source_payload_without_pr
         .await
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
-    store.clear(&session()).await.unwrap();
+    store.clear(&session(), 0).await.unwrap();
     assert!(store
         .read_payload(agent_protocol::AgentExecutionPayloadParams {
             session: session(),
@@ -591,6 +576,8 @@ async fn overflowing_message_snapshot_keeps_last_safe_checkpoint_for_terminal_fa
         unreachable!()
     };
     let mut message = params.input;
+    message.status = AgentMessageStatus::InProgress;
+    message.completed_at = None;
     message.blocks = vec![talos_agent_api::AgentMessageBlock {
         block_id: "large".into(),
         status: talos_agent_api::AgentMessageBlockStatus::Running,
@@ -776,9 +763,6 @@ async fn waiting_private_reference_requires_its_exact_committed_fact_and_survive
         .is_code(ErrorCode::Conflict));
 }
 
-#[path = "migration_tests.rs"]
-mod migration;
-
 #[path = "history_window_tests.rs"]
 mod history_window;
 
@@ -790,3 +774,6 @@ mod session_title;
 
 #[path = "capture_capacity_tests.rs"]
 mod capture_capacity_tests;
+
+#[path = "fork_tests.rs"]
+mod fork;

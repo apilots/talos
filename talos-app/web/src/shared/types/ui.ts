@@ -99,6 +99,7 @@ export type ChatRenderBlock =
   | {
       id: string;
       kind: "timeline";
+      completedTurnId?: string;
       items: ChatTimelineItem[];
       metrics?: ChatTurnMetrics | null;
       error?: import("@talos/sdk-browser").AppProtocol.ApiError;

@@ -1,4 +1,4 @@
-//! Destruction must settle committed Worker facts before discarding either copy.
+//! Committed Worker settlements survive Timeline reads and protect destruction.
 use super::*;
 use agent_protocol::{AgentExecutionCommand, AgentExecutionSettlement, AgentSessionEventsParams};
 use talos_store::{execution::WorkerExecutionStore, session::WorkerProjectionParams};
@@ -32,6 +32,13 @@ fn coordinator() -> Arc<TestAgentCoordinator> {
 impl Fixture {
     async fn new(coordinator: Arc<dyn AgentCoordinator>) -> Self {
         let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+        Self::with_storage(coordinator, storage).await
+    }
+
+    async fn with_storage(
+        coordinator: Arc<dyn AgentCoordinator>,
+        storage: Arc<SqliteStorage>,
+    ) -> Self {
         let (service, product, journal) = test_application_with_worker_storage(
             Arc::new(TestAgentExecution {
                 mode: TestAgentExecutionMode::Accepted,
@@ -232,6 +239,111 @@ impl Fixture {
             .unwrap();
         assert!(events.events.is_empty());
         assert_eq!(events.next_cursor.generation, 1);
+    }
+}
+
+#[tokio::test]
+async fn timeline_reads_do_not_wait_for_pending_settlement_writes() {
+    for with_active_turn in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("product.db");
+        let storage = Arc::new(SqliteStorage::new(path.to_str().unwrap()).await.unwrap());
+        let fixture = Fixture::with_storage(coordinator(), storage.clone()).await;
+        let source = fixture.finished_source("pending-timeline-settlement").await;
+        fixture.project(&source).await;
+        if with_active_turn {
+            let AgentExecutionCommand::Run { mut params } = source.command.clone() else {
+                unreachable!("the fixture only admits ordinary Turns");
+            };
+            params.context.turn_id = "active-follow-up".into();
+            let identity = params.context.identity();
+            params.input = crate::turn::completed_agent_user_input(
+                &identity.turn_id,
+                "active-input",
+                crate::test_support::test_user_input("follow-up work"),
+                1_700_000_002,
+            )
+            .unwrap();
+            let events = crate::test_support::canonical_user_admission(
+                identity.clone(),
+                params.input.clone(),
+                1,
+                true,
+            );
+            let mut reducer = talos_agent::AgentEventReducer::new(identity);
+            for event in &events {
+                reducer.apply(event.clone()).unwrap();
+            }
+            fixture
+                .journal
+                .admit(
+                    &source.scope,
+                    &AgentExecutionCommand::Run { params },
+                    events,
+                    &reducer.checkpoint(),
+                )
+                .await
+                .unwrap();
+            fixture.project(&source).await;
+        }
+        let mut writer = storage.pool().acquire().await.unwrap();
+        sqlx::query("BEGIN IMMEDIATE")
+            .execute(&mut *writer)
+            .await
+            .unwrap();
+
+        let reads = tokio::time::timeout(Duration::from_secs(2), async {
+            let subscription = fixture
+                .service
+                .open_timeline_subscription(
+                    &fixture.actor,
+                    talos_types::SubscribeTimelineRequest {
+                        session_id: source.identity.session_id.clone(),
+                        turn_id: None,
+                        since_event_id: None,
+                        replay_limit: Some(20),
+                        close_when_idle: None,
+                        close_on_terminal: None,
+                    },
+                )
+                .await
+                .unwrap();
+            let history = fixture
+                .service
+                .recover_timeline(
+                    &fixture.actor,
+                    talos_types::RecoverTimelineRequest {
+                        session_id: source.identity.session_id.clone(),
+                        after_event_id: None,
+                        replay_limit: Some(20),
+                    },
+                )
+                .await
+                .unwrap();
+            (subscription.replay, history)
+        })
+        .await;
+        sqlx::query("ROLLBACK").execute(&mut *writer).await.unwrap();
+        drop(writer);
+        let (replay, history) = reads.expect("Timeline reads waited for settlement writes");
+        assert_eq!(replay, history.replay);
+        assert!(history.replay.events.iter().any(|event| matches!(
+            &event.event,
+            talos_agent_api::TimelineEventPayload::Agent(event)
+                if matches!(event.payload, CanonicalAgentEventPayload::TurnCompleted(_))
+        )));
+        assert_eq!(fixture.usage(&source.identity.session_id).await, (0, 0));
+
+        fixture.service.reconcile_worker_events().await.unwrap();
+        assert!(fixture
+            .product
+            .pending_worker_settlements(&source.identity.session_id)
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
+        fixture.service.reconcile_worker_events().await.unwrap();
+        assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
     }
 }
 

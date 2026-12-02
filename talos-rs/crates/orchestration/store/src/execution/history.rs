@@ -1,18 +1,24 @@
-use talos_agent_api::{AgentMessage, AgentMessageBlockContent, AgentRunMetrics, AgentTurnRef};
+use talos_agent_api::{
+    AgentEventPayload, AgentMessage, AgentMessageBlockContent, AgentRunMetrics, AgentTurnRef,
+};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
+use super::turn::RecordRange;
 use super::{database_error, decode, WorkerExecutionStore};
 
 // Only metadata enters the window sort. Completed bodies are joined after the
 // byte/record boundary is known. An admitted completed input may have no start.
-const MESSAGE_FACTS: &str = "WITH starts AS (
-    SELECT json_extract(event_json,'$.payload.data.message.messageId') AS message_id,min(event_offset) AS creation_offset
-    FROM agent_events WHERE session_id=? AND turn_id=? AND generation=(SELECT generation FROM sessions WHERE session_id=?) AND json_extract(event_json,'$.payload.type')='messageStarted' GROUP BY message_id
+pub(super) const MESSAGE_FACTS: &str = "WITH matching AS (
+    SELECT event_offset,body_offset,body_bytes,event_kind,message_id,message_role,has_title_text
+    FROM agent_events WHERE session_id=? AND turn_id=? AND generation=? AND message_id IS NOT NULL
+), starts AS (
+    SELECT message_id,min(event_offset) AS creation_offset
+    FROM matching WHERE event_kind='messageStarted' GROUP BY message_id
 ), facts AS (
-    SELECT e.event_offset,length(CAST(e.event_json AS BLOB)) AS bytes,COALESCE(starts.creation_offset,e.event_offset) AS message_position,
-        json_extract(e.event_json,'$.payload.data.messageId') AS message_id,json_extract(e.event_json,'$.payload.data.role') AS role
-    FROM agent_events e LEFT JOIN starts ON starts.message_id=json_extract(e.event_json,'$.payload.data.messageId')
-    WHERE e.session_id=? AND e.turn_id=? AND e.generation=(SELECT generation FROM sessions WHERE session_id=?) AND json_extract(e.event_json,'$.payload.type')='messageCompleted'
+    SELECT e.event_offset,e.body_offset,e.body_bytes,COALESCE(starts.creation_offset,e.event_offset) AS message_position,
+        e.message_role AS role,e.has_title_text
+    FROM matching e LEFT JOIN starts ON starts.message_id=e.message_id
+    WHERE e.event_kind='messageCompleted'
 )";
 
 /// A bounded canonical message window with its contiguous local execution coverage.
@@ -35,21 +41,20 @@ impl WorkerExecutionStore {
         limit: usize,
         byte_budget: usize,
     ) -> TalosResult<ExecutionHistoryMessages> {
+        let _reader = self.session_gate(&identity.session_id)?.read_owned().await;
+        let generation = self.current_generation(&identity.session_id).await?;
         let limit = limit.clamp(1, 128);
         let direction = if after.is_some() { "ASC" } else { "DESC" };
         let query = format!("{MESSAGE_FACTS}, candidates AS (
             SELECT * FROM facts WHERE message_position>? ORDER BY message_position {direction} LIMIT ?
         ), bounded AS (
-            SELECT *,row_number() OVER (ORDER BY message_position {direction}) AS position,sum(bytes) OVER (ORDER BY message_position {direction}) AS total FROM candidates
-        ) SELECT message_position,CASE WHEN position<=? AND bytes<=? AND total<=? THEN json_extract(body.event_json,'$.payload.data') END,bytes
-          FROM bounded JOIN agent_events body ON body.event_offset=bounded.event_offset ORDER BY message_position {direction}");
-        let rows: Vec<(i64, Option<String>, i64)> = sqlx::query_as(&query)
+            SELECT *,row_number() OVER (ORDER BY message_position {direction}) AS position,sum(body_bytes) OVER (ORDER BY message_position {direction}) AS total FROM candidates
+        ) SELECT message_position,CASE WHEN position<=? AND body_bytes<=? AND total<=? THEN body_offset END,body_bytes
+          FROM bounded ORDER BY message_position {direction}");
+        let rows: Vec<(i64, Option<i64>, i64)> = sqlx::query_as(&query)
             .bind(&identity.session_id)
             .bind(&identity.turn_id)
-            .bind(&identity.session_id)
-            .bind(&identity.session_id)
-            .bind(&identity.turn_id)
-            .bind(&identity.session_id)
+            .bind(generation as i64)
             .bind(after.unwrap_or_default())
             .bind((limit + 1) as i64)
             .bind(limit as i64)
@@ -66,6 +71,8 @@ impl WorkerExecutionStore {
             has_more: false,
             bytes: 0,
         };
+        let mut positions = Vec::new();
+        let mut ranges = Vec::new();
         for (index, (position, body, bytes)) in rows.into_iter().enumerate() {
             if index == limit {
                 page.has_more = true;
@@ -74,16 +81,22 @@ impl WorkerExecutionStore {
             if bytes as usize > agent_protocol::MAX_EXECUTION_EVENT_BYTES {
                 return Err(history_limit());
             }
-            let Some(body) = body else {
+            let Some(offset) = body else {
                 page.has_more = true;
                 break;
             };
-            let message: AgentMessage = decode(&body)?;
+            ranges.push(RecordRange { offset, bytes });
+            positions.push(position);
+            page.bytes += bytes as usize;
+        }
+        let messages = self
+            .read_history_messages(identity, generation, ranges)
+            .await?;
+        for (position, message) in positions.into_iter().zip(messages) {
             page.message_event_sequences
                 .push((message.message_id.clone(), position));
             page.messages.push(message);
             page.covered_until_event_seq = page.covered_until_event_seq.max(position);
-            page.bytes += bytes as usize;
         }
         if after.is_none() {
             page.messages.reverse();
@@ -92,7 +105,7 @@ impl WorkerExecutionStore {
         if page.messages.is_empty() && page.has_more {
             return Err(history_limit());
         }
-        self.history_companions(identity, &mut page, byte_budget, after)
+        self.history_companions(identity, generation, &mut page, byte_budget, after)
             .await?;
         Ok(page)
     }
@@ -100,6 +113,7 @@ impl WorkerExecutionStore {
     async fn history_companions(
         &self,
         identity: &AgentTurnRef,
+        generation: u64,
         page: &mut ExecutionHistoryMessages,
         byte_budget: usize,
         after: Option<i64>,
@@ -131,22 +145,23 @@ impl WorkerExecutionStore {
                     )
                 })
         });
+        if !needs_user && call_ids.is_empty() {
+            return Ok(());
+        }
         let query = format!("{MESSAGE_FACTS}, candidates AS (
-            SELECT facts.* FROM facts JOIN agent_events body ON body.event_offset=facts.event_offset
+            SELECT facts.* FROM facts
             WHERE message_position<? AND ((? AND message_position=(SELECT max(message_position) FROM facts WHERE role='user' AND message_position<?))
-                OR EXISTS (SELECT 1 FROM json_each(body.event_json,'$.payload.data.blocks') block JOIN json_each(?) required ON json_extract(block.value,'$.content.data.callId')=required.value WHERE json_extract(block.value,'$.content.type')='toolCall'))
+                OR EXISTS (SELECT 1 FROM agent_event_tools tool JOIN json_each(?) required ON tool.call_id=required.value
+                    WHERE tool.event_offset=facts.event_offset AND tool.is_result=0))
             ORDER BY message_position DESC LIMIT 129
         ), bounded AS (
-            SELECT *,row_number() OVER (ORDER BY message_position DESC) AS position,sum(bytes) OVER (ORDER BY message_position DESC) AS total FROM candidates
-        ) SELECT message_position,CASE WHEN position<=128 AND bytes<=? AND total<=? THEN json_extract(body.event_json,'$.payload.data') END,bytes
-          FROM bounded JOIN agent_events body ON body.event_offset=bounded.event_offset ORDER BY message_position");
-        let rows: Vec<(i64, Option<String>, i64)> = sqlx::query_as(&query)
+            SELECT *,row_number() OVER (ORDER BY message_position DESC) AS position,sum(body_bytes) OVER (ORDER BY message_position DESC) AS total FROM candidates
+        ) SELECT message_position,CASE WHEN position<=128 AND body_bytes<=? AND total<=? THEN body_offset END,body_bytes
+          FROM bounded ORDER BY message_position");
+        let rows: Vec<(i64, Option<i64>, i64)> = sqlx::query_as(&query)
             .bind(&identity.session_id)
             .bind(&identity.turn_id)
-            .bind(&identity.session_id)
-            .bind(&identity.session_id)
-            .bind(&identity.turn_id)
-            .bind(&identity.session_id)
+            .bind(generation as i64)
             .bind(first)
             .bind(needs_user)
             .bind(first)
@@ -159,15 +174,24 @@ impl WorkerExecutionStore {
         if rows.len() > 128 {
             return Err(history_limit());
         }
-        let mut companions = Vec::new();
-        for (_, body, bytes) in rows {
-            let mut message: AgentMessage = decode(&body.ok_or_else(history_limit)?)?;
+        let ranges = rows
+            .into_iter()
+            .map(|(_, offset, bytes)| {
+                page.bytes += bytes as usize;
+                Ok(RecordRange {
+                    offset: offset.ok_or_else(history_limit)?,
+                    bytes,
+                })
+            })
+            .collect::<TalosResult<Vec<_>>>()?;
+        let mut companions = self
+            .read_history_messages(identity, generation, ranges)
+            .await?;
+        for message in &mut companions {
             if after.is_some() && !matches!(message.role, talos_agent_api::AgentMessageRole::User) {
                 // Retain the matched invocation without repeating consumed text.
                 message.blocks.retain(|block| matches!(&block.content, AgentMessageBlockContent::ToolCall(call) if call_ids.contains(&call.call_id.as_str())));
             }
-            page.bytes += bytes as usize;
-            companions.push(message);
         }
         companions.append(&mut page.messages);
         page.messages = companions;
@@ -181,14 +205,34 @@ impl WorkerExecutionStore {
         identity: &AgentTurnRef,
         tool_names: &[&str],
     ) -> TalosResult<bool> {
-        let exists: i64 = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM agent_events e,json_each(e.event_json,'$.payload.data.blocks') block WHERE e.session_id=? AND e.turn_id=? AND e.generation=(SELECT generation FROM sessions WHERE session_id=?) AND json_extract(e.event_json,'$.payload.type')='messageCompleted' AND json_extract(block.value,'$.content.type')='toolResult' AND json_extract(block.value,'$.content.data.isError')=0 AND json_extract(block.value,'$.content.data.toolName') IN (SELECT value FROM json_each(?)))")
+        let exists: i64 = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM agent_events e JOIN agent_event_tools tool ON tool.event_offset=e.event_offset
+            WHERE e.session_id=? AND e.turn_id=? AND e.generation=(SELECT generation FROM sessions WHERE session_id=?)
+              AND tool.successful_tool_name IN (SELECT value FROM json_each(?)))")
             .bind(&identity.session_id).bind(&identity.turn_id).bind(&identity.session_id).bind(super::encode(&tool_names)?).fetch_one(&self.pool).await.map_err(database_error)?;
         Ok(exists != 0)
     }
 
+    pub(super) async fn read_history_messages(
+        &self,
+        identity: &AgentTurnRef,
+        generation: u64,
+        ranges: Vec<RecordRange>,
+    ) -> TalosResult<Vec<AgentMessage>> {
+        self.read_turn_events(&identity.session_id, generation, ranges)
+            .await?
+            .into_iter()
+            .map(|event| match event.payload {
+                AgentEventPayload::MessageCompleted(message) => Ok(message),
+                _ => Err(TalosError::internal(
+                    "Worker message index references another record kind.",
+                )),
+            })
+            .collect()
+    }
+
     /// Metrics are bounded independently from the potentially large message list.
     pub async fn history_metrics(&self, identity: &AgentTurnRef) -> TalosResult<AgentRunMetrics> {
-        let row: Option<(Option<String>,)> = sqlx::query_as("SELECT CASE WHEN length(CAST(json_extract(checkpoint_json,'$.metrics') AS BLOB))<=? THEN json_extract(checkpoint_json,'$.metrics') END FROM turn_checkpoints WHERE session_id=? AND turn_id=? AND generation=(SELECT generation FROM sessions WHERE session_id=?)")
+        let row: Option<(Option<String>,)> = sqlx::query_as("SELECT CASE WHEN length(CAST(metrics_json AS BLOB))<=? THEN metrics_json END FROM turn_checkpoints WHERE session_id=? AND turn_id=? AND generation=(SELECT generation FROM sessions WHERE session_id=?)")
             .bind(agent_protocol::MAX_EXECUTION_EVENT_BYTES as i64).bind(&identity.session_id)
             .bind(&identity.turn_id).bind(&identity.session_id).fetch_optional(&self.pool).await.map_err(database_error)?;
         let (body,) =

@@ -187,6 +187,7 @@ function buildTurnBlocks({ identity, messages, metrics, notices, precedingNotice
   }
   if (timeline) {
     timeline.metrics = metrics;
+    if (!live) timeline.completedTurnId = identity.turnId;
     if (timeline.error || timeline.items.length > 0 || hasMetrics(metrics)) {
       blocks.push(timeline);
     }
@@ -196,6 +197,7 @@ function buildTurnBlocks({ identity, messages, metrics, notices, precedingNotice
         ? `timeline-${identity.sessionId}-${identity.turnId}-${segmentMessageId}`
         : `timeline-${identity.sessionId}-${identity.turnId}`,
       kind: "timeline",
+      ...(!live ? { completedTurnId: identity.turnId } : {}),
       items: [],
       metrics,
       live,

@@ -1,0 +1,72 @@
+use sha2::{Digest, Sha256};
+use talos_error::ErrorCode;
+use talos_types::SessionForkRequest;
+
+use super::*;
+
+impl TalosService {
+    /// Extend the caller's completed conversation in an independently owned Session.
+    pub async fn fork_session(
+        &self,
+        actor: &Actor,
+        request: SessionForkRequest,
+    ) -> ServiceResult<SessionInfo> {
+        if request.session_id.trim().is_empty()
+            || request.at_turn_id.trim().is_empty()
+            || request.request_id.trim().is_empty()
+            || request.request_id.len() > 256
+        {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Fork requires a source Session, a terminal Turn and a bounded request ID.",
+            ));
+        }
+        let key = serde_json::to_vec(&(&actor.user_id, &request.session_id, &request.request_id))
+            .map_err(|error| {
+            TalosError::internal_with_source("Encode Session Fork identity.", error)
+        })?;
+        let hash = Sha256::digest(key);
+        let id = uuid::Builder::from_custom_bytes(hash[..16].try_into().expect("SHA-256 prefix"))
+            .into_uuid()
+            .to_string();
+        let _fork = self
+            .execution_gate
+            .for_node(&format!("fork:{id}"))
+            .write_owned()
+            .await;
+        let child_exists = self.sessions.load_record(&id).await?.is_some();
+        let binding_id = if child_exists {
+            &id
+        } else {
+            &request.session_id
+        };
+        let binding = self.access.load_session(actor, binding_id).await?;
+        if binding.session_kind != talos_types::SessionKind::Standard {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Fork is available for standard Sessions only.",
+            ));
+        }
+        self.sessions
+            .ensure_execution_supported(&binding.id)
+            .await?;
+        self.sessions
+            .ensure_execution_product_binding(&binding)
+            .await?;
+        self.connect_selected_computer(actor, &binding.execution_node_id)
+            .await?;
+        let _child = self.turns.pin_session(&id)?;
+        let (child, cutoff) = self
+            .sessions
+            .publish_fork_worker_copy(
+                &binding,
+                &request.session_id,
+                child_exists,
+                &id,
+                request.at_turn_id,
+            )
+            .await?;
+        self.turns.project_fork_history(&child, cutoff).await?;
+        self.get_session(actor, &id).await
+    }
+}

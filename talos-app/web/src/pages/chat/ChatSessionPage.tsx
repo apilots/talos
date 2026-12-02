@@ -27,6 +27,7 @@ import { sessionMessageSendPolicyOptions } from "@/shared/api/session-message-se
 import { isDesktopRuntime } from "@/shared/api/desktop-client";
 import { isServiceUnavailable } from "@/shared/api/is-service-unavailable";
 import { AttachmentSessionContext } from "@/shared/api/attachment-session";
+import { ForkTurnAction } from "./ForkTurnAction";
 import { ChatSessionTimeline } from "./ChatSessionTimeline";
 import { ChatTurnNavigation } from "./ChatTurnNavigation";
 import { useChatSessionAutoScroll } from "./useChatSessionAutoScroll";
@@ -190,6 +191,9 @@ export function ChatSessionContent({ sessionId, talo }: {
             autoScroll.preserveHistoryPosition();
             void sessionHistoryQuery.fetchNextPage();
           }}
+          renderTurnActions={session?.sessionKind === "standard"
+            ? (turnId) => <ForkTurnAction key={turnId} sessionId={sessionId} turnId={turnId} computerId={nodeId} />
+            : undefined}
           canRetryResponse={canRetryResponse}
           contentRef={autoScroll.contentRef}
           endRef={autoScroll.endRef}

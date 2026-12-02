@@ -388,6 +388,10 @@ export class AppServerClient {
     return this.clearSession({ sessionId });
   }
 
+  forkSession(params: AppProtocol.SessionForkRequest): Promise<AppProtocol.SessionInfo> {
+    return this.transport.request("session/fork", params);
+  }
+
   rebuildSessionView(params: AppProtocol.SessionRebuildViewRequest): Promise<SessionRebuildViewResponse> {
     return this.transport.request("session/rebuildView", params);
   }

@@ -6877,6 +6877,7 @@ dependencies = [
 name = "talos-upgrade"
 version = "0.1.20-SNAPSHOT"
 dependencies = [
+ "agent-protocol",
  "chrono",
  "semver",
  "serde",

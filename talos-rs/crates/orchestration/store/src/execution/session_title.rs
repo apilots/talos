@@ -1,6 +1,7 @@
 //! Retained title execution facts, scoped to the local successful Turn generation.
-use super::*;
+use super::{history::MESSAGE_FACTS, turn::RecordRange, *};
 use agent_protocol::{AgentSessionTitleParams, AgentSessionTitleResult};
+use talos_agent_api::{AgentEventPayload, AgentMessageBlockContent, AgentUserContent};
 
 #[derive(serde::Serialize)]
 pub struct ExecutionTitleText {
@@ -15,40 +16,59 @@ impl WorkerExecutionStore {
         &self,
         params: &AgentSessionTitleParams,
     ) -> TalosResult<ExecutionTitleText> {
+        let _reader = self
+            .session_gate(&params.session.session_id)?
+            .read_owned()
+            .await;
         let mut tx = self.pool.begin().await.map_err(database_error)?;
-        Self::title_generation(&mut tx, params).await?;
+        let generation = Self::title_generation(&mut tx, params).await?;
 
-        let rows: Vec<(String, String)> = sqlx::query_as(r#"
-            WITH starts AS (
-                SELECT json_extract(event_json,'$.payload.data.message.messageId') AS message_id,min(event_offset) AS position
-                FROM agent_events WHERE session_id=? AND turn_id=? AND generation=(SELECT generation FROM sessions WHERE session_id=?)
-                    AND json_extract(event_json,'$.payload.type')='messageStarted' GROUP BY message_id
-            ), blocks AS (
-                SELECT coalesce(starts.position,e.event_offset) AS position,CAST(b.key AS INTEGER) AS block_position,
-                    json_extract(b.value,'$.content.type') AS kind,substr(json_extract(b.value,'$.content.data.text'),1,400) AS text
-                FROM agent_events e LEFT JOIN starts ON starts.message_id=json_extract(e.event_json,'$.payload.data.messageId'),
-                    json_each(e.event_json,'$.payload.data.blocks') b
-                WHERE e.session_id=? AND e.turn_id=? AND e.generation=(SELECT generation FROM sessions WHERE session_id=?)
-                    AND json_extract(e.event_json,'$.payload.type')='messageCompleted'
-                    AND (json_extract(b.value,'$.content.type')='assistantText' OR
-                        (json_extract(b.value,'$.content.type')='userContent' AND json_extract(b.value,'$.content.data.type')='text'))
-            ), prefixes AS (
-                SELECT *,coalesce(sum(length(text)) OVER (PARTITION BY kind ORDER BY position,block_position ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) AS preceding
-                FROM blocks
-            ) SELECT kind,substr(text,1,400-preceding) FROM prefixes WHERE preceding<400 AND length(text)>0 ORDER BY position,block_position
-        "#)
-            .bind(&params.session.session_id).bind(&params.identity.turn_id).bind(&params.session.session_id)
-            .bind(&params.session.session_id).bind(&params.identity.turn_id).bind(&params.session.session_id)
-            .fetch_all(&mut *tx).await.map_err(database_error)?;
+        let query = format!("{MESSAGE_FACTS}
+            SELECT body_offset,body_bytes FROM facts WHERE has_title_text=1 ORDER BY message_position");
+        let ranges: Vec<(i64, i64)> = sqlx::query_as(&query)
+            .bind(&params.session.session_id)
+            .bind(&params.identity.turn_id)
+            .bind(generation as i64)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(database_error)?;
+        tx.commit().await.map_err(database_error)?;
         let mut input = ExecutionTitleText {
             user_message: String::new(),
             assistant_response: String::new(),
         };
-        for (kind, text) in rows {
-            if kind == "userContent" {
-                input.user_message.push_str(&text);
-            } else {
-                input.assistant_response.push_str(&text);
+        for (offset, bytes) in ranges {
+            let record = self
+                .read_turn_event(
+                    &params.session.session_id,
+                    generation,
+                    RecordRange { offset, bytes },
+                )
+                .await?;
+            let AgentEventPayload::MessageCompleted(message) = record.payload else {
+                return Err(TalosError::internal(
+                    "Worker title index references another record kind.",
+                ));
+            };
+            for block in message.blocks {
+                let (target, text) = match block.content {
+                    AgentMessageBlockContent::AssistantText(value) => {
+                        (&mut input.assistant_response, value.text)
+                    }
+                    AgentMessageBlockContent::UserContent(AgentUserContent::Text { text }) => {
+                        (&mut input.user_message, text)
+                    }
+                    _ => continue,
+                };
+                target.extend(
+                    text.chars()
+                        .take(400usize.saturating_sub(target.chars().count())),
+                );
+            }
+            if input.user_message.chars().count() == 400
+                && input.assistant_response.chars().count() == 400
+            {
+                break;
             }
         }
         Ok(input)
@@ -62,7 +82,7 @@ impl WorkerExecutionStore {
             return Err(conflict());
         }
         let (generation, _) = Self::binding(tx, &params.session).await?;
-        let completed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_events e JOIN sessions s ON s.session_id=e.session_id AND s.generation=e.generation WHERE e.session_id=? AND e.turn_id=? AND s.retired=0 AND json_extract(e.event_json,'$.payload.type')='turnCompleted' AND e.settlement_json IS NOT NULL")
+        let completed: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM agent_events e JOIN sessions s ON s.session_id=e.session_id AND s.generation=e.generation WHERE e.session_id=? AND e.turn_id=? AND s.retired=0 AND e.event_kind='turnCompleted' AND e.settlement_json IS NOT NULL")
             .bind(&params.session.session_id).bind(&params.identity.turn_id).fetch_one(&mut **tx).await.map_err(database_error)?;
         if completed != 1 {
             return Err(conflict());

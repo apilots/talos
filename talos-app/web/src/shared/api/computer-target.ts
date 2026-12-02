@@ -61,6 +61,7 @@ export function bindComputerTarget(
           const response = await client.sessions.compact(request);
           return { ...response, session: productComputerRecord(response.session, nodeId) };
         },
+        fork: async request => productComputerRecord(await client.sessions.fork(request), nodeId),
         clear: async request => {
           const response = await client.sessions.clear(request);
           return { ...response, session: productComputerRecord(response.session, nodeId) };

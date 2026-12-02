@@ -71,7 +71,7 @@ impl AgentEventReducer {
         self.checkpoint.last_sequence.saturating_add(1)
     }
 
-    pub(crate) fn identity(&self) -> &AgentTurnRef {
+    pub fn identity(&self) -> &AgentTurnRef {
         &self.identity
     }
 
@@ -117,7 +117,7 @@ impl AgentEventReducer {
         self.checkpoint.clone()
     }
 
-    pub(crate) fn metrics(&self) -> AgentRunMetrics {
+    pub fn metrics(&self) -> AgentRunMetrics {
         self.checkpoint.metrics.clone()
     }
 
@@ -198,7 +198,7 @@ impl AgentEventReducer {
         Ok(events)
     }
 
-    pub(crate) fn completed_block_snapshot(
+    pub fn completed_block_snapshot(
         &self,
         message_id: &str,
         block_id: &str,
@@ -233,7 +233,7 @@ impl AgentEventReducer {
         Ok(completed)
     }
 
-    pub(crate) fn completed_message_snapshot(
+    pub fn completed_message_snapshot(
         &self,
         message_id: &str,
         status: AgentMessageStatus,
