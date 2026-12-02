@@ -131,6 +131,7 @@ function buildTurnBlocks({ identity, messages, metrics, notices, precedingNotice
       blocks.push({
         id: `user-${identity.turnId}-${message.messageId}`,
         kind: "user",
+        turnId: identity.turnId,
         createdAt: message.createdAt,
         ...(automationInput?.messageId === message.messageId ? { automationOrigin: automationInput.origin } : {}),
         ...input,

@@ -60,6 +60,7 @@ export type ChatRenderBlock =
   | {
       id: string;
       kind: "user";
+      turnId?: string;
       activationMode?: import("@talos/sdk-browser").AutomationMode;
       automationOrigin?: import("@talos/sdk-browser").AutomationTurnOrigin;
       createdAt?: number;
