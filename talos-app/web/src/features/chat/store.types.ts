@@ -17,7 +17,7 @@ export interface ChatSlice {
   deleteSessionAlias: (sessionId: string) => void;
   setSessionStatus: (sessionId: string, status: SessionUiStatus | undefined) => void;
   resetStream: (sessionId: string) => void;
-  resetLiveResponse: (sessionId: string) => void;
+  resetLiveResponse: (sessionId: string, options?: { clearNotices?: boolean }) => void;
   restoreTurnContent: (sessionId: string, blocks: ChatRenderBlock[], metrics: ChatTurnMetrics) => void;
   upsertNotice: (sessionId: string, eventId: string, notice: import("@talos/sdk-core").AppProtocol.AgentSystemNotice) => void;
   upsertUserInputBlock: (
@@ -92,12 +92,14 @@ export interface ChatSlice {
         StreamSessionState,
         | "isStreaming"
         | "automationInput"
+        | "pendingAutomationInputs" | "pendingPlacementNotices"
         | "activeTurnId"
         | "activeMessageId"
         | "lastEventId"
         | "lastEventSeq"
         | "lastSequence"
         | "connectionState"
+        | "observationConnected"
         | "reconnectAttempt"
         | "showReconnectControls"
         | "activeInput"

@@ -12838,7 +12838,7 @@
           "type": "integer"
         },
         "latestEventId": {
-          "description": "Latest durable Session event, including terminal facts and product notices. Idle clients use changes to refresh history; this is not a history boundary.",
+          "description": "Latest durable Session event, including terminal facts and product notices. Metadata observation only; ordered events update connected clients incrementally. This is not a history replay boundary.",
           "type": [
             "string",
             "null"

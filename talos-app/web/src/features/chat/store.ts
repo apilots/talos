@@ -68,10 +68,11 @@ export function createChatSlice(commit: ChatSliceSetter): ChatSlice {
       set((state) => ({
         streams: {
           ...state.streams,
-          [sessionId]: { isStreaming: false, connectionState: "idle", blocks: [] },
+          [sessionId]: { isStreaming: false, connectionState: "idle", blocks: [],
+            ...(state.streams[sessionId]?.observationConnected ? { observationConnected: true } : {}) },
         },
       })),
-    resetLiveResponse: (sessionId) =>
+    resetLiveResponse: (sessionId, options) =>
       set((state) => {
         const stream = ensureStreamState(state, sessionId);
         return {
@@ -81,7 +82,7 @@ export function createChatSlice(commit: ChatSliceSetter): ChatSlice {
               ...stream,
               isStreaming: false,
               connectionState: "idle",
-              blocks: stream.blocks.filter((block) => block.kind === "notice"),
+              blocks: options?.clearNotices ? [] : stream.blocks.filter((block) => block.kind === "notice"),
               turnMetrics: undefined,
               activeMessageId: undefined,
               pendingUserAction: undefined,

@@ -9,11 +9,11 @@ import {
   type ComposerSessionCommandId,
   useSessionActions,
 } from "@/features/chat";
-import { useAppStore } from "@/shared/store/app-store";
 import type { ReasoningLevel } from "@/shared/types/ui";
 
 interface UseSessionCommandsOptions {
   contextCompaction?: ChatContextCompactionItem;
+  onHistoryCleared?: () => void;
   onCompactionObservationChange?: (active: boolean) => void;
   sessionId: string;
 }
@@ -33,6 +33,7 @@ interface ManualCompactionOperation {
 export function useSessionCommands({
   contextCompaction,
   onCompactionObservationChange,
+  onHistoryCleared,
   sessionId,
 }: UseSessionCommandsOptions) {
   useTranslation("chat");
@@ -41,7 +42,7 @@ export function useSessionCommands({
   const [clearError, setClearError] = useState<ReturnType<typeof userVisibleError>>();
   const [manualCompactionStartingSessionId, setManualCompactionStartingSessionId] = useState<string>();
   const manualCompactionRef = useRef<ManualCompactionOperation | undefined>(undefined);
-  const actions = useSessionActions(sessionId);
+  const actions = useSessionActions(sessionId, onHistoryCleared);
   const activeManualCompaction = contextCompaction?.trigger === "user_requested" &&
     isContextCompactionRunning(contextCompaction)
     ? contextCompaction
@@ -182,7 +183,6 @@ export function useSessionCommands({
     setClearError(undefined);
     try {
       await actions.clear.mutateAsync();
-      useAppStore.getState().resetStream(sessionId);
       setClearConfirmationOpen(false);
       setSettledResponse({ response: { kind: "clear", state: "success" }, sessionId });
     } catch (error) {

@@ -1,5 +1,8 @@
 export const timelineResources = {
   en: {
+    loadOlderHistory: "Load earlier turns",
+    loadingOlderHistory: "Loading earlier turns…",
+    olderHistoryFailed: "Earlier turns could not be loaded. Try again.",
     showEarlierSteps: "Show {{count}} earlier steps",
     timelineShowEarlierActivity: "Show earlier steps",
     timelineToolDetails: "Tool details",
@@ -88,6 +91,9 @@ export const timelineResources = {
     turnNoFinalAnswer: "No final answer yet",
   },
   zh: {
+    loadOlderHistory: "加载更早的轮次",
+    loadingOlderHistory: "正在加载更早的轮次…",
+    olderHistoryFailed: "更早的轮次加载失败，请重试。",
     showEarlierSteps: "显示之前的 {{count}} 个步骤",
     timelineShowEarlierActivity: "显示之前的步骤",
     timelineToolDetails: "工具详情",

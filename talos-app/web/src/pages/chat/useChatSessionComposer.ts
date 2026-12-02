@@ -39,6 +39,7 @@ interface UseChatSessionComposerOptions {
   canSend: boolean;
   stageOfflineAttachments: boolean;
   taloConversation?: boolean;
+  onTurnSubmit?: () => void;
 }
 
 /** Owns session-specific model, project, permission, and command wiring for the Composer. */
@@ -53,6 +54,7 @@ export function useChatSessionComposer({
   canSend,
   stageOfflineAttachments,
   taloConversation = false,
+  onTurnSubmit,
 }: UseChatSessionComposerOptions) {
   const [draftModel, setDraftModel] = useState<ModelRef>();
   const [draftReasoningLevel, setDraftReasoningLevel] = useState<ReasoningLevel>();
@@ -82,6 +84,7 @@ export function useChatSessionComposer({
     sessionId,
   });
   const sessionCommands = useSessionCommands({
+    onHistoryCleared: chat.restartTimeline,
     contextCompaction: chat.contextCompaction,
     onCompactionObservationChange: chat.setCompactionObservationActive,
     sessionId,
@@ -142,7 +145,13 @@ export function useChatSessionComposer({
     inputHistory: chat.inputHistory,
     isCancelling: chat.isCancelling,
     isStreaming: chat.isStreaming,
-    messageQueue: chat.messageQueue,
+    messageQueue: {
+      ...chat.messageQueue,
+      start: async (messageId) => {
+        onTurnSubmit?.();
+        return chat.messageQueue.start(messageId);
+      },
+    },
     models: composerModels,
     onCancel: () => void chat.stopResponse(),
     onCommand: sessionCommands.execute,
@@ -221,6 +230,7 @@ export function useChatSessionComposer({
       const skillSelection = prepared.skillSelection;
       const fileIds = attachments.map((file) => file.fileId);
       const fileOptions = { ...(fileIds.length > 0 ? { fileIds } : {}), ...(skillSelection ? { skillSelection } : {}) };
+      onTurnSubmit?.();
       if (!session) {
         const selectedProject = projectsView.projects.find(
           (entry) => entry.id === selectedProjectId,

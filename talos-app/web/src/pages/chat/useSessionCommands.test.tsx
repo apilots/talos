@@ -11,7 +11,6 @@ import { useSessionCommands } from "./useSessionCommands";
 const mocks = vi.hoisted(() => ({
   clear: vi.fn(),
   compact: vi.fn(),
-  resetStream: vi.fn(),
 }));
 
 vi.mock("@/features/chat", async (importOriginal) => {
@@ -25,15 +24,10 @@ vi.mock("@/features/chat", async (importOriginal) => {
   };
 });
 
-vi.mock("@/shared/store/app-store", () => ({
-  useAppStore: { getState: () => ({ resetStream: mocks.resetStream }) },
-}));
-
 describe("useSessionCommands", () => {
   beforeEach(() => {
     mocks.clear.mockReset().mockResolvedValue(undefined);
     mocks.compact.mockReset().mockResolvedValue(undefined);
-    mocks.resetStream.mockReset();
   });
 
   it("keeps observing until the matching backend compaction reaches a terminal outcome", async () => {
@@ -215,7 +209,6 @@ describe("useSessionCommands", () => {
 
     await act(async () => result.current.confirmClear());
     expect(mocks.clear).toHaveBeenCalledTimes(1);
-    expect(mocks.resetStream).toHaveBeenCalledWith("sess-1");
     expect(result.current.clearConfirmationOpen).toBe(false);
     expect(result.current.response).toEqual({ kind: "clear", state: "success" });
   });
@@ -231,7 +224,6 @@ describe("useSessionCommands", () => {
 
     expect(result.current.clearConfirmationOpen).toBe(true);
     expect(result.current.clearError).toBe("clear failed");
-    expect(mocks.resetStream).not.toHaveBeenCalled();
   });
 
   it("opens and dismisses the structured session status", async () => {

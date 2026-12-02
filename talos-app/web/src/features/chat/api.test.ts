@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   createInitialTurnRequest,
+  getSessionHistory,
   retryTimelineTurn,
   startTimelineTurn,
   subscribeTimelineEvents,
@@ -164,3 +165,12 @@ describe("chat message api", () => {
     });
     expect(updated).toEqual({ id: "sess-1", pinned: true });
   });
+
+ it("returns the newest page without eagerly loading older history", async () => {
+   const page = { data: [], nextCursor: "older-page", lastStableEventId: "ev_9" };
+   const history = vi.fn().mockResolvedValueOnce(page).mockResolvedValue({ ...page, nextCursor: null });
+   setTalosClientFactory(() => ({ sessions: { history } }) as unknown as TalosWebClient);
+   expect(await getSessionHistory("sess-1")).toEqual(page);
+   expect(history).toHaveBeenCalledExactlyOnceWith({ sessionId: "sess-1", cursor: null, limit: 20, sort: "desc" });
+   resetTalosClientFactory();
+ });

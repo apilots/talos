@@ -1,0 +1,48 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { SessionHistoryResponse } from "@talos/sdk-browser";
+import { sessionRouteComputer } from "@/shared/api/session-route";
+import { getSessionHistory } from "../api";
+import { chronological, mergeHistoryPages, refreshSessionHistory, hasHistoryTurn } from "../session-history-pages";
+import { chatKeys, useConnectionKey } from "./chat-query-keys";
+
+export function useSessionHistoryQuery(sessionId: string, enabled = true) {
+  const connectionKey = useConnectionKey();
+  const computerId = sessionRouteComputer(sessionId);
+  const queryClient = useQueryClient();
+  const queryKey = chatKeys.sessionHistory(connectionKey, sessionId, computerId);
+  const query = useQuery({
+    queryKey,
+    queryFn: ({ queryKey: requestedKey }) => refreshSessionHistory(sessionId, computerId, () => queryClient.getQueryData<SessionHistoryResponse>(requestedKey)),
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    enabled: Boolean(sessionId) && enabled,
+    retry: false,
+  });
+  const older = useMutation({
+    mutationFn: (request: { sessionId: string; computerId: string | undefined; cursor: string; history: SessionHistoryResponse; queryKey: typeof queryKey }) =>
+      getSessionHistory(request.sessionId, request.computerId, request.cursor),
+    onSuccess: (page, request) => {
+      queryClient.setQueryData<SessionHistoryResponse>(request.queryKey, current =>
+        current && request.history.data.length > 0 && hasHistoryTurn(current, request.history.data[0].completedEventSeq)
+          ? mergeHistoryPages(current, chronological(page)) : current);
+    },
+  });
+  const olderBoundary = older.variables?.history.data[0]?.completedEventSeq;
+  const ownsOlderRequest = older.variables?.sessionId === sessionId && older.variables.computerId === computerId &&
+    older.variables.queryKey[1] === connectionKey && olderBoundary !== undefined && Boolean(query.data && hasHistoryTurn(query.data, olderBoundary));
+  return {
+    ...query,
+    // Background failures retain the readable tail and must not stop live observation.
+    isSuccess: Boolean(query.data),
+    isFetchedAfterMount: Boolean(query.data),
+    isFetching: query.isFetching || (ownsOlderRequest && older.isPending),
+    isFetchingNextPage: ownsOlderRequest && older.isPending,
+    hasNextPage: Boolean(query.data?.nextCursor),
+    olderPageError: ownsOlderRequest ? older.error : null,
+    fetchNextPage: () => {
+      if (!query.data?.nextCursor || query.isFetching || (ownsOlderRequest && older.isPending)) return;
+      older.mutate({ sessionId, computerId, cursor: query.data.nextCursor, history: query.data, queryKey });
+    },
+  };
+}

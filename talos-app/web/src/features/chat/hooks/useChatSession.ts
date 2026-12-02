@@ -56,6 +56,7 @@ export function useChatSession(
   const {
     contextCompaction,
     retryTimeline,
+    restartTimeline,
     setCompactionObservationActive,
   } = useChatSessionTimelineLifecycle({
     activeTurnQuery,
@@ -95,7 +96,9 @@ export function useChatSession(
 
   useEffect(() => {
     const error = activeTurnQuery.error;
-    if (activeTurn === null && !useAppStore.getState().streams[sessionId]?.isStreaming) {
+    const current = useAppStore.getState().streams[sessionId];
+    if (activeTurn === null && !current?.isStreaming &&
+      (!current?.activeTurnId || activeTurnQuery.data?.latestEventId === current.lastEventId)) {
       clearInactiveTurnSnapshot(sessionId);
       return;
     }
@@ -106,7 +109,7 @@ export function useChatSession(
       return;
     }
     clearInactiveTurnSnapshot(sessionId);
-  }, [activeTurn, activeTurnQuery.error, sessionId]);
+  }, [activeTurn, activeTurnQuery.data?.latestEventId, activeTurnQuery.error, sessionId]);
 
   useEffect(() => {
     const activeMessageId = streamState?.activeMessageId;
@@ -238,6 +241,7 @@ export function useChatSession(
       });
     },
     retryStream: retryTimeline,
+    restartTimeline,
     retryResponse,
     canRetryResponse,
     stopResponse: () => activeTurnId ? stopResponse(activeTurnId) : Promise.resolve(),

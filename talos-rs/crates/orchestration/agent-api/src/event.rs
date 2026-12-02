@@ -145,7 +145,8 @@ pub struct SessionActiveTurnResponse {
     #[ts(type = "number")]
     pub last_completed_event_seq: i64,
     /// Latest durable Session event, including terminal facts and product notices.
-    /// Idle clients use changes to refresh history; this is not a history boundary.
+    /// Metadata observation only; ordered events update connected clients incrementally.
+    /// This is not a history replay boundary.
     pub latest_event_id: Option<String>,
 }
 

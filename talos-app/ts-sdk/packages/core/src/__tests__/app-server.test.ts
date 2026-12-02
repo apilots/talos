@@ -17,6 +17,14 @@ describe("AppServerClient", () => {
     expect(transport.requests).toEqual([{ method: "session/history", params: request }]);
   });
 
+  it("preserves descending history pagination through App Server transport", async () => {
+    const transport = new RecordingTransport();
+    const client = new AppServerClient(transport);
+    const request = { sessionId: "s1", cursor: "history_desc_100_50", limit: 20, sort: "desc" as const };
+    await client.getSessionHistory(request);
+    expect(transport.requests).toEqual([{ method: "session/history", params: request }]);
+  });
+
   it("maps message queue management to the canonical JSON-RPC methods", async () => {
     const transport = new RecordingTransport();
     const client = new AppServerClient(transport);
