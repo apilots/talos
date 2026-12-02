@@ -22,6 +22,7 @@ const apiMocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../api", () => ({
+  getSessionHistory: apiMocks.getSessionHistory,
   getActiveTurn: apiMocks.getActiveTurn,
   subscribeTimelineEvents: apiMocks.subscribeTimelineEvents,
 }));

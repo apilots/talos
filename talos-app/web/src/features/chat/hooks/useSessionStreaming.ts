@@ -59,8 +59,7 @@ export function useSessionStreaming(
     }) => {
       const clientMessageId = createClientMessageId();
       const input = turnUserInput(text, request);
-      const lastEventId = useAppStore.getState().streams[sessionId]?.lastEventId;
-      const lastEventSeq = useAppStore.getState().streams[sessionId]?.lastEventSeq;
+      const { lastEventId, lastEventSeq, pendingPlacementNotices } = useAppStore.getState().streams[sessionId] ?? {};
       resetStream(sessionId);
       if (hasUserInput(input)) {
         setPendingInput(sessionId, { ...input, clientMessageId, phase: "local" });
@@ -71,6 +70,7 @@ export function useSessionStreaming(
         connectionState: "awaiting",
         lastEventId,
         lastEventSeq,
+        pendingPlacementNotices,
         activeInput: input,
         activeClientMessageId: clientMessageId,
       });

@@ -4,6 +4,7 @@ import type {
   SessionInfo,
   UserActionResponse,
   UserPermissionMode,
+  SessionHistoryResponse,
 } from "@talos/sdk-browser";
 
 import {
@@ -14,7 +15,6 @@ import {
   deleteProject,
   deleteSession,
   getActiveTurn,
-  getSessionHistory,
   submitTurnInput,
   getSession,
   listModels,
@@ -24,31 +24,16 @@ import {
   updateSessionModel,
   updateSessionPermissionMode,
 } from "../api";
-import { sessionDetailKey, type SessionDetail } from "@/shared/api/product-queries";
+import { type SessionDetail } from "@/shared/api/product-queries";
+import { chatKeys, useConnectionKey } from "./chat-query-keys";
+export { chatKeys, useConnectionKey } from "./chat-query-keys";
+export { useSessionHistoryQuery } from "./useSessionHistoryQuery";
 import { sessionRouteComputer } from "@/shared/api/session-route";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
 import { useSelectedComputerId, useEnvironmentKey, useProductScope } from "@/features/computers";
 import { normalizeProjects } from "@/shared/store/ui-slice";
 import type { ProjectView } from "@/shared/types/ui";
-
-export const chatKeys = {
-  all: ["talos"] as const,
-  models: (connectionKey: string) => [...chatKeys.all, connectionKey, "models"] as const,
-  sessions: (connectionKey: string) => [...chatKeys.all, connectionKey, "sessions"] as const,
-  projects: (connectionKey: string) => [...chatKeys.all, connectionKey, "projects"] as const,
-  session: sessionDetailKey,
-  activeTurn: (connectionKey: string, sessionId: string, computerId = sessionRouteComputer(sessionId)) =>
-    [...chatKeys.all, connectionKey, "active-turn", sessionId, computerId] as const,
-  sessionHistory: (connectionKey: string, sessionId: string, computerId = sessionRouteComputer(sessionId)) =>
-    [...chatKeys.all, connectionKey, "session-history", sessionId, computerId] as const,
-};
-
-export function useConnectionKey() {
-  return useAppStore((state) =>
-    connectionScope(state.connection),
-  );
-}
 
 export function useModelsQuery(nodeId?: string) {
   const selected = useSelectedComputerId();
@@ -117,25 +102,15 @@ export function useSessionQuery(sessionId: string, enabled = true) {
 }
 
 export function useActiveTurnQuery(sessionId: string, enabled = true) {
+  const observationConnected = useAppStore(state => state.streams[sessionId]?.observationConnected ?? false);
   const connectionKey = useConnectionKey();
   const computerId = sessionRouteComputer(sessionId);
   return useQuery({
     queryKey: chatKeys.activeTurn(connectionKey, sessionId, computerId),
     queryFn: () => getActiveTurn(sessionId, computerId),
     enabled: Boolean(sessionId) && enabled,
-    // Discover queue/remote starts while the idle Session has no event subscription.
-    refetchInterval: 4_000,
-  });
-}
-
-export function useSessionHistoryQuery(sessionId: string, enabled = true) {
-  const connectionKey = useConnectionKey();
-  const computerId = sessionRouteComputer(sessionId);
-  return useQuery({
-    queryKey: chatKeys.sessionHistory(connectionKey, sessionId, computerId),
-    queryFn: () => getSessionHistory(sessionId, computerId),
-    enabled: Boolean(sessionId) && enabled,
-    retry: false,
+    // Poll only while incremental Session observation is unavailable.
+    refetchInterval: observationConnected ? false : 4_000,
   });
 }
 
@@ -289,7 +264,7 @@ export function useDeleteSessionMutation() {
   });
 }
 
-export function useSessionActions(sessionId: string) {
+export function useSessionActions(sessionId: string, onHistoryCleared?: () => void) {
   const connectionKey = useConnectionKey();
   const queryClient = useQueryClient();
   const applySessionResult = async (session: SessionInfo) => {
@@ -298,7 +273,6 @@ export function useSessionActions(sessionId: string) {
       current => current && { ...current, session },
     );
     await queryClient.invalidateQueries({ queryKey: ["talos"], predicate: (query) => query.queryKey.includes("sessions") });
-    await queryClient.invalidateQueries({ queryKey: chatKeys.sessionHistory(connectionKey, sessionId) });
   };
   return {
     cancelTurn: useMutation({
@@ -313,7 +287,15 @@ export function useSessionActions(sessionId: string) {
     }),
     clear: useMutation({
       mutationFn: () => clearSession(sessionId),
-      onSuccess: applySessionResult,
+      onSuccess: async session => {
+        const historyKey = chatKeys.sessionHistory(connectionKey, sessionId);
+        await queryClient.cancelQueries({ queryKey: historyKey });
+        onHistoryCleared?.();
+        useAppStore.getState().resetStream(sessionId);
+        queryClient.setQueryData<SessionHistoryResponse>(historyKey, { data: [], nextCursor: null, lastStableEventId: null });
+        queryClient.setQueryData(chatKeys.activeTurn(connectionKey, sessionId), { activeTurn: null, lastCompletedEventSeq: 0, latestEventId: null });
+        await applySessionResult(session);
+      },
     }),
   };
 }

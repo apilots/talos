@@ -1,6 +1,7 @@
 //! Running Turn reads paired with the exact durable event offset they cover.
 use talos_agent_api::{
-    ActiveTurnSnapshot, ActiveTurnState, SessionActiveTurnResponse, TimelineActiveTurn,
+    ActiveTurnSnapshot, ActiveTurnState, SessionActiveTurnResponse, SystemNoticeContent,
+    TimelineActiveTurn, TimelineEventPayload,
 };
 use talos_error::TalosResult;
 
@@ -35,7 +36,10 @@ impl TimelineEventService {
             });
         };
         Ok(SessionActiveTurnResponse {
-            active_turn: Some(self.read_turn_snapshot(active_turn).await?),
+            active_turn: Some(
+                self.read_turn_snapshot(active_turn, last_completed_event_seq)
+                    .await?,
+            ),
             last_completed_event_seq,
             latest_event_id,
         })
@@ -44,6 +48,7 @@ impl TimelineEventService {
     async fn read_turn_snapshot(
         &self,
         active_turn: TimelineActiveTurn,
+        last_completed_event_seq: i64,
     ) -> TalosResult<ActiveTurnSnapshot> {
         let through = TimelineEventId::from(active_turn.last_event_id.clone()).event_seq()?;
         let (checkpoint, mut pending_input) = self
@@ -52,9 +57,24 @@ impl TimelineEventService {
         if active_turn.state != ActiveTurnState::WaitingForInput {
             pending_input = None;
         }
-        let notices = self
+        let mut notices = self
             .turn_notices(std::slice::from_ref(&active_turn.identity), through)
             .await?;
+        // These placement notices precede the resumable cursor but have no
+        // admitted Turn of their own, so the completed page cannot carry them.
+        let preceding = self
+            .unadmitted_placement_notices(
+                &active_turn.identity.session_id,
+                last_completed_event_seq,
+                through,
+                through,
+            )
+            .await?;
+        notices.extend(preceding.into_iter().filter(|event| {
+            matches!(&event.event, TimelineEventPayload::SystemNotice(notice)
+                if matches!(notice.notice.content, SystemNoticeContent::GitPlacement(_)))
+        }));
+        notices.sort_by_key(|notice| notice.event_seq);
         Ok(ActiveTurnSnapshot {
             active_turn,
             last_sequence: checkpoint.last_sequence,

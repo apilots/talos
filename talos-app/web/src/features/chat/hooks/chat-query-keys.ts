@@ -1,0 +1,22 @@
+import { sessionDetailKey } from "@/shared/api/product-queries";
+import { sessionRouteComputer } from "@/shared/api/session-route";
+import { useAppStore } from "@/shared/store/app-store";
+import { connectionScope } from "@/shared/store/connection-scope";
+
+export const chatKeys = {
+  all: ["talos"] as const,
+  models: (connectionKey: string) => [...chatKeys.all, connectionKey, "models"] as const,
+  sessions: (connectionKey: string) => [...chatKeys.all, connectionKey, "sessions"] as const,
+  projects: (connectionKey: string) => [...chatKeys.all, connectionKey, "projects"] as const,
+  session: sessionDetailKey,
+  activeTurn: (connectionKey: string, sessionId: string, computerId = sessionRouteComputer(sessionId)) =>
+    [...chatKeys.all, connectionKey, "active-turn", sessionId, computerId] as const,
+  sessionHistory: (connectionKey: string, sessionId: string, computerId = sessionRouteComputer(sessionId)) =>
+    [...chatKeys.all, connectionKey, "session-history", sessionId, computerId] as const,
+};
+
+export function useConnectionKey() {
+  return useAppStore((state) =>
+    connectionScope(state.connection),
+  );
+}

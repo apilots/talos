@@ -2,7 +2,7 @@
 import "@testing-library/jest-dom/vitest";
 import "@/shared/i18n/setup";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import type { PropsWithChildren } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AppProtocol, TalosApiError } from "@talos/sdk-browser";
@@ -111,4 +111,16 @@ it("keeps a missing-Goal command failure structured across language changes", as
   expect(apiErrorMessage(visible)).toBe("当前会话没有 Goal。");
   await i18n.changeLanguage("en");
   expect(apiErrorMessage(visible)).toBe("No Goal exists in this chat.");
+});
+
+it("refreshes automation metadata without reloading subscribed history", async () => {
+  install({ read: vi.fn().mockResolvedValue({ sessionId: "s1", goal: null, loops: [] }) });
+  const { Wrapper } = wrapper();
+  const historyRead = vi.fn(() => Promise.resolve(1));
+  const { result } = renderHook(() => {
+    useQuery({ queryKey: ["talos", "scope-a", "session-history", "s1"], queryFn: historyRead, initialData: 0, staleTime: Infinity });
+    return useSessionAutomation("s1", true);
+  }, { wrapper: Wrapper });
+  await act(() => result.current.refresh());
+  expect(historyRead).not.toHaveBeenCalled();
 });

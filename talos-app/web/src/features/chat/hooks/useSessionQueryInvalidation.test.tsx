@@ -20,7 +20,7 @@ it("coalesces activity bursts and refreshes changes arriving during the current 
   });
   const { result } = renderHook(() => {
     const { connectionKey, invalidateSessionQueries } = useSessionQueryInvalidation("session-a");
-    const query = useQuery({ queryKey: chatKeys.sessionHistory(connectionKey, "session-a"),
+    const query = useQuery({ queryKey: chatKeys.activeTurn(connectionKey, "session-a"),
       queryFn: read, initialData: -1, staleTime: Infinity });
     return { invalidateSessionQueries, data: query.data };
   }, { wrapper });
@@ -47,7 +47,7 @@ it("keeps a new Session refresh independent from the previous Session's pending 
   const nextRead = vi.fn(() => Promise.resolve(2));
   const { result, rerender } = renderHook(({ sessionId }) => {
     const invalidation = useSessionQueryInvalidation(sessionId);
-    useQuery({ queryKey: chatKeys.sessionHistory(invalidation.connectionKey, sessionId),
+    useQuery({ queryKey: chatKeys.activeTurn(invalidation.connectionKey, sessionId),
       queryFn: sessionId === "session-a" ? oldRead : nextRead, initialData: 0, staleTime: Infinity });
     return invalidation;
   }, { wrapper, initialProps: { sessionId: "session-a" } });
@@ -58,7 +58,7 @@ it("keeps a new Session refresh independent from the previous Session's pending 
   await act(async () => { await result.current.invalidateSessionQueries(); });
   expect(nextRead).toHaveBeenCalledOnce();
   await act(async () => { release(); await pending; });
-  expect(client.getQueryData(chatKeys.sessionHistory(result.current.connectionKey, "session-b"))).toBe(2);
+  expect(client.getQueryData(chatKeys.activeTurn(result.current.connectionKey, "session-b"))).toBe(2);
 });
 
 it("retains a notification delivered as the final read settles", async () => {
@@ -69,7 +69,7 @@ it("retains a notification delivered as the final read settles", async () => {
   const firstRead = new Promise<void>(resolve => { finish = resolve; });
   const readRevisions: number[] = [];
   vi.spyOn(client, "invalidateQueries").mockImplementation(filters => {
-    if (filters?.queryKey?.[2] !== "session-history") return Promise.resolve();
+    if (filters?.queryKey?.[2] !== "active-turn") return Promise.resolve();
     readRevisions.push(revision);
     return readRevisions.length === 1 ? firstRead : Promise.resolve();
   });
@@ -87,4 +87,17 @@ it("retains a notification delivered as the final read settles", async () => {
     await notification;
   });
   expect(readRevisions).toEqual([0, 1]);
+});
+
+it("refreshes metadata without reloading the subscribed Session history", async () => {
+  const client = new QueryClient();
+  const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
+  const readHistory = vi.fn(() => Promise.resolve(1));
+  const { result } = renderHook(() => {
+    const invalidation = useSessionQueryInvalidation("session-a");
+    useQuery({ queryKey: chatKeys.sessionHistory(invalidation.connectionKey, "session-a"), queryFn: readHistory, initialData: 0, staleTime: Infinity });
+    return invalidation;
+  }, { wrapper });
+  await act(() => result.current.invalidateSessionQueries());
+  expect(readHistory).not.toHaveBeenCalled();
 });

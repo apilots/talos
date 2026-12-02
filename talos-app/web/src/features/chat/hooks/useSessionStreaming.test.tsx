@@ -93,6 +93,31 @@ describe("useSessionStreaming", () => {
     expect(useAppStore.getState().transientStatuses["session-1"]).toBe("error");
   });
 
+  it("retains unassigned placement notices when submitting a new Turn", async () => {
+    const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client }, children);
+    const event = {
+      eventId: "ev_20", eventSeq: 20, persistedAt: 20,
+      event: { type: "systemNotice", data: {
+        identity: { sessionId: "session-1", turnId: "unadmitted" }, occurredAt: 20,
+        notice: { level: "error", content: { type: "gitPlacement", data: {
+          operationId: "placement", action: "branch",
+          status: { kind: "failed", error: { code: "conflict", message: "Placement failed", localization: null } },
+        } } },
+      } },
+    } as const;
+    useAppStore.getState().setStreamMeta("session-1", {
+      lastEventId: event.eventId, lastEventSeq: event.eventSeq, pendingPlacementNotices: [event],
+    });
+    mocks.startTimelineTurn.mockResolvedValue("canonical-input");
+    const { result } = renderHook(() => useSessionStreaming("session-1"), { wrapper });
+    await act(async () => { await result.current.sendText("next question"); });
+    expect(useAppStore.getState().streams["session-1"]).toMatchObject({
+      lastEventId: event.eventId, pendingPlacementNotices: [event],
+    });
+  });
+
   it("leaves the automatically dispatched next Turn owned by its events", async () => {
     const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
     const wrapper = ({ children }: { children: ReactNode }) =>

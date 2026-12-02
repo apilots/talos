@@ -125,6 +125,7 @@ export function ChatSessionContent({ sessionId, talo }: {
     isStreaming,
     sessionId,
     streamError,
+    isLoadingOlderHistory: sessionHistoryQuery.isFetchingNextPage,
   });
 
   const sessionComposer = useChatSessionComposer({
@@ -138,6 +139,7 @@ export function ChatSessionContent({ sessionId, talo }: {
     canSend,
     stageOfflineAttachments,
     taloConversation: Boolean(reservedTalo),
+    onTurnSubmit: autoScroll.followLatest,
   });
 
   if (!sessionId) {
@@ -180,6 +182,14 @@ export function ChatSessionContent({ sessionId, talo }: {
         ) : null}
         <ChatSessionTimeline
           blocks={blocks}
+          hasOlderHistory={sessionHistoryQuery.hasNextPage}
+          isLoadingOlderHistory={sessionHistoryQuery.isFetching}
+          olderHistoryError={sessionHistoryQuery.olderPageError}
+          onLoadOlderHistory={() => {
+            if (sessionHistoryQuery.isFetching || !sessionHistoryQuery.hasNextPage) return;
+            autoScroll.preserveHistoryPosition();
+            void sessionHistoryQuery.fetchNextPage();
+          }}
           canRetryResponse={canRetryResponse}
           contentRef={autoScroll.contentRef}
           endRef={autoScroll.endRef}
@@ -198,7 +208,10 @@ export function ChatSessionContent({ sessionId, talo }: {
               response,
             });
           }}
-          onRetryResponse={retryResponse}
+          onRetryResponse={() => {
+            autoScroll.followLatest();
+            return retryResponse();
+          }}
           onRetryStream={retryStream}
           onScroll={autoScroll.handleScroll}
           onStopResponse={stopResponse}

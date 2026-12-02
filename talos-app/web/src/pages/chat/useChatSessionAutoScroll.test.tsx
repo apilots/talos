@@ -31,7 +31,7 @@ describe("useChatSessionAutoScroll", () => {
     frames.clear();
     act(() => callbacks.forEach(callback => callback(0)));
   }
-  it("follows execution, respects reading history, and follows a newly sent Turn", () => {
+  it("follows execution, respects reading history, and follows an explicit local submission", () => {
     const { result, rerender } = renderHook(
       ({ streaming, blocks }) => useChatSessionAutoScroll({
         blocks, isStreaming: streaming, sessionId: "session-1",
@@ -61,9 +61,47 @@ describe("useChatSessionAutoScroll", () => {
     rerender({ streaming: false, blocks });
     flushFrame();
     expect(viewport.scrollTop).toBe(100);
+    act(() => result.current.followLatest());
     rerender({ streaming: true, blocks: [...blocks] });
     flushFrame();
     expect(viewport.scrollTop).toBe(1200);
+  });
+
+  it("retains the reading anchor when an observed Turn starts during an older-page prepend", () => {
+    const current: ChatRenderBlock = { id: "current", kind: "user", text: "Current", fileIds: [] };
+    const { result, rerender } = renderHook(({ blocks, streaming }) => useChatSessionAutoScroll({
+      blocks, isStreaming: streaming, sessionId: "session",
+    }), { initialProps: { blocks: [current], streaming: false } });
+    const viewport = document.createElement("div");
+    const anchor = document.createElement("div");
+    anchor.dataset.historyAnchor = current.id;
+    viewport.append(anchor);
+    Object.defineProperty(viewport, "scrollHeight", { value: 2000 });
+    Object.defineProperty(viewport, "clientHeight", { value: 400 });
+    let top = 40;
+    vi.spyOn(anchor, "getBoundingClientRect").mockImplementation(() => ({ top }) as DOMRect);
+    result.current.viewportRef.current = viewport;
+    viewport.scrollTop = 30;
+    act(() => { result.current.handleScroll(viewport); result.current.preserveHistoryPosition(); });
+    top = 640;
+    rerender({ blocks: [{ ...current, id: "older" }, current], streaming: true });
+    flushFrame();
+    expect(viewport.scrollTop).toBe(630);
+  });
+
+  it("does not follow an observed Turn start while the reader is away from the bottom", () => {
+    const { result, rerender } = renderHook(({ streaming }) => useChatSessionAutoScroll({
+      blocks: [], isStreaming: streaming, sessionId: "session",
+    }), { initialProps: { streaming: false } });
+    const viewport = document.createElement("div");
+    Object.defineProperty(viewport, "scrollHeight", { value: 2000 });
+    Object.defineProperty(viewport, "clientHeight", { value: 400 });
+    result.current.viewportRef.current = viewport;
+    viewport.scrollTop = 100;
+    act(() => result.current.handleScroll(viewport));
+    rerender({ streaming: true });
+    flushFrame();
+    expect(viewport.scrollTop).toBe(100);
   });
 
   it("coalesces resize and content updates, respects a pending scroll-away, and cancels on switching or unmount", () => {
@@ -105,4 +143,52 @@ describe("useChatSessionAutoScroll", () => {
     view.unmount();
     expect(frames.size).toBe(0);
   });
+});
+
+it("keeps the visible Turn at the same position when older history is prepended", () => {
+  const { result, rerender } = renderHook(({ blocks }) => useChatSessionAutoScroll({ blocks, isStreaming: false, sessionId: "session" }), {
+    initialProps: { blocks: [{ id: "current", kind: "user", text: "Current", fileIds: [] }] as ChatRenderBlock[] },
+  });
+  const viewport = document.createElement("div");
+  const anchor = document.createElement("div");
+  anchor.dataset.historyAnchor = "current";
+  viewport.append(anchor);
+  let top = 40;
+  vi.spyOn(anchor, "getBoundingClientRect").mockImplementation(() => ({ top }) as DOMRect);
+  result.current.viewportRef.current = viewport;
+  viewport.scrollTop = 30;
+  act(() => result.current.preserveHistoryPosition());
+  top = 640;
+  rerender({ blocks: [
+    { id: "older", kind: "user", text: "Older", fileIds: [] },
+    { id: "current", kind: "user", text: "Current", fileIds: [] },
+  ] });
+  expect(viewport.scrollTop).toBe(630);
+});
+
+it("releases the reading anchor when an older-page request fails without prepending", () => {
+  const current: ChatRenderBlock = { id: "current", kind: "user", text: "Current", fileIds: [] };
+  const { result, rerender } = renderHook(({ blocks, loading }) => useChatSessionAutoScroll({
+    blocks, isStreaming: false, sessionId: "session", isLoadingOlderHistory: loading,
+  }), { initialProps: { blocks: [current], loading: false } });
+  const viewport = document.createElement("div");
+  const anchor = document.createElement("div");
+  anchor.dataset.historyAnchor = current.id;
+  viewport.append(anchor);
+  Object.defineProperty(viewport, "scrollHeight", { value: 2000 });
+  Object.defineProperty(viewport, "clientHeight", { value: 400 });
+  let top = 40;
+  vi.spyOn(anchor, "getBoundingClientRect").mockImplementation(() => ({ top }) as DOMRect);
+  const readAnchors = vi.spyOn(viewport, "querySelectorAll");
+  result.current.viewportRef.current = viewport;
+  viewport.scrollTop = 30;
+  act(() => result.current.preserveHistoryPosition());
+  rerender({ blocks: [current], loading: true });
+  rerender({ blocks: [current], loading: false });
+  readAnchors.mockClear();
+  act(() => result.current.handleScroll(viewport));
+  expect(readAnchors).not.toHaveBeenCalled();
+  top = 640;
+  rerender({ blocks: [{ ...current, id: "replacement" }, current], loading: false });
+  expect(viewport.scrollTop).toBe(30);
 });

@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 
 import {
+  chatKeys,
   type useActiveTurnQuery,
   type useSessionHistoryQuery,
 } from "./useChatQueries";
@@ -12,6 +13,8 @@ import {
   isContextCompactionRunning,
   latestContextCompaction,
 } from "../timeline-state";
+import type { SessionHistoryResponse } from "@talos/sdk-browser";
+import { appendHistoryNotice, appendHistoryTurn } from "../session-history-pages";
 import type { StreamSessionState } from "@/shared/types/ui";
 
 interface UseChatSessionTimelineLifecycleOptions {
@@ -33,7 +36,7 @@ export function useChatSessionTimelineLifecycle({
   messageQueue,
 }: UseChatSessionTimelineLifecycleOptions) {
   const [observedMaintenanceSessionId, setObservedMaintenanceSessionId] = useState<string>();
-  const { invalidateSessionQueries } = useSessionQueryInvalidation(sessionId);
+  const { connectionKey, queryClient, invalidateSessionQueries } = useSessionQueryInvalidation(sessionId);
   const history = sessionHistoryQuery.data;
   const activeTurn = activeTurnQuery.data?.activeTurn;
   const streamedTurnIsComplete = history?.data.some((turn) =>
@@ -60,6 +63,20 @@ export function useChatSessionTimelineLifecycle({
     },
     messageQueue,
     {
+      onCompletedTurn: (turn, eventId) => queryClient.setQueryData<SessionHistoryResponse>(chatKeys.sessionHistory(connectionKey, sessionId),
+        current => appendHistoryTurn(current, turn, eventId)),
+      onNotice: event => queryClient.setQueryData<SessionHistoryResponse>(chatKeys.sessionHistory(connectionKey, sessionId),
+        current => appendHistoryNotice(current, event)),
+      onActiveTurnMetadata: snapshot => {
+        const key = chatKeys.sessionHistory(connectionKey, sessionId);
+        const known = queryClient.getQueryData<SessionHistoryResponse>(key)?.data.some(turn => turn.identity.turnId === snapshot.identity.turnId) ?? false;
+        if (known && snapshot.automationInput) {
+          queryClient.setQueryData<SessionHistoryResponse>(key, current => current
+            ? { ...current, data: current.data.map(turn => turn.identity.turnId === snapshot.identity.turnId
+              ? { ...turn, automationInput: snapshot.automationInput ?? turn.automationInput } : turn) } : current);
+        }
+        return known;
+      },
       activeTurnState: activeTurnQuery.data,
       history,
       stableEventSeq: history?.data.at(-1)?.completedEventSeq ?? 0,
@@ -86,6 +103,7 @@ export function useChatSessionTimelineLifecycle({
 
   return {
     contextCompaction,
+    restartTimeline: retryTimeline,
     retryTimeline: activeTurnQuery.error && !streamState?.isStreaming
       ? () => { void activeTurnQuery.refetch(); }
       : retryTimeline,

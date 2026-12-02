@@ -1,7 +1,7 @@
 """JSON-driven single-Turn load acceptance in the production Web UI.
 
-Session content and SSE are explicit contract fixtures; metadata, Computer
-selection and static assets use the real Server. No model or production data.
+Session views and SSE are explicit contract fixtures; Computer selection
+and static assets use the real Server. No model or production data.
 """
 import json
 import os
@@ -25,6 +25,7 @@ REPORT = Path(os.environ['TALOS_SCENARIO_REPORT_DIR'])
 OFFSET = 2_000_000
 SEQUENCE = 1_900_000
 LONG, SHORT = 'json-long-turn', 'json-short-session'
+PAGED = 'json-paged-session'
 
 
 def free_port():
@@ -81,6 +82,10 @@ class Data:
         self.events = []
         self.requests = []
         self.stale = []
+        self.history_requests = []
+        self.paged_events = []
+        self.paged_turns = 60
+        self.fail_older = False
         self.stopped = threading.Event()
         self.refresh()
 
@@ -115,16 +120,17 @@ def event_handler(fixture):
             query = parse_qs(urlparse(self.path).query)
             cursor = query.get('after_event_id', [''])[0]
             idle = urlparse(self.path).path == '/idle'
+            paged = urlparse(self.path).path == '/paged'
             if not idle: fixture.requests.append(cursor)
             after = int(cursor.removeprefix('ev_') or 0)
-            if not idle and after < OFFSET: fixture.stale.append(cursor)
+            if not idle and not paged and after < OFFSET: fixture.stale.append(cursor)
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.send_header('Access-Control-Allow-Origin', '*')
             self.end_headers()
             try:
                 while not fixture.stopped.wait(0.05):
-                    for event in [] if idle else fixture.events:
+                    for event in [] if idle else fixture.paged_events if paged else fixture.events:
                         if event['eventSeq'] <= after: continue
                         raw = json.dumps(event)
                         self.wfile.write(f'event: timeline/message/block/delta\nid: {event["eventId"]}\ndata: {raw}\n\n'.encode())
@@ -136,7 +142,7 @@ def event_handler(fixture):
 
 
 def session(identity, fixture):
-    return dict(id=identity, title='Long JSON session' if identity == LONG else 'Short JSON session',
+    return dict(id=identity, title={LONG: 'Long JSON session', SHORT: 'Short JSON session', PAGED: 'Paged JSON session'}[identity],
         nodeId='embedded', sessionKind='standard', userId='anonymous', sourceType='http', sourceProvider='http',
         modelSelection={'modelRef': {'provider': 'json-fixture', 'id': 'opaque-7f82'}, 'reasoningEffort': None},
         configuredDefaultMode='fullAccess', effectiveMode='fullAccess', createdAt=int(time.time() * 1000) - 10800000,
@@ -148,24 +154,112 @@ def route_content(route, fixture, event_origin):
     parsed = urlparse(route.request.url)
     path = parsed.path
     if path == '/v1/sessions':
-        body = {'sessions': [{**session(identity, fixture), 'hasActiveTurn': identity == LONG} for identity in (LONG, SHORT)]}
-    elif path in (f'/v1/sessions/{LONG}', f'/v1/sessions/{SHORT}'):
+        body = {'sessions': [{**session(identity, fixture), 'hasActiveTurn': identity == LONG} for identity in (LONG, SHORT, PAGED)]}
+    elif path in (f'/v1/sessions/{LONG}', f'/v1/sessions/{SHORT}', f'/v1/sessions/{PAGED}'):
         body = {'session': session(path.rsplit('/', 1)[1], fixture)}
     elif path.endswith('/active-turn'):
         if LONG in path:
             route.fulfill(body=fixture.raw, content_type='application/json'); return
-        body = {'activeTurn': None, 'lastCompletedEventSeq': 0, 'latestEventId': None}
+        body = {'activeTurn': None, 'lastCompletedEventSeq': (605 if fixture.paged_events else 600) if PAGED in path else 0, 'latestEventId': None}
     elif path.endswith('/history'):
         body = {'data': [], 'nextCursor': None, 'lastStableEventId': None}
+        if PAGED in path:
+            query = parse_qs(parsed.query)
+            assert query.get('sort') == ['desc'], query
+            cursor = query.get('cursor', [None])[0]
+            fixture.history_requests.append(cursor)
+            if cursor and fixture.fail_older:
+                fixture.fail_older = False
+                route.fulfill(status=503, json={'status': 'error', 'error': {'code': 'serviceUnavailable', 'message': 'Fixture unavailable', 'localization': None}})
+                return
+            end = int(cursor.removeprefix('older_')) if cursor else fixture.paged_turns
+            limit = int(query.get('limit', ['20'])[0])
+            first = max(0, end - limit)
+            body = {'data': [history_turn(index, fixture) for index in range(end, first, -1)],
+                    'nextCursor': f'older_{first}' if first else None, 'lastStableEventId': f'ev_{end * 10:020d}'}
     elif path.endswith('/events'):
+        if PAGED in path:
+            route.continue_(url=event_origin + '/paged?' + parsed.query); return
         if LONG in path:
             route.continue_(url=event_origin + '/events?' + parsed.query); return
         route.continue_(url=event_origin + '/idle'); return
+    elif path == '/v1/automation/read':
+        body = {'sessionId': route.request.post_data_json['sessionId'], 'goal': None, 'loops': []}
     elif path.startswith('/v1/message-queue/'):
         body = {'revision': 1, 'maxMessages': 100, 'messages': []}
     else:
         route.continue_(); return
     route.fulfill(json={'status': 'success', 'data': body})
+
+
+def history_turn(index, fixture):
+    started = int(time.time()) - 1000 + index
+    turn_id = f'paged-{index}'
+    def message(role, content):
+        return dict(messageId=f'{role}-{index}', turnId=turn_id, role=role, status='completed',
+                    createdAt=started, completedAt=started, blocks=[dict(blockId=f'{role}-{index}', status='completed',
+                    startedAt=started, completedAt=started, content=content)])
+    messages = [message('user', {'type': 'userContent', 'data': {'type': 'text', 'text': f'Question for Turn {index}: inspect the retained history'}}),
+                message('agent', {'type': 'assistantText', 'data': {'phase': 'finalAnswer', 'text': f'Final answer for Turn {index}. ' + 'This result remains available when loading earlier turns. ' * 12}})]
+    return dict(automationInput=None, identity={'sessionId': PAGED, 'turnId': turn_id}, precedingNotices=[], notices=[],
+                completedEventSeq=index * 10, completedAt=started, result={'status': 'completed', 'result': {
+                    'messages': messages, 'metrics': fixture.turn['metrics'], 'completion': {'stopReason': 'endTurn'}}})
+
+
+def finish_paged_turn(fixture):
+    turn = history_turn(61, fixture)
+    messages = turn['result']['result']['messages']
+    payloads = [('turnStarted', {}), ('messageCompleted', messages[0]), ('messageCompleted', messages[1]),
+                ('metricsUpdated', fixture.turn['metrics']), ('turnCompleted', {'stopReason': 'endTurn'})]
+    fixture.paged_events = [dict(eventId=f'ev_{601 + index:020d}', eventSeq=601 + index, persistedAt=1000,
+        event={'type': 'agent', 'data': {'identity': turn['identity'], 'sequence': index + 1,
+               'occurredAt': 1000, 'payload': {'type': kind, 'data': body}}}) for index, (kind, body) in enumerate(payloads)]
+    fixture.paged_turns = 61
+
+
+def paged_history_profile(browser, origin):
+    fixture = Data(0)
+    events = ThreadingHTTPServer(('127.0.0.1', 0), event_handler(fixture))
+    events.daemon_threads = True
+    threading.Thread(target=events.serve_forever, daemon=True).start()
+    context = browser.new_context(viewport={'width': 1280, 'height': 900}, reduced_motion='reduce')
+    context.add_init_script('localStorage.setItem("talos-web-ui",JSON.stringify({state:{locale:"en",uiTheme:"light"},version:0}))')
+    page = context.new_page()
+    page.route('**/v1/**', lambda route: route_content(route, fixture, f'http://127.0.0.1:{events.server_port}'))
+    page.route('https://fonts.googleapis.com/**', lambda route: route.abort())
+    errors = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    try:
+        page.goto(origin + '/sessions/' + PAGED)
+        anchors = page.locator('[data-history-anchor]')
+        expect(anchors).to_have_count(20)
+        assert fixture.history_requests == [None], fixture.history_requests
+        finish_paged_turn(fixture)
+        expect(anchors).to_have_count(21)
+        expect(page.get_by_text('Question for Turn 61: inspect the retained history', exact=True)).to_be_visible()
+
+        viewport = page.locator('[data-history-viewport]')
+        target = page.locator('[data-history-anchor="user-paged-41-user-41"]')
+        fixture.fail_older = True
+        viewport.evaluate('element => { element.scrollTop = 0; }')
+        expect(page.get_by_role('alert').filter(has_text='Earlier turns could not be loaded')).to_be_visible()
+        expect(anchors).to_have_count(21)
+        before = target.bounding_box()['y']
+        page.get_by_role('button', name='Load earlier turns', exact=True).click()
+        expect(anchors).to_have_count(41)
+        assert abs(target.bounding_box()['y'] - before) < 3
+        viewport.evaluate('element => { element.scrollTop = 0; }')
+        expect(anchors).to_have_count(61)
+        expect(page.get_by_role('button', name='Load earlier turns', exact=True)).to_have_count(0)
+        assert not errors, errors
+        assert fixture.requests and fixture.requests[0] == f'ev_{600:020d}', fixture.requests
+        assert fixture.history_requests == [None, 'older_40', 'older_40', 'older_20'], fixture.history_requests
+        result = dict(initialTurns=20, totalTurns=61, requests=fixture.history_requests,
+                      incrementalHistoryReadCount=0, prependPositionPreserved=True, olderFailureRetried=True)
+        REPORT.joinpath('history-paging.json').write_text(json.dumps(result, indent=2))
+        return result
+    finally:
+        fixture.stopped.set(); context.close(); events.shutdown(); events.server_close()
 
 
 def profile(browser, origin, steps):
@@ -298,6 +392,7 @@ def main():
                         '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), headless=True)
                     try:
                         results = []
+                        print(json.dumps(paged_history_profile(browser, origin)), flush=True)
                         for steps in (8, 500, 3000):
                             result = profile(browser, origin, steps)
                             results.append(result)

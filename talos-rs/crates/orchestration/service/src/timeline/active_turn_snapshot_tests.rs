@@ -121,6 +121,44 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn running_snapshot_covers_unadmitted_placement_notices_before_its_cursor() {
+    use talos_agent_api::{
+        AgentSystemNotice, GitPlacementAction, GitPlacementNotice, GitPlacementStatus,
+        SystemNoticeContent, TimelineSystemNotice,
+    };
+    let mut f = Fixture::new().await;
+    let notice = f
+        .service
+        .publish_notice(TimelineSystemNotice {
+            identity: AgentTurnRef::new("session-1", "unadmitted"),
+            occurred_at: 11,
+            notice: AgentSystemNotice {
+                level: talos_types::TalosTimelineNoticeLevel::Error,
+                content: SystemNoticeContent::GitPlacement(GitPlacementNotice {
+                    operation_id: "placement-failure".into(),
+                    action: GitPlacementAction::Branch,
+                    status: GitPlacementStatus::Failed {
+                        error: talos_error::ApiError::new(talos_error::ErrorCode::Conflict),
+                    },
+                }),
+            },
+        })
+        .await
+        .unwrap();
+    f.start_text().await;
+
+    let active = f
+        .service
+        .read_active_turn("session-1")
+        .await
+        .unwrap()
+        .active_turn
+        .unwrap();
+    assert!(notice.event_seq < active.last_event_seq);
+    assert_eq!(active.notices, vec![notice]);
+}
+
+#[tokio::test]
 async fn running_turn_query_returns_content_and_resumes_only_after_its_offset() {
     let mut f = Fixture::new().await;
     f.start_text().await;
@@ -200,7 +238,7 @@ async fn running_turn_read_never_claims_content_after_the_captured_offset() {
     f.text("after").await;
     let snapshot = f
         .service
-        .read_turn_snapshot(captured.clone())
+        .read_turn_snapshot(captured.clone(), 0)
         .await
         .unwrap();
     assert_eq!(snapshot.active_turn, captured);
@@ -242,7 +280,7 @@ async fn completion_after_running_turn_capture_is_delivered_after_its_offset() {
                 .expect("terminal Worker projection")
         })
         .unwrap();
-    let snapshot = f.service.read_turn_snapshot(captured).await.unwrap();
+    let snapshot = f.service.read_turn_snapshot(captured, 0).await.unwrap();
     assert_eq!(snapshot.last_sequence, f.sequence);
     let idle = f.service.read_active_turn("session-1").await.unwrap();
     assert_eq!(idle.active_turn, None);

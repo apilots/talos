@@ -10,7 +10,9 @@ import { connectionScope } from "@/shared/store/connection-scope";
 import { useAppStore } from "@/shared/store/app-store";
 import { chatKeys, useDeleteProjectMutation, useDeleteSessionMutation, useProjectsQuery, useSessionActions, useUpdateSessionModelMutation } from "./useChatQueries";
 
+const storeMocks = vi.hoisted(() => ({ resetStream: vi.fn() }));
 const apiMocks = vi.hoisted(() => ({
+  clearSession: vi.fn<typeof import("../api")["clearSession"]>(),
   compactSession: vi.fn<typeof import("../api")["compactSession"]>(),
   deleteSession: vi.fn<typeof import("../api")["deleteSession"]>(),
   deleteProject: vi.fn<typeof import("../api")["deleteProject"]>(),
@@ -21,6 +23,7 @@ const apiMocks = vi.hoisted(() => ({
 vi.mock("../api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api")>()),
   compactSession: apiMocks.compactSession,
+  clearSession: apiMocks.clearSession,
   deleteSession: apiMocks.deleteSession,
   deleteProject: apiMocks.deleteProject,
   listProjects: apiMocks.listProjects,
@@ -28,8 +31,9 @@ vi.mock("../api", async (importOriginal) => ({
 }));
 
 vi.mock("@/shared/store/app-store", () => ({
-  useAppStore: (selector: (state: Record<string, unknown>) => unknown) =>
+  useAppStore: Object.assign((selector: (state: Record<string, unknown>) => unknown) =>
     selector({ connection: { authToken: "token", userId: "user-1" }, selectedComputers: {} }),
+    { getState: () => ({ resetStream: storeMocks.resetStream }) }),
 }));
 
 function createQueryHarness() {
@@ -262,4 +266,18 @@ describe("metadata deletion completion", () => {
     await act(async () => { await expect(result.current.mutateAsync("retained")).rejects.toThrow("unverified"); });
     expect(queryClient.getQueryData(listKey)).toEqual(previous);
   });
+});
+
+it("clears canonical history and restarts observation before exposing an empty Session", async () => {
+  const { queryClient, wrapper } = createQueryHarness();
+  const restart = vi.fn();
+  const scope = useAppStore(state => connectionScope(state.connection));
+  const historyKey = chatKeys.sessionHistory(scope, "session-1");
+  queryClient.setQueryData(historyKey, { data: ["old"], nextCursor: "old", lastStableEventId: "ev_20" });
+  apiMocks.clearSession.mockResolvedValue({ id: "session-1", messageCount: 0 } as SessionInfo);
+  const { result } = renderHook(() => useSessionActions("session-1", restart), { wrapper });
+  await act(() => result.current.clear.mutateAsync());
+  expect(queryClient.getQueryData(historyKey)).toEqual({ data: [], nextCursor: null, lastStableEventId: null });
+  expect(restart).toHaveBeenCalledOnce();
+  expect(storeMocks.resetStream).toHaveBeenCalledWith("session-1");
 });

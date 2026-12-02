@@ -154,7 +154,8 @@ export type SessionActiveTurnResponse = { activeTurn: ActiveTurnSnapshot | null,
 lastCompletedEventSeq: number,
 /**
  * Latest durable Session event, including terminal facts and product notices.
- * Idle clients use changes to refresh history; this is not a history boundary.
+ * Metadata observation only; ordered events update connected clients incrementally.
+ * This is not a history replay boundary.
  */
 latestEventId: string | null, };
 

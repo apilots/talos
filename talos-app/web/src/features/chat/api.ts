@@ -239,16 +239,9 @@ export async function getActiveTurn(sessionId: string, computerId?: string) {
   return (await getTalosClient(computerId ? { nodeId: computerId, readOnly: true } : { sessionId, readOnly: true })).sessions.activeTurn({ sessionId });
 }
 
-export async function getSessionHistory(sessionId: string, computerId?: string) {
+export async function getSessionHistory(sessionId: string, computerId?: string, cursor: string | null = null) {
   const client = await getTalosClient(computerId ? { nodeId: computerId, readOnly: true } : { sessionId, readOnly: true });
-  const history = await client.sessions.history({ sessionId, cursor: null, limit: null });
-  while (history.nextCursor) {
-    const page = await client.sessions.history({ sessionId, cursor: history.nextCursor, limit: null });
-    history.data.push(...page.data);
-    history.nextCursor = page.nextCursor;
-    history.lastStableEventId = page.lastStableEventId;
-  }
-  return history;
+  return client.sessions.history({ sessionId, cursor, limit: 20, sort: "desc" });
 }
 
 export async function startTimelineTurn(

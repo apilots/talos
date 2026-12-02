@@ -208,11 +208,14 @@ export interface SessionInputHistory {
 export interface StreamSessionState {
   isStreaming: boolean;
   connectionState?: StreamConnectionState;
+  observationConnected?: boolean;
   lastEventId?: string;
   lastEventSeq?: number;
   lastSequence?: number;
   activeTurnId?: string;
   automationInput?: import("@talos/sdk-browser").AutomationInputOrigin | null;
+  pendingAutomationInputs?: Record<string, import("@talos/sdk-browser").AutomationInputOrigin>;
+  pendingPlacementNotices?: import("@talos/sdk-browser").TimelineEvent[];
   activeMessageId?: string;
   reconnectAttempt?: number;
   showReconnectControls?: boolean;

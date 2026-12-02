@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { AppProtocol } from "@talos/sdk-browser";
+import { sessionDetailKey } from "@/shared/api/product-queries";
 import { getTalosClient } from "@/shared/api/client";
 import { useProductScope } from "@/features/computers";
 import { apiErrorMessage, userVisibleError, userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
@@ -27,8 +28,10 @@ export function useSessionAutomation(sessionId: string, enabled: boolean) {
     queryFn: async () => (await getTalosClient({ sessionId, readOnly: true })).automation.commandCatalog({}), enabled, staleTime: Infinity });
   const refresh = async () => {
     if (ownerRef.current !== owner) return;
-    await client.invalidateQueries({ queryKey: ["talos", scope],
-      predicate: (entry) => entry.queryKey[2] === "automation" || entry.queryKey.includes(sessionId) });
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ["talos", scope, "automation"] }),
+      client.invalidateQueries({ queryKey: sessionDetailKey(scope, sessionId) }),
+    ]);
   };
   const execute = async (action: AppProtocol.AutomationAction) => {
     setPending(true); setError(undefined);

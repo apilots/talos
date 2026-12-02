@@ -1,5 +1,5 @@
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
-import type { ComponentProps, RefObject } from "react";
+import { useRef, type ComponentProps, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 
 import { cn } from "@/shared/lib/cn";
@@ -9,6 +9,10 @@ import { ChatSessionReconnectPanel } from "./ChatSessionReconnectPanel";
 import { ChatSessionErrorPanel, ChatSessionMessageActions } from "./ChatSessionStatusPanels";
 
 interface ChatSessionTimelineProps {
+  hasOlderHistory?: boolean;
+  isLoadingOlderHistory?: boolean;
+  olderHistoryError?: unknown;
+  onLoadOlderHistory?: () => void;
   blocks: ComponentProps<typeof MessageList>["blocks"];
   canRetryResponse: boolean;
   contentRef: RefObject<HTMLDivElement | null>;
@@ -36,6 +40,10 @@ interface ChatSessionTimelineProps {
 
 export function ChatSessionTimeline({
   blocks,
+  hasOlderHistory = false,
+  isLoadingOlderHistory = false,
+  olderHistoryError,
+  onLoadOlderHistory,
   canRetryResponse,
   contentRef,
   endRef,
@@ -60,14 +68,28 @@ export function ChatSessionTimeline({
   viewportRef,
 }: ChatSessionTimelineProps) {
   const { t } = useTranslation("chat");
+  const previousScrollTop = useRef(0);
 
   return (
     <div
-      className="min-h-0 flex-1 overflow-y-auto"
-      onScroll={(event) => onScroll(event.currentTarget)}
+      className="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
+      onScroll={(event) => {
+        const viewport = event.currentTarget;
+        onScroll(viewport);
+        if (viewport.scrollTop < 160 && viewport.scrollTop < previousScrollTop.current && hasOlderHistory && !isLoadingOlderHistory && !olderHistoryError) onLoadOlderHistory?.();
+        previousScrollTop.current = viewport.scrollTop;
+      }}
+      data-history-viewport=""
       ref={viewportRef}
     >
       <div className={cn("mx-auto w-full max-w-[920px] space-y-4 px-7 pb-2", topClearance ? "pt-20" : "pt-5")} ref={contentRef}>
+        {hasOlderHistory ? <div className="flex flex-col items-center gap-1 py-2">
+          <button type="button" disabled={isLoadingOlderHistory} onClick={onLoadOlderHistory}
+            className="rounded-lg px-3 py-2 text-xs text-muted hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-60">
+            {isLoadingOlderHistory ? t("loadingOlderHistory") : t("loadOlderHistory")}
+          </button>
+          {olderHistoryError ? <p role="alert" className="text-xs text-danger">{t("olderHistoryFailed")}</p> : null}
+        </div> : null}
         {showMessageList ? (
           <MessageList
             actions={<ChatSessionMessageActions onOpenFiles={onOpenFiles} onOpenSettings={onOpenSettings} taloMode={taloMode} />}

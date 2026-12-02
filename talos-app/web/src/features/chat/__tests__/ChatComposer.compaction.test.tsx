@@ -59,7 +59,7 @@ it("retains draft, mode and attachments when the real send hook rejects automati
   expect(screen.getByTestId("automation-mode-chip")).toHaveTextContent("Goal");
   expect(screen.getByText("notes.txt")).toBeInTheDocument();
   expect(backend.add).not.toHaveBeenCalled(); expect(backend.start).not.toHaveBeenCalled();
-  act(() => applyStreamEvent("sess-1", contextCompactionCompleted("compact-1", 2, "applied", "Compaction complete")));
+  act(() => { applyStreamEvent("sess-1", contextCompactionCompleted("compact-1", 2, "applied", "Compaction complete")); });
   fireEvent.keyDown(getComposerInput(), { key: "Enter" });
   await waitFor(() => expect(backend.add).toHaveBeenCalledWith({ content: [
     { type: "skillSelection", name: "goal", path: "/worker/system/goal/SKILL.md" },

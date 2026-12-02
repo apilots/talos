@@ -209,29 +209,30 @@ The durable Store deletion occurs only after successful preflight,
 outside that timeout. UI completion updates retained list caches immediately and
 does not wait for background list reconciliation.
 
-The Web/Desktop transcript currently reads ascending history on entry.
-`GET /v1/sessions/:session_id/history` and `session/history` accept optional
-`sort` (`asc` or `desc`). An omitted or null value keeps ascending order.
-A page cursor retains the starting high-water mark and sort. Changing sort,
-switching Sessions or clearing history invalidates an existing cursor.
-`lastStableEventId` is the exclusive Timeline cursor for the newest completed
-Turn in that page. Use the final ascending page or the first descending page
-as the live replay boundary. HTTP and JSON-RPC return the same contract.
+Web/Desktop requests the newest 20 completed Turns with `sort: "desc"` and
+renders them in chronological order. Upward scrolling or an explicit request
+loads earlier pages and preserves the visible message position. The first
+page's `lastStableEventId` is the exclusive Timeline replay boundary, independent
+of the separate page cursor used for earlier history. Each page cursor retains
+its starting high-water mark and sort. The History API defaults to ascending
+for omitted or null sort. Changing sort, crossing Sessions or clearing the
+Session invalidates an existing page cursor. HTTP and JSON-RPC share this contract.
 
-Web/Desktop keeps the consumed event cursor while rendering an unfinished Turn,
-then reconciles its terminal output with history without replaying completed
-content. Idle Sessions query active-Turn and queue state rather than subscribe to
-execution events. The active-Turn response includes `latestEventId`, the latest
-durable Session event (including failures and product notices). An idle client
-refreshes history when that snapshot changes, even if a remote Turn starts and
-finishes between polls. This cursor is a change signal, not a replacement for
-`lastStableEventId` when subscribing. Backend and generated clients must upgrade
-together. Explicit maintenance can still observe Session events. The
-transport's Session subscriptions continue to support delivery across Turns;
-the UI owns when to close them. Turn-limited subscriptions end at that Turn's
+Ordered terminal events move the committed Turn into the history cache directly.
+Product notices and later provenance patch that same view. Cursor expiry or a
+lagged subscription explicitly reconciles the latest page and running snapshot.
+Clearing the Session cancels pending history reads and queued events before
+showing an empty transcript. An older-page failure remains retryable without
+interrupting live observation. Background reconciliation reads at most three pages
+to bridge retained history. If the old terminal is absent from that bounded range,
+the newest page replaces the cached range and retains its older-page cursor;
+earlier Turns remain available through explicit paging.
+
+Turn-limited subscriptions end at that Turn's
 terminal fact and can miss later product notices. History notice IDs retain their historical position; live
 notices absent from the loaded page stay visible without duplication. SystemNotice
-never enters LiveTurnProjection or Provider continuation. UI projections are
+is retained by LiveTurnProjection only as presentation metadata for the completed
+Turn cache; it never enters Agent messages or Provider continuation. UI projections are
 bounded app-owned presentation state, not SDK or database truth.
 
 Decode untrusted errors once at ingress. HTTP authentication responses also

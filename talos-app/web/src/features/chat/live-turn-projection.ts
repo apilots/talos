@@ -6,6 +6,7 @@ import type {
   AgentPendingInput,
   AgentRunMetrics,
   AgentTurnRef,
+  TimelineEvent,
 } from "@talos/sdk-core";
 
 /**
@@ -20,12 +21,14 @@ export class LiveTurnProjection {
   private lastSequenceValue = 0;
   private readonly messagesById = new Map<string, AgentMessage>();
   private readonly blocksByMessageId = new Map<string, Map<string, AgentMessageBlock>>();
+  private noticesValue: TimelineEvent[] = [];
   private metricsValue: AgentRunMetrics | undefined;
   private pendingInputValue: AgentPendingInput | undefined;
 
   restore(snapshot: ActiveTurnSnapshot) {
     this.reset(snapshot.identity);
     for (const message of snapshot.messages) this.upsertMessage(message);
+    this.noticesValue = clone(snapshot.notices);
     this.lastSequenceValue = snapshot.lastSequence;
     this.metricsValue = clone(snapshot.metrics);
     this.pendingInputValue = snapshot.pendingInput ? clone(snapshot.pendingInput) : undefined;
@@ -79,6 +82,7 @@ export class LiveTurnProjection {
     this.lastSequenceValue = 0;
     this.messagesById.clear();
     this.blocksByMessageId.clear();
+    this.noticesValue = [];
     this.metricsValue = undefined;
     this.pendingInputValue = undefined;
   }
@@ -97,6 +101,19 @@ export class LiveTurnProjection {
   block(messageId: string, blockId: string): AgentMessageBlock | undefined {
     const block = this.blocksByMessageId.get(messageId)?.get(blockId);
     return block ? clone(block) : undefined;
+  }
+
+  messages(): AgentMessage[] {
+    return [...this.messagesById.keys()].map(id => this.message(id)!);
+  }
+
+  recordNotice(event: TimelineEvent) {
+    if (sameIdentity(this.identityValue, event.event.data.identity) &&
+      !this.noticesValue.some(notice => notice.eventId === event.eventId)) this.noticesValue.push(clone(event));
+  }
+
+  notices(): TimelineEvent[] {
+    return clone(this.noticesValue);
   }
 
   metrics(): AgentRunMetrics | undefined {

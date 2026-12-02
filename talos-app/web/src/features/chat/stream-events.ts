@@ -9,6 +9,8 @@ import type {
   AgentRunMetrics,
   PendingUserAction,
   SessionHistoryResponse,
+  SessionHistoryTurn,
+  AgentRunResult,
   TimelineActiveTurn,
   TimelineEvent,
 } from "@talos/sdk-core";
@@ -30,12 +32,13 @@ import type {
 function chatState() { return chatBatchState() ?? useAppStore.getState(); }
 
 /** Mutate the reducer in order and publish one visible state per batch. */
-export function applyStreamEventBatch(sessionId: string, events: TimelineEvent[], budgetMs = Infinity) {
+export function applyStreamEventBatch(sessionId: string, events: TimelineEvent[], budgetMs = Infinity, onCompletedTurn?: (turn: SessionHistoryTurn, eventId: string) => void) {
   let consumed = 0;
   const deadline = performance.now() + budgetMs;
   batchChatUpdates(chatState(), () => {
     for (const event of events) {
-      applyStreamEvent(sessionId, event);
+      const completed = applyStreamEvent(sessionId, event);
+      if (completed) onCompletedTurn?.(completed, event.eventId);
       consumed += 1;
       if (performance.now() >= deadline) break;
     }
@@ -52,6 +55,17 @@ function eventAccumulator(sessionId: string) {
     eventAccumulators.set(sessionId, accumulator);
   }
   return accumulator;
+}
+
+function withoutPendingAutomationInput(inputs: import("@/shared/types/ui").StreamSessionState["pendingAutomationInputs"], turnId: string) {
+  if (!inputs?.[turnId]) return inputs;
+  const remaining = { ...inputs };
+  delete remaining[turnId];
+  return remaining;
+}
+
+function isPrecedingNotice({ event }: TimelineEvent): boolean {
+  return event.type === "systemNotice" && event.data.notice.content.type === "gitPlacement";
 }
 
 function clearEventAccumulator(sessionId: string) {
@@ -191,7 +205,7 @@ function buildTurnBlocks({ identity, messages, metrics, notices, precedingNotice
   return { blocks, inputItems, messageIds };
 }
 
-export function applyStreamEvent(sessionId: string, envelope: TimelineEvent) {
+export function applyStreamEvent(sessionId: string, envelope: TimelineEvent): SessionHistoryTurn | undefined {
   const { event: payload } = parseTimelineEvent(envelope);
   if (payload.data.identity.sessionId !== sessionId) {
     return;
@@ -206,6 +220,13 @@ export function applyStreamEvent(sessionId: string, envelope: TimelineEvent) {
     return;
   }
   if (payload.type === "systemNotice") {
+    if (isPrecedingNotice(envelope)) {
+      state.setStreamMeta(sessionId, {
+        pendingPlacementNotices: [...(stream?.pendingPlacementNotices ?? []), envelope],
+      });
+    } else {
+      eventAccumulators.get(sessionId)?.recordNotice(envelope);
+    }
     state.upsertNotice(sessionId, envelope.eventId, payload.data.notice);
     state.setStreamMeta(sessionId, { lastEventId: envelope.eventId, lastEventSeq: envelope.eventSeq });
     return;
@@ -226,14 +247,40 @@ export function applyStreamEvent(sessionId: string, envelope: TimelineEvent) {
 
   state.setStreamMeta(sessionId, {
     activeTurnId: event.identity.turnId,
+    automationInput: sameTurn ? stream?.automationInput : stream?.pendingAutomationInputs?.[event.identity.turnId],
+    pendingAutomationInputs: withoutPendingAutomationInput(stream?.pendingAutomationInputs, event.identity.turnId),
     lastEventId: envelope.eventId,
     lastEventSeq: envelope.eventSeq,
     lastSequence: event.sequence,
     isStreaming: true,
-    connectionState: "streaming",
+    connectionState: sameTurn && stream?.connectionState === "cancelling" ? "cancelling" : "streaming",
     reconnectAttempt: undefined,
     showReconnectControls: false,
   });
+
+  let completed: SessionHistoryTurn | undefined;
+  if (event.payload.type === "turnCompleted" || event.payload.type === "turnFailed") {
+    const messages = accumulator.messages();
+    const metrics = accumulator.metrics() ?? {
+      modelRounds: 0, toolCalls: 0, toolSuccesses: 0, toolErrors: 0, context: null, durationMs: null,
+      usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0, cache_creation_input_tokens: null, cache_read_input_tokens: null },
+    };
+    const result: AgentRunResult = event.payload.type === "turnCompleted"
+      ? { status: "completed", result: { messages, metrics, completion: event.payload.data } }
+      : { status: "failed", result: { messages, metrics, failure: event.payload.data } };
+    const notices = accumulator.notices();
+    completed = {
+      identity: event.identity, result,
+      notices: notices.filter(notice => !isPrecedingNotice(notice)),
+      precedingNotices: [...new Map([
+        ...notices.filter(isPrecedingNotice),
+        ...(stream?.pendingPlacementNotices ?? []),
+      ].map(notice => [notice.eventId, notice])).values()],
+      automationInput: chatState().streams[sessionId]?.automationInput ?? null,
+      completedEventSeq: envelope.eventSeq, completedAt: event.occurredAt,
+    };
+    state.setStreamMeta(sessionId, { pendingPlacementNotices: undefined });
+  }
 
   switch (event.payload.type) {
     case "turnStarted":
@@ -311,7 +358,7 @@ export function applyStreamEvent(sessionId: string, envelope: TimelineEvent) {
       state.setSessionStatus(sessionId, undefined);
       state.setStreamMeta(sessionId, { isStreaming: false, connectionState: "idle" });
       clearEventAccumulator(sessionId);
-      return;
+      return completed;
     case "turnFailed":
       completeTurnMetrics(sessionId, event.identity.turnId, "failed");
       state.setTimelineLive(sessionId, false);
@@ -320,7 +367,7 @@ export function applyStreamEvent(sessionId: string, envelope: TimelineEvent) {
       state.setStreamError(sessionId, event.payload.data.error);
       state.setStreamMeta(sessionId, { isStreaming: false, connectionState: "idle" });
       clearEventAccumulator(sessionId);
-      return;
+      return completed;
   }
 }
 
@@ -341,11 +388,10 @@ export function restoreActiveTurn(sessionId: string, snapshot: ActiveTurnSnapsho
     const accumulator = eventAccumulator(sessionId);
     accumulator.restore(snapshot);
     const metrics = toChatTurnMetrics(snapshot.metrics, "running");
-    const precedingNotices = snapshot.notices.filter(({ event }) =>
-      event.type === "systemNotice" && event.data.notice.content.type === "gitPlacement");
     const content = buildTurnBlocks({
-      ...snapshot, metrics, live: true, precedingNotices,
-      notices: snapshot.notices.filter((notice) => !precedingNotices.includes(notice)),
+      ...snapshot, metrics, live: true,
+      precedingNotices: snapshot.notices.filter(isPrecedingNotice),
+      notices: snapshot.notices.filter(notice => !isPrecedingNotice(notice)),
     });
     const previous = new Map(current?.blocks.map((block) => [block.id, block]));
     const restored = content.blocks.map((block) => {
@@ -379,7 +425,8 @@ export function applyActiveTurnSnapshot(sessionId: string, activeTurn: TimelineA
   state.setSessionStatus(sessionId, "running");
   state.setTimelineLive(sessionId, true);
   state.setStreamMeta(sessionId, {
-    automationInput: activeTurn.automationInput ?? (turnChanged ? undefined : stream?.automationInput),
+    automationInput: activeTurn.automationInput ?? (stream?.pendingAutomationInputs?.[activeTurn.identity.turnId] ?? (turnChanged ? undefined : stream?.automationInput)),
+    pendingAutomationInputs: withoutPendingAutomationInput(stream?.pendingAutomationInputs, activeTurn.identity.turnId),
     activeTurnId: activeTurn.identity.turnId,
     activeMessageId: activeTurn.initialMessageId ?? undefined,
     lastEventSeq: stream?.lastEventSeq,
