@@ -1,0 +1,212 @@
+//! Product-owned presentation records and redacted Worker observations.
+use std::sync::Arc;
+use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_storage::{Row, Storage};
+use talos_types::{AgentAvatar, AgentDefinitionInfo, AgentMetadata, AgentProviderKind, AgentRef};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentMetadataRecord {
+    pub user_id: String,
+    pub metadata: AgentMetadata,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentObservationRecord {
+    pub agent_ref: AgentRef,
+    pub name: String,
+    pub enabled: bool,
+    pub provider_kind: AgentProviderKind,
+    pub definition_revision: u64,
+    pub system: bool,
+    pub created_at: i64,
+}
+
+mod catalog;
+pub use catalog::{AgentCatalogCursor, AgentCatalogPage, AgentCatalogParams};
+
+pub struct StorageAgentMetadataStore {
+    storage: Arc<dyn Storage>,
+}
+
+impl StorageAgentMetadataStore {
+    pub fn new(storage: Arc<dyn Storage>) -> Self {
+        Self { storage }
+    }
+
+    pub async fn read(
+        &self,
+        user_id: &str,
+        target: &AgentRef,
+    ) -> TalosResult<Option<AgentMetadataRecord>> {
+        self.storage
+            .query(
+                "SELECT * FROM agent_metadata WHERE user_id = ? AND node_id = ? AND agent_id = ?",
+                &[user_id, &target.node_id, &target.agent_id],
+            )
+            .await?
+            .first()
+            .map(parse_metadata)
+            .transpose()
+    }
+
+    /// Attach or replace the exact presentation revision. Equal attachment retries are idempotent.
+    pub async fn update(
+        &self,
+        user_id: &str,
+        target: &AgentRef,
+        expected: Option<u64>,
+        avatar: AgentAvatar,
+    ) -> TalosResult<AgentMetadataRecord> {
+        let now = chrono::Utc::now().timestamp();
+        let (kind, shape, color, file) = match &avatar {
+            AgentAvatar::Preset { shape, color } => (
+                "preset",
+                enum_name(shape)?,
+                enum_name(color)?,
+                String::new(),
+            ),
+            AgentAvatar::Image { file_id } => {
+                ("image", String::new(), String::new(), file_id.clone())
+            }
+        };
+        let mut transaction = self.storage.begin_transaction().await?;
+        let changed = match expected {
+            None => transaction.execute("INSERT INTO agent_metadata(user_id,node_id,agent_id,avatar_type,avatar_shape,avatar_color,avatar_file_id,revision,created_at,updated_at) VALUES(?,?,?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),1,?,?) ON CONFLICT(user_id,node_id,agent_id) DO NOTHING", &[user_id,&target.node_id,&target.agent_id,kind,&shape,&color,&file,&now.to_string(),&now.to_string()]).await?,
+            Some(revision) => transaction.execute("UPDATE agent_metadata SET avatar_type=?,avatar_shape=NULLIF(?,''),avatar_color=NULLIF(?,''),avatar_file_id=NULLIF(?,''),revision=revision+1,updated_at=? WHERE user_id=? AND node_id=? AND agent_id=? AND revision=?", &[kind,&shape,&color,&file,&now.to_string(),user_id,&target.node_id,&target.agent_id,&revision.to_string()]).await?,
+        };
+        transaction.commit().await?;
+        let current = self.read(user_id, target).await?;
+        if changed == 0
+            && !(expected.is_none()
+                && current
+                    .as_ref()
+                    .is_some_and(|value| value.metadata.avatar == avatar))
+        {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Agent metadata changed; reload it before saving.",
+            ));
+        }
+        current.ok_or_else(|| TalosError::internal("Saved Agent metadata is missing."))
+    }
+
+    /// Replace one authorized snapshot without persisting instructions or Provider credentials.
+    pub async fn observe(
+        &self,
+        user_id: &str,
+        node_id: &str,
+        definitions: &[AgentDefinitionInfo],
+    ) -> TalosResult<()> {
+        let observations = definitions
+            .iter()
+            .map(agent_protocol::AgentDefinitionObservation::from)
+            .collect::<Vec<_>>();
+        self.observe_redacted(user_id, node_id, &observations).await
+    }
+
+    pub async fn observe_redacted(
+        &self,
+        user_id: &str,
+        node_id: &str,
+        definitions: &[agent_protocol::AgentDefinitionObservation],
+    ) -> TalosResult<()> {
+        let now = chrono::Utc::now().timestamp().to_string();
+        let mut transaction = self.storage.begin_transaction().await?;
+        transaction
+            .execute(
+                "UPDATE agent_definition_observations SET retired=1 WHERE user_id=? AND node_id=?",
+                &[user_id, node_id],
+            )
+            .await?;
+        for value in definitions {
+            transaction.execute("INSERT INTO agent_definition_observations(user_id,node_id,agent_id,name,enabled,provider_kind,definition_revision,system,retired,created_at,observed_at) VALUES(?,?,?,?,?,?,?,?,0,?,?) ON CONFLICT(user_id,node_id,agent_id) DO UPDATE SET name=excluded.name,enabled=excluded.enabled,provider_kind=excluded.provider_kind,definition_revision=excluded.definition_revision,system=excluded.system,retired=0,observed_at=excluded.observed_at", &[user_id,node_id,&value.agent_id,&value.name,if value.enabled {"1"} else {"0"},&enum_name(&value.provider_kind)?,&value.definition_revision.to_string(),if value.system {"1"} else {"0"},&now,&now]).await?;
+        }
+        transaction.commit().await
+    }
+
+    pub async fn list(
+        &self,
+        user_id: &str,
+        node_id: &str,
+    ) -> TalosResult<Vec<AgentObservationRecord>> {
+        self.storage.query("SELECT * FROM agent_definition_observations WHERE user_id=? AND node_id=? AND retired=0 ORDER BY created_at DESC,agent_id ASC", &[user_id,node_id]).await?.iter().map(parse_observation).collect()
+    }
+
+    /// Definition removal preserves metadata for retained historical presentation.
+    pub async fn retire(&self, user_id: &str, target: &AgentRef) -> TalosResult<()> {
+        let mut transaction = self.storage.begin_transaction().await?;
+        transaction.execute("UPDATE agent_definition_observations SET retired=1 WHERE user_id=? AND node_id=? AND agent_id=?", &[user_id,&target.node_id,&target.agent_id]).await?;
+        transaction.commit().await
+    }
+}
+
+fn text(row: &Row, key: &str) -> TalosResult<String> {
+    row.get_string(key)
+        .ok_or_else(|| TalosError::internal("Stored Agent metadata is invalid."))
+}
+fn number(row: &Row, key: &str) -> TalosResult<i64> {
+    row.get_i64(key)
+        .ok_or_else(|| TalosError::internal("Stored Agent revision is invalid."))
+}
+fn revision(row: &Row, key: &str) -> TalosResult<u64> {
+    u64::try_from(number(row, key)?).map_err(|error| {
+        TalosError::internal_with_source("Stored Agent revision is invalid.", error)
+    })
+}
+fn enum_name<T: serde::Serialize>(value: &T) -> TalosResult<String> {
+    serde_json::to_value(value)
+        .map_err(|error| {
+            TalosError::internal_with_source("Encode Agent presentation value.", error)
+        })?
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| TalosError::internal("Agent presentation value is invalid."))
+}
+fn enum_value<T: serde::de::DeserializeOwned>(value: String) -> TalosResult<T> {
+    serde_json::from_value(serde_json::Value::String(value)).map_err(|error| {
+        TalosError::internal_with_source("Stored Agent presentation value is invalid.", error)
+    })
+}
+fn parse_metadata(row: &Row) -> TalosResult<AgentMetadataRecord> {
+    let avatar = match text(row, "avatar_type")?.as_str() {
+        "preset" => AgentAvatar::Preset {
+            shape: enum_value(text(row, "avatar_shape")?)?,
+            color: enum_value(text(row, "avatar_color")?)?,
+        },
+        "image" => AgentAvatar::Image {
+            file_id: text(row, "avatar_file_id")?,
+        },
+        _ => return Err(TalosError::internal("Stored Agent avatar is invalid.")),
+    };
+    Ok(AgentMetadataRecord {
+        user_id: text(row, "user_id")?,
+        metadata: AgentMetadata {
+            agent_ref: AgentRef {
+                node_id: text(row, "node_id")?,
+                agent_id: text(row, "agent_id")?,
+            },
+            avatar,
+            metadata_revision: revision(row, "revision")?,
+            created_at: number(row, "created_at")?,
+            updated_at: number(row, "updated_at")?,
+        },
+    })
+}
+fn parse_observation(row: &Row) -> TalosResult<AgentObservationRecord> {
+    Ok(AgentObservationRecord {
+        agent_ref: AgentRef {
+            node_id: text(row, "node_id")?,
+            agent_id: text(row, "agent_id")?,
+        },
+        name: text(row, "name")?,
+        enabled: number(row, "enabled")? != 0,
+        provider_kind: enum_value(text(row, "provider_kind")?)?,
+        definition_revision: revision(row, "definition_revision")?,
+        system: number(row, "system")? != 0,
+        created_at: number(row, "created_at")?,
+    })
+}
+
+#[cfg(test)]
+#[path = "store_tests.rs"]
+mod tests;
