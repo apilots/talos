@@ -17,6 +17,7 @@ type Methods<T, K extends keyof T> = Pick<T, K>;
 /** Transport-neutral API surface consumed by the Web application. */
 export type TalosWebClient = {
   capabilities: BrowserTalosClient["capabilities"];
+  agents: BrowserTalosClient["agents"];
   forComputer?: (computerId: string) => TalosWebClient;
   trajectory: BrowserTalosClient["trajectory"];
   automation: BrowserTalosClient["automation"];

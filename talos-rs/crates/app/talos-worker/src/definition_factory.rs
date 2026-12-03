@@ -62,7 +62,11 @@ impl DefinitionFactory {
             execution_store.clone(),
         ));
         let provider = match definition.provider.clone() {
-            AgentProviderConfig::Kernel { kernel } => {
+            AgentProviderConfig::Kernel { mut kernel } => {
+                if definition.conversation_session_id.is_some() {
+                    kernel.prompt.agent_name = Some(definition.name.clone());
+                    kernel.prompt.agent_instructions = definition.instructions.clone();
+                }
                 crate::output_logs::validate_policy(&config, &kernel)?;
                 KernelAgentProvider::new(KernelAgentProviderParams {
                     agent_id: definition.id.clone(),

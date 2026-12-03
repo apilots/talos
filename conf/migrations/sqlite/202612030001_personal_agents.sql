@@ -17,6 +17,7 @@ CREATE TABLE agent_metadata (
 CREATE TABLE agent_definition_observations (
     node_id TEXT NOT NULL,
     agent_id TEXT NOT NULL,
+    conversation_session_id TEXT,
     name TEXT NOT NULL,
     enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
     provider_kind TEXT NOT NULL CHECK (provider_kind IN ('kernel')),

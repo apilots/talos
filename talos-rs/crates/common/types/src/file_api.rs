@@ -387,6 +387,10 @@ pub struct FileUploadResponse {
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct FileListRequest {
+    /// Limit files to canonical references in one authorized Session.
+    #[serde(default)]
+    #[ts(optional)]
+    pub session_id: Option<String>,
     #[serde(default)]
     #[ts(optional)]
     pub cursor: Option<String>,

@@ -13,7 +13,10 @@ route. They expose neither an Agent Provider nor a Personal Agent picker. The
 original Talos home may choose an available Agent Provider before Session creation;
 an established Session cannot change its Provider or select a Personal Agent. The
 existing LLM Provider · Model control retains its independent behavior. Creation
-selects a Computer; opening a bot targets its saved route.
+selects a Computer and Agent Provider. Each bot has one fixed conversationSessionId,
+generated and persisted by its Worker at creation. Opening or refreshing a bot
+reuses that Session. Bots do not bind projects or expose project controls. Ordinary
+Talos project conversations retain their existing behavior.
 
 This design covers definition management, lightweight presentation metadata,
 workspace binding and existing conversation features. ACP implementation,
@@ -62,9 +65,10 @@ retain their freshness; offline means unavailable now, not deleted.
 New Agent private roots are
 `$TALOS_HOME/workspace-talos/<userId>/agents/<agentId>/`.
 They contain SOUL.md, USER.md, memory and Session data using existing owners and
-lazy initialization conventions. Project cwd is a separate user-selected work
-location. Configuration/path owners derive the binding; Harness passes it through
-Provider to Kernel. Existing default Agent bindings remain unchanged.
+lazy initialization conventions. The bot conversation executes in its private Agent
+workspace without a project binding. Configuration/path owners derive the binding;
+Harness passes it through Provider to Kernel. Ordinary Talos conversations still
+keep their user-selected project cwd separate from their user workspace.
 
 ## Public operations and communication
 
@@ -128,7 +132,20 @@ hidden by stale writable data, an alternate route or a fabricated default.
 Without ACP installed, an authorized user can create, edit, copy and delete a
 Kernel Agent, select it, converse, reconnect and read its history and outputs.
 All/filter behavior, offline state, revision conflicts and retry outcomes are clear.
-Agent workspaces and project cwd stay distinct; permissions and Session isolation
-hold. Existing Talos chat, model selection and stored receipts continue to work.
+Bot conversations retain their one persisted Session and private Agent workspace;
+ordinary Talos project behavior, permissions and Session isolation hold. Existing Talos chat, model selection and stored receipts continue to work.
 Relevant browser and owning backend scenarios cover these behaviors without
 asserting internal locking, polling or publication implementation details.
+
+## Library scope
+
+Talo and Personal Agents share one Library concept and the existing FileService
+query and preview components. Both input attachments and execution-produced files
+are included. Both surfaces use the existing files API with an optional typed Session filter.
+The File Store resolves canonical Session file references before pagination;
+unrelated Computer files are excluded. No separate Library protocol or store is
+introduced. Session reads continue to use their existing local/Server owner.
+
+### Initial model preference
+
+The product-owned Agent metadata stores an optional existing `ModelSelection`. The creation form reads the selected Worker's real model catalog through the existing model API and saves this preference with the Agent's avatar. The bot's first conversation composer uses that selection; after admission, the existing Session model selection is authoritative and remains editable for subsequent Turns. Agent Provider remains immutable and is independent of this LLM Provider and Model control. Planned ACP Providers may appear as disabled UI options; they are not executable capabilities.

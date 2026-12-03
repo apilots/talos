@@ -164,7 +164,11 @@ impl WorkerDefinitions {
                 Some(runtime) => runtime.clone(),
                 None => self.factory.prepare(definition)?,
             };
-            let AgentProviderConfig::Kernel { kernel } = definition.provider.clone();
+            let AgentProviderConfig::Kernel { mut kernel } = definition.provider.clone();
+            if definition.conversation_session_id.is_some() {
+                kernel.prompt.agent_name = Some(definition.name.clone());
+                kernel.prompt.agent_instructions = definition.instructions.clone();
+            }
             crate::output_logs::validate_policy(&candidate, &kernel)?;
             kernel_updates.push((runtime.provider.clone(), kernel));
             prepared.insert(definition.id.clone(), runtime);
@@ -253,6 +257,7 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
                 instructions: params.instructions,
                 revision: 1,
                 workspace_scope: AgentWorkspaceScope::Agent,
+                conversation_session_id: Some(uuid::Uuid::new_v4().to_string()),
                 provider: None,
             });
             let plan = self.prepare_definitions(next.clone())?;
@@ -403,6 +408,7 @@ fn materialize_default(
             instructions: default.instructions,
             revision: default.definition_revision,
             workspace_scope: AgentWorkspaceScope::User,
+            conversation_session_id: None,
             provider: None,
         });
     }
@@ -415,6 +421,7 @@ pub(crate) fn info(definition: talos_agent::AgentDefinition) -> AgentDefinitionI
     AgentDefinitionInfo {
         system: is_system_agent(&definition.id),
         agent_id: definition.id,
+        conversation_session_id: definition.conversation_session_id,
         name: definition.name,
         enabled: definition.enabled,
         description: definition.description,

@@ -13,6 +13,7 @@ pub struct AgentMetadataRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentObservationRecord {
     pub agent_ref: AgentRef,
+    pub conversation_session_id: Option<String>,
     pub name: String,
     pub enabled: bool,
     pub provider_kind: AgentProviderKind,
@@ -56,7 +57,11 @@ impl StorageAgentMetadataStore {
         target: &AgentRef,
         expected: Option<u64>,
         avatar: AgentAvatar,
+        model_selection: Option<talos_types::ModelSelection>,
     ) -> TalosResult<AgentMetadataRecord> {
+        let selection_json = serde_json::to_string(&model_selection).map_err(|error| {
+            TalosError::internal_with_source("Cannot encode Agent model preference.", error)
+        })?;
         let now = chrono::Utc::now().timestamp();
         let (kind, shape, color, file) = match &avatar {
             AgentAvatar::Preset { shape, color } => (
@@ -71,16 +76,17 @@ impl StorageAgentMetadataStore {
         };
         let mut transaction = self.storage.begin_transaction().await?;
         let changed = match expected {
-            None => transaction.execute("INSERT INTO agent_metadata(user_id,node_id,agent_id,avatar_type,avatar_shape,avatar_color,avatar_file_id,revision,created_at,updated_at) VALUES(?,?,?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),1,?,?) ON CONFLICT(user_id,node_id,agent_id) DO NOTHING", &[user_id,&target.node_id,&target.agent_id,kind,&shape,&color,&file,&now.to_string(),&now.to_string()]).await?,
-            Some(revision) => transaction.execute("UPDATE agent_metadata SET avatar_type=?,avatar_shape=NULLIF(?,''),avatar_color=NULLIF(?,''),avatar_file_id=NULLIF(?,''),revision=revision+1,updated_at=? WHERE user_id=? AND node_id=? AND agent_id=? AND revision=?", &[kind,&shape,&color,&file,&now.to_string(),user_id,&target.node_id,&target.agent_id,&revision.to_string()]).await?,
+            None => transaction.execute("INSERT INTO agent_metadata(user_id,node_id,agent_id,avatar_type,avatar_shape,avatar_color,avatar_file_id,model_selection_json,revision,created_at,updated_at) VALUES(?,?,?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),?,1,?,?) ON CONFLICT(user_id,node_id,agent_id) DO NOTHING", &[user_id,&target.node_id,&target.agent_id,kind,&shape,&color,&file,&selection_json,&now.to_string(),&now.to_string()]).await?,
+            Some(revision) => transaction.execute("UPDATE agent_metadata SET avatar_type=?,avatar_shape=NULLIF(?,''),avatar_color=NULLIF(?,''),avatar_file_id=NULLIF(?,''),model_selection_json=?,revision=revision+1,updated_at=? WHERE user_id=? AND node_id=? AND agent_id=? AND revision=?", &[kind,&shape,&color,&file,&selection_json,&now.to_string(),user_id,&target.node_id,&target.agent_id,&revision.to_string()]).await?,
         };
         transaction.commit().await?;
         let current = self.read(user_id, target).await?;
         if changed == 0
             && !(expected.is_none()
-                && current
-                    .as_ref()
-                    .is_some_and(|value| value.metadata.avatar == avatar))
+                && current.as_ref().is_some_and(|value| {
+                    value.metadata.avatar == avatar
+                        && value.metadata.model_selection == model_selection
+                }))
         {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
@@ -117,7 +123,7 @@ impl StorageAgentMetadataStore {
             )
             .await?;
         for value in definitions {
-            transaction.execute("INSERT INTO agent_definition_observations(node_id,agent_id,name,enabled,provider_kind,definition_revision,system,retired,created_at,observed_at) VALUES(?,?,?,?,?,?,?,0,?,?) ON CONFLICT(node_id,agent_id) DO UPDATE SET name=excluded.name,enabled=excluded.enabled,provider_kind=excluded.provider_kind,definition_revision=excluded.definition_revision,system=excluded.system,retired=0,observed_at=excluded.observed_at", &[node_id,&value.agent_id,&value.name,if value.enabled {"1"} else {"0"},&enum_name(&value.provider_kind)?,&value.definition_revision.to_string(),if value.system {"1"} else {"0"},&now,&now]).await?;
+            transaction.execute("INSERT INTO agent_definition_observations(node_id,agent_id,conversation_session_id,name,enabled,provider_kind,definition_revision,system,retired,created_at,observed_at) VALUES(?,?,?,?,?,?,?,?,0,?,?) ON CONFLICT(node_id,agent_id) DO UPDATE SET conversation_session_id=excluded.conversation_session_id,name=excluded.name,enabled=excluded.enabled,provider_kind=excluded.provider_kind,definition_revision=excluded.definition_revision,system=excluded.system,retired=0,observed_at=excluded.observed_at", &[node_id,&value.agent_id,value.conversation_session_id.as_deref().unwrap_or(""),&value.name,if value.enabled {"1"} else {"0"},&enum_name(&value.provider_kind)?,&value.definition_revision.to_string(),if value.system {"1"} else {"0"},&now,&now]).await?;
         }
         transaction.commit().await
     }
@@ -169,6 +175,7 @@ fn parse_metadata(row: &Row) -> TalosResult<AgentMetadataRecord> {
                 agent_id: text(row, "agent_id")?,
             },
             avatar,
+            model_selection: model_preference(row)?,
             metadata_revision: revision(row, "revision")?,
             created_at: number(row, "created_at")?,
             updated_at: number(row, "updated_at")?,
@@ -177,6 +184,9 @@ fn parse_metadata(row: &Row) -> TalosResult<AgentMetadataRecord> {
 }
 fn parse_observation(row: &Row) -> TalosResult<AgentObservationRecord> {
     Ok(AgentObservationRecord {
+        conversation_session_id: row
+            .get_string("conversation_session_id")
+            .filter(|value| !value.is_empty()),
         agent_ref: AgentRef {
             node_id: text(row, "node_id")?,
             agent_id: text(row, "agent_id")?,
@@ -193,3 +203,14 @@ fn parse_observation(row: &Row) -> TalosResult<AgentObservationRecord> {
 #[cfg(test)]
 #[path = "store_tests.rs"]
 mod tests;
+
+fn model_preference(row: &Row) -> TalosResult<Option<talos_types::ModelSelection>> {
+    row.get_string("model_selection_json")
+        .map(|value| {
+            serde_json::from_str(&value).map_err(|error| {
+                TalosError::internal_with_source("Stored Agent model preference is invalid.", error)
+            })
+        })
+        .transpose()
+        .map(Option::flatten)
+}

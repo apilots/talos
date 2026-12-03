@@ -48,6 +48,7 @@ async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_rout
             .unwrap();
         let node_id = created.node.node_id;
         let personal = AgentDefinitionInfo {
+            conversation_session_id: None,
             agent_id: "reviewer".into(),
             name: "Reviewer".into(),
             enabled: true,
@@ -100,6 +101,7 @@ async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_rout
         .list_agents(
             &actor,
             AgentListRequest {
+                agent_id: None,
                 node_id: None,
                 query: None,
                 cursor: None,

@@ -211,6 +211,17 @@ impl ResourceAccessService {
             {
                 self.ensure_product_config_access(actor).await?;
             }
+            if let Some(session_id) = &definition.conversation_session_id {
+                if session_id != &params.session_id
+                    || params.project_id.is_some()
+                    || params.current_directory.is_some()
+                {
+                    return Err(TalosError::new(
+                        talos_error::ErrorCode::InvalidRequest,
+                        "Personal Agent requires its fixed conversation without a project binding.",
+                    ));
+                }
+            }
             if !definition.enabled {
                 return Err(TalosError::new(
                     talos_error::ErrorCode::Conflict,

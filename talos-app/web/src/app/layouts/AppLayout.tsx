@@ -36,7 +36,8 @@ export function AppLayout() {
   const [viewport, setViewport] = useState(() => ({ wide: window.matchMedia("(min-width: 1024px)").matches, width: window.innerWidth }));
   const [sidebarDrawerOpen, setSidebarDrawerOpen] = useState(false);
   const { wide } = viewport;
-  const standalonePage = location.pathname === "/computers" || location.pathname.startsWith("/settings");
+  const agentsPage = location.pathname === "/agents" || location.pathname.startsWith("/agents/");
+  const standalonePage = agentsPage || location.pathname === "/computers" || location.pathname.startsWith("/settings");
   const taloPage = location.pathname === "/talo";
   const canUseTalo = useCanUseTalo();
   const talo = useManagedWorkerStatus(canUseTalo && taloPage && !computerId).status.data?.instance;
@@ -88,7 +89,7 @@ export function AppLayout() {
   const sidebarRegion = (wide && sidebarAvailable) || sidebarModal ? <AppSidebar modal={sidebarModal} visible={sidebarVisible} width={wide ? sizes.sidebar : Math.min(sidebarWidth, viewport.width - 56)} resizing={resizing} toggleRef={sidebarToggle} onClose={() => wide ? setSidebarOpen(false) : setSidebarDrawerOpen(false)} topBar={sidebarModal ? modalHeader : undefined}><SidebarContainer computer={computer} computerEntry={taloEntry} /></AppSidebar> : null;
   return <div className="flex h-screen overflow-hidden bg-surface text-ink">
     <div className="h-full w-14 shrink-0"><ComputerRail /></div>
-    <AppBusinessRegion inactive={workspaceModal} headerVisible={!choosingComputer} sidebarExpanded={sidebarExpanded} sidebarWidth={sizes.sidebar} sidebarMax={sizes.sidebarMax} navigation={!sidebarModal ? navigation : undefined} mainHeader={!sidebarModal ? mainHeader : null} sidebar={wide ? sidebarRegion : null}>
+    <AppBusinessRegion inactive={workspaceModal} headerVisible={!choosingComputer && !agentsPage} sidebarExpanded={sidebarExpanded} sidebarWidth={sizes.sidebar} sidebarMax={sizes.sidebarMax} navigation={!sidebarModal ? navigation : undefined} mainHeader={!sidebarModal ? mainHeader : null} sidebar={wide ? sidebarRegion : null}>
       <AppMainContent key={`${scope}:${contentKey}`}>
         {choosingComputer ? <ComputerHomePage /> : <Outlet />}
       </AppMainContent>

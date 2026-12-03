@@ -101,6 +101,7 @@ async fn await_inventory(catalog: &StorageAgentMetadataStore, node_id: &str, cou
         loop {
             let page = catalog
                 .query_catalog(AgentCatalogParams {
+                    agent_id: None,
                     user_id: "user-1".into(),
                     scope: talos_store::node::NodeListScope::Owner {
                         user_id: "user-1".into(),

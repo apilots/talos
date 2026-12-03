@@ -77,6 +77,7 @@ pub enum AgentAvatar {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct AgentDefinitionInfo {
+    pub conversation_session_id: Option<String>,
     pub agent_id: String,
     pub name: String,
     pub enabled: bool,
@@ -94,6 +95,8 @@ pub struct AgentDefinitionInfo {
 pub struct AgentMetadata {
     pub agent_ref: AgentRef,
     pub avatar: AgentAvatar,
+    #[serde(default)]
+    pub model_selection: Option<crate::ModelSelection>,
     #[ts(type = "number")]
     pub metadata_revision: u64,
     #[ts(type = "number")]
@@ -106,6 +109,7 @@ pub struct AgentMetadata {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct AgentSummary {
+    pub conversation_session_id: Option<String>,
     pub agent_ref: AgentRef,
     pub name: String,
     pub enabled: bool,
@@ -129,6 +133,9 @@ pub struct PersonalAgentInfo {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct AgentListRequest {
+    /// Exact Agent lookup requires its Computer identity.
+    #[ts(optional = nullable)]
+    pub agent_id: Option<String>,
     #[ts(optional = nullable)]
     pub node_id: Option<String>,
     #[ts(optional = nullable)]
@@ -165,6 +172,8 @@ pub struct AgentCreateRequest {
     pub instructions: String,
     pub provider_kind: AgentProviderKind,
     pub avatar: AgentAvatar,
+    #[serde(default)]
+    pub model_selection: Option<crate::ModelSelection>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
@@ -179,6 +188,8 @@ pub struct AgentUpdateRequest {
     pub description: String,
     pub instructions: String,
     pub avatar: AgentAvatar,
+    #[serde(default)]
+    pub model_selection: Option<crate::ModelSelection>,
     #[ts(type = "number | null", optional = nullable)]
     pub expected_metadata_revision: Option<u64>,
 }

@@ -38,7 +38,7 @@ impl WorkerHarness {
         Ok((execution, admission))
     }
 
-    async fn resolve_session(
+    pub(super) async fn resolve_session(
         &self,
         mut session: AgentSessionContext,
     ) -> AgentResult<AgentSessionContext> {
@@ -72,12 +72,35 @@ impl WorkerHarness {
                 "This Agent is disabled for new Sessions.",
             ));
         }
+        if definition
+            .conversation_session_id
+            .as_deref()
+            .is_some_and(|id| id != session.session_id)
+        {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Personal Agent requires its fixed conversation.",
+            ));
+        }
         session.definition = Some(crate::definitions::info(definition));
         Ok(session)
     }
 
     async fn resolve_context(&self, context: &mut AgentContext) -> talos_error::TalosResult<()> {
         context.session = self.resolve_session(context.session.clone()).await?;
+        if context
+            .session
+            .definition
+            .as_ref()
+            .and_then(|definition| definition.conversation_session_id.as_ref())
+            .is_some()
+            && (context.project_id.is_some() || context.working_directory.is_some())
+        {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Personal Agent conversations do not bind a project directory.",
+            ));
+        }
         let config = self.config.read().expect("Worker config lock poisoned");
         let catalog = talos_types::resolve_model_catalog(&config.llm);
         context.model = catalog
@@ -102,7 +125,10 @@ impl AgentHarness for WorkerHarness {
         &self,
         session: AgentSessionContext,
     ) -> AgentFuture<'_, AgentResult<Option<SessionExecutionState>>> {
-        self.execution.read_session_execution_state(session)
+        Box::pin(async move {
+            let session = self.resolve_session(session).await?;
+            self.execution.read_session_execution_state(session).await
+        })
     }
 
     fn fork_session_history(
@@ -129,15 +155,21 @@ impl AgentHarness for WorkerHarness {
 
     fn read_execution_payload(
         &self,
-        params: AgentExecutionPayloadParams,
+        mut params: AgentExecutionPayloadParams,
     ) -> AgentFuture<'_, AgentResult<AgentExecutionPayloadResult>> {
-        self.execution.read_execution_payload(params)
+        Box::pin(async move {
+            params.session = self.resolve_session(params.session).await?;
+            self.execution.read_execution_payload(params).await
+        })
     }
     fn read_session_events(
         &self,
-        params: AgentSessionEventsParams,
+        mut params: AgentSessionEventsParams,
     ) -> AgentFuture<'_, AgentResult<AgentSessionEventsResult>> {
-        self.execution.read_session_events(params)
+        Box::pin(async move {
+            params.session = self.resolve_session(params.session).await?;
+            self.execution.read_session_events(params).await
+        })
     }
 
     fn replay_admitted_run(
@@ -153,6 +185,20 @@ impl AgentHarness for WorkerHarness {
     fn start(&self, params: AgentRunParams) -> AgentFuture<'_, AgentResult<AgentRunExecution>> {
         Box::pin(async move {
             let guard = self.execution_permit().await?;
+            let config = self.config.read().expect("Worker config lock").clone();
+            if talos_agent::AgentDefinitionLoader::load(&config.agent)?
+                .into_iter()
+                .any(|definition| {
+                    definition.id == params.context.session.agent_id
+                        && definition.conversation_session_id.is_some()
+                        && !definition.enabled
+                })
+            {
+                return Err(talos_error::TalosError::new(
+                    talos_error::ErrorCode::Conflict,
+                    "This Personal Agent is disabled.",
+                ));
+            }
             let checkout_guard = self.worktrees.execution_guard().await;
             let mut params = params;
             self.resolve_context(&mut params.context).await?;

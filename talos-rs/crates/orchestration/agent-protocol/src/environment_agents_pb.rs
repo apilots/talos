@@ -66,6 +66,7 @@ pub fn encode_agent_definition_info(
 }
 pub(crate) fn definition_info_pb(value: AgentDefinitionInfo) -> pb::AgentDefinitionInfo {
     pb::AgentDefinitionInfo {
+        conversation_session_id: value.conversation_session_id,
         agent_id: value.agent_id,
         name: value.name,
         enabled: value.enabled,
@@ -80,6 +81,7 @@ pub fn decode_agent_definition_info(
     value: pb::AgentDefinitionInfo,
 ) -> TalosResult<AgentDefinitionInfo> {
     Ok(AgentDefinitionInfo {
+        conversation_session_id: value.conversation_session_id,
         agent_id: value.agent_id,
         name: value.name,
         enabled: value.enabled,

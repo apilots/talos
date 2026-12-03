@@ -11,6 +11,7 @@ pub struct AgentCatalogCursor {
 }
 
 pub struct AgentCatalogParams {
+    pub agent_id: Option<String>,
     pub user_id: String,
     pub scope: NodeListScope,
     pub excluded_node: Option<String>,
@@ -37,6 +38,7 @@ impl StorageAgentMetadataStore {
             } => ("0", user_id, if include_embedded { "1" } else { "0" }),
             NodeListScope::Embedded => ("0", String::new(), "1"),
         };
+        let agent = params.agent_id.unwrap_or_default();
         let node = params.node_id.unwrap_or_default();
         let excluded = params.excluded_node.unwrap_or_default();
         let query = params.query.unwrap_or_default();
@@ -57,18 +59,19 @@ impl StorageAgentMetadataStore {
         let limit = params.limit.clamp(1, 100) as usize;
         let query_limit = (limit + 1).to_string();
         let rows = self.storage.query(
-            "SELECT a.*, n.mode, n.status, m.avatar_type, m.avatar_shape, m.avatar_color, m.avatar_file_id,
+            "SELECT a.*, n.mode, n.status, m.avatar_type, m.avatar_shape, m.avatar_color, m.avatar_file_id, m.model_selection_json,
                 m.revision AS metadata_revision, m.created_at AS metadata_created_at, m.updated_at AS metadata_updated_at
              FROM agent_definition_observations a JOIN agent_nodes n ON n.node_id=a.node_id
              LEFT JOIN agent_metadata m ON m.user_id=? AND m.node_id=a.node_id AND m.agent_id=a.agent_id
              WHERE a.retired=0 AND a.system=0
+               AND (?='' OR a.agent_id=?)
                AND (? OR n.owner_user_id=? OR (? AND n.mode='embedded'))
                AND (?='' OR a.node_id<>?) AND (?='' OR a.node_id=?)
                AND NOT EXISTS (SELECT 1 FROM managed_workers w WHERE w.node_id=a.node_id)
                AND instr(lower(a.name),lower(?))>0
                AND (a.created_at<? OR (a.created_at=? AND (a.node_id>? OR (a.node_id=? AND a.agent_id>?))))
              ORDER BY a.created_at DESC,a.node_id,a.agent_id LIMIT ?",
-            &[&params.user_id,all,&owner,embedded,&excluded,&excluded,&node,&node,&query,&after_time,&after_time,after_node,after_node,after_agent,&query_limit],
+            &[&params.user_id,&agent,&agent,all,&owner,embedded,&excluded,&excluded,&node,&node,&query,&after_time,&after_time,after_node,after_node,after_agent,&query_limit],
         ).await?;
         let has_more = rows.len() > limit;
         let visible = &rows[..rows.len().min(limit)];
@@ -94,6 +97,7 @@ impl StorageAgentMetadataStore {
                         Ok(AgentMetadata {
                             agent_ref: observation.agent_ref.clone(),
                             avatar,
+                            model_selection: super::model_preference(row)?,
                             metadata_revision: revision(row, "metadata_revision")?,
                             created_at: number(row, "metadata_created_at")?,
                             updated_at: number(row, "metadata_updated_at")?,
@@ -101,6 +105,7 @@ impl StorageAgentMetadataStore {
                     })
                     .transpose()?;
                 Ok(AgentSummary {
+                    conversation_session_id: observation.conversation_session_id,
                     agent_ref: observation.agent_ref,
                     name: observation.name,
                     enabled: observation.enabled,

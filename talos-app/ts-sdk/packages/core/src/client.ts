@@ -524,6 +524,7 @@ export class TalosClient {
     list: (request: TrajectoryAPI.AgentListRequest = {}, signal?: AbortSignal): Promise<TrajectoryAPI.AgentListResponse> => {
       const query = new URLSearchParams();
       if (request.nodeId != null) query.set("nodeId", request.nodeId);
+      if (request.agentId != null) query.set("agentId", request.agentId);
       if (request.query != null) query.set("query", request.query);
       if (request.cursor != null) query.set("cursor", request.cursor);
       if (request.limit != null) query.set("limit", String(request.limit));
@@ -656,6 +657,7 @@ export class TalosClient {
     },
     list: (request: FileListRequest = {}): Promise<FileListResponse> => {
       const query = new URLSearchParams();
+      if (request.sessionId !== undefined) query.set("sessionId", request.sessionId);
       if (request.cursor !== undefined) {
         query.set("cursor", request.cursor);
       }

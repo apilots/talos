@@ -256,7 +256,7 @@ export function ChatComposer({
         </div>
 
         <ComposerProjectContext
-          {...{ activeProjectId, compact, computerPicker, gitSettings, onCreateProject, onProjectChange, projects, showProjectSelector }}
+          {...{ nodeId, activeProjectId, compact, computerPicker, gitSettings, onCreateProject, onProjectChange, projects, showProjectSelector }}
           gitPlacementBusy={isBusy || submitting}
         />
       </Panel>

@@ -54,3 +54,12 @@ events to 2 MiB minus the 1 KiB page-envelope reserve. Store admission and
 protobuf encoding and decoding use the same protocol constants. Workers and execution-history consumers must be upgraded
 together to transfer captures above the former 256 KiB boundary. The existing
 2 MiB page bound continues to apply to the complete encoded page.
+
+## Personal Agent Session binding
+
+StartTurnRequest.agentId selects an exact definition together with nodeId only
+when creating a Session. Existing Sessions reject a different Agent identity.
+SessionInfo exposes its persisted agentId; Session list filtering occurs in Store.
+The internal start-command fingerprint preserves main's existing nine-field order
+when agentId is null and appends a non-null agentId. Public payloads retain explicit
+null semantics. This does not alter ModelSelection or migrate stored receipts.

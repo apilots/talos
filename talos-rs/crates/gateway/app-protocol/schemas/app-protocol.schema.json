@@ -344,6 +344,17 @@
         "instructions": {
           "type": "string"
         },
+        "modelSelection": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ModelSelection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "name": {
           "type": "string"
         },
@@ -367,6 +378,12 @@
       "properties": {
         "agentId": {
           "type": "string"
+        },
+        "conversationSessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "definitionRevision": {
           "format": "uint64",
@@ -726,6 +743,13 @@
     "AgentListRequest": {
       "additionalProperties": false,
       "properties": {
+        "agentId": {
+          "description": "Exact Agent lookup requires its Computer identity.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "cursor": {
           "type": [
             "string",
@@ -1256,6 +1280,17 @@
           "minimum": 0.0,
           "type": "integer"
         },
+        "modelSelection": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ModelSelection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "updatedAt": {
           "format": "int64",
           "type": "integer"
@@ -1599,6 +1634,12 @@
         "available": {
           "type": "boolean"
         },
+        "conversationSessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "definitionRevision": {
           "format": "uint64",
           "minimum": 0.0,
@@ -1912,6 +1953,17 @@
         },
         "instructions": {
           "type": "string"
+        },
+        "modelSelection": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ModelSelection"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "name": {
           "type": "string"
@@ -7968,6 +8020,14 @@
             }
           ],
           "default": null
+        },
+        "sessionId": {
+          "default": null,
+          "description": "Limit files to canonical references in one authorized Session.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "tags": {
           "default": null,

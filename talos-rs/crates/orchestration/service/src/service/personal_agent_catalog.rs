@@ -15,6 +15,15 @@ impl TalosService {
         actor: &Actor,
         request: AgentListRequest,
     ) -> TalosResult<AgentListResponse> {
+        if let Some(agent_id) = &request.agent_id {
+            talos_config::validate_agent_id(agent_id)?;
+            if request.node_id.is_none() {
+                return Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "Exact Agent lookup requires a Computer identity.",
+                ));
+            }
+        }
         let limit = request.limit.unwrap_or(50);
         if !(1..=100).contains(&limit) {
             return Err(TalosError::new(
@@ -72,6 +81,7 @@ impl TalosService {
         let page = self
             .agent_metadata_store()?
             .query_catalog(AgentCatalogParams {
+                agent_id: request.agent_id,
                 user_id: actor.user_id.clone(),
                 scope,
                 excluded_node: None,

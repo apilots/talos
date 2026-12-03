@@ -2,6 +2,7 @@ use super::*;
 #[test]
 fn complete_definition_round_trip_preserves_setup_and_revision() {
     let definition = AgentDefinitionInfo {
+        conversation_session_id: None,
         agent_id: "reviewer".into(),
         name: "Code reviewer".into(),
         enabled: true,

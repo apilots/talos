@@ -118,23 +118,27 @@ export type AgentAvatarColor = "ink" | "sand" | "orange" | "coral" | "red" | "pi
 
 export type AgentAvatar = { "type": "preset", shape: AgentAvatarShape, color: AgentAvatarColor, } | { "type": "image", fileId: string, };
 
-export type AgentDefinitionInfo = { agentId: string, name: string, enabled: boolean, description: string, instructions: string, providerKind: AgentProviderKind, definitionRevision: number, system: boolean, };
+export type AgentDefinitionInfo = { conversationSessionId: string | null, agentId: string, name: string, enabled: boolean, description: string, instructions: string, providerKind: AgentProviderKind, definitionRevision: number, system: boolean, };
 
-export type AgentMetadata = { agentRef: AgentRef, avatar: AgentAvatar, metadataRevision: number, createdAt: number, updatedAt: number, };
+export type AgentMetadata = { agentRef: AgentRef, avatar: AgentAvatar, modelSelection: ModelSelection | null, metadataRevision: number, createdAt: number, updatedAt: number, };
 
-export type AgentSummary = { agentRef: AgentRef, name: string, enabled: boolean, providerKind: AgentProviderKind, definitionRevision: number, system: boolean, metadata: AgentMetadata | null, available: boolean, };
+export type AgentSummary = { conversationSessionId: string | null, agentRef: AgentRef, name: string, enabled: boolean, providerKind: AgentProviderKind, definitionRevision: number, system: boolean, metadata: AgentMetadata | null, available: boolean, };
 
 export type PersonalAgentInfo = { summary: AgentSummary, definition: AgentDefinitionInfo, };
 
-export type AgentListRequest = { nodeId?: string | null, query?: string | null, cursor?: string | null, limit?: number | null, };
+export type AgentListRequest = {
+/**
+ * Exact Agent lookup requires its Computer identity.
+ */
+agentId?: string | null, nodeId?: string | null, query?: string | null, cursor?: string | null, limit?: number | null, };
 
 export type AgentListResponse = { data: Array<AgentSummary>, nextCursor: string | null, };
 
 export type AgentReadRequest = { agentRef: AgentRef, };
 
-export type AgentCreateRequest = { agentRef: AgentRef, name: string, enabled: boolean, description: string, instructions: string, providerKind: AgentProviderKind, avatar: AgentAvatar, };
+export type AgentCreateRequest = { agentRef: AgentRef, name: string, enabled: boolean, description: string, instructions: string, providerKind: AgentProviderKind, avatar: AgentAvatar, modelSelection: ModelSelection | null, };
 
-export type AgentUpdateRequest = { agentRef: AgentRef, expectedDefinitionRevision: number, name: string, enabled: boolean, description: string, instructions: string, avatar: AgentAvatar, expectedMetadataRevision?: number | null, };
+export type AgentUpdateRequest = { agentRef: AgentRef, expectedDefinitionRevision: number, name: string, enabled: boolean, description: string, instructions: string, avatar: AgentAvatar, modelSelection: ModelSelection | null, expectedMetadataRevision?: number | null, };
 
 export type AgentDeleteRequest = { agentRef: AgentRef, expectedDefinitionRevision: number, };
 
@@ -826,7 +830,11 @@ export type FileUploadRequest = { filename: string, scope: FileScope, tags: Arra
 
 export type FileUploadResponse = { file: FileInfo, };
 
-export type FileListRequest = { cursor?: string, limit?: number, scope?: FileScope, tags?: Array<string>, };
+export type FileListRequest = {
+/**
+ * Limit files to canonical references in one authorized Session.
+ */
+sessionId?: string, cursor?: string, limit?: number, scope?: FileScope, tags?: Array<string>, };
 
 export type FileListResponse = { data: Array<FileInfo>, nextCursor: string | null, };
 

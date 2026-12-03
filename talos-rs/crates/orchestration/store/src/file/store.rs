@@ -249,6 +249,13 @@ impl FileStore for DatabaseFileStore {
         ));
         builder.push_bind(&query.owner_user_id);
         builder.push(" AND status = 'ready'");
+        if let Some(session_id) = &query.session_id {
+            builder.push(" AND EXISTS (SELECT 1 FROM agent_events e JOIN sessions s ON s.session_key=e.session_id JOIN json_tree(e.payload_json) j WHERE e.session_id=");
+            builder.push_bind(session_id);
+            builder.push(
+                " AND s.user_id=files.owner_user_id AND j.key='fileId' AND j.value=files.file_id)",
+            );
+        }
         match query.scope {
             None => {}
             Some(FileScope::Personal) => {

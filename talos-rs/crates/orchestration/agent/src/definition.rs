@@ -19,6 +19,7 @@ pub struct AgentDefinition {
     pub description: String,
     /// Trusted instructions for new Sessions.
     pub instructions: String,
+    pub conversation_session_id: Option<String>,
     /// Durable definition revision.
     pub revision: u64,
     /// Complete workspace layout selected at definition creation.
@@ -65,6 +66,7 @@ fn synthesized_default_definition(config: &AgentConfig) -> AgentDefinition {
         enabled: true,
         description: "Default AI assistant".to_string(),
         instructions: String::new(),
+        conversation_session_id: None,
         revision: 1,
         workspace_scope: talos_config::AgentWorkspaceScope::User,
         provider: AgentProviderConfig::Kernel {
@@ -104,6 +106,7 @@ fn definition_from_config(
             .unwrap_or_else(|| format!("{} agent", non_empty_or(&definition.name, id))),
         provider,
         instructions: definition.instructions.clone(),
+        conversation_session_id: definition.conversation_session_id.clone(),
         revision: definition.revision,
         workspace_scope: definition.workspace_scope,
     })

@@ -5,7 +5,7 @@ import { cn } from "@/shared/lib/cn";
 interface SelectProps {
   id?: string;
   value: string;
-  options: ReadonlyArray<{ value: string; label: string }>;
+  options: ReadonlyArray<{ value: string; label: string; disabled?: boolean }>;
   onValueChange: (value: string) => void;
   disabled?: boolean;
   className?: string;
@@ -23,7 +23,7 @@ export function Select({ options, onValueChange, value, disabled, className, ...
         <SelectPrimitive.Content className="z-[1200] max-h-[var(--radix-select-content-available-height)] min-w-[var(--radix-select-trigger-width)] max-w-[calc(100vw-24px)] overflow-hidden rounded-xl border border-border bg-card p-1 text-ink shadow-panel" collisionPadding={12} position="popper" sideOffset={5}>
           <SelectPrimitive.ScrollUpButton className="flex justify-center py-1 text-muted"><ChevronUp aria-hidden size={14} /></SelectPrimitive.ScrollUpButton>
           <SelectPrimitive.Viewport>
-            {options.map((option) => <SelectPrimitive.Item className="relative flex min-h-9 cursor-default select-none items-center rounded-lg py-2 pl-8 pr-3 text-sm outline-none data-[highlighted]:bg-hover data-[state=checked]:bg-selected data-[state=checked]:data-[highlighted]:bg-selected" key={option.value} value={option.value}>
+            {options.map((option) => <SelectPrimitive.Item className="relative flex min-h-9 cursor-default select-none items-center rounded-lg py-2 pl-8 pr-3 text-sm outline-none data-[disabled]:opacity-40 data-[disabled]:cursor-not-allowed data-[highlighted]:bg-hover data-[state=checked]:bg-selected data-[state=checked]:data-[highlighted]:bg-selected" disabled={option.disabled} key={option.value} value={option.value}>
               <SelectPrimitive.ItemIndicator className="absolute left-2"><Check aria-hidden size={14} /></SelectPrimitive.ItemIndicator><SelectPrimitive.ItemText>{option.label}</SelectPrimitive.ItemText>
             </SelectPrimitive.Item>)}
           </SelectPrimitive.Viewport>

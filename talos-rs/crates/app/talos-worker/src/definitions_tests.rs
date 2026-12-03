@@ -159,6 +159,17 @@ fn run(worker: &crate::TalosWorker, agent_id: &str, session_id: &str) -> AgentRu
     use talos_agent_api::*;
     let config = worker.config();
     let config = config.read().unwrap();
+    let definition = worker
+        .definition_snapshot()
+        .unwrap()
+        .into_iter()
+        .find(|definition| definition.agent_id == agent_id)
+        .unwrap();
+    let session_id = definition
+        .conversation_session_id
+        .as_deref()
+        .unwrap_or(session_id);
+    let personal = definition.conversation_session_id.is_some();
     let model_selection = talos_types::resolve_default_model_selection(&config.llm).unwrap();
     let model = talos_types::resolve_model_catalog(&config.llm)
         .into_iter()
@@ -182,7 +193,11 @@ fn run(worker: &crate::TalosWorker, agent_id: &str, session_id: &str) -> AgentRu
             },
             turn_id: "turn-1".into(),
             project_id: None,
-            working_directory: Some(config.talos_paths().talos_home.join("project")),
+            working_directory: if personal {
+                None
+            } else {
+                Some(config.talos_paths().talos_home.join("project"))
+            },
             environment: None,
             model,
             model_selection,
@@ -225,15 +240,15 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
         .into_iter()
         .find(|(id, _)| id == &first.agent_id)
         .unwrap();
-    let params = run(&worker, &first.agent_id, "saved-session");
-    std::fs::create_dir_all(params.context.working_directory.as_ref().unwrap()).unwrap();
+    let session_id = first.conversation_session_id.clone().unwrap();
+    let params = run(&worker, &first.agent_id, &session_id);
     let execution = harness.start(params.clone()).await.unwrap();
     execution.admission.permit.consume().await.unwrap();
     // This verifies durable admission even when the user's model is not configured.
     let _outcome = execution.settlement.recv().await.unwrap();
     let saved = worker
         .execution_store()
-        .session_scope("saved-session")
+        .session_scope(&session_id)
         .await
         .unwrap()
         .unwrap();
@@ -245,10 +260,6 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
         .workspace
         .root
         .ends_with("workspace-talos/owner/agents/agent-id"));
-    assert_ne!(
-        Some(&saved.workspace.root),
-        params.context.working_directory.as_ref()
-    );
     worker
         .agent_definitions()
         .update(
@@ -264,6 +275,11 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
         )
         .await
         .unwrap();
+    assert!(harness
+        .read_session_execution_state(params.context.session.clone())
+        .await
+        .unwrap()
+        .is_some());
     drop(harness);
     worker.shutdown().await.unwrap();
     drop(worker);
@@ -281,7 +297,7 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
     assert_eq!(
         worker
             .execution_store()
-            .session_scope("saved-session")
+            .session_scope(&session_id)
             .await
             .unwrap(),
         Some(saved)

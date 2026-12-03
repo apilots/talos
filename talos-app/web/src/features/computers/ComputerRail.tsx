@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { Home, MoreHorizontal, MonitorCog } from "lucide-react";
+import { Bot, Home, MoreHorizontal, MonitorCog } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useLogout } from "@/features/auth";
@@ -25,6 +25,7 @@ export function ComputerRail() {
   const select = (id: string) => { computers.select(id); void navigate("/"); };
   return <aside aria-label={t("title")} className="relative z-30 flex h-screen flex-col items-center gap-2 bg-surface px-2 py-4">
     <Link to="/" title="Talos" className="mb-3 flex size-10 items-center justify-center rounded-xl text-ink hover:bg-hover"><Home size={21} /></Link>
+    <Link to="/agents" aria-label="Agents" title="Agents" className="flex size-10 items-center justify-center rounded-xl text-muted hover:bg-hover"><Bot size={21} /></Link>
     {computers.quickNodes.map((node) => <ComputerItem key={node.nodeId} node={node} compact selected={node.nodeId === computers.selectedId} local={node.nodeId === computers.localNode?.nodeId} localRuntime={computers.runtime} onSelect={() => select(node.nodeId)} />)}
     {computers.list?.error ? <ComputerDirectoryError compact error={computers.list.error} pending={computers.list.isFetching} onRetry={() => void computers.list.refetch()} /> : null}
     <div className="relative"><button ref={trigger} type="button" aria-label={allLabel} aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(!open)} className="relative flex size-10 items-center justify-center rounded-xl text-muted hover:bg-hover"><MoreHorizontal size={21} />{remaining > 0 ? <span aria-hidden="true" className="absolute -right-1 -top-1 rounded bg-selected px-1 text-[10px] leading-4 tabular-nums">+{remaining}</span> : null}</button>

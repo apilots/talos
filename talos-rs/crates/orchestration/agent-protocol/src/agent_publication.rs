@@ -4,6 +4,7 @@ use talos_types::{AgentDefinitionInfo, AgentProviderKind};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentDefinitionObservation {
     pub agent_id: String,
+    pub conversation_session_id: Option<String>,
     pub name: String,
     pub enabled: bool,
     pub provider_kind: AgentProviderKind,
@@ -14,6 +15,7 @@ impl From<&AgentDefinitionInfo> for AgentDefinitionObservation {
     fn from(value: &AgentDefinitionInfo) -> Self {
         Self {
             agent_id: value.agent_id.clone(),
+            conversation_session_id: value.conversation_session_id.clone(),
             name: value.name.clone(),
             enabled: value.enabled,
             provider_kind: value.provider_kind,

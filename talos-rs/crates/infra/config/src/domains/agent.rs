@@ -164,6 +164,10 @@ pub struct AgentDefinitionConfig {
     #[serde(default)]
     pub instructions: String,
 
+    /// Fixed personal conversation; absent for the ordinary system route.
+    #[serde(default)]
+    pub conversation_session_id: Option<String>,
+
     /// Optimistic concurrency revision, incremented for each accepted edit.
     #[serde(default = "default_definition_revision")]
     pub revision: u64,
@@ -185,6 +189,7 @@ impl Default for AgentDefinitionConfig {
             enabled: true,
             description: None,
             instructions: String::new(),
+            conversation_session_id: None,
             revision: 1,
             workspace_scope: AgentWorkspaceScope::User,
             provider: None,

@@ -6,6 +6,8 @@ import { AppLayout } from "@/app/layouts/AppLayout";
 import { useConnectionSettings } from "@/features/connection";
 import { apiErrorMessage } from "@/shared/i18n/apiErrorMessage";
 
+const AgentsPage = lazy(() => import("@/pages/agents/AgentsPage").then(module => ({ default: module.AgentsPage })));
+
 const AutomationPage = lazy(() => import("@/pages/automation/AutomationPage").then((module) => ({ default: module.AutomationPage })));
 
 const ComputersPage = lazy(() => import("@/pages/computers/ComputersPage").then((module) => ({ default: module.ComputersPage })));
@@ -88,6 +90,8 @@ export const router = createRouter([
     path: "/",
     element: <RequireAuth>{<AppLayout />}</RequireAuth>,
     children: [
+      { path: "agents", element: withSuspense(<AgentsPage />) },
+      { path: "agents/:nodeId/:agentId", element: withSuspense(<AgentsPage />) },
       { path: "automation", element: withSuspense(<AutomationPage />) },
       { path: "computers", element: withSuspense(<ComputersPage />) },
       { path: "talo", element: withSuspense(<TaloPage />) },

@@ -153,7 +153,14 @@ impl TalosService {
             .await?;
         let mut agent = agent_info(request.agent_ref, definition, previous);
         let result = self
-            .finish_agent_save(actor, &local, &mut agent, None, request.avatar)
+            .finish_agent_save(
+                actor,
+                &local,
+                &mut agent,
+                None,
+                request.avatar,
+                request.model_selection,
+            )
             .await;
         Ok(save_result(agent, result))
     }
@@ -195,6 +202,7 @@ impl TalosService {
                 &mut agent,
                 request.expected_metadata_revision,
                 request.avatar,
+                request.model_selection,
             )
             .await;
         Ok(save_result(agent, result))
@@ -206,13 +214,20 @@ impl TalosService {
         agent: &mut PersonalAgentInfo,
         expected_metadata_revision: Option<u64>,
         avatar: AgentAvatar,
+        model_selection: Option<talos_types::ModelSelection>,
     ) -> TalosResult<()> {
         agent.summary.available = false;
         self.refresh_agent_inventory(&local.node_id).await?;
         agent.summary.available = agent.definition.enabled;
         let mut metadata = self
             .agent_metadata_store()?
-            .update(&actor.user_id, local, expected_metadata_revision, avatar)
+            .update(
+                &actor.user_id,
+                local,
+                expected_metadata_revision,
+                avatar,
+                model_selection,
+            )
             .await?
             .metadata;
         metadata.agent_ref = agent.summary.agent_ref.clone();
@@ -265,6 +280,7 @@ fn agent_info(
     }
     PersonalAgentInfo {
         summary: AgentSummary {
+            conversation_session_id: definition.conversation_session_id.clone(),
             agent_ref: target,
             name: definition.name.clone(),
             enabled: definition.enabled,
