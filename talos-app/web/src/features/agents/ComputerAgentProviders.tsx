@@ -9,9 +9,9 @@ export function ComputerAgentProviders({ nodeId, online }: { nodeId: string; onl
   const kernel = catalog.data?.data.find(provider => provider.kind === "kernel");
   return <section className="mt-5 space-y-2" aria-label={t("providers")}>
     <h3 className="text-xs font-medium text-muted">{t("providers")}</h3>
-    <div className="space-y-1 rounded-xl border border-border p-3">
-      <div className="flex items-center gap-2 text-xs"><AgentProviderLogo provider="kernel" /><span className="flex-1">Talos</span><span className="text-muted">{t(!online ? "offline" : catalog.isPending ? "loading" : kernel?.available ? "available" : "unavailable")}</span></div>
-      {["Codex", "Antigravity", "Pi"].map(name => <div aria-disabled="true" className="flex items-center gap-2 py-1 text-xs text-muted/50" key={name}><span className="flex-1">{name}</span></div>)}
+    <div className="space-y-1 rounded-xl border border-border px-3 py-2">
+      <div className="flex min-h-9 items-center gap-3 text-xs"><AgentProviderLogo provider="kernel" /><span className="flex-1">Talos</span><span className="text-muted">{t(!online ? "offline" : catalog.isPending ? "loading" : kernel?.available ? "available" : "unavailable")}</span></div>
+      {([["codex", "Codex"], ["antigravity", "Antigravity"], ["pi", "Pi"]] as const).map(([provider, name]) => <div aria-disabled="true" className="flex min-h-9 items-center gap-3 text-xs text-muted opacity-40" key={provider}><AgentProviderLogo provider={provider} /><span className="flex-1">{name}</span></div>)}
     </div>
     {catalog.error ? <p className="text-xs text-danger" role="alert">{userVisibleErrorMessage(catalog.error, t("providersFailed"))}</p> : null}
   </section>;
