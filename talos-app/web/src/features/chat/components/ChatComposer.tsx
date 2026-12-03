@@ -26,7 +26,7 @@ import { WaitingMessages } from "./WaitingMessages";
 import { ComposerCommandResponse } from "./command-response";
 
 export function ChatComposer({
-  draft, initialMode, initialFileIds, onInputChange,
+  placeholder, draft, initialMode, initialFileIds, onInputChange,
   nodeId, automationCommands,
   onDraftChange,
   onSend,
@@ -196,7 +196,7 @@ export function ChatComposer({
             }}
             onKeyUp={(event) => setCursorIndex(event.currentTarget.selectionStart)}
             onPaste={attachmentDraft.handlePaste}
-            placeholder={t("chat:askTalos")}
+            placeholder={placeholder ?? t("chat:askTalos")}
             ref={editorRef}
             rows={1}
             value={draft}

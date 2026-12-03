@@ -76,7 +76,7 @@ function AgentConversation({ agent, sessionId, executionAvailable }: { agent: Ap
   if (session.error) return <p role="alert" className="p-6 text-sm text-danger">{userVisibleErrorMessage(session.error, t("sessionsFailed"))}</p>;
   if (!session.data) return <p className="p-6 text-xs text-muted">{t("loading")}</p>;
   if (session.data.agentId !== agent.agentRef.agentId || session.data.nodeId !== agent.agentRef.nodeId) return <p role="alert" className="p-6 text-sm text-danger">{t("bindingMismatch")}</p>;
-  return <ChatSessionContent agentRef={agent.agentRef} executionAvailable={executionAvailable} sessionId={sessionId} />;
+  return <ChatSessionContent composerPlaceholder={t("messageAgent", { name: agent.name })} agentRef={agent.agentRef} executionAvailable={executionAvailable} sessionId={sessionId} />;
 }
 function DetailsDialog({ children, onClose, title, trigger }: { children: React.ReactNode; onClose: () => void; title: string; trigger: RefObject<HTMLButtonElement | null> }) {
   const restore = useDialogFocusReturn(trigger);

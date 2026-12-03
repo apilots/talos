@@ -40,8 +40,9 @@ export function ChatSessionPage() {
   return <ChatSessionContent key={JSON.stringify([sessionId, search.get("computerId")])} sessionId={sessionId} />;
 }
 
-export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailable = true }: {
+export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailable = true, composerPlaceholder }: {
   agentRef?: AppProtocol.AgentRef;
+  composerPlaceholder?: string;
   executionAvailable?: boolean;
   sessionId: string;
   talo?: AppProtocol.ManagedWorkerInfo;
@@ -264,6 +265,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
           <ChatComposer
             key={JSON.stringify([scope, sessionId])}
             {...sessionComposer.props}
+            placeholder={composerPlaceholder}
           />
         </div>
       </div>

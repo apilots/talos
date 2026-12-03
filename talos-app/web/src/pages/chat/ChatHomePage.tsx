@@ -70,7 +70,7 @@ export function ChatHomePage() {
     onGitDraftChange={(draft) => setGitDrafts((current) => ({ ...current, [draftKey]: draft }))} />;
 }
 
-interface HomeFormProps {
+interface HomeFormProps extends Pick<ChatComposerProps, "placeholder"> {
   initialModelSelection?: ModelSelection;
   agentRef?: AgentRef;
   onStarted?: (sessionId: string) => void;
@@ -145,7 +145,7 @@ function LocalChatHomeForm({ gitDraft, onGitDraftChange, ...form }: HomeFormProp
 }
 
 export function ChatHomeForm({
-  canSend, cloudAvailable, destination, draftKey, nodeId, onTargetChange, scope, agentRef, onStarted, initialModelSelection,
+  canSend, cloudAvailable, destination, draftKey, nodeId, onTargetChange, scope, agentRef, onStarted, initialModelSelection, placeholder,
 }: HomeFormProps & { destination: HomeDestination }) {
   const local = destination.kind === "local" ? destination : undefined;
   const cloudSessionId = destination.kind !== "local" ? destination.sessionId : undefined;
@@ -259,7 +259,7 @@ export function ChatHomeForm({
         {!agentRef && <h1 className="mb-8 text-center text-[26px] font-semibold tracking-tight text-ink">
           {t("chat:startPromptTitle")}
         </h1>}
-        <ChatComposer
+        <ChatComposer placeholder={placeholder}
           key={draftKey}
           initialFileIds={restoredFileIds}
           initialMode={restoredMode === "goal" || restoredMode === "loop" ? restoredMode : undefined}
