@@ -106,6 +106,37 @@ impl Default for AgentProviderConfig {
     }
 }
 
+/// Durable root layout for an Agent's complete workspace.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentWorkspaceScope {
+    /// Existing Agents use the complete user workspace root.
+    #[default]
+    User,
+    /// Personal Agents use a dedicated immutable Agent-id child root.
+    Agent,
+}
+
+/// Validate an immutable Agent id used as one collision-free path segment.
+pub fn validate_agent_id(id: &str) -> TalosResult<()> {
+    if id.is_empty()
+        || id.len() > 128
+        || !id.bytes().all(|value| {
+            (value.is_ascii_lowercase() || value.is_ascii_digit()) || value == b'-' || value == b'_'
+        })
+    {
+        return Err(talos_error::TalosError::new(
+            talos_error::ErrorCode::InvalidRequest,
+            "Agent id must contain 1-128 lowercase ASCII letters, digits, hyphens or underscores.",
+        ));
+    }
+    Ok(())
+}
+
+fn default_definition_revision() -> u64 {
+    1
+}
+
 /// Config-file representation of an Agent definition.
 ///
 /// The config layer owns parsing and schema shape. The Harness layer converts
@@ -121,7 +152,7 @@ pub struct AgentDefinitionConfig {
     #[serde(default = "default_agent_name")]
     pub name: String,
 
-    /// Whether this definition should be instantiated.
+    /// Whether new Sessions may select this definition.
     #[serde(default = "default_agent_enabled")]
     pub enabled: bool,
 
@@ -129,9 +160,36 @@ pub struct AgentDefinitionConfig {
     #[serde(default)]
     pub description: Option<String>,
 
+    /// Trusted instructions snapshotted for newly opened Sessions.
+    #[serde(default)]
+    pub instructions: String,
+
+    /// Optimistic concurrency revision, incremented for each accepted edit.
+    #[serde(default = "default_definition_revision")]
+    pub revision: u64,
+
+    /// Durable workspace layout; independent of display name and Provider kind.
+    #[serde(default)]
+    pub workspace_scope: AgentWorkspaceScope,
+
     /// Optional typed Provider configuration; omitted uses the default Kernel Provider.
     #[serde(default)]
     pub provider: Option<AgentProviderConfig>,
+}
+
+impl Default for AgentDefinitionConfig {
+    fn default() -> Self {
+        Self {
+            id: default_agent_id(),
+            name: default_agent_name(),
+            enabled: true,
+            description: None,
+            instructions: String::new(),
+            revision: 1,
+            workspace_scope: AgentWorkspaceScope::User,
+            provider: None,
+        }
+    }
 }
 
 /// Agent configuration

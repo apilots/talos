@@ -109,6 +109,10 @@ impl Default for PromptWindowPolicy {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentKernelPromptConfig {
+    /// Trusted definition instructions snapshotted by the Provider for one Session.
+    #[serde(skip)]
+    pub agent_instructions: String,
+
     /// Prompt context window governance policy.
     #[serde(default)]
     pub window: PromptWindowPolicy,

@@ -11,6 +11,9 @@ use crate::{
     WebSearchToolConfig,
 };
 
+mod agent_definitions;
+mod memory;
+pub use memory::InMemoryLlmConfigStore;
 mod custom_provider;
 mod host;
 mod worker_runtime;
@@ -31,6 +34,17 @@ const REDACTED_API_KEY: &str = "********";
 /// Implementations must preserve unrelated YAML sections and keep API keys in
 /// the runtime env file instead of the YAML config file.
 pub trait ConfigStore: Send + Sync {
+    /// Read executable definitions without expanding environment placeholders.
+    fn load_agent_definitions_raw(&self) -> TalosResult<Vec<crate::AgentDefinitionConfig>>;
+
+    /// Atomically replace definitions when the complete previous snapshot still matches.
+    /// Unrelated configuration and environment placeholders must survive unchanged.
+    fn save_agent_definitions(
+        &self,
+        expected: &[crate::AgentDefinitionConfig],
+        next: &[crate::AgentDefinitionConfig],
+    ) -> TalosResult<()>;
+
     /// Read the llm: section from yaml without expanding ${VAR} placeholders.
     fn load_llm_raw(&self) -> TalosResult<LlmConfig>;
 
@@ -105,6 +119,17 @@ impl YamlConfigStore {
 }
 
 impl ConfigStore for YamlConfigStore {
+    fn load_agent_definitions_raw(&self) -> TalosResult<Vec<crate::AgentDefinitionConfig>> {
+        self.read_agent_definitions()
+    }
+    fn save_agent_definitions(
+        &self,
+        expected: &[crate::AgentDefinitionConfig],
+        next: &[crate::AgentDefinitionConfig],
+    ) -> TalosResult<()> {
+        self.replace_agent_definitions(expected, next)
+    }
+
     fn load_llm_raw(&self) -> TalosResult<LlmConfig> {
         let mut llm = self.load_llm_raw_unsanitized()?;
         sanitize_llm_for_read(&mut llm);
@@ -802,79 +827,6 @@ fn rollback_status(result: TalosResult<()>) -> &'static str {
         "ok"
     } else {
         "failed"
-    }
-}
-
-pub struct InMemoryLlmConfigStore {
-    llm: std::sync::RwLock<LlmConfig>,
-    web_search: std::sync::RwLock<WebSearchToolConfig>,
-    session_message_send_policy: std::sync::RwLock<SessionMessageSendPolicy>,
-}
-
-impl InMemoryLlmConfigStore {
-    pub fn new(llm: LlmConfig) -> Self {
-        Self {
-            llm: std::sync::RwLock::new(llm),
-            web_search: std::sync::RwLock::new(WebSearchToolConfig::default()),
-            session_message_send_policy: std::sync::RwLock::default(),
-        }
-    }
-}
-
-impl ConfigStore for InMemoryLlmConfigStore {
-    fn load_llm_raw(&self) -> TalosResult<LlmConfig> {
-        Ok(self.llm.read().expect("llm config read lock").clone())
-    }
-
-    fn load_llm_read(&self) -> TalosResult<LlmConfigRead> {
-        let llm = self.load_llm_raw()?;
-        Ok(LlmConfigRead {
-            model_readiness: model_readiness_for_llm(&llm),
-            config: llm,
-            provider_keys: BTreeMap::new(),
-        })
-    }
-
-    fn save_llm(&self, llm: &LlmConfig) -> TalosResult<LlmConfig> {
-        *self.llm.write().expect("llm config write lock") = llm.clone();
-        Ok(llm.clone())
-    }
-
-    fn load_web_search_read(&self) -> TalosResult<WebSearchToolConfig> {
-        Ok(self
-            .web_search
-            .read()
-            .expect("web search config read lock")
-            .clone())
-    }
-
-    fn save_web_search(
-        &self,
-        web_search: &WebSearchToolConfig,
-    ) -> TalosResult<WebSearchToolConfig> {
-        *self
-            .web_search
-            .write()
-            .expect("web search config write lock") = web_search.clone();
-        Ok(web_search.clone())
-    }
-
-    fn load_session_message_send_policy(&self) -> TalosResult<SessionMessageSendPolicy> {
-        Ok(*self
-            .session_message_send_policy
-            .read()
-            .expect("send policy read lock"))
-    }
-
-    fn save_session_message_send_policy(
-        &self,
-        policy: SessionMessageSendPolicy,
-    ) -> TalosResult<()> {
-        *self
-            .session_message_send_policy
-            .write()
-            .expect("send policy write lock") = policy;
-        Ok(())
     }
 }
 
