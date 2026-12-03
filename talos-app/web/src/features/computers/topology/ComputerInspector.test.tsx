@@ -12,10 +12,10 @@ import { computerResources } from "@/shared/i18n/computerResources";
 import { topologyNodes } from "@/shared/test/computer-topology.fixture";
 import { useAppStore } from "@/shared/store/app-store";
 
-const mocks = vi.hoisted(() => ({ read: vi.fn(), retry: vi.fn(), rename: vi.fn(), desktopButton: vi.fn<(props: { nodeId?: string; online: boolean; shortcut?: boolean }) => ReactNode>(() => null) }));
+const mocks = vi.hoisted(() => ({ providers: vi.fn(), read: vi.fn(), retry: vi.fn(), rename: vi.fn(), desktopButton: vi.fn<(props: { nodeId?: string; online: boolean; shortcut?: boolean }) => ReactNode>(() => null) }));
 vi.mock("../hooks", () => ({ useComputer: mocks.read, useProductScope: () => "fixture" }));
 vi.mock("@/shared/api/desktop-client", () => ({ getDesktopBridge: () => undefined }));
-vi.mock("@/shared/api/client", () => ({ getTalosClient: () => ({ computers: { rename: mocks.rename } }) }));
+vi.mock("@/shared/api/client", () => ({ getTalosClient: () => ({ computers: { rename: mocks.rename }, agents: { providers: mocks.providers } }) }));
 vi.mock("../ComputerDesktop", () => ({
   inspectorActionButtonClassName: "h-9 min-w-0 gap-1.5 rounded-lg bg-selected px-2.5 py-0 text-[13px] leading-5 whitespace-nowrap enabled:hover:bg-ink/[0.09]",
   ComputerDesktopButton: (props: { nodeId?: string; online: boolean; shortcut?: boolean }) => mocks.desktopButton(props),
@@ -24,6 +24,7 @@ vi.mock("../ComputerDesktop", () => ({
 const node = topologyNodes[1];
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.providers.mockResolvedValue({ data: [{ kind: "kernel", name: "Talos", available: true }] });
   mocks.desktopButton.mockImplementation(() => null);
   mocks.read.mockReturnValue({ data: node, error: null, refetch: mocks.retry });
   useAppStore.setState({ connection: { ...useAppStore.getInitialState().connection, userId: "alice" } });

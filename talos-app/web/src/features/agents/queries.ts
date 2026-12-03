@@ -30,12 +30,13 @@ export function useAgent(ref?: AppProtocol.AgentRef) {
   });
 }
 
-export function useAgentProviders(nodeId?: string) {
+export function useAgentProviders(nodeId?: string, enabled = true) {
   const scope = useProductScope();
   return useQuery({
     queryKey: ["talos", scope, "agent-providers", nodeId],
     queryFn: async () => (await getTalosClient({ service: "server" })).agents.providers({ nodeId: nodeId! }),
-    enabled: Boolean(nodeId),
+    enabled: Boolean(nodeId) && enabled,
+    staleTime: 60_000,
     retry: false,
   });
 }

@@ -1,0 +1,18 @@
+import { useTranslation } from "react-i18next";
+import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
+import { AgentProviderLogo } from "./AgentProviderLogo";
+import { useAgentProviders } from "./queries";
+
+export function ComputerAgentProviders({ nodeId, online }: { nodeId: string; online: boolean }) {
+  const { t } = useTranslation("agents");
+  const catalog = useAgentProviders(nodeId, online);
+  const kernel = catalog.data?.data.find(provider => provider.kind === "kernel");
+  return <section className="mt-5 space-y-2" aria-label={t("providers")}>
+    <h3 className="text-xs font-medium text-muted">{t("providers")}</h3>
+    <div className="space-y-1 rounded-xl border border-border p-3">
+      <div className="flex items-center gap-2 text-xs"><AgentProviderLogo provider="kernel" /><span className="flex-1">Talos</span><span className="text-muted">{t(online && kernel?.available ? "available" : "unavailable")}</span></div>
+      {["Codex", "Antigravity", "Pi"].map(name => <div aria-disabled="true" className="flex items-center gap-2 py-1 text-xs text-muted/50" key={name}><span className="flex-1">{name}</span><span>{t("unavailable")}</span></div>)}
+    </div>
+    {catalog.error ? <p className="text-xs text-danger" role="alert">{userVisibleErrorMessage(catalog.error, t("providersFailed"))}</p> : null}
+  </section>;
+}

@@ -5,9 +5,7 @@ import type { AppProtocol } from "@talos/sdk-core";
 import { useComputers } from "../computers/hooks";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { Select } from "@/shared/ui/Select";
-import { AgentAvatar } from "./AgentAvatar";
-import { AgentProviderLogo, agentProviderName } from "./AgentProviderLogo";
-import { defaultAgentAvatar } from "./avatar-options";
+import { AgentSidebarRow } from "./AgentSidebarRow";
 import { useAgents } from "./queries";
 
 export function AgentSidebar({ selected, onSelect, onCreate, createRef }: {
@@ -41,15 +39,7 @@ export function AgentSidebar({ selected, onSelect, onCreate, createRef }: {
     <nav aria-label={t("chooseAgent")} className="space-y-1">
       {entries.map(entry => {
         const active = selected?.nodeId === entry.agentRef.nodeId && selected.agentId === entry.agentRef.agentId;
-        const computer = computers.nodes.find(item => item.nodeId === entry.agentRef.nodeId);
-        return <button aria-current={active ? "page" : undefined} className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left hover:bg-hover focus-visible:outline focus-visible:outline-brand ${active ? "bg-selected" : ""}`} key={JSON.stringify(entry.agentRef)} onClick={() => onSelect(entry.agentRef)} type="button">
-          <AgentAvatar avatar={entry.metadata?.avatar ?? defaultAgentAvatar} className="!size-9" nodeId={entry.agentRef.nodeId} />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium">{entry.name}</span>
-            <span className="mt-1 flex items-center gap-1.5 truncate text-[11px] text-muted"><AgentProviderLogo className="size-3" provider={entry.providerKind} /><span className="truncate">{agentProviderName(entry.providerKind)}{computer ? ` · ${computer.displayName}` : ""}</span></span>
-          </span>
-          <span aria-label={t(entry.available && entry.enabled ? "available" : "unavailable")} className={`size-1.5 shrink-0 rounded-full ${entry.available && entry.enabled ? "bg-success" : "bg-muted/40"}`} />
-        </button>;
+        return <AgentSidebarRow active={active} agent={entry} key={JSON.stringify(entry.agentRef)} onSelect={onSelect} />;
       })}
     </nav>
     {agents.data && !entries.length ? <p className="px-2 py-6 text-sm text-muted">{t(query || filter !== "all" ? "noMatches" : "noAgents")}</p> : null}
