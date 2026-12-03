@@ -1,4 +1,4 @@
-//! HTTP deadlines shared by native and custom model connections.
+//! HTTP deadlines and stream diagnostics shared by model connections.
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -58,17 +58,37 @@ impl ProviderHttpClients {
             &self.response
         }
     }
+
+    /// Attach diagnostics to a successful streaming response immediately after headers arrive.
+    /// Use the model and wire protocol sent upstream and the instant just before sending.
+    /// The shared response reader observes progress without changing deadlines or parsing.
+    pub fn attach_stream_diagnostics(
+        &self,
+        response: &mut reqwest::Response,
+        provider: &str,
+        model: &str,
+        protocol: &'static str,
+        started: Instant,
+    ) {
+        response.extensions_mut().insert(StreamDiagnostics {
+            provider: provider.to_owned(),
+            model: model.to_owned(),
+            protocol,
+            started,
+            headers_received: Instant::now(),
+            timeouts: self.timeouts.clone(),
+        });
+    }
 }
 
-/// Private request metadata for custom-protocol stream diagnostics only.
 #[derive(Clone)]
-pub(crate) struct StreamDiagnostics {
-    pub provider: String,
-    pub model: String,
-    pub protocol: &'static str,
-    pub started: Instant,
-    pub headers_received: Instant,
-    pub timeouts: ProviderHttpTimeouts,
+struct StreamDiagnostics {
+    provider: String,
+    model: String,
+    protocol: &'static str,
+    started: Instant,
+    headers_received: Instant,
+    timeouts: ProviderHttpTimeouts,
 }
 
 /// Observe HTTP byte delivery before SSE decoding without changing stream behavior.

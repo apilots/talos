@@ -1,5 +1,7 @@
 //! Talos LLM DeepSeek provider.
 
+use std::time::Instant;
+
 use async_trait::async_trait;
 use reqwest::{header, Client, Response};
 use serde_json::Value;
@@ -327,8 +329,22 @@ impl DeepSeekProvider {
     }
 
     async fn send_stream(&self, request: ChatRequest) -> TalosResult<Response> {
+        let model = request.model.clone();
         let (endpoint, body) = self.request_body(request, true)?;
-        self.post(endpoint, body, true).await
+        let started = Instant::now();
+        let mut response = self.post(endpoint, body, true).await?;
+        let protocol = match self.config.protocol {
+            DeepSeekProtocol::Chat => "chat",
+            DeepSeekProtocol::Messages => "messages",
+        };
+        self.clients.attach_stream_diagnostics(
+            &mut response,
+            self.name(),
+            &model,
+            protocol,
+            started,
+        );
+        Ok(response)
     }
 }
 

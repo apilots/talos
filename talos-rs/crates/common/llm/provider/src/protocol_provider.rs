@@ -251,16 +251,13 @@ impl ProtocolProvider {
             })?;
         if response.status().is_success() {
             if stream {
-                response
-                    .extensions_mut()
-                    .insert(crate::http::StreamDiagnostics {
-                        provider: self.name.clone(),
-                        model: model.clone(),
-                        protocol: self.protocol.as_str(),
-                        started,
-                        headers_received: std::time::Instant::now(),
-                        timeouts: self.clients.timeouts.clone(),
-                    });
+                self.clients.attach_stream_diagnostics(
+                    &mut response,
+                    &self.name,
+                    &model,
+                    self.protocol.as_str(),
+                    started,
+                );
             }
             response
                 .extensions_mut()
