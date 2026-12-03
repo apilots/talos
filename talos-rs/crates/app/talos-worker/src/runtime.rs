@@ -278,13 +278,37 @@ impl TalosWorker {
                         ],
                     })?
                     .with_resource_resolver(resource_bindings.resolver(tool_registry.clone()))
+                    .with_model_resolver(Arc::new({
+                        let config = active_config.clone();
+                        move |selected| {
+                            let config = config.read().expect("Worker config lock poisoned");
+                            talos_types::resolve_model_catalog(&config.llm)
+                                .into_iter()
+                                .find(|model| {
+                                    model.provider == selected.provider
+                                        && model.model.id == selected.id
+                                })
+                                .ok_or_else(|| {
+                                    TalosError::new(
+                                        talos_error::ErrorCode::ProviderUnavailable,
+                                        "The requested model is not configured on this Computer",
+                                    )
+                                })
+                        }
+                    }))
                 }
             };
             providers.push((definition.id.clone(), provider.clone()));
             harnesses.push((
                 definition.id.clone(),
                 Arc::new(crate::harness::WorkerHarness {
-                    provider: provider.clone(),
+                    dream_memory: crate::dream_memory::KernelDreamMemory {
+                        provider: provider.clone(),
+                        config: active_config.clone(),
+                        model_router: llm_provider_router.clone(),
+                        history: execution_store.clone(),
+                    }
+                    .into_handler(),
                     execution: Arc::new(
                         talos_agent::LocalExecutionHarness::new(
                             create_agent_harness(definition.id, provider, execution_store.clone()),
