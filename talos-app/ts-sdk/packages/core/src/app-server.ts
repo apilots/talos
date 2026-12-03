@@ -435,6 +435,15 @@ export class AppServerClient {
     readTool: (request: AppProtocol.TrajectoryReadToolRequest): Promise<AppProtocol.TrajectoryReadToolResponse> => this.transport.request("trajectory/readTool", request),
     readPayload: (request: AppProtocol.TrajectoryReadPayloadRequest): Promise<AppProtocol.TrajectoryReadPayloadResponse> => this.transport.request("trajectory/readPayload", request),
   });
+  agents = {
+    providers: (request: AppProtocol.AgentProvidersRequest): Promise<AppProtocol.AgentProviderCatalog> => this.transport.request("agent/providers",request,{ computerId: request.nodeId }),
+    list: (request: AppProtocol.AgentListRequest = {}): Promise<AppProtocol.AgentListResponse> => this.transport.request("agent/list",request),
+    read: (request: AppProtocol.AgentReadRequest): Promise<AppProtocol.PersonalAgentInfo> => this.transport.request("agent/read",request, { computerId: request.agentRef.nodeId }),
+    create: (request: AppProtocol.AgentCreateRequest): Promise<AppProtocol.AgentSaveResponse> => this.transport.request("agent/create",request, { computerId: request.agentRef.nodeId }),
+    update: (request: AppProtocol.AgentUpdateRequest): Promise<AppProtocol.AgentSaveResponse> => this.transport.request("agent/update",request, { computerId: request.agentRef.nodeId }),
+    delete: (request: AppProtocol.AgentDeleteRequest): Promise<AppProtocol.AgentDeleteResponse> => this.transport.request("agent/delete",request, { computerId: request.agentRef.nodeId }),
+  };
+
   computers = {
     local: (): Promise<AppProtocol.LocalComputerResponse> => this.transport.request("computer/local", null),
     readManagedWorker: (): Promise<AppProtocol.ManagedWorkerResponse> =>

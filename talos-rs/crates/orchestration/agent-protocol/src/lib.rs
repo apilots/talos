@@ -108,3 +108,5 @@ mod agent_definitions;
 pub use agent_definitions::*;
 mod agent_publication;
 pub use agent_publication::*;
+
+mod environment_agents_pb;

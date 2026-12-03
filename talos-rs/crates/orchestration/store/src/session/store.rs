@@ -478,6 +478,10 @@ impl SessionStore for DatabaseSessionStore {
         if query.worker_execution_only {
             clauses.push("execution_architecture = 'worker'");
         }
+        if let Some(agent_id) = query.agent_id.as_deref() {
+            clauses.push("agent_id = ?");
+            params.push(agent_id.to_string());
+        }
         if let Some(node_id) = query.execution_node_id.as_deref() {
             clauses.push("execution_node_id = ?");
             params.push(node_id.to_string());
@@ -559,6 +563,10 @@ impl SessionStore for DatabaseSessionStore {
         Self::append_tree_scope(&query.tree_scope, &mut clauses, &mut params);
         if query.worker_execution_only {
             clauses.push("execution_architecture = 'worker'");
+        }
+        if let Some(agent_id) = query.agent_id.as_deref() {
+            clauses.push("agent_id = ?");
+            params.push(agent_id.to_string());
         }
         if let Some(node_id) = query.execution_node_id.as_deref() {
             clauses.push("execution_node_id = ?");

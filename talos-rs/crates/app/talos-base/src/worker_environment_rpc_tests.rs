@@ -120,7 +120,7 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
     let worker_adapter = adapter.clone();
     let worker_stop = stop.clone();
     let worker = tokio::spawn(async move {
-        node.run_execution_connection(worker_auth, worker_adapter, worker_stop)
+        node.run_execution_connection(worker_auth, worker_adapter, worker_stop, None)
             .await
     });
     // Publication, rather than an arbitrary sleep, is the synchronization point.

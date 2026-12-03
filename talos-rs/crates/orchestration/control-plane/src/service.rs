@@ -47,6 +47,7 @@ mod management;
 /// state and Session/Turn persistence remain with the existing owners.
 #[derive(Clone)]
 pub struct AgentNodeService {
+    agent_catalog: Option<Arc<talos_store::personal_agent::StorageAgentMetadataStore>>,
     store: Arc<dyn AgentNodeStore>,
     directory_observer: Arc<std::sync::RwLock<Option<crate::NodeDirectoryObserver>>>,
     current: Arc<Mutex<HashMap<String, CurrentRegistration>>>,
@@ -66,9 +67,72 @@ struct CurrentRegistration {
 }
 
 impl AgentNodeService {
+    #[must_use]
+    pub fn with_agent_catalog_store(
+        mut self,
+        store: Arc<talos_store::personal_agent::StorageAgentMetadataStore>,
+    ) -> Self {
+        self.agent_catalog = Some(store);
+        self
+    }
+
+    /// The authorized routing owner calls under this node's lifecycle guard.
+    pub async fn agent_inventory_context(
+        &self,
+        node_id: &str,
+    ) -> TalosResult<agent_protocol::WorkerEnvironmentContext> {
+        let record = self.store.get(node_id).await?.ok_or_else(not_found)?;
+        Ok(agent_protocol::WorkerEnvironmentContext {
+            user_id: record.owner_user_id.ok_or_else(unauthenticated)?,
+            username: None,
+            workspace_id: None,
+        })
+    }
+
+    /// Update the existing registration facts and product projection after callable routes refresh.
+    pub async fn observe_agent_inventory(
+        &self,
+        node_id: &str,
+        definitions: &[agent_protocol::AgentDefinitionObservation],
+    ) -> TalosResult<()> {
+        self.agent_catalog
+            .as_ref()
+            .ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::ServiceUnavailable,
+                    "Agent catalog projection is unavailable.",
+                )
+            })?
+            .observe_redacted(node_id, definitions)
+            .await?;
+        let mut current = self.current.lock().await;
+        let registration = current.get_mut(node_id).ok_or_else(unauthenticated)?;
+        registration.deployments = definitions
+            .iter()
+            .map(|definition| agent_protocol::Deployment {
+                agent_id: definition.agent_id.clone(),
+            })
+            .collect();
+        Ok(())
+    }
+
+    /// Batch reachability observation; callers separately apply account authorization.
+    pub async fn available_node_ids(&self) -> HashSet<String> {
+        self.current
+            .lock()
+            .await
+            .iter()
+            .filter(|(_, registration)| {
+                registration.revoke.is_some() && !registration.cancellation.is_cancelled()
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     pub fn new(store: Arc<dyn AgentNodeStore>) -> Self {
         Self {
             store,
+            agent_catalog: None,
             directory_observer: Default::default(),
             current: Arc::new(Mutex::new(HashMap::new())),
             lifecycle: Default::default(),

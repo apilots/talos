@@ -20,7 +20,9 @@ pub struct AgentEnvironmentClient {
     auth: NodeAuth,
     closed: tokio_util::sync::CancellationToken,
 }
+mod history;
 mod registration;
+mod worktree;
 
 impl AgentEnvironmentClient {
     pub async fn connect(
@@ -70,6 +72,11 @@ impl AgentEnvironmentClient {
             closed: tokio_util::sync::CancellationToken::new(),
         }
     }
+    /// Construct an Agent route on this exact connection and authenticated lease.
+    pub fn harness(&self, agent_id: String) -> crate::RemoteAgentClient {
+        crate::RemoteAgentClient::on_transport(self.transport.clone(), agent_id, self.auth.clone())
+    }
+
     /// Withdraw this published transport and interrupt its active relays.
     pub fn close(&self) {
         self.closed.cancel();
@@ -99,6 +106,91 @@ impl AgentEnvironmentClient {
 mod macros;
 
 impl WorkerEnvironment for AgentEnvironmentClient {
+    fn read_session_events(
+        &self,
+        params: agent_protocol::AgentSessionEventsParams,
+    ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentSessionEventsResult>> {
+        self.history_events(params)
+    }
+    fn read_execution_payload(
+        &self,
+        params: agent_protocol::AgentExecutionPayloadParams,
+    ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentExecutionPayloadResult>> {
+        self.history_payload(params)
+    }
+    fn read_session_execution_state(
+        &self,
+        session: agent_protocol::AgentSessionContext,
+    ) -> AgentFuture<'_, TalosResult<Option<agent_protocol::SessionExecutionState>>> {
+        self.history_state(session)
+    }
+    environment_method!(
+        list_agent_providers,
+        agent_protocol::AgentProviderListParams,
+        AgentProviderCatalog,
+        ListAgentProvidersRequest,
+        ListAgentProviders,
+        list_agent_providers_response,
+        Value,
+        encode_list_agent_providers_params,
+        decode_list_agent_providers_result
+    );
+    environment_method!(
+        list_agent_definitions,
+        agent_protocol::AgentDefinitionListParams,
+        agent_protocol::AgentDefinitionListResult,
+        ListAgentDefinitionsRequest,
+        ListAgentDefinitions,
+        list_agent_definitions_response,
+        Value,
+        encode_list_agent_definitions_params,
+        decode_list_agent_definitions_result
+    );
+    environment_method!(
+        read_agent_definition,
+        agent_protocol::AgentDefinitionReadParams,
+        AgentDefinitionInfo,
+        ReadAgentDefinitionRequest,
+        ReadAgentDefinition,
+        read_agent_definition_response,
+        Value,
+        encode_read_agent_definition_params,
+        decode_read_agent_definition_result
+    );
+    environment_method!(
+        create_agent_definition,
+        agent_protocol::AgentDefinitionCreateParams,
+        AgentDefinitionInfo,
+        CreateAgentDefinitionRequest,
+        CreateAgentDefinition,
+        create_agent_definition_response,
+        Value,
+        encode_create_agent_definition_params,
+        decode_create_agent_definition_result
+    );
+    environment_method!(
+        update_agent_definition,
+        agent_protocol::AgentDefinitionUpdateParams,
+        AgentDefinitionInfo,
+        UpdateAgentDefinitionRequest,
+        UpdateAgentDefinition,
+        update_agent_definition_response,
+        Value,
+        encode_update_agent_definition_params,
+        decode_update_agent_definition_result
+    );
+    environment_method!(
+        delete_agent_definition,
+        agent_protocol::AgentDefinitionDeleteParams,
+        (),
+        DeleteAgentDefinitionRequest,
+        DeleteAgentDefinition,
+        delete_agent_definition_response,
+        Value,
+        encode_delete_agent_definition_params,
+        decode_delete_agent_definition_result
+    );
+
     environment_method!(
         desktop_open,
         WorkerDesktopOpen,
@@ -603,48 +695,28 @@ impl WorkerEnvironment for AgentEnvironmentClient {
         encode_preview_read,
         decode_preview_content
     );
-    fn read_directory(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: FsDirectoryReadRequest,
-    ) -> AgentFuture<'_, TalosResult<FsDirectorySnapshot>> {
-        Box::pin(async move {
-            invoke!(
-                self,
-                read_directory,
-                ReadDirectory,
-                pb::ReadDirectoryRequest {
-                    auth: Some(node_pb::encode_auth(self.auth.clone())),
-                    context: Some(wire::encode_context(context)),
-                    params: Some(wire::encode_read(params)?)
-                },
-                read_directory_response,
-                Directory,
-                decode_directory
-            )
-        })
-    }
-    fn create_directory(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: FsDirectoryCreateRequest,
-    ) -> AgentFuture<'_, TalosResult<FsDirectoryCreateResponse>> {
-        Box::pin(async move {
-            invoke!(
-                self,
-                create_directory,
-                CreateDirectory,
-                pb::CreateDirectoryRequest {
-                    auth: Some(node_pb::encode_auth(self.auth.clone())),
-                    context: Some(wire::encode_context(context)),
-                    params: Some(wire::encode_create(params)?)
-                },
-                create_directory_response,
-                Created,
-                decode_created
-            )
-        })
-    }
+    environment_method!(
+        read_directory,
+        FsDirectoryReadRequest,
+        FsDirectorySnapshot,
+        ReadDirectoryRequest,
+        ReadDirectory,
+        read_directory_response,
+        Directory,
+        encode_read,
+        decode_directory
+    );
+    environment_method!(
+        create_directory,
+        FsDirectoryCreateRequest,
+        FsDirectoryCreateResponse,
+        CreateDirectoryRequest,
+        CreateDirectory,
+        create_directory_response,
+        Created,
+        encode_create,
+        decode_created
+    );
     fn project_status(
         &self,
         context: WorkerEnvironmentContext,
@@ -678,56 +750,7 @@ impl WorkerEnvironment for AgentEnvironmentClient {
             futures_util::stream::BoxStream<'static, TalosResult<talos_types::WorktreeUpdate>>,
         >,
     > {
-        Box::pin(async move {
-            use agent_protocol::environment_worktree_operation_pb as worktree_wire;
-            let request = pb::WorktreeOperationRequest {
-                auth: Some(node_pb::encode_auth(self.auth.clone())),
-                context: Some(wire::encode_context(context)),
-                params: Some(worktree_wire::encode_worktree_request(request)?),
-            };
-            let updates: futures_util::stream::BoxStream<
-                'static,
-                TalosResult<pb::WorktreeOperationResponse>,
-            > = match &self.transport {
-                HarnessTransport::Direct(channel) => {
-                    let response =
-                        pb::worker_environment_rpc_client::WorkerEnvironmentRpcClient::new(
-                            channel.clone(),
-                        )
-                        .worktree_operation(Request::new(request))
-                        .await
-                        .map_err(crate::decode_rpc_status)?;
-                    Box::pin(
-                        response
-                            .into_inner()
-                            .map(|update| update.map_err(crate::decode_rpc_status)),
-                    )
-                }
-                HarnessTransport::Outbound(connection) => {
-                    let stream = connection
-                        .invoke(
-                            tokio_stream::once(pb::worker_rpc_call::Request::WorktreeOperation(
-                                Box::new(request),
-                            )),
-                            120_000,
-                            RequestMode::Streaming,
-                        )
-                        .await
-                        .map_err(crate::decode_rpc_status)?;
-                    Box::pin(stream.stream.map(|reply| {
-                        match reply.map_err(crate::decode_rpc_status)? {
-                            pb::worker_rpc_result::Response::WorktreeOperation(update) => {
-                                Ok(*update)
-                            }
-                            _ => Err(wire::invalid()),
-                        }
-                    }))
-                }
-            };
-            Ok(Box::pin(
-                updates.map(|update| update.and_then(worktree_wire::decode_worktree_update)),
-            ) as futures_util::stream::BoxStream<'static, _>)
-        })
+        self.worktree_updates(context, request)
     }
 
     fn git_checkout(

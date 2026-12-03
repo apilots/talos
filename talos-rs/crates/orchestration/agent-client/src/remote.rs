@@ -96,8 +96,20 @@ impl RemoteAgentClient {
         agent_id: String,
         auth: NodeAuth,
     ) -> Self {
+        Self::on_transport(
+            crate::harness_transport::HarnessTransport::Outbound(connection),
+            agent_id,
+            auth,
+        )
+    }
+
+    pub(crate) fn on_transport(
+        transport: crate::harness_transport::HarnessTransport,
+        agent_id: String,
+        auth: NodeAuth,
+    ) -> Self {
         Self {
-            transport: crate::harness_transport::HarnessTransport::Outbound(connection),
+            transport,
             agent_id,
             auth,
             coordinator_id: uuid::Uuid::new_v4().to_string(),

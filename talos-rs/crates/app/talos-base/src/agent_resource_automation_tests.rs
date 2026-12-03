@@ -89,6 +89,7 @@ async fn automation_requires_the_exact_registered_worker_invocation() {
     };
     let control = Arc::new(RecordedAutomation::default());
     let session = agent_protocol::AgentSessionContext {
+        definition: None,
         agent_id: record.agent_id.clone(),
         session_id: record.id.clone(),
         workspace: talos_config::Config::default()

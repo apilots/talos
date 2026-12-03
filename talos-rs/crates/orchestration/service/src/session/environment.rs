@@ -90,6 +90,7 @@ impl SessionService {
             ))
             .await?;
         Ok(AgentSessionContext {
+            definition: None,
             agent_id: record.agent_id.clone(),
             session_id: record.id.clone(),
             workspace: EffectiveWorkspace {

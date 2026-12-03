@@ -672,6 +672,7 @@ async fn submit_start_turn_preserves_executor_error_semantics() {
         &service,
         test_session(),
         StartTurnRequest {
+            agent_id: None,
             git_placement: None,
             node_id: None,
             session_id: "s1".to_string(),
@@ -1092,6 +1093,7 @@ async fn delivery_drain_joins_inflight_admission_through_business_completion() {
     let (service, _timeline, store, _queue) = test_service(execution.clone()).await;
     create_test_session_record(store.clone()).await;
     let submit = |input: &str| StartTurnRequest {
+        agent_id: None,
         git_placement: None,
         node_id: None,
         session_id: "s1".into(),
@@ -1144,4 +1146,18 @@ async fn delivery_drain_joins_inflight_admission_through_business_completion() {
             .is_code(talos_error::ErrorCode::ServiceUnavailable)
     );
     assert_eq!(execution.stream_requests.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn selecting_an_agent_preserves_the_main_request_fingerprint() {
+    let raw = r#"{"nodeId":"embedded","sessionId":"session-1","input":{"content":[{"type":"text","text":"hello"}]},"gitPlacement":null,"modelSelection":null,"userPermissionMode":null,"projectId":null,"currentDirectory":null,"clientRequestId":"request-1"}"#;
+    let mut request: StartTurnRequest = serde_json::from_str(raw).unwrap();
+    assert_eq!(
+        start_turn_hash(&request).unwrap(),
+        "fd95afa4dd42fbdcf9e409d08fc241bc891cb67d826f18d58da2f41a1f6ba640"
+    );
+    request.agent_id = Some("designer".into());
+    let designer = start_turn_hash(&request).unwrap();
+    request.agent_id = Some("reviewer".into());
+    assert_ne!(designer, start_turn_hash(&request).unwrap());
 }

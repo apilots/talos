@@ -93,7 +93,6 @@ impl StorageAgentMetadataStore {
     /// Replace one authorized snapshot without persisting instructions or Provider credentials.
     pub async fn observe(
         &self,
-        user_id: &str,
         node_id: &str,
         definitions: &[AgentDefinitionInfo],
     ) -> TalosResult<()> {
@@ -101,12 +100,11 @@ impl StorageAgentMetadataStore {
             .iter()
             .map(agent_protocol::AgentDefinitionObservation::from)
             .collect::<Vec<_>>();
-        self.observe_redacted(user_id, node_id, &observations).await
+        self.observe_redacted(node_id, &observations).await
     }
 
     pub async fn observe_redacted(
         &self,
-        user_id: &str,
         node_id: &str,
         definitions: &[agent_protocol::AgentDefinitionObservation],
     ) -> TalosResult<()> {
@@ -114,28 +112,13 @@ impl StorageAgentMetadataStore {
         let mut transaction = self.storage.begin_transaction().await?;
         transaction
             .execute(
-                "UPDATE agent_definition_observations SET retired=1 WHERE user_id=? AND node_id=?",
-                &[user_id, node_id],
+                "UPDATE agent_definition_observations SET retired=1 WHERE node_id=?",
+                &[node_id],
             )
             .await?;
         for value in definitions {
-            transaction.execute("INSERT INTO agent_definition_observations(user_id,node_id,agent_id,name,enabled,provider_kind,definition_revision,system,retired,created_at,observed_at) VALUES(?,?,?,?,?,?,?,?,0,?,?) ON CONFLICT(user_id,node_id,agent_id) DO UPDATE SET name=excluded.name,enabled=excluded.enabled,provider_kind=excluded.provider_kind,definition_revision=excluded.definition_revision,system=excluded.system,retired=0,observed_at=excluded.observed_at", &[user_id,node_id,&value.agent_id,&value.name,if value.enabled {"1"} else {"0"},&enum_name(&value.provider_kind)?,&value.definition_revision.to_string(),if value.system {"1"} else {"0"},&now,&now]).await?;
+            transaction.execute("INSERT INTO agent_definition_observations(node_id,agent_id,name,enabled,provider_kind,definition_revision,system,retired,created_at,observed_at) VALUES(?,?,?,?,?,?,?,0,?,?) ON CONFLICT(node_id,agent_id) DO UPDATE SET name=excluded.name,enabled=excluded.enabled,provider_kind=excluded.provider_kind,definition_revision=excluded.definition_revision,system=excluded.system,retired=0,observed_at=excluded.observed_at", &[node_id,&value.agent_id,&value.name,if value.enabled {"1"} else {"0"},&enum_name(&value.provider_kind)?,&value.definition_revision.to_string(),if value.system {"1"} else {"0"},&now,&now]).await?;
         }
-        transaction.commit().await
-    }
-
-    pub async fn list(
-        &self,
-        user_id: &str,
-        node_id: &str,
-    ) -> TalosResult<Vec<AgentObservationRecord>> {
-        self.storage.query("SELECT * FROM agent_definition_observations WHERE user_id=? AND node_id=? AND retired=0 ORDER BY created_at DESC,agent_id ASC", &[user_id,node_id]).await?.iter().map(parse_observation).collect()
-    }
-
-    /// Definition removal preserves metadata for retained historical presentation.
-    pub async fn retire(&self, user_id: &str, target: &AgentRef) -> TalosResult<()> {
-        let mut transaction = self.storage.begin_transaction().await?;
-        transaction.execute("UPDATE agent_definition_observations SET retired=1 WHERE user_id=? AND node_id=? AND agent_id=?", &[user_id,&target.node_id,&target.agent_id]).await?;
         transaction.commit().await
     }
 }

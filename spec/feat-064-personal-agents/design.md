@@ -1,6 +1,6 @@
 # Personal Agents management with Agent Kernel
 
-Status: proposed; pending human review. Requirement 1 is independently deliverable.
+Status: implementation in progress. Requirement 1 is independently deliverable.
 
 ## Outcome and scope
 
@@ -45,13 +45,19 @@ not enter public product contracts.
 | --- | --- | --- |
 | Agent ID, name, instructions, Kernel execution settings | Worker configuration owner | Existing YAML agents definitions |
 | Avatar, ownership and management timestamps | Product management owner | Existing product Store |
-| Worker assignment and definition summaries | Worker facts, projected by management | Existing registration / observation path |
+| Worker assignment and definition summaries | Worker facts, projected once per Computer and Agent | Existing registration / observation path |
 | Execution status, Sessions, history, approvals and output references | Worker execution owners | Existing canonical Talos storage |
 
 Agent ID is generated once on creation. AgentRef contains Computer ID and Agent
 ID and is checked against the authenticated caller. Name has one writable source
 in YAML. Product records do not contain a second editable execution definition.
-Observed facts retain their freshness; offline means unavailable now, not deleted.
+Definition observations are keyed by Computer and Agent, not copied per login.
+Metadata remains keyed by user, Computer and Agent. Catalog authorization is applied
+before pagination through the existing Computer/configuration access owner; metadata
+existence does not grant access. Shared Server embedded bots require existing admin
+configuration access for listing, reading, mutation and initial execution selection.
+The default Talos route remains outside the Personal Agent catalog. Observed facts
+retain their freshness; offline means unavailable now, not deleted.
 
 New Agent private roots are
 `$TALOS_HOME/workspace-talos/<userId>/agents/<agentId>/`.
@@ -82,8 +88,13 @@ persistence and product metadata persistence. YAML and the product Store are not
 an atomic transaction: the result distinguishes success, rejection and incomplete
 metadata completion, retains the created ID/revision, and supports safe retry
 using existing request identity facilities. The UI does not orchestrate two writes
-or lock the whole editor behind a second-save state machine. Worker acknowledgement
-is the mutation result; catalog publication is not a second completion gate.
+or lock the whole editor behind a second-save state machine. Worker acknowledgement confirms definition persistence. The management operation
+then awaits the existing routing owner to refresh callable routes and updates its
+query projection before reporting complete. An unavailable routing refresh retains
+the created identity and returns an explicit incomplete result suitable for retry.
+Worker publishes only its internal executable view; it never calls an upstream
+management service. Registration, reconnect and configuration-change observations
+use the same routing/projection owner; there is no UI publication-ready gate.
 
 The global list reads the management projection with Store filtering and cursor
 pagination. Reachability is overlaid from the existing authorized directory.

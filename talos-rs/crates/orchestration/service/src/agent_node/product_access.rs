@@ -29,6 +29,20 @@ pub(crate) struct ManagedConversationBinding<'a> {
 }
 
 impl ProductNodeAccess {
+    pub(crate) async fn available_node_ids(&self) -> std::collections::HashSet<String> {
+        match &self.kind {
+            #[cfg(feature = "control-plane")]
+            ProductNodes::Server(server) => server.available_node_ids().await,
+            ProductNodes::Computer { embedded, .. } => {
+                if embedded.available {
+                    [embedded.node_id.clone()].into_iter().collect()
+                } else {
+                    Default::default()
+                }
+            }
+        }
+    }
+
     /// Assemble local product access without allocating a registration or managed lifecycle owner.
     pub fn computer(embedded: NodeInfo, admission: Arc<NodeAdmissionGates>) -> Self {
         Self {

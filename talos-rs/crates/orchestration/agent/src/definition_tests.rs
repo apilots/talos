@@ -23,6 +23,9 @@ fn loader_resolves_explicit_agent_definition() {
     let config = AgentConfig {
         kernel: kernel.clone(),
         agents: vec![AgentDefinitionConfig {
+            instructions: String::new(),
+            revision: 1,
+            workspace_scope: Default::default(),
             id: "reviewer".to_string(),
             name: "Reviewer".to_string(),
             enabled: true,
@@ -46,6 +49,9 @@ fn loader_rejects_duplicate_agent_ids() {
     let config = AgentConfig {
         agents: vec![
             AgentDefinitionConfig {
+                instructions: String::new(),
+                revision: 1,
+                workspace_scope: Default::default(),
                 id: "duplicate".to_string(),
                 name: "First".to_string(),
                 enabled: true,
@@ -53,6 +59,9 @@ fn loader_rejects_duplicate_agent_ids() {
                 provider: None,
             },
             AgentDefinitionConfig {
+                instructions: String::new(),
+                revision: 1,
+                workspace_scope: Default::default(),
                 id: "duplicate".to_string(),
                 name: "Second".to_string(),
                 enabled: true,

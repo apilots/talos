@@ -28,6 +28,12 @@ pub fn json_value_schema(_generator: &mut schemars::gen::SchemaGenerator) -> Sch
 
 #[derive(Serialize, JsonSchema)]
 pub struct AppProtocolSchemaRoot {
+    pub agent_list_response: talos_types::AgentListResponse,
+    pub agent_provider_catalog: talos_types::AgentProviderCatalog,
+    pub personal_agent_info: talos_types::PersonalAgentInfo,
+    pub agent_save_response: talos_types::AgentSaveResponse,
+    pub agent_delete_response: talos_types::AgentDeleteResponse,
+
     pub jsonrpc_message: JsonRpcMessage,
     pub client_request_params: ClientRequestParams,
     pub server_notification: ServerNotification,
@@ -202,6 +208,26 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::SessionForkRequest>());
     output.push_str(&export::<talos_types::SessionRebuildViewRequest>());
     output.push_str(&export::<talos_types::SessionRebuildViewResponse>());
+    output.push_str(&export::<talos_types::AgentRef>());
+    output.push_str(&export::<talos_types::AgentProviderKind>());
+    output.push_str(&export::<talos_types::AgentAvatarShape>());
+    output.push_str(&export::<talos_types::AgentAvatarColor>());
+    output.push_str(&export::<talos_types::AgentAvatar>());
+    output.push_str(&export::<talos_types::AgentDefinitionInfo>());
+    output.push_str(&export::<talos_types::AgentMetadata>());
+    output.push_str(&export::<talos_types::AgentSummary>());
+    output.push_str(&export::<talos_types::PersonalAgentInfo>());
+    output.push_str(&export::<talos_types::AgentListRequest>());
+    output.push_str(&export::<talos_types::AgentListResponse>());
+    output.push_str(&export::<talos_types::AgentReadRequest>());
+    output.push_str(&export::<talos_types::AgentCreateRequest>());
+    output.push_str(&export::<talos_types::AgentUpdateRequest>());
+    output.push_str(&export::<talos_types::AgentDeleteRequest>());
+    output.push_str(&export::<talos_types::AgentDeleteResponse>());
+    output.push_str(&export::<talos_types::AgentSaveResponse>());
+    output.push_str(&export::<talos_types::AgentProviderInfo>());
+    output.push_str(&export::<talos_types::AgentProviderCatalog>());
+    output.push_str(&export::<talos_types::AgentProvidersRequest>());
     output.push_str(&export::<talos_types::SessionInfo>());
     output.push_str(&export::<talos_types::SessionUsage>());
     output.push_str(&export::<talos_types::ContextUsage>());

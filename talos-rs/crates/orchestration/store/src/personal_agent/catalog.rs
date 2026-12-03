@@ -60,8 +60,8 @@ impl StorageAgentMetadataStore {
             "SELECT a.*, n.mode, n.status, m.avatar_type, m.avatar_shape, m.avatar_color, m.avatar_file_id,
                 m.revision AS metadata_revision, m.created_at AS metadata_created_at, m.updated_at AS metadata_updated_at
              FROM agent_definition_observations a JOIN agent_nodes n ON n.node_id=a.node_id
-             LEFT JOIN agent_metadata m ON m.user_id=a.user_id AND m.node_id=a.node_id AND m.agent_id=a.agent_id
-             WHERE a.user_id=? AND a.retired=0
+             LEFT JOIN agent_metadata m ON m.user_id=? AND m.node_id=a.node_id AND m.agent_id=a.agent_id
+             WHERE a.retired=0 AND a.system=0
                AND (? OR n.owner_user_id=? OR (? AND n.mode='embedded'))
                AND (?='' OR a.node_id<>?) AND (?='' OR a.node_id=?)
                AND NOT EXISTS (SELECT 1 FROM managed_workers w WHERE w.node_id=a.node_id)
@@ -108,8 +108,7 @@ impl StorageAgentMetadataStore {
                     definition_revision: observation.definition_revision,
                     system: observation.system,
                     metadata,
-                    available: text(row, "mode")? == "embedded"
-                        && text(row, "status")? == "enabled",
+                    available: text(row, "status")? == "enabled",
                 })
             })
             .collect::<TalosResult<Vec<_>>>()?;

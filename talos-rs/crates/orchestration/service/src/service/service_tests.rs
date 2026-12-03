@@ -54,6 +54,9 @@ pub(super) enum TestAgentExecutionMode {
     WorkerClearBlocked,
 }
 
+#[path = "personal_agent_catalog_tests.rs"]
+mod personal_agent_catalog_tests;
+
 #[path = "first_turn_rollback_tests.rs"]
 mod first_turn_rollback_tests;
 #[path = "project_lifecycle_tests.rs"]
@@ -767,6 +770,7 @@ fn request_source() -> SessionSource {
 
 fn start_turn_request(session_id: &str, text: &str) -> StartTurnRequest {
     StartTurnRequest {
+        agent_id: None,
         git_placement: None,
         node_id: None,
         session_id: session_id.to_string(),
@@ -813,6 +817,7 @@ fn create_session_params(
     current_directory: Option<std::path::PathBuf>,
 ) -> CreateSessionRequest {
     CreateSessionRequest {
+        agent_id: None,
         node_id: None,
         session_id: session_id.to_string(),
         source,

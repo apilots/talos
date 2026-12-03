@@ -175,9 +175,14 @@ impl KernelAgentProvider {
             context.workspace.root.clone(),
             context.session_id.clone(),
         ));
+        let (name, description) = context
+            .definition
+            .as_ref()
+            .map(|definition| (definition.name.clone(), definition.description.clone()))
+            .unwrap_or_else(|| (self.name.clone(), self.description.clone()));
         let kernel = AgentKernel::new(AgentKernelDependencies {
-            agent_name: self.name.clone(),
-            agent_description: self.description.clone(),
+            agent_name: name,
+            agent_description: description,
             llm_provider_router: self.llm_provider_router.clone(),
             tool_definition_provider: self.tool_registry.clone(),
             tool_executor: self.tool_executor.clone(),
@@ -211,6 +216,9 @@ impl KernelAgentProvider {
             .read()
             .expect("Kernel config lock poisoned")
             .clone();
+        if let Some(definition) = &context.session.definition {
+            config.prompt.agent_instructions = definition.instructions.clone();
+        }
         config.workspace_dir = context
             .session
             .workspace

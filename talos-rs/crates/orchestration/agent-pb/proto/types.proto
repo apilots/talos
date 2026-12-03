@@ -1,5 +1,6 @@
 syntax = "proto3";
 package talos.agent.v1;
+import "environment_agents.proto";
 
 // Transport objects only. Domain conversions belong outside agent-pb.
 // UNSPECIFIED and unknown enum values are rejected at the adapter boundary.
@@ -294,6 +295,7 @@ message ModelInfo {
 message SessionContext {
   string agent_id = 1; string session_id = 2; string user_id = 3;
   string workspace_id = 4;
+  AgentDefinitionInfo definition = 5;
 }
 message SessionEnvironment { string directory = 1; ConnectionMode connection_mode = 2; }
 message AgentSessionTree { oneof identity { Empty primary = 1; AgentSubagentSession subagent = 2; } }

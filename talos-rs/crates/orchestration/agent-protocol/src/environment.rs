@@ -28,6 +28,73 @@ pub struct WorkerEnvironmentContext {
 /// Callers authorize the selected node; network adapters additionally verify its lease
 /// and actor. Implementations own path validation and I/O, never product persistence.
 pub trait WorkerEnvironment: Send + Sync {
+    /// Read canonical Worker facts using an authorized saved Session identity.
+    /// These reads remain available after the executable Agent definition is removed.
+    fn read_session_events(
+        &self,
+        _params: crate::AgentSessionEventsParams,
+    ) -> AgentFuture<'_, AgentResult<crate::AgentSessionEventsResult>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Worker execution history is unavailable.",
+            ))
+        })
+    }
+    fn read_execution_payload(
+        &self,
+        _params: crate::AgentExecutionPayloadParams,
+    ) -> AgentFuture<'_, AgentResult<crate::AgentExecutionPayloadResult>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Worker execution payloads are unavailable.",
+            ))
+        })
+    }
+    fn read_session_execution_state(
+        &self,
+        _session: crate::AgentSessionContext,
+    ) -> AgentFuture<'_, AgentResult<Option<crate::SessionExecutionState>>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Worker execution state is unavailable.",
+            ))
+        })
+    }
+
+    fn list_agent_providers(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: crate::AgentProviderListParams,
+    ) -> AgentFuture<'_, AgentResult<talos_types::AgentProviderCatalog>>;
+    fn list_agent_definitions(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: crate::AgentDefinitionListParams,
+    ) -> AgentFuture<'_, AgentResult<crate::AgentDefinitionListResult>>;
+    fn read_agent_definition(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: crate::AgentDefinitionReadParams,
+    ) -> AgentFuture<'_, AgentResult<talos_types::AgentDefinitionInfo>>;
+    fn create_agent_definition(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: crate::AgentDefinitionCreateParams,
+    ) -> AgentFuture<'_, AgentResult<talos_types::AgentDefinitionInfo>>;
+    fn update_agent_definition(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: crate::AgentDefinitionUpdateParams,
+    ) -> AgentFuture<'_, AgentResult<talos_types::AgentDefinitionInfo>>;
+    fn delete_agent_definition(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: crate::AgentDefinitionDeleteParams,
+    ) -> AgentFuture<'_, AgentResult<()>>;
+
     fn desktop_open(
         &self,
         context: WorkerEnvironmentContext,

@@ -31,6 +31,13 @@ macro_rules! scoped {
 }
 
 scoped! {
+    AgentProviders(talos_types::AgentProvidersRequest),
+    AgentList(talos_types::AgentListRequest),
+    AgentRead(talos_types::AgentReadRequest),
+    AgentCreate(talos_types::AgentCreateRequest),
+    AgentUpdate(talos_types::AgentUpdateRequest),
+    AgentDelete(talos_types::AgentDeleteRequest),
+
     SessionList(talos_types::SessionListRequest), ProjectList(talos_types::ProjectListRequest),
     ProjectCreate(talos_types::ProjectCreateRequest), TurnStart(talos_types::StartTurnRequest),
     ModelList(talos_types::ModelListRequest), ConfigReload(talos_types::ConfigReloadRequest),

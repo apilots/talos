@@ -1,0 +1,14 @@
+syntax = "proto3";
+package talos.agent.v1;
+
+enum AgentProviderKind { AGENT_PROVIDER_KIND_UNSPECIFIED = 0; AGENT_PROVIDER_KIND_KERNEL = 1; }
+message AgentDefinitionInfo { string agent_id = 1; string name = 2; bool enabled = 3; string description = 4; string instructions = 5; AgentProviderKind provider_kind = 6; uint64 definition_revision = 7; bool system = 8; }
+message AgentDefinitions { repeated AgentDefinitionInfo data = 1; }
+message AgentProviderListParams {}
+message AgentProviderInfo { AgentProviderKind kind = 1; string name = 2; bool available = 3; }
+message AgentProviderCatalog { repeated AgentProviderInfo data = 1; }
+message AgentDefinitionListParams {}
+message AgentDefinitionReadParams { string agent_id = 1; }
+message AgentDefinitionCreateParams { string agent_id = 1; string name = 2; bool enabled = 3; string description = 4; string instructions = 5; AgentProviderKind provider_kind = 6; }
+message AgentDefinitionUpdateParams { string agent_id = 1; uint64 expected_definition_revision = 2; string name = 3; bool enabled = 4; string description = 5; string instructions = 6; }
+message AgentDefinitionDeleteParams { string agent_id = 1; uint64 expected_definition_revision = 2; }

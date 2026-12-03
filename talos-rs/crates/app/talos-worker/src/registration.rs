@@ -119,7 +119,8 @@ impl RegisteredWorker {
         )
         .with_node_type(node_type)
         .with_system_info(worker.system_info().clone())
-        .with_lease_observer(observer);
+        .with_lease_observer(observer)
+        .with_agent_inventory(worker.deployment_updates());
         Ok(Self::spawn(None, adapter, node, lease_updates, on_failure))
     }
 
@@ -329,7 +330,8 @@ pub(crate) async fn prepare_registered_worker(
     )
     .with_node_type(talos_types::NodeType::Managed)
     .with_system_info(worker.system_info().clone())
-    .with_lease_observer(observer);
+    .with_lease_observer(observer)
+    .with_agent_inventory(worker.deployment_updates());
     Ok((worker, adapter, node, lease_updates))
 }
 

@@ -123,6 +123,9 @@ async fn migrates_only_the_single_legacy_workspace_derived_from_agent_name() {
     let mut config = test_config(temp.path());
     config.agent.name = "writer".to_string();
     config.agent.agents = vec![talos_config::AgentDefinitionConfig {
+        instructions: String::new(),
+        revision: 1,
+        workspace_scope: Default::default(),
         id: "reviewer".to_string(),
         name: "Reviewer".to_string(),
         enabled: true,

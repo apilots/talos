@@ -352,6 +352,7 @@ async fn gateway_start_turn_delegates_to_service() {
             &Actor::regular("user-1"),
             request_source(),
             StartTurnRequest {
+                agent_id: None,
                 git_placement: None,
                 node_id: None,
                 session_id: "session-1".to_string(),
@@ -383,6 +384,7 @@ async fn gateway_start_turn_rejects_invalid_request() {
             &Actor::regular("user-1"),
             request_source(),
             StartTurnRequest {
+                agent_id: None,
                 git_placement: None,
                 node_id: None,
                 session_id: "session-1".to_string(),

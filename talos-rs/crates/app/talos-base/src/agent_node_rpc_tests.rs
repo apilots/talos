@@ -357,7 +357,11 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
         },
         nodes.clone(),
         Arc::new(TestAuth),
-        coordinator.clone(),
+        crate::agent_node_rpc::RemoteNodePublisher::new(
+            coordinator.clone(),
+            uuid::Uuid::new_v4().to_string(),
+        )
+        .unwrap(),
         NodeResourceServices {
             session_data,
             agent_control: Arc::new(TestAgentControl),

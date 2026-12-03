@@ -49,12 +49,13 @@ impl AgentNodeClient {
         auth: NodeAuth,
         adapter: AgentHarnessRpcAdapter,
         stop: CancellationToken,
+        inventory: Option<watch::Receiver<()>>,
     ) -> TalosResult<()> {
         let (writer, output) = Writer::new(stop.clone());
         writer.control(pb::NodeToControlFrame {
             body: Some(pb::node_to_control_frame::Body::Connect(
                 pb::ConnectNodeRequest {
-                    auth: Some(node_pb::encode_auth(auth)),
+                    auth: Some(node_pb::encode_auth(auth.clone())),
                     params: Some(pb::Empty {}),
                     stream_heartbeat: true,
                 },
@@ -102,15 +103,29 @@ impl AgentNodeClient {
             })) => return Err(error_pb::decode_failure(error)?),
             _ => return Err(invalid_frame()),
         };
-        serve_calls(
-            Box::pin(input),
-            writer,
-            stop,
-            Dispatcher(adapter),
-            stream_heartbeat,
-        )
-        .await
+        let publish = async {
+            let Some(mut inventory) = inventory else {
+                return futures_util::future::pending::<TalosResult<()>>().await;
+            };
+            loop {
+                inventory.borrow_and_update();
+                self.publish_agent_definitions(agent_protocol::NodeRequest {
+                    auth: auth.clone(),
+                    params: (),
+                })
+                .await?;
+                tokio::select! {
+                    _=stop.cancelled()=>return Ok(()),
+                    changed=inventory.changed()=>if changed.is_err(){return Ok(());},
+                }
+            }
+        };
+        tokio::select! {
+            result=serve_calls(Box::pin(input),writer,stop.clone(),Dispatcher(adapter),stream_heartbeat)=>result,
+            result=publish=>result,
+        }
     }
+
     async fn websocket_execution_stream(
         &self,
         mut output: mpsc::Receiver<pb::NodeToControlFrame>,

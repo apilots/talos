@@ -154,6 +154,24 @@ impl AgentHarnessRpcAdapter {
             Call::ReadSkill(value) => unary!(value, read_skill, ReadSkill),
             Call::ResolveSkills(value) => unary!(value, resolve_skills, ResolveSkills),
             Call::WorkspaceInfo(value) => unary!(value, get_workspace_info, WorkspaceInfo),
+            Call::ListAgentProviders(value) => {
+                unary!(value, list_agent_providers, ListAgentProviders)
+            }
+            Call::ListAgentDefinitions(value) => {
+                unary!(value, list_agent_definitions, ListAgentDefinitions)
+            }
+            Call::ReadAgentDefinition(value) => {
+                unary!(value, read_agent_definition, ReadAgentDefinition)
+            }
+            Call::CreateAgentDefinition(value) => {
+                unary!(value, create_agent_definition, CreateAgentDefinition)
+            }
+            Call::UpdateAgentDefinition(value) => {
+                unary!(value, update_agent_definition, UpdateAgentDefinition)
+            }
+            Call::DeleteAgentDefinition(value) => {
+                unary!(value, delete_agent_definition, DeleteAgentDefinition)
+            }
             Call::ListModels(value) => unary!(value, list_worker_models, ListModels),
             Call::WorktreeOperation(value) => {
                 if requests.next().await.transpose()?.is_some() {

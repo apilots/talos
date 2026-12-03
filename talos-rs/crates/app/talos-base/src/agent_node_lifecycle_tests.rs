@@ -12,6 +12,7 @@ struct Fixture {
     control: NodeControlRpc,
     publisher: RemoteNodePublisher,
     credential: pb::NodeCredential,
+    catalog: Arc<talos_store::personal_agent::StorageAgentMetadataStore>,
     store: Arc<DatabaseAgentNodeStore>,
     endpoint: Option<String>,
 }
@@ -31,7 +32,10 @@ impl Fixture {
         .await
         .unwrap();
         let store = Arc::new(DatabaseAgentNodeStore::new(&storage));
-        let nodes = AgentNodeService::new(store.clone());
+        let catalog = Arc::new(talos_store::personal_agent::StorageAgentMetadataStore::new(
+            storage.clone(),
+        ));
+        let nodes = AgentNodeService::new(store.clone()).with_agent_catalog_store(catalog.clone());
         let sessions = Arc::new(DatabaseSessionStore::new(storage).await.unwrap());
         let publisher = RemoteNodePublisher {
             coordinator_id: uuid::Uuid::new_v4().to_string(),
@@ -66,6 +70,7 @@ impl Fixture {
             publisher,
             credential: created.credential.unwrap(),
             store,
+            catalog,
             endpoint,
         }
     }

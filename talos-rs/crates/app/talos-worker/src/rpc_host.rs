@@ -7,7 +7,7 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) struct WorkerBoundary {
-    host: Arc<WorkerRpcHost>,
+    pub(crate) host: Arc<WorkerRpcHost>,
     auth: NodeAuth,
     node_id: String,
     kind: talos_error::SessionOwnerKind,

@@ -593,6 +593,7 @@ async fn create_live_running_child(
         .submit_subagent_turn_owned(
             child.clone(),
             talos_types::StartTurnRequest {
+                agent_id: None,
                 git_placement: None,
                 node_id: None,
                 session_id: child.id.clone(),

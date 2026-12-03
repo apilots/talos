@@ -39,11 +39,15 @@ pub(crate) struct ApplicationHost {
         >,
     >,
     pub lifecycle: tokio::sync::Mutex<()>,
+    pub agent_inventory: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     pub background: std::sync::Mutex<super::application_account_refresh::RefreshTasks>,
 }
 
 impl Drop for ApplicationHost {
     fn drop(&mut self) {
+        if let Some(task) = self.agent_inventory.get_mut().take() {
+            task.abort();
+        }
         #[cfg(feature = "relay-client")]
         if let Some(task) = self.product_relay.get_mut().take() {
             task.abort();
@@ -124,6 +128,17 @@ impl ApplicationHost {
     }
 
     pub(crate) async fn shutdown(&self) -> TalosResult<()> {
+        if let Some(task) = self.agent_inventory.lock().await.take() {
+            task.abort();
+            if let Err(error) = task.await {
+                if !error.is_cancelled() {
+                    talos_logging::report_error(&TalosError::internal_with_source(
+                        "Agent inventory task failed.",
+                        error,
+                    ));
+                }
+            }
+        }
         self.shutdown_refreshes().await;
         #[cfg(feature = "relay-client")]
         self.stop_product_relay().await;

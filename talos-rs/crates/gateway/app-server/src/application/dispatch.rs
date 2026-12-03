@@ -194,6 +194,42 @@ impl TalosApplicationAdapter {
                     .await
                     .map_err(talos_error_to_api_error)?,
             ),
+            ClientRequestParams::AgentProviders(params) => to_value(
+                self.gateway
+                    .list_agent_providers(actor, params)
+                    .await
+                    .map_err(talos_error_to_api_error)?,
+            ),
+            ClientRequestParams::AgentList(params) => to_value(
+                self.gateway
+                    .list_agents(actor, params)
+                    .await
+                    .map_err(talos_error_to_api_error)?,
+            ),
+            ClientRequestParams::AgentRead(params) => to_value(
+                self.gateway
+                    .read_agent(actor, params)
+                    .await
+                    .map_err(talos_error_to_api_error)?,
+            ),
+            ClientRequestParams::AgentCreate(params) => to_value(
+                self.gateway
+                    .create_agent(actor, params)
+                    .await
+                    .map_err(talos_error_to_api_error)?,
+            ),
+            ClientRequestParams::AgentUpdate(params) => to_value(
+                self.gateway
+                    .update_agent(actor, params)
+                    .await
+                    .map_err(talos_error_to_api_error)?,
+            ),
+            ClientRequestParams::AgentDelete(params) => to_value(
+                self.gateway
+                    .delete_agent(actor, params)
+                    .await
+                    .map_err(talos_error_to_api_error)?,
+            ),
             ClientRequestParams::ComputerList(params) => to_value(
                 self.gateway
                     .list_computers(actor, params)

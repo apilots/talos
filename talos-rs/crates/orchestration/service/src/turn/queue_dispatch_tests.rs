@@ -670,6 +670,7 @@ async fn product_transaction_failure_retains_original_worker_receipt_until_curso
         .add("s1", test_user_input("queued once after replay"))
         .unwrap();
     let request = StartTurnRequest {
+        agent_id: None,
         git_placement: None,
         node_id: None,
         session_id: "s1".into(),
@@ -848,6 +849,7 @@ async fn expired_unknown_command_replays_worker_admission_before_rebuilding_inpu
     *execution.admission_fault.lock().unwrap() = crate::test_worker::AdmissionFault::AfterCommit;
     create_test_session_record(store.clone()).await;
     let request = StartTurnRequest {
+        agent_id: None,
         git_placement: None,
         node_id: None,
         session_id: "s1".into(),

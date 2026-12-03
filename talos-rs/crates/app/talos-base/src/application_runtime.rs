@@ -126,7 +126,7 @@ pub(crate) async fn build_application_runtime_with_policy(
         node_store.clone(),
     ));
     use talos_store::node::AgentNodeStore;
-    let (worker_rpc, embedded) = if let Some(worker) = &worker {
+    let (worker_rpc, embedded, local_auth) = if let Some(worker) = &worker {
         let (rpc, local_auth) = worker
             .start_local(session_ownership.kind, session_ownership.hold)
             .await?;
@@ -147,7 +147,7 @@ pub(crate) async fn build_application_runtime_with_policy(
                 chrono::Utc::now().timestamp(),
             )
             .await?;
-        (Some(rpc), Some(embedded))
+        (Some(rpc), Some(embedded), Some(local_auth))
     } else {
         // Preserve an existing record while retiring its execution availability.
         if node_store.get("embedded").await?.is_some() {
@@ -158,11 +158,19 @@ pub(crate) async fn build_application_runtime_with_policy(
                 )
                 .await?;
         }
-        (None, None)
+        (None, None, None)
     };
+    let agent_catalog = Arc::new(talos_store::personal_agent::StorageAgentMetadataStore::new(
+        storage.clone(),
+    ));
     #[cfg(feature = "server")]
-    let node_service = (node_type == talos_types::NodeType::Managed)
-        .then(|| talos_service::AgentNodeService::new(node_store.clone()));
+    let remote_publisher =
+        super::agent_node_rpc::RemoteNodePublisher::new(coordinator.clone(), host_id.clone())?;
+    #[cfg(feature = "server")]
+    let node_service = (node_type == talos_types::NodeType::Managed).then(|| {
+        talos_service::AgentNodeService::new(node_store.clone())
+            .with_agent_catalog_store(agent_catalog.clone())
+    });
     #[cfg(feature = "server")]
     let product_nodes = match &node_service {
         Some(server) => talos_service::ProductNodeAccess::from(server.clone()),
@@ -189,6 +197,68 @@ pub(crate) async fn build_application_runtime_with_policy(
         Arc::new(OpenModeUserService)
     };
 
+    let agent_routes: talos_service::AgentRouteRefresh = {
+        let coordinator = coordinator.clone();
+        let catalog = agent_catalog.clone();
+        let worker = worker.clone();
+        let rpc = worker_rpc.clone();
+        let host_id = host_id.clone();
+        let gates = Arc::new(tokio::sync::Mutex::new(()));
+        #[cfg(feature = "server")]
+        let nodes = node_service.clone();
+        #[cfg(feature = "server")]
+        let publisher = remote_publisher.clone();
+        Arc::new(move |node_id| {
+            let (coordinator, catalog, worker, rpc, auth, host_id, gates) = (
+                coordinator.clone(),
+                catalog.clone(),
+                worker.clone(),
+                rpc.clone(),
+                local_auth.clone(),
+                host_id.clone(),
+                gates.clone(),
+            );
+            #[cfg(feature = "server")]
+            let (nodes, publisher) = (nodes.clone(), publisher.clone());
+            Box::pin(async move {
+                #[cfg(feature = "server")]
+                if node_id != "embedded" {
+                    let nodes = nodes.as_ref().ok_or_else(|| {
+                        talos_error::TalosError::new(
+                            talos_error::ErrorCode::ServiceUnavailable,
+                            "Server routing is unavailable.",
+                        )
+                    })?;
+                    return publisher.refresh_inventory(nodes, &node_id).await;
+                }
+                #[cfg(feature = "server")]
+                let _server_guard = if let Some(nodes) = &nodes {
+                    Some(nodes.lock_lifecycle(&node_id).await)
+                } else {
+                    None
+                };
+                let _local_guard = gates.lock().await;
+                let worker = worker.as_ref().ok_or_else(|| {
+                    talos_error::TalosError::new(
+                        talos_error::ErrorCode::ServiceUnavailable,
+                        "Embedded Worker is unavailable.",
+                    )
+                })?;
+                let rpc = rpc.as_ref().expect("Embedded Worker RPC is assembled");
+                let auth = auth.expect("Embedded Worker authorization is assembled");
+                let definitions = worker.definition_snapshot()?;
+                let environment = worker.local_environment(rpc, auth.clone())?;
+                let harnesses = worker.local_harnesses(rpc, &auth, &host_id)?;
+                coordinator
+                    .replace_remote_node(node_id.clone(), harnesses, environment)
+                    .await?;
+                catalog.observe(&node_id, &definitions).await
+            })
+        })
+    };
+    if worker.is_some() {
+        agent_routes("embedded".into()).await?;
+    }
     let service = Arc::new(
         TalosService::new(
             coordinator.clone(),
@@ -203,7 +273,8 @@ pub(crate) async fn build_application_runtime_with_policy(
             auth_service.clone(),
             user_service,
         )
-        .with_node_type(node_type),
+        .with_node_type(node_type)
+        .with_agent_management(agent_catalog, agent_routes.clone()),
     );
     service
         .account
@@ -406,7 +477,24 @@ pub(crate) async fn build_application_runtime_with_policy(
         tokens: Default::default(),
         lifecycle: Default::default(),
         background: Default::default(),
+        agent_inventory: Default::default(),
     });
+    if let Some(worker) = &worker {
+        let mut updates = worker.deployment_updates();
+        let stop = resource_stop.clone();
+        let refresh = agent_routes.clone();
+        *host.agent_inventory.lock().await = Some(tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = stop.cancelled() => break,
+                    changed = updates.changed() => if changed.is_err() { break; },
+                }
+                if let Err(error) = refresh("embedded".into()).await {
+                    talos_logging::report_error(&error);
+                }
+            }
+        }));
+    }
     host.install_peer_access();
     #[cfg(feature = "relay-client")]
     host.refresh_product_relay().await?;
@@ -453,6 +541,8 @@ pub(crate) async fn build_application_runtime_with_policy(
             }));
     }
     Ok(TalosApplicationRuntime {
+        #[cfg(feature = "server")]
+        remote_publisher,
         host,
         host_id,
         worker,

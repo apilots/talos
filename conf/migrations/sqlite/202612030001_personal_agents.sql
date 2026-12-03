@@ -15,7 +15,6 @@ CREATE TABLE agent_metadata (
 );
 
 CREATE TABLE agent_definition_observations (
-    user_id TEXT NOT NULL,
     node_id TEXT NOT NULL,
     agent_id TEXT NOT NULL,
     name TEXT NOT NULL,
@@ -26,5 +25,5 @@ CREATE TABLE agent_definition_observations (
     retired INTEGER NOT NULL DEFAULT 0 CHECK (retired IN (0, 1)),
     created_at INTEGER NOT NULL,
     observed_at INTEGER NOT NULL,
-    PRIMARY KEY (user_id, node_id, agent_id)
+    PRIMARY KEY (node_id, agent_id)
 );

@@ -162,6 +162,84 @@
       ],
       "type": "string"
     },
+    "AgentAvatar": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "color": {
+              "$ref": "#/definitions/AgentAvatarColor"
+            },
+            "shape": {
+              "$ref": "#/definitions/AgentAvatarShape"
+            },
+            "type": {
+              "enum": [
+                "preset"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "color",
+            "shape",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fileId": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "image"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "fileId",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "AgentAvatarColor": {
+      "enum": [
+        "ink",
+        "sand",
+        "orange",
+        "coral",
+        "red",
+        "pink",
+        "lilac",
+        "blue",
+        "cyan",
+        "mint",
+        "olive",
+        "slate"
+      ],
+      "type": "string"
+    },
+    "AgentAvatarShape": {
+      "enum": [
+        "orbit",
+        "clover",
+        "kite",
+        "hex",
+        "capsule",
+        "pebble",
+        "arch",
+        "petal",
+        "frame",
+        "wedge"
+      ],
+      "type": "string"
+    },
     "AgentContextCompaction": {
       "additionalProperties": false,
       "description": "Typed context-compaction progress or final outcome.",
@@ -246,6 +324,124 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "AgentCreateRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "agentRef": {
+          "$ref": "#/definitions/AgentRef"
+        },
+        "avatar": {
+          "$ref": "#/definitions/AgentAvatar"
+        },
+        "description": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "instructions": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "providerKind": {
+          "$ref": "#/definitions/AgentProviderKind"
+        }
+      },
+      "required": [
+        "agentRef",
+        "avatar",
+        "description",
+        "enabled",
+        "instructions",
+        "name",
+        "providerKind"
+      ],
+      "type": "object"
+    },
+    "AgentDefinitionInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "agentId": {
+          "type": "string"
+        },
+        "definitionRevision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "description": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "instructions": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "providerKind": {
+          "$ref": "#/definitions/AgentProviderKind"
+        },
+        "system": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "agentId",
+        "definitionRevision",
+        "description",
+        "enabled",
+        "instructions",
+        "name",
+        "providerKind",
+        "system"
+      ],
+      "type": "object"
+    },
+    "AgentDeleteRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "agentRef": {
+          "$ref": "#/definitions/AgentRef"
+        },
+        "expectedDefinitionRevision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "agentRef",
+        "expectedDefinitionRevision"
+      ],
+      "type": "object"
+    },
+    "AgentDeleteResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "agentRef": {
+          "$ref": "#/definitions/AgentRef"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ApiError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "agentRef"
+      ],
       "type": "object"
     },
     "AgentEvent": {
@@ -526,6 +722,59 @@
           "type": "object"
         }
       ]
+    },
+    "AgentListRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "nodeId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "query": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "AgentListResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "items": {
+            "$ref": "#/definitions/AgentSummary"
+          },
+          "type": "array"
+        },
+        "nextCursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "type": "object"
     },
     "AgentMediaSource": {
       "description": "Exact source of one submitted media content item.",
@@ -989,6 +1238,38 @@
       ],
       "type": "string"
     },
+    "AgentMetadata": {
+      "additionalProperties": false,
+      "properties": {
+        "agentRef": {
+          "$ref": "#/definitions/AgentRef"
+        },
+        "avatar": {
+          "$ref": "#/definitions/AgentAvatar"
+        },
+        "createdAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "metadataRevision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "updatedAt": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "agentRef",
+        "avatar",
+        "createdAt",
+        "metadataRevision",
+        "updatedAt"
+      ],
+      "type": "object"
+    },
     "AgentPath": {
       "description": "Canonical logical address of one node inside a Primary Session Agent tree.\n\nThis type owns path parsing and ancestry rules. Session IDs remain the durable execution identity and must not be inferred from this path.",
       "type": "string"
@@ -1038,6 +1319,72 @@
         }
       ]
     },
+    "AgentProviderCatalog": {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "items": {
+            "$ref": "#/definitions/AgentProviderInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "type": "object"
+    },
+    "AgentProviderInfo": {
+      "additionalProperties": false,
+      "description": "Worker availability to create an execution route. This does not verify authentication, model entitlement, or remaining quota.",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/definitions/AgentProviderKind"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "available",
+        "kind",
+        "name"
+      ],
+      "type": "object"
+    },
+    "AgentProviderKind": {
+      "enum": [
+        "kernel"
+      ],
+      "type": "string"
+    },
+    "AgentProvidersRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "nodeId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "nodeId"
+      ],
+      "type": "object"
+    },
+    "AgentReadRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "agentRef": {
+          "$ref": "#/definitions/AgentRef"
+        }
+      },
+      "required": [
+        "agentRef"
+      ],
+      "type": "object"
+    },
     "AgentReasoning": {
       "additionalProperties": false,
       "description": "Model reasoning content safe to expose through the Agent API.",
@@ -1048,6 +1395,22 @@
       },
       "required": [
         "text"
+      ],
+      "type": "object"
+    },
+    "AgentRef": {
+      "additionalProperties": false,
+      "properties": {
+        "agentId": {
+          "type": "string"
+        },
+        "nodeId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agentId",
+        "nodeId"
       ],
       "type": "object"
     },
@@ -1194,6 +1557,30 @@
         }
       ]
     },
+    "AgentSaveResponse": {
+      "additionalProperties": false,
+      "description": "Definition persistence has succeeded; metadata may be retried using the same Agent identity.",
+      "properties": {
+        "agent": {
+          "$ref": "#/definitions/PersonalAgentInfo"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ApiError"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "An incomplete coordinated write retains the committed identity for safe retry."
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
+    },
     "AgentStopReason": {
       "description": "Provider-neutral successful stop reason.",
       "enum": [
@@ -1202,6 +1589,54 @@
         "transferUnresolved"
       ],
       "type": "string"
+    },
+    "AgentSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "agentRef": {
+          "$ref": "#/definitions/AgentRef"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "definitionRevision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "metadata": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentMetadata"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "providerKind": {
+          "$ref": "#/definitions/AgentProviderKind"
+        },
+        "system": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "agentRef",
+        "available",
+        "definitionRevision",
+        "enabled",
+        "name",
+        "providerKind",
+        "system"
+      ],
+      "type": "object"
     },
     "AgentSystemNotice": {
       "additionalProperties": false,
@@ -1445,6 +1880,52 @@
     },
     "AgentTurnStarted": {
       "description": "Marker payload for the unique start of one logical Turn.",
+      "type": "object"
+    },
+    "AgentUpdateRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "agentRef": {
+          "$ref": "#/definitions/AgentRef"
+        },
+        "avatar": {
+          "$ref": "#/definitions/AgentAvatar"
+        },
+        "description": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "expectedDefinitionRevision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "expectedMetadataRevision": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "instructions": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agentRef",
+        "avatar",
+        "description",
+        "enabled",
+        "expectedDefinitionRevision",
+        "instructions",
+        "name"
+      ],
       "type": "object"
     },
     "AgentUserContent": {
@@ -3807,6 +4288,114 @@
     },
     "ClientRequestParams": {
       "oneOf": [
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "agent/providers"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/AgentProvidersRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "agent/list"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/AgentListRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "agent/read"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/AgentReadRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "agent/create"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/AgentCreateRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "agent/update"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/AgentUpdateRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "agent/delete"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/AgentDeleteRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
         {
           "properties": {
             "method": {
@@ -10940,6 +11529,22 @@
       ],
       "type": "object"
     },
+    "PersonalAgentInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "definition": {
+          "$ref": "#/definitions/AgentDefinitionInfo"
+        },
+        "summary": {
+          "$ref": "#/definitions/AgentSummary"
+        }
+      },
+      "required": [
+        "definition",
+        "summary"
+      ],
+      "type": "object"
+    },
     "PluginDisableRequest": {
       "properties": {
         "install_id": {
@@ -13266,6 +13871,9 @@
     "SessionInfo": {
       "additionalProperties": false,
       "properties": {
+        "agentId": {
+          "type": "string"
+        },
         "configuredDefaultMode": {
           "$ref": "#/definitions/UserPermissionMode"
         },
@@ -13349,6 +13957,7 @@
         }
       },
       "required": [
+        "agentId",
         "configuredDefaultMode",
         "createdAt",
         "effectiveMode",
@@ -13376,6 +13985,9 @@
     "SessionListEntry": {
       "description": "A live Session list row. Activity is derived from existing Turn facts; immutable SessionInfo and synchronized metadata remain unchanged.",
       "properties": {
+        "agentId": {
+          "type": "string"
+        },
         "configuredDefaultMode": {
           "$ref": "#/definitions/UserPermissionMode"
         },
@@ -13463,6 +14075,7 @@
         }
       },
       "required": [
+        "agentId",
         "configuredDefaultMode",
         "createdAt",
         "effectiveMode",
@@ -13483,6 +14096,13 @@
     "SessionListRequest": {
       "additionalProperties": false,
       "properties": {
+        "agentId": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "limit": {
           "default": null,
           "format": "uint",
@@ -14265,6 +14885,14 @@
       "additionalProperties": false,
       "description": "Request payload used by clients to start a turn in a session.",
       "properties": {
+        "agentId": {
+          "default": null,
+          "description": "Explicit Agent on the selected Worker when creating a Session; immutable thereafter.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "clientRequestId": {
           "default": null,
           "type": [
@@ -17061,6 +17689,18 @@
     }
   },
   "properties": {
+    "agent_delete_response": {
+      "$ref": "#/definitions/AgentDeleteResponse"
+    },
+    "agent_list_response": {
+      "$ref": "#/definitions/AgentListResponse"
+    },
+    "agent_provider_catalog": {
+      "$ref": "#/definitions/AgentProviderCatalog"
+    },
+    "agent_save_response": {
+      "$ref": "#/definitions/AgentSaveResponse"
+    },
     "auth_logout_response": {
       "$ref": "#/definitions/AuthLogoutResponse"
     },
@@ -17304,6 +17944,9 @@
     "pending_user_action": {
       "$ref": "#/definitions/PendingUserAction"
     },
+    "personal_agent_info": {
+      "$ref": "#/definitions/PersonalAgentInfo"
+    },
     "profile_read_response": {
       "$ref": "#/definitions/ProfileReadResponse"
     },
@@ -17402,6 +18045,10 @@
     }
   },
   "required": [
+    "agent_delete_response",
+    "agent_list_response",
+    "agent_provider_catalog",
+    "agent_save_response",
     "auth_logout_response",
     "auth_session_clear_response",
     "auth_session_read_response",
@@ -17483,6 +18130,7 @@
     "node_credential",
     "node_info",
     "pending_user_action",
+    "personal_agent_info",
     "profile_read_response",
     "queued_message_source",
     "recover_timeline_request",

@@ -353,6 +353,7 @@ async fn agent_context_is_built_once_from_session_authorities() {
         tree_identity: talos_types::SessionTreeIdentity::Primary,
         history_cursor: None,
         session: AgentSessionContext {
+            definition: None,
             agent_id: "agent-1".to_string(),
             session_id: identity.session_id.clone(),
             workspace: expected_workspace.clone(),
@@ -379,6 +380,7 @@ async fn agent_context_is_built_once_from_session_authorities() {
     assert_eq!(
         service.build_agent_session_context(&session).await.unwrap(),
         AgentSessionContext {
+            definition: None,
             agent_id: session.agent_id.clone(),
             session_id: session.id.clone(),
             workspace: expected_workspace,

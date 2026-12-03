@@ -1,7 +1,6 @@
 //! Atomic node-local configuration preparation and publication.
 use std::sync::{Arc, RwLock};
 use talos_config::{Config, ConfigStore, YamlConfigStore};
-use talos_error::{ErrorCode, TalosError};
 use talos_llm_provider::ReloadableLlmProviderRouter;
 use talos_service::{
     ConfigReloadHook, ConfigReloadPlan, ConfigReloadTrigger, ConfigService, McpCredentialStore,
@@ -14,7 +13,7 @@ pub(crate) fn service(
     plugins: PluginManagerService,
     mcp: Arc<talos_mcp::TalosMcpRuntime>,
     credentials: McpCredentialStore,
-    providers: Vec<(String, talos_agent_provider_kernel::KernelAgentProvider)>,
+    agents: crate::definitions::WorkerDefinitions,
     output_logs_changed: talos_guard_task::GuardTaskHandle,
 ) -> ConfigService {
     let initial = active.read().expect("Worker config lock poisoned").clone();
@@ -45,35 +44,7 @@ pub(crate) fn service(
         }
         candidate.validate_runtime()?;
         talos_service::MemoryService::validate_config(&candidate)?;
-        let definitions = talos_agent::AgentDefinitionLoader::load(&candidate.agent)?;
-        let enabled = definitions
-            .into_iter()
-            .filter(|definition| definition.enabled)
-            .collect::<Vec<_>>();
-        if enabled.len() != providers.len()
-            || enabled
-                .iter()
-                .any(|definition| !providers.iter().any(|(id, _)| id == &definition.id))
-        {
-            return Err(TalosError::new(
-                ErrorCode::Conflict,
-                "Agent deployment changes require restarting the Worker",
-            ));
-        }
-        let kernel_updates = enabled
-            .into_iter()
-            .map(|definition| {
-                let provider = providers
-                    .iter()
-                    .find(|(id, _)| id == &definition.id)
-                    .expect("validated deployment")
-                    .1
-                    .clone();
-                let talos_config::AgentProviderConfig::Kernel { kernel } = definition.provider;
-                crate::output_logs::validate_policy(&candidate, &kernel)?;
-                Ok((provider, kernel))
-            })
-            .collect::<talos_error::TalosResult<Vec<_>>>()?;
+        let agent_plan = agents.prepare_config(candidate.clone())?;
         crate::create_llm_provider(&candidate)?;
         let update = crate::prepare_mcp(
             &mcp,
@@ -81,7 +52,6 @@ pub(crate) fn service(
             plugins.mcp_servers()?.servers,
             &credentials,
         )?;
-        let config = active.clone();
         let router = router.clone();
         let plugins = plugins.clone();
         let output_logs_changed = output_logs_changed.clone();
@@ -96,11 +66,8 @@ pub(crate) fn service(
                     .output_log
                     .cleanup_interval_secs,
             );
-            *config.write().expect("Worker config lock poisoned") = candidate;
+            agent_plan.publish();
             router.reload();
-            for (provider, kernel) in kernel_updates {
-                provider.reload_kernel_config(kernel);
-            }
             update.publish();
             plugins.recover_credentials();
             if let Err(error) = output_logs_changed.set_interval(interval) {

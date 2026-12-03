@@ -197,17 +197,7 @@ pub struct AgentDeleteRequest {
 #[ts(rename_all = "camelCase")]
 pub struct AgentDeleteResponse {
     pub agent_ref: AgentRef,
-}
-
-/// An omitted or null expected revision attaches metadata; a number replaces that exact revision.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[ts(rename_all = "camelCase")]
-pub struct AgentMetadataUpdateRequest {
-    pub agent_ref: AgentRef,
-    #[ts(type = "number | null", optional = nullable)]
-    pub expected_metadata_revision: Option<u64>,
-    pub avatar: AgentAvatar,
+    pub error: Option<talos_error::ApiError>,
 }
 
 /// Worker availability to create an execution route.
@@ -241,13 +231,6 @@ pub struct AgentProvidersRequest {
 #[ts(rename_all = "camelCase")]
 pub struct AgentSaveResponse {
     pub agent: PersonalAgentInfo,
-    pub status: AgentSaveStatus,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-#[ts(rename_all = "camelCase")]
-pub enum AgentSaveStatus {
-    Complete,
-    MetadataPending,
+    /// An incomplete coordinated write retains the committed identity for safe retry.
+    pub error: Option<talos_error::ApiError>,
 }

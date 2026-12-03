@@ -25,6 +25,8 @@ mod connect;
 mod environment;
 #[path = "rpc_execution_state.rs"]
 mod execution_state;
+#[path = "rpc_history.rs"]
+mod history;
 #[path = "rpc_registration.rs"]
 mod registration;
 #[path = "rpc_service.rs"]
@@ -267,6 +269,12 @@ impl AgentHarnessRpcAdapter {
             return Err(unauthenticated());
         }
         Ok(lease)
+    }
+
+    /// Publish callable routes without replacing the current lease or active executions.
+    pub fn replace_harnesses(&self, harnesses: Vec<(String, Arc<dyn AgentHarness>)>) {
+        *self.harnesses.lock().expect("Agent harness lock poisoned") =
+            harnesses.into_iter().collect();
     }
 
     fn harness(&self, agent_id: &str) -> TalosResult<Arc<dyn AgentHarness>> {

@@ -8,6 +8,8 @@ use tonic::transport::{Channel, ClientTlsConfig};
 
 #[path = "worker_environment_rpc_tests.rs"]
 mod environment;
+#[path = "agent_inventory_tests.rs"]
+mod inventory;
 
 struct Ingress {
     client: pb::agent_node_control_client::AgentNodeControlClient<Channel>,

@@ -13,10 +13,16 @@ pub struct AgentDefinition {
     pub id: String,
     /// Human-readable display name.
     pub name: String,
-    /// Whether this definition should be instantiated.
+    /// Whether new Sessions may select this definition.
     pub enabled: bool,
     /// Human-readable description for management surfaces.
     pub description: String,
+    /// Trusted instructions for new Sessions.
+    pub instructions: String,
+    /// Durable definition revision.
+    pub revision: u64,
+    /// Complete workspace layout selected at definition creation.
+    pub workspace_scope: talos_config::AgentWorkspaceScope,
     /// Typed Provider configuration selected for this Agent.
     pub provider: AgentProviderConfig,
 }
@@ -58,6 +64,9 @@ fn synthesized_default_definition(config: &AgentConfig) -> AgentDefinition {
         name: config.name.clone(),
         enabled: true,
         description: "Default AI assistant".to_string(),
+        instructions: String::new(),
+        revision: 1,
+        workspace_scope: talos_config::AgentWorkspaceScope::User,
         provider: AgentProviderConfig::Kernel {
             kernel: config.kernel.clone(),
         },
@@ -75,6 +84,9 @@ fn definition_from_config(
             "agent definition id cannot be empty".to_string(),
         ));
     }
+    if definition.workspace_scope == talos_config::AgentWorkspaceScope::Agent {
+        talos_config::validate_agent_id(&definition.id)?;
+    }
     let provider = definition
         .provider
         .clone()
@@ -91,6 +103,9 @@ fn definition_from_config(
             .clone()
             .unwrap_or_else(|| format!("{} agent", non_empty_or(&definition.name, id))),
         provider,
+        instructions: definition.instructions.clone(),
+        revision: definition.revision,
+        workspace_scope: definition.workspace_scope,
     })
 }
 

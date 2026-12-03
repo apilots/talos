@@ -103,6 +103,12 @@ message WorkerRpcCall {
     ReadSkillRequest read_skill = 48;
     ResolveSkillsRequest resolve_skills = 49;
     GetWorkspaceInfoRequest workspace_info = 30;
+    ListAgentProvidersRequest list_agent_providers = 200;
+    DeleteAgentDefinitionRequest delete_agent_definition = 205;
+    UpdateAgentDefinitionRequest update_agent_definition = 204;
+    CreateAgentDefinitionRequest create_agent_definition = 203;
+    ReadAgentDefinitionRequest read_agent_definition = 202;
+    ListAgentDefinitionsRequest list_agent_definitions = 201;
     ListWorkerModelsRequest list_models = 31;
     PreviewResourceRequest preview_resource = 122;
     GitCheckoutRequest git_checkout = 132;
@@ -182,6 +188,12 @@ message WorkerRpcResult {
     ReadSkillResponse read_skill = 48;
     ResolveSkillsResponse resolve_skills = 49;
     GetWorkspaceInfoResponse workspace_info = 30;
+    ListAgentProvidersResponse list_agent_providers = 200;
+    DeleteAgentDefinitionResponse delete_agent_definition = 205;
+    UpdateAgentDefinitionResponse update_agent_definition = 204;
+    CreateAgentDefinitionResponse create_agent_definition = 203;
+    ReadAgentDefinitionResponse read_agent_definition = 202;
+    ListAgentDefinitionsResponse list_agent_definitions = 201;
     ListWorkerModelsResponse list_models = 31;
     PreviewResourceResponse preview_resource = 122;
     GitCheckoutResponse git_checkout = 132;

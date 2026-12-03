@@ -62,6 +62,7 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
         .unwrap();
     model_selection.resolve_reasoning(&model).unwrap();
     let scope = AgentSessionContext {
+        definition: None,
         agent_id: agent_id.clone(),
         session_id: "journal-replay".into(),
         workspace: config.resolve_workspace("workspace-1", "user-1").unwrap(),

@@ -3,14 +3,9 @@ use std::sync::{Arc, RwLock};
 use talos_fs::FileSystem;
 
 use agent_protocol::{AgentHarness, Deployment};
-use talos_agent::{
-    create_agent_harness, AgentDefinitionLoader, AgentUserContentKind, AttachmentReader,
-};
-use talos_agent_provider_kernel::{
-    FileKernelSessionArtifactStore, KernelAgentProvider, KernelAgentProviderParams,
-    KernelSessionArtifactStore, SkillRootsResolver,
-};
-use talos_config::{AgentKernelConfig, AgentProviderConfig, Config};
+use talos_agent::AttachmentReader;
+use talos_agent_provider_kernel::SkillRootsResolver;
+use talos_config::{AgentKernelConfig, Config};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_llm_provider::{LlmProviderRouter, ModelRef, ReloadableLlmProviderRouter};
 use talos_service::{
@@ -38,7 +33,7 @@ pub struct TalosWorkerResources {
 pub struct TalosWorker {
     pub(crate) resource_bindings: crate::resource_binding::ResourceBindings,
     system_info: talos_types::NodeSystemInfo,
-    harnesses: Vec<(String, Arc<dyn AgentHarness>)>,
+    pub(crate) agents: crate::definitions::WorkerDefinitions,
     config: Arc<RwLock<Config>>,
     tool_registry: Arc<ToolRegistry>,
     plugin_manager: PluginManagerService,
@@ -231,10 +226,6 @@ impl TalosWorker {
                 talos_logging::report_error(&error);
             }
         }
-        let skill_roots_resolver = Arc::new(WorkerSkillRootsResolver {
-            plugins: plugin_manager.clone(),
-        });
-
         let memory_store = Arc::new(
             MemoryStore::open(&config.talos_paths().data_dir.join("memory-index.sqlite")).await?,
         );
@@ -245,82 +236,26 @@ impl TalosWorker {
         let user_workspace_memory = Arc::new(UserWorkspaceMemoryService::new());
         tool_registry.set_user_workspace_memory_writer(user_workspace_memory.clone());
 
-        let session_artifact_store: Arc<dyn KernelSessionArtifactStore> =
-            Arc::new(FileKernelSessionArtifactStore);
         let resource_bindings =
             crate::resource_binding::ResourceBindings::new(local_history.clone());
-        let mut harnesses = Vec::new();
-        let mut providers = Vec::new();
-        for definition in AgentDefinitionLoader::load(&config.agent)? {
-            if !definition.enabled {
-                continue;
-            }
-            let provider = match definition.provider {
-                AgentProviderConfig::Kernel { kernel } => {
-                    crate::output_logs::validate_policy(&config, &kernel)?;
-                    KernelAgentProvider::new(KernelAgentProviderParams {
-                        agent_id: definition.id.clone(),
-                        name: definition.name,
-                        description: definition.description,
-                        llm_provider_router: llm_provider_router.clone(),
-                        tool_registry: tool_registry.clone(),
-                        kernel_config: kernel,
-                        skill_roots_resolver: skill_roots_resolver.clone(),
-                        session_artifact_store: session_artifact_store.clone(),
-                        session_history_reader: local_history.clone(),
-                        memory_progress_store: local_history.clone(),
-                        dream_memory_store: Arc::new(memory_service.clone()),
-                        user_workspace_memory_reader: user_workspace_memory.clone(),
-                        attachment_reader: resources.attachment_reader.clone(),
-                        rich_input: vec![
-                            AgentUserContentKind::SkillSelection,
-                            AgentUserContentKind::File,
-                        ],
-                    })?
-                    .with_resource_resolver(resource_bindings.resolver(tool_registry.clone()))
-                }
-            };
-            providers.push((definition.id.clone(), provider.clone()));
-            harnesses.push((
-                definition.id.clone(),
-                Arc::new(crate::harness::WorkerHarness {
-                    provider: provider.clone(),
-                    execution: Arc::new(
-                        talos_agent::LocalExecutionHarness::new(
-                            create_agent_harness(definition.id, provider, execution_store.clone()),
-                            execution_store.clone(),
-                        )
-                        .with_terminal_observer({
-                            let reflection =
-                                crate::memory_reflection::UserWorkspaceMemoryReflection {
-                                    config: active_config.clone(),
-                                    provider: llm_provider_router.clone(),
-                                    history: execution_store.clone(),
-                                    memory: user_workspace_memory.clone(),
-                                };
-                            Arc::new(move |context, event| {
-                                let reflection = reflection.clone();
-                                Box::pin(async move { reflection.reflect(&context, &event).await })
-                            })
-                        }),
-                    ),
-                    model_router: llm_provider_router.clone(),
-                    history: execution_store.clone(),
-                    worktrees: worktrees.clone(),
-                    title_requests: Default::default(),
-                    workspace_memory: user_workspace_memory.clone(),
-                    execution_gate: plugin_manager.execution_gate(),
-                    browser: browser.clone(),
-                    config: active_config.clone(),
-                }) as Arc<dyn AgentHarness>,
-            ));
-        }
-        if harnesses.is_empty() {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Talos Worker has no enabled Agent deployment",
-            ));
-        }
+        let definition_factory = crate::definition_factory::DefinitionFactory {
+            config: active_config.clone(),
+            llm_provider_router: llm_provider_router.clone(),
+            tool_registry: tool_registry.clone(),
+            plugin_manager: plugin_manager.clone(),
+            execution_store: execution_store.clone(),
+            resource_bindings: resource_bindings.clone(),
+            memory_service: memory_service.clone(),
+            user_workspace_memory: user_workspace_memory.clone(),
+            attachment_reader: resources.attachment_reader.clone(),
+            worktrees: worktrees.clone(),
+            browser: browser.clone(),
+        };
+        let execution_boundary = Arc::new(std::sync::Mutex::new(None));
+        let agents = crate::definitions::WorkerDefinitions::new(
+            definition_factory,
+            Arc::downgrade(&execution_boundary),
+        )?;
 
         let background_tasks = Arc::new(talos_guard_task::GuardTasks::default());
         let output_logs_changed = background_tasks.register(
@@ -353,18 +288,18 @@ impl TalosWorker {
             plugin_manager.clone(),
             mcp.clone(),
             mcp_credentials.clone(),
-            providers,
+            agents.clone(),
             output_logs_changed.clone(),
         );
         Ok(Self {
             execution_store,
             worktrees,
             _execution_namespace: execution_namespace,
-            execution_boundary: Default::default(),
+            execution_boundary,
             background_tasks,
             system_info,
             resource_bindings,
-            harnesses,
+            agents,
             config: active_config,
             tool_registry,
             plugin_manager,
@@ -396,6 +331,8 @@ impl TalosWorker {
                 self.config.clone(),
                 std::env::var_os("HOME").map(std::path::PathBuf::from),
             )
+            .with_execution_history(self.execution_store.clone())
+            .with_agent_definitions(Arc::new(self.agent_definitions()))
             .with_worktrees(self.worktrees.clone())
             .with_user_workspace_memory(self.user_workspace_memory.clone())
             .with_memory_service(self.memory_service.clone())
@@ -413,8 +350,8 @@ impl TalosWorker {
         self.config_service.clone()
     }
 
-    pub(crate) fn harnesses(&self) -> &[(String, Arc<dyn AgentHarness>)] {
-        &self.harnesses
+    pub(crate) fn harnesses(&self) -> Vec<(String, Arc<dyn AgentHarness>)> {
+        self.agents.harnesses()
     }
 
     pub fn system_info(&self) -> &talos_types::NodeSystemInfo {
@@ -422,7 +359,7 @@ impl TalosWorker {
     }
 
     pub fn deployments(&self) -> Vec<Deployment> {
-        self.harnesses
+        self.harnesses()
             .iter()
             .map(|(agent_id, _)| Deployment {
                 agent_id: agent_id.clone(),
@@ -463,7 +400,7 @@ impl TalosWorker {
     /// The owning coordinator performs final Harness teardown after product delivery drains.
     pub async fn stop_execution(&self, timeout: std::time::Duration) -> TalosResult<()> {
         let deadline = tokio::time::Instant::now() + timeout;
-        for (_, harness) in &self.harnesses {
+        for (_, harness) in self.harnesses() {
             harness
                 .stop_execution(deadline.saturating_duration_since(tokio::time::Instant::now()))
                 .await?;
@@ -487,7 +424,7 @@ impl TalosWorker {
             .shutdown_background_tasks()
             .await
             .inspect_err(talos_logging::report_error);
-        for (_, harness) in &self.harnesses {
+        for (_, harness) in self.harnesses() {
             let stopped = harness
                 .shutdown(std::time::Duration::from_secs(5))
                 .await
@@ -512,8 +449,8 @@ impl TalosWorker {
 }
 
 #[derive(Clone)]
-struct WorkerSkillRootsResolver {
-    plugins: PluginManagerService,
+pub(crate) struct WorkerSkillRootsResolver {
+    pub(crate) plugins: PluginManagerService,
 }
 
 impl SkillRootsResolver for WorkerSkillRootsResolver {

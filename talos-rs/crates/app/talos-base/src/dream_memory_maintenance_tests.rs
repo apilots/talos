@@ -79,6 +79,9 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     let mut agent_kernel = config.agent.kernel.clone();
     agent_kernel.timezone = "Pacific/Kiritimati".to_string();
     config.agent.agents = vec![talos_config::AgentDefinitionConfig {
+        instructions: String::new(),
+        revision: 1,
+        workspace_scope: Default::default(),
         id: "dream-agent".to_string(),
         name: "Dream Agent".to_string(),
         enabled: true,
@@ -519,6 +522,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     );
     // Reuse the same real Worker/model fixture for the migrated title path.
     let context = agent_protocol::AgentSessionContext {
+        definition: None,
         agent_id: "dream-agent".into(),
         session_id: "s1".into(),
         workspace: worker_config
@@ -728,6 +732,7 @@ async fn seed_worker_turn(
         })
         .unwrap();
     let context = agent_protocol::AgentSessionContext {
+        definition: None,
         agent_id: "dream-agent".into(),
         session_id: session_id.into(),
         workspace: config

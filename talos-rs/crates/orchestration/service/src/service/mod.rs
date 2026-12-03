@@ -7,3 +7,5 @@ pub use facade::TalosService;
 pub use types::ServiceResult;
 
 pub use facade::McpPersonalCallback;
+
+pub use facade::AgentRouteRefresh;

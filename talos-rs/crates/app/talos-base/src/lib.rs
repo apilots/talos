@@ -129,6 +129,8 @@ pub struct EmbeddedProductServer {
 
 #[derive(Clone)]
 pub struct TalosApplicationRuntime {
+    #[cfg(feature = "server")]
+    pub(crate) remote_publisher: agent_node_rpc::RemoteNodePublisher,
     pub(crate) host: Arc<application_host::ApplicationHost>,
     pub(crate) host_id: String,
     pub(crate) worker: Option<talos_worker::TalosWorker>,

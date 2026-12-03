@@ -97,12 +97,12 @@ impl CoordinatorImpl {
         }
     }
 
-    async fn harness(
+    async fn session_node(
         &self,
         agent_id: &str,
         session_id: &str,
         user_id: Option<&str>,
-    ) -> TalosResult<Arc<dyn AgentHarness>> {
+    ) -> TalosResult<String> {
         if agent_id.trim().is_empty() {
             return Err(TalosError::internal("Agent binding cannot be empty"));
         }
@@ -144,16 +144,40 @@ impl CoordinatorImpl {
                 return Err(remote_unavailable());
             }
         }
-        match self.registry.get(&record.execution_node_id, agent_id).await {
+        Ok(record.execution_node_id)
+    }
+
+    async fn harness(
+        &self,
+        agent_id: &str,
+        session_id: &str,
+        user_id: Option<&str>,
+    ) -> TalosResult<Arc<dyn AgentHarness>> {
+        let node_id = self.session_node(agent_id, session_id, user_id).await?;
+        match self.registry.get(&node_id, agent_id).await {
             Ok(harness) => Ok(harness),
             Err(error)
-                if record.execution_node_id != EMBEDDED_NODE_ID
+                if node_id != EMBEDDED_NODE_ID
                     && error.is_code(talos_error::ErrorCode::ResourceNotFound) =>
             {
                 Err(remote_unavailable())
             }
             Err(error) => Err(error),
         }
+    }
+
+    async fn session_environment(
+        &self,
+        context: &AgentSessionContext,
+    ) -> TalosResult<Arc<dyn agent_protocol::WorkerEnvironment>> {
+        let node_id = self
+            .session_node(
+                &context.agent_id,
+                &context.session_id,
+                Some(&context.workspace.user_id),
+            )
+            .await?;
+        self.registry.environment(&node_id).await
     }
 
     async fn validate_environment_node(&self, node_id: &str, user_id: &str) -> TalosResult<()> {
@@ -203,19 +227,32 @@ fn remote_unavailable() -> TalosError {
 
 #[async_trait]
 impl AgentCoordinator for CoordinatorImpl {
+    async fn read_execution_payload(
+        &self,
+        params: agent_protocol::AgentExecutionPayloadParams,
+    ) -> TalosResult<agent_protocol::AgentExecutionPayloadResult> {
+        self.session_environment(&params.session)
+            .await?
+            .read_execution_payload(params)
+            .await
+    }
     async fn read_session_events(
         &self,
         params: agent_protocol::AgentSessionEventsParams,
     ) -> TalosResult<agent_protocol::AgentSessionEventsResult> {
-        let harness = self.session_harness(&params.session).await?;
-        harness.read_session_events(params).await
+        self.session_environment(&params.session)
+            .await?
+            .read_session_events(params)
+            .await
     }
     async fn read_session_execution_state(
         &self,
         session: AgentSessionContext,
     ) -> TalosResult<Option<agent_protocol::SessionExecutionState>> {
-        let harness = self.session_harness(&session).await?;
-        harness.read_session_execution_state(session).await
+        self.session_environment(&session)
+            .await?
+            .read_session_execution_state(session)
+            .await
     }
 
     async fn worker_environment(

@@ -832,6 +832,7 @@ async fn seed_worker_fixture(
         return;
     };
     let session = AgentSessionContext {
+        definition: None,
         agent_id: "default".into(),
         session_id: "mock-session".into(),
         workspace: config.resolve_workspace("default", "static-token").unwrap(),
