@@ -1,4 +1,5 @@
 use super::*;
+use std::{io::Write, sync::Mutex};
 use talos_llm_provider::{
     ChatMessage, FunctionCall, LlmProvider, ModelBlockDelta, ModelBlockKind, ModelBlockStream,
     ModelBlockStreamEvent, ReasoningContinuation, ReasoningEffort, ReasoningOutput, ToolDefinition,
@@ -13,6 +14,17 @@ async fn spawn_sse_server(body: String) -> (String, tokio::sync::oneshot::Receiv
 async fn spawn_response_server(
     body: String,
     content_type: &'static str,
+) -> (String, tokio::sync::oneshot::Receiver<Value>) {
+    let response = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    spawn_http_server(response, /*wait_for_disconnect*/ false).await
+}
+
+async fn spawn_http_server(
+    response: String,
+    wait_for_disconnect: bool,
 ) -> (String, tokio::sync::oneshot::Receiver<Value>) {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -52,14 +64,14 @@ async fn spawn_response_server(
             let _ = captured.send(value);
             break;
         }
-        let response = format!(
-            "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-            body.len()
-        );
         socket
             .write_all(response.as_bytes())
             .await
             .expect("response should write");
+        if wait_for_disconnect {
+            // Keep the body open until the client times out, not until a competing timer fires.
+            let _ = socket.read(&mut [0]).await;
+        }
     });
     (format!("http://{address}"), request)
 }
@@ -621,4 +633,120 @@ async fn empty_assistant_content_does_not_open_a_text_block() {
         event, ModelBlockStreamEvent::BlockStarted(started)
             if started.kind == ModelBlockKind::AssistantText
     )));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_stream_reports_stalls_and_leaves_success_unreported() {
+    let log = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let output = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_writer(move || OwnedLogWriter(output.clone()))
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+
+    struct OwnedLogWriter(std::sync::Arc<Mutex<Vec<u8>>>);
+    impl Write for OwnedLogWriter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    for (protocol, wire_protocol, request_id_header, done) in [
+        (
+            DeepSeekProtocol::Chat,
+            "chat",
+            "x-ds-trace-id",
+            "data: [DONE]\n\n",
+        ),
+        (
+            DeepSeekProtocol::Messages,
+            "messages",
+            "request-id",
+            "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+        ),
+    ] {
+        for (body, stalled) in [("", true), ("data: {\"incomplete\":", true), (done, false)] {
+            log.lock().unwrap().clear();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n{request_id_header}: fixture-123\r\nconnection: close\r\n\r\n{body}"
+            );
+            let (base_url, captured) = spawn_http_server(response, stalled).await;
+            let provider = DeepSeekProvider::new(
+                DeepSeekConfig::new("fixture-key")
+                    .with_base_url(&base_url)
+                    .with_protocol(protocol)
+                    .with_http_timeouts(Some(ProviderHttpTimeouts {
+                        connect_secs: 1,
+                        response_secs: 1,
+                        stream_idle_secs: 1,
+                        stream_total_secs: 3,
+                    })),
+            );
+            let mut stream = provider
+                .stream_model_blocks(ChatRequest::new_user("fixture-prompt", "requested-model"))
+                .await
+                .unwrap();
+            assert_eq!(captured.await.unwrap()["model"], "requested-model");
+            let event = stream.next().await.unwrap();
+            if stalled {
+                assert_eq!(
+                    event.unwrap_err().error_code(),
+                    talos_error::ErrorCode::Timeout
+                );
+            } else {
+                assert!(matches!(event.unwrap(), ModelBlockStreamEvent::Done { .. }));
+            }
+            assert!(stream.next().await.is_none());
+
+            let raw = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+            let failures = raw
+                .lines()
+                .map(|line| serde_json::from_str::<Value>(line).unwrap()["fields"].clone())
+                .filter(|fields| fields["event"] == "stream_failure")
+                .collect::<Vec<_>>();
+            assert_eq!(
+                failures.len(),
+                usize::from(stalled),
+                "{wire_protocol}: {raw}"
+            );
+            if !stalled {
+                continue;
+            }
+            let fields = &failures[0];
+            for (field, expected) in [
+                ("provider", serde_json::json!("deepseek")),
+                ("model", serde_json::json!("requested-model")),
+                ("protocol", serde_json::json!(wire_protocol)),
+                ("http_status", serde_json::json!(200)),
+                ("upstream_request_id", serde_json::json!("fixture-123")),
+                ("received_bytes", serde_json::json!(body.len())),
+                ("failure", serde_json::json!("timeout")),
+                ("will_retry", serde_json::json!(false)),
+            ] {
+                assert_eq!(fields[field], expected, "{field}");
+            }
+            let elapsed = fields["elapsed_ms"].as_u64().unwrap();
+            let headers = fields["response_headers_ms"].as_u64().unwrap();
+            let idle = fields["idle_ms"].as_u64().unwrap();
+            let last_progress = if body.is_empty() {
+                assert!(fields["first_byte_ms"].is_null());
+                assert!(fields["last_byte_ms"].is_null());
+                headers
+            } else {
+                let first = fields["first_byte_ms"].as_u64().unwrap();
+                let last = fields["last_byte_ms"].as_u64().unwrap();
+                assert!(headers <= first && first <= last);
+                last
+            };
+            assert!(last_progress <= elapsed);
+            assert!(idle.abs_diff(elapsed - last_progress) <= 1);
+            assert!(!raw.contains(&base_url));
+            assert!(!raw.contains("fixture-key") && !raw.contains("fixture-prompt"));
+        }
+    }
 }

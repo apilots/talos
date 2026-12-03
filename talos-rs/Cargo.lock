@@ -6388,6 +6388,7 @@ dependencies = [
  "talos-llm-provider",
  "tokio",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
