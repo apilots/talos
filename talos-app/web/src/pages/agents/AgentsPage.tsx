@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { TalosApiError, type AppProtocol } from "@talos/sdk-core";
-import { ChevronDown, Pencil, Plus, X } from "lucide-react";
+import { ArrowLeft, ChevronDown, Pencil, Plus, X } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { AgentAvatar, AgentSidebar, AgentEditorDialog, AgentDetails, defaultAgentAvatar, agentPath, useAgent, useAgentSummary } from "@/features/agents";
@@ -33,8 +33,8 @@ function AgentsWorkspace() {
   const createTrigger = useRef<HTMLButtonElement>(null);
   const ref = nodeId && agentId ? { nodeId, agentId } : undefined;
   const summary = useAgentSummary(ref);
-  const detail = useAgent(ref);
-  const agent = summary.data ?? detail.data?.summary;
+  const detail = useAgent(ref, Boolean(summary.data?.available));
+  const agent = summary.data ?? undefined;
   const sessionId = agent?.conversationSessionId ?? undefined;
   const available = Boolean(agent?.conversationSessionId && agent.available && agent.enabled && !detail.error);
   useEffect(() => {
@@ -59,7 +59,7 @@ function AgentsWorkspace() {
     <AgentSidebar createRef={createTrigger} onCreate={() => setEditor("create")} onSelect={select} selected={ref} />
     <main aria-label={t("title")} className="agents-main">
       {agent ? <div className="agents-content"><div className="agents-conversation">
-        <header className="agent-conversation-header"><button aria-controls={wide ? "agent-details" : undefined} aria-expanded={detailsOpen} aria-haspopup={wide ? undefined : "dialog"} className="agent-name-pill" onClick={() => setDetailsOpen(open => !open)} ref={detailsTrigger} type="button"><AgentAvatar avatar={agent.metadata?.avatar ?? defaultAgentAvatar} className="!size-6" nodeId={agent.agentRef.nodeId} /><span className="truncate font-medium">{agent.name}</span><ChevronDown aria-hidden className="text-muted" size={12} /></button><button className="agent-control absolute left-2 md:hidden" onClick={() => void navigate("/agents")} type="button" aria-label={t("back")}>‹</button></header>
+        <header className="agent-conversation-header"><button aria-controls={wide ? "agent-details" : undefined} aria-expanded={detailsOpen} aria-haspopup={wide ? undefined : "dialog"} className="agent-name-pill" onClick={() => setDetailsOpen(open => !open)} ref={detailsTrigger} type="button"><AgentAvatar avatar={agent.metadata?.avatar ?? defaultAgentAvatar} className="!size-6" nodeId={agent.agentRef.nodeId} /><span className="truncate font-medium">{agent.name}</span><ChevronDown aria-hidden className="text-muted" size={12} /></button><button className="agent-control absolute left-2 md:hidden" onClick={() => void navigate("/agents")} type="button" aria-label={t("back")}><ArrowLeft aria-hidden size={16} /></button></header>
         {detail.error ? <p role="alert" className="px-6 py-2 text-xs text-danger">{userVisibleErrorMessage(detail.error, t("loadFailed"))}</p> : null}
         {sessionId ? <AgentConversation agent={agent} executionAvailable={available} key={sessionId} sessionId={sessionId} /> : <AgentChatHome agent={agent} executionAvailable={available} key={JSON.stringify(agent.agentRef)} onStarted={openSession} />}</div>{wide && detailsOpen ? <aside aria-label={t("details")} className="agents-details" id="agent-details" onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); closeDetails(); } }} ref={detailsPanel}>{panelActions}{detailContent}</aside> : null}
         {!wide && detailsOpen ? <DetailsDialog trigger={detailsTrigger} onClose={closeDetails} title={agent.name}>{panelActions}{detailContent}</DetailsDialog> : null}

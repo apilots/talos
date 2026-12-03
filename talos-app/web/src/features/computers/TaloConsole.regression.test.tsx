@@ -35,7 +35,7 @@ it.each([
   expect(within(screen.getByRole("tabpanel")).getByRole("status")).toHaveTextContent("No matching files loaded yet.");
   fireEvent.click(screen.getByRole("button", { name: "Load more files" }));
   expect(await screen.findByRole("button", { name: "matching-file" })).toBeVisible();
-  expect(listFiles).toHaveBeenLastCalledWith({ cursor: "next-page", limit: 50 });
+  expect(listFiles).toHaveBeenLastCalledWith({ cursor: "next-page", limit: 50, sessionId: "sess_talo" });
   expect(screen.queryByRole("button", { name: "Load more files" })).not.toBeInTheDocument();
 });
 

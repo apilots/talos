@@ -27,7 +27,7 @@ export function AgentSidebar({ selected, onSelect, onCreate, createRef }: {
         <Select aria-label={t("filterComputer")} className="!h-7 !border-0 !bg-transparent !px-0 !text-xs !text-muted" onValueChange={setFilter} options={[{ value: "all", label: t("allComputers") }, ...computers.nodes.map(computer => ({ value: computer.nodeId, label: computer.displayName }))]} value={filter} />
         {computers.list.hasNextPage ? <button className="mt-1 text-[11px] text-muted underline" disabled={computers.list.isFetchingNextPage} onClick={() => void computers.list.fetchNextPage()} type="button">{t("moreComputers")}</button> : null}
       </div>
-      <button aria-label={t("newAgent")} className="agent-control" onClick={onCreate} ref={createRef} type="button"><Plus aria-hidden size={18} /></button>
+      <button aria-label={t("newAgent")} className="agent-add-button" onClick={onCreate} ref={createRef} type="button"><Plus aria-hidden size={18} /></button>
     </div>
     <label className="mb-6 flex items-center gap-2 rounded-lg border border-border/70 bg-surface/50 px-3 py-2 text-muted">
       <Search aria-hidden size={14} />

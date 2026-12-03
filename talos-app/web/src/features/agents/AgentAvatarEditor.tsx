@@ -36,7 +36,7 @@ export function AgentAvatarEditor({ value, nodeId, onSave, onClose }: { value: A
     finally { setUploading(false); }
   }
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}><DialogContent aria-describedby={undefined} className="max-w-[440px]" onCloseAutoFocus={restoreFocus}>
-    <div className="flex items-center justify-between"><DialogTitle className="text-lg font-semibold">{t("avatar")}</DialogTitle><button aria-label={t("close")} className="agent-control" onClick={onClose} type="button"><X aria-hidden size={18} /></button></div>
+    <div className="flex items-center justify-between"><DialogTitle className="text-base font-semibold">{t("avatar")}</DialogTitle><button aria-label={t("close")} className="agent-control" onClick={onClose} type="button"><X aria-hidden size={18} /></button></div>
     <DialogDescription className="sr-only">{t("chooseAvatar")}</DialogDescription>
     <TraceTabs className="mt-5" label={t("avatar")} onValueChange={setTab} tabs={(["shape", "upload"] as const).map(item => ({ value: item, label: t(item), id: `avatar-tab-${item}`, controls: `avatar-panel-${item}` }))} value={tab} />
     <div className="flex h-40 items-center justify-center"><AgentAvatar avatar={avatar} className="!size-24" nodeId={nodeId} /></div>

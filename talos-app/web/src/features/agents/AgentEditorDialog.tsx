@@ -18,7 +18,7 @@ import { Select } from "@/shared/ui/Select";
 import { useDialogFocusReturn } from "@/shared/ui/useDialogFocusReturn";
 import { AgentAvatar } from "./AgentAvatar";
 import { AgentAvatarEditor } from "./AgentAvatarEditor";
-import { agentProviderName } from "./AgentProviderLogo";
+import { AgentProviderLogo, agentProviderName } from "./AgentProviderLogo";
 import { defaultAgentAvatar } from "./avatar-options";
 import { useAgentProviders } from "./queries";
 
@@ -70,16 +70,16 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
   });
   function submit(event: FormEvent) { event.preventDefault(); save.mutate(); }
   return <Dialog open onOpenChange={open => { if (!open && !save.isPending) onClose(); }}><DialogContent aria-describedby={undefined} className="max-w-[440px]" onCloseAutoFocus={restoreFocus}>
-    <div className="flex items-center justify-between"><DialogTitle className="text-sm font-medium">{t(bindingFixed ? "edit" : "newAgent")}</DialogTitle><button aria-label={t("close")} className="agent-control" disabled={save.isPending} onClick={onClose} type="button"><X aria-hidden size={17} /></button></div>
+    <div className="flex items-center justify-between"><DialogTitle className="text-base font-semibold">{t(bindingFixed ? "edit" : "newAgent")}</DialogTitle><button aria-label={t("close")} className="agent-control" disabled={save.isPending} onClick={onClose} type="button"><X aria-hidden size={17} /></button></div>
     <form onSubmit={submit}>
       <div className="agent-profile-avatar"><button aria-label={t("chooseAvatar")} onClick={() => setAvatarEditor(true)} type="button"><AgentAvatar avatar={avatar} className="!size-20" nodeId={nodeId || undefined} /><span className="agent-avatar-edit"><Pencil aria-hidden size={12} /></span></button></div>
       <label className="agent-field">{t("name")}<Input autoFocus maxLength={256} onChange={event => setName(event.target.value)} value={name} /></label>
       <label className="agent-field">{t("instructions")}<Textarea className="min-h-24 resize-y" onChange={event => setInstructions(event.target.value)} placeholder={t("instructionsPlaceholder")} value={instructions} /></label>
       <div className="agents-form-grid">
         <div className="agent-field"><label id="agent-computer-label">{t("computer")}</label><Select aria-label={t("computer")} disabled={bindingFixed} onValueChange={next => { setNodeId(next); setModel(undefined); }} options={computers.nodes.map(computer => ({ value: computer.nodeId, label: computer.displayName }))} value={nodeId} /></div>
-        <div className="agent-field"><label>{t("provider")}</label><Select aria-label={t("provider")} disabled={bindingFixed} onValueChange={value => setProvider(value as AppProtocol.AgentProviderKind)} options={[{ value: "kernel", label: agentProviderName("kernel") }, { value: "codex", label: "Codex", disabled: true }, { value: "antigravity", label: "Antigravity", disabled: true }, { value: "pi", label: "Pi", disabled: true }]} value={provider} /></div>
+        <div className="agent-field"><label>{t("provider")}</label><div className="relative"><AgentProviderLogo provider={provider} className={`pointer-events-none absolute left-3 top-1/2 z-10 size-4 -translate-y-1/2 ${bindingFixed ? "opacity-50" : ""}`} /><Select className="!pl-9" aria-label={t("provider")} disabled={bindingFixed} onValueChange={value => setProvider(value as AppProtocol.AgentProviderKind)} options={[{ value: "kernel", label: agentProviderName("kernel") }, { value: "codex", label: "Codex", disabled: true }, { value: "antigravity", label: "Antigravity", disabled: true }, { value: "pi", label: "Pi", disabled: true }]} value={provider} /></div></div>
       </div>
-      <div className="agent-model-field"><span>Model</span><ComposerModelPicker models={modelPickerOptions(catalog.data?.models)} selectedModel={model ? modelRefKey(model) : undefined} reasoningLevel={effort} onModelChange={key => { const ref = modelRefForKey(key); setModel(ref); setEffort(reasoningLevelForModel(catalog.data?.models, ref)); }} onReasoningLevelChange={setEffort} disabled={!available} /></div>
+      <div className="agent-model-field"><span>{t("model")}</span><ComposerModelPicker models={modelPickerOptions(catalog.data?.models)} selectedModel={model ? modelRefKey(model) : undefined} reasoningLevel={effort} onModelChange={key => { const ref = modelRefForKey(key); setModel(ref); setEffort(reasoningLevelForModel(catalog.data?.models, ref)); }} onReasoningLevelChange={setEffort} disabled={!available} /></div>
       {nodeId && !available ? <p className="text-xs text-muted">{t("offline")}</p> : null}
       {providers.error || save.error ? <p className="mt-3 text-sm text-danger" role="alert">{userVisibleErrorMessage(save.error ?? providers.error, t("saveFailed"))}</p> : null}
       <div className="agent-form-footer"><div className="flex gap-2">{onCopy ? <Button disabled={save.isPending} onClick={onCopy} type="button" variant="ghost"><Copy aria-hidden size={14} />{t("copy")}</Button> : null}{onDelete ? <Button className="text-danger" disabled={save.isPending} onClick={onDelete} type="button" variant="ghost">{t("delete")}</Button> : null}</div><div className="flex gap-2"><Button disabled={save.isPending} onClick={onClose} type="button" variant="ghost">{t("cancel")}</Button><Button disabled={save.isPending || !nodeId || !name.trim() || !available || (!bindingFixed && !providers.data?.data.some(item => item.kind === provider && item.available))} type="submit">{t(save.isPending ? "loading" : bindingFixed ? "save" : "create")}</Button></div></div>
