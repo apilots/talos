@@ -62,6 +62,7 @@ fn fact(offset: i64, sequence: u64, payload: AgentEventPayload) -> AgentCommitte
     let settlement = payload
         .is_terminal()
         .then(|| AgentExecutionSettlement::Finished {
+            execution_model: None,
             memory_usage: vec![],
             metrics: AgentRunMetrics::default(),
         });
@@ -500,6 +501,7 @@ async fn private_reference_upgrade_preserves_receipts_and_accepts_canonical_over
         }),
     );
     waiting.settlement = Some(AgentExecutionSettlement::WaitingForInput {
+        execution_model: None,
         metrics: AgentRunMetrics::default(),
     });
     events.push(waiting);
@@ -666,6 +668,7 @@ async fn overlap_rejects_changed_business_metadata_and_optional_provenance() {
                 let Some(AgentExecutionSettlement::Finished {
                     metrics,
                     memory_usage,
+                    ..
                 }) = &mut changed[2].settlement
                 else {
                     unreachable!()
@@ -775,3 +778,29 @@ mod rebuild;
 
 #[path = "agent_execution_query_tests.rs"]
 mod query_tests;
+
+#[tokio::test]
+async fn settlement_model_receipt_takes_precedence_over_admission_selection() {
+    let (store, _directory) = store().await;
+    let mut events = admission();
+    events[1].execution_model = Some(talos_types::ModelRef {
+        provider: "configured".into(),
+        id: "admitted".into(),
+    });
+    let executed = talos_types::ModelRef {
+        provider: "configured".into(),
+        id: "executed".into(),
+    };
+    let mut completed = fact(
+        14,
+        3,
+        AgentEventPayload::TurnCompleted(AgentTurnCompleted {
+            stop_reason: AgentStopReason::EndTurn,
+        }),
+    );
+    completed.execution_model = Some(executed.clone());
+    events.push(completed);
+    store.project_worker_events(params(events)).await.unwrap();
+    let pending = store.pending_worker_settlements("session-1").await.unwrap();
+    assert_eq!(pending[0].execution_model, Some(executed));
+}

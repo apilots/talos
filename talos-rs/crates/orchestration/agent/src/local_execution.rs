@@ -338,13 +338,19 @@ impl LocalExecutionHarness {
                     }
                     if let Some(settlement) = committed.settlement {
                         let outcome = match settlement {
-                            AgentExecutionSettlement::WaitingForInput { metrics } => {
-                                AgentRunSettlement::WaitingForInput {
-                                    event: committed.event,
-                                    metrics,
-                                }
-                            }
-                            AgentExecutionSettlement::Finished { metrics, .. } => {
+                            AgentExecutionSettlement::WaitingForInput {
+                                metrics,
+                                execution_model,
+                            } => AgentRunSettlement::WaitingForInput {
+                                execution_model,
+                                event: committed.event,
+                                metrics,
+                            },
+                            AgentExecutionSettlement::Finished {
+                                metrics,
+                                execution_model,
+                                ..
+                            } => {
                                 let result = match &committed.event.payload {
                                     AgentEventPayload::TurnFailed(failed) => {
                                         Err(failed.error.clone().into())
@@ -352,6 +358,7 @@ impl LocalExecutionHarness {
                                     _ => Ok(()),
                                 };
                                 AgentRunSettlement::Finished {
+                                    execution_model,
                                     event: committed.event,
                                     metrics,
                                     result,

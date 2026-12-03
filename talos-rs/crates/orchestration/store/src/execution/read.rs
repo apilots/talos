@@ -163,13 +163,20 @@ impl WorkerExecutionStore {
                 .as_ref()
                 .map(|command| super::command_metadata(command, &event))
                 .unwrap_or_default();
+            let settlement: Option<AgentExecutionSettlement> =
+                settlement.as_deref().map(decode).transpose()?;
+            let execution_model = settlement
+                .as_ref()
+                .and_then(AgentExecutionSettlement::execution_model)
+                .cloned()
+                .or(execution_model);
             let record = AgentCommittedEvent {
                 execution_purpose,
                 history_supplement: capture.as_deref().map(decode).transpose()?,
                 execution_model,
                 cursor: cursor(&params.session, generation, offset),
                 event,
-                settlement: settlement.as_deref().map(decode).transpose()?,
+                settlement,
                 command,
                 automation_input,
             };

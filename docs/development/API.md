@@ -54,3 +54,19 @@ events to 2 MiB minus the 1 KiB page-envelope reserve. Store admission and
 protobuf encoding and decoding use the same protocol constants. Workers and execution-history consumers must be upgraded
 together to transfer captures above the former 256 KiB boundary. The existing
 2 MiB page bound continues to apply to the complete encoded page.
+
+
+## Execution model attribution
+
+Worker settlements may carry a configured `ModelRef` observed by the Provider.
+Kernel records the resolved model at invocation time; Harness retains that receipt
+through live settlement, Worker persistence, replay, and product projection.
+Product usage effects prefer the settlement receipt over the admitted selection.
+The admitted model remains the read source for already-released receipts that lack
+this field. Native catalog choice IDs are not configured model references and must
+not be inserted into this receipt. Unknown attribution remains absent.
+
+This is internal execution metadata, not a second model selection API or a new
+canonical event stream. Existing stored settlements without attribution keep their
+original JSON shape and replay fingerprints. Workspace bindings, checkpoints,
+permissions and model routing are unchanged by this additive receipt.

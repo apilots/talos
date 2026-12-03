@@ -301,6 +301,9 @@ impl AgentSession for KernelAgentSession {
     async fn turn(&self, mut turn: SessionTurnParams) -> AgentResult<SessionTurnResult> {
         self.validate_context(&turn.context)?;
         self.provider.resolve_model(&mut turn.context)?;
+        turn.events
+            .record_execution_model(turn.context.model_selection.model_ref.clone())
+            .await;
         let provider = self.provider.resources_for(&self.context)?;
         let session = provider.build_session(self.context.clone())?;
         crate::execution::execute(&session, turn).await
@@ -312,6 +315,10 @@ impl AgentSession for KernelAgentSession {
     ) -> AgentResult<SessionCompactionResult> {
         self.validate_context(&params.context)?;
         self.provider.resolve_model(&mut params.context)?;
+        params
+            .events
+            .record_execution_model(params.context.model_selection.model_ref.clone())
+            .await;
         let provider = self.provider.resources_for(&self.context)?;
         let session = provider.build_session(self.context.clone())?;
         crate::compaction::compact_session(&session, params).await

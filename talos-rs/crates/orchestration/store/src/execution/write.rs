@@ -472,6 +472,10 @@ async fn append(
             None
         };
         let capture_json = history_supplement.as_ref().map(encode).transpose()?;
+        let execution_model = terminal_metadata
+            .and_then(AgentExecutionSettlement::execution_model)
+            .cloned()
+            .or(execution_model);
         let fact = agent_protocol::AgentCommittedEvent {
             execution_purpose,
             history_supplement,

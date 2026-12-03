@@ -184,6 +184,7 @@ pub(crate) async fn recover_interrupted(store: &WorkerExecutionStore) -> AgentRe
                     events,
                     &reducer.checkpoint(),
                     Some(agent_protocol::AgentExecutionSettlement::Finished {
+                        execution_model: None,
                         memory_usage: Vec::new(),
                         metrics: reducer.checkpoint().metrics.clone(),
                     }),

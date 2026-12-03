@@ -561,6 +561,7 @@ impl AgentCoordinator for RecordingExecutionCoordinator {
                     settlement_tx
                         .expect("completed test Turn settlement sender")
                         .send(Ok(AgentRunSettlement::Finished {
+                            execution_model: None,
                             result,
                             event: terminal,
                             metrics: AgentRunMetrics::default(),
@@ -1038,6 +1039,7 @@ async fn fail_worker_fixture(execution: &RecordingAgentExecution, code: talos_er
             events,
             &reducer.checkpoint(),
             Some(agent_protocol::AgentExecutionSettlement::Finished {
+                execution_model: None,
                 metrics: reducer.checkpoint().metrics.clone(),
                 memory_usage: Vec::new(),
             }),
@@ -1068,6 +1070,7 @@ async fn complete_held_turn(service: &TurnService, execution: &RecordingAgentExe
         .take()
         .unwrap()
         .send(Ok(AgentRunSettlement::Finished {
+            execution_model: None,
             event: CanonicalAgentEvent {
                 identity: next.context.identity(),
                 sequence: checkpoint.last_sequence + 1,

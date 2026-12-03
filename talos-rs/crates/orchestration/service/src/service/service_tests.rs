@@ -349,6 +349,7 @@ impl AgentCoordinator for TestAgentCoordinator {
                     drop(progress_tx);
                     settlement_tx
                         .send(Ok(AgentRunSettlement::Finished {
+                            execution_model: None,
                             result,
                             event: terminal,
                             metrics,

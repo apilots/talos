@@ -79,12 +79,14 @@ impl LocalExecutionHarness {
                 closed,
                 &reducer.checkpoint(),
                 Some(AgentExecutionSettlement::Finished {
+                    execution_model: None,
                     memory_usage: Vec::new(),
                     metrics: metrics.clone(),
                 }),
             )
             .await?;
         Ok(AgentRunSettlement::Finished {
+            execution_model: None,
             event: failed,
             metrics,
             result: Err(error),
@@ -200,15 +202,26 @@ impl LocalExecutionHarness {
         }
         let result = settlement.recv().await?;
         let (event, persisted) = match &result {
-            AgentRunSettlement::WaitingForInput { event, metrics } => (
+            AgentRunSettlement::WaitingForInput {
+                event,
+                metrics,
+                execution_model,
+            } => (
                 event.clone(),
                 AgentExecutionSettlement::WaitingForInput {
+                    execution_model: execution_model.clone(),
                     metrics: metrics.clone(),
                 },
             ),
-            AgentRunSettlement::Finished { event, metrics, .. } => (
+            AgentRunSettlement::Finished {
+                event,
+                metrics,
+                execution_model,
+                ..
+            } => (
                 event.clone(),
                 AgentExecutionSettlement::Finished {
+                    execution_model: execution_model.clone(),
                     memory_usage: match (&self.terminal_observer, context) {
                         (Some(observer), Some(context)) => observer(context, event.clone()).await,
                         _ => Vec::new(),

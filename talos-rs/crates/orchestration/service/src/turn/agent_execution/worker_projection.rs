@@ -123,9 +123,14 @@ impl AgentExecutionDriver {
                     occurred_at: fact.event.occurred_at,
                     payload: fact.event.payload,
                 };
+                let execution_model = fact.execution_model;
                 return Ok(match fact.settlement {
-                    AgentExecutionSettlement::WaitingForInput { metrics } => {
-                        agent_protocol::AgentRunSettlement::WaitingForInput { event, metrics }
+                    AgentExecutionSettlement::WaitingForInput { metrics, .. } => {
+                        agent_protocol::AgentRunSettlement::WaitingForInput {
+                            event,
+                            metrics,
+                            execution_model,
+                        }
                     }
                     AgentExecutionSettlement::Finished { metrics, .. } => {
                         let result = match &event.payload {
@@ -135,6 +140,7 @@ impl AgentExecutionDriver {
                             _ => Ok(()),
                         };
                         agent_protocol::AgentRunSettlement::Finished {
+                            execution_model,
                             event,
                             metrics,
                             result,

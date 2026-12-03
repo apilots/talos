@@ -194,6 +194,7 @@ async fn larger_capture_survives_store_and_wire_round_trip_and_rejects_overflow(
             )],
             &checkpoint(2),
             Some(agent_protocol::AgentExecutionSettlement::Finished {
+                execution_model: None,
                 memory_usage: vec![],
                 metrics: Default::default(),
             }),

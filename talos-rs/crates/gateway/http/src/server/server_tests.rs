@@ -768,6 +768,7 @@ impl talos_agent::AgentHarness for HttpFixtureHarness {
                     permit: AgentAdmissionPermit::new(async move {
                         settlement_tx
                             .send(Ok(AgentRunSettlement::Finished {
+                                execution_model: None,
                                 result: Ok(()),
                                 event: terminal,
                                 metrics: AgentRunMetrics::default(),
@@ -892,6 +893,7 @@ async fn seed_worker_fixture(
                 .await
                 .unwrap();
             Some(agent_protocol::AgentExecutionSettlement::WaitingForInput {
+                execution_model: None,
                 metrics: reducer.checkpoint().metrics.clone(),
             })
         } else {

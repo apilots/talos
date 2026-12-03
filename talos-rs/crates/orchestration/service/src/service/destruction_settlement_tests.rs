@@ -147,6 +147,7 @@ impl Fixture {
                 terminal,
                 &reducer.checkpoint(),
                 Some(AgentExecutionSettlement::Finished {
+                    execution_model: None,
                     metrics,
                     memory_usage: vec![],
                 }),

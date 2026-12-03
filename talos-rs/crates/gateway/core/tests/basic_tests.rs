@@ -86,6 +86,7 @@ impl AgentHarness for RecordingHandler {
                     permit: AgentAdmissionPermit::new(async move {
                         settlement_tx
                             .send(Ok(AgentRunSettlement::Finished {
+                                execution_model: None,
                                 result: Ok(()),
                                 event: terminal,
                                 metrics: AgentRunMetrics::default(),

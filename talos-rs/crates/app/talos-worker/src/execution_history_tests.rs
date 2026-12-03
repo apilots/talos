@@ -147,6 +147,7 @@ pub(crate) async fn admit_turn(
                 }],
                 &checkpoint,
                 Some(AgentExecutionSettlement::Finished {
+                    execution_model: None,
                     memory_usage: Vec::new(),
                     metrics: AgentRunMetrics::default(),
                 }),
@@ -339,6 +340,7 @@ async fn oversized_persisted_turn_remains_readable_in_local_windows() {
             events,
             &checkpoint,
             Some(AgentExecutionSettlement::Finished {
+                execution_model: None,
                 memory_usage: Vec::new(),
                 metrics: checkpoint.metrics.clone(),
             }),

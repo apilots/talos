@@ -330,6 +330,7 @@ async fn persist_first_question(
             progress,
             &checkpoint,
             Some(agent_protocol::AgentExecutionSettlement::WaitingForInput {
+                execution_model: None,
                 metrics: checkpoint.metrics.clone(),
             }),
         )
