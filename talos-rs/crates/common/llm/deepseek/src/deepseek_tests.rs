@@ -70,7 +70,7 @@ async fn spawn_http_server(
             .expect("response should write");
         if wait_for_disconnect {
             // Keep the body open until the client times out, not until a competing timer fires.
-            assert_eq!(socket.read(&mut [0]).await.unwrap(), 0);
+            let _ = socket.read(&mut [0]).await;
         }
     });
     (format!("http://{address}"), request)

@@ -3,23 +3,35 @@ use super::*;
 #[test]
 fn request_correlation_accepts_provider_trace_ids_without_relaxing_bounds() {
     let too_long = "a".repeat(129);
-    for (primary, trace, expected) in [
-        (None, Some("deepseek-trace-1"), Some("deepseek-trace-1")),
-        (Some("primary-1"), Some("trace-1"), Some("primary-1")),
+    let all_ids = [
+        ("x-request-id", "primary-1"),
+        ("request-id", "messages-1"),
+        ("x-ds-trace-id", "deepseek-trace-1"),
+    ];
+    let cases = [
+        (&all_ids[..], Some("primary-1")),
+        (&all_ids[1..], Some("messages-1")),
+        (&all_ids[2..], Some("deepseek-trace-1")),
         (
-            Some("https://private.invalid"),
-            Some("trace-1"),
-            Some("trace-1"),
+            &[
+                ("x-request-id", "https://private.invalid"),
+                ("request-id", &too_long),
+                all_ids[2],
+            ],
+            Some("deepseek-trace-1"),
         ),
-        (None, Some("https://private.invalid"), None),
-        (None, Some(too_long.as_str()), None),
-    ] {
+        (
+            &[
+                ("request-id", "https://private.invalid"),
+                ("x-ds-trace-id", &too_long),
+            ],
+            None,
+        ),
+    ];
+    for (headers, expected) in cases {
         let mut builder = ::http::Response::builder();
-        if let Some(value) = primary {
-            builder = builder.header("x-request-id", value);
-        }
-        if let Some(value) = trace {
-            builder = builder.header("x-ds-trace-id", value);
+        for &(name, value) in headers {
+            builder = builder.header(name, value);
         }
         let response = reqwest::Response::from(builder.body("").unwrap());
         assert_eq!(crate::http_request_id(&response), expected);
