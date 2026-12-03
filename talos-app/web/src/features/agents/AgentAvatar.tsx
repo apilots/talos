@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ImageOff } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -9,22 +9,38 @@ import { cn } from "@/shared/lib/cn";
 import { avatarShapes, type AgentAvatarValue } from "./avatar-options";
 import "./agents.css";
 
-export function AgentAvatar({ avatar, nodeId, className }: { avatar: AgentAvatarValue; nodeId?: string; className?: string }) {
+export function AgentAvatar({ avatar, nodeId, className, interactionRef }: { avatar: AgentAvatarValue; nodeId?: string; className?: string; interactionRef?: RefObject<HTMLElement | null> }) {
   const gradient = useId();
   const element = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const target = element.current;
+    const area = interactionRef?.current ?? target;
+    if (!target || !area) return;
+    const followPointer = (event: PointerEvent) => {
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      const bounds = area.getBoundingClientRect();
+      const face = target.getBoundingClientRect();
+      const x = Math.max(-1, Math.min(1, (event.clientX - face.left - face.width / 2) / (bounds.width / 2)));
+      const y = Math.max(-1, Math.min(1, (event.clientY - face.top - face.height / 2) / (bounds.height / 2)));
+      target.style.setProperty("--tilt-x", `${-y * 10}deg`);
+      target.style.setProperty("--tilt-y", `${x * 16}deg`);
+      target.style.setProperty("--gaze-x", `${x * 3.5}px`);
+      target.style.setProperty("--gaze-y", `${y * 2.5}px`);
+    };
+    const reset = () => target.removeAttribute("style");
+    area.addEventListener("pointermove", followPointer);
+    area.addEventListener("pointerleave", reset);
+    area.addEventListener("pointercancel", reset);
+    return () => {
+      area.removeEventListener("pointermove", followPointer);
+      area.removeEventListener("pointerleave", reset);
+      area.removeEventListener("pointercancel", reset);
+      reset();
+    };
+  }, [avatar.type, interactionRef]);
   if (avatar.type === "image") return <AgentImageAvatar className={className} fileId={avatar.fileId} nodeId={nodeId} />;
   const shape = avatarShapes.find(item => item.id === avatar.shape)!;
-  function followPointer(event: PointerEvent<HTMLSpanElement>) {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    const x = Math.max(-1, Math.min(1, (event.clientX - rect.left - rect.width / 2) / (rect.width / 2)));
-    const y = Math.max(-1, Math.min(1, (event.clientY - rect.top - rect.height / 2) / (rect.height / 2)));
-    event.currentTarget.style.setProperty("--tilt-x", `${-y * 10}deg`);
-    event.currentTarget.style.setProperty("--tilt-y", `${x * 16}deg`);
-    event.currentTarget.style.setProperty("--gaze-x", `${x * 3.5}px`);
-    event.currentTarget.style.setProperty("--gaze-y", `${y * 2.5}px`);
-  }
-  return <span aria-hidden="true" className={cn("agent-avatar", className)} data-tone={avatar.color} onPointerMove={followPointer} onPointerLeave={() => element.current?.removeAttribute("style")} ref={element}>
+  return <span aria-hidden="true" className={cn("agent-avatar", className)} data-tone={avatar.color} ref={element}>
     <span className="agent-avatar-object">
       {[5, 4, 3, 2, 1].map(depth => <svg className="agent-avatar-depth" key={depth} style={{ "--depth": depth } as CSSProperties} viewBox="0 0 48 48"><path d={shape.path} /></svg>)}
       <svg className="agent-avatar-front" viewBox="0 0 48 48">

@@ -13,14 +13,14 @@ import { defaultAgentAvatar } from "./avatar-options";
 import { useSessionQuery } from "@/features/chat";
 import { useActiveTurnQuery } from "@/features/chat/hooks/useChatQueries";
 
-export function AgentDetails({ agent, definition }: { agent: AppProtocol.AgentSummary; definition?: AppProtocol.AgentDefinitionInfo }) {
+export function AgentDetails({ agent, definition, active }: { active: boolean; agent: AppProtocol.AgentSummary; definition?: AppProtocol.AgentDefinitionInfo }) {
   const { t } = useTranslation("agents");
   const scope = useProductScope();
   const cache = useQueryClient();
   const [tab, setTab] = useState<"activity" | "library">("activity");
-  const session = useSessionQuery(agent.conversationSessionId ?? "", Boolean(agent.conversationSessionId));
+  const session = useSessionQuery(agent.conversationSessionId ?? "", active && Boolean(agent.conversationSessionId));
   const computer = useComputer(agent.agentRef.nodeId);
-  const activeTurn = useActiveTurnQuery(agent.conversationSessionId ?? "", Boolean(session.data));
+  const activeTurn = useActiveTurnQuery(agent.conversationSessionId ?? "", active && Boolean(session.data));
   const running = activeTurn.data?.activeTurn;
   const input = running?.messages.find(message => message.messageId === running.initialMessageId);
   const task = input?.blocks.flatMap(({ content }) => content.type === "userContent" && content.data.type === "text" ? [content.data.text] : []).join(" ");
@@ -42,6 +42,6 @@ export function AgentDetails({ agent, definition }: { agent: AppProtocol.AgentSu
       <div><p className="mb-2 text-[11px] text-muted">{t("provider")}</p><div className="flex items-center gap-3 rounded-xl border border-border p-3 text-xs"><AgentProviderLogo provider={agent.providerKind} /><span className="flex-1"><span className="block">{agentProviderName(agent.providerKind)}</span><span className="mt-1 block text-[10px] text-muted">{t(agent.available ? "available" : "unavailable")}</span></span></div></div>
       {definition?.instructions ? <details className="border-t border-divider pt-4 text-xs"><summary className="cursor-pointer text-muted">{t("instructions")}</summary><p className="mt-3 whitespace-pre-wrap leading-6">{definition.instructions}</p></details> : null}
 
-    </section> : <section aria-labelledby="agent-tab-library" id="agent-panel-library" role="tabpanel"><FileLibrary active nodeId={agent.agentRef.nodeId} sessionId={agent.conversationSessionId ?? ""} available={agent.available} unavailableLabel={t("offline")} /></section>}
+    </section> : <section aria-labelledby="agent-tab-library" id="agent-panel-library" role="tabpanel"><FileLibrary active={active} nodeId={agent.agentRef.nodeId} sessionId={agent.conversationSessionId ?? ""} available={agent.available} unavailableLabel={t("offline")} /></section>}
   </>;
 }
