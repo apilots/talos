@@ -215,6 +215,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::AgentAvatar>());
     output.push_str(&export::<talos_types::AgentDefinitionInfo>());
     output.push_str(&export::<talos_types::AgentMetadata>());
+    output.push_str(&export::<talos_types::AgentActivity>());
     output.push_str(&export::<talos_types::AgentSummary>());
     output.push_str(&export::<talos_types::PersonalAgentInfo>());
     output.push_str(&export::<talos_types::AgentListRequest>());

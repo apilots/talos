@@ -136,6 +136,24 @@
       ],
       "type": "object"
     },
+    "AgentActivity": {
+      "additionalProperties": false,
+      "description": "Authorized directory preview of the fixed conversation; lastActivityAt uses Unix seconds.",
+      "properties": {
+        "lastActivityAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "preview": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "lastActivityAt",
+        "preview"
+      ],
+      "type": "object"
+    },
     "AgentAssistantText": {
       "additionalProperties": false,
       "description": "Agent-authored user-visible text with an explicit presentation phase.",
@@ -1628,6 +1646,16 @@
     "AgentSummary": {
       "additionalProperties": false,
       "properties": {
+        "activity": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentActivity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "agentRef": {
           "$ref": "#/definitions/AgentRef"
         },

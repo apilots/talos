@@ -1,11 +1,11 @@
 //! Joined, read-only catalog projection. Permission scope is supplied by the directory owner.
 use super::*;
 use crate::node::NodeListScope;
-use talos_types::AgentSummary;
+use talos_types::{AgentActivity, AgentSummary};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AgentCatalogCursor {
-    pub created_at: i64,
+    pub last_activity: i64,
     pub node_id: String,
     pub agent_id: String,
 }
@@ -45,7 +45,7 @@ impl StorageAgentMetadataStore {
         let after = params.after;
         let after_time = after
             .as_ref()
-            .map(|value| value.created_at)
+            .map(|value| value.last_activity)
             .unwrap_or(i64::MAX)
             .to_string();
         let after_node = after
@@ -60,8 +60,19 @@ impl StorageAgentMetadataStore {
         let query_limit = (limit + 1).to_string();
         let rows = self.storage.query(
             "SELECT a.*, n.mode, n.status, m.avatar_type, m.avatar_shape, m.avatar_color, m.avatar_file_id, m.model_selection_json,
+                s.last_activity AS conversation_activity,
+                COALESCE(s.last_activity,a.created_at*1000) AS activity_order,
+                (SELECT substr(json_extract(b.value,'$.content.data.text'),1,240)
+                 FROM visible_agent_events e, json_each(e.payload_json,'$.data.blocks') b
+                 WHERE e.session_id=s.session_key AND json_extract(e.payload_json,'$.type')='messageCompleted'
+                   AND ((json_extract(b.value,'$.content.type')='assistantText' AND json_extract(b.value,'$.content.data.phase')='finalAnswer')
+                     OR (json_extract(b.value,'$.content.type')='userContent' AND json_extract(b.value,'$.content.data.type')='text'))
+                   AND length(trim(json_extract(b.value,'$.content.data.text')))>0
+                 ORDER BY e.event_seq DESC,CAST(b.key AS INTEGER) DESC LIMIT 1) AS activity_preview,
                 m.revision AS metadata_revision, m.created_at AS metadata_created_at, m.updated_at AS metadata_updated_at
              FROM agent_definition_observations a JOIN agent_nodes n ON n.node_id=a.node_id
+             LEFT JOIN sessions s ON s.session_key=a.conversation_session_id AND s.user_id=?
+               AND s.agent_id=a.agent_id AND s.execution_node_id=a.node_id
              LEFT JOIN agent_metadata m ON m.user_id=? AND m.node_id=a.node_id AND m.agent_id=a.agent_id
              WHERE a.retired=0 AND a.system=0
                AND (?='' OR a.agent_id=?)
@@ -69,9 +80,9 @@ impl StorageAgentMetadataStore {
                AND (?='' OR a.node_id<>?) AND (?='' OR a.node_id=?)
                AND NOT EXISTS (SELECT 1 FROM managed_workers w WHERE w.node_id=a.node_id)
                AND instr(lower(a.name),lower(?))>0
-               AND (a.created_at<? OR (a.created_at=? AND (a.node_id>? OR (a.node_id=? AND a.agent_id>?))))
-             ORDER BY a.created_at DESC,a.node_id,a.agent_id LIMIT ?",
-            &[&params.user_id,&agent,&agent,all,&owner,embedded,&excluded,&excluded,&node,&node,&query,&after_time,&after_time,after_node,after_node,after_agent,&query_limit],
+               AND (COALESCE(s.last_activity,a.created_at*1000)<CAST(? AS INTEGER) OR (COALESCE(s.last_activity,a.created_at*1000)=CAST(? AS INTEGER) AND (a.node_id>? OR (a.node_id=? AND a.agent_id>?))))
+             ORDER BY activity_order DESC,a.node_id,a.agent_id LIMIT ?",
+            &[&params.user_id,&params.user_id,&agent,&agent,all,&owner,embedded,&excluded,&excluded,&node,&node,&query,&after_time,&after_time,after_node,after_node,after_agent,&query_limit],
         ).await?;
         let has_more = rows.len() > limit;
         let visible = &rows[..rows.len().min(limit)];
@@ -105,6 +116,12 @@ impl StorageAgentMetadataStore {
                     })
                     .transpose()?;
                 Ok(AgentSummary {
+                    activity: row.get_i64("conversation_activity").map(|last_activity| {
+                        AgentActivity {
+                            preview: row.get_string("activity_preview").unwrap_or_default(),
+                            last_activity_at: last_activity / 1000,
+                        }
+                    }),
                     conversation_session_id: observation.conversation_session_id,
                     agent_ref: observation.agent_ref,
                     name: observation.name,
@@ -122,7 +139,7 @@ impl StorageAgentMetadataStore {
                 .last()
                 .map(|row| {
                     Ok::<_, TalosError>(AgentCatalogCursor {
-                        created_at: number(row, "created_at")?,
+                        last_activity: number(row, "activity_order")?,
                         node_id: text(row, "node_id")?,
                         agent_id: text(row, "agent_id")?,
                     })

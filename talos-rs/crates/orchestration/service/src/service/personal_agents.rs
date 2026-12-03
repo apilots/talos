@@ -280,6 +280,7 @@ fn agent_info(
     }
     PersonalAgentInfo {
         summary: AgentSummary {
+            activity: None,
             conversation_session_id: definition.conversation_session_id.clone(),
             agent_ref: target,
             name: definition.name.clone(),

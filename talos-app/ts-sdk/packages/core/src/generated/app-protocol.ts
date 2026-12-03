@@ -122,7 +122,9 @@ export type AgentDefinitionInfo = { conversationSessionId: string | null, agentI
 
 export type AgentMetadata = { agentRef: AgentRef, avatar: AgentAvatar, modelSelection: ModelSelection | null, metadataRevision: number, createdAt: number, updatedAt: number, };
 
-export type AgentSummary = { conversationSessionId: string | null, agentRef: AgentRef, name: string, enabled: boolean, providerKind: AgentProviderKind, definitionRevision: number, system: boolean, metadata: AgentMetadata | null, available: boolean, };
+export type AgentActivity = { preview: string, lastActivityAt: number, };
+
+export type AgentSummary = { activity: AgentActivity | null, conversationSessionId: string | null, agentRef: AgentRef, name: string, enabled: boolean, providerKind: AgentProviderKind, definitionRevision: number, system: boolean, metadata: AgentMetadata | null, available: boolean, };
 
 export type PersonalAgentInfo = { summary: AgentSummary, definition: AgentDefinitionInfo, };
 

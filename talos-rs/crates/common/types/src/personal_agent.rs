@@ -105,10 +105,21 @@ pub struct AgentMetadata {
     pub updated_at: i64,
 }
 
+/// Authorized directory preview of the fixed conversation; lastActivityAt uses Unix seconds.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct AgentActivity {
+    pub preview: String,
+    #[ts(type = "number")]
+    pub last_activity_at: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct AgentSummary {
+    pub activity: Option<AgentActivity>,
     pub conversation_session_id: Option<String>,
     pub agent_ref: AgentRef,
     pub name: String,

@@ -63,3 +63,13 @@ SessionInfo exposes its persisted agentId; Session list filtering occurs in Stor
 The internal start-command fingerprint preserves main's existing nine-field order
 when agentId is null and appends a non-null agentId. Public payloads retain explicit
 null semantics. This does not alter ModelSelection or migrate stored receipts.
+
+### Personal Agent directory activity
+
+`agent/list` includes an optional `activity` with a bounded, plain-text preview
+and Unix-second `lastActivityAt`. The management Store reads only the requesting
+user's fixed Session and visible canonical messages; reasoning and tool blocks
+are excluded. The directory orders by Session activity before cursor pagination,
+using definition creation time for Agents without a conversation. Definition
+reads and saves return null activity and do not read execution history. This
+is a read projection, not another persisted activity log or Worker polling API.

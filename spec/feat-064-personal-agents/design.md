@@ -149,3 +149,13 @@ introduced. Session reads continue to use their existing local/Server owner.
 ### Initial model preference
 
 The product-owned Agent metadata stores an optional existing `ModelSelection`. The creation form reads the selected Worker's real model catalog through the existing model API and saves this preference with the Agent's avatar. The bot's first conversation composer uses that selection; after admission, the existing Session model selection is authoritative and remains editable for subsequent Turns. Agent Provider remains immutable and is independent of this LLM Provider and Model control. Planned ACP Providers may appear as disabled UI options; they are not executable capabilities.
+
+## Directory activity
+
+The existing management catalog joins each caller-owned fixed Session to visible
+canonical messages. It returns a bounded plain-text preview and activity time,
+orders before pagination, and excludes reasoning and tools. There is no separate
+activity table or per-Agent Worker history fanout. The UI refreshes the directory
+and selected availability; a transient unavailable definition read can recover
+after the registered Worker reconnects. Definition writes still own no execution
+history and return no activity projection.
