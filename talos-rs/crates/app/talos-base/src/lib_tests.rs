@@ -227,6 +227,7 @@ async fn application_runtime_registers_configured_default_agent() {
     config.llm.model = "global-model".to_string();
     config.llm.anthropic.models = vec![provider_model("global-model")];
     config.agent.agents = vec![AgentDefinitionConfig {
+        conversation_session_id: None,
         instructions: String::new(),
         revision: 1,
         workspace_scope: Default::default(),
@@ -253,7 +254,7 @@ async fn application_runtime_registers_configured_default_agent() {
 }
 
 #[tokio::test]
-async fn application_runtime_skips_disabled_agent_definitions() {
+async fn application_runtime_routes_new_sessions_to_enabled_agent_and_keeps_disabled_route() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "runtime-disabled-agent");
     config.gateway.auth = false;
@@ -262,6 +263,7 @@ async fn application_runtime_skips_disabled_agent_definitions() {
     config.llm.anthropic.models = vec![provider_model("global-model")];
     config.agent.agents = vec![
         AgentDefinitionConfig {
+            conversation_session_id: None,
             instructions: String::new(),
             revision: 1,
             workspace_scope: Default::default(),
@@ -272,6 +274,7 @@ async fn application_runtime_skips_disabled_agent_definitions() {
             provider: None,
         },
         AgentDefinitionConfig {
+            conversation_session_id: None,
             instructions: String::new(),
             revision: 1,
             workspace_scope: Default::default(),
@@ -289,8 +292,19 @@ async fn application_runtime_skips_disabled_agent_definitions() {
         .await
         .expect("runtime should build with enabled agent");
 
-    assert!(runtime.coordinator.ensure_agent("disabled").await.is_err());
-    assert!(runtime.coordinator.ensure_agent("enabled").await.is_ok());
+    let selection = talos_coordinator::AgentSelectionParams::for_session_source(
+        talos_types::talos::SessionSource::sdk(),
+        "user".into(),
+    );
+    assert_eq!(
+        runtime.coordinator.resolve_agent(selection).await.unwrap(),
+        "enabled"
+    );
+    runtime
+        .coordinator
+        .ensure_agent("disabled")
+        .await
+        .expect("pinned Sessions retain their route");
     runtime.shutdown().await.unwrap();
     let _ = fs::remove_dir_all(workspace);
 }

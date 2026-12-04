@@ -46,9 +46,9 @@ not enter public product contracts.
 
 | Data | Authority | Persistence |
 | --- | --- | --- |
-| Agent ID, name, instructions, Kernel execution settings | Worker configuration owner | Existing YAML agents definitions |
-| Avatar, ownership and management timestamps | Product management owner | Existing product Store |
-| Worker assignment and definition summaries | Worker facts, projected once per Computer and Agent | Existing registration / observation path |
+| Agent ID, name, instructions, Kernel execution settings | Worker configuration owner | Worker YAML `agent.agents[]` |
+| Avatar, initial model preference, management revision and timestamps | Product management owner | SQLite `agents`, keyed by user, Computer and Agent |
+| Worker assignment and definition summaries | Worker facts, projected once per Computer and Agent | SQLite `agent_definition_observations` through the registration / observation path |
 | Execution status, Sessions, history, approvals and output references | Worker execution owners | Existing canonical Talos storage |
 
 Agent ID is generated once on creation. AgentRef contains Computer ID and Agent
@@ -61,6 +61,13 @@ existence does not grant access. Shared Server embedded bots require existing ad
 configuration access for listing, reading, mutation and initial execution selection.
 The default Talos route remains outside the Personal Agent catalog. Observed facts
 retain their freshness; offline means unavailable now, not deleted.
+
+The ordinary system route inherits its name and Kernel defaults from `agent.name`
+and `agent.kernel`. Creating a Personal Agent persists only its own definition.
+An explicit static list keeps its configured routes. A Personal Agent binds its
+Provider at creation. Omitted Provider configuration selects the built-in Kernel
+and inherits the Worker settings. An explicit Kernel configuration retains its
+own settings. Activity cancellation targets the Session and Turn shown in the row.
 
 New Agent private roots are
 `$TALOS_HOME/workspace-talos/<userId>/agents/<agentId>/`.

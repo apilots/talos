@@ -37,12 +37,8 @@ pub struct AgentDefinitionLoader;
 impl AgentDefinitionLoader {
     /// Load explicit definitions or synthesize the default Kernel Agent.
     pub fn load(config: &AgentConfig) -> TalosResult<Vec<AgentDefinition>> {
-        if config.agents.is_empty() {
-            return Ok(vec![synthesized_default_definition(config)]);
-        }
-
         let mut seen_ids = HashSet::new();
-        config
+        let mut definitions = config
             .agents
             .iter()
             .map(|definition| {
@@ -55,7 +51,17 @@ impl AgentDefinitionLoader {
                 }
                 Ok(definition)
             })
-            .collect()
+            .collect::<TalosResult<Vec<_>>>()?;
+        // Managed bots coexist with the ordinary route. Static lists own their routes.
+        if !seen_ids.contains("default")
+            && definitions.iter().all(|definition| {
+                definition.workspace_scope == talos_config::AgentWorkspaceScope::Agent
+                    && definition.conversation_session_id.is_some()
+            })
+        {
+            definitions.insert(0, synthesized_default_definition(config));
+        }
+        Ok(definitions)
     }
 }
 

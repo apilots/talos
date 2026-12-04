@@ -70,6 +70,13 @@ async fn definitions_persist_empty_instructions_and_reject_stale_updates() {
     let mut params = create();
     params.instructions.clear();
     let first = definitions.create(context(), params.clone()).await.unwrap();
+    let stored = definitions
+        .definition_store()
+        .load_agent_definitions_raw()
+        .unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].id, first.agent_id);
+    assert!(stored[0].provider.is_none());
     assert_eq!(definitions.create(context(), params).await.unwrap(), first);
     let changed = definitions
         .update(

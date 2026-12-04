@@ -37,12 +37,16 @@ impl WorkerDefinitions {
         factory: crate::definition_factory::DefinitionFactory,
         boundary: std::sync::Weak<std::sync::Mutex<Option<crate::rpc_host::WorkerBoundary>>>,
     ) -> TalosResult<Self> {
-        let config = factory.config.read().expect("Worker config lock");
+        let config = factory.config.read().expect("Worker config lock").clone();
         let definitions = AgentDefinitionLoader::load(&config.agent)?;
-        drop(config);
         let definitions = definitions
             .into_iter()
-            .map(|definition| Ok((definition.id.clone(), factory.prepare(&definition)?)))
+            .map(|definition| {
+                Ok((
+                    definition.id.clone(),
+                    factory.prepare(&definition, &config)?,
+                ))
+            })
             .collect::<TalosResult<std::collections::BTreeMap<_, _>>>()?;
         let (deployment_changes, _) = tokio::sync::watch::channel(());
         Ok(Self {
@@ -161,16 +165,15 @@ impl WorkerDefinitions {
         for definition in &definitions {
             // Disabled definitions retain exact Session routes, including after restart.
             let runtime = match current.get(&definition.id) {
-                Some(runtime) => runtime.clone(),
-                None => self.factory.prepare(definition)?,
+                Some(runtime) => {
+                    kernel_updates.push((
+                        runtime.provider.clone(),
+                        crate::definition_factory::kernel_config(&candidate, definition)?,
+                    ));
+                    runtime.clone()
+                }
+                None => self.factory.prepare(definition, &candidate)?,
             };
-            let AgentProviderConfig::Kernel { mut kernel } = definition.provider.clone();
-            if definition.conversation_session_id.is_some() {
-                kernel.prompt.agent_name = Some(definition.name.clone());
-                kernel.prompt.agent_instructions = definition.instructions.clone();
-            }
-            crate::output_logs::validate_policy(&candidate, &kernel)?;
-            kernel_updates.push((runtime.provider.clone(), kernel));
             prepared.insert(definition.id.clone(), runtime);
         }
         let worker = self.clone();
@@ -248,7 +251,7 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
             }
             let store = self.definition_store();
             let previous = store.load_agent_definitions_raw()?;
-            let mut next = materialize_default(self, previous.clone())?;
+            let mut next = previous.clone();
             next.push(AgentDefinitionConfig {
                 id: params.agent_id.clone(),
                 name: params.name,
@@ -258,7 +261,9 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
                 revision: 1,
                 workspace_scope: AgentWorkspaceScope::Agent,
                 conversation_session_id: Some(uuid::Uuid::new_v4().to_string()),
-                provider: None,
+                provider: match params.provider_kind {
+                    AgentProviderKind::Kernel => None,
+                },
             });
             let plan = self.prepare_definitions(next.clone())?;
             store.save_agent_definitions(&previous, &next)?;
@@ -299,7 +304,7 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
             require_revision(&existing, params.expected_definition_revision)?;
             let store = self.definition_store();
             let previous = store.load_agent_definitions_raw()?;
-            let mut next = materialize_default(self, previous.clone())?;
+            let mut next = previous.clone();
             let definition = next
                 .iter_mut()
                 .find(|definition| definition.id == params.agent_id)
@@ -394,26 +399,6 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
     }
 }
 
-fn materialize_default(
-    worker: &WorkerDefinitions,
-    mut definitions: Vec<AgentDefinitionConfig>,
-) -> TalosResult<Vec<AgentDefinitionConfig>> {
-    if definitions.is_empty() {
-        let default = worker.read_definition("default")?;
-        definitions.push(AgentDefinitionConfig {
-            id: default.agent_id,
-            name: default.name,
-            enabled: default.enabled,
-            description: Some(default.description),
-            instructions: default.instructions,
-            revision: default.definition_revision,
-            workspace_scope: AgentWorkspaceScope::User,
-            conversation_session_id: None,
-            provider: None,
-        });
-    }
-    Ok(definitions)
-}
 pub(crate) fn info(definition: talos_agent::AgentDefinition) -> AgentDefinitionInfo {
     let provider_kind = match definition.provider {
         AgentProviderConfig::Kernel { .. } => AgentProviderKind::Kernel,
