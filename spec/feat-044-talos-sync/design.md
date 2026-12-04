@@ -51,8 +51,8 @@ batches. Publication commits the document checkpoint, Store facts and event
 map together. The runner saves the account feed cursor after applying its
 contiguous prefix of documents.
 
-The [Talos Sync parser library](../../talos-rs/crates/orchestration/sync-parser/src/lib.rs)
-owns typed business payloads, outbound field selection and inbound decoding.
+In the retired integration, the Talos Sync parser owned typed business
+payloads, outbound field selection and inbound decoding.
 The wire API carries opaque metadata fields and record bodies. When required
 data cannot be decoded, the business Store keeps its committed projection
 and feed cursor. The SDK validates a full snapshot before it reaches the same

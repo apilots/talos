@@ -167,3 +167,39 @@ async fn completion_declaration_wins_over_control_only_no_progress() {
         Some("All checks passed")
     );
 }
+
+#[tokio::test]
+async fn ending_goal_work_without_a_declaration_preserves_missing_evidence() {
+    let (service, store) = fixture().await;
+    let (identity, commit) = active_goal_turn(&service, &store).await;
+    settle_with_tools(&service, &store, identity, commit, 0).await;
+
+    let goal = store.automation_store().goal("g").await.unwrap();
+    assert_eq!(goal.pause_reason, Some(GoalPauseReason::NoProgress));
+    assert_eq!(goal.completion_evidence, None);
+}
+
+#[tokio::test]
+async fn ending_a_model_decided_occurrence_without_a_decision_records_why_it_stopped() {
+    let (service, store) = fixture().await;
+    let db = store.automation_store();
+    db.create_loop(&task("dynamic", LoopSchedule::ModelDecided {}))
+        .await
+        .unwrap();
+    let (identity, commit) = admitted(
+        &service,
+        &store,
+        Some(AutomationTurnOrigin::Loop {
+            loop_id: "dynamic".into(),
+            occurrence_id: "occurrence".into(),
+            config_revision: 1,
+        }),
+        crate::test_support::test_user_input("Check the build"),
+    )
+    .await;
+    settle_with_tools(&service, &store, identity, commit, 0).await;
+
+    let task = db.loop_task("dynamic").await.unwrap();
+    assert_eq!(task.stop_reason, Some(LoopStopReason::MissingDecision));
+    assert_eq!(task.next_due_at, None);
+}

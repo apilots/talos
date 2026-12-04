@@ -5,7 +5,7 @@
 **职责归属**：`talos-mcp` 负责协议行为，现有 Plugin 生命周期负责服务定义
 **主方案**：[MCP Server 管理与可靠性设计](design.md)
 
-本文定义第三方 MCP 的接入契约和可验证的兼容性范围。执行阶段与状态统一记录在[仓库根目录实施计划](../../../IMPLEMENTATION_PLAN.md)。
+本文定义第三方 MCP 的接入契约和可验证的兼容性范围。
 
 ## 本期范围
 
@@ -112,7 +112,7 @@ HTTP 头名按大小写不敏感规则校验重复项；协议版本和路由保
 
 ## 错误与兼容影响
 
-遵循[统一错误契约](../../../docs/architecture/ERROR_MODEL.md)。内部失败状态保留原始 `TalosError` 和 SDK 强类型来源，快照及协议响应只暴露 `ApiError`。由错误码与结构化参数决定行为。远程操作拒绝、请求超时、不支持能力、鉴权失败和终止性传输错误不能全部触发服务关闭。
+遵循[统一错误契约](../../../../docs/development/DEVELOPMENT.md#error-handling)。内部失败状态保留原始 `TalosError` 和 SDK 强类型来源，快照及协议响应只暴露 `ApiError`。由错误码与结构化参数决定行为。远程操作拒绝、请求超时、不支持能力、鉴权失败和终止性传输错误不能全部触发服务关闭。
 
 升级审查覆盖 app-server、HTTP/JSON-RPC、Rust/TS SDK、Plugin manifest、配置加载、原始事件、会话恢复以及 Web/Desktop/TUI 展示。实施导致公共类型变化时，由生成命令更新 schema。凭据刷新保持工具身份稳定。改变错误对象或工具目录行为时，补齐脱敏、协议和回放验证。
 
@@ -156,7 +156,7 @@ HTTP 头名按大小写不敏感规则校验重复项；协议版本和路由保
 
 使用 DEV YAML、macOS arm64、独立 Chrome 和官方 Playwright MCP 0.0.80，真实 DeepSeek Vision 经 Chat Completions 完成导航、截图、模型识别、文件读取和刷新回放。四份默认配置仅为新增 Vision 模型声明图片输入，原 DeepSeek Flash/Pro 保持纯文本。附件格式校验与图片编码复用现有 Provider 边界。
 
-本地前后端另验证服务管理、故障隔离、取消、工具变化、资源分页、Bearer/API Key、OAuth 回调与过期刷新；逐场景截图和本轮检查记录见[验收报告](../../../output/mcp-review-2026-09-10/报告.md)。这些证据不替代上述供应方真实账号和 Windows 实机验收。
+本地前后端另验证服务管理、故障隔离、取消、工具变化、资源分页、Bearer/API Key、OAuth 回调与过期刷新。这些证据不替代上述供应方真实账号和 Windows 实机验收。
 
 ## 提交前全局复核
 

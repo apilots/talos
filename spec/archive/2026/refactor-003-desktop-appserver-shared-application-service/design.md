@@ -7,8 +7,7 @@
 
 > Phase 7 更新：`talos-application-service`、`talos-app-protocol`、`talos app-server`、
 > Rust/TS app-server SDK、CLI/TUI 本地 app-server 接入、Electron Desktop shell 与协议回归
-> 已落地。本文保留架构决策与最终边界，阶段执行细节以 `spec/plan/p1/PLAN.md` 及各 phase
-> sub plan 的完成记录为准。
+> 以上为该阶段的交付记录。当前边界见[运行时架构](../../../../docs/architecture/RUNTIME_ARCHITECTURE.md)。
 >
 > 归档约定：本文使用“当前实现”描述已落地事实，使用“冻结约束”描述后续必须遵守的边界，使用“deferred”描述 CR 后
 > follow-up，不再把早期方案中的“建议 / 目标形态”当作待实现事项。
@@ -1147,7 +1146,7 @@ pnpm --dir talos-app build
 
 ## 15. 分阶段实施计划
 
-详细执行计划已拆分到独立目录 [spec/plan/p1/PLAN.md](plan/p1/PLAN.md)。本节只保留阶段摘要；具体子任务、测试、风险和完成记录以各 phase sub plan 为准。
+以下是原实施阶段摘要。
 
 ### 阶段 1: Application Service 提取与 Coordinator 瘦身
 

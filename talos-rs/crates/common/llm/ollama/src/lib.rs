@@ -1,11 +1,12 @@
 //! Talos LLM Ollama provider.
 
 use async_trait::async_trait;
-use reqwest::{header, Client, Response};
+use reqwest::{header, Client};
 use talos_error::{TalosError, TalosResult};
+use talos_llm_provider::http::{ModelHttpContext, ModelHttpResponse, ProviderHttpClients};
 use talos_llm_provider::{
-    protocols::chat as chat_protocol, ChatRequest, ChatResponse, ChatStream, LlmProvider,
-    ModelBlockStream, ProviderHttpClients, ProviderHttpTimeouts, ReasoningEffort,
+    protocols::chat as chat_protocol, ChatRequest, ChatResponse, ChatStream, LlmProtocol,
+    LlmProvider, ModelBlockStream, ProviderHttpTimeouts, ReasoningEffort,
 };
 
 /// Ollama API configuration.
@@ -121,19 +122,24 @@ impl OllamaProvider {
         )
     }
 
-    async fn send(&self, request: ChatRequest, stream: bool) -> TalosResult<Response> {
+    async fn send(&self, request: ChatRequest, stream: bool) -> TalosResult<ModelHttpResponse> {
         self.validate_request_attachments(&request)?;
         let request_parameters = request.request_parameters.clone();
         let body = Self::build_request(request, stream)?;
+        let context = ModelHttpContext {
+            provider: self.name(),
+            model: &body.model,
+            protocol: LlmProtocol::Chat,
+            stream,
+        };
         let response = self
             .clients
-            .for_request(stream)
-            .post(self.endpoint_url())
-            .headers(self.build_headers()?)
-            .json(&talos_llm_provider::serialize_with_parameters(
-                &body,
-                &request_parameters,
-            )?)
+            .post_json(
+                self.endpoint_url(),
+                self.build_headers()?,
+                &talos_llm_provider::serialize_with_parameters(&body, &request_parameters)?,
+                context,
+            )
             .send()
             .await
             .map_err(|error| talos_llm_provider::transport_error("Ollama Chat request", error))?;
@@ -141,7 +147,7 @@ impl OllamaProvider {
         if status.is_success() {
             return Ok(response);
         }
-        Err(talos_llm_provider::http_rejection_error("Ollama", response).await)
+        Err(response.rejection_error("Ollama").await)
     }
 }
 
@@ -158,11 +164,8 @@ impl LlmProvider for OllamaProvider {
     async fn chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
         let response = self.send(request, false).await?;
         let response = response
-            .json::<chat_protocol::ChatCompletionResponse>()
-            .await
-            .map_err(|error| {
-                talos_llm_provider::transport_error("Ollama Chat response parsing", error)
-            })?;
+            .json::<chat_protocol::ChatCompletionResponse>("Ollama Chat response parsing")
+            .await?;
         chat_protocol::chat_response(response, "Ollama")
     }
 

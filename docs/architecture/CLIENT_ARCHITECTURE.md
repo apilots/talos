@@ -235,16 +235,15 @@ is retained by LiveTurnProjection only as presentation metadata for the complete
 Turn cache; it never enters Agent messages or Provider continuation. UI projections are
 bounded app-owned presentation state, not SDK or database truth.
 
-Decode untrusted errors once at ingress. HTTP authentication responses also
-unwrap the application envelope; a successful HTTP status alone is not a domain
-response. Health uses its own documented shape. Electron main returns plain
-envelopes, preload forwards them, and the renderer reconstructs typed errors.
-Connection failure during bootstrap is not proof of logout.
+HTTP authentication responses unwrap the application envelope. Health has a
+separate response shape. Keep a valid identity when the bootstrap connection
+fails, and share concurrent initialization through one handshake.
 
-Keep errors structured in UI/terminal state and translate at render time through
-the existing presenter. Branch on codes/typed parameters, never English sentences.
-Show failed Turns even without assistant text. Public error disclosure, report
-ownership and protocol 0.4 migration are defined by [Error contract](ERROR_MODEL.md).
+Typed prompt warnings stay in their original Turn activity position. Web
+localizes both live and replayed descriptors, and CLI/TUI use the reviewed
+English message. Persisted plain text remains text. Deploy the backend and
+clients together when adding a notice content variant. See [Error handling](../development/DEVELOPMENT.md#error-handling)
+for public projection, ingress validation and reporting ownership.
 
 Desktop and Web settings follow ownership of the selected Computer. The central
 Server's embedded Worker is claimed by its first administrator as a personal
@@ -555,36 +554,9 @@ request or restore Agent/remote-input authority. The right drawer follows the sa
 immediately makes it inert/aria-hidden and retires Computer media, without timers
 or delayed authority cleanup.
 
-Initial render, refresh and passive viewport changes must not focus navigation
-because the document body is active. Keep the persisted wide sidebar preference
-separate from AppLayout's transient narrow drawer, which starts closed and opens
-only from an explicit toggle. Close that drawer on workspace takeover or leaving
-the narrow layout; components receive the owning close/toggle callbacks.
-Preserve a live address input during workspace presentation changes. Restore a
-cross-origin iframe through its allowed Window.focus API, without child-DOM access
-or a bridge: entering a native modal clears its inner input focus in Chromium and
-requires the user to refocus it, while the DOM/draft remain. Exiting the modal
-preserves its current inner input focus. Genuine close/removal restores focus;
-never steal a focus already moved elsewhere, and retain keyboard focus indicators.
+AppLayout owns the transient narrow drawer. Resizing a pane or restoring keyboard focus must preserve the user's resource and input authority. Chromium can clear focus inside a cross-origin iframe when it enters a native modal. Its parent can restore the browsing context through Window.focus; the child owns its internal selection.
 
-Only the sidebar/main and middle/workspace vertical dividers resize; the 56px rail
-is fixed. The existing UiSlice sidebarWidth/workspaceWidth/resizingPane fields own
-ephemeral geometry, reset on account/connection scope change and excluded from
-persistence. Effective widths are shared with header/body and sidebar inner width,
-clamped against viewport and main-content space. Reuse AppResizeHandle for these
-two keyboard separators (Left/Right, Home/End and visible focus). Pointer capture
-updates width immediately with drawer transitions disabled; pointer-up, cancel,
-lost capture and unmount release capture and clear transient resize state, restoring
-the normal 200ms/reduced-motion policy. Resizing neither remounts resources nor
-restores Agent authority, and adds no configuration service or layout framework.
-
-| Region component | Responsibility |
-| --- | --- |
-| `AppTopBar` / `AppNavigation` / `AppSessionContext` | Region header primitive, sidebar-aligned navigation and main-aligned business context; no workspace geometry owner |
-| `ComputerRail` | Existing Computer selection and global rail |
-| `AppSidebar` | Ordinary wide aside / narrow native modal and focus boundary; reuse SidebarContainer content |
-| `AppMainContent` | Main route content surface; preserve each page's business owner |
-| `RightWorkspace` / `WorkspaceControls` | Right region header/geometry controls, typed tabs and content composition |
+The [focus regressions](../../talos-app/web/src/app/layouts/AppLayout.focus.test.tsx) and [resize interaction tests](../../talos-app/web/src/app/layouts/AppResizeHandle.test.tsx) exercise the shell controls.
 
 AppLayout assembles these components into the three macro regions; content kinds use separate
 ComputerDesktop, MarkdownFilePreview and WebPagePreview components. Window shape
@@ -596,15 +568,7 @@ owner. `shared/store/ui-slice.ts` holds the single ephemeral set of
 typed resource descriptors, active selection, visibility and expansion state.
 Computer content binds an explicit nodeId; Markdown and web/local-service preview
 content must use their actual authorized content owners and concrete closed types.
-The closed WorkspaceWindow union is defined once in
-`shared/store/workspace-window.ts`: computer/nodeId, markdown/fileId and
-webpage/id/url with its own stable UI-generated tab identity. Computer/Markdown
-keys derive from kind and resource identity; each new webpage tab has an independent
-identity, so several tabs may visit the same URL. Address changes preserve that
-identity and never merge tabs by URL. Navigation still accepts only normalized
-HTTP/HTTPS addresses without embedded credentials. The existing UI slice
-createWorkspaceWebpage action generates id and an empty url; navigation updates
-that same descriptor without replacing its id or introducing another identity owner.
+[WorkspaceWindow](../../talos-app/web/src/shared/store/workspace-window.ts) defines resource identity and address validation. Independent tabs may share a URL.
 Reopening a Computer selects its existing descriptor; closing
 removes it and selects an adjacent item when necessary. The window count is the
 retained descriptor count, including collapsed windows. Do not count media

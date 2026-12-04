@@ -9,7 +9,7 @@ Related: `refactor-038-llm-model-selection`, `archive/2026/refactor-026-provider
 Error-model update (2026-09-06): the error types, examples, mappings, and error-test
 requirements below are historical and superseded by
 [Unified Error Contract](../refactor-044-unified-error-contract/design.md) and
-[Error Model](../../../docs/architecture/ERROR_MODEL.md). Do not implement the old
+[Error Model](../../../../docs/development/DEVELOPMENT.md#error-handling). Do not implement the old
 FileError/TalosFileErrorKind/ApiErrorCode::File layers or collapse file failures
 into FileInputRejected. Use TalosError with the existing ErrorCode and preserve
 the original public ApiError across requests, failed turns, and history.

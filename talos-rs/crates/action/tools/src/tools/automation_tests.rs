@@ -152,13 +152,29 @@ async fn malformed_automation_arguments_preserve_validation_and_allow_correction
         .unwrap();
     let mut invalid_schedule = loop_create.clone();
     invalid_schedule["action"]["schedule"]["type"] = json!("invalidSchedule");
+    let mut fractional_minutes = loop_create.clone();
+    fractional_minutes["action"]["schedule"] = json!({"type": "fixedInterval", "minutes": 1.5});
+    let loop_stop = json!({
+        "target": "loop", "action": {
+            "type": "decide", "loopId": "L6", "configRevision": 4,
+            "decision": {"type": "stop", "reason": "Build passed"}
+        }
+    });
+    let mut wrong_revision = loop_stop.clone();
+    wrong_revision["action"]
+        .as_object_mut()
+        .unwrap()
+        .remove("configRevision");
+    wrong_revision["action"]["objectiveRevision"] = json!(4);
     let goal_read = json!({"target": "goal", "action": {"type": "read"}});
     let mut extra_read = goal_read.clone();
     extra_read["action"]["read"] = json!({});
 
     for (invalid, corrected) in [
         (missing_operation, loop_create.clone()),
-        (invalid_schedule, loop_create),
+        (invalid_schedule, loop_create.clone()),
+        (fractional_minutes, loop_create),
+        (wrong_revision, loop_stop),
         (extra_read, goal_read),
     ] {
         let registry = ToolRegistry::new();

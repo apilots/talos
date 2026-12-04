@@ -5,37 +5,18 @@
 This document describes the current top-level repository layout. Detailed crate
 inventory lives in [Rust workspace modules](RUST_MODULES.md).
 
-```text
-talos/
-|-- .githooks/             Repository-managed Git hooks
-|-- build/                 Packaging, release, branding, and product resources
-|-- conf/                  Shared configuration and database migrations
-|-- deploy/                Server deployment and TUI installation assets
-|-- docs/
-|   |-- architecture/      Current cross-component architecture
-|   |-- development/       Development workflow
-|   `-- reference/         Current repository and workspace facts
-|-- scripts/               Repository automation and quality checks
-|-- spec/                  Active and archived change specifications
-|-- talos-app/
-|   |-- desktop/           Electron Desktop shell
-|   |-- ts-sdk/            Core, browser, and app-server TypeScript SDKs
-|   `-- web/               React Web UI
-|-- talos-e2e/
-|   |-- docker/            E2E container resources
-|   |-- scenarios/         Executable scenarios grouped by product flow
-|   |-- scripts/           Shared E2E helpers
-|   `-- tests/             Runner and helper tests
-|-- talos-rs/
-|   |-- apps/              Rust SDKs, TUI, and protocol test client
-|   |-- bin/               Product and protocol-adapter binaries, including `talos-worker`
-|   `-- crates/            Layered Rust libraries
-|-- AGENTS.md              Repository engineering rules
-|-- CLAUDE.md              Claude-specific repository guidance
-|-- README.md              English product and repository entry point
-|-- README_zh.md           Chinese product and repository entry point
-`-- justfile               Canonical local development commands
-```
+## Repository layout
+
+| Directory | Owns |
+| --- | --- |
+| [talos-rs](../../talos-rs/README.md) | Runtime, gateways, SDKs and binaries |
+| [talos-app](../../talos-app/README.md) | Web, Desktop and TypeScript SDK |
+| [talos-e2e](../../talos-e2e/README.md) | Cross-component acceptance |
+| [talos-bench](../../talos-bench/README.md) | Agent benchmark runners |
+| [deploy](../../deploy/README.md) | Deployment and installation |
+| [conf](../../conf/) | Managed configuration and migrations |
+| [spec](../../spec/README.md) | Active and archived change designs |
+| [build](../../build/) and [scripts](../../scripts/) | Packaging and repository automation |
 
 ## Sources of truth
 
@@ -48,7 +29,7 @@ talos/
 | E2E scenario discovery | `talos-e2e/run_e2e.sh` and `talos-e2e/scenarios/` |
 | Deployment topology | `deploy/` assets and README |
 | Computer environment authorization | Verified Computer owner, Service admission and Worker credentials |
-| Public errors and product notices | `docs/architecture/ERROR_MODEL.md` and generated protocol types |
+| Public errors and product notices | [Error handling](../development/DEVELOPMENT.md#error-handling) and generated protocol types |
 
 Local `IMPLEMENTATION_PLAN.md` files are ignored working notes, not durable
 repository evidence. Current domain and memory references live under architecture;

@@ -6,6 +6,62 @@ import unittest
 from run_talos import capture_answer, capture_provider_http_failures
 
 
+class ReflectionConfigTests(unittest.TestCase):
+    def test_arena_mode_rejects_unsupported_reflection_override(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import run_talos
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            binary = root / "release/current/bin/talos"
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b"\x7fELF\x02\x01" + bytes(12) + (183).to_bytes(2, "little"))
+            options = SimpleNamespace(logs=root / "logs")
+            for value in ("0", "1", "invalid"):
+                with self.subTest(value=value), \
+                     patch.object(run_talos, "PRODUCT", root), \
+                     patch.object(run_talos.platform, "machine", return_value="aarch64"), \
+                     patch.dict("os.environ", {"TALOS_BENCH_MEMORY_REFLECTION": value}, clear=True):
+                    with self.assertRaises(ValueError):
+                        run_talos.run(options, None, None)
+
+    def test_model_runner_forwards_reflection_setting(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import run_talos
+
+        llm = {"provider": "test", "model": "test-model", "test": {
+            "models": [{"id": "test-model"}],
+        }}
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            binary = root / "bin/talos"
+            binary.parent.mkdir()
+            binary.write_bytes(b"\x7fELF\x02\x01" + bytes(12) + (183).to_bytes(2, "little"))
+            options = SimpleNamespace(logs=root / "logs", run_id=None, capture=None,
+                                      include_content=False, instruction="test")
+
+            for value, expected in ((None, True), ("1", True), ("0", False)):
+                with self.subTest(value=value):
+                    options.logs = root / ("default" if value is None else value)
+
+                    def run_command(command, *, env, **kwargs):
+                        config = json.loads(Path(env["TALOS_CONFIG"]).read_text())
+                        self.assertEqual(config["memory"]["reflection_enabled"], expected)
+                        return SimpleNamespace(returncode=0)
+
+                    environment = {} if value is None else {"TALOS_BENCH_MEMORY_REFLECTION": value}
+                    with patch.object(run_talos, "PRODUCT", root), \
+                         patch.object(run_talos.platform, "machine", return_value="aarch64"), \
+                         patch.object(run_talos.subprocess, "check_output", return_value="talos test"), \
+                         patch.object(run_talos.subprocess, "run", side_effect=run_command), \
+                         patch.dict("os.environ", environment, clear=True):
+                        self.assertEqual(run_talos.run(options, llm, None), 0)
+                    metadata = json.loads((options.logs / "talos-run.json").read_text())
+                    self.assertEqual(metadata["memory_reflection"], expected)
+
+
 class CaptureAnswerTests(unittest.TestCase):
     def test_only_the_matching_terminal_footer_is_removed(self):
         identity = {"sessionId": "session-1", "turnId": "turn-1"}
@@ -57,6 +113,37 @@ class ProviderRetryEvidenceTests(unittest.TestCase):
             self.assertEqual(record, [{"timestamp": event["timestamp"], **{
                 k: v for k, v in fields.items() if k not in ("event", "message")}}])
 
+    def test_shared_http_attempts_keep_retry_and_body_failure_distinct(self):
+        with TemporaryDirectory() as directory:
+            logs = Path(directory)
+            private = logs / "provider-logs"
+            private.mkdir()
+            common = {"provider": "openai", "model": "wire-model", "protocol": "responses",
+                      "max_attempts": 6}
+            records = [
+                {**common, "event": "http_rejection", "attempt": 1, "elapsed_ms": 10,
+                 "http_status": 503, "upstream_request_id": "rate-1", "will_retry": True},
+                {**common, "event": "response_body_failure", "phase": "body", "attempt": 2, "elapsed_ms": 1000,
+                 "http_status": 200, "upstream_request_id": "accepted-2", "failure": "timeout",
+                 "response_headers_ms": 15, "response_secs": 1, "stream": False,
+                 "will_retry": False},
+            ]
+            records.append({**records[1], "phase": "stream", "upstream_request_id": "conflicting"})
+            (private / "talos.log").write_text("".join(
+                json.dumps({"target": "talos_llm_provider::http",
+                            "timestamp": f"2026-12-04T00:00:0{index}Z", "fields": fields}) + "\n"
+                for index, fields in enumerate(records)
+            ))
+            self.assertEqual(capture_provider_http_failures(None, logs), 1)
+            observed = json.loads((logs / "provider-http-failures.json").read_text())
+            expected = [
+                {"timestamp": f"2026-12-04T00:00:0{index}Z",
+                 **{key: value for key, value in fields.items() if key != "event"}}
+                for index, fields in enumerate(records)
+            ]
+            expected[2]["phase"] = "body"
+            self.assertEqual(observed, expected)
+
     def test_retains_retries_and_terminal_failures_without_remote_text(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -86,7 +173,7 @@ class ProviderRetryEvidenceTests(unittest.TestCase):
                 {"timestamp": terminal["timestamp"], "protocol": "responses", "attempt": 6,
                  "max_attempts": 6, "elapsed_ms": 80, "http_status": 504, "will_retry": False},
                 {"timestamp": timeout["timestamp"], "protocol": "chat", "attempt": 1,
-                 "max_attempts": 6, "elapsed_ms": 120000, "failure": "timeout", "will_retry": False},
+                 "max_attempts": 6, "elapsed_ms": 120000, "failure": "timeout", "will_retry": False, "phase": "send"},
             ])
             self.assertNotIn("private", preserved)
 

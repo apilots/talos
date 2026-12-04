@@ -4,7 +4,7 @@ Status: archived
 **创建日期**：2026-08-06
 **更新日期**：2026-09-11
 
-[互操作设计](interoperability.md)负责协议、导入和鉴权契约；[根目录实施计划](../../../IMPLEMENTATION_PLAN.md)负责阶段、成功标准、测试和状态。
+[互操作设计](interoperability.md)负责协议、导入和鉴权契约。
 
 ## 目标与范围
 
@@ -33,7 +33,7 @@ application_runtime::build_application_runtime_with_migration_dir
   -> McpToolHandler                      [调用返回同一个 Manager -> Runtime]
 ```
 
-对象定义与调用可见 [连接实现](../../../talos-rs/crates/action/mcp/src/lib.rs)、[工具适配器](../../../talos-rs/crates/action/tools/src/mcp/mod.rs) 和 [应用注册入口](../../../talos-rs/crates/app/talos-base/src/lib.rs)。本文的连接管理职责由当前 `TalosMcpRuntime` 承担；`McpConnectionManager` 当前承担工具适配。
+对象定义与调用可见 [连接实现](../../../../talos-rs/crates/action/mcp/src/lib.rs)、[工具适配器](../../../../talos-rs/crates/action/tools/src/mcp/mod.rs) 和 [应用注册入口](../../../../talos-rs/crates/app/talos-base/src/lib.rs)。本文的连接管理职责由当前 `TalosMcpRuntime` 承担；`McpConnectionManager` 当前承担工具适配。
 
 | 现有位置 | 当前问题 | 最小改动 |
 | --- | --- | --- |
@@ -136,7 +136,7 @@ stdio 保留 command、参数数组、env 和 cwd。复用 `env_clear()`、现�
 
 需要授权但没有可用凭据的服务保持 `NotStarted`。其余服务进入 `Starting`，在总启动期限内完成 SDK 协商/发现，并在服务声明工具能力时完成必要的工具列表读取后进入 `Ready`，失败则进入 `Failed`。未声明工具能力的服务可以带空工具目录就绪，不能因此拒绝仅提供资源的 MCP。资源、模板不在启动路径上预取，不作为工具就绪条件。
 
-现有状态枚举已包含 `NotStarted`、`Starting`、`Ready`、`Failed` 和 `Disabled`，连接实现当前只生成 `Ready`/`Failed`。目标补齐未启动和启动中行为，将失败消息改为结构化错误，并增加 `Exited`。内部失败保存 `TalosError` 与强类型来源，对外快照仅投影 `ApiError`，遵循[统一错误模型](../../../docs/architecture/ERROR_MODEL.md)。
+现有状态枚举已包含 `NotStarted`、`Starting`、`Ready`、`Failed` 和 `Disabled`，连接实现当前只生成 `Ready`/`Failed`。目标补齐未启动和启动中行为，将失败消息改为结构化错误，并增加 `Exited`。内部失败保存 `TalosError` 与强类型来源，对外快照仅投影 `ApiError`，遵循[统一错误模型](../../../../docs/development/DEVELOPMENT.md#error-handling)。
 
 `Exited` 仅表示就绪后本地进程非主动关闭的退出；启动期间退出属于 `Failed`。HTTP 无本地进程，不产生 `Exited`。主动清理不覆盖原始失败状态。已禁用安装通过 Plugin 状态展示，不另外维护一套运行时禁用状态机；移除未用于连接查询的 `Disabled` 值，查询以安装状态为准。
 
@@ -272,5 +272,3 @@ macOS 可能对只含未回收退出进程的进程组返回 EPERM。清理只�
 - 升级依赖同时更新工作区与锁文件，并检查所有直接使用 `rmcp` 的模块和测试服务。
 - 验证复用现有 MCP 测试二进制、工具集成 fixture、前端测试和 `talos-e2e/scenarios/09_app_server/mcp_e2e.sh`。测试覆盖可观察行为。
 - 主流服务兼容性以[互操作验收矩阵](interoperability.md#验收证据)为准。文档完成、依赖升级、编译成功均不等于实际接入完成。
-
-实施阶段、依赖与检查命令见[根目录 PLAN](../../../IMPLEMENTATION_PLAN.md)。

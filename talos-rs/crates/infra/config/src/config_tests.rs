@@ -39,6 +39,15 @@ fn memory_config_rejects_removed_root_memory_filename() {
 }
 
 #[test]
+fn memory_reflection_defaults_to_enabled_and_can_be_disabled() {
+    let default: crate::MemoryConfig = serde_yaml::from_str("{}\n").unwrap();
+    let disabled: crate::MemoryConfig =
+        serde_yaml::from_str("reflection_enabled: false\n").unwrap();
+    assert!(default.reflection_enabled);
+    assert!(!disabled.reflection_enabled);
+}
+
+#[test]
 fn message_queue_config_parses_custom_capacity() {
     let config: Config = serde_yaml::from_str(
         r#"

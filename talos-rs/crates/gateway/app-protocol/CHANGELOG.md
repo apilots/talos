@@ -16,7 +16,7 @@
   explanation as RPC. Timeline cursor owners emit InvalidCursor/EventCursorExpired
   directly for all transports; generic request failures remain InvalidRequest.
 - Initialization rejects incompatible protocol versions. Deploy all consumers
-  together and run the SQLx failure-event migration; see ERROR_MODEL.md for rollback.
+  together and run the SQLx failure-event migration; see [Data upgrades](../../../../deploy/README.md#data-upgrades).
 
 ## 0.3
 

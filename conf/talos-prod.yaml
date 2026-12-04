@@ -7,6 +7,7 @@ workspaces:
       root_prefix: "workspace-talos"
 
 memory:
+  reflection_enabled: true
   memory_dirname: "memory"
   file_list_default_limit: 20
   file_list_max_limit: 90

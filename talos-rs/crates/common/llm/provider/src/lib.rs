@@ -3,9 +3,10 @@
 pub(crate) mod api;
 mod attachment;
 mod error;
-pub use error::{http_rejection_error, http_request_id, http_response_error, transport_error};
-mod http;
-pub use http::{ProviderHttpClients, ProviderHttpTimeouts};
+pub use error::transport_error;
+pub mod http;
+pub use http::ProviderHttpTimeouts;
+pub use talos_types::LlmProtocol;
 mod message;
 pub mod protocols;
 mod router;

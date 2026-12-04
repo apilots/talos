@@ -6,14 +6,8 @@
 !talos/.release-product/
 !talos/.release-product/**
 !talos/build/
-!talos/build/container/
-!talos/build/container/**
-!talos/build/plugins/
-!talos/build/plugins/**
 !talos/build/worker/
 !talos/build/worker/runner.yaml
-!talos/build/worker/browser/
-!talos/build/worker/browser/**
 !talos/deploy/
 !talos/deploy/docker/
 !talos/deploy/docker/talos-worker/
@@ -23,13 +17,6 @@
 !talos/talos-rs/
 !talos/talos-rs/**
 talos/talos-rs/target/
-
-!talos/talos-app/
-!talos/talos-app/shared/
-!talos/talos-app/shared/browser-home/
-!talos/talos-app/shared/browser-home/**
-!talos/talos-app/shared/app-icons/
-!talos/talos-app/shared/app-icons/**
 
 talos/**/__pycache__/
 talos/**/*.pyc

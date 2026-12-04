@@ -2,7 +2,7 @@
 
 Status: active — 实施中的设计契约；未验收项不代表已有能力。
 
-沿用 [Computer 与工作区](../feat-043-computer-workspace/design.md)、[分布式执行](../feat-042-distributed-agent-execution/design.md)、[客户端分层](../../docs/architecture/CLIENT_ARCHITECTURE.md)和[统一错误契约](../../docs/architecture/ERROR_MODEL.md)。执行计划在仓库根忽略的 `IMPLEMENTATION_PLAN.md`；实际验证与 Review 记录在忽略的 `output/`，临时原型在忽略的 `design/browser-mcp/`。
+沿用 [Computer 与工作区](../feat-043-computer-workspace/design.md)、[分布式执行](../feat-042-distributed-agent-execution/design.md)、[客户端分层](../../docs/architecture/CLIENT_ARCHITECTURE.md)和[统一错误契约](../../docs/development/DEVELOPMENT.md#error-handling)。执行计划在仓库根忽略的 `IMPLEMENTATION_PLAN.md`；实际验证与 Review 记录在忽略的 `output/`，临时原型在忽略的 `design/browser-mcp/`。
 
 ## 1. 产品范围与复杂度边界
 

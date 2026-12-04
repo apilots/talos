@@ -220,7 +220,8 @@ async fn reasoning_and_text_output_indices_do_not_create_gaps_in_tool_ordinals()
         ResponsesModelBlocks::openrouter(),
     ] {
         let prefix = options.item_prefix.clone();
-        let response = reqwest::Response::from(http::Response::new(sse.clone()));
+        let response =
+            crate::http::ModelHttpResponse::test_response(http::Response::new(sse.clone()));
         let mut stream = model_blocks(response, options);
         let mut calls = Vec::new();
         let mut arguments = Vec::new();
@@ -316,7 +317,7 @@ async fn responses_streams_deliver_refusals_and_output_limit() {
         "data: {\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"max_output_tokens\"},\"usage\":{\"input_tokens\":2,\"output_tokens\":3,\"total_tokens\":5}}}\n\n",
     );
     let mut text_stream = stream_with_contract(
-        reqwest::Response::from(http::Response::new(sse)),
+        crate::http::ModelHttpResponse::test_response(http::Response::new(sse)),
         "OpenAI",
         ResponsesContract::Official,
     );
@@ -337,7 +338,7 @@ async fn responses_streams_deliver_refusals_and_output_limit() {
     assert!(text_stream.next().await.is_none());
 
     let mut blocks = model_blocks_with_contract(
-        reqwest::Response::from(http::Response::new(sse)),
+        crate::http::ModelHttpResponse::test_response(http::Response::new(sse)),
         ResponsesModelBlocks::openai(),
         ResponsesContract::Official,
     );
@@ -384,12 +385,12 @@ async fn responses_streams_preserve_typed_errors_and_reject_early_eof() {
         ),
     ] {
         let mut text = stream_with_contract(
-            reqwest::Response::from(http::Response::new(sse)),
+            crate::http::ModelHttpResponse::test_response(http::Response::new(sse)),
             "OpenAI",
             ResponsesContract::Official,
         );
         let mut blocks = model_blocks_with_contract(
-            reqwest::Response::from(http::Response::new(sse)),
+            crate::http::ModelHttpResponse::test_response(http::Response::new(sse)),
             ResponsesModelBlocks::openai(),
             ResponsesContract::Official,
         );
@@ -437,7 +438,7 @@ async fn responses_tool_completion_reconciles_arguments_before_dispatch() {
             .map(|event| format!("data: {event}\n\n"))
             .collect::<String>();
         let mut blocks = model_blocks_with_contract(
-            reqwest::Response::from(http::Response::new(sse)),
+            crate::http::ModelHttpResponse::test_response(http::Response::new(sse)),
             ResponsesModelBlocks::openai(),
             ResponsesContract::Official,
         );
@@ -486,7 +487,7 @@ async fn compatible_responses_keep_streamed_tool_arguments_and_done_sentinel() {
         "data: [DONE]\n\n",
     );
     let mut blocks = model_blocks(
-        reqwest::Response::from(http::Response::new(sse)),
+        crate::http::ModelHttpResponse::test_response(http::Response::new(sse)),
         ResponsesModelBlocks::openrouter(),
     );
     let mut arguments = String::new();
@@ -512,7 +513,7 @@ async fn compatible_responses_keep_streamed_tool_arguments_and_done_sentinel() {
     assert!(finished);
 
     let mut text = stream(
-        reqwest::Response::from(http::Response::new(
+        crate::http::ModelHttpResponse::test_response(http::Response::new(
             "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Partial\"}\n\n",
         )),
         "compatible",
@@ -542,7 +543,8 @@ async fn responses_reconcile_parts_items_and_terminal_output_without_duplicates(
         .map(|event| format!("data: {event}\n\n"))
         .collect::<String>();
     for contract in [ResponsesContract::Official, ResponsesContract::Compatible] {
-        let response = reqwest::Response::from(http::Response::new(sse.clone()));
+        let response =
+            crate::http::ModelHttpResponse::test_response(http::Response::new(sse.clone()));
         let mut blocks =
             model_blocks_with_contract(response, ResponsesModelBlocks::openai(), contract);
         let mut reasoning = String::new();
@@ -593,7 +595,8 @@ async fn responses_reconcile_parts_items_and_terminal_output_without_duplicates(
         assert_eq!(usage.reasoning_tokens, Some(4));
         assert_eq!(usage.cache_read_input_tokens, Some(3));
 
-        let response = reqwest::Response::from(http::Response::new(sse.clone()));
+        let response =
+            crate::http::ModelHttpResponse::test_response(http::Response::new(sse.clone()));
         let mut text_stream = stream_with_contract(response, "fixture", contract);
         let mut full_text = String::new();
         while let Some(chunk) = text_stream.next().await {
@@ -618,7 +621,7 @@ async fn responses_preserve_id_only_calls_and_wait_for_late_tool_metadata() {
         .iter()
         .map(|event| format!("data: {event}\n\n"))
         .collect::<String>();
-    let response = reqwest::Response::from(http::Response::new(sse));
+    let response = crate::http::ModelHttpResponse::test_response(http::Response::new(sse));
     let mut stream = model_blocks(response, ResponsesModelBlocks::openrouter());
     let mut calls = Vec::new();
     let mut arguments = String::new();
@@ -663,7 +666,7 @@ async fn compatible_responses_preserve_typed_provider_errors_and_cancellation() 
             ErrorCode::Cancelled,
         ),
     ] {
-        let response = reqwest::Response::from(http::Response::new(sse));
+        let response = crate::http::ModelHttpResponse::test_response(http::Response::new(sse));
         let mut blocks = model_blocks(response, ResponsesModelBlocks::openrouter());
         let error = blocks.next().await.unwrap().unwrap_err().to_api_error();
         assert_eq!(error.code, expected);
@@ -686,7 +689,7 @@ async fn responses_keep_late_reasoning_in_continuation_after_explicit_final_answ
         .iter()
         .map(|event| format!("data: {event}\n\n"))
         .collect::<String>();
-    let response = reqwest::Response::from(http::Response::new(sse));
+    let response = crate::http::ModelHttpResponse::test_response(http::Response::new(sse));
     let mut stream = model_blocks_with_contract(
         response,
         ResponsesModelBlocks::openai(),
@@ -729,7 +732,8 @@ async fn responses_commits_phase_from_item_done_or_terminal_snapshot() {
             .map(|event| format!("data: {event}\n\n"))
             .collect::<String>();
         for contract in [ResponsesContract::Official, ResponsesContract::Compatible] {
-            let response = reqwest::Response::from(http::Response::new(body.clone()));
+            let response =
+                crate::http::ModelHttpResponse::test_response(http::Response::new(body.clone()));
             let mut stream =
                 model_blocks_with_contract(response, ResponsesModelBlocks::openai(), contract);
             let Some(Ok(ModelBlockStreamEvent::BlockStarted(started))) = stream.next().await else {

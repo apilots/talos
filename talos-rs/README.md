@@ -77,7 +77,7 @@ shape changes also require `just gen-app-protocol`.
 - [Runtime architecture](../docs/architecture/RUNTIME_ARCHITECTURE.md)
 - [Domain model](../docs/architecture/DOMAIN_MODEL.md)
 - [Memory architecture](../docs/architecture/MEMORY_ARCHITECTURE.md)
-- [Error model](../docs/architecture/ERROR_MODEL.md)
+- [Error handling](../docs/development/DEVELOPMENT.md#error-handling)
 - [Development workflow](../docs/development/DEVELOPMENT.md)
 - [TUI notes](apps/tui/README.md)
 - [App Server protocol](crates/gateway/app-protocol/README.md)
