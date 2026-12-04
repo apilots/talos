@@ -126,6 +126,7 @@ async fn await_inventory(catalog: &StorageAgentMetadataStore, node_id: &str, cou
                         include_embedded: false,
                     },
                     node_id: Some(node_id.into()),
+                    local_alias: None,
                     query: None,
                     after: None,
                     limit: 20,

@@ -155,6 +155,7 @@ async fn confirmed_removal_retires_inventory_and_retains_historical_metadata() {
             user_id: "user-a".into(),
             scope: crate::node::NodeListScope::Embedded,
             node_id: None,
+            local_alias: None,
             query: None,
             after: None,
             limit: 20,
@@ -198,10 +199,27 @@ async fn catalog_reads_join_metadata_and_page_without_crossing_owner_scope() {
         user_id: "user-a".into(),
         scope: crate::node::NodeListScope::Embedded,
         node_id: None,
+        local_alias: None,
         query: None,
         after,
         limit: 1,
     };
+    storage.execute("INSERT INTO agent_nodes(node_id,display_name,mode,status,owner_user_id,created_at,updated_at) VALUES('alias','Local','remote','enabled','user-a',1,1)", &[]).await.unwrap();
+    store
+        .observe("alias", &[observation(&first), observation(&second)])
+        .await
+        .unwrap();
+    let mut scoped = params(None);
+    scoped.scope = crate::node::NodeListScope::Owner {
+        user_id: "user-a".into(),
+        include_embedded: true,
+    };
+    scoped.local_alias = Some("alias".into());
+    let page = store.query_catalog(scoped).await.unwrap();
+    assert_eq!(page.data.len(), 1);
+    assert_eq!(page.data[0].agent_ref.node_id, "node-a");
+    assert!(page.next_cursor.is_some());
+
     let first = store.query_catalog(params(None)).await.unwrap();
     assert_eq!(
         first.data[0].metadata.as_ref().unwrap().avatar,
@@ -282,6 +300,7 @@ async fn catalog_activity_is_persisted_user_scoped_and_orders_before_pagination(
         user_id: user.into(),
         scope: crate::node::NodeListScope::Embedded,
         node_id: None,
+        local_alias: None,
         query: None,
         after,
         limit: 1,

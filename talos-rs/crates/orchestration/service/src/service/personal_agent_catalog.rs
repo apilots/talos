@@ -69,6 +69,7 @@ impl TalosService {
                 include_embedded,
             }
         };
+        let alias = self.local_computer(actor).await?.node_id;
         let page = self
             .agent_metadata_store()?
             .query_catalog(AgentCatalogParams {
@@ -76,21 +77,13 @@ impl TalosService {
                 user_id: actor.user_id.clone(),
                 scope,
                 node_id,
+                local_alias: alias.clone().filter(|id| id != "embedded"),
                 query: request.query,
                 after,
                 limit,
             })
             .await?;
         let available = self.nodes.available_node_ids().await;
-        let alias = if page
-            .data
-            .iter()
-            .any(|agent| agent.agent_ref.node_id == "embedded")
-        {
-            self.local_computer(actor).await?.node_id
-        } else {
-            None
-        };
         let mut data = page.data;
         for agent in &mut data {
             agent.available &= agent.enabled

@@ -15,6 +15,7 @@ pub struct AgentCatalogParams {
     pub user_id: String,
     pub scope: NodeListScope,
     pub node_id: Option<String>,
+    pub local_alias: Option<String>,
     pub query: Option<String>,
     pub after: Option<AgentCatalogCursor>,
     pub limit: u32,
@@ -39,6 +40,7 @@ impl StorageAgentMetadataStore {
         };
         let agent = params.agent_id.unwrap_or_default();
         let node = params.node_id.unwrap_or_default();
+        let local_alias = params.local_alias.unwrap_or_default();
         let query = params.query.unwrap_or_default();
         let after = params.after;
         let after_time = after
@@ -69,11 +71,12 @@ impl StorageAgentMetadataStore {
                AND (?='' OR a.agent_id=?)
                AND (? OR n.owner_user_id=? OR (? AND n.mode='embedded'))
                AND (?='' OR a.node_id=?)
+               AND (?='' OR a.node_id<>?)
                AND NOT EXISTS (SELECT 1 FROM managed_workers w WHERE w.node_id=a.node_id)
                AND instr(lower(a.name),lower(?))>0
                AND (COALESCE(s.last_activity,a.created_at*1000)<CAST(? AS INTEGER) OR (COALESCE(s.last_activity,a.created_at*1000)=CAST(? AS INTEGER) AND (a.node_id>? OR (a.node_id=? AND a.agent_id>?))))
              ORDER BY activity_order DESC,a.node_id,a.agent_id LIMIT ?",
-            &[&params.user_id,&params.user_id,&agent,&agent,all,&owner,embedded,&node,&node,&query,&after_time,&after_time,after_node,after_node,after_agent,&query_limit],
+            &[&params.user_id,&params.user_id,&agent,&agent,all,&owner,embedded,&node,&node,&local_alias,&local_alias,&query,&after_time,&after_time,after_node,after_node,after_agent,&query_limit],
         ).await?;
         let has_more = rows.len() > limit;
         let visible = &rows[..rows.len().min(limit)];
