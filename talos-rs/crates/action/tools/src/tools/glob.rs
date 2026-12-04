@@ -21,7 +21,7 @@ impl Tool for GlobTool {
     }
 
     fn description(&self) -> &str {
-        "Find files by glob pattern within the workspace.\n\nUsage:\n- Use Glob for path discovery instead of shell find.\n- Results are sorted and paginated.\n- Default noisy directories such as .git, node_modules, target, dist, and build are skipped."
+        "Find files by name or path pattern.\n\nUsage:\n- Use Glob for file discovery instead of shell find. Use a direct path check if you only need to verify whether an exact path exists.\n- Glob walks the directory tree under path. A broad search root can be expensive even with a specific pattern.\n- Results are sorted and paginated.\n- Default noisy directories such as .git, node_modules, target, dist, and build are skipped."
     }
 
     fn parameters_schema(&self) -> Option<Value> {
@@ -29,8 +29,14 @@ impl Tool for GlobTool {
             "type": "object",
             "required": ["pattern"],
             "properties": {
-                "pattern": { "type": "string" },
-                "path": { "type": "string" },
+                "pattern": {
+                    "type": "string",
+                    "description": "Glob pattern for file paths. Prefer a pattern relative to the search directory, such as **/*.conf for configuration files under that directory."
+                },
+                "path": {
+                    "type": "string",
+                    "description": "Start from the narrowest directory you know exists. If the target directory might be missing, use a known parent. Provide an absolute or relative path, or omit it to search the project root or configured workspace directory."
+                },
                 "limit": { "type": "integer", "minimum": 1 },
                 "offset": { "type": "integer", "minimum": 0 }
             }
