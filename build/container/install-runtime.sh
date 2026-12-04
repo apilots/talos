@@ -3,13 +3,18 @@
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive TZ=Etc/UTC
 
+mapfile -t office_lock < /tmp/preview-office.lock
+apt-get -o Dir::Etc::SourceList=/preview-apt/ubuntu.sources -o Dir::Etc::SourceParts=- \
+    -o Dir::State::lists=/preview-apt/lists -o Dir::Cache::archives=/preview-apt/archives \
+    install -y --no-download --no-install-recommends "${office_lock[@]:1}"
+
 apt-get update
 apt-get install -y --no-install-recommends \
     bash bubblewrap ca-certificates curl git libsqlite3-0 libssl3t64 ripgrep tini tzdata \
     locales ncurses-term openssh-client dnsutils iproute2 iputils-ping netcat-openbsd traceroute \
     procps psmisc lsof jq less vim-tiny rsync wget unzip zip tar gzip openssl \
     python3 python3-venv xvfb xauth x11-utils openbox x11vnc feh tint2 xterm pcmanfm desktop-file-utils librsvg2-bin \
-    fonts-noto-cjk fonts-noto-color-emoji libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 \
+    fonts-noto-color-emoji libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 \
     libatspi2.0-0t64 libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 \
     libnspr4 libnss3 libpango-1.0-0 libx11-6 libx11-xcb1 libxcb1 libxcomposite1 libxdamage1 \
     libxext6 libxfixes3 libxkbcommon0 libxrandr2
