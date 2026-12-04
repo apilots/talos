@@ -416,11 +416,8 @@ async fn model_http_classifies_connection_and_status_without_logging_json_decode
         ("503 Service Unavailable", ErrorCode::ProviderUnavailable),
         ("200 OK", ErrorCode::InternalError),
     ] {
-        let (url, task) = server(
-            status,
-            vec![(Duration::ZERO, "fixture-private-body".into())],
-        )
-        .await;
+        let body = r#"{"choices":"fixture-private-body"}"#;
+        let (url, task) = server(status, vec![(Duration::ZERO, body.into())]).await;
         let error = connection(&url, short_timeouts())
             .chat(request())
             .await
@@ -431,7 +428,11 @@ async fn model_http_classifies_connection_and_status_without_logging_json_decode
                 error.to_api_error().message,
                 "Chat protocol response decoding failed; technical details were withheld."
             );
-            assert!(!error.diagnostic_message().contains("fixture-private-body"));
+            let context = error.diagnostic_message();
+            assert!(context.contains("provider=test-connection model=opaque"));
+            assert!(context.contains("json_category=Data json_line=1 json_column="));
+            assert!(!context.contains("fixture-private-body"));
+            assert!(std::error::Error::source(&error).is_none());
         }
         task.await.unwrap();
     }

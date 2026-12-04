@@ -225,6 +225,12 @@ struct ResponseDiagnostics {
     max_attempts: u32,
 }
 
+impl ResponseDiagnostics {
+    fn request_context(&self) -> String {
+        format!("provider={} model={}", self.provider, self.model)
+    }
+}
+
 /// The model transport's response. Consume it as JSON, through a protocol
 /// stream decoder, or as an HTTP rejection; no raw response escapes the module.
 pub struct ModelHttpResponse {
@@ -245,7 +251,7 @@ impl ModelHttpResponse {
     pub(crate) fn request_context(&self) -> String {
         self.diagnostics
             .as_ref()
-            .map(|context| format!("provider={} model={}", context.provider, context.model))
+            .map(ResponseDiagnostics::request_context)
             .unwrap_or_default()
     }
 
@@ -281,12 +287,22 @@ impl ModelHttpResponse {
                 "Model HTTP response body failed"
             );
         }).map_err(|error| transport_error(operation, error))?;
-        serde_json::from_slice(&bytes).map_err(|_| {
-            // Parser error text can contain upstream field names or values.
-            TalosError::new(
+        serde_json::from_slice(&bytes).map_err(|error| {
+            // Retain only safe coordinates and classification, never parser text or its source.
+            let failure = TalosError::new(
                 ErrorCode::InternalError,
                 format!("{operation} failed; technical details were withheld."),
             )
+            .context(format_args!(
+                "json_category={:?} json_line={} json_column={}",
+                error.classify(),
+                error.line(),
+                error.column(),
+            ));
+            match diagnostics {
+                Some(context) => failure.context(context.request_context()),
+                None => failure,
+            }
         })
     }
 }
