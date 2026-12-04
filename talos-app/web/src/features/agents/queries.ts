@@ -3,9 +3,8 @@ import { AppProtocol, TalosApiError } from "@talos/sdk-core";
 import { useProductScope } from "../computers/hooks";
 import { getTalosClient } from "@/shared/api/client";
 
-export function agentPath(ref: AppProtocol.AgentRef, sessionId?: string) {
-  const path = `/agents/${encodeURIComponent(ref.nodeId)}/${encodeURIComponent(ref.agentId)}`;
-  return sessionId ? `${path}?${new URLSearchParams({ computerId: ref.nodeId, sessionId })}` : path;
+export function agentPath(ref: AppProtocol.AgentRef) {
+  return `/agents/${encodeURIComponent(ref.nodeId)}/${encodeURIComponent(ref.agentId)}`;
 }
 
 export function useAgents(nodeId?: string, query = "", enabled = true) {

@@ -9,4 +9,3 @@ export function AgentChatHome({ agent, executionAvailable, onStarted }: { agent:
   const draftKey = JSON.stringify([scope, agent.agentRef.nodeId, "agent", agent.agentRef.agentId]);
   return <ChatHomeForm placeholder={t("messageAgent", { name: agent.name })} canSend={executionAvailable} cloudAvailable={false} draftKey={draftKey} nodeId={agent.agentRef.nodeId} onTargetChange={() => undefined} scope={scope} initialModelSelection={agent.metadata?.modelSelection ?? undefined} agentRef={agent.agentRef} onStarted={onStarted} destination={{ kind: "agent", sessionId: agent.conversationSessionId ?? undefined }} />;
 }
-
