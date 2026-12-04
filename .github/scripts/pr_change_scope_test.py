@@ -623,8 +623,15 @@ class GitScopeTests(unittest.TestCase):
             for path in (ROOT / 'talos-e2e/scenarios' / group).iterdir():
                 if path.suffix in {'.sh', '.json'}:
                     self.write(path.relative_to(ROOT).as_posix(), path.read_text())
-        for name in ['check_changed_files', 'check_error_contract', 'check_error_contract_tests']:
+        for name in ['check_changed_files', 'check_error_contract']:
             self.write(f'scripts/{name}.py', 'print("File/error policy checked")\n')
+        self.write(
+            'scripts/check_error_contract_tests.py',
+            'import unittest\n\n'
+            'class ErrorContractFixture(unittest.TestCase):\n'
+            '    def test_fixture(self):\n'
+            '        self.assertTrue(True)\n',
+        )
         self.write('scripts/check-commit-message.sh', '#!/bin/sh\nexit 0\n').chmod(0o755)
         manifests = ['talos-rs/Cargo.toml', 'talos-app/package.json']
         manifests += [path + '/Cargo.toml' for path in rust_graph().roots.values()]
@@ -638,14 +645,40 @@ class GitScopeTests(unittest.TestCase):
         self.base = self.commit('ci: prepare hook fixture')
         self.git('update-ref', 'refs/remotes/origin/main', self.base)
 
+    def run_hook(self, refs):
+        return subprocess.run(
+            ['bash', 'scripts/run-pre-push-checks.sh'], cwd=self.root,
+            input=refs, capture_output=True, text=True,
+            env=dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}',
+                     HOOK_CALLS=str(self.root / 'calls.log')),
+        )
+
     def hook(self, refs):
-        calls = self.root / 'calls.log'
-        result = subprocess.run(['bash', 'scripts/run-pre-push-checks.sh'], cwd=self.root,
-                                input=refs, capture_output=True, text=True,
-                                env=dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}',
-                                         HOOK_CALLS=str(calls)))
+        result = self.run_hook(refs)
         self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.root / 'calls.log'
         return calls.read_text() if calls.exists() else ''
+
+    def test_spec_pre_push_validates_the_pushed_revision(self):
+        self.prepare_hook()
+        script = 'scripts/check_spec_registry.py'
+        self.write(script, (ROOT / script).read_text())
+        empty = '## Active Specs\n\n## Reserved IDs\n'
+        reserved = empty + '| feat-001 | Existing owner | Planned |\n'
+        self.write('spec/REGISTRY.md', reserved)
+        base = self.commit('test: reserve a specification')
+        self.write('spec/REGISTRY.md', empty)
+        released = self.commit('test: remove a reservation without a design')
+        self.write('spec/REGISTRY.md', reserved)
+        result = self.run_hook(f'refs/heads/spec {released} refs/heads/spec {base}\n')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Removed spec allocation: feat-001', result.stderr)
+
+        self.write('spec/REGISTRY.md', empty)
+        self.write('spec/archive/2026/feat-001-complete/design.md', '# Completed design\n')
+        archived = self.commit('test: archive a materialized reservation')
+        (self.root / 'spec/archive/2026/feat-001-complete/design.md').unlink()
+        self.assertEqual(self.hook(f'refs/heads/spec {archived} refs/heads/spec {base}\n'), '')
 
     def test_tag_and_metadata_pushes_do_not_repeat_source_checks(self):
         self.prepare_hook()

@@ -71,10 +71,7 @@ Gateway 和 Protocol 继续存在。它们承担协议、授权入口和连接�
 | Kernel | execute(AgentKernelRequest, AgentKernelIo) -> AgentKernelExecution | 推理/工具执行与私有上下文；不构造产品 Turn 终态，不暴露原生事件给 SDK |
 
 源码权威：
-[Harness port](../../../talos-rs/crates/orchestration/agent/src/port.rs)、
-[Provider SPI](../../../talos-rs/crates/orchestration/agent/src/provider.rs)、
-[Context](../../../talos-rs/crates/orchestration/agent/src/context.rs)、
-[Kernel facade](../../../talos-rs/crates/orchestration/agent-kernel/src/facade.rs)。
+Harness port、Provider SPI、Context 与 Kernel facade。当前入口见 [Runtime architecture](../../../../docs/architecture/RUNTIME_ARCHITECTURE.md)。
 本文不再复制整套 Rust 声明，以免文档中的伪 API 与实现漂移。
 
 ## 4. Session、Turn 与 Context
@@ -149,7 +146,7 @@ AgentCapabilities 只声明有真实 admission 消费方的差异：rich_input �
 
 ## 6. Harness 与 Service 的交接
 
-[执行契约](../../../talos-rs/crates/orchestration/agent/src/run.rs)：
+执行契约见 [Agent API](../../../../talos-rs/crates/orchestration/agent-api/src/run.rs)。
 
 ```text
 start(AgentRunParams { context, input, checkpoint?, continuation? })
@@ -221,7 +218,7 @@ SessionHistoryResponse { data, next_cursor } 中每项为 SessionHistoryTurn { i
 
 这些 DB 对象只在 Store/Service 边界内使用；公开 SessionInfo、TimelineActiveTurn、SessionHistoryTurn 是明确的产品读模型，不是把 Record 换个名字外泄。
 
-[AgentExecutionStore](../../../talos-rs/crates/orchestration/store/src/session/agent_execution.rs) 提供命名事务：reserve_command、commit_initial_admission、commit_running_input_admission、begin_cancellation、commit_waiting_settlement、claim_continuation、commit_terminal_settlement 等。事件、active、continuation、幂等交接必须原子，不能让调用方逐表拼事务。
+[AgentExecutionStore](../../../../talos-rs/crates/orchestration/store/src/session/agent_execution.rs) 提供命名事务：reserve_command、commit_initial_admission、commit_running_input_admission、begin_cancellation、commit_waiting_settlement、claim_continuation、commit_terminal_settlement 等。事件、active、continuation、幂等交接必须原子，不能让调用方逐表拼事务。
 
 ### 三种状态不是重复状态机
 

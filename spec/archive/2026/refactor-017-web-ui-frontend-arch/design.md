@@ -10,7 +10,7 @@
 
 > 本文档约定 Talos Web UI 的前端工程结构、分层规则、复用标准和质量门禁。
 > 所有实现人员在动手编码前必须阅读，Code Review 以此为基准。
-> UI 界面设计参见 [web-ui-design.md](./web-ui-design.md)。
+> UI 界面设计参见 [Web UI design](../feat-017-web-ui-design/design.md)。
 
 ---
 
@@ -870,7 +870,7 @@ test('no_permission 状态展示权限提示和 Settings 跳转按钮', () => {
 Web UI 的 `shared/api` 和 `shared/sse` 层**不自行实现** HTTP 客户端和 SSE 原语，
 而是依赖 `@talos/sdk-browser`（位于 `talos-app/ts-sdk/packages/browser/`）。
 
-SDK 的完整设计见 [`spec/ts-sdk-design.md`](./ts-sdk-design.md)。
+当前 SDK 分层见 [Client architecture](../../../../docs/architecture/CLIENT_ARCHITECTURE.md#typescript-sdk)。
 
 ### 13.1 为什么 Web UI 不自己实现
 

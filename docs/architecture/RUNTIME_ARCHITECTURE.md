@@ -246,7 +246,7 @@ failure boundaries. Notices can therefore precede or follow the terminal fact.
 Interactive clients retain Session subscriptions; Turn-limited subscriptions
 end at the terminal fact. Durable publication resolves order across writers.
 If notice persistence fails, report that failure separately without inventing a
-replay cursor. See [Error contract](ERROR_MODEL.md) for report ownership and
+replay cursor. See [Error handling](../development/DEVELOPMENT.md#error-handling) for report ownership and
 [Client architecture](CLIENT_ARCHITECTURE.md) for replay/presentation rules.
 
 ## Subagent execution
@@ -369,6 +369,6 @@ These constraints govern context injected by Talos runtime code, not the develop
 - [Admission driver](../../talos-rs/crates/orchestration/service/src/turn/agent_execution.rs)
 - [Commit writer](../../talos-rs/crates/orchestration/service/src/turn/agent_execution/timeline_writer.rs)
 - [Execution Store](../../talos-rs/crates/orchestration/store/src/session/agent_execution.rs)
-- [Protocol and data upgrade boundaries](ERROR_MODEL.md#upgrade-and-rollback):
+- [Protocol and data upgrade boundaries](../../deploy/README.md#data-upgrades):
   coordinated protocol 0.4 consumers, transactional migrations and backup restore.
   Archived legacy Timeline data is not automatically exposed as current History.

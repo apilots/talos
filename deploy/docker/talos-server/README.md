@@ -1,7 +1,7 @@
 # Talos Server
 
 Use a published version in `.env`; the image repository and version are readable
-deployment inputs. Both Compose profiles use the same `.env.example`.
+deployment inputs. Both Compose profiles use the same `.env.example`. Create `.env` from it on first setup.
 
 ~~~bash
 cp .env.example .env
@@ -11,12 +11,13 @@ chmod 600 .env
 ## Basic Web/API profile
 
 The default `docker-compose.yml` creates its own persistent volume and exposes
-HTTP on loopback8080. Review the image's packaged configuration and set a provider
-key through the product or a deliberately managed deployment environment entry.
+HTTP on port 8080 on loopback. To enable model calls, set a provider key through
+the product or configure it in the deployment environment.
 
 ~~~bash
 docker compose config --quiet
 docker compose up -d
+curl --fail http://127.0.0.1:8080/health
 ~~~
 
 ## Production profile

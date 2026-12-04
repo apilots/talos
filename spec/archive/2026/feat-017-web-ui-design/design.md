@@ -1271,7 +1271,7 @@ Talos Web UI 的核心设计信念是：**这不是一个聊天工具，而是�
 
 UI 设计落地时必须严格遵循前端工程规范，包含目录结构、组件分层、状态管理、API/SSE 封装、测试要求等。
 
-**参见：[spec/web-ui-frontend-arch.md](./web-ui-frontend-arch.md)**
+**参见：[Web frontend architecture](../refactor-017-web-ui-frontend-arch/design.md)**
 
 所有实现人员在动手编码前必须阅读该文档，并在 Code Review 中以此为基准检查。
 

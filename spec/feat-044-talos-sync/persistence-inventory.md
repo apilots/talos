@@ -48,7 +48,7 @@ Talos可使用官方Loro Rust基础库，但首版不搬入通用文档repo、E2
 
 | Lody能力 | Talos现状 / 本期决定 |
 | --- | --- |
-| 持久待发queue | [queue service](../../talos-rs/crates/orchestration/service/src/message_queue/service.rs:24)是内存；保留实时操作与原重启限制。切协调者不能消费另一端的未准入队列。 |
+| 持久待发queue | [queue service](../../talos-rs/crates/orchestration/service/src/message_queue/service.rs)是内存；保留实时操作与原重启限制。切协调者不能消费另一端的未准入队列。 |
 | 历史每Turn冻结模型配置 | 当前公共对象没有这份独立事实；只共享原Session当前设置，不倒推旧Turn配置。 |
 | Plan/Goal/fork/PR/preview/native history cursor | 原工具文字/结果照常同步；不新增通用业务状态表或不存在的UI能力。 |
 | 本端收藏/归档等偏好 | 当前SessionPatch没有这些字段；不因同步顺带增加产品写接口。 |

@@ -1,6 +1,6 @@
 # 阶段4：Desktop管理runtime与现有产品
 
-Status: Complete（基线实现）；本轮开关/公开SDK接入及一次联合验收以根PLAN为准。
+Status: Complete（基线实现）。联合验收见[同步验收](../verification.md)。
 
 | 子阶段 | 动作 | 成功标准 | 状态 |
 | --- | --- | --- | --- |

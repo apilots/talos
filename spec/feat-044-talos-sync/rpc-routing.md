@@ -115,8 +115,8 @@ Local 历史游标表示“当前协调者已持久化”，不表示物理本�
 
 ## 5. 当前实现与待接入部分
 
-已有[Worker主动Connect](../../talos-rs/crates/orchestration/agent-client/src/worker_connection.rs:38)、
-[Gateway接入](../../talos-rs/crates/app/talos-base/src/agent_node_connect.rs:13)和[原资源client](../../talos-rs/crates/orchestration/agent-client/src/resources.rs:31)。
+已有[Worker主动Connect](../../talos-rs/crates/orchestration/agent-client/src/worker_connection.rs)、
+[Gateway接入](../../talos-rs/crates/app/talos-base/src/agent_node_connect.rs)和[原资源client](../../talos-rs/crates/orchestration/agent-client/src/resources.rs)。
 阶段1已实现单Worker/listener、本机私有NodeAuth与云租约隔离、认证Coordinator Connect、原Worker call/result双跳中转及当前invocation的反向资源载体。Worker资源端点仍可连接注册Gateway，但业务请求按caller返回B，不从G/A取替代数据。原Dream双向流完整保留。
 源FileService读/改/删使用同管理连接上的闭合PB方法，独立于活跃Turn；真实受控TLS测试覆盖原FileService/SQLite/OpenDAL、跨账号拒绝、可选metadata/tag保真和源端离线错误。
 跨控制面SDK、宿主发现/组装、storagePeer物化、完整Session事实/历史游标、执行中产品交互及共享续跑已按阶段3接线。产品自动登录、同步开关和UI按阶段4接入；当前验证范围见[阶段3证据](verification.md)，未将原生切片记为完整产品发布验收。
