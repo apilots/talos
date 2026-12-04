@@ -65,6 +65,11 @@ check *args:
 test *args:
     #!/usr/bin/env bash
     set -euo pipefail
+    # Test binaries may initialize storage before an individual fixture overrides its paths.
+    test_home="$(mktemp -d "${TMPDIR:-/tmp}/talos-nextest.XXXXXXXX")"
+    trap 'rm -rf -- "${test_home}"' EXIT
+    export TALOS_HOME="${test_home}"
+    unset TALOS_CONFIG TALOS_DB_URL
     if [[ -n "${TALOS_TEST_ARCHIVE:-}" ]]; then
       test -f "${TALOS_TEST_ARCHIVE}"
       if [[ "$(uname -s)" == Linux ]]; then test -x "${TALOS_LINUX_SANDBOX_HELPER:?Missing supplied sandbox helper}"; fi
