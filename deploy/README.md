@@ -89,10 +89,11 @@ restart without provisioning another Computer or rotating their credentials.
 
 ## Data upgrades
 
-Protocol 0.4 changes error envelopes, failed-Turn retry metadata, tagged
-Timeline payloads and history notices. Upgrade the backend, SDKs, Web, Desktop,
-TUI and external HTTP/raw-event consumers together. The handshake checks
-protocol version. TUI GatewayClient implementations use
+Check the [App Server protocol changelog](../talos-rs/crates/gateway/app-protocol/CHANGELOG.md)
+for the current protocol version and upgrade backend and affected clients
+together. The handshake checks protocol version. Protocol 0.4 introduced
+structured error envelopes, failed-Turn retry metadata, tagged Timeline payloads
+and history notices. TUI GatewayClient implementations use
 `subscribe_session_events` for queue updates and notices.
 
 The [error migration](../conf/migrations/sqlite/202609060001_unified_error.sql)
