@@ -144,13 +144,9 @@ export type AgentUpdateRequest = { agentRef: AgentRef, expectedDefinitionRevisio
 
 export type AgentDeleteRequest = { agentRef: AgentRef, expectedDefinitionRevision: number, };
 
-export type AgentDeleteResponse = { agentRef: AgentRef, error: ApiError | null, };
+export type AgentDeleteResponse = { agentRef: AgentRef, };
 
-export type AgentSaveResponse = { agent: PersonalAgentInfo,
-/**
- * An incomplete coordinated write retains the committed identity for safe retry.
- */
-error: ApiError | null, };
+export type AgentSaveResponse = { agent: PersonalAgentInfo, };
 
 export type SessionInfo = { agentId: string, nodeId: string, id: string, sessionKind: "standard" | "talo", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode: UserPermissionMode, effectiveMode: UserPermissionMode, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
 

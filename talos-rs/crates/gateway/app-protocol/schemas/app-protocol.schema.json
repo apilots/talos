@@ -458,16 +458,6 @@
       "properties": {
         "agentRef": {
           "$ref": "#/definitions/AgentRef"
-        },
-        "error": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/ApiError"
-            },
-            {
-              "type": "null"
-            }
-          ]
         }
       },
       "required": [
@@ -1560,21 +1550,10 @@
     },
     "AgentSaveResponse": {
       "additionalProperties": false,
-      "description": "Definition persistence has succeeded; metadata may be retried using the same Agent identity.",
+      "description": "The Worker definition and product metadata are both confirmed.",
       "properties": {
         "agent": {
           "$ref": "#/definitions/PersonalAgentInfo"
-        },
-        "error": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/ApiError"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "An incomplete coordinated write retains the committed identity for safe retry."
         }
       },
       "required": [

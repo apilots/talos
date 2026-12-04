@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { TalosApiError, type AppProtocol } from "@talos/sdk-core";
+import type { AppProtocol } from "@talos/sdk-core";
 import { Copy, Pencil, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useComputers, useProductScope } from "../computers/hooks";
@@ -35,7 +35,8 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
   const computers = useComputers();
   const scope = useProductScope();
   const cache = useQueryClient();
-  const [saved, setSaved] = useState(duplicate ? undefined : value);
+  const [initial] = useState(value);
+  const editing = duplicate ? undefined : initial;
   const [id] = useState(() => duplicate || !value ? generateSessionId() : value.summary.agentRef.agentId);
   const [nodeId, setNodeId] = useState(value?.summary.agentRef.nodeId ?? initialNodeId ?? computers.localNode?.nodeId ?? "");
   const [name, setName] = useState(value ? duplicate ? t("copyName", { name: value.summary.name }) : value.summary.name : "");
@@ -47,36 +48,24 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
   const [model, setModel] = useState(value?.summary.metadata?.modelSelection?.modelRef);
   const [effort, setEffort] = useState<ReasoningLevel>(reasoningLevelForEffort(value?.summary.metadata?.modelSelection?.reasoningEffort ?? null));
   useEffect(() => { if (!model && catalog.data?.defaultModelSelection) { setModel(catalog.data.defaultModelSelection.modelRef); setEffort(reasoningLevelForEffort(catalog.data.defaultModelSelection.reasoningEffort)); } }, [catalog.data, model]);
-  const bindingFixed = Boolean(saved);
+  const bindingFixed = Boolean(editing);
   const selectedComputer = computers.nodes.find(computer => computer.nodeId === nodeId);
   const available = selectedComputer?.available ?? false;
   const save = useMutation({
     mutationFn: async () => {
       const api = (await getTalosClient({ service: "server" })).agents;
-      const fields = { agentRef: { nodeId, agentId: id }, name: name.trim(), enabled: saved?.definition.enabled ?? value?.definition.enabled ?? true, description: saved?.definition.description ?? value?.definition.description ?? "", instructions, avatar, modelSelection: modelSelectionForRef(catalog.data?.models, model, effort) ?? null };
-      const result = saved
-        ? await api.update({ ...fields, expectedDefinitionRevision: saved.definition.definitionRevision, expectedMetadataRevision: saved.summary.metadata?.metadataRevision ?? null })
+      const fields = { agentRef: { nodeId, agentId: id }, name: name.trim(), enabled: initial?.definition.enabled ?? true, description: initial?.definition.description ?? "", instructions, avatar, modelSelection: modelSelectionForRef(catalog.data?.models, model, effort) ?? null };
+      const result = editing
+        ? await api.update({ ...fields, expectedDefinitionRevision: editing.definition.definitionRevision, expectedMetadataRevision: editing.summary.metadata?.metadataRevision ?? null })
         : await api.create({ ...fields, providerKind: provider });
-      setSaved(result.agent);
+      return result.agent;
+    },
+    onSettled: () => {
       void cache.invalidateQueries({ queryKey: ["talos", scope, "agents"] });
       void cache.invalidateQueries({ queryKey: ["talos", scope, "agent"] });
       void cache.invalidateQueries({ queryKey: ["talos", scope, "agent-summary"] });
-      if (result.error) throw new TalosApiError(result.error);
-      return result.agent;
     },
     onSuccess: onSaved,
-  });
-  const reload = useMutation({
-    mutationFn: async () => (await getTalosClient({ service: "server" })).agents.read({ agentRef: { nodeId, agentId: id } }),
-    onSuccess: agent => {
-      setSaved(agent);
-      setName(agent.definition.name);
-      setInstructions(agent.definition.instructions);
-      setAvatar(agent.summary.metadata?.avatar ?? defaultAgentAvatar);
-      setModel(agent.summary.metadata?.modelSelection?.modelRef);
-      setEffort(reasoningLevelForEffort(agent.summary.metadata?.modelSelection?.reasoningEffort ?? null));
-      save.reset();
-    },
   });
   function submit(event: FormEvent) { event.preventDefault(); save.mutate(); }
   return <Dialog open onOpenChange={open => { if (!open && !save.isPending) onClose(); }}><DialogContent aria-describedby={undefined} className="agent-editor-dialog max-w-[520px]" onCloseAutoFocus={restoreFocus}>
@@ -91,11 +80,8 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
       </div>
       <div className="agent-model-field"><span>{t("model")}</span><ComposerModelPicker models={modelPickerOptions(catalog.data?.models)} selectedModel={model ? modelRefKey(model) : undefined} reasoningLevel={effort} onModelChange={key => { const ref = modelRefForKey(key); setModel(ref); setEffort(reasoningLevelForModel(catalog.data?.models, ref)); }} onReasoningLevelChange={setEffort} disabled={!available} /></div>
       {nodeId && !available ? <p className="text-xs text-muted">{t("offline")}</p> : null}
-      {save.error ? <div className="mt-3 flex items-center justify-between gap-2">
-        <p className="text-sm text-danger" role="alert">{userVisibleErrorMessage(reload.error ?? save.error, t("saveFailed"))}</p>
-        {bindingFixed && <Button disabled={reload.isPending || save.isPending} onClick={() => reload.mutate()} type="button" variant="ghost">{t("refresh")}</Button>}
-      </div> : null}
-      <div className="agent-form-footer"><div className="flex gap-2">{onCopy ? <Button disabled={save.isPending} onClick={onCopy} type="button" variant="ghost"><Copy aria-hidden size={14} />{t("copy")}</Button> : null}{onDelete ? <Button className="text-danger" disabled={save.isPending} onClick={onDelete} type="button" variant="ghost">{t("delete")}</Button> : null}</div><div className="flex gap-2"><Button disabled={save.isPending} onClick={onClose} type="button" variant="ghost">{t("cancel")}</Button><Button disabled={save.isPending || reload.isPending || !nodeId || !name.trim() || !available} type="submit">{t(save.isPending ? "loading" : bindingFixed ? "save" : "create")}</Button></div></div>
+      {save.error ? <p className="mt-3 text-sm text-danger" role="alert">{userVisibleErrorMessage(save.error, t("saveFailed"))}</p> : null}
+      <div className="agent-form-footer"><div className="flex gap-2">{onCopy ? <Button disabled={save.isPending} onClick={onCopy} type="button" variant="ghost"><Copy aria-hidden size={14} />{t("copy")}</Button> : null}{onDelete ? <Button className="text-danger" disabled={save.isPending} onClick={onDelete} type="button" variant="ghost">{t("delete")}</Button> : null}</div><div className="flex gap-2"><Button disabled={save.isPending} onClick={onClose} type="button" variant="ghost">{t("cancel")}</Button><Button disabled={save.isPending || !nodeId || !name.trim() || !available} type="submit">{t(save.isPending ? "loading" : bindingFixed ? "save" : "create")}</Button></div></div>
     </form>
     {avatarEditor ? <AgentAvatarEditor nodeId={nodeId || undefined} onClose={() => setAvatarEditor(false)} onSave={next => { setAvatar(next); setAvatarEditor(false); }} value={avatar} /> : null}
   </DialogContent></Dialog>;

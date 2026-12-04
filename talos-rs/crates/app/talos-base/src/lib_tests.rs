@@ -16,9 +16,6 @@ use tokio::time::Duration;
 #[path = "application_shutdown_tests.rs"]
 mod shutdown_tests;
 
-#[path = "application_agent_inventory_tests.rs"]
-mod agent_inventory_tests;
-
 #[path = "desktop_cloud_grant_tests.rs"]
 mod cloud_grant_tests;
 

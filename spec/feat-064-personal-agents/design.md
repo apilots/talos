@@ -51,18 +51,18 @@ not enter public product contracts.
 | Worker assignment and definition summaries | Worker facts, projected once per Computer and Agent | SQLite `agent_definition_observations` through Worker inventory synchronization |
 | Execution status, Sessions, history, approvals and output references | Worker execution owners | Existing canonical Talos storage |
 
-The Server enforces a single name for each managed Personal Agent across all
-Computers. It rejects a duplicate on create (including copy) before writing to
-the target Worker. Offline agents retain their names. Name checks are a management
-write concern; execution uses the immutable Agent reference.
+The Server checks names across Computers with the same owner. An ownerless
+embedded Computer has its own namespace. A managed Agent retains its name while
+offline. Name checks use the authorized target's ownership and the local
+directory, including pending writes. A conflicting claim never contacts another
+Computer. If a remote write has an unknown outcome, a snapshot from the same
+registration can confirm the name. A new registration's inventory can release
+an abandoned claim after the previous connection drains. Execution uses the
+immutable Agent reference.
 
-The Server checks active inventory and reserves an outgoing name in one SQLite
-transaction. Each Computer's inventory owner serializes management writes with
-its snapshots. A confirmed write publishes the committed name and clears the
-reservation atomically. An uncertain write keeps the reservation until a fresh
-snapshot settles it. The Worker takes that snapshot after earlier definition
-writes on its connection have finished, including writes whose replies were
-lost. A reconnect or a later claim for the same name can trigger reconciliation.
+The Server serializes management writes and inventory publication per Computer.
+WorkerDefinitions serializes local reads and changes with the Worker publication
+lock. The transport multiplexes calls independently of the definition API.
 
 Agent ID is generated once on creation. AgentRef contains Computer ID and Agent
 ID and is checked against the authenticated caller. Name has one writable source
@@ -111,8 +111,11 @@ The Worker commits the definition to YAML and returns its identity and revision.
 The management service writes that single observation and the caller's metadata in
 one local transaction. Other Agents on the Computer keep their current entries.
 Full snapshots and individual writes share the Computer's inventory owner.
-If the local save fails, the editor can retry the same definition or reload the
-latest metadata and revision before applying a different edit.
+Before forwarding an edit, the Server checks the expected metadata revision under
+the target Computer's guard. A stale edit returns Conflict without modifying Worker
+YAML. If the Worker has committed and saving metadata fails, retrying the same
+request uses the same Agent ID. A caller can read the current record after a lost
+reply. Create, update and delete failures use the ordinary API error response.
 
 The global list reads the management projection with Store filtering and cursor
 pagination. Reachability is overlaid from the existing authorized directory.

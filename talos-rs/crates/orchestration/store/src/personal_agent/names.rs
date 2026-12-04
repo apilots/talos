@@ -1,38 +1,39 @@
 use super::*;
 use talos_storage::StorageTransaction;
 
-/// Outcome of reserving a name before sending an executable definition write.
-#[derive(Debug, PartialEq, Eq)]
-pub enum AgentNameReservation {
-    Reserved,
-    Occupied,
-    /// Refresh this Computer's authoritative inventory before retrying the claim.
-    Pending {
-        node_id: String,
-    },
+/// Whether the current write may release its claim after a confirmed rejection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentNameClaim {
+    New,
+    Existing,
 }
 
 impl StorageAgentMetadataStore {
     /// Check committed observations and claim the name in one write transaction.
+    /// Remote Computers share a namespace with Computers of their registered owner.
+    /// An ownerless Computer has its own namespace. Callers must authorize the target.
     /// The caller owns the target Computer's inventory guard until publication or recovery.
-    pub async fn reserve_name(
-        &self,
-        target: &AgentRef,
-        name: &str,
-    ) -> TalosResult<AgentNameReservation> {
+    pub async fn reserve_name(&self, target: &AgentRef, name: &str) -> TalosResult<AgentNameClaim> {
         let name = name.trim();
         let mut transaction = self.storage.begin_transaction().await?;
         let conflicting = transaction
             .query(
-                "SELECT a.node_id, 1 AS observed
-                 FROM agent_definition_observations a JOIN agent_nodes n ON n.node_id=a.node_id
+                "WITH target AS (SELECT node_id, owner_user_id FROM agent_nodes WHERE node_id=?),
+                      domain AS (
+                          SELECT n.node_id FROM agent_nodes n CROSS JOIN target t
+                          WHERE n.node_id=t.node_id OR n.owner_user_id=t.owner_user_id
+                      )
+                 SELECT 1 AS occupied
+                 FROM agent_definition_observations a JOIN domain d ON d.node_id=a.node_id
                  WHERE a.retired=0 AND a.system=0 AND lower(a.name)=lower(?)
                    AND NOT (a.node_id=? AND a.agent_id=?)
                  UNION ALL
-                 SELECT node_id, 0 AS observed FROM agent_name_reservations
-                 WHERE name_key=lower(?) AND NOT (node_id=? AND agent_id=?)
-                 ORDER BY observed DESC LIMIT 1",
+                 SELECT 1 AS occupied
+                 FROM agent_name_reservations r JOIN domain d ON d.node_id=r.node_id
+                 WHERE r.name_key=lower(?) AND NOT (r.node_id=? AND r.agent_id=?)
+                 LIMIT 1",
                 &[
+                    &target.node_id,
                     name,
                     &target.node_id,
                     &target.agent_id,
@@ -42,54 +43,88 @@ impl StorageAgentMetadataStore {
                 ],
             )
             .await?;
-        if let Some(row) = conflicting.first() {
-            let result = if number(row, "observed")? == 1 {
-                AgentNameReservation::Occupied
-            } else {
-                AgentNameReservation::Pending {
-                    node_id: text(row, "node_id")?,
-                }
-            };
+        if !conflicting.is_empty() {
             transaction.rollback().await?;
-            return Ok(result);
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "An Agent with this name already exists in the Computer's ownership domain.",
+            ));
         }
-        transaction
+        let inserted = transaction
             .execute(
-                "INSERT INTO agent_name_reservations(name_key,node_id,agent_id)
-                 VALUES(lower(?),?,?) ON CONFLICT(name_key) DO NOTHING",
-                &[name, &target.node_id, &target.agent_id],
+                "INSERT INTO agent_name_reservations(name_key,node_id,agent_id,lease_token_hash)
+                 VALUES(lower(?),?,?,(SELECT lease_token_hash FROM agent_nodes WHERE node_id=?))
+                 ON CONFLICT(name_key,node_id,agent_id) DO NOTHING",
+                &[name, &target.node_id, &target.agent_id, &target.node_id],
             )
             .await?;
+        let claim = if inserted == 1 {
+            AgentNameClaim::New
+        } else {
+            transaction
+                .execute(
+                    "UPDATE agent_name_reservations
+                     SET lease_token_hash=(SELECT lease_token_hash FROM agent_nodes WHERE node_id=?)
+                     WHERE name_key=lower(?) AND node_id=? AND agent_id=?",
+                    &[&target.node_id, name, &target.node_id, &target.agent_id],
+                )
+                .await?;
+            AgentNameClaim::Existing
+        };
         transaction.commit().await?;
-        Ok(AgentNameReservation::Reserved)
+        Ok(claim)
     }
 
-    /// The caller has replaced inventory with a Worker snapshot taken after all
-    /// earlier definition writes for this Computer settled. Committed names now
-    /// live in the observation rows, and abandoned writes need no reservation.
+    /// Release a new claim after its Worker has confirmed rejection.
+    /// Callers retain the same Computer inventory guard as for reservation.
+    pub async fn release_name(&self, target: &AgentRef, name: &str) -> TalosResult<()> {
+        self.storage
+            .execute(
+                "DELETE FROM agent_name_reservations
+                 WHERE name_key=lower(?) AND node_id=? AND agent_id=?",
+                &[name.trim(), &target.node_id, &target.agent_id],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// A matching observation covers the name of a committed write. A replacement
+    /// Worker connection drains the earlier registration before sending inventory.
+    /// Embedded writes and snapshots serialize under the local inventory guard.
     pub(super) async fn reconcile_name_reservations(
         transaction: &mut dyn StorageTransaction,
         node_id: &str,
     ) -> TalosResult<()> {
         transaction
             .execute(
-                "DELETE FROM agent_name_reservations WHERE node_id=?",
+                "DELETE FROM agent_name_reservations AS r WHERE r.node_id=? AND (
+                     EXISTS (
+                         SELECT 1 FROM agent_nodes n WHERE n.node_id=r.node_id
+                           AND (n.mode='embedded' OR n.lease_token_hash IS NOT r.lease_token_hash)
+                     ) OR EXISTS (
+                         SELECT 1 FROM agent_definition_observations a
+                         WHERE a.node_id=r.node_id AND a.agent_id=r.agent_id
+                           AND a.retired=0 AND a.system=0 AND lower(a.name)=r.name_key
+                     )
+                 )",
                 &[node_id],
             )
             .await?;
         Ok(())
     }
 
-    /// Publish an individual confirmed mutation and clear its pending claims
-    /// in the same transaction. Other Agents' claims survive this publication.
-    pub(super) async fn clear_name_reservations(
+    /// Clear the name covered by a confirmed mutation in the same transaction.
+    /// Writes for other names may still be pending even for the same Agent.
+    pub(super) async fn clear_name_reservation(
         transaction: &mut dyn StorageTransaction,
         target: &AgentRef,
+        name: &str,
     ) -> TalosResult<()> {
         transaction
             .execute(
-                "DELETE FROM agent_name_reservations WHERE node_id=? AND agent_id=?",
-                &[&target.node_id, &target.agent_id],
+                "DELETE FROM agent_name_reservations
+                 WHERE name_key=lower(?) AND node_id=? AND agent_id=?",
+                &[name, &target.node_id, &target.agent_id],
             )
             .await?;
         Ok(())

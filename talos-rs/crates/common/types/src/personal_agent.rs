@@ -218,15 +218,12 @@ pub struct AgentDeleteRequest {
 #[ts(rename_all = "camelCase")]
 pub struct AgentDeleteResponse {
     pub agent_ref: AgentRef,
-    pub error: Option<talos_error::ApiError>,
 }
 
-/// Definition persistence has succeeded; metadata may be retried using the same Agent identity.
+/// The Worker definition and product metadata are both confirmed.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct AgentSaveResponse {
     pub agent: PersonalAgentInfo,
-    /// An incomplete coordinated write retains the committed identity for safe retry.
-    pub error: Option<talos_error::ApiError>,
 }

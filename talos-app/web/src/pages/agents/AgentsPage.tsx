@@ -91,8 +91,7 @@ function DeleteDialog({ agent, onClose, onDeleted, fallback }: { agent: AppProto
   const cache = useQueryClient();
   const restore = useDialogFocusReturn(fallback);
   const remove = useMutation({ mutationFn: async () => {
-    const result = await (await getTalosClient({ service: "server" })).agents.delete({ agentRef: agent.summary.agentRef, expectedDefinitionRevision: agent.definition.definitionRevision });
-    if (result.error) throw new TalosApiError(result.error);
+    await (await getTalosClient({ service: "server" })).agents.delete({ agentRef: agent.summary.agentRef, expectedDefinitionRevision: agent.definition.definitionRevision });
   }, onSuccess: () => { void cache.invalidateQueries({ queryKey: ["talos", scope, "agents"] }); void cache.invalidateQueries({ queryKey: ["talos", scope, "agent-summary"] }); onDeleted(); } });
   return <AlertDialog open onOpenChange={open => { if (!open && !remove.isPending) onClose(); }}><AlertDialogContent onCloseAutoFocus={restore}><AlertDialogTitle>{t("deleteTitle", { name: agent.summary.name })}</AlertDialogTitle><AlertDialogDescription>{t("deleteDescription")}</AlertDialogDescription>{remove.error ? <p role="alert" className="text-sm text-danger">{userVisibleErrorMessage(remove.error, t("deleteFailed"))}</p> : null}<div className="mt-5 flex justify-end gap-2"><AlertDialogCancel disabled={remove.isPending} onClick={onClose}>{t("cancel")}</AlertDialogCancel><Button disabled={remove.isPending} onClick={() => remove.mutate()} variant="danger">{t("delete")}</Button></div></AlertDialogContent></AlertDialog>;
 }

@@ -70,3 +70,27 @@ null semantics. This does not alter ModelSelection or migrate stored receipts.
 using definition creation time for Agents without a conversation. Definition
 reads and saves return null activity and do not read execution history. This
 is a read projection, not another persisted activity log or Worker polling API.
+
+### Personal Agent writes and recovery
+
+`agent/create` and `agent/update` return an Agent after the Worker definition
+and the Server metadata are both confirmed. `agent/delete` returns the deleted
+identity after the Server retires the confirmed Worker deletion. Failures use
+the standard API error envelope. Clients consuming the earlier development
+response must remove their checks for a nested error field.
+
+The Server checks the caller's metadata revision under the Computer's
+inventory guard before reserving the name or mutating the Worker definition.
+An omitted or null `expectedMetadataRevision` requires that the caller has
+no metadata record for the Agent. A stale metadata revision returns
+`conflict` before either write.
+
+A lost reply or storage failure can leave the outcome unknown because the
+Worker publishes its YAML separately from the Server's metadata transaction.
+Keep the same Computer and Agent ID when retrying a create. Retry with the
+original fields and revisions. When only the Worker write succeeded, the
+identical Worker request reuses the committed definition and the Server can
+complete its write. If the retry conflicts, use `agent/read` on the same
+identity to confirm the current definition and metadata before submitting
+any new changes. An identical delete can finish retiring the catalog entry
+after the Worker definition has already been removed.

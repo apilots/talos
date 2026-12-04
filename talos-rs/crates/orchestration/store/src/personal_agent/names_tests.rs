@@ -3,12 +3,7 @@ use crate::node::{AgentNodeStore, CreateNodeParams, DatabaseAgentNodeStore};
 use agent_protocol::{AgentDefinitionObservation, NodeMode};
 use talos_storage::SqliteStorage;
 
-async fn setup() -> (
-    Arc<SqliteStorage>,
-    StorageAgentMetadataStore,
-    AgentRef,
-    AgentRef,
-) {
+async fn setup() -> (Arc<SqliteStorage>, StorageAgentMetadataStore) {
     let storage = Arc::new(
         SqliteStorage::new_with_max_connections(":memory:", 1)
             .await
@@ -17,11 +12,16 @@ async fn setup() -> (
     crate::migration::run_migrations(storage.pool(), &crate::migration::test_migrations_dir())
         .await
         .unwrap();
-    for node_id in ["node-a", "node-b"] {
-        DatabaseAgentNodeStore::new(storage.as_ref())
+    let nodes = DatabaseAgentNodeStore::new(storage.as_ref());
+    for (node_id, owner_id) in [
+        ("node-a", "owner"),
+        ("node-b", "owner"),
+        ("node-c", "other-owner"),
+    ] {
+        nodes
             .create(CreateNodeParams {
                 node_id: node_id.into(),
-                owner_user_id: Some("owner".into()),
+                owner_user_id: Some(owner_id.into()),
                 display_name: "Worker".into(),
                 mode: NodeMode::Remote,
                 endpoint: None,
@@ -32,85 +32,105 @@ async fn setup() -> (
             .await
             .unwrap();
     }
-    let first = AgentRef {
-        node_id: "node-a".into(),
-        agent_id: "agent-a".into(),
-    };
-    let second = AgentRef {
-        node_id: "node-b".into(),
-        agent_id: "agent-b".into(),
-    };
-    (
-        storage.clone(),
-        StorageAgentMetadataStore::new(storage),
-        first,
-        second,
-    )
+    nodes
+        .upsert_embedded(talos_types::NodeStatus::Enabled, 10)
+        .await
+        .unwrap();
+    let store = StorageAgentMetadataStore::new(storage.clone());
+    (storage, store)
+}
+
+fn agent(node_id: &str, agent_id: &str) -> AgentRef {
+    AgentRef {
+        node_id: node_id.into(),
+        agent_id: agent_id.into(),
+    }
 }
 
 #[tokio::test]
-async fn concurrent_names_are_unique_across_computers() {
-    let (_, store, first, second) = setup().await;
+async fn concurrent_names_are_unique_across_computers_of_the_same_owner() {
+    let (storage, store) = setup().await;
+    let first = agent("node-a", "agent-a");
+    let second = agent("node-b", "agent-b");
     let (left, right) = tokio::join!(
         store.reserve_name(&first, "Reviewer"),
         store.reserve_name(&second, " reviewer "),
     );
-    let (winner, loser) = match (left.unwrap(), right.unwrap()) {
-        (AgentNameReservation::Reserved, AgentNameReservation::Pending { node_id }) => {
-            assert_eq!(node_id, first.node_id);
-            (first, second)
-        }
-        (AgentNameReservation::Pending { node_id }, AgentNameReservation::Reserved) => {
-            assert_eq!(node_id, second.node_id);
-            (second, first)
-        }
+    let (winner, loser, error) = match (left, right) {
+        (Ok(AgentNameClaim::New), Err(error)) => (first, second, error),
+        (Err(error), Ok(AgentNameClaim::New)) => (second, first, error),
         other => panic!("expected one successful reservation, got {other:?}"),
     };
+    assert_eq!(error.error_code(), ErrorCode::Conflict);
+
+    store.observe(&winner.node_id, &[]).await.unwrap();
+    let error = store.reserve_name(&loser, "Reviewer").await.unwrap_err();
+    assert_eq!(error.error_code(), ErrorCode::Conflict);
+
+    storage
+        .execute(
+            "UPDATE agent_nodes SET lease_token_hash=zeroblob(32), lease_expires_at=20 WHERE node_id=?",
+            &[&winner.node_id],
+        )
+        .await
+        .unwrap();
     store.observe(&winner.node_id, &[]).await.unwrap();
     assert_eq!(
         store.reserve_name(&loser, "Reviewer").await.unwrap(),
-        AgentNameReservation::Reserved
+        AgentNameClaim::New
     );
 }
 
 #[tokio::test]
+async fn pending_and_committed_names_are_isolated_by_computer_owner() {
+    let (_, store) = setup().await;
+    let original = agent("node-a", "agent-a");
+    let other_owner = agent("node-c", "agent-b");
+    let embedded = agent("embedded", "agent-c");
+    store.reserve_name(&original, "Reviewer").await.unwrap();
+    store.reserve_name(&other_owner, "Reviewer").await.unwrap();
+    store.reserve_name(&embedded, "Reviewer").await.unwrap();
+
+    let same_embedded = agent("embedded", "agent-d");
+    let error = store
+        .reserve_name(&same_embedded, "Reviewer")
+        .await
+        .unwrap_err();
+    assert_eq!(error.error_code(), ErrorCode::Conflict);
+
+    store
+        .observe(&original.node_id, &[definition(&original, "Planner", 1)])
+        .await
+        .unwrap();
+    store.reserve_name(&other_owner, "Planner").await.unwrap();
+    store.reserve_name(&embedded, "Planner").await.unwrap();
+    let same_owner = agent("node-b", "agent-e");
+    let error = store
+        .reserve_name(&same_owner, "Planner")
+        .await
+        .unwrap_err();
+    assert_eq!(error.error_code(), ErrorCode::Conflict);
+}
+
+#[tokio::test]
 async fn observation_keeps_committed_names_occupied_until_rename_or_computer_removal() {
-    let (storage, store, original, other) = setup().await;
-    let mut definition = AgentDefinitionObservation {
-        agent_id: original.agent_id.clone(),
-        conversation_session_id: None,
-        name: "Old name".into(),
-        enabled: true,
-        provider_kind: AgentProviderKind::Kernel,
-        definition_revision: 1,
-        system: false,
-    };
+    let (storage, store) = setup().await;
+    let original = agent("node-a", "agent-a");
+    let other = agent("node-b", "agent-b");
     store
-        .observe(&original.node_id, &[definition.clone()])
+        .observe(&original.node_id, &[definition(&original, "Old name", 1)])
         .await
         .unwrap();
-    assert_eq!(
-        store.reserve_name(&original, "New name").await.unwrap(),
-        AgentNameReservation::Reserved
-    );
-    assert_eq!(
-        store.reserve_name(&other, "Old name").await.unwrap(),
-        AgentNameReservation::Occupied
-    );
-    definition.name = "New name".into();
-    definition.definition_revision = 2;
+    store.reserve_name(&original, "New name").await.unwrap();
+    let error = store.reserve_name(&other, "Old name").await.unwrap_err();
+    assert_eq!(error.error_code(), ErrorCode::Conflict);
     store
-        .observe(&original.node_id, &[definition])
+        .observe(&original.node_id, &[definition(&original, "New name", 2)])
         .await
         .unwrap();
-    assert_eq!(
-        store.reserve_name(&other, "Old name").await.unwrap(),
-        AgentNameReservation::Reserved
-    );
-    assert_eq!(
-        store.reserve_name(&other, "New name").await.unwrap(),
-        AgentNameReservation::Occupied
-    );
+    store.reserve_name(&other, "Old name").await.unwrap();
+    let error = store.reserve_name(&other, "New name").await.unwrap_err();
+    assert_eq!(error.error_code(), ErrorCode::Conflict);
     storage
         .execute(
             "DELETE FROM agent_nodes WHERE node_id=?",
@@ -118,8 +138,17 @@ async fn observation_keeps_committed_names_occupied_until_rename_or_computer_rem
         )
         .await
         .unwrap();
-    assert_eq!(
-        store.reserve_name(&other, "New name").await.unwrap(),
-        AgentNameReservation::Reserved
-    );
+    store.reserve_name(&other, "New name").await.unwrap();
+}
+
+fn definition(agent: &AgentRef, name: &str, revision: u64) -> AgentDefinitionObservation {
+    AgentDefinitionObservation {
+        agent_id: agent.agent_id.clone(),
+        conversation_session_id: None,
+        name: name.into(),
+        enabled: true,
+        provider_kind: AgentProviderKind::Kernel,
+        definition_revision: revision,
+        system: false,
+    }
 }

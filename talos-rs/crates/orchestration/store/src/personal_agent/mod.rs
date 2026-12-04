@@ -31,7 +31,7 @@ pub use catalog::{AgentCatalogCursor, AgentCatalogPage, AgentCatalogParams};
 #[path = "names_tests.rs"]
 mod name_tests;
 mod names;
-pub use names::AgentNameReservation;
+pub use names::AgentNameClaim;
 
 pub struct StorageAgentMetadataStore {
     storage: Arc<dyn Storage>,
@@ -114,7 +114,7 @@ impl StorageAgentMetadataStore {
         }
         let current =
             current.ok_or_else(|| TalosError::internal("Saved Agent metadata is missing."))?;
-        Self::clear_name_reservations(transaction.as_mut(), target).await?;
+        Self::clear_name_reservation(transaction.as_mut(), target, &definition.name).await?;
         transaction.commit().await?;
         Ok(current)
     }
@@ -128,7 +128,6 @@ impl StorageAgentMetadataStore {
                 &[&target.node_id, &target.agent_id],
             )
             .await?;
-        Self::clear_name_reservations(transaction.as_mut(), target).await?;
         transaction.commit().await
     }
 
