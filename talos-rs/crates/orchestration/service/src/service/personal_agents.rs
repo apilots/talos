@@ -91,12 +91,13 @@ impl TalosService {
             .map(|record| record.metadata);
         Ok(agent_info(request.agent_ref, definition, metadata))
     }
+    /// Returns the confirmed Worker definition and product metadata.
     /// Retry uncertain creates with the same immutable Agent ID.
     pub async fn create_agent(
         &self,
         actor: &Actor,
         request: AgentCreateRequest,
-    ) -> TalosResult<AgentSaveResponse> {
+    ) -> TalosResult<PersonalAgentInfo> {
         let local = self.agent_target(actor, &request.agent_ref).await?;
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
@@ -134,15 +135,14 @@ impl TalosService {
                 request.model_selection,
             )
             .await?;
-        Ok(AgentSaveResponse {
-            agent: agent_info(request.agent_ref, definition, Some(metadata)),
-        })
+        Ok(agent_info(request.agent_ref, definition, Some(metadata)))
     }
+    /// Returns the confirmed Worker definition and product metadata.
     pub async fn update_agent(
         &self,
         actor: &Actor,
         request: AgentUpdateRequest,
-    ) -> TalosResult<AgentSaveResponse> {
+    ) -> TalosResult<PersonalAgentInfo> {
         let local = self.agent_target(actor, &request.agent_ref).await?;
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
@@ -180,9 +180,7 @@ impl TalosService {
                 request.model_selection,
             )
             .await?;
-        Ok(AgentSaveResponse {
-            agent: agent_info(request.agent_ref, definition, Some(metadata)),
-        })
+        Ok(agent_info(request.agent_ref, definition, Some(metadata)))
     }
     // The Computer guard serializes this preflight with catalog publication.
     async fn check_agent_metadata_revision(

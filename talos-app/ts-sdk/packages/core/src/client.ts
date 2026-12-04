@@ -532,11 +532,11 @@ export class TalosClient {
       const scoped = this.forComputer(request.agentRef.nodeId);
       return scoped.http.request(scoped.url(`/v1/agents/${encodeURIComponent(request.agentRef.agentId)}?nodeId=${encodeURIComponent(request.agentRef.nodeId)}`));
     },
-    create: (request: TrajectoryAPI.AgentCreateRequest): Promise<TrajectoryAPI.AgentSaveResponse> => {
+    create: (request: TrajectoryAPI.AgentCreateRequest): Promise<TrajectoryAPI.PersonalAgentInfo> => {
       const scoped = this.forComputer(request.agentRef.nodeId);
       return scoped.http.request(scoped.url(`/v1/agents`), { method: "POST", body: JSON.stringify(request) });
     },
-    update: (request: TrajectoryAPI.AgentUpdateRequest): Promise<TrajectoryAPI.AgentSaveResponse> => {
+    update: (request: TrajectoryAPI.AgentUpdateRequest): Promise<TrajectoryAPI.PersonalAgentInfo> => {
       const scoped = this.forComputer(request.agentRef.nodeId);
       return scoped.http.request(scoped.url(`/v1/agents/${encodeURIComponent(request.agentRef.agentId)}`), { method: "PUT", body: JSON.stringify(request) });
     },

@@ -73,11 +73,13 @@ is a read projection, not another persisted activity log or Worker polling API.
 
 ### Personal Agent writes and recovery
 
-`agent/create` and `agent/update` return an Agent after the Worker definition
-and the Server metadata are both confirmed. `agent/delete` returns the deleted
-identity after the Server retires the confirmed Worker deletion. Failures use
-the standard API error envelope. Clients consuming the earlier development
-response must remove their checks for a nested error field.
+`agent/create` and `agent/update` return `PersonalAgentInfo` after the Worker
+definition and the Server metadata are both confirmed. Read `summary` and
+`definition` under JSON-RPC `result.data` or HTTP `data`. Clients
+consuming the earlier development response must remove the intermediate
+`agent` lookup. `agent/delete` returns the deleted identity after the Server
+retires the confirmed Worker deletion. Failures use the standard API error
+envelope.
 
 The Server checks the caller's metadata revision under the Computer's
 inventory guard before reserving the name or mutating the Worker definition.

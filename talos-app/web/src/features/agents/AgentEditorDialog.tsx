@@ -55,10 +55,9 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
     mutationFn: async () => {
       const api = (await getTalosClient({ service: "server" })).agents;
       const fields = { agentRef: { nodeId, agentId: id }, name: name.trim(), enabled: initial?.definition.enabled ?? true, description: initial?.definition.description ?? "", instructions, avatar, modelSelection: modelSelectionForRef(catalog.data?.models, model, effort) ?? null };
-      const result = editing
-        ? await api.update({ ...fields, expectedDefinitionRevision: editing.definition.definitionRevision, expectedMetadataRevision: editing.summary.metadata?.metadataRevision ?? null })
-        : await api.create({ ...fields, providerKind: provider });
-      return result.agent;
+      return editing
+        ? api.update({ ...fields, expectedDefinitionRevision: editing.definition.definitionRevision, expectedMetadataRevision: editing.summary.metadata?.metadataRevision ?? null })
+        : api.create({ ...fields, providerKind: provider });
     },
     onSettled: () => {
       void cache.invalidateQueries({ queryKey: ["talos", scope, "agents"] });

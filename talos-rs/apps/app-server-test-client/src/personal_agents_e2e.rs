@@ -38,21 +38,19 @@ pub(crate) async fn run(binary: &str) -> Result<()> {
         }),
     )
     .await?;
-    let saved = &created["agent"];
-    let session = saved["summary"]["conversationSessionId"]
+    let session = created["summary"]["conversationSessionId"]
         .as_str()
         .with_context(|| format!("fixed Session ID missing from {created}"))?;
     ensure!(!session.is_empty(), "Agent did not receive a fixed Session");
     let mut edit = json!({
-        "agentRef":target, "expectedDefinitionRevision":saved["definition"]["definitionRevision"],
-        "expectedMetadataRevision":saved["summary"]["metadata"]["metadataRevision"],
+        "agentRef":target, "expectedDefinitionRevision":created["definition"]["definitionRevision"],
+        "expectedMetadataRevision":created["summary"]["metadata"]["metadataRevision"],
         "name":"Updated bot", "enabled":true, "description":"", "instructions":"Use evidence.",
         "avatar":{"type":"preset", "shape":"clover", "color":"blue"}, "modelSelection":null
     });
     let updated = request(&mut input, &mut output, 3, "agent/update", edit.clone()).await?;
     // A second editor knows the current Worker revision but has stale presentation metadata.
-    edit["expectedDefinitionRevision"] =
-        updated["agent"]["definition"]["definitionRevision"].clone();
+    edit["expectedDefinitionRevision"] = updated["definition"]["definitionRevision"].clone();
     edit["instructions"] = json!("Stale edit");
     let error = request(&mut input, &mut output, 8, "agent/update", edit)
         .await
@@ -72,7 +70,7 @@ pub(crate) async fn run(binary: &str) -> Result<()> {
     )
     .await?;
     ensure!(
-        read == updated["agent"],
+        read == updated,
         "updated definition and metadata did not round trip"
     );
     ensure!(

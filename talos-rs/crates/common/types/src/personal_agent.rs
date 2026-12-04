@@ -219,11 +219,3 @@ pub struct AgentDeleteRequest {
 pub struct AgentDeleteResponse {
     pub agent_ref: AgentRef,
 }
-
-/// The Worker definition and product metadata are both confirmed.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[ts(rename_all = "camelCase")]
-pub struct AgentSaveResponse {
-    pub agent: PersonalAgentInfo,
-}

@@ -19,8 +19,8 @@ mod forwarding;
 gateway_implementation! {
     list_agents(AgentListRequest) -> AgentListResponse;
     read_agent(AgentReadRequest) -> PersonalAgentInfo;
-    create_agent(AgentCreateRequest) -> AgentSaveResponse;
-    update_agent(AgentUpdateRequest) -> AgentSaveResponse;
+    create_agent(AgentCreateRequest) -> PersonalAgentInfo;
+    update_agent(AgentUpdateRequest) -> PersonalAgentInfo;
     delete_agent(AgentDeleteRequest) -> AgentDeleteResponse;
     list_computers(ComputerListRequest) -> ComputerListResponse;
     read_computer(GetNodeRequest) -> NodeInfo;

@@ -65,13 +65,13 @@ pub trait Gateway: Send + Sync {
         &self,
         actor: &Actor,
         request: talos_types::AgentCreateRequest,
-    ) -> TalosResult<talos_types::AgentSaveResponse>;
+    ) -> TalosResult<talos_types::PersonalAgentInfo>;
 
     async fn update_agent(
         &self,
         actor: &Actor,
         request: talos_types::AgentUpdateRequest,
-    ) -> TalosResult<talos_types::AgentSaveResponse>;
+    ) -> TalosResult<talos_types::PersonalAgentInfo>;
 
     async fn delete_agent(
         &self,

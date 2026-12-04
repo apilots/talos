@@ -1548,19 +1548,6 @@
         }
       ]
     },
-    "AgentSaveResponse": {
-      "additionalProperties": false,
-      "description": "The Worker definition and product metadata are both confirmed.",
-      "properties": {
-        "agent": {
-          "$ref": "#/definitions/PersonalAgentInfo"
-        }
-      },
-      "required": [
-        "agent"
-      ],
-      "type": "object"
-    },
     "AgentStopReason": {
       "description": "Provider-neutral successful stop reason.",
       "enum": [
@@ -17692,9 +17679,6 @@
     "agent_list_response": {
       "$ref": "#/definitions/AgentListResponse"
     },
-    "agent_save_response": {
-      "$ref": "#/definitions/AgentSaveResponse"
-    },
     "auth_logout_response": {
       "$ref": "#/definitions/AuthLogoutResponse"
     },
@@ -18041,7 +18025,6 @@
   "required": [
     "agent_delete_response",
     "agent_list_response",
-    "agent_save_response",
     "auth_logout_response",
     "auth_session_clear_response",
     "auth_session_read_response",

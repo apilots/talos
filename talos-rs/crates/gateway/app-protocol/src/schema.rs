@@ -30,7 +30,6 @@ pub fn json_value_schema(_generator: &mut schemars::gen::SchemaGenerator) -> Sch
 pub struct AppProtocolSchemaRoot {
     pub agent_list_response: talos_types::AgentListResponse,
     pub personal_agent_info: talos_types::PersonalAgentInfo,
-    pub agent_save_response: talos_types::AgentSaveResponse,
     pub agent_delete_response: talos_types::AgentDeleteResponse,
 
     pub jsonrpc_message: JsonRpcMessage,
@@ -224,7 +223,6 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::AgentUpdateRequest>());
     output.push_str(&export::<talos_types::AgentDeleteRequest>());
     output.push_str(&export::<talos_types::AgentDeleteResponse>());
-    output.push_str(&export::<talos_types::AgentSaveResponse>());
     output.push_str(&export::<talos_types::SessionInfo>());
     output.push_str(&export::<talos_types::SessionUsage>());
     output.push_str(&export::<talos_types::ContextUsage>());

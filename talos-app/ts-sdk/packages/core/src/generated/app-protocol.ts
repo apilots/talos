@@ -146,8 +146,6 @@ export type AgentDeleteRequest = { agentRef: AgentRef, expectedDefinitionRevisio
 
 export type AgentDeleteResponse = { agentRef: AgentRef, };
 
-export type AgentSaveResponse = { agent: PersonalAgentInfo, };
-
 export type SessionInfo = { agentId: string, nodeId: string, id: string, sessionKind: "standard" | "talo", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode: UserPermissionMode, effectiveMode: UserPermissionMode, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
 
 export type SessionUsage = { tokens: TokenUsage, context: ContextUsage | null, };

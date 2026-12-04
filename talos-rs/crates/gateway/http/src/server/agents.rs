@@ -67,7 +67,7 @@ async fn create(
     State(state): State<Arc<HttpApiState>>,
     Extension(identity): Extension<RequestIdentity>,
     ProductJson(request): ProductJson<AgentCreateRequest>,
-) -> Result<JsonResponse<AgentSaveResponse>, ApiError> {
+) -> Result<JsonResponse<PersonalAgentInfo>, ApiError> {
     state
         .gateway
         .create_agent(&shared_actor(&identity), request)
@@ -80,7 +80,7 @@ async fn update(
     Extension(identity): Extension<RequestIdentity>,
     Path(agent_id): Path<String>,
     ProductJson(request): ProductJson<AgentUpdateRequest>,
-) -> Result<JsonResponse<AgentSaveResponse>, ApiError> {
+) -> Result<JsonResponse<PersonalAgentInfo>, ApiError> {
     require_path(&agent_id, &request.agent_ref)?;
     state
         .gateway
