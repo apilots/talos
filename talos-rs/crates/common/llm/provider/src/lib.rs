@@ -5,7 +5,11 @@ mod attachment;
 mod error;
 pub use error::{http_rejection_error, http_request_id, http_response_error, transport_error};
 mod http;
-pub use http::{ProviderHttpClients, ProviderHttpTimeouts};
+pub use http::{
+    read_model_response_json, ModelHttpContext, ModelHttpRequest, ProviderHttpClients,
+    ProviderHttpTimeouts,
+};
+pub use talos_types::LlmProtocol;
 mod message;
 pub mod protocols;
 mod router;

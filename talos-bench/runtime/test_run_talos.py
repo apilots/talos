@@ -57,6 +57,36 @@ class ProviderRetryEvidenceTests(unittest.TestCase):
             self.assertEqual(record, [{"timestamp": event["timestamp"], **{
                 k: v for k, v in fields.items() if k not in ("event", "message")}}])
 
+    def test_shared_http_attempts_keep_retry_and_body_failure_distinct(self):
+        with TemporaryDirectory() as directory:
+            logs = Path(directory)
+            private = logs / "provider-logs"
+            private.mkdir()
+            common = {"provider": "openai", "model": "wire-model", "protocol": "responses",
+                      "max_attempts": 6}
+            records = [
+                {**common, "event": "http_rejection", "attempt": 1, "elapsed_ms": 10,
+                 "http_status": 503, "upstream_request_id": "rate-1", "will_retry": True},
+                {**common, "event": "response_body_failure", "attempt": 2, "elapsed_ms": 1000,
+                 "http_status": 200, "upstream_request_id": "accepted-2", "failure": "timeout",
+                 "response_headers_ms": 15, "response_secs": 1, "stream": False,
+                 "will_retry": False},
+            ]
+            (private / "talos.log").write_text("".join(
+                json.dumps({"target": "talos_llm_provider::http",
+                            "timestamp": f"2026-12-04T00:00:0{index}Z", "fields": fields}) + "\n"
+                for index, fields in enumerate(records)
+            ))
+            self.assertEqual(capture_provider_http_failures(None, logs), 1)
+            observed = json.loads((logs / "provider-http-failures.json").read_text())
+            expected = [
+                {"timestamp": f"2026-12-04T00:00:0{index}Z",
+                 **{key: value for key, value in fields.items() if key != "event"}}
+                for index, fields in enumerate(records)
+            ]
+            expected[1]["phase"] = "body"
+            self.assertEqual(observed, expected)
+
     def test_retains_retries_and_terminal_failures_without_remote_text(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)

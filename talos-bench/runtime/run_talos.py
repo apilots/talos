@@ -185,26 +185,27 @@ def capture_provider_http_failures(home, logs):
                     record[name] = fields[name]
             if isinstance(fields.get("stream"), bool):
                 record["stream"] = fields["stream"]
-            if fields.get("event") == "http_rejection":
+            event_type = fields.get("event")
+            if event_type == "http_rejection":
                 status, will_retry = fields.get("http_status"), fields.get("will_retry")
                 if type(status) is not int or not 100 <= status <= 599 or type(will_retry) is not bool:
                     continue
                 if will_retry and (attempt >= maximum or status not in (502, 503, 504)):
                     continue
                 record.update(http_status=status, will_retry=will_retry)
-            elif fields.get("event") in ("transport_failure", "stream_failure"):
+            elif event_type in ("transport_failure", "response_body_failure", "stream_failure"):
                 failure = fields.get("failure")
                 if failure not in ("timeout", "connection", "transport"):
                     continue
                 record.update(failure=failure, will_retry=False)
-                if fields.get("event") == "stream_failure":
-                    record["phase"] = "stream"
+                if event_type != "transport_failure":
+                    record["phase"] = "stream" if event_type == "stream_failure" else "body"
                     if type(fields.get("http_status")) is int and 100 <= fields["http_status"] <= 599:
                         record["http_status"] = fields["http_status"]
             else:
                 continue
             for name in ("response_headers_ms", "first_byte_ms", "last_byte_ms", "idle_ms",
-                         "received_bytes", "connect_secs", "stream_idle_secs", "stream_total_secs"):
+                         "received_bytes", "connect_secs", "response_secs", "stream_idle_secs", "stream_total_secs"):
                 if type(fields.get(name)) is int and fields[name] >= 0:
                     record[name] = fields[name]
             if fields.get("phase") in ("send", "stream"):

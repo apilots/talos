@@ -227,13 +227,34 @@ async fn native_connections_allow_progress_beyond_nonstream_deadline() {
     }
 }
 
-#[tokio::test]
-async fn native_connections_keep_request_body_and_idle_timeouts_typed() {
-    for &(provider, protocol) in NATIVE_CONNECTIONS {
-        for (header_delay, stream) in [
-            (Duration::from_secs(2), false),
-            (Duration::ZERO, false),
-            (Duration::ZERO, true),
+fn capture_model_http_log() -> (tempfile::NamedTempFile, tracing::subscriber::DefaultGuard) {
+    let log = tempfile::NamedTempFile::new().unwrap();
+    let guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .json()
+            .with_writer(log.reopen().unwrap())
+            .finish(),
+    );
+    (log, guard)
+}
+
+fn model_http_events(raw: &str) -> Vec<serde_json::Value> {
+    raw.lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|record| record["target"] == "talos_llm_provider::http")
+        .map(|mut record| record["fields"].take())
+        .collect()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_connections_report_request_body_and_idle_timeouts() {
+    let (log, _guard) = capture_model_http_log();
+    let mut expected = Vec::new();
+    for &(provider_name, protocol) in NATIVE_CONNECTIONS {
+        for (event, header_delay, stream) in [
+            ("transport_failure", Duration::from_secs(2), false),
+            ("response_body_failure", Duration::ZERO, false),
+            ("stream_failure", Duration::ZERO, true),
         ] {
             let (url, task) = serve_response(
                 "200 OK",
@@ -242,9 +263,9 @@ async fn native_connections_keep_request_body_and_idle_timeouts_typed() {
                 vec![(Duration::from_secs(2), "{}")],
             )
             .await;
-            let config = native_config(provider, protocol, &url);
+            let config = native_config(provider_name, protocol, &url);
             let provider = crate::create_llm_provider(&config).unwrap();
-            let request = ChatRequest::new_user("hello", "model");
+            let request = ChatRequest::new_user("loopback-only-prompt", "model");
             let error = tokio::time::timeout(Duration::from_secs(3), async {
                 if stream {
                     provider
@@ -263,12 +284,28 @@ async fn native_connections_keep_request_body_and_idle_timeouts_typed() {
             .unwrap();
             assert_eq!(error.error_code(), talos_error::ErrorCode::Timeout);
             task.abort();
+            expected.push((provider_name, protocol, event, stream));
         }
     }
+    let raw = std::fs::read_to_string(log.path()).unwrap();
+    let events = model_http_events(&raw);
+    assert_eq!(events.len(), expected.len(), "{raw}");
+    for (fields, (provider, protocol, event, stream)) in events.iter().zip(expected) {
+        assert_eq!(fields["provider"], provider);
+        assert_eq!(fields["model"], "model");
+        assert_eq!(fields["protocol"], protocol);
+        assert_eq!(fields["event"], event);
+        assert_eq!(fields["stream"], stream);
+        assert_eq!(fields["failure"], "timeout");
+        assert_eq!(fields["will_retry"], false);
+    }
+    assert!(!raw.contains("127.0.0.1"));
+    assert!(!raw.contains("loopback-only-key") && !raw.contains("loopback-only-prompt"));
 }
 
-#[tokio::test]
-async fn native_connections_classify_upstream_http_rejections() {
+#[tokio::test(flavor = "current_thread")]
+async fn native_connections_log_rejections_without_replacing_typed_errors() {
+    let (log, _guard) = capture_model_http_log();
     for &(provider, protocol) in NATIVE_CONNECTIONS {
         let (url, task) = serve_response("400 Bad Request", "application/json", Duration::ZERO, vec![
             (Duration::ZERO, r#"{"error":{"code":"context_length_exceeded","message":"private upstream detail"}}"#),
@@ -285,6 +322,76 @@ async fn native_connections_classify_upstream_http_rejections() {
         );
         task.await.unwrap();
     }
+    let raw = std::fs::read_to_string(log.path()).unwrap();
+    assert!(!raw.contains("private upstream detail"));
+    let events = model_http_events(&raw);
+    assert_eq!(events.len(), NATIVE_CONNECTIONS.len(), "{raw}");
+    for (fields, &(provider, protocol)) in events.iter().zip(NATIVE_CONNECTIONS) {
+        assert_eq!(fields["event"], "http_rejection");
+        assert_eq!(fields["provider"], provider);
+        assert_eq!(fields["protocol"], protocol);
+        assert_eq!(fields["http_status"], 400);
+        assert_eq!(fields["will_retry"], false);
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn openai_keeps_retry_attempt_identity_when_the_accepted_stream_stalls() {
+    let (log, _guard) = capture_model_http_log();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    const PARTIAL: &str = "data: {";
+    let server = tokio::spawn(async move {
+        let retry_request = {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let request = read_request(&mut socket).await.1;
+            socket.write_all(b"HTTP/1.1 503 Service Unavailable\r\ncontent-length: 2\r\nx-request-id: retry-503\r\nconnection: close\r\n\r\n{}").await.unwrap();
+            request
+        };
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let accepted_request = read_request(&mut socket).await.1;
+        assert_eq!(retry_request, accepted_request);
+        assert_eq!(accepted_request["model"], "wire-model");
+        socket.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nrequest-id: accepted-200\r\nconnection: close\r\n\r\n{PARTIAL}").as_bytes()).await.unwrap();
+        let _ = socket.read(&mut [0]).await;
+    });
+    let config = native_config("openai", "responses", &url);
+    let provider = crate::create_llm_provider(&config).unwrap();
+    let mut stream = provider
+        .stream_model_blocks(ChatRequest::new_user("hello", "wire-model"))
+        .await
+        .unwrap();
+    assert_eq!(
+        stream.next().await.unwrap().unwrap_err().error_code(),
+        talos_error::ErrorCode::Timeout
+    );
+    assert!(stream.next().await.is_none());
+    tokio::time::timeout(Duration::from_secs(2), server)
+        .await
+        .unwrap()
+        .unwrap();
+    let raw = std::fs::read_to_string(log.path()).unwrap();
+    let events = model_http_events(&raw);
+    assert_eq!(events.len(), 2, "{raw}");
+    for (index, (event, id, status, will_retry)) in [
+        ("http_rejection", "retry-503", 503, true),
+        ("stream_failure", "accepted-200", 200, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fields = &events[index];
+        assert_eq!(fields["provider"], "openai");
+        assert_eq!(fields["model"], "wire-model");
+        assert_eq!(fields["protocol"], "responses");
+        assert_eq!(fields["attempt"], index + 1);
+        assert_eq!(fields["max_attempts"], 6);
+        assert_eq!(fields["event"], event);
+        assert_eq!(fields["upstream_request_id"], id);
+        assert_eq!(fields["http_status"], status);
+        assert_eq!(fields["will_retry"], will_retry);
+    }
+    assert_eq!(events[1]["received_bytes"], PARTIAL.len());
 }
 
 #[tokio::test]

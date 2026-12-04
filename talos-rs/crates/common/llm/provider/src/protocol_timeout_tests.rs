@@ -68,29 +68,33 @@ fn short_timeouts() -> ProviderHttpTimeouts {
     }
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn idle_failure_logs_received_bytes_deadlines_and_request_identity() {
-    use std::io::Write;
-    use std::sync::{Arc, Mutex};
+#[derive(Clone, Default)]
+struct LogBytes(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
 
-    #[derive(Clone)]
-    struct LogBytes(Arc<Mutex<Vec<u8>>>);
-    impl Write for LogBytes {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
+impl std::io::Write for LogBytes {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
     }
-    let log = LogBytes(Arc::default());
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn capture_logs() -> (LogBytes, tracing::subscriber::DefaultGuard) {
+    let log = LogBytes::default();
     let writer = log.clone();
     let subscriber = tracing_subscriber::fmt()
         .json()
         .with_writer(move || writer.clone())
         .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    (log, tracing::subscriber::set_default(subscriber))
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn idle_failure_logs_received_bytes_deadlines_and_request_identity() {
+    let (log, _guard) = capture_logs();
     for heartbeat in [": received heartbeat\n\n", ""] {
         log.0.lock().unwrap().clear();
         let (url, server) = server(
@@ -181,9 +185,17 @@ async fn omitted_policy_uses_shared_deadlines_for_both_response_modes() {
     for stream in [false, true] {
         let (url, task) = server("200 OK", vec![(Duration::from_millis(30), "OK".into())]).await;
         let body = clients
-            .for_request(stream)
-            .post(url)
-            .body("{}")
+            .post_json(
+                url,
+                reqwest::header::HeaderMap::new(),
+                &serde_json::json!({}),
+                crate::ModelHttpContext {
+                    provider: "mock",
+                    model: "model",
+                    protocol: LlmProtocol::Chat,
+                    stream,
+                },
+            )
             .send()
             .await
             .unwrap()
@@ -378,4 +390,57 @@ async fn waiting_for_response_headers_is_bounded_and_classified() {
         .unwrap();
     assert_eq!(error.error_code(), ErrorCode::Timeout);
     task.abort();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn model_http_classifies_connection_and_status_without_logging_json_decode() {
+    let (log, _guard) = capture_logs();
+    // Reserve a loopback port without listening so connect is refused without a port-reuse race.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let url = format!("http://{}", socket.local_addr().unwrap());
+    let request = || ChatRequest::new_user("fixture-private-prompt", "opaque");
+    let error = connection(&url, short_timeouts())
+        .chat(request())
+        .await
+        .unwrap_err();
+    assert_eq!(error.error_code(), ErrorCode::InternalError);
+
+    for (status, expected) in [
+        ("429 Too Many Requests", ErrorCode::UsageLimitExceeded),
+        ("503 Service Unavailable", ErrorCode::ProviderUnavailable),
+        ("200 OK", ErrorCode::InternalError),
+    ] {
+        let (url, task) = server(
+            status,
+            vec![(Duration::ZERO, "fixture-private-body".into())],
+        )
+        .await;
+        let error = connection(&url, short_timeouts())
+            .chat(request())
+            .await
+            .unwrap_err();
+        assert_eq!(error.error_code(), expected);
+        task.await.unwrap();
+    }
+
+    let raw = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    let fields = raw
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|record| record["target"] == "talos_llm_provider::http")
+        .map(|mut record| record["fields"].take())
+        .collect::<Vec<_>>();
+    assert_eq!(fields.len(), 3, "{raw}");
+    assert_eq!(fields[0]["event"], "transport_failure");
+    assert_eq!(fields[0]["phase"], "send");
+    assert_eq!(fields[0]["failure"], "connection");
+    assert!(fields[0]["upstream_request_id"].is_null());
+    for (record, status) in fields[1..].iter().zip([429, 503]) {
+        assert_eq!(record["event"], "http_rejection");
+        assert_eq!(record["http_status"], status);
+        assert_eq!(record["upstream_request_id"], "test-123");
+        assert_eq!(record["will_retry"], false);
+    }
+    assert!(!raw.contains("127.0.0.1") && !raw.contains("fixture-private-"));
 }

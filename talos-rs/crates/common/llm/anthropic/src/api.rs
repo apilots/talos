@@ -4,12 +4,12 @@ use async_trait::async_trait;
 use reqwest::{header, Client};
 use talos_error::{TalosError, TalosResult};
 use talos_llm_provider::{
-    protocols::messages as messages_protocol, validate_inline_attachments, Attachment,
-    AttachmentKind, AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProvider,
-    ModelBlockStream, PromptCacheSupport, ProviderHttpClients, ProviderHttpTimeouts,
-    ReasoningEffort,
+    protocols::messages as messages_protocol, read_model_response_json,
+    validate_inline_attachments, Attachment, AttachmentKind, AttachmentUsage, ChatRequest,
+    ChatResponse, ChatStream, LlmProtocol, LlmProvider, ModelBlockStream, ModelHttpContext,
+    PromptCacheSupport, ProviderHttpClients, ProviderHttpTimeouts, ReasoningEffort,
 };
-use tracing::{debug, info};
+use tracing::info;
 
 /// Anthropic API configuration.
 #[derive(Debug, Clone)]
@@ -210,67 +210,43 @@ impl AnthropicProvider {
     }
 
     async fn send_chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
-        self.validate_request_attachments(&request)?;
-        let request_parameters = request.request_parameters.clone();
-        let anthropic_req = Self::build_request(request, None)?;
-        let url = format!("{}/messages", self.config.base_url);
-        let headers = self.build_headers();
-
-        debug!("Request URL: {}", url);
-        debug!("Request model: {}", anthropic_req.model);
-
-        let response = self
-            .clients
-            .for_request(false)
-            .post(&url)
-            .headers(headers)
-            .json(&talos_llm_provider::serialize_with_parameters(
-                &anthropic_req,
-                &request_parameters,
-            )?)
-            .send()
-            .await
-            .map_err(|e| talos_llm_provider::transport_error("Anthropic HTTP request", e))?;
-
-        let status = response.status();
-        if !status.is_success() {
-            return Err(talos_llm_provider::http_rejection_error("Anthropic", response).await);
-        }
-
-        let anthropic_resp: messages_protocol::MessagesResponse = response
-            .json()
+        let response = self.send_request(request, /*stream*/ false).await?;
+        let anthropic_resp = read_model_response_json(response)
             .await
             .map_err(|e| talos_llm_provider::transport_error("Anthropic response decoding", e))?;
-
         messages_protocol::chat_response(anthropic_resp)
     }
 
-    async fn send_stream(&self, request: ChatRequest) -> TalosResult<reqwest::Response> {
+    async fn send_request(
+        &self,
+        request: ChatRequest,
+        stream: bool,
+    ) -> TalosResult<reqwest::Response> {
         self.validate_request_attachments(&request)?;
         let request_parameters = request.request_parameters.clone();
-        let anthropic_req = Self::build_request(request, Some(true))?;
-
-        let url = format!("{}/messages", self.config.base_url);
-        let headers = self.build_headers();
-
+        let anthropic_req = Self::build_request(request, stream.then_some(true))?;
+        let body =
+            talos_llm_provider::serialize_with_parameters(&anthropic_req, &request_parameters)?;
+        let context = ModelHttpContext {
+            provider: self.name(),
+            model: &anthropic_req.model,
+            protocol: LlmProtocol::Messages,
+            stream,
+        };
         let response = self
             .clients
-            .for_request(true)
-            .post(&url)
-            .headers(headers)
-            .json(&talos_llm_provider::serialize_with_parameters(
-                &anthropic_req,
-                &request_parameters,
-            )?)
+            .post_json(
+                format!("{}/messages", self.config.base_url),
+                self.build_headers(),
+                &body,
+                context,
+            )
             .send()
             .await
             .map_err(|e| talos_llm_provider::transport_error("Anthropic HTTP request", e))?;
-
-        let status = response.status();
-        if !status.is_success() {
+        if !response.status().is_success() {
             return Err(talos_llm_provider::http_rejection_error("Anthropic", response).await);
         }
-
         Ok(response)
     }
 }
@@ -319,12 +295,12 @@ impl LlmProvider for AnthropicProvider {
     }
 
     async fn stream(&self, request: ChatRequest) -> TalosResult<ChatStream> {
-        let response = self.send_stream(request).await?;
+        let response = self.send_request(request, /*stream*/ true).await?;
         Ok(messages_protocol::stream(response, "Anthropic"))
     }
 
     async fn stream_model_blocks(&self, request: ChatRequest) -> TalosResult<ModelBlockStream> {
-        let response = self.send_stream(request).await?;
+        let response = self.send_request(request, /*stream*/ true).await?;
         Ok(messages_protocol::model_blocks(
             response,
             "Anthropic",
