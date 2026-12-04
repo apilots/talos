@@ -47,6 +47,10 @@ class RegistryTests(unittest.TestCase):
         (self.root / "feat-003-invalid_Name").mkdir()
         self.assertTrue(self.errors())
 
+    def test_rejects_malformed_reservation_without_a_directory(self):
+        self.registry = self.registry.replace("feat-002", "feat-02")
+        self.assertTrue(self.errors())
+
     def test_reservation_must_survive_registry_changes(self):
         self.registry = self.registry.replace(
             "| feat-002 | External | Already allocated |\n", ""

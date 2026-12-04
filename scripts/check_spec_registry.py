@@ -52,6 +52,10 @@ def inspect_registry(root: Path, previous: set[str]) -> tuple[set[str], list[str
             ):
                 errors.append(f"Invalid registry entry: {line}")
             rows[spec_id] = (section, reference)
+        elif section in {"Active Specs", "Reserved IDs"} and line.startswith("|"):
+            first_cell = line.split("|")[1].strip()
+            if first_cell != "ID" and not re.fullmatch(r":?-+:?", first_cell):
+                errors.append(f"Invalid registry entry: {line}")
 
     directories = [p for p in root.iterdir() if p.is_dir() and p.name != "archive"]
     for year in (root / "archive").glob("*"):
