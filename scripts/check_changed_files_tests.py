@@ -49,12 +49,25 @@ class ChangedFilePolicyTests(unittest.TestCase):
         )
 
     def test_local_evidence_and_task_plans_are_excluded_from_commits(self):
-        for path in ("output/checks.log", ".tmp/scratch.zip", "spec/feat-001/IMPLEMENTATION_PLAN.md"):
+        for path in (
+            "output/checks.log",
+            ".tmp/scratch.zip",
+            "talos-e2e/.tmp/result.json",
+            ".tmp-ui-review",
+            ".tmp-ui-review/screenshot.png",
+            "spec/feat-001/IMPLEMENTATION_PLAN.md",
+            "spec/feat-001/feature-IMPLEMENTATION_PLAN.md",
+        ):
             with self.subTest(path=path):
                 self.assertTrue(task_artifact(path))
 
     def test_reusable_procedures_and_source_directories_remain_trackable(self):
-        for path in ("spec/feat-001/verification.md", "src/output/codec.rs"):
+        for path in (
+            "spec/feat-001/verification.md",
+            "src/output/codec.rs",
+            "scripts/.tmp-ui-review.mjs",
+            "talos-e2e/.tmp-durable/procedure.md",
+        ):
             with self.subTest(path=path):
                 self.assertFalse(task_artifact(path))
 

@@ -48,6 +48,9 @@ while read -r local_ref local_sha remote_ref remote_sha; do
 
     python3 scripts/check_changed_files.py --base "${base}" --head "${local_sha}"
     scripts/check-commit-message.sh --range "${base}" "${local_sha}"
+    if ! git diff --quiet "${base}" "${local_sha}" -- spec/; then
+        python3 scripts/check_spec_registry.py --base "${base}" --head "${local_sha}"
+    fi
     for scope in frontend rust; do
         result="$(python3 .github/scripts/pr_change_scope.py "${scope}" \
             --base "${base}" --head "${local_sha}" --product-only --print-result)"
@@ -81,7 +84,7 @@ if [[ "${rust_changed}" == true ]]; then
         exit 1
     }
     just fmt-check
-    python3 scripts/check_error_contract_tests.py
+    python3 -m unittest discover -s scripts -p 'check_*_tests.py'
     python3 scripts/check_error_contract.py
     just deps-check
     just clippy --locked --all-targets

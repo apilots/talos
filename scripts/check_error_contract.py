@@ -34,24 +34,26 @@ def violations(path, text):
     return errors
 
 
-def workspace_lint_errors(directory: Path) -> list[str]:
+def workspace_lint_errors(directory: Path, base: Path | None = None) -> list[str]:
+    base = directory if base is None else base
     errors = []
     for manifest in directory.rglob("Cargo.toml"):
+        relative = manifest.relative_to(base).as_posix()
         with manifest.open("rb") as source:
             try:
                 lints = tomllib.load(source).get("lints")
             except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
-                errors.append(f"{manifest}: invalid TOML: {error}")
+                errors.append(f"{relative}: invalid TOML: {error}")
                 continue
         if not isinstance(lints, dict) or lints.get("workspace") is not True:
-            errors.append(f"{manifest}: expected lints.workspace = true")
+            errors.append(f"{relative}: expected lints.workspace = true")
     return errors
 
 
 def main():
     errors = []
     for directory in ["talos-rs/crates", "talos-rs/apps", "talos-rs/bin"]:
-        errors.extend(workspace_lint_errors(ROOT / directory))
+        errors.extend(workspace_lint_errors(ROOT / directory, base=ROOT))
         for file in (ROOT / directory).rglob("*.rs"):
             if "tests" in file.parts or file.stem.endswith("tests"):
                 continue

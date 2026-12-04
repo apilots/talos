@@ -109,6 +109,11 @@ restricted access. Include required Workspace sources and Provider artifacts
 in the upgrade preflight. See the
 [migration tests](../talos-rs/crates/orchestration/store/src/error_migration_tests.rs).
 
+After a SQLite migration, reverting only the binary or image is unsafe.
+Stop writers before restoring the matching old home backup, configuration and
+image digest together, and keep the target instance stopped throughout the
+restore. Restoration loses writes made after the backup point.
+
 The 0.1.8 repair is part of the SQLite startup upgrade and covers the legacy
 Timeline tables, Provider JSONL artifacts, and `MEMORY.md` documents as one
 validated operation. It retains immutable database and file sources before

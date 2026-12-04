@@ -343,6 +343,11 @@ flows for deployment-file naming changes.
    clear a stale history cursor, edit SQL, move a release tag or fall back to
    another Computer to make a check pass.
 
+After a SQLite migration, reverting only the binary or image is unsafe.
+Stop writers and restore the matching old home backup, configuration and image
+digest together while the target instance is stopped. Restoration loses writes
+made after the backup point.
+
 ### Acceptance and launch gates
 
 Use an explicitly authorized acceptance account and private isolated local homes.

@@ -64,12 +64,30 @@ class RegistryTests(unittest.TestCase):
         self.registry = self.registry.replace("feat-002", "feat-02")
         self.assertTrue(self.errors())
 
-    def test_reservation_must_survive_registry_changes(self):
+    def test_rejects_a_blank_reservation_owner(self):
+        self.registry = self.registry.replace("External", "   ")
+        self.assertTrue(self.errors())
+
+    def test_compares_the_entire_escaped_reservation_owner(self):
+        owner = r"Team \| Alpha"
+        baseline = RegistryBaseline(reservations={"feat-002": owner})
+        self.registry = self.registry.replace("External", owner)
+        (self.root / "REGISTRY.md").write_text(self.registry)
+        _, errors = inspect_registry(self.root, baseline)
+        self.assertEqual(errors, [])
+
+        (self.root / "REGISTRY.md").write_text(self.registry.replace("Alpha", "Beta"))
+        _, errors = inspect_registry(self.root, baseline)
+        self.assertIn("Changed reservation owner for feat-002", errors)
+
+    def test_rejects_removing_a_reservation_without_a_design(self):
         self.registry = self.registry.replace(
             "| feat-002 | External | Already allocated |\n", ""
         )
         (self.root / "REGISTRY.md").write_text(self.registry)
-        _, errors = inspect_registry(self.root, RegistryBaseline(ids={"feat-002"}))
+        _, errors = inspect_registry(
+            self.root, RegistryBaseline(reservations={"feat-002": "External"})
+        )
         self.assertIn("Removed spec allocation: feat-002", errors)
 
     def test_past_archive_cannot_be_replaced_by_an_active_spec_with_the_same_id(self):
@@ -109,20 +127,56 @@ class RegistryTests(unittest.TestCase):
         )
         self.assertIn("Changed spec directory for feat-001", errors)
 
-    def test_rejects_using_a_reservation_as_an_active_directory(self):
-        replacement = self.root / "feat-002-replacement"
-        replacement.mkdir()
-        (replacement / "design.md").touch()
+    def test_accepts_promoting_a_reservation_to_active(self):
+        design = self.root / "feat-002-planned"
+        design.mkdir()
+        (design / "design.md").touch()
         self.registry = self.registry.replace(
             "## Reserved IDs\n| feat-002 | External | Already allocated |",
-            "| feat-002 | [Replacement](feat-002-replacement/design.md) | active |\n"
+            "| feat-002 | [Planned](feat-002-planned/design.md) | active |\n"
             "## Reserved IDs",
         )
         (self.root / "REGISTRY.md").write_text(self.registry)
-        _, errors = inspect_registry(
+        ids, errors = inspect_registry(
             self.root, RegistryBaseline(reservations={"feat-002": "External"})
         )
-        self.assertIn("Changed reservation owner for feat-002", errors)
+        self.assertEqual(errors, [])
+        self.assertEqual(next_id(ids, "feat"), "feat-003")
+
+    def test_accepts_moving_a_reservation_directly_to_archive(self):
+        design = self.root / "archive/2026/feat-002-planned"
+        design.mkdir(parents=True)
+        (design / "design.md").touch()
+        self.registry = self.registry.replace(
+            "| feat-002 | External | Already allocated |\n", ""
+        )
+        (self.root / "REGISTRY.md").write_text(self.registry)
+        ids, errors = inspect_registry(
+            self.root, RegistryBaseline(reservations={"feat-002": "External"})
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(next_id(ids, "feat"), "feat-003")
+
+    def test_rejects_directory_while_an_id_is_still_reserved(self):
+        design = self.root / "feat-002-planned"
+        design.mkdir()
+        (design / "design.md").touch()
+        self.assertIn("Reserved spec ID also has a directory: feat-002", self.errors())
+
+    def test_accepts_aligned_markdown_tables(self):
+        self.registry = self.registry.replace(
+            "| feat-001 | [Example](feat-001-test/design.md) |",
+            "|   feat-001    |    [Example](feat-001-test/design.md)  |",
+        ).replace(
+            "| feat-002 | External |",
+            "|   feat-002    |  External     |",
+        )
+        (self.root / "REGISTRY.md").write_text(self.registry)
+        ids, errors = inspect_registry(
+            self.root, RegistryBaseline(reservations={"feat-002": "External"})
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(next_id(ids, "feat"), "feat-003")
 
     def test_rejects_replacing_an_active_design_with_a_reservation(self):
         (self.root / self.name / "design.md").unlink()

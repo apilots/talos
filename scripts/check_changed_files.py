@@ -170,7 +170,12 @@ def load_allowlist(path: Path) -> set[str]:
 
 
 def task_artifact(path: str) -> bool:
-    return path.startswith(("output/", ".tmp/")) or Path(path).name == "IMPLEMENTATION_PLAN.md"
+    artifact = Path(path)
+    return (
+        path.startswith(("output/", ".tmp/", "talos-e2e/.tmp/"))
+        or ".tmp-ui-review" in artifact.parts
+        or artifact.name.endswith("IMPLEMENTATION_PLAN.md")
+    )
 
 
 def validate_json(path: str, content: bytes) -> str | None:

@@ -1,1 +1,13 @@
-Ask the maintainer when product intent, security boundaries or acceptance criteria are ambiguous.
+# Talos repository guidance
+
+- Ask the maintainer when product intent, security boundaries or acceptance criteria are ambiguous.
+- Obtain explicit authorization before merging, publishing, deploying or using external credentials.
+- Keep tests, lint and Git hooks enabled throughout validation.
+- Run Rust tests with `just test -p <package>` (Nextest). Run frontend repository checks with `pnpm --dir talos-app check:repo`.
+
+## Read when relevant
+
+- [Development guide](docs/development/DEVELOPMENT.md) covers workflow, error handling, generated artifacts and pre-PR review.
+- [Rust conventions](docs/development/RUST.md) and [API conventions](docs/development/API.md) cover implementation and wire contracts.
+- [Architecture index](docs/README.md) covers runtime, clients and ownership boundaries.
+- [Spec registry](spec/REGISTRY.md) covers change designs and ID allocation.

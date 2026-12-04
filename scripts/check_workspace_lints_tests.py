@@ -28,4 +28,21 @@ class WorkspaceLintTests(unittest.TestCase):
                     errors = workspace_lint_errors(root)
                     self.assertEqual(not errors, valid, errors)
                     if not valid:
-                        self.assertIn("crates/example/Cargo.toml", errors[0])
+                        self.assertTrue(errors[0].startswith("crates/example/Cargo.toml: "), errors)
+
+
+    def test_diagnostics_can_use_the_repository_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            member = root / "talos-rs/crates/example"
+            member.mkdir(parents=True)
+            manifest = member / "Cargo.toml"
+            for content in ("[lints", "[lints]\nworkspace = false\n"):
+                with self.subTest(content=content):
+                    manifest.write_text(content)
+                    errors = workspace_lint_errors(member, base=root)
+                    self.assertEqual(len(errors), 1)
+                    self.assertTrue(
+                        errors[0].startswith("talos-rs/crates/example/Cargo.toml: "),
+                        errors,
+                    )

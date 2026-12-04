@@ -11,7 +11,10 @@ import sys
 
 TYPES = ("feat", "fix", "refactor", "docs")
 SPEC_NAME = re.compile(r"(feat|fix|refactor|docs)-(\d{3})-[a-z0-9]+(?:-[a-z0-9]+)*")
-ROW = re.compile(r"\| ((?:feat|fix|refactor|docs)-\d{3}) \| ([^|]+) \|")
+ROW = re.compile(
+    r"\|\s*((?:feat|fix|refactor|docs)-\d{3})\s*\|\s*(?=[^|\s])"
+    r"((?:\\.|[^|\\])+?)\s*\|"
+)
 DESIGN_LINK = re.compile(r"^\[[^\]]+\]\(([^()\s]+)\)(?:\s|;|$)")
 
 
@@ -29,10 +32,24 @@ class RegistryBaseline:
     reservations: dict[str, str] = field(default_factory=dict)
 
 
-def read_baseline(root: Path, base: str) -> RegistryBaseline:
-    registry = subprocess.check_output(
-        ["git", "show", f"{base}:spec/REGISTRY.md"], cwd=root, text=True
+def files_at_revision(root: Path, rev: str) -> set[Path]:
+    tree = subprocess.check_output(
+        ["git", "ls-tree", "-r", "--name-only", "-z", rev, "--", "spec"],
+        cwd=root,
     )
+    return {
+        Path(path).relative_to("spec") for path in tree.decode().split("\0") if path
+    }
+
+
+def read_registry(root: Path, rev: str) -> str:
+    return subprocess.check_output(
+        ["git", "show", f"{rev}:spec/REGISTRY.md"], cwd=root, text=True
+    )
+
+
+def read_baseline(root: Path, base: str) -> RegistryBaseline:
+    registry = read_registry(root, base)
     ids = set()
     reservations = {}
     section = ""
@@ -45,17 +62,13 @@ def read_baseline(root: Path, base: str) -> RegistryBaseline:
             if section == "Reserved IDs":
                 reservations[match[1]] = match[2].strip()
 
-    tree = subprocess.check_output(
-        ["git", "ls-tree", "-r", "--name-only", "-z", base, "--", "spec"],
-        cwd=root,
-    )
     directories = {}
-    for path in tree.decode().split("\0"):
-        parts = Path(path).parts
-        if len(parts) >= 5 and parts[1] == "archive":
-            relative = Path(*parts[1:4])
-        elif len(parts) >= 3:
-            relative = Path(parts[1])
+    for path in sorted(files_at_revision(root, base)):
+        parts = path.parts
+        if len(parts) >= 4 and parts[0] == "archive":
+            relative = Path(*parts[:3])
+        elif len(parts) >= 2:
+            relative = Path(parts[0])
         else:
             continue
         if spec_id := directory_id(relative.name):
@@ -66,11 +79,39 @@ def read_baseline(root: Path, base: str) -> RegistryBaseline:
 def inspect_registry(
     root: Path, baseline: RegistryBaseline | None = None
 ) -> tuple[set[str], list[str]]:
-    baseline = baseline or RegistryBaseline()
+    directories = [path.relative_to(root) for path in root.iterdir() if path.is_dir()]
+    for path in (root / "archive").glob("*"):
+        if path.is_dir():
+            directories.append(path.relative_to(root))
+            directories.extend(child.relative_to(root) for child in path.iterdir() if child.is_dir())
+    return inspect_spec(
+        (root / "REGISTRY.md").read_text(),
+        set(directories),
+        {path for path in directories if (root / path / "design.md").is_file()},
+        baseline or RegistryBaseline(),
+    )
+
+
+def inspect_revision(
+    root: Path, rev: str, baseline: RegistryBaseline | None = None
+) -> tuple[set[str], list[str]]:
+    files = files_at_revision(root, rev)
+    directories = {parent for file in files for parent in file.parents if parent.parts}
+    return inspect_spec(
+        read_registry(root, rev),
+        directories,
+        {path.parent for path in files if path.name == "design.md"},
+        baseline or RegistryBaseline(),
+    )
+
+
+def inspect_spec(
+    registry: str, directories: set[Path], designs: set[Path], baseline: RegistryBaseline
+) -> tuple[set[str], list[str]]:
     errors = []
     rows = {}
     section = ""
-    for line in (root / "REGISTRY.md").read_text().splitlines():
+    for line in registry.splitlines():
         line = line.strip()
         if line.startswith("## "):
             section = line[3:]
@@ -88,16 +129,15 @@ def inspect_registry(
             if first_cell != "ID" and not re.fullmatch(r":?-+:?", first_cell):
                 errors.append(f"Invalid registry entry: {line}")
 
-    directories = [p for p in root.iterdir() if p.is_dir() and p.name != "archive"]
-    for year in (root / "archive").glob("*"):
-        if year.is_dir():
-            if not re.fullmatch(r"\d{4}", year.name):
-                errors.append(f"Invalid archive year: {year.name}")
-            directories.extend(p for p in year.iterdir() if p.is_dir())
-
     seen = {}
     for directory in sorted(directories):
-        relative = directory.relative_to(root).as_posix()
+        parts = directory.parts
+        archived = parts[0] == "archive"
+        if archived and len(parts) == 2 and not re.fullmatch(r"\d{4}", parts[1]):
+            errors.append(f"Invalid archive year: {parts[1]}")
+        if len(parts) != (3 if archived else 1):
+            continue
+        relative = directory.as_posix()
         spec_id = directory_id(directory.name)
         if not spec_id:
             errors.append(f"Invalid spec directory: {relative}")
@@ -106,7 +146,9 @@ def inspect_registry(
             errors.append(f"Reused spec ID: {spec_id}")
         seen[spec_id] = Path(relative)
         section, reference = rows.get(spec_id, ("", ""))
-        if directory.parent == root:
+        if section == "Reserved IDs":
+            errors.append(f"Reserved spec ID also has a directory: {spec_id}")
+        elif not archived:
             link = DESIGN_LINK.match(reference)
             if section != "Active Specs" or not (
                 reference == f"`{relative}`" or (link and link[1] == f"{relative}/design.md")
@@ -114,7 +156,7 @@ def inspect_registry(
                 errors.append(f"Missing or incorrect active entry: {relative}")
         elif spec_id in rows:
             errors.append(f"Archived ID also allocated in registry: {spec_id}")
-        if not (directory / "design.md").is_file():
+        if directory not in designs:
             errors.append(f"Missing design: {relative}/design.md")
     for spec_id, (section, _) in rows.items():
         if section == "Active Specs" and spec_id not in seen:
@@ -129,10 +171,9 @@ def inspect_registry(
             errors.append(f"Changed spec directory for {spec_id}")
 
     for spec_id, owner in sorted(baseline.reservations.items()):
-        if spec_id in rows and rows[spec_id] != ("Reserved IDs", owner):
+        section, reference = rows.get(spec_id, ("", ""))
+        if section == "Reserved IDs" and reference != owner:
             errors.append(f"Changed reservation owner for {spec_id}")
-        elif spec_id in seen:
-            errors.append(f"Reserved spec ID used for a directory: {spec_id}")
 
     allocated = seen.keys() | rows.keys()
     previous = baseline.ids | baseline.directories.keys() | baseline.reservations.keys()
@@ -153,11 +194,15 @@ def next_id(allocated: set[str], kind: str) -> str:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", help="Compare allocations with this Git revision")
+    parser.add_argument("--head", help="Validate this Git revision instead of the working tree")
     parser.add_argument("--next", choices=TYPES, help="Print the next available ID")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     baseline = read_baseline(root, args.base) if args.base else None
-    ids, problems = inspect_registry(root / "spec", baseline)
+    if args.head:
+        ids, problems = inspect_revision(root, args.head, baseline)
+    else:
+        ids, problems = inspect_registry(root / "spec", baseline)
     for problem in problems:
         print(problem, file=sys.stderr)
     if args.next and not problems:

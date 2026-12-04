@@ -198,15 +198,18 @@ the runtime output cap unless model parameters select `max_tokens`.
 ## Plans and durable evidence
 
 Keep design decisions and reusable acceptance procedures with their owning
-contract. Keep task plans and run results under `output/`. Summarize actual
-checks and remaining limits in the PR. Split large changes into reviewable
-stages with observable acceptance criteria and finish each stage's checks
-before continuing. Use the
+contract. Keep a task plan in an ignored `IMPLEMENTATION_PLAN.md` file or under
+`output/`. Store run results under `output/` and keep these local artifacts out
+of Git. Summarize actual checks and remaining limits in the PR.
+
+Split large changes into stages with observable acceptance criteria. Finish
+each stage's checks before continuing. Use the
 [changed-file checker](../../scripts/check_changed_files.py) for file-size limits.
 
-Have an independent reviewer inspect the diff before opening the PR. Keep one
-local self-review report per task with concise Chinese findings and evidence
-links. Inspect the report at desktop and narrow widths.
+Before opening the PR, have an independent subagent review the diff in a clean
+context (`fork_turns="none"`). Keep one local HTML self-review report per task
+under `output/` with concise Chinese findings and evidence links. Review the
+rendered HTML at desktop and narrow widths.
 
 ## Runtime configuration
 
