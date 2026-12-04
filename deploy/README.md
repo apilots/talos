@@ -65,8 +65,7 @@ Neither carrier requires a reachable Worker listener. Transport is independent
 of Computer ownership and managed Talo Runtime selection.
 
 Configuration, models and MCP operations authorize the selected Computer owner.
-Authentication remains controlled by `gateway.auth`; Sync preferences remain
-independent of registration and local execution.
+Authentication is controlled by `gateway.auth`.
 
 Managed `$TALOS_HOME/conf/talos.yaml` is normalized against the bundled template
 before loading, with a backup before changes. Obsolete mode keys are removed;

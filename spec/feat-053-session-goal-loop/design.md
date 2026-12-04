@@ -276,7 +276,7 @@ flowchart LR
 
 Job 暂停控制由 `orchestration/store` 所属 automation 模块持久保存，Service 读取后交给 infra 调度器；infra 不直接依赖业务数据库。Job ID / 回调 / cron 仍来自原应用代码和配置，只新增暂停控制，不建 JobRun 历史表或通用注册中心。每个实际执行实例仍保留一个原生 Job owner，管理命令路由到该 owner，不实例化第二份回调或建设跨 Server 租约平台。
 
-现有两个 Job 仍是应用实例全局回调，尚非按电脑隔离；本期以 [Computer 归属访问](../../talos-rs/crates/orchestration/service/src/agent_node/product_access.rs) 与 [本机 owner 校验](../../talos-rs/crates/app/talos-base/src/application_sync_computers.rs) 为适配基础，按 owner 实际可管理的当前执行实例投影。本机独占实例可管理其原生 Job；共享 Server 回调若影响其他电脑 / 用户，须先收窄实际作用域或确认完整实例归属，不能只贴 node ID 就授予该电脑 owner 全局控制权。
+现有两个 Job 仍是应用实例全局回调，尚非按电脑隔离；本期以 [Computer 归属访问](../../talos-rs/crates/orchestration/service/src/agent_node/product_access.rs) 与 [本机 owner 校验](../../talos-rs/crates/app/talos-base/src/application_native_jobs.rs) 为适配基础，按 owner 实际可管理的当前执行实例投影。本机独占实例可管理其原生 Job；共享 Server 回调若影响其他电脑 / 用户，须先收窄实际作用域或确认完整实例归属，不能只贴 node ID 就授予该电脑 owner 全局控制权。
 
 Loop 与 Goal 分别拥有自己的业务状态，同一 Session 互斥使用；动态 Loop 的下一次决定复用原结算点提交，不增加独立 evaluator。不把 Goal 塞进 cron，也不把 Loop 定义为“无限 Goal”。共用现有准入和结算点，不建设通用事件总线、规则引擎或 Hook 平台。
 
