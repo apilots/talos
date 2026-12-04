@@ -78,17 +78,7 @@ database or bypass the current coordinator's admission.
 
 ## 2. Node control service
 
-Extend AgentNodeControl in agent-pb/proto/node.proto:
-
-```protobuf
-service AgentNodeControl {
-  rpc Register(RegisterRequest) returns (RegisterResponse);
-  rpc RenewLease(RenewLeaseRequest) returns (RenewLeaseResponse);
-  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
-  rpc Unregister(UnregisterRequest) returns (UnregisterResponse);
-  rpc Connect(stream NodeToControlFrame) returns (stream ControlToNodeFrame);
-}
-```
+The Worker control service and its RPC signatures are defined in [node.proto](../../talos-rs/crates/orchestration/agent-pb/proto/node.proto).
 
 The first Worker frame is exactly one ConnectNodeRequest with the current lease. The control plane validates
 node status, lease and ownership, installs advertised clients, then returns ConnectNodeResponse.ready.
@@ -98,77 +88,7 @@ Registration credentials are only valid at Register, never at execution or resou
 is enforced by both the control-side client and the Worker. A stopped or unreachable Worker cannot postpone a client
 Timeout indefinitely; expiry cancels only that invocation through the existing call cancellation path.
 
-The following transport messages live in a new agent-pb/proto/connection.proto; imports reuse auth.proto,
-harness.proto, memory.proto and types.proto. Environment method fields are added when their canonical PB
-projections are introduced in the environment slice; this sketch defines the full existing Harness coverage.
-
-```protobuf
-message ConnectNodeRequest { NodeAuth auth = 1; Empty params = 2; bool stream_heartbeat = 3; }
-message ConnectNodeResponse {
-  oneof result { Empty ready = 1; Failure failure = 2; }
-  bool stream_heartbeat = 3;
-}
-message NodeToControlFrame {
-  oneof body {
-    ConnectNodeRequest connect = 1;
-    WorkerRpcResult result = 2;
-    uint64 pong = 3;
-  }
-}
-message ControlToNodeFrame {
-  oneof body {
-    ConnectNodeResponse connected = 1;
-    WorkerRpcCall call = 2;
-    CancelWorkerRpcCall cancel = 3;
-    AcknowledgeWorkerRpcResult acknowledge = 4;
-    uint64 ping = 5;
-  }
-}
-message WorkerRpcCall {
-  uint64 call_id = 1;
-  uint64 sequence = 2;
-  bool requests_closed = 3;
-  // Relative timeout on first frame; zero means no additional transport deadline.
-  uint64 timeout_ms = 4;
-  uint32 response_window = 5;
-  oneof request {
-    StartRequest start = 10;
-    SubmitInputRequest submit_input = 11;
-    InterruptRequest interrupt = 12;
-    CompactSessionRequest compact_session = 13;
-    SessionRequest clear_session = 14;
-    SessionRequest close_session = 15;
-    SessionRequest read_workspace_memory = 16;
-    UpdateWorkspaceMemoryRequest update_workspace_memory = 17;
-    FormDreamMemoryRequest form_dream_memory = 18;
-    ShutdownRequest shutdown = 19;
-  }
-}
-message WorkerRpcResult {
-  uint64 call_id = 1;
-  uint64 sequence = 2;
-  bool completed = 3;
-  oneof response {
-    RunResponse run = 10;
-    InputResponse input = 11;
-    InterruptResponse interrupt = 12;
-    EmptyResponse empty = 13;
-    WorkspaceMemoryResponse workspace_memory = 14;
-    FormDreamMemoryResponse dream_memory = 15;
-    // RPC status/framing failure; method results retain their existing response shape.
-    Failure failure = 16;
-  }
-}
-message AcknowledgeWorkerRpcResult {
-  NodeAuth auth = 1;
-  uint64 call_id = 2;
-  uint64 sequence = 3;
-}
-message CancelWorkerRpcCall {
-  NodeAuth auth = 1;
-  uint64 call_id = 2;
-}
-```
+The request, result, cancellation and acknowledgement wire types are defined in [connection.proto](../../talos-rs/crates/orchestration/agent-pb/proto/connection.proto).
 
 The first call frame grants an eight-message response_window. Worker dispatch acquires one per-call credit before
 emitting each business response; the invocation consumer returns cumulative AcknowledgeWorkerRpcResult.sequence
@@ -332,41 +252,7 @@ its configured control plane, and uses that exact URI for authorization and toke
 | Worker CompleteMcpAuthentication | NodeAuth + trusted WorkerEnvironmentContext + McpAuthenticationCallbackParams -> existing McpAuthenticationResponse or Failure |
 | Product ReadMcpAuthentication | Existing server reference plus node target -> existing McpAuthenticationState; transport delivery is not proof of authentication |
 
-McpAuthenticationCallbackParams contains the existing server reference, attempt_id, state, optional issuer,
-and exactly one typed outcome: authorization code or provider denial. It never carries user IDs, PKCE verifier,
-client secrets or access/refresh tokens. These are new callback delivery fields, not duplicated authentication
-states. Add the concrete CompleteMcpAuthentication request/response case to the outbound environment carrier.
-
-```protobuf
-message McpOAuthCallbackTarget {
-  oneof target { Empty loopback = 1; string control_plane_relay_uri = 2; }
-}
-message StartMcpAuthenticationRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  McpAuthenticationStartParams params = 3;
-  McpOAuthCallbackTarget callback_target = 4;
-}
-message McpAuthenticationCallbackParams {
-  McpDefinitionRef server = 1;
-  string attempt_id = 2;
-  string state = 3;
-  optional string issuer = 4;
-  oneof outcome {
-    string authorization_code = 5;
-    // Standard OAuth error identifier, not an error description or display text.
-    string provider_error_code = 6;
-  }
-}
-message CompleteMcpAuthenticationRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  McpAuthenticationCallbackParams params = 3;
-}
-message CompleteMcpAuthenticationResponse {
-  oneof result { McpAuthenticationResult value = 1; Failure failure = 2; }
-}
-```
+The callback target, typed provider outcome and Worker envelopes are defined in [environment.proto](../../talos-rs/crates/orchestration/agent-pb/proto/environment.proto).
 
 McpDefinitionRef and McpAuthentication* PB messages project the existing canonical product objects.
 The Worker reconstructs the configured callback URL from these standard fields and delegates OAuth
