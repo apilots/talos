@@ -594,10 +594,6 @@ impl AgentCoordinator for TestAgentCoordinator {
         let _ = params;
         Ok(())
     }
-
-    async fn shutdown(&self, _timeout: std::time::Duration) -> TalosResult<()> {
-        Ok(())
-    }
 }
 
 async fn test_state_with_gateway_event_store_config_and_lifecycle(

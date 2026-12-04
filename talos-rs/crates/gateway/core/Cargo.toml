@@ -22,6 +22,7 @@ async-trait = "0.1"
 talos-service = { workspace = true, features = ["product", "control-plane"] }
 mockall = "0.12"
 opendal = { workspace = true, features = ["services-memory"] }
+agent-protocol = { workspace = true }
 talos-agent = { path = "../../orchestration/agent" }
 talos-agent-kernel = { workspace = true }
 talos-agent-provider-kernel = { workspace = true }
