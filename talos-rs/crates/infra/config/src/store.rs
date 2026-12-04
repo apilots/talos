@@ -34,17 +34,6 @@ const REDACTED_API_KEY: &str = "********";
 /// Implementations must preserve unrelated YAML sections and keep API keys in
 /// the runtime env file instead of the YAML config file.
 pub trait ConfigStore: Send + Sync {
-    /// Read executable definitions without expanding environment placeholders.
-    fn load_agent_definitions_raw(&self) -> TalosResult<Vec<crate::AgentDefinitionConfig>>;
-
-    /// Atomically replace definitions when the complete previous snapshot still matches.
-    /// Unrelated configuration and environment placeholders must survive unchanged.
-    fn save_agent_definitions(
-        &self,
-        expected: &[crate::AgentDefinitionConfig],
-        next: &[crate::AgentDefinitionConfig],
-    ) -> TalosResult<()>;
-
     /// Read the llm: section from yaml without expanding ${VAR} placeholders.
     fn load_llm_raw(&self) -> TalosResult<LlmConfig>;
 
@@ -119,17 +108,6 @@ impl YamlConfigStore {
 }
 
 impl ConfigStore for YamlConfigStore {
-    fn load_agent_definitions_raw(&self) -> TalosResult<Vec<crate::AgentDefinitionConfig>> {
-        self.read_agent_definitions()
-    }
-    fn save_agent_definitions(
-        &self,
-        expected: &[crate::AgentDefinitionConfig],
-        next: &[crate::AgentDefinitionConfig],
-    ) -> TalosResult<()> {
-        self.replace_agent_definitions(expected, next)
-    }
-
     fn load_llm_raw(&self) -> TalosResult<LlmConfig> {
         let mut llm = self.load_llm_raw_unsanitized()?;
         sanitize_llm_for_read(&mut llm);

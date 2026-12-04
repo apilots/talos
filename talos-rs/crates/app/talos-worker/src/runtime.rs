@@ -424,13 +424,10 @@ impl TalosWorker {
             .shutdown_background_tasks()
             .await
             .inspect_err(talos_logging::report_error);
-        for (_, harness) in self.harnesses() {
-            let stopped = harness
-                .shutdown(std::time::Duration::from_secs(5))
-                .await
-                .inspect_err(talos_logging::report_error);
-            result = result.and(stopped);
-        }
+        result = result.and(
+            self.shutdown_harnesses(std::time::Duration::from_secs(5))
+                .await,
+        );
         let browser = self
             .browser
             .shutdown()
@@ -439,6 +436,23 @@ impl TalosWorker {
         result
             .and(browser)
             .and(self.plugin_manager.shutdown_mcp().await)
+    }
+
+    /// Shut down the current Worker harness set within one shared deadline.
+    pub async fn shutdown_harnesses(&self, timeout: std::time::Duration) -> TalosResult<()> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        for (_, harness) in self.harnesses() {
+            let remaining = deadline
+                .checked_duration_since(tokio::time::Instant::now())
+                .ok_or_else(|| {
+                    TalosError::new(ErrorCode::Timeout, "Worker Agent shutdown timed out.")
+                })?;
+            harness
+                .shutdown(remaining)
+                .await
+                .inspect_err(talos_logging::report_error)?;
+        }
+        Ok(())
     }
 
     /// Stop and join node-local maintenance without closing Harnesses owned by a coordinator.

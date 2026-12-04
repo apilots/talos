@@ -254,28 +254,32 @@ impl NodeControlRpc {
         // Queue Connected before publishing a callable client. A caller may
         // dispatch immediately when the coordinator exposes the environment;
         // otherwise its Call can become the Worker's first handshake frame.
-        for deployment in deployments {
+        let factory_connection = connection.clone();
+        let factory_auth = auth.clone();
+        let coordinator_id = self.remote_publisher.coordinator_id.clone();
+        let harness_factory: talos_coordinator::WorkerHarnessFactory = Arc::new(move |agent_id| {
             let client = RemoteAgentClient::from_connection(
-                connection.clone(),
-                deployment.agent_id.clone(),
-                auth.clone(),
+                factory_connection.clone(),
+                agent_id.to_owned(),
+                factory_auth.clone(),
             )
-            .with_coordinator_id(self.remote_publisher.coordinator_id.clone())
-            .map_err(control_status)?;
-            if let Err(error) = self
-                .remote_publisher
-                .coordinator
-                .replace_remote_agent(auth.node_id.clone(), deployment.agent_id, Arc::new(client))
-                .await
-            {
-                self.nodes.withdraw_publication(&auth, &revoke).await;
-                return Err(control_status(error));
-            }
-        }
-        self.remote_publisher
+            .with_coordinator_id(coordinator_id.clone())?;
+            Ok(Arc::new(client) as Arc<dyn agent_protocol::AgentHarness>)
+        });
+        if let Err(error) = self
+            .remote_publisher
             .coordinator
-            .register_environment(auth.node_id.clone(), environment.clone())
-            .await;
+            .register_worker(
+                auth.node_id.clone(),
+                harness_factory,
+                environment.clone(),
+                deployments,
+            )
+            .await
+        {
+            self.nodes.withdraw_publication(&auth, &revoke).await;
+            return Err(control_status(error));
+        }
         self.remote_publisher
             .connections
             .lock()

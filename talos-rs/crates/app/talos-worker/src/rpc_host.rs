@@ -156,24 +156,16 @@ impl crate::TalosWorker {
         Ok(())
     }
 
-    pub fn local_harnesses(
+    pub fn local_harness(
         &self,
         host: &WorkerRpcHost,
+        agent_id: &str,
         auth: &NodeAuth,
         coordinator_id: &str,
-    ) -> TalosResult<Vec<(String, Arc<dyn agent_protocol::AgentHarness>)>> {
+    ) -> TalosResult<Arc<dyn agent_protocol::AgentHarness>> {
         self.ensure_execution_host(host)?;
-        self.deployments()
-            .into_iter()
-            .map(|deployment| {
-                let harness = host.adapter.local_harness(
-                    deployment.agent_id.clone(),
-                    auth.clone(),
-                    coordinator_id.to_owned(),
-                )?;
-                Ok((deployment.agent_id, harness))
-            })
-            .collect()
+        host.adapter
+            .local_harness(agent_id.to_owned(), auth.clone(), coordinator_id.to_owned())
     }
 
     pub fn local_environment(

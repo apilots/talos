@@ -180,9 +180,7 @@ async fn verify_node_lifecycle(configuration: Configuration) {
     let first_hash = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             if let Some(hash) = store.get(&node_id).await.unwrap().unwrap().lease_token_hash {
-                if coordinator.ensure_agent("default").await.is_ok() {
-                    break hash;
-                }
+                break hash;
             }
             assert!(
                 node.0.try_wait().unwrap().is_none(),
@@ -212,7 +210,6 @@ async fn verify_node_lifecycle(configuration: Configuration) {
             .to_string_lossy()
             .starts_with("talos.yaml.bak.")));
     }
-    coordinator.ensure_agent("default").await.unwrap();
     stop_control.cancel();
     control_task.await.unwrap().unwrap();
     let restarted = AgentNodeService::new(store.clone());
@@ -270,7 +267,10 @@ async fn verify_node_lifecycle(configuration: Configuration) {
         "Worker did not unregister: {}",
         std::fs::read_to_string(&log_path).unwrap()
     );
-    assert!(coordinator.ensure_agent("default").await.is_err());
+    assert!(coordinator
+        .select_execution_node("default", "user-1", None)
+        .await
+        .is_err());
 
     stop_restarted.cancel();
     control_task.await.unwrap().unwrap();

@@ -10,19 +10,19 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::personal_agent::StorageAgentMetadataStore;
 use talos_types::*;
 
-/// Composition supplies the existing routing owner's asynchronous refresh operation.
+/// Composition supplies the existing Agent directory owner's asynchronous refresh operation.
 /// No transport clients, registries or Worker lifecycle are owned by this service.
-pub type AgentRouteRefresh =
+pub type AgentInventoryRefresh =
     Arc<dyn Fn(String) -> agent_protocol::AgentFuture<'static, TalosResult<()>> + Send + Sync>;
 
 impl TalosService {
     pub fn with_agent_management(
         mut self,
         store: Arc<StorageAgentMetadataStore>,
-        routes: AgentRouteRefresh,
+        inventory: AgentInventoryRefresh,
     ) -> Self {
         self.agent_metadata = Some(store);
-        self.agent_routes = Some(routes);
+        self.agent_inventory_refresh = Some(inventory);
         self
     }
     pub(super) fn agent_metadata_store(&self) -> TalosResult<&StorageAgentMetadataStore> {
@@ -261,10 +261,10 @@ impl TalosService {
         })
     }
     async fn refresh_agent_inventory(&self, node_id: &str) -> TalosResult<()> {
-        self.agent_routes.as_ref().ok_or_else(|| {
+        self.agent_inventory_refresh.as_ref().ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ServiceUnavailable,
-                "Agent route refresh is unavailable.",
+                "Agent directory refresh is unavailable.",
             )
         })?(node_id.to_owned())
         .await

@@ -110,8 +110,16 @@ pub fn encode_list_agent_definitions_result(
         data: value
             .data
             .into_iter()
-            .map(encode_agent_definition_info)
-            .collect::<TalosResult<_>>()?,
+            .map(|value| pb::AgentDefinitionObservation {
+                agent_id: value.agent_id,
+                name: value.name,
+                enabled: value.enabled,
+                provider_kind: encode_agent_provider(value.provider_kind),
+                definition_revision: value.definition_revision,
+                system: value.system,
+                conversation_session_id: value.conversation_session_id,
+            })
+            .collect(),
     })
 }
 pub fn decode_list_agent_definitions_result(
@@ -121,7 +129,17 @@ pub fn decode_list_agent_definitions_result(
         data: value
             .data
             .into_iter()
-            .map(decode_agent_definition_info)
+            .map(|value| {
+                Ok(AgentDefinitionObservation {
+                    agent_id: value.agent_id,
+                    name: value.name,
+                    enabled: value.enabled,
+                    provider_kind: decode_agent_provider(value.provider_kind)?,
+                    definition_revision: value.definition_revision,
+                    system: value.system,
+                    conversation_session_id: value.conversation_session_id,
+                })
+            })
             .collect::<TalosResult<_>>()?,
     })
 }

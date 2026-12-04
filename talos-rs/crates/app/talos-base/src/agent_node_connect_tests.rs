@@ -359,7 +359,7 @@ async fn connect_replaces_only_the_live_stream_and_disable_revokes_it() {
         fixture
             .publisher
             .coordinator
-            .ensure_agent("talos")
+            .select_execution_node("talos", "user-1", None)
             .await
             .unwrap();
         assert!(
@@ -399,7 +399,7 @@ async fn connect_replaces_only_the_live_stream_and_disable_revokes_it() {
     assert!(fixture
         .publisher
         .coordinator
-        .ensure_agent("talos")
+        .select_execution_node("talos", "user-1", None)
         .await
         .is_err());
     let denied = ingress.connect(auth).await.err().unwrap();
@@ -432,7 +432,7 @@ async fn server_shutdown_closes_live_connect_without_waiting_for_worker_eof() {
     assert!(fixture
         .publisher
         .coordinator
-        .ensure_agent("talos")
+        .select_execution_node("talos", "user-1", None)
         .await
         .is_err());
 }

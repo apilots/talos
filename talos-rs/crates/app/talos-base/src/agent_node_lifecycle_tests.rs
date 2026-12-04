@@ -1,6 +1,5 @@
 use super::*;
 use agent_protocol::NodeAuth;
-use talos_coordinator::AgentCoordinator;
 
 #[path = "agent_node_connect_tests.rs"]
 mod connect;
@@ -42,7 +41,7 @@ impl Fixture {
             connections: Arc::default(),
             coordinator: Arc::new(CoordinatorImpl::new(
                 Arc::new(talos_router::RouterImpl::new()),
-                sessions,
+                sessions.clone(),
                 store.clone(),
             )),
         };
@@ -199,7 +198,7 @@ async fn outbound_registration_renews_without_publishing_and_preserves_uuid_on_r
     assert!(fixture
         .publisher
         .coordinator
-        .ensure_agent("talos")
+        .select_execution_node("talos", "user-1", None)
         .await
         .is_err());
     let renewal = fixture
@@ -312,7 +311,7 @@ async fn rename_before_first_heartbeat_keeps_identity_and_executable_registratio
     fixture
         .publisher
         .coordinator
-        .ensure_agent("talos")
+        .select_execution_node("talos", "user-1", None)
         .await
         .unwrap();
     assert!(
@@ -354,7 +353,7 @@ async fn rename_before_first_heartbeat_keeps_identity_and_executable_registratio
     assert!(fixture
         .publisher
         .coordinator
-        .ensure_agent("talos")
+        .select_execution_node("talos", "user-1", None)
         .await
         .is_err());
     let lease = registered(
@@ -370,7 +369,7 @@ async fn rename_before_first_heartbeat_keeps_identity_and_executable_registratio
     fixture
         .publisher
         .coordinator
-        .ensure_agent("talos")
+        .select_execution_node("talos", "user-1", None)
         .await
         .unwrap();
 }
@@ -393,7 +392,7 @@ async fn product_status_and_rename_share_registration_revocation_without_replaci
     fixture
         .publisher
         .coordinator
-        .ensure_agent("talos")
+        .select_execution_node("talos", "user-1", None)
         .await
         .unwrap();
     let (renamed, disabled) = tokio::join!(
@@ -433,7 +432,7 @@ async fn product_status_and_rename_share_registration_revocation_without_replaci
     assert!(fixture
         .publisher
         .coordinator
-        .ensure_agent("talos")
+        .select_execution_node("talos", "user-1", None)
         .await
         .is_err());
     assert!(fixture
@@ -511,7 +510,7 @@ async fn overlapping_unregister_and_register_keep_the_new_registration() {
     fixture
         .publisher
         .coordinator
-        .ensure_agent("talos")
+        .select_execution_node("talos", "user-1", None)
         .await
         .unwrap();
 }

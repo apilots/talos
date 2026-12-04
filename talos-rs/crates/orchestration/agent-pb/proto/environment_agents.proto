@@ -3,7 +3,8 @@ package talos.agent.v1;
 
 enum AgentProviderKind { AGENT_PROVIDER_KIND_UNSPECIFIED = 0; AGENT_PROVIDER_KIND_KERNEL = 1; }
 message AgentDefinitionInfo { string agent_id = 1; string name = 2; bool enabled = 3; string description = 4; string instructions = 5; AgentProviderKind provider_kind = 6; uint64 definition_revision = 7; bool system = 8; optional string conversation_session_id = 9; }
-message AgentDefinitions { repeated AgentDefinitionInfo data = 1; }
+message AgentDefinitionObservation { string agent_id = 1; string name = 2; bool enabled = 3; AgentProviderKind provider_kind = 4; uint64 definition_revision = 5; bool system = 6; optional string conversation_session_id = 7; }
+message AgentDefinitions { repeated AgentDefinitionObservation data = 1; }
 message AgentProviderListParams {}
 message AgentProviderInfo { AgentProviderKind kind = 1; string name = 2; bool available = 3; }
 message AgentProviderCatalog { repeated AgentProviderInfo data = 1; }

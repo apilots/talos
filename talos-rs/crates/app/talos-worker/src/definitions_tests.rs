@@ -70,6 +70,26 @@ async fn definitions_persist_empty_instructions_and_reject_stale_updates() {
     let mut params = create();
     params.instructions.clear();
     let first = definitions.create(context(), params.clone()).await.unwrap();
+    let listed = definitions
+        .list(context(), AgentDefinitionListParams {})
+        .await
+        .unwrap();
+    let listed_agent = listed
+        .data
+        .iter()
+        .find(|definition| definition.agent_id == first.agent_id)
+        .expect("created Agent should be listed");
+    assert_eq!(listed_agent.definition_revision, first.definition_revision);
+    let read = definitions
+        .read(
+            context(),
+            AgentDefinitionReadParams {
+                agent_id: first.agent_id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(read.instructions.is_empty());
     let stored = definitions
         .definition_store()
         .load_agent_definitions_raw()
@@ -93,6 +113,16 @@ async fn definitions_persist_empty_instructions_and_reject_stale_updates() {
         .await
         .unwrap();
     assert_eq!(changed.definition_revision, 2);
+    let updated_read = definitions
+        .read(
+            context(),
+            AgentDefinitionReadParams {
+                agent_id: changed.agent_id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated_read.instructions, "New instructions");
     assert!(definitions
         .delete(
             context(),
@@ -134,7 +164,14 @@ async fn definitions_persist_empty_instructions_and_reject_stale_updates() {
         )
         .await
         .unwrap();
-    assert_eq!(restarted.definition_snapshot().unwrap().len(), 1);
+    assert_eq!(
+        restarted
+            .agent_definitions()
+            .definition_snapshot()
+            .unwrap()
+            .len(),
+        1
+    );
     let store = YamlConfigStore::with_env_path(
         restarted.config().read().unwrap().source_path(),
         restarted.config().read().unwrap().talos_paths().env_file,
@@ -167,6 +204,7 @@ fn run(worker: &crate::TalosWorker, agent_id: &str, session_id: &str) -> AgentRu
     let config = worker.config();
     let config = config.read().unwrap();
     let definition = worker
+        .agent_definitions()
         .definition_snapshot()
         .unwrap()
         .into_iter()

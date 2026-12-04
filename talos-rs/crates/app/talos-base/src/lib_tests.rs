@@ -246,7 +246,7 @@ async fn application_runtime_registers_configured_default_agent() {
 
     runtime
         .coordinator
-        .ensure_agent("reviewer")
+        .select_execution_node("reviewer", "user", None)
         .await
         .expect("configured agent should register");
     runtime.shutdown().await.unwrap();
@@ -302,7 +302,7 @@ async fn application_runtime_routes_new_sessions_to_enabled_agent_and_keeps_disa
     );
     runtime
         .coordinator
-        .ensure_agent("disabled")
+        .select_execution_node("disabled", "user", None)
         .await
         .expect("pinned Sessions retain their route");
     runtime.shutdown().await.unwrap();

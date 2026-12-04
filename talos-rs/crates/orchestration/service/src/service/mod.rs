@@ -8,4 +8,4 @@ pub use types::ServiceResult;
 
 pub use facade::McpPersonalCallback;
 
-pub use facade::AgentRouteRefresh;
+pub use facade::AgentInventoryRefresh;

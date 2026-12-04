@@ -8,7 +8,7 @@ pub struct AgentDefinitionListParams {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentDefinitionListResult {
-    pub data: Vec<AgentDefinitionInfo>,
+    pub data: Vec<crate::AgentDefinitionObservation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

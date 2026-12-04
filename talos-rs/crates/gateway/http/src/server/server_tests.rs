@@ -534,10 +534,6 @@ impl AgentCoordinator for TestAgentCoordinator {
         Ok("default".to_string())
     }
 
-    async fn ensure_agent(&self, _agent_id: &str) -> TalosResult<()> {
-        Ok(())
-    }
-
     async fn select_execution_node(
         &self,
         _agent_id: &str,

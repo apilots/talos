@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use async_trait::async_trait;
 use talos_agent::{
     AgentAdmission, AgentContext, AgentInputParams, AgentInterruptParams, AgentRunExecution,
@@ -19,9 +17,6 @@ use crate::AgentSelectionParams;
 pub trait AgentCoordinator: Send + Sync {
     /// Resolve the Agent selected for new Session creation.
     async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String>;
-
-    /// Validate that one Agent binding is registered.
-    async fn ensure_agent(&self, agent_id: &str) -> TalosResult<()>;
 
     /// Bind a new Session, or validate its parent's pinned execution node.
     async fn select_execution_node(
@@ -120,7 +115,4 @@ pub trait AgentCoordinator: Send + Sync {
         params: AgentSessionContext,
         expected_history_cursor: talos_types::SessionHistoryCursor,
     ) -> TalosResult<()>;
-
-    /// Release the Harness resources owned by this process. Independent nodes keep running.
-    async fn shutdown(&self, timeout: Duration) -> TalosResult<()>;
 }

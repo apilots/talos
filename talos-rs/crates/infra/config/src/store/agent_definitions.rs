@@ -6,10 +6,14 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_fs::FileSystem;
 
 impl YamlConfigStore {
-    pub(super) fn read_agent_definitions(&self) -> TalosResult<Vec<AgentDefinitionConfig>> {
+    /// Read executable definitions without expanding environment placeholders.
+    pub fn load_agent_definitions_raw(&self) -> TalosResult<Vec<AgentDefinitionConfig>> {
         definitions(&parse_yaml_root(&self.read_config_text()?)?)
     }
-    pub(super) fn replace_agent_definitions(
+
+    /// Atomically replace definitions when the complete previous snapshot still matches.
+    /// Unrelated configuration and environment placeholders survive unchanged.
+    pub fn save_agent_definitions(
         &self,
         expected: &[AgentDefinitionConfig],
         next: &[AgentDefinitionConfig],

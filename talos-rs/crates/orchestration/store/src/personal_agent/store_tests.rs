@@ -1,6 +1,6 @@
 use super::*;
 use talos_storage::SqliteStorage;
-use talos_types::{AgentAvatarColor, AgentAvatarShape};
+use talos_types::{AgentAvatarColor, AgentAvatarShape, AgentDefinitionInfo};
 
 async fn store() -> (Arc<SqliteStorage>, StorageAgentMetadataStore) {
     let storage = Arc::new(
@@ -37,6 +37,9 @@ fn definition() -> AgentDefinitionInfo {
         definition_revision: 1,
         system: false,
     }
+}
+fn observation(value: &AgentDefinitionInfo) -> agent_protocol::AgentDefinitionObservation {
+    agent_protocol::AgentDefinitionObservation::from(value)
 }
 
 #[tokio::test]
@@ -127,7 +130,10 @@ async fn confirmed_removal_retires_inventory_and_retains_historical_metadata() {
         )
         .await
         .unwrap();
-    store.observe("node-a", &[definition()]).await.unwrap();
+    store
+        .observe("node-a", &[observation(&definition())])
+        .await
+        .unwrap();
     store.observe("node-a", &[]).await.unwrap();
     let page = store
         .query_catalog(AgentCatalogParams {
@@ -156,7 +162,10 @@ async fn catalog_reads_join_metadata_and_page_without_crossing_owner_scope() {
     first.agent_id = "alpha".into();
     let mut second = definition();
     second.agent_id = "beta".into();
-    store.observe("node-a", &[first, second]).await.unwrap();
+    store
+        .observe("node-a", &[observation(&first), observation(&second)])
+        .await
+        .unwrap();
     store
         .update(
             "user-a",
@@ -244,7 +253,10 @@ async fn catalog_activity_is_persisted_user_scoped_and_orders_before_pagination(
     let mut beta = alpha.clone();
     beta.agent_id = "beta".into();
     beta.conversation_session_id = Some("session-beta".into());
-    store.observe("node-a", &[alpha, beta]).await.unwrap();
+    store
+        .observe("node-a", &[observation(&alpha), observation(&beta)])
+        .await
+        .unwrap();
     for (id, agent, activity) in [
         ("session-alpha", "alpha", "1000"),
         ("session-beta", "beta", "2000"),

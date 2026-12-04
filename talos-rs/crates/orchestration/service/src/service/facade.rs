@@ -75,12 +75,12 @@ mod trajectory;
 mod personal_agent_catalog;
 #[path = "personal_agents.rs"]
 mod personal_agents;
-pub use personal_agents::AgentRouteRefresh;
+pub use personal_agents::AgentInventoryRefresh;
 
 #[derive(Clone)]
 pub struct TalosService {
     agent_metadata: Option<Arc<talos_store::personal_agent::StorageAgentMetadataStore>>,
-    agent_routes: Option<AgentRouteRefresh>,
+    agent_inventory_refresh: Option<AgentInventoryRefresh>,
     product_config_store: Arc<dyn talos_config::ConfigStore>,
     file_preview_base_url: Option<String>,
     file_previews:
@@ -221,7 +221,7 @@ impl TalosService {
                 base_config.talos_paths().env_file,
             )),
             agent_metadata: None,
-            agent_routes: None,
+            agent_inventory_refresh: None,
             file_preview_base_url: base_config.storage.files.preview_base_url.clone(),
             file_previews: Default::default(),
             management_host: Default::default(),

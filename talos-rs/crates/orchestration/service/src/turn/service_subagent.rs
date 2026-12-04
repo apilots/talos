@@ -18,7 +18,6 @@ impl TurnService {
         user_id: &str,
         node_id: &str,
     ) -> TalosResult<()> {
-        self.execution.coordinator.ensure_agent(agent_id).await?;
         self.execution
             .coordinator
             .select_execution_node(agent_id, user_id, Some(node_id))

@@ -62,7 +62,13 @@ async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_rout
         system.agent_id = "talos".into();
         system.system = true;
         catalog
-            .observe(&node_id, &[personal, system])
+            .observe(
+                &node_id,
+                &[
+                    agent_protocol::AgentDefinitionObservation::from(&personal),
+                    agent_protocol::AgentDefinitionObservation::from(&system),
+                ],
+            )
             .await
             .unwrap();
         if online {

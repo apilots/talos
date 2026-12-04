@@ -49,6 +49,7 @@ struct RecordingAgentExecution {
     inputs: Mutex<Vec<AgentInputParams>>,
     input_error: Mutex<Option<TalosError>>,
     fail_next: Mutex<bool>,
+    rejected_agent_id: Mutex<Option<String>>,
     start_gate: Mutex<
         Option<(
             tokio::sync::oneshot::Sender<()>,
@@ -87,10 +88,6 @@ impl AgentCoordinator for RecordingExecutionCoordinator {
         self.delegate.resolve_agent(params).await
     }
 
-    async fn ensure_agent(&self, agent_id: &str) -> TalosResult<()> {
-        self.delegate.ensure_agent(agent_id).await
-    }
-
     async fn select_execution_node(
         &self,
         agent_id: &str,
@@ -103,6 +100,14 @@ impl AgentCoordinator for RecordingExecutionCoordinator {
     }
 
     async fn start(&self, request: AgentRunParams) -> TalosResult<AgentRunExecution> {
+        if self.execution.rejected_agent_id.lock().unwrap().as_deref()
+            == Some(request.context.session.agent_id.as_str())
+        {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::ResourceNotFound,
+                "Worker Agent was not found",
+            ));
+        }
         self.execution
             .requests
             .lock()
@@ -256,16 +261,11 @@ impl AgentCoordinator for RecordingExecutionCoordinator {
             .close_session(params, expected_history_cursor)
             .await
     }
-
-    async fn shutdown(&self, timeout: Duration) -> TalosResult<()> {
-        self.delegate.shutdown(timeout).await
-    }
 }
 
 #[derive(Default)]
 struct RecordingAgentCoordinator {
     cancellations: Mutex<Vec<(String, String, Option<String>)>>,
-    rejected_agent_id: Mutex<Option<String>>,
     interrupt_outcome: Mutex<Option<AgentInterruptOutcome>>,
 }
 
@@ -273,16 +273,6 @@ struct RecordingAgentCoordinator {
 impl AgentCoordinator for RecordingAgentCoordinator {
     async fn resolve_agent(&self, _params: AgentSelectionParams) -> TalosResult<String> {
         Ok("default".to_string())
-    }
-
-    async fn ensure_agent(&self, agent_id: &str) -> TalosResult<()> {
-        if self.rejected_agent_id.lock().unwrap().as_deref() == Some(agent_id) {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::ResourceNotFound,
-                format!("agent {agent_id}"),
-            ));
-        }
-        Ok(())
     }
 
     async fn select_execution_node(
@@ -335,19 +325,15 @@ impl AgentCoordinator for RecordingAgentCoordinator {
     ) -> TalosResult<()> {
         Ok(())
     }
-
-    async fn shutdown(&self, _timeout: Duration) -> TalosResult<()> {
-        Ok(())
-    }
 }
 
 struct TestServices {
     subagents: SubagentService,
+    coordinator: Arc<RecordingAgentCoordinator>,
     sessions: Arc<SessionService>,
     store: Arc<DatabaseSessionStore>,
     storage: Arc<SqliteStorage>,
     executor: Arc<RecordingAgentExecution>,
-    coordinator: Arc<RecordingAgentCoordinator>,
     timeline: Arc<TimelineEventService>,
     journal: Arc<talos_store::execution::WorkerExecutionStore>,
     _workspace: tempfile::TempDir,
@@ -416,11 +402,11 @@ async fn test_services_with_config(config: TalosConfig) -> TestServices {
     let subagents = SubagentService::new(sessions.clone(), turns, event_service.clone());
     TestServices {
         subagents,
+        coordinator: recording_coordinator,
         sessions,
         store,
         storage,
         executor,
-        coordinator: recording_coordinator,
         timeline: event_service,
         journal,
         _workspace: workspace,
@@ -882,10 +868,10 @@ async fn spawn_rejects_inactive_or_child_parent() {
 }
 
 #[tokio::test]
-async fn spawn_resolves_the_inherited_agent_before_creating_a_child_session() {
+async fn spawn_cleans_up_child_when_worker_rejects_the_inherited_agent() {
     let services = test_services().await;
     let parent = create_parent_with_agent(&services, "parent-1", "turn-parent", "missing").await;
-    *services.coordinator.rejected_agent_id.lock().unwrap() = Some("missing".to_string());
+    *services.executor.rejected_agent_id.lock().unwrap() = Some("missing".to_string());
 
     let error = services
         .subagents

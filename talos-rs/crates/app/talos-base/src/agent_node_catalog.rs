@@ -32,28 +32,19 @@ impl RemoteNodePublisher {
         let snapshot = environment
             .list_agent_definitions(context, agent_protocol::AgentDefinitionListParams {})
             .await?;
-        let agents = snapshot
-            .data
-            .iter()
-            .map(|definition| {
-                let harness = environment
-                    .harness(definition.agent_id.clone())
-                    .with_coordinator_id(self.coordinator_id.clone())?;
-                Ok((
-                    definition.agent_id.clone(),
-                    Arc::new(harness) as Arc<dyn agent_protocol::AgentHarness>,
-                ))
-            })
-            .collect::<TalosResult<Vec<_>>>()?;
         self.coordinator
-            .replace_remote_node(node_id.to_owned(), agents, environment)
+            .update_worker_deployments(
+                node_id,
+                snapshot
+                    .data
+                    .iter()
+                    .map(|definition| agent_protocol::Deployment {
+                        agent_id: definition.agent_id.clone(),
+                    })
+                    .collect(),
+            )
             .await?;
-        let observations = snapshot
-            .data
-            .iter()
-            .map(agent_protocol::AgentDefinitionObservation::from)
-            .collect::<Vec<_>>();
-        nodes.observe_agent_inventory(node_id, &observations).await
+        nodes.observe_agent_inventory(node_id, &snapshot.data).await
     }
 }
 impl NodeControlRpc {

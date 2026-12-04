@@ -179,10 +179,6 @@ impl AgentCoordinator for RecordingAgentCoordinator {
         Ok("default".to_string())
     }
 
-    async fn ensure_agent(&self, _agent_id: &str) -> TalosResult<()> {
-        Ok(())
-    }
-
     async fn select_execution_node(
         &self,
         _agent_id: &str,
@@ -230,20 +226,12 @@ impl AgentCoordinator for RecordingAgentCoordinator {
     ) -> TalosResult<()> {
         Ok(())
     }
-
-    async fn shutdown(&self, _timeout: Duration) -> TalosResult<()> {
-        Ok(())
-    }
 }
 
 #[async_trait]
 impl AgentCoordinator for RecordingExecutionCoordinator {
     async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String> {
         self.delegate.resolve_agent(params).await
-    }
-
-    async fn ensure_agent(&self, agent_id: &str) -> TalosResult<()> {
-        self.delegate.ensure_agent(agent_id).await
     }
 
     async fn select_execution_node(
@@ -649,10 +637,6 @@ impl AgentCoordinator for RecordingExecutionCoordinator {
         self.delegate
             .close_session(params, expected_history_cursor)
             .await
-    }
-
-    async fn shutdown(&self, timeout: Duration) -> TalosResult<()> {
-        self.delegate.shutdown(timeout).await
     }
 }
 

@@ -3,7 +3,7 @@ use agent_protocol::*;
 use std::sync::Arc;
 use talos_agent::AgentDefinitionLoader;
 use talos_config::{
-    AgentDefinitionConfig, AgentProviderConfig, AgentWorkspaceScope, ConfigStore, YamlConfigStore,
+    AgentDefinitionConfig, AgentProviderConfig, AgentWorkspaceScope, YamlConfigStore,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_service::ConfigReloadPlan;
@@ -23,8 +23,8 @@ impl crate::TalosWorker {
     pub(crate) fn agent_definitions(&self) -> WorkerDefinitions {
         self.agents.clone()
     }
-    pub fn definition_snapshot(&self) -> TalosResult<Vec<AgentDefinitionInfo>> {
-        self.agent_definitions().definition_snapshot()
+    pub fn definition_observations(&self) -> TalosResult<Vec<AgentDefinitionObservation>> {
+        self.agent_definitions().definition_observations()
     }
 
     pub fn deployment_updates(&self) -> tokio::sync::watch::Receiver<()> {
@@ -93,6 +93,15 @@ impl WorkerDefinitions {
         let config = config.read().expect("Worker config lock");
         AgentDefinitionLoader::load(&config.agent)
             .map(|definitions| definitions.into_iter().map(info).collect())
+    }
+
+    fn definition_observations(&self) -> TalosResult<Vec<AgentDefinitionObservation>> {
+        self.definition_snapshot().map(|definitions| {
+            definitions
+                .iter()
+                .map(AgentDefinitionObservation::from)
+                .collect()
+        })
     }
 
     fn definition_store(&self) -> YamlConfigStore {
@@ -210,7 +219,7 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
         _params: AgentDefinitionListParams,
     ) -> AgentFuture<'_, TalosResult<AgentDefinitionListResult>> {
         Box::pin(async move {
-            self.definition_snapshot()
+            self.definition_observations()
                 .map(|data| AgentDefinitionListResult { data })
         })
     }

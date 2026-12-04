@@ -80,6 +80,24 @@ async fn delayed_notifications_and_reconnect_keep_the_latest_worker_definitions(
     }
     drop(guard);
     await_inventory(&fixture.catalog, &node_id, 3).await;
+    let guard = fixture.control.nodes.lock_lifecycle(&node_id).await;
+    worker
+        .environment()
+        .delete_agent_definition(
+            WorkerEnvironmentContext {
+                user_id: "user-1".into(),
+                username: None,
+                workspace_id: None,
+            },
+            agent_protocol::AgentDefinitionDeleteParams {
+                agent_id: "reviewer".into(),
+                expected_definition_revision: 1,
+            },
+        )
+        .await
+        .unwrap();
+    drop(guard);
+    await_inventory(&fixture.catalog, &node_id, 2).await;
     let restarted = NodeControlRpc::new(
         fixture.control.nodes.clone(),
         fixture.publisher.clone(),
@@ -87,7 +105,7 @@ async fn delayed_notifications_and_reconnect_keep_the_latest_worker_definitions(
     );
     ingress.restart(restarted).await;
     create(&worker, "writer").await;
-    await_inventory(&fixture.catalog, &node_id, 4).await;
+    await_inventory(&fixture.catalog, &node_id, 3).await;
     stop.cancel();
     runner_task.await.unwrap().unwrap();
     ingress.stop.cancel();

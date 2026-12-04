@@ -2,7 +2,7 @@
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::{Row, Storage};
-use talos_types::{AgentAvatar, AgentDefinitionInfo, AgentMetadata, AgentProviderKind, AgentRef};
+use talos_types::{AgentAvatar, AgentMetadata, AgentProviderKind, AgentRef};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentMetadataRecord {
@@ -98,18 +98,6 @@ impl StorageAgentMetadataStore {
 
     /// Replace one authorized snapshot without persisting instructions or Provider credentials.
     pub async fn observe(
-        &self,
-        node_id: &str,
-        definitions: &[AgentDefinitionInfo],
-    ) -> TalosResult<()> {
-        let observations = definitions
-            .iter()
-            .map(agent_protocol::AgentDefinitionObservation::from)
-            .collect::<Vec<_>>();
-        self.observe_redacted(node_id, &observations).await
-    }
-
-    pub async fn observe_redacted(
         &self,
         node_id: &str,
         definitions: &[agent_protocol::AgentDefinitionObservation],

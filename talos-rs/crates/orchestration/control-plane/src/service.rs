@@ -103,7 +103,7 @@ impl AgentNodeService {
                     "Agent catalog projection is unavailable.",
                 )
             })?
-            .observe_redacted(node_id, definitions)
+            .observe(node_id, definitions)
             .await?;
         let mut current = self.current.lock().await;
         let registration = current.get_mut(node_id).ok_or_else(unauthenticated)?;

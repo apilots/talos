@@ -1,5 +1,5 @@
 use super::*;
-use crate::{AgentWorkspaceScope, ConfigStore};
+use crate::AgentWorkspaceScope;
 
 #[test]
 fn durable_definition_edits_preserve_other_yaml_and_reject_stale_writers() {
