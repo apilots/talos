@@ -64,15 +64,18 @@ impl UserWorkspaceMemoryReflection {
         event: &AgentEvent,
         usage: &mut Vec<agent_protocol::AgentMemoryModelUsage>,
     ) -> talos_error::TalosResult<()> {
-        if !self
+        if !matches!(context.tree_identity, SessionTreeIdentity::Primary)
+            || !reflection_is_eligible(event)
+        {
+            return Ok(());
+        }
+        let reflection_enabled = self
             .config
             .read()
             .expect("Worker config lock poisoned")
             .memory
-            .reflection_enabled
-            || !matches!(context.tree_identity, SessionTreeIdentity::Primary)
-            || !reflection_is_eligible(event)
-        {
+            .reflection_enabled;
+        if !reflection_enabled {
             return Ok(());
         }
         if self

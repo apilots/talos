@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-/// Global long-term memory file layout and file-list limits.
+/// Long-term memory reflection, file layout, and file-list limits.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MemoryConfig {

@@ -142,23 +142,85 @@ impl talos_llm_provider::LlmProviderRouter for ReflectionRouter {
 
 #[tokio::test]
 async fn reflection_reads_a_large_turn_through_bounded_canonical_windows() {
-    reflect_large_local_turn(/*successful_memory_tool*/ false, /*enabled*/ true).await;
+    reflect_large_local_turn(/*successful_memory_tool*/ false).await;
 }
 
 #[tokio::test]
 async fn reflection_skips_successful_memory_tools_outside_its_recent_window() {
-    reflect_large_local_turn(/*successful_memory_tool*/ true, /*enabled*/ true).await;
+    reflect_large_local_turn(/*successful_memory_tool*/ true).await;
 }
 
 #[tokio::test]
 async fn disabled_reflection_does_not_call_the_model() {
-    reflect_large_local_turn(
-        /*successful_memory_tool*/ false, /*enabled*/ false,
-    )
-    .await;
+    let directory = tempfile::tempdir().unwrap();
+    let history = Arc::new(
+        talos_store::execution::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+            .await
+            .unwrap(),
+    );
+    let scope = agent_protocol::AgentSessionContext {
+        agent_id: "agent-1".into(),
+        session_id: "local-session".into(),
+        workspace: talos_config::EffectiveWorkspace {
+            workspace_id: "default".into(),
+            user_id: "alice".into(),
+            root: directory.path().join("workspace"),
+        },
+    };
+    let identity = AgentTurnRef::new(&scope.session_id, "turn-1");
+    let model = talos_types::ModelInfo::from_provider_model(
+        "test",
+        talos_config::ProviderModelConfig {
+            id: "model".into(),
+            name: "Model".into(),
+            context_window: 32_768,
+            reasoning: false,
+            reasoning_effort: Default::default(),
+            reasoning_efforts: None,
+            reasoning_replay: Default::default(),
+            request_parameters: Default::default(),
+            speed: Default::default(),
+            input: Vec::new(),
+            cost: Default::default(),
+        },
+    );
+    let context = agent_protocol::AgentContext {
+        tree_identity: SessionTreeIdentity::Primary,
+        history_cursor: None,
+        session: scope,
+        turn_id: identity.turn_id.clone(),
+        project_id: None,
+        working_directory: None,
+        environment: None,
+        model,
+        model_selection: talos_types::ModelSelection::without_reasoning(talos_types::ModelRef {
+            provider: "test".into(),
+            id: "model".into(),
+        }),
+        permission_mode: talos_types::UserPermissionMode::FullAccess,
+    };
+    let provider = Arc::new(ReflectionModel(std::sync::Mutex::new(Vec::new())));
+    let mut config = talos_config::Config::default();
+    config.memory.reflection_enabled = false;
+    let reflection = UserWorkspaceMemoryReflection {
+        config: Arc::new(std::sync::RwLock::new(config)),
+        provider: Arc::new(ReflectionRouter(provider.clone())),
+        history,
+        memory: Arc::new(talos_service::UserWorkspaceMemoryService::new()),
+    };
+    let event = AgentEvent {
+        identity,
+        sequence: 1,
+        occurred_at: 2,
+        payload: AgentEventPayload::TurnCompleted(AgentTurnCompleted {
+            stop_reason: AgentStopReason::EndTurn,
+        }),
+    };
+    assert!(reflection.reflect(&context, &event).await.is_empty());
+    assert!(provider.0.lock().unwrap().is_empty());
 }
 
-async fn reflect_large_local_turn(successful_memory_tool: bool, enabled: bool) {
+async fn reflect_large_local_turn(successful_memory_tool: bool) {
     let directory = tempfile::tempdir().unwrap();
     let history = Arc::new(
         talos_store::execution::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
@@ -294,7 +356,6 @@ async fn reflect_large_local_turn(successful_memory_tool: bool, enabled: bool) {
     };
     let provider = Arc::new(ReflectionModel(std::sync::Mutex::new(Vec::new())));
     let mut config = talos_config::Config::default();
-    config.memory.reflection_enabled = enabled;
     config.agent.inner_model = Some(talos_types::ModelRef {
         provider: "test".into(),
         id: "worker-inner-model".into(),
@@ -322,7 +383,7 @@ async fn reflect_large_local_turn(successful_memory_tool: bool, enabled: bool) {
     };
     let usage = reflection.reflect(&context, &event).await;
     let requests = provider.0.lock().unwrap();
-    if successful_memory_tool || !enabled {
+    if successful_memory_tool {
         assert!(requests.is_empty());
         assert!(usage.is_empty());
         return;

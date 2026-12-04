@@ -252,7 +252,7 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
     reflection = os.environ.get("TALOS_BENCH_MEMORY_REFLECTION", "1")
     if reflection not in {"0", "1"}:
         raise ValueError("TALOS_BENCH_MEMORY_REFLECTION must be 0 or 1")
-    if llm is None and reflection == "0":
+    if llm is None and "TALOS_BENCH_MEMORY_REFLECTION" in os.environ:
         raise ValueError("TALOS_BENCH_MEMORY_REFLECTION=0 requires a configured-model run")
     watch = os.environ.get("TALOS_BENCH_DELEGATION_WATCH") == "1" and collaboration_tools == "1"
     with tempfile.TemporaryDirectory(prefix="talos-bench-") as home:
@@ -265,7 +265,17 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
             shutil.move(secret, dotenv)
             dotenv.chmod(0o600)
         config = PRODUCT / "arena-talos.yaml"
-        if llm is not None:
+        if llm is None:
+            # Arena may install a release that predates this default-on field.
+            catalog = config.read_text()
+            compatible = re.sub(
+                r"(?m)^(memory:\s*\n)([ \t]+reflection_enabled: true[ \t]*\n)",
+                r"\1", catalog,
+            )
+            if compatible != catalog:
+                config = Path(home) / "arena-talos.yaml"
+                config.write_text(compatible)
+        else:
             config = Path(home) / "conf/talos.yaml"
             config.parent.mkdir()
             config_values = {
@@ -290,6 +300,7 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
                 "llm": llm,
                 "logging": {"level": "warn", "format": "json", "stdout": False},
             }
+            # Older Talos releases reject unknown memory configuration fields.
             if reflection == "0":
                 config_values["memory"] = {"reflection_enabled": False}
             config.write_text(json.dumps(config_values))
