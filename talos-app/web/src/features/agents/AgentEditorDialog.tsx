@@ -18,9 +18,8 @@ import { Select } from "@/shared/ui/Select";
 import { useDialogFocusReturn } from "@/shared/ui/useDialogFocusReturn";
 import { AgentAvatar } from "./AgentAvatar";
 import { AgentAvatarEditor } from "./AgentAvatarEditor";
-import { AgentProviderLogo, agentProviderAvailable, agentProviderOptions } from "./AgentProviderLogo";
+import { AgentProviderLogo, agentProviderOptions } from "./AgentProviderLogo";
 import { defaultAgentAvatar } from "./avatar-options";
-import { useAgentProviders } from "./queries";
 
 export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onSaved, onClose, onCopy, onDelete }: {
   value?: AppProtocol.PersonalAgentInfo;
@@ -48,7 +47,6 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
   const [model, setModel] = useState(value?.summary.metadata?.modelSelection?.modelRef);
   const [effort, setEffort] = useState<ReasoningLevel>(reasoningLevelForEffort(value?.summary.metadata?.modelSelection?.reasoningEffort ?? null));
   useEffect(() => { if (!model && catalog.data?.defaultModelSelection) { setModel(catalog.data.defaultModelSelection.modelRef); setEffort(reasoningLevelForEffort(catalog.data.defaultModelSelection.reasoningEffort)); } }, [catalog.data, model]);
-  const providers = useAgentProviders(nodeId || undefined);
   const bindingFixed = Boolean(saved);
   const selectedComputer = computers.nodes.find(computer => computer.nodeId === nodeId);
   const available = selectedComputer?.available ?? false;
@@ -68,6 +66,18 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
     },
     onSuccess: onSaved,
   });
+  const reload = useMutation({
+    mutationFn: async () => (await getTalosClient({ service: "server" })).agents.read({ agentRef: { nodeId, agentId: id } }),
+    onSuccess: agent => {
+      setSaved(agent);
+      setName(agent.definition.name);
+      setInstructions(agent.definition.instructions);
+      setAvatar(agent.summary.metadata?.avatar ?? defaultAgentAvatar);
+      setModel(agent.summary.metadata?.modelSelection?.modelRef);
+      setEffort(reasoningLevelForEffort(agent.summary.metadata?.modelSelection?.reasoningEffort ?? null));
+      save.reset();
+    },
+  });
   function submit(event: FormEvent) { event.preventDefault(); save.mutate(); }
   return <Dialog open onOpenChange={open => { if (!open && !save.isPending) onClose(); }}><DialogContent aria-describedby={undefined} className="agent-editor-dialog max-w-[520px]" onCloseAutoFocus={restoreFocus}>
     <div className="flex items-center justify-between"><DialogTitle className="text-[23px] font-semibold leading-tight">{t(bindingFixed ? "edit" : "newAgent")}</DialogTitle><button aria-label={t("close")} className="agent-control" disabled={save.isPending} onClick={onClose} type="button"><X aria-hidden size={17} /></button></div>
@@ -77,12 +87,15 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
       <label className="agent-field">{t("instructions")}<Textarea className="min-h-[94px] resize-y" onChange={event => setInstructions(event.target.value)} placeholder={t("instructionsPlaceholder")} value={instructions} /></label>
       <div className="agents-form-grid">
         <div className="agent-field"><label id="agent-computer-label">{t("computer")}</label><Select aria-label={t("computer")} disabled={bindingFixed} onValueChange={next => { setNodeId(next); setModel(undefined); }} options={computers.nodes.map(computer => ({ value: computer.nodeId, label: computer.displayName }))} value={nodeId} /></div>
-        <div className="agent-field"><label>{t("provider")}</label><Select aria-label={t("provider")} disabled={bindingFixed} onValueChange={value => setProvider(value as AppProtocol.AgentProviderKind)} options={agentProviderOptions.map(item => ({ value: item.kind, label: item.name, icon: <AgentProviderLogo provider={item.kind} />, disabled: item.reserved || !agentProviderAvailable(item.kind, providers.data) }))} value={provider} /></div>
+        <div className="agent-field"><label>{t("provider")}</label><Select aria-label={t("provider")} disabled={bindingFixed} onValueChange={value => setProvider(value as AppProtocol.AgentProviderKind)} options={agentProviderOptions.map(item => ({ value: item.kind, label: item.name, icon: <AgentProviderLogo provider={item.kind} />, disabled: item.reserved }))} value={provider} /></div>
       </div>
       <div className="agent-model-field"><span>{t("model")}</span><ComposerModelPicker models={modelPickerOptions(catalog.data?.models)} selectedModel={model ? modelRefKey(model) : undefined} reasoningLevel={effort} onModelChange={key => { const ref = modelRefForKey(key); setModel(ref); setEffort(reasoningLevelForModel(catalog.data?.models, ref)); }} onReasoningLevelChange={setEffort} disabled={!available} /></div>
       {nodeId && !available ? <p className="text-xs text-muted">{t("offline")}</p> : null}
-      {providers.error || save.error ? <p className="mt-3 text-sm text-danger" role="alert">{userVisibleErrorMessage(save.error ?? providers.error, t("saveFailed"))}</p> : null}
-      <div className="agent-form-footer"><div className="flex gap-2">{onCopy ? <Button disabled={save.isPending} onClick={onCopy} type="button" variant="ghost"><Copy aria-hidden size={14} />{t("copy")}</Button> : null}{onDelete ? <Button className="text-danger" disabled={save.isPending} onClick={onDelete} type="button" variant="ghost">{t("delete")}</Button> : null}</div><div className="flex gap-2"><Button disabled={save.isPending} onClick={onClose} type="button" variant="ghost">{t("cancel")}</Button><Button disabled={save.isPending || !nodeId || !name.trim() || !available || (!bindingFixed && !agentProviderAvailable(provider, providers.data))} type="submit">{t(save.isPending ? "loading" : bindingFixed ? "save" : "create")}</Button></div></div>
+      {save.error ? <div className="mt-3 flex items-center justify-between gap-2">
+        <p className="text-sm text-danger" role="alert">{userVisibleErrorMessage(reload.error ?? save.error, t("saveFailed"))}</p>
+        {bindingFixed && <Button disabled={reload.isPending || save.isPending} onClick={() => reload.mutate()} type="button" variant="ghost">{t("refresh")}</Button>}
+      </div> : null}
+      <div className="agent-form-footer"><div className="flex gap-2">{onCopy ? <Button disabled={save.isPending} onClick={onCopy} type="button" variant="ghost"><Copy aria-hidden size={14} />{t("copy")}</Button> : null}{onDelete ? <Button className="text-danger" disabled={save.isPending} onClick={onDelete} type="button" variant="ghost">{t("delete")}</Button> : null}</div><div className="flex gap-2"><Button disabled={save.isPending} onClick={onClose} type="button" variant="ghost">{t("cancel")}</Button><Button disabled={save.isPending || reload.isPending || !nodeId || !name.trim() || !available} type="submit">{t(save.isPending ? "loading" : bindingFixed ? "save" : "create")}</Button></div></div>
     </form>
     {avatarEditor ? <AgentAvatarEditor nodeId={nodeId || undefined} onClose={() => setAvatarEditor(false)} onSave={next => { setAvatar(next); setAvatarEditor(false); }} value={avatar} /> : null}
   </DialogContent></Dialog>;

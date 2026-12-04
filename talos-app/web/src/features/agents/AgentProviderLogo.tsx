@@ -1,4 +1,3 @@
-import type { AppProtocol } from "@talos/sdk-core";
 import codex from "./assets/codex.svg";
 import antigravity from "./assets/antigravity.svg";
 import pi from "./assets/pi.svg";
@@ -12,10 +11,6 @@ export const agentProviderOptions = [
 ] as const;
 
 export type AgentProviderBrand = typeof agentProviderOptions[number]["kind"];
-
-export function agentProviderAvailable(provider: AgentProviderBrand, catalog?: AppProtocol.AgentProviderCatalog) {
-  return catalog?.data.find(item => item.kind === provider)?.available ?? false;
-}
 
 export function AgentProviderLogo({ provider, className = "size-4" }: { provider: AgentProviderBrand; className?: string }) {
   if (provider !== "kernel") return <img alt="" className={`shrink-0 object-contain ${className}`} src={{ codex, antigravity, pi }[provider]} />;

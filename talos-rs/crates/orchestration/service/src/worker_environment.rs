@@ -218,23 +218,6 @@ impl WorkerEnvironment for WorkerEnvironmentService {
         })
     }
 
-    fn list_agent_providers(
-        &self,
-        context: WorkerEnvironmentContext,
-        _params: agent_protocol::AgentProviderListParams,
-    ) -> AgentFuture<'_, TalosResult<talos_types::AgentProviderCatalog>> {
-        Box::pin(async move {
-            Self::actor(&context)?;
-            let definitions = self.definitions.as_ref().ok_or_else(|| {
-                TalosError::new(
-                    ErrorCode::ServiceUnavailable,
-                    "Worker Agent management is unavailable.",
-                )
-            })?;
-            definitions.providers(context).await
-        })
-    }
-
     fn list_agent_definitions(
         &self,
         context: WorkerEnvironmentContext,

@@ -6184,6 +6184,7 @@ dependencies = [
  "subtle",
  "talos-auth",
  "talos-config",
+ "talos-coordinator",
  "talos-error",
  "talos-logging",
  "talos-storage",

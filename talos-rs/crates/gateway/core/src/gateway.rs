@@ -49,12 +49,6 @@ use talos_types::{
 
 #[async_trait]
 pub trait Gateway: Send + Sync {
-    async fn list_agent_providers(
-        &self,
-        actor: &Actor,
-        request: talos_types::AgentProvidersRequest,
-    ) -> TalosResult<talos_types::AgentProviderCatalog>;
-
     async fn list_agents(
         &self,
         actor: &Actor,

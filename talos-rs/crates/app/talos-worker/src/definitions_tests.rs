@@ -63,121 +63,40 @@ fn create() -> AgentDefinitionCreateParams {
 }
 
 #[tokio::test]
-async fn definitions_persist_empty_instructions_and_reject_stale_updates() {
+async fn definition_edits_are_retryable_and_reject_external_revision_changes() {
     let home = tempfile::tempdir().unwrap();
     let worker = build_worker(home.path()).await;
     let definitions = worker.agent_definitions();
     let mut params = create();
     params.instructions.clear();
     let first = definitions.create(context(), params.clone()).await.unwrap();
-    let listed = definitions
-        .list(context(), AgentDefinitionListParams {})
-        .await
-        .unwrap();
-    let listed_agent = listed
-        .data
-        .iter()
-        .find(|definition| definition.agent_id == first.agent_id)
-        .expect("created Agent should be listed");
-    assert_eq!(listed_agent.definition_revision, first.definition_revision);
-    let read = definitions
-        .read(
-            context(),
-            AgentDefinitionReadParams {
-                agent_id: first.agent_id.clone(),
-            },
-        )
-        .await
-        .unwrap();
-    assert!(read.instructions.is_empty());
-    let stored = definitions
-        .definition_store()
-        .load_agent_definitions_raw()
-        .unwrap();
+    let store = definitions.definition_store();
+    let stored = store.load_agent_definitions_raw().unwrap();
     assert_eq!(stored.len(), 1);
     assert_eq!(stored[0].id, first.agent_id);
+    assert!(stored[0].instructions.is_empty());
     assert!(stored[0].provider.is_none());
     assert_eq!(definitions.create(context(), params).await.unwrap(), first);
-    let changed = definitions
-        .update(
-            context(),
-            AgentDefinitionUpdateParams {
-                agent_id: first.agent_id.clone(),
-                expected_definition_revision: 1,
-                name: "Updated".into(),
-                enabled: true,
-                description: "Changed".into(),
-                instructions: "New instructions".into(),
-            },
-        )
-        .await
-        .unwrap();
+
+    let mut edit = AgentDefinitionUpdateParams {
+        agent_id: first.agent_id.clone(),
+        expected_definition_revision: 1,
+        name: "Updated".into(),
+        enabled: true,
+        description: "Changed".into(),
+        instructions: "New instructions".into(),
+    };
+    let changed = definitions.update(context(), edit.clone()).await.unwrap();
     assert_eq!(changed.definition_revision, 2);
-    let updated_read = definitions
-        .read(
-            context(),
-            AgentDefinitionReadParams {
-                agent_id: changed.agent_id.clone(),
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(updated_read.instructions, "New instructions");
-    assert!(definitions
-        .delete(
-            context(),
-            AgentDefinitionDeleteParams {
-                agent_id: first.agent_id.clone(),
-                expected_definition_revision: 1
-            }
-        )
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::Conflict));
-    assert!(worker
-        .harnesses()
-        .iter()
-        .any(|(id, _)| id == &first.agent_id));
-    worker.shutdown().await.unwrap();
-    drop(definitions);
-    drop(worker);
-    let restarted = build_worker(home.path()).await;
-    let loaded = restarted
-        .agent_definitions()
-        .read(
-            context(),
-            AgentDefinitionReadParams {
-                agent_id: first.agent_id.clone(),
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(loaded, changed);
-    restarted
-        .agent_definitions()
-        .delete(
-            context(),
-            AgentDefinitionDeleteParams {
-                agent_id: first.agent_id,
-                expected_definition_revision: 2,
-            },
-        )
-        .await
-        .unwrap();
     assert_eq!(
-        restarted
-            .agent_definitions()
-            .definition_snapshot()
-            .unwrap()
-            .len(),
-        1
+        definitions.update(context(), edit.clone()).await.unwrap(),
+        changed
     );
-    let store = YamlConfigStore::with_env_path(
-        restarted.config().read().unwrap().source_path(),
-        restarted.config().read().unwrap().talos_paths().env_file,
-    );
+
     let previous = store.load_agent_definitions_raw().unwrap();
     let mut next = previous.clone();
+    next[0].name = "Edited on disk".into();
+    next[0].revision = 3;
     next.push(AgentDefinitionConfig {
         id: "yaml-agent".into(),
         name: "From YAML".into(),
@@ -185,18 +104,37 @@ async fn definitions_persist_empty_instructions_and_reject_stale_updates() {
         ..Default::default()
     });
     store.save_agent_definitions(&previous, &next).unwrap();
-    let changes = restarted.deployment_updates();
-    restarted
+    edit.expected_definition_revision = changed.definition_revision;
+    edit.name = "Must not overwrite disk edit".into();
+    assert!(definitions
+        .update(context(), edit)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+    assert!(definitions
+        .delete(
+            context(),
+            AgentDefinitionDeleteParams {
+                agent_id: first.agent_id.clone(),
+                expected_definition_revision: changed.definition_revision,
+            },
+        )
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+
+    let updates = worker.deployment_updates();
+    worker
         .config_service()
         .reload_config(Default::default())
         .await
         .unwrap();
-    assert!(changes.has_changed().unwrap());
-    assert!(restarted
-        .harnesses()
-        .iter()
-        .any(|(id, _)| id == "yaml-agent"));
-    restarted.shutdown().await.unwrap();
+    assert!(updates.has_changed().unwrap());
+    let reloaded = definitions.read_definition(&first.agent_id).unwrap();
+    assert_eq!(reloaded.name, "Edited on disk");
+    assert_eq!(reloaded.definition_revision, 3);
+    assert!(worker.harnesses().iter().any(|(id, _)| id == "yaml-agent"));
+    worker.shutdown().await.unwrap();
 }
 
 fn run(worker: &crate::TalosWorker, agent_id: &str, session_id: &str) -> AgentRunParams {
@@ -205,10 +143,7 @@ fn run(worker: &crate::TalosWorker, agent_id: &str, session_id: &str) -> AgentRu
     let config = config.read().unwrap();
     let definition = worker
         .agent_definitions()
-        .definition_snapshot()
-        .unwrap()
-        .into_iter()
-        .find(|definition| definition.agent_id == agent_id)
+        .read_definition(agent_id)
         .unwrap();
     let session_id = definition
         .conversation_session_id
@@ -387,6 +322,93 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
         .await
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
+    worker.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn session_maintenance_uses_the_worker_binding_and_preserves_identity_checks() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir(home.path().join("project")).unwrap();
+    let worker = build_worker(home.path()).await;
+    // A managed Agent is present while an ordinary TUI Session uses the default route.
+    worker
+        .agent_definitions()
+        .create(context(), create())
+        .await
+        .unwrap();
+    let harness = worker.agent_definitions().harness("default").unwrap();
+    let params = run(&worker, "default", "maintenance");
+    let session = params.context.session.clone();
+    let mut unstarted = session.clone();
+    unstarted.session_id = "unstarted".into();
+    harness
+        .close_session(unstarted.clone(), Default::default())
+        .await
+        .unwrap();
+    assert!(worker
+        .execution_store()
+        .session_scope(&unstarted.session_id)
+        .await
+        .unwrap()
+        .is_none());
+
+    let execution = harness.start(params).await.unwrap();
+    execution.admission.permit.consume().await.unwrap();
+    execution.settlement.recv().await.unwrap();
+    let state = harness
+        .read_session_execution_state(session.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut other_user = session.clone();
+    other_user.workspace.user_id = "other-user".into();
+    assert!(harness
+        .close_session(other_user.clone(), state.history_cursor.clone())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    assert!(harness
+        .clear_session(other_user.clone(), state.history_cursor.clone())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    assert!(harness
+        .retire_session(other_user, state.history_cursor.clone())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+
+    harness
+        .close_session(session.clone(), state.history_cursor.clone())
+        .await
+        .unwrap();
+    harness
+        .clear_session(session.clone(), state.history_cursor.clone())
+        .await
+        .unwrap();
+    harness
+        .clear_session(session.clone(), state.history_cursor)
+        .await
+        .unwrap();
+    let cleared = harness
+        .read_session_execution_state(session.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(cleared.history_cursor.history_generation, 1);
+    harness
+        .retire_session(session.clone(), cleared.history_cursor.clone())
+        .await
+        .unwrap();
+    harness
+        .retire_session(session.clone(), cleared.history_cursor)
+        .await
+        .unwrap();
+    assert!(worker
+        .execution_store()
+        .is_retired(&session.session_id)
+        .await
+        .unwrap());
     worker.shutdown().await.unwrap();
 }
 

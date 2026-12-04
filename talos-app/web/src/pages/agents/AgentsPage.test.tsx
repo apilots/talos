@@ -21,6 +21,7 @@ vi.mock("@/features/agents", () => ({
   defaultAgentAvatar: { type: "preset", shape: "orbit", color: "ink" },
   agentPath: () => "/agents/worker/reviewer",
   useAgent: () => mocks.detail,
+  useAgents: () => ({ data: undefined }),
   useAgentSummary: () => mocks.summary,
 }));
 vi.mock("@/features/computers", () => ({ useProductScope: () => "test" }));

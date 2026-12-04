@@ -517,10 +517,6 @@ export class TalosClient {
   }
 
   agents = {
-    providers: (request: TrajectoryAPI.AgentProvidersRequest): Promise<TrajectoryAPI.AgentProviderCatalog> => {
-      const scoped = this.forComputer(request.nodeId);
-      return scoped.http.request(scoped.url(`/v1/agents/providers?nodeId=${encodeURIComponent(request.nodeId)}`));
-    },
     list: (request: TrajectoryAPI.AgentListRequest = {}, signal?: AbortSignal): Promise<TrajectoryAPI.AgentListResponse> => {
       const query = new URLSearchParams();
       if (request.nodeId != null) query.set("nodeId", request.nodeId);

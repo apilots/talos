@@ -1,20 +1,25 @@
 //! Durable personal Agent definitions and publication through existing Worker owners.
 use agent_protocol::*;
-use std::sync::Arc;
-use talos_agent::AgentDefinitionLoader;
+use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
+use talos_agent::{AgentDefinition, AgentDefinitionLoader};
 use talos_config::{
     AgentDefinitionConfig, AgentProviderConfig, AgentWorkspaceScope, YamlConfigStore,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_service::ConfigReloadPlan;
-use talos_types::{AgentDefinitionInfo, AgentProviderCatalog, AgentProviderKind};
+use talos_types::{AgentDefinitionInfo, AgentProviderKind};
+
+#[derive(Clone)]
+struct DefinitionRuntime {
+    agent_id: String,
+    harness: Arc<crate::harness::WorkerHarness>,
+}
 
 #[derive(Clone)]
 pub(crate) struct WorkerDefinitions {
     factory: crate::definition_factory::DefinitionFactory,
-    definitions: Arc<
-        std::sync::RwLock<std::collections::BTreeMap<String, Arc<crate::harness::WorkerHarness>>>,
-    >,
+    definitions: Arc<RwLock<Vec<DefinitionRuntime>>>,
     execution_boundary: std::sync::Weak<std::sync::Mutex<Option<crate::rpc_host::WorkerBoundary>>>,
     deployment_changes: tokio::sync::watch::Sender<()>,
 }
@@ -23,10 +28,6 @@ impl crate::TalosWorker {
     pub(crate) fn agent_definitions(&self) -> WorkerDefinitions {
         self.agents.clone()
     }
-    pub fn definition_observations(&self) -> TalosResult<Vec<AgentDefinitionObservation>> {
-        self.agent_definitions().definition_observations()
-    }
-
     pub fn deployment_updates(&self) -> tokio::sync::watch::Receiver<()> {
         self.agents.updates()
     }
@@ -38,20 +39,19 @@ impl WorkerDefinitions {
         boundary: std::sync::Weak<std::sync::Mutex<Option<crate::rpc_host::WorkerBoundary>>>,
     ) -> TalosResult<Self> {
         let config = factory.config.read().expect("Worker config lock").clone();
-        let definitions = AgentDefinitionLoader::load(&config.agent)?;
-        let definitions = definitions
+        let definitions = AgentDefinitionLoader::load(&config.agent)?
             .into_iter()
             .map(|definition| {
-                Ok((
-                    definition.id.clone(),
-                    factory.prepare(&definition, &config)?,
-                ))
+                Ok(DefinitionRuntime {
+                    agent_id: definition.id.clone(),
+                    harness: factory.prepare(definition, &config)?,
+                })
             })
-            .collect::<TalosResult<std::collections::BTreeMap<_, _>>>()?;
+            .collect::<TalosResult<Vec<_>>>()?;
         let (deployment_changes, _) = tokio::sync::watch::channel(());
         Ok(Self {
             factory,
-            definitions: Arc::new(std::sync::RwLock::new(definitions)),
+            definitions: Arc::new(RwLock::new(definitions)),
             execution_boundary: boundary,
             deployment_changes,
         })
@@ -61,72 +61,62 @@ impl WorkerDefinitions {
         self.deployment_changes.subscribe()
     }
 
-    fn config(&self) -> Arc<std::sync::RwLock<talos_config::Config>> {
-        self.factory.config.clone()
-    }
-    fn plugin_manager(&self) -> talos_service::PluginManagerService {
-        self.factory.plugin_manager.clone()
-    }
-    fn execution_store(&self) -> Arc<talos_store::execution::WorkerExecutionStore> {
-        self.factory.execution_store.clone()
-    }
     pub(crate) fn harnesses(&self) -> Vec<(String, Arc<dyn AgentHarness>)> {
-        let config = self.factory.config.read().expect("Worker config lock");
-        let mut definitions =
-            AgentDefinitionLoader::load(&config.agent).expect("validated Worker definitions");
-        definitions.sort_by_key(|definition| !definition.enabled);
-        let runtimes = self.definitions.read().expect("Worker definitions lock");
-        definitions
-            .into_iter()
-            .map(|definition| {
-                let harness = runtimes
-                    .get(&definition.id)
-                    .expect("published definition runtime")
-                    .clone();
-                (definition.id, harness as Arc<dyn AgentHarness>)
+        routes(&self.definitions.read().expect("Worker definitions lock"))
+    }
+
+    fn definition_observations(&self) -> Vec<AgentDefinitionObservation> {
+        self.definitions
+            .read()
+            .expect("Worker definitions lock")
+            .iter()
+            .map(|runtime| {
+                let definition = runtime
+                    .harness
+                    .definition
+                    .read()
+                    .expect("Worker definition lock");
+                AgentDefinitionObservation {
+                    system: is_system_agent(&definition.id),
+                    agent_id: definition.id.clone(),
+                    conversation_session_id: definition.conversation_session_id.clone(),
+                    name: definition.name.clone(),
+                    enabled: definition.enabled,
+                    provider_kind: provider_kind(&definition),
+                    definition_revision: definition.revision,
+                }
             })
             .collect()
     }
 
-    pub fn definition_snapshot(&self) -> TalosResult<Vec<AgentDefinitionInfo>> {
-        let config = self.config();
-        let config = config.read().expect("Worker config lock");
-        AgentDefinitionLoader::load(&config.agent)
-            .map(|definitions| definitions.into_iter().map(info).collect())
-    }
-
-    fn definition_observations(&self) -> TalosResult<Vec<AgentDefinitionObservation>> {
-        self.definition_snapshot().map(|definitions| {
-            definitions
-                .iter()
-                .map(AgentDefinitionObservation::from)
-                .collect()
-        })
-    }
-
     fn definition_store(&self) -> YamlConfigStore {
-        let config = self.config();
-        let config = config.read().expect("Worker config lock");
+        let config = self.factory.config.read().expect("Worker config lock");
         YamlConfigStore::with_env_path(config.source_path(), config.talos_paths().env_file)
     }
 
+    fn harness(&self, id: &str) -> Option<Arc<crate::harness::WorkerHarness>> {
+        self.definitions
+            .read()
+            .expect("Worker definitions lock")
+            .iter()
+            .find(|runtime| runtime.agent_id == id)
+            .map(|runtime| runtime.harness.clone())
+    }
+
     fn read_definition(&self, id: &str) -> TalosResult<AgentDefinitionInfo> {
-        self.definition_snapshot()?
-            .into_iter()
-            .find(|definition| definition.agent_id == id)
-            .ok_or_else(not_found)
+        let harness = self.harness(id).ok_or_else(not_found)?;
+        let definition = harness.definition.read().expect("Worker definition lock");
+        Ok(info(&definition))
     }
 
     fn match_existing_create(
         &self,
         params: &AgentDefinitionCreateParams,
     ) -> TalosResult<Option<AgentDefinitionInfo>> {
-        let Some(existing) = self
-            .definition_snapshot()?
-            .into_iter()
-            .find(|definition| definition.agent_id == params.agent_id)
-        else {
-            return Ok(None);
+        let existing = match self.read_definition(&params.agent_id) {
+            Ok(existing) => existing,
+            Err(error) if error.is_code(ErrorCode::ResourceNotFound) => return Ok(None),
+            Err(error) => return Err(error),
         };
         if existing.name == params.name
             && existing.enabled == params.enabled
@@ -146,8 +136,12 @@ impl WorkerDefinitions {
         &self,
         next: Vec<AgentDefinitionConfig>,
     ) -> TalosResult<ConfigReloadPlan> {
-        let config = self.config();
-        let mut candidate = config.read().expect("Worker config lock").clone();
+        let mut candidate = self
+            .factory
+            .config
+            .read()
+            .expect("Worker config lock")
+            .clone();
         candidate.agent.agents = next;
         self.prepare_config(candidate)
     }
@@ -156,7 +150,7 @@ impl WorkerDefinitions {
         &self,
         candidate: talos_config::Config,
     ) -> TalosResult<ConfigReloadPlan> {
-        let config = self.config();
+        let config = self.factory.config.clone();
         let boundary = self.execution_boundary.upgrade().ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ServiceUnavailable,
@@ -164,41 +158,45 @@ impl WorkerDefinitions {
             )
         })?;
         let definitions = AgentDefinitionLoader::load(&candidate.agent)?;
-        let current = self
+        let mut current = self
             .definitions
             .read()
             .expect("Worker definitions lock")
-            .clone();
-        let mut prepared = std::collections::BTreeMap::new();
+            .iter()
+            .map(|runtime| (runtime.agent_id.clone(), runtime.clone()))
+            .collect::<HashMap<_, _>>();
+        let mut prepared = Vec::with_capacity(definitions.len());
         let mut kernel_updates = Vec::new();
-        for definition in &definitions {
+        for definition in definitions {
             // Disabled definitions retain exact Session routes, including after restart.
-            let runtime = match current.get(&definition.id) {
+            let runtime = match current.remove(&definition.id) {
                 Some(runtime) => {
-                    kernel_updates.push((
-                        runtime.provider.clone(),
-                        crate::definition_factory::kernel_config(&candidate, definition)?,
-                    ));
-                    runtime.clone()
+                    let kernel = crate::definition_factory::kernel_config(&candidate, &definition)?;
+                    kernel_updates.push((runtime.harness.clone(), kernel, definition));
+                    runtime
                 }
-                None => self.factory.prepare(definition, &candidate)?,
+                None => DefinitionRuntime {
+                    agent_id: definition.id.clone(),
+                    harness: self.factory.prepare(definition, &candidate)?,
+                },
             };
-            prepared.insert(definition.id.clone(), runtime);
+            prepared.push(runtime);
         }
         let worker = self.clone();
         Ok(ConfigReloadPlan::new(move || {
-            {
+            let harnesses = {
                 let mut config = config.write().expect("Worker config lock");
                 let mut runtimes = worker.definitions.write().expect("Worker definitions lock");
-                for (provider, kernel) in kernel_updates {
-                    provider.reload_kernel_config(kernel);
+                for (harness, kernel, definition) in kernel_updates {
+                    harness.kernel.reload_kernel_config(kernel);
+                    *harness.definition.write().expect("Worker definition lock") = definition;
                 }
                 *config = candidate;
                 *runtimes = prepared;
-            }
-            let harnesses = worker.harnesses();
+                routes(&runtimes)
+            };
             if let Some(boundary) = boundary.lock().expect("Worker boundary lock").as_ref() {
-                boundary.host.adapter().replace_harnesses(harnesses.clone());
+                boundary.host.adapter().replace_harnesses(harnesses);
             }
             worker.deployment_changes.send_replace(());
         }))
@@ -206,21 +204,15 @@ impl WorkerDefinitions {
 }
 
 impl WorkerAgentDefinitions for WorkerDefinitions {
-    fn providers(
-        &self,
-        _context: WorkerEnvironmentContext,
-    ) -> AgentFuture<'_, TalosResult<AgentProviderCatalog>> {
-        Box::pin(async move { Ok(self.factory.providers()) })
-    }
-
     fn list(
         &self,
         _context: WorkerEnvironmentContext,
         _params: AgentDefinitionListParams,
     ) -> AgentFuture<'_, TalosResult<AgentDefinitionListResult>> {
         Box::pin(async move {
-            self.definition_observations()
-                .map(|data| AgentDefinitionListResult { data })
+            Ok(AgentDefinitionListResult {
+                data: self.definition_observations(),
+            })
         })
     }
     fn read(
@@ -246,20 +238,18 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
                 ));
             }
             validate_fields(&params.name, &params.instructions)?;
-            if let Some(existing) = self.match_existing_create(&params)? {
-                return Ok(existing);
-            }
-            let _gate = self
-                .plugin_manager()
-                .execution_gate()
-                .try_read_owned()
-                .map_err(|_| busy())?;
-            let _publication = self.plugin_manager().try_begin_publication()?;
+            let _publication = self.factory.plugin_manager.try_begin_publication()?;
             if let Some(existing) = self.match_existing_create(&params)? {
                 return Ok(existing);
             }
             let store = self.definition_store();
             let previous = store.load_agent_definitions_raw()?;
+            if previous
+                .iter()
+                .any(|definition| definition.id.trim() == params.agent_id)
+            {
+                return Err(disk_conflict());
+            }
             let mut next = previous.clone();
             next.push(AgentDefinitionConfig {
                 id: params.agent_id.clone(),
@@ -289,12 +279,7 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
             let mut params = params;
             params.name = params.name.trim().to_owned();
             validate_fields(&params.name, &params.instructions)?;
-            let _gate = self
-                .plugin_manager()
-                .execution_gate()
-                .try_read_owned()
-                .map_err(|_| busy())?;
-            let _publication = self.plugin_manager().try_begin_publication()?;
+            let _publication = self.factory.plugin_manager.try_begin_publication()?;
             let existing = self.read_definition(&params.agent_id)?;
             if existing.system {
                 return Err(TalosError::new(
@@ -310,25 +295,21 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
             {
                 return Ok(existing);
             }
-            require_revision(&existing, params.expected_definition_revision)?;
             let store = self.definition_store();
             let previous = store.load_agent_definitions_raw()?;
             let mut next = previous.clone();
-            let definition = next
-                .iter_mut()
-                .find(|definition| definition.id == params.agent_id)
-                .ok_or_else(not_found)?;
-            if definition.revision != params.expected_definition_revision {
-                return Err(TalosError::new(
-                    ErrorCode::Conflict,
-                    "Agent definition changed on disk; reload before retrying.",
-                ));
-            }
+            let index = definition_index(
+                &next,
+                &params.agent_id,
+                existing.definition_revision,
+                params.expected_definition_revision,
+            )?;
+            let definition = &mut next[index];
             definition.name = params.name;
             definition.enabled = params.enabled;
             definition.description = Some(params.description);
             definition.instructions = params.instructions;
-            definition.revision = existing.definition_revision.checked_add(1).ok_or_else(|| {
+            definition.revision = definition.revision.checked_add(1).ok_or_else(|| {
                 TalosError::new(
                     ErrorCode::Conflict,
                     "Agent definition revision is exhausted.",
@@ -346,38 +327,24 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
         params: AgentDefinitionDeleteParams,
     ) -> AgentFuture<'_, TalosResult<()>> {
         Box::pin(async move {
-            let _gate = self
-                .plugin_manager()
-                .execution_gate()
-                .try_read_owned()
-                .map_err(|_| busy())?;
-            let _publication = self.plugin_manager().try_begin_publication()?;
-            let existing = match self.read_definition(&params.agent_id) {
-                Ok(existing) => existing,
-                Err(error) if error.is_code(ErrorCode::ResourceNotFound) => return Ok(()),
-                Err(error) => return Err(error),
+            let publication = self.factory.plugin_manager.try_begin_publication()?;
+            let Some(removed) = self.harness(&params.agent_id) else {
+                return Ok(());
             };
-            require_revision(&existing, params.expected_definition_revision)?;
-            if existing.system {
+            if is_system_agent(&params.agent_id) {
                 return Err(TalosError::new(
                     ErrorCode::PermissionDenied,
                     "System Agents cannot be deleted.",
                 ));
             }
-            let removed = self
-                .definitions
-                .read()
-                .expect("Worker definitions lock")
-                .get(&params.agent_id)
-                .cloned()
-                .ok_or_else(not_found)?;
             let mut admission = removed
                 .admission_gate
                 .clone()
                 .try_write_owned()
                 .map_err(|_| busy())?;
             if self
-                .execution_store()
+                .factory
+                .execution_store
                 .has_unfinished_agent_turns(&params.agent_id)
                 .await?
             {
@@ -385,22 +352,25 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
             }
             let store = self.definition_store();
             let previous = store.load_agent_definitions_raw()?;
-            if previous
-                .iter()
-                .find(|definition| definition.id == params.agent_id)
-                .is_none_or(|definition| definition.revision != params.expected_definition_revision)
-            {
-                return Err(TalosError::new(
-                    ErrorCode::Conflict,
-                    "Agent definition changed on disk; reload before retrying.",
-                ));
-            }
+            let published_revision = removed
+                .definition
+                .read()
+                .expect("Worker definition lock")
+                .revision;
+            definition_index(
+                &previous,
+                &params.agent_id,
+                published_revision,
+                params.expected_definition_revision,
+            )?;
             let mut next = previous.clone();
-            next.retain(|definition| definition.id != params.agent_id);
+            next.retain(|definition| definition.id.trim() != params.agent_id);
             let plan = self.prepare_definitions(next.clone())?;
             store.save_agent_definitions(&previous, &next)?;
             plan.publish();
             *admission = false;
+            drop(admission);
+            drop(publication);
             // Provider resources close after the durable removal. Canonical history and files stay intact.
             removed.shutdown(std::time::Duration::from_secs(5)).await?;
             Ok(())
@@ -408,20 +378,45 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
     }
 }
 
-pub(crate) fn info(definition: talos_agent::AgentDefinition) -> AgentDefinitionInfo {
-    let provider_kind = match definition.provider {
-        AgentProviderConfig::Kernel { .. } => AgentProviderKind::Kernel,
-    };
+fn routes(runtimes: &[DefinitionRuntime]) -> Vec<(String, Arc<dyn AgentHarness>)> {
+    let mut routes = runtimes
+        .iter()
+        .map(|runtime| {
+            let disabled = !runtime
+                .harness
+                .definition
+                .read()
+                .expect("Worker definition lock")
+                .enabled;
+            (
+                disabled,
+                (
+                    runtime.agent_id.clone(),
+                    runtime.harness.clone() as Arc<dyn AgentHarness>,
+                ),
+            )
+        })
+        .collect::<Vec<_>>();
+    routes.sort_by_key(|(disabled, _)| *disabled);
+    routes.into_iter().map(|(_, route)| route).collect()
+}
+
+pub(crate) fn info(definition: &AgentDefinition) -> AgentDefinitionInfo {
     AgentDefinitionInfo {
         system: is_system_agent(&definition.id),
-        agent_id: definition.id,
-        conversation_session_id: definition.conversation_session_id,
-        name: definition.name,
+        agent_id: definition.id.clone(),
+        conversation_session_id: definition.conversation_session_id.clone(),
+        name: definition.name.clone(),
         enabled: definition.enabled,
-        description: definition.description,
-        instructions: definition.instructions,
-        provider_kind,
+        description: definition.description.clone(),
+        instructions: definition.instructions.clone(),
+        provider_kind: provider_kind(definition),
         definition_revision: definition.revision,
+    }
+}
+fn provider_kind(definition: &AgentDefinition) -> AgentProviderKind {
+    match definition.provider {
+        AgentProviderConfig::Kernel { .. } => AgentProviderKind::Kernel,
     }
 }
 fn is_system_agent(id: &str) -> bool {
@@ -436,14 +431,23 @@ fn validate_fields(name: &str, instructions: &str) -> TalosResult<()> {
     }
     Ok(())
 }
-fn require_revision(existing: &AgentDefinitionInfo, expected: u64) -> TalosResult<()> {
-    if existing.definition_revision != expected {
-        return Err(TalosError::new(
-            ErrorCode::Conflict,
-            "Agent definition changed; reload before retrying.",
-        ));
-    }
-    Ok(())
+fn definition_index(
+    definitions: &[AgentDefinitionConfig],
+    id: &str,
+    published: u64,
+    expected: u64,
+) -> TalosResult<usize> {
+    definitions
+        .iter()
+        .position(|definition| definition.id.trim() == id)
+        .filter(|&index| definitions[index].revision == published && published == expected)
+        .ok_or_else(disk_conflict)
+}
+fn disk_conflict() -> TalosError {
+    TalosError::new(
+        ErrorCode::Conflict,
+        "Agent definition changed; reload before retrying.",
+    )
 }
 fn not_found() -> TalosError {
     TalosError::new(

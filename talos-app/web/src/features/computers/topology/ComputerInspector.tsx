@@ -115,7 +115,7 @@ export function ComputerInspector({
         </Button>
         <ComputerDesktopButton nodeId={node.nodeId} online={node.available} />
       </div>
-      <ComputerAgentProviders nodeId={node.nodeId} online={node.available} />
+      <ComputerAgentProviders online={node.available} />
       <ComputerDetails node={node} controlPlane={controlPlane} />
       {personal ? (
         <div className="mt-5 space-y-3">

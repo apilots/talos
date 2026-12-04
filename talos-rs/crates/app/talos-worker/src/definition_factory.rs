@@ -26,20 +26,9 @@ pub(crate) struct DefinitionFactory {
     pub browser: Arc<talos_browser::BrowserRuntime>,
 }
 impl DefinitionFactory {
-    /// Advertise only Providers constructed by this Worker's composition branches.
-    pub fn providers(&self) -> talos_types::AgentProviderCatalog {
-        talos_types::AgentProviderCatalog {
-            data: vec![talos_types::AgentProviderInfo {
-                kind: talos_types::AgentProviderKind::Kernel,
-                name: "Talos Kernel".into(),
-                available: true,
-            }],
-        }
-    }
-
     pub fn prepare(
         &self,
-        definition: &talos_agent::AgentDefinition,
+        definition: talos_agent::AgentDefinition,
         config: &Config,
     ) -> TalosResult<Arc<crate::harness::WorkerHarness>> {
         let active_config = &self.config;
@@ -61,7 +50,7 @@ impl DefinitionFactory {
         let local_history = Arc::new(crate::execution_history::WorkerExecutionHistory(
             execution_store.clone(),
         ));
-        let kernel = kernel_config(config, definition)?;
+        let kernel = kernel_config(config, &definition)?;
         let provider = KernelAgentProvider::new(KernelAgentProviderParams {
             agent_id: definition.id.clone(),
             name: definition.name.clone(),
@@ -82,9 +71,8 @@ impl DefinitionFactory {
             ],
         })?
         .with_resource_resolver(resource_bindings.resolver(tool_registry.clone()));
-        let admission_gate = Arc::new(tokio::sync::RwLock::new(true));
         let harness = Arc::new(crate::harness::WorkerHarness {
-            provider: provider.clone(),
+            kernel: provider.clone(),
             execution: Arc::new(
                 talos_agent::LocalExecutionHarness::new(
                     create_agent_harness(
@@ -108,12 +96,13 @@ impl DefinitionFactory {
                 }),
             ),
             model_router: llm_provider_router.clone(),
+            definition: RwLock::new(definition),
             history: execution_store.clone(),
             worktrees: worktrees.clone(),
             title_requests: Default::default(),
             workspace_memory: user_workspace_memory.clone(),
             execution_gate: plugin_manager.execution_gate(),
-            admission_gate: admission_gate.clone(),
+            admission_gate: Arc::new(tokio::sync::RwLock::new(true)),
             browser: browser.clone(),
             config: active_config.clone(),
         });

@@ -20,7 +20,6 @@ impl ClientRequestParams {
     /// persisted binding and are never rebound from a transport header.
     pub fn computer_target(&self) -> Option<&str> {
         match self {
-            Self::AgentProviders(request) => Some(&request.node_id),
             Self::AgentList(request) => request.node_id.as_deref(),
             Self::AgentRead(request) => Some(&request.agent_ref.node_id),
             Self::AgentCreate(request) => Some(&request.agent_ref.node_id),
@@ -90,9 +89,6 @@ impl ClientRequestParams {
         alias: Option<&str>,
     ) -> talos_error::TalosResult<()> {
         match self {
-            Self::AgentProviders(request) => {
-                bind_required_target(&mut request.node_id, target, alias)
-            }
             Self::AgentList(request) => bind_optional_target(&mut request.node_id, target, alias),
             Self::AgentRead(request) => {
                 bind_required_target(&mut request.agent_ref.node_id, target, alias)

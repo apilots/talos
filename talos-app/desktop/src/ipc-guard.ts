@@ -116,7 +116,6 @@ const pluginUpdateParams = (params: unknown) =>
     typeof params.expected_source_commit === "string") &&
   ["reject_local_changes", "replace_local_changes"].includes(String(params.conflict_policy));
 const agentRefParams = (value: unknown) => isRecord(value) && hasString(value, "nodeId") && hasString(value, "agentId");
-const agentProvidersParams = (params: unknown) => hasString(params, "nodeId");
 const agentListParams = (params: unknown) => isRecord(params) &&
   [params.agentId, params.nodeId, params.query, params.cursor].every((value) => value === undefined || value === null || typeof value === "string") &&
   (params.limit === undefined || params.limit === null || (typeof params.limit === "number" && Number.isInteger(params.limit) && params.limit >= 0 && params.limit <= 0xffffffff));
@@ -168,7 +167,6 @@ const messageQueueMessageParams = (params: unknown) =>
   messageQueueSessionParams(params) && hasString(params, "messageId");
 
 const DESKTOP_RENDERER_METHOD_GUARDS = {
-  "agent/providers": agentProvidersParams,
   "agent/list": agentListParams,
   "agent/read": agentReadParams,
   "agent/create": agentCreateParams,

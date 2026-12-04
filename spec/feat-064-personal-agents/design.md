@@ -56,6 +56,14 @@ Computers. It rejects a duplicate on create (including copy) before writing to
 the target Worker. Offline agents retain their names. Name checks are a management
 write concern; execution uses the immutable Agent reference.
 
+The Server checks active inventory and reserves an outgoing name in one SQLite
+transaction. Each Computer's inventory owner serializes management writes with
+its snapshots. A confirmed write publishes the committed name and clears the
+reservation atomically. An uncertain write keeps the reservation until a fresh
+snapshot settles it. The Worker takes that snapshot after earlier definition
+writes on its connection have finished, including writes whose replies were
+lost. A reconnect or a later claim for the same name can trigger reconciliation.
+
 Agent ID is generated once on creation. AgentRef contains Computer ID and Agent
 ID and is checked against the authenticated caller. Name has one writable source
 in YAML. Product records do not contain a second editable execution definition.
@@ -99,15 +107,12 @@ without copying Sessions or live execution. No distinct Worker copy engine is
 needed. An offline source can be displayed from observations; authoritative read
 or mutation requiring its Worker reports unavailable rather than guessing.
 
-A save is one user operation. The management service coordinates Worker definition
-persistence and product metadata persistence. YAML and the product Store are not
-an atomic transaction: the result distinguishes success, rejection and incomplete
-metadata completion, retains the created ID/revision, and supports safe retry
-using existing request identity facilities. The UI does not orchestrate two writes
-or lock the whole editor behind a second-save state machine. Worker acknowledgement confirms definition persistence. The management service refreshes
-the directory before reporting a coordinated save complete. A projection failure
-retains the created identity for retry. A definition change takes effect at the
-Worker independently of directory synchronization.
+The Worker commits the definition to YAML and returns its identity and revision.
+The management service writes that single observation and the caller's metadata in
+one local transaction. Other Agents on the Computer keep their current entries.
+Full snapshots and individual writes share the Computer's inventory owner.
+If the local save fails, the editor can retry the same definition or reload the
+latest metadata and revision before applying a different edit.
 
 The global list reads the management projection with Store filtering and cursor
 pagination. Reachability is overlaid from the existing authorized directory.
@@ -172,10 +177,8 @@ The product-owned Agent metadata stores an optional existing `ModelSelection`. T
 
 ## Directory activity
 
-The existing management catalog joins each caller-owned fixed Session to visible
-canonical messages. It returns a bounded plain-text preview and activity time,
-orders before pagination, and excludes reasoning and tools. There is no separate
-activity table or per-Agent Worker history fanout. The UI refreshes the directory
-and selected availability; a transient unavailable definition read can recover
-after the registered Worker reconnects. Definition writes still own no execution
-history and return no activity projection.
+The directory orders Agents by the requesting user's fixed Session activity time
+before pagination. It uses definition creation time for a bot without a Session.
+The sidebar shows the Computer name and activity time. Definition reads and saves
+return no activity projection. The Kernel is built in, so the editor can offer it
+on any available Computer. Planned ACP options remain disabled.

@@ -14,9 +14,6 @@ impl ClientRequest {
             _ => serde_json::Value::Object(Default::default()),
         });
         let params = match method_kind {
-            ClientMethod::AgentProviders => {
-                ClientRequestParams::AgentProviders(decode(params_value)?)
-            }
             ClientMethod::AgentList => ClientRequestParams::AgentList(decode(params_value)?),
             ClientMethod::AgentRead => ClientRequestParams::AgentRead(decode(params_value)?),
             ClientMethod::AgentCreate => ClientRequestParams::AgentCreate(decode(params_value)?),

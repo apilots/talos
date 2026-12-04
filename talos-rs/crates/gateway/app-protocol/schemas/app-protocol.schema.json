@@ -138,19 +138,15 @@
     },
     "AgentActivity": {
       "additionalProperties": false,
-      "description": "Authorized directory preview of the fixed conversation; lastActivityAt uses Unix seconds.",
+      "description": "Authorized directory activity of the fixed conversation; lastActivityAt uses Unix seconds.",
       "properties": {
         "lastActivityAt": {
           "format": "int64",
           "type": "integer"
-        },
-        "preview": {
-          "type": "string"
         }
       },
       "required": [
-        "lastActivityAt",
-        "preview"
+        "lastActivityAt"
       ],
       "type": "object"
     },
@@ -1372,59 +1368,11 @@
         }
       ]
     },
-    "AgentProviderCatalog": {
-      "additionalProperties": false,
-      "properties": {
-        "data": {
-          "items": {
-            "$ref": "#/definitions/AgentProviderInfo"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "data"
-      ],
-      "type": "object"
-    },
-    "AgentProviderInfo": {
-      "additionalProperties": false,
-      "description": "Worker availability to create an execution route. This does not verify authentication, model entitlement, or remaining quota.",
-      "properties": {
-        "available": {
-          "type": "boolean"
-        },
-        "kind": {
-          "$ref": "#/definitions/AgentProviderKind"
-        },
-        "name": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "available",
-        "kind",
-        "name"
-      ],
-      "type": "object"
-    },
     "AgentProviderKind": {
       "enum": [
         "kernel"
       ],
       "type": "string"
-    },
-    "AgentProvidersRequest": {
-      "additionalProperties": false,
-      "properties": {
-        "nodeId": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "nodeId"
-      ],
-      "type": "object"
     },
     "AgentReadRequest": {
       "additionalProperties": false,
@@ -4368,24 +4316,6 @@
     },
     "ClientRequestParams": {
       "oneOf": [
-        {
-          "properties": {
-            "method": {
-              "enum": [
-                "agent/providers"
-              ],
-              "type": "string"
-            },
-            "params": {
-              "$ref": "#/definitions/AgentProvidersRequest"
-            }
-          },
-          "required": [
-            "method",
-            "params"
-          ],
-          "type": "object"
-        },
         {
           "properties": {
             "method": {
@@ -17783,9 +17713,6 @@
     "agent_list_response": {
       "$ref": "#/definitions/AgentListResponse"
     },
-    "agent_provider_catalog": {
-      "$ref": "#/definitions/AgentProviderCatalog"
-    },
     "agent_save_response": {
       "$ref": "#/definitions/AgentSaveResponse"
     },
@@ -18135,7 +18062,6 @@
   "required": [
     "agent_delete_response",
     "agent_list_response",
-    "agent_provider_catalog",
     "agent_save_response",
     "auth_logout_response",
     "auth_session_clear_response",

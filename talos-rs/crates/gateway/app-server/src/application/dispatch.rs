@@ -194,12 +194,6 @@ impl TalosApplicationAdapter {
                     .await
                     .map_err(talos_error_to_api_error)?,
             ),
-            ClientRequestParams::AgentProviders(params) => to_value(
-                self.gateway
-                    .list_agent_providers(actor, params)
-                    .await
-                    .map_err(talos_error_to_api_error)?,
-            ),
             ClientRequestParams::AgentList(params) => to_value(
                 self.gateway
                     .list_agents(actor, params)

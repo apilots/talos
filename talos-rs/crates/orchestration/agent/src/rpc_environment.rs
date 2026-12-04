@@ -74,15 +74,6 @@ macro_rules! environment_rpc {
 #[tonic::async_trait]
 impl pb::worker_environment_rpc_server::WorkerEnvironmentRpc for AgentHarnessRpcAdapter {
     environment_rpc!(
-        list_agent_providers,
-        ListAgentProvidersRequest,
-        ListAgentProvidersResponse,
-        list_agent_providers_response,
-        Value,
-        decode_list_agent_providers_params,
-        encode_list_agent_providers_result
-    );
-    environment_rpc!(
         list_agent_definitions,
         ListAgentDefinitionsRequest,
         ListAgentDefinitionsResponse,

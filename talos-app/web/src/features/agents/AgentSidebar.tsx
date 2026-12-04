@@ -6,9 +6,14 @@ import { useComputers } from "../computers/hooks";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { AgentComputerFilter } from "./AgentComputerFilter";
 import { AgentSidebarRow } from "./AgentSidebarRow";
-import { useAgents } from "./queries";
+import type { useAgents } from "./queries";
 
-export function AgentSidebar({ selected, onSelect, onCreate, createRef }: {
+export function AgentSidebar({ selected, onSelect, onCreate, createRef, agents, filter, setFilter, query, setQuery }: {
+  agents: ReturnType<typeof useAgents>;
+  filter: string;
+  setFilter: (value: string) => void;
+  query: string;
+  setQuery: (value: string) => void;
   selected?: AppProtocol.AgentRef;
   onSelect: (ref: AppProtocol.AgentRef) => void;
   onCreate: () => void;
@@ -16,10 +21,7 @@ export function AgentSidebar({ selected, onSelect, onCreate, createRef }: {
 }) {
   const { t } = useTranslation("agents");
   const computers = useComputers();
-  const [filter, setFilter] = useState("all");
-  const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState(true);
-  const agents = useAgents(filter === "all" ? undefined : filter, query);
   const entries = agents.data?.pages.flatMap(page => page.data) ?? [];
   return <aside aria-label={t("title")} className="agents-sidebar bg-sidebar">
     <div className="mb-4 flex items-start justify-between gap-2 px-2">
@@ -41,7 +43,7 @@ export function AgentSidebar({ selected, onSelect, onCreate, createRef }: {
     <nav aria-label={t("chooseAgent")} className="space-y-1">
       {entries.map(entry => {
         const active = selected?.nodeId === entry.agentRef.nodeId && selected.agentId === entry.agentRef.agentId;
-        return <AgentSidebarRow active={active} agent={entry} key={JSON.stringify(entry.agentRef)} onSelect={onSelect} />;
+        return <AgentSidebarRow active={active} agent={entry} computerName={computers.nodes.find(node => node.nodeId === entry.agentRef.nodeId)?.displayName} key={JSON.stringify(entry.agentRef)} onSelect={onSelect} />;
       })}
     </nav>
     {agents.data && !entries.length ? <p className="px-2 py-6 text-sm text-muted">{t(query || filter !== "all" ? "noMatches" : "noAgents")}</p> : null}

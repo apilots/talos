@@ -31,17 +31,6 @@ export function useAgent(ref?: AppProtocol.AgentRef, enabled = true) {
   });
 }
 
-export function useAgentProviders(nodeId?: string, enabled = true) {
-  const scope = useProductScope();
-  return useQuery({
-    queryKey: ["talos", scope, "agent-providers", nodeId],
-    queryFn: async () => (await getTalosClient({ service: "server" })).agents.providers({ nodeId: nodeId! }),
-    enabled: Boolean(nodeId) && enabled,
-    staleTime: 60_000,
-    retry: false,
-  });
-}
-
 export function useAgentSummary(ref?: AppProtocol.AgentRef) {
   const scope = useProductScope();
   return useQuery({
@@ -51,7 +40,6 @@ export function useAgentSummary(ref?: AppProtocol.AgentRef) {
       return page.data[0] ?? null;
     },
     enabled: Boolean(ref),
-    refetchInterval: 5_000,
     retry: false,
   });
 }

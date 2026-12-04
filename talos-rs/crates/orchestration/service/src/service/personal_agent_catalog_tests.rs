@@ -29,8 +29,7 @@ async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_rout
         talos_store::node::DatabaseAgentNodeStore::new(&storage),
     ));
     service.nodes = nodes.clone().into();
-    service =
-        service.with_agent_management(catalog.clone(), Arc::new(|_| Box::pin(async { Ok(()) })));
+    service = service.with_agent_management(catalog.clone());
     let actor = Actor::regular("user-1").with_access_token("user-1");
     let mut expected_online = None;
     for online in [true, false] {

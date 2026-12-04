@@ -31,7 +31,6 @@ macro_rules! scoped {
 }
 
 scoped! {
-    AgentProviders(talos_types::AgentProvidersRequest),
     AgentList(talos_types::AgentListRequest),
     AgentRead(talos_types::AgentReadRequest),
     AgentCreate(talos_types::AgentCreateRequest),

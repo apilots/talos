@@ -69,7 +69,7 @@ pub use plugin::{mcp_relay_callback_uri, McpCredentialStore, PluginManagerServic
 #[cfg(feature = "product")]
 pub use profile::{ProfileService, ProfileUsageRetention};
 #[cfg(feature = "product")]
-pub use service::{AgentInventoryRefresh, McpPersonalCallback, ServiceResult, TalosService};
+pub use service::{McpPersonalCallback, ServiceResult, TalosService};
 pub use skills::SkillsService;
 #[cfg(feature = "product")]
 pub use timeline::{

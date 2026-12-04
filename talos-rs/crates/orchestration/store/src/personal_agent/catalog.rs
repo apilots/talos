@@ -14,7 +14,6 @@ pub struct AgentCatalogParams {
     pub agent_id: Option<String>,
     pub user_id: String,
     pub scope: NodeListScope,
-    pub excluded_node: Option<String>,
     pub node_id: Option<String>,
     pub query: Option<String>,
     pub after: Option<AgentCatalogCursor>,
@@ -40,7 +39,6 @@ impl StorageAgentMetadataStore {
         };
         let agent = params.agent_id.unwrap_or_default();
         let node = params.node_id.unwrap_or_default();
-        let excluded = params.excluded_node.unwrap_or_default();
         let query = params.query.unwrap_or_default();
         let after = params.after;
         let after_time = after
@@ -62,13 +60,6 @@ impl StorageAgentMetadataStore {
             "SELECT a.*, n.mode, n.status, m.avatar_type, m.avatar_shape, m.avatar_color, m.avatar_file_id, m.model_selection_json,
                 s.last_activity AS conversation_activity,
                 COALESCE(s.last_activity,a.created_at*1000) AS activity_order,
-                (SELECT substr(json_extract(b.value,'$.content.data.text'),1,240)
-                 FROM visible_agent_events e, json_each(e.payload_json,'$.data.blocks') b
-                 WHERE e.session_id=s.session_key AND json_extract(e.payload_json,'$.type')='messageCompleted'
-                   AND ((json_extract(b.value,'$.content.type')='assistantText' AND json_extract(b.value,'$.content.data.phase')='finalAnswer')
-                     OR (json_extract(b.value,'$.content.type')='userContent' AND json_extract(b.value,'$.content.data.type')='text'))
-                   AND length(trim(json_extract(b.value,'$.content.data.text')))>0
-                 ORDER BY e.event_seq DESC,CAST(b.key AS INTEGER) DESC LIMIT 1) AS activity_preview,
                 m.revision AS metadata_revision, m.created_at AS metadata_created_at, m.updated_at AS metadata_updated_at
              FROM agent_definition_observations a JOIN agent_nodes n ON n.node_id=a.node_id
              LEFT JOIN sessions s ON s.session_key=a.conversation_session_id AND s.user_id=?
@@ -77,12 +68,12 @@ impl StorageAgentMetadataStore {
              WHERE a.retired=0 AND a.system=0
                AND (?='' OR a.agent_id=?)
                AND (? OR n.owner_user_id=? OR (? AND n.mode='embedded'))
-               AND (?='' OR a.node_id<>?) AND (?='' OR a.node_id=?)
+               AND (?='' OR a.node_id=?)
                AND NOT EXISTS (SELECT 1 FROM managed_workers w WHERE w.node_id=a.node_id)
                AND instr(lower(a.name),lower(?))>0
                AND (COALESCE(s.last_activity,a.created_at*1000)<CAST(? AS INTEGER) OR (COALESCE(s.last_activity,a.created_at*1000)=CAST(? AS INTEGER) AND (a.node_id>? OR (a.node_id=? AND a.agent_id>?))))
              ORDER BY activity_order DESC,a.node_id,a.agent_id LIMIT ?",
-            &[&params.user_id,&params.user_id,&agent,&agent,all,&owner,embedded,&excluded,&excluded,&node,&node,&query,&after_time,&after_time,after_node,after_node,after_agent,&query_limit],
+            &[&params.user_id,&params.user_id,&agent,&agent,all,&owner,embedded,&node,&node,&query,&after_time,&after_time,after_node,after_node,after_agent,&query_limit],
         ).await?;
         let has_more = rows.len() > limit;
         let visible = &rows[..rows.len().min(limit)];
@@ -97,7 +88,6 @@ impl StorageAgentMetadataStore {
                 Ok(AgentSummary {
                     activity: row.get_i64("conversation_activity").map(|last_activity| {
                         AgentActivity {
-                            preview: row.get_string("activity_preview").unwrap_or_default(),
                             last_activity_at: last_activity / 1000,
                         }
                     }),

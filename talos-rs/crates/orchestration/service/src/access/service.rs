@@ -64,6 +64,10 @@ pub(crate) struct CreateSessionRequest {
 }
 
 impl ResourceAccessService {
+    pub(crate) fn coordinator(&self) -> &dyn AgentCoordinator {
+        self.coordinator.as_ref()
+    }
+
     pub(crate) async fn ensure_product_config_access(&self, actor: &Actor) -> TalosResult<()> {
         if actor.user_id.trim().is_empty()
             || (self.node_type == talos_types::NodeType::Managed && actor.auth_disabled)

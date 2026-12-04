@@ -31,6 +31,8 @@ const LEASE_SECONDS: i64 = 90;
 pub type AgentNodeRevocationHook =
     Arc<dyn Fn() -> agent_protocol::AgentFuture<'static, ()> + Send + Sync>;
 
+#[path = "agent_inventory.rs"]
+mod agent_inventory;
 #[path = "computers.rs"]
 mod computers;
 #[path = "deletion.rs"]
@@ -74,46 +76,6 @@ impl AgentNodeService {
     ) -> Self {
         self.agent_catalog = Some(store);
         self
-    }
-
-    /// The authorized routing owner calls under this node's lifecycle guard.
-    pub async fn agent_inventory_context(
-        &self,
-        node_id: &str,
-    ) -> TalosResult<agent_protocol::WorkerEnvironmentContext> {
-        let record = self.store.get(node_id).await?.ok_or_else(not_found)?;
-        Ok(agent_protocol::WorkerEnvironmentContext {
-            user_id: record.owner_user_id.ok_or_else(unauthenticated)?,
-            username: None,
-            workspace_id: None,
-        })
-    }
-
-    /// Update the existing registration facts and product projection after callable routes refresh.
-    pub async fn observe_agent_inventory(
-        &self,
-        node_id: &str,
-        definitions: &[agent_protocol::AgentDefinitionObservation],
-    ) -> TalosResult<()> {
-        self.agent_catalog
-            .as_ref()
-            .ok_or_else(|| {
-                TalosError::new(
-                    ErrorCode::ServiceUnavailable,
-                    "Agent catalog projection is unavailable.",
-                )
-            })?
-            .observe(node_id, definitions)
-            .await?;
-        let mut current = self.current.lock().await;
-        let registration = current.get_mut(node_id).ok_or_else(unauthenticated)?;
-        registration.deployments = definitions
-            .iter()
-            .map(|definition| agent_protocol::Deployment {
-                agent_id: definition.agent_id.clone(),
-            })
-            .collect();
-        Ok(())
     }
 
     /// Batch reachability observation; callers separately apply account authorization.

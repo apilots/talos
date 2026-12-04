@@ -207,67 +207,6 @@ pub(crate) async fn build_application_runtime_with_policy(
         Arc::new(OpenModeUserService)
     };
 
-    let agent_inventory_refresh: talos_service::AgentInventoryRefresh = {
-        let coordinator = coordinator.clone();
-        let catalog = agent_catalog.clone();
-        let worker = worker.clone();
-        let gates = Arc::new(tokio::sync::Mutex::new(()));
-        #[cfg(feature = "server")]
-        let nodes = node_service.clone();
-        #[cfg(feature = "server")]
-        let publisher = remote_publisher.clone();
-        Arc::new(move |node_id| {
-            let (coordinator, catalog, worker, gates) = (
-                coordinator.clone(),
-                catalog.clone(),
-                worker.clone(),
-                gates.clone(),
-            );
-            #[cfg(feature = "server")]
-            let (nodes, publisher) = (nodes.clone(), publisher.clone());
-            Box::pin(async move {
-                #[cfg(feature = "server")]
-                if node_id != "embedded" {
-                    let nodes = nodes.as_ref().ok_or_else(|| {
-                        talos_error::TalosError::new(
-                            talos_error::ErrorCode::ServiceUnavailable,
-                            "Server routing is unavailable.",
-                        )
-                    })?;
-                    return publisher.refresh_inventory(nodes, &node_id).await;
-                }
-                #[cfg(feature = "server")]
-                let _server_guard = if let Some(nodes) = &nodes {
-                    Some(nodes.lock_lifecycle(&node_id).await)
-                } else {
-                    None
-                };
-                let _local_guard = gates.lock().await;
-                let worker = worker.as_ref().ok_or_else(|| {
-                    talos_error::TalosError::new(
-                        talos_error::ErrorCode::ServiceUnavailable,
-                        "Embedded Worker is unavailable.",
-                    )
-                })?;
-                let definitions = worker.definition_observations()?;
-                coordinator
-                    .update_worker_deployments(
-                        &node_id,
-                        definitions
-                            .iter()
-                            .map(|definition| agent_protocol::Deployment {
-                                agent_id: definition.agent_id.clone(),
-                            })
-                            .collect(),
-                    )
-                    .await?;
-                catalog.observe(&node_id, &definitions).await
-            })
-        })
-    };
-    if worker.is_some() {
-        agent_inventory_refresh("embedded".into()).await?;
-    }
     let service = Arc::new(
         TalosService::new(
             coordinator.clone(),
@@ -283,8 +222,12 @@ pub(crate) async fn build_application_runtime_with_policy(
             user_service,
         )
         .with_node_type(node_type)
-        .with_agent_management(agent_catalog, agent_inventory_refresh.clone()),
+        .with_agent_management(agent_catalog),
     );
+    let embedded_inventory_updates = worker.as_ref().map(|worker| worker.deployment_updates());
+    if embedded_inventory_updates.is_some() {
+        service.refresh_embedded_agent_inventory().await?;
+    }
     service
         .account
         .set_cloud_session_cache(talos_auth::CloudSessionCache::for_talos_home(
@@ -488,17 +431,16 @@ pub(crate) async fn build_application_runtime_with_policy(
         background: Default::default(),
         agent_inventory: Default::default(),
     });
-    if let Some(worker) = &worker {
-        let mut updates = worker.deployment_updates();
+    if let Some(mut updates) = embedded_inventory_updates {
         let stop = resource_stop.clone();
-        let refresh = agent_inventory_refresh.clone();
+        let service = service.clone();
         *host.agent_inventory.lock().await = Some(tokio::spawn(async move {
             loop {
                 tokio::select! {
                     _ = stop.cancelled() => break,
                     changed = updates.changed() => if changed.is_err() { break; },
                 }
-                if let Err(error) = refresh("embedded".into()).await {
+                if let Err(error) = service.refresh_embedded_agent_inventory().await {
                     talos_logging::report_error(&error);
                 }
             }

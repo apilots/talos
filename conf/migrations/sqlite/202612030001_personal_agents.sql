@@ -1,4 +1,4 @@
-CREATE TABLE agent_metadata (
+CREATE TABLE agents (
     user_id TEXT NOT NULL,
     node_id TEXT NOT NULL,
     agent_id TEXT NOT NULL,
@@ -6,6 +6,7 @@ CREATE TABLE agent_metadata (
     avatar_shape TEXT,
     avatar_color TEXT,
     avatar_file_id TEXT,
+    model_selection_json TEXT,
     revision INTEGER NOT NULL CHECK (revision > 0),
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
@@ -28,3 +29,15 @@ CREATE TABLE agent_definition_observations (
     observed_at INTEGER NOT NULL,
     PRIMARY KEY (node_id, agent_id)
 );
+
+CREATE INDEX active_agent_definition_names ON agent_definition_observations(lower(name))
+    WHERE retired = 0 AND system = 0;
+
+-- In-flight or uncertain Worker writes. Active observations carry committed names.
+CREATE TABLE agent_name_reservations (
+    name_key TEXT NOT NULL PRIMARY KEY,
+    node_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    FOREIGN KEY (node_id) REFERENCES agent_nodes(node_id) ON DELETE CASCADE
+);
+CREATE INDEX agent_name_reservations_target ON agent_name_reservations(node_id, agent_id);

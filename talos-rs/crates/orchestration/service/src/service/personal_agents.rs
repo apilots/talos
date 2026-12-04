@@ -2,27 +2,19 @@
 use super::TalosService;
 use crate::Actor;
 use agent_protocol::{
-    AgentDefinitionCreateParams, AgentDefinitionDeleteParams, AgentDefinitionReadParams,
-    AgentDefinitionUpdateParams,
+    AgentDefinitionCreateParams, AgentDefinitionDeleteParams, AgentDefinitionObservation,
+    AgentDefinitionReadParams, AgentDefinitionUpdateParams, WorkerEnvironment,
 };
-use std::{future::Future, sync::Arc};
+use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::personal_agent::StorageAgentMetadataStore;
+use talos_store::personal_agent::{AgentNameReservation, StorageAgentMetadataStore};
 use talos_types::*;
-
-/// Composition supplies the existing Agent directory owner's asynchronous refresh operation.
-/// No transport clients, registries or Worker lifecycle are owned by this service.
-pub type AgentInventoryRefresh =
-    Arc<dyn Fn(String) -> agent_protocol::AgentFuture<'static, TalosResult<()>> + Send + Sync>;
+use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard};
 
 impl TalosService {
-    pub fn with_agent_management(
-        mut self,
-        store: Arc<StorageAgentMetadataStore>,
-        inventory: AgentInventoryRefresh,
-    ) -> Self {
+    /// Install the presentation and inventory projection for Agent management.
+    pub fn with_agent_management(mut self, store: Arc<StorageAgentMetadataStore>) -> Self {
         self.agent_metadata = Some(store);
-        self.agent_inventory_refresh = Some(inventory);
         self
     }
     pub(super) fn agent_metadata_store(&self) -> TalosResult<&StorageAgentMetadataStore> {
@@ -35,16 +27,9 @@ impl TalosService {
     }
     async fn agent_target(&self, actor: &Actor, target: &AgentRef) -> TalosResult<AgentRef> {
         talos_config::validate_agent_id(&target.agent_id)?;
-        let node_id = self
-            .resolve_computer_metadata_node(actor, &target.node_id)
+        let (node_id, _) = self
+            .read_computer_with_metadata_node(actor, &target.node_id)
             .await?;
-        self.read_computer(
-            actor,
-            GetNodeRequest {
-                node_id: target.node_id.clone(),
-            },
-        )
-        .await?;
         Ok(AgentRef {
             node_id,
             agent_id: target.agent_id.clone(),
@@ -79,19 +64,6 @@ impl TalosService {
             }
         }
         Ok(())
-    }
-    pub async fn list_agent_providers(
-        &self,
-        actor: &Actor,
-        request: AgentProvidersRequest,
-    ) -> TalosResult<AgentProviderCatalog> {
-        self.worker_environment(actor, Some(&request.node_id))
-            .await?
-            .list_agent_providers(
-                crate::access::worker_environment_context(actor),
-                agent_protocol::AgentProviderListParams {},
-            )
-            .await
     }
     pub async fn read_agent(
         &self,
@@ -135,29 +107,25 @@ impl TalosService {
             .read(&actor.user_id, &local)
             .await?
             .map(|record| record.metadata);
-        let name_write_guard = self.agent_metadata_store()?.lock_name_writes().await;
-        let (_admission, environment) = self
-            .active_worker_environment(actor, Some(&request.agent_ref.node_id))
+        let (_admission, _inventory, environment) = self
+            .reserve_agent_name(actor, &request.agent_ref.node_id, &local, &request.name)
             .await?;
-        let context = crate::access::worker_environment_context(actor);
+        let result = environment
+            .create_agent_definition(
+                crate::access::worker_environment_context(actor),
+                AgentDefinitionCreateParams {
+                    agent_id: local.agent_id.clone(),
+                    name: request.name,
+                    enabled: request.enabled,
+                    description: request.description,
+                    instructions: request.instructions,
+                    provider_kind: request.provider_kind,
+                },
+            )
+            .await;
         let definition = self
-            .write_reserved_agent_definition(&local, &request.name, || async {
-                environment
-                    .create_agent_definition(
-                        context,
-                        AgentDefinitionCreateParams {
-                            agent_id: local.agent_id.clone(),
-                            name: request.name.clone(),
-                            enabled: request.enabled,
-                            description: request.description,
-                            instructions: request.instructions,
-                            provider_kind: request.provider_kind,
-                        },
-                    )
-                    .await
-            })
+            .reconcile_failed_definition_write(&local.node_id, result)
             .await?;
-        drop(name_write_guard);
         let mut agent = agent_info(request.agent_ref, definition, previous);
         let result = self
             .finish_agent_save(
@@ -185,29 +153,25 @@ impl TalosService {
             .read(&actor.user_id, &local)
             .await?
             .map(|record| record.metadata);
-        let name_write_guard = self.agent_metadata_store()?.lock_name_writes().await;
-        let (_admission, environment) = self
-            .active_worker_environment(actor, Some(&request.agent_ref.node_id))
+        let (_admission, _inventory, environment) = self
+            .reserve_agent_name(actor, &request.agent_ref.node_id, &local, &request.name)
             .await?;
-        let context = crate::access::worker_environment_context(actor);
+        let result = environment
+            .update_agent_definition(
+                crate::access::worker_environment_context(actor),
+                AgentDefinitionUpdateParams {
+                    agent_id: local.agent_id.clone(),
+                    expected_definition_revision: request.expected_definition_revision,
+                    name: request.name,
+                    enabled: request.enabled,
+                    description: request.description,
+                    instructions: request.instructions,
+                },
+            )
+            .await;
         let definition = self
-            .write_reserved_agent_definition(&local, &request.name, || async {
-                environment
-                    .update_agent_definition(
-                        context,
-                        AgentDefinitionUpdateParams {
-                            agent_id: local.agent_id.clone(),
-                            expected_definition_revision: request.expected_definition_revision,
-                            name: request.name.clone(),
-                            enabled: request.enabled,
-                            description: request.description,
-                            instructions: request.instructions,
-                        },
-                    )
-                    .await
-            })
+            .reconcile_failed_definition_write(&local.node_id, result)
             .await?;
-        drop(name_write_guard);
         let mut agent = agent_info(request.agent_ref, definition, previous);
         let result = self
             .finish_agent_save(
@@ -230,14 +194,12 @@ impl TalosService {
         avatar: AgentAvatar,
         model_selection: Option<talos_types::ModelSelection>,
     ) -> TalosResult<()> {
-        agent.summary.available = false;
-        self.refresh_agent_inventory(&local.node_id).await?;
-        agent.summary.available = agent.definition.enabled;
         let mut metadata = self
             .agent_metadata_store()?
-            .update(
+            .save_definition(
                 &actor.user_id,
                 local,
+                &AgentDefinitionObservation::from(&agent.definition),
                 expected_metadata_revision,
                 avatar,
                 model_selection,
@@ -254,13 +216,13 @@ impl TalosService {
         request: AgentDeleteRequest,
     ) -> TalosResult<AgentDeleteResponse> {
         let local = self.agent_target(actor, &request.agent_ref).await?;
-        let name_write_guard = self.agent_metadata_store()?.lock_name_writes().await;
-        let (_admission, environment) = self
-            .active_worker_environment(actor, Some(&request.agent_ref.node_id))
-            .await?;
         self.ensure_agent_definition_management(actor, &local.node_id)
             .await?;
-        environment
+        let catalog = self.agent_metadata_store()?;
+        let (_admission, _inventory, environment) = self
+            .active_agent_environment(actor, &request.agent_ref.node_id, &local.node_id)
+            .await?;
+        let result = environment
             .delete_agent_definition(
                 crate::access::worker_environment_context(actor),
                 AgentDefinitionDeleteParams {
@@ -268,69 +230,89 @@ impl TalosService {
                     expected_definition_revision: request.expected_definition_revision,
                 },
             )
+            .await;
+        self.reconcile_failed_definition_write(&local.node_id, result)
             .await?;
-        self.agent_metadata_store()?
-            .release_all_names(&local)
-            .await?;
-        drop(name_write_guard);
-        let result = self.refresh_agent_inventory(&local.node_id).await;
+        let result = catalog.retire_definition(&local).await;
         Ok(AgentDeleteResponse {
             agent_ref: request.agent_ref,
             error: result.err().map(public_error),
         })
     }
-    async fn refresh_agent_inventory(&self, node_id: &str) -> TalosResult<()> {
-        self.agent_inventory_refresh.as_ref().ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "Agent directory refresh is unavailable.",
-            )
-        })?(node_id.to_owned())
-        .await
-    }
-    async fn write_reserved_agent_definition<F, Fut>(
+    async fn reserve_agent_name(
         &self,
+        actor: &Actor,
+        computer_id: &str,
         local: &AgentRef,
         name: &str,
-        write: F,
-    ) -> TalosResult<AgentDefinitionInfo>
-    where
-        F: FnOnce() -> Fut,
-        Fut: Future<Output = TalosResult<AgentDefinitionInfo>>,
-    {
-        let (newly_reserved, previous_name) = self
-            .agent_metadata_store()?
-            .reserve_name(local, name)
+    ) -> TalosResult<(
+        Option<OwnedRwLockReadGuard<()>>,
+        OwnedRwLockWriteGuard<()>,
+        Arc<dyn WorkerEnvironment>,
+    )> {
+        let store = self.agent_metadata_store()?;
+        let active = self
+            .active_agent_environment(actor, computer_id, &local.node_id)
             .await?;
-        match write().await {
-            Ok(definition) => {
-                if let Some(previous_name) = previous_name
-                    .filter(|previous_name| !previous_name.trim().eq_ignore_ascii_case(name.trim()))
-                {
-                    self.agent_metadata_store()?
-                        .release_name(local, &previous_name)
-                        .await?;
+        match store.reserve_name(local, name).await? {
+            AgentNameReservation::Reserved => return Ok(active),
+            AgentNameReservation::Occupied => return Err(name_conflict()),
+            AgentNameReservation::Pending { node_id } => {
+                // Cross-Computer retries never take two lifecycle guards at once.
+                drop(active);
+                let _inventory = self.lock_agent_inventory(&node_id).await;
+                if !self.reconcile_agent_names(&node_id).await {
+                    return Err(name_conflict());
                 }
-                Ok(definition)
             }
-            Err(error) => {
-                if newly_reserved
-                    && !matches!(
-                        error.error_code(),
-                        ErrorCode::ServiceUnavailable
-                            | ErrorCode::InternalError
-                            | ErrorCode::Timeout
-                    )
-                {
-                    self.agent_metadata_store()?
-                        .release_name(local, name)
-                        .await?;
-                }
-                Err(error)
+        }
+        let active = self
+            .active_agent_environment(actor, computer_id, &local.node_id)
+            .await?;
+        match store.reserve_name(local, name).await? {
+            AgentNameReservation::Reserved => Ok(active),
+            AgentNameReservation::Occupied | AgentNameReservation::Pending { .. } => {
+                Err(name_conflict())
             }
         }
     }
+
+    /// Called under the Computer's inventory guard. A failed reply leaves the
+    /// mutation's outcome unknown until the Worker reports its current inventory.
+    async fn reconcile_failed_definition_write<T>(
+        &self,
+        node_id: &str,
+        result: TalosResult<T>,
+    ) -> TalosResult<T> {
+        if result.is_err() {
+            // Preserve the original error. If the Worker cannot be reached,
+            // reconnect or the next name claim will reconcile the reservation.
+            self.reconcile_agent_names(node_id).await;
+        }
+        result
+    }
+
+    async fn reconcile_agent_names(&self, node_id: &str) -> bool {
+        self.refresh_agent_inventory_locked(node_id)
+            .await
+            .inspect_err(|error| {
+                if !matches!(
+                    error.error_code(),
+                    ErrorCode::ServiceUnavailable | ErrorCode::Timeout
+                ) {
+                    talos_logging::report_error(error);
+                }
+            })
+            .is_ok()
+    }
 }
+fn name_conflict() -> TalosError {
+    TalosError::new(
+        ErrorCode::Conflict,
+        "An Agent with this name already exists on the Server.",
+    )
+}
+
 fn agent_info(
     target: AgentRef,
     definition: AgentDefinitionInfo,

@@ -40,6 +40,20 @@ pub trait AgentCoordinator: Send + Sync {
         ))
     }
 
+    /// Refresh routing hints and return the current observations from an already
+    /// authorized Worker registration. The inventory owner holds the lifecycle
+    /// guard. Initial publication can precede the Worker's first heartbeat.
+    async fn refresh_worker_inventory(
+        &self,
+        _node_id: &str,
+        _context: agent_protocol::WorkerEnvironmentContext,
+    ) -> TalosResult<Vec<agent_protocol::AgentDefinitionObservation>> {
+        Err(talos_error::TalosError::new(
+            talos_error::ErrorCode::ServiceUnavailable,
+            "Worker inventory is unavailable.",
+        ))
+    }
+
     /// Resolve the Session's pinned execution port for Workspace maintenance.
     /// The caller must use trusted Session context; node ownership and availability are checked here.
     async fn session_harness(

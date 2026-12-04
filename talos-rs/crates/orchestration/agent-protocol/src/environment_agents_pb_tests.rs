@@ -40,24 +40,6 @@ fn definition_list_round_trip_preserves_only_observation_fields() {
     );
 }
 #[test]
-fn create_round_trip_preserves_exact_identity_and_provider() {
-    let request = AgentDefinitionCreateParams {
-        agent_id: "stable-id".into(),
-        name: "Reviewer".into(),
-        enabled: false,
-        description: "Review".into(),
-        instructions: "Instructions".into(),
-        provider_kind: AgentProviderKind::Kernel,
-    };
-    assert_eq!(
-        decode_create_agent_definition_params(Some(
-            encode_create_agent_definition_params(request.clone()).unwrap()
-        ))
-        .unwrap(),
-        request
-    );
-}
-#[test]
 fn unknown_provider_is_rejected_at_the_transport_boundary() {
     assert!(decode_agent_provider(99)
         .unwrap_err()

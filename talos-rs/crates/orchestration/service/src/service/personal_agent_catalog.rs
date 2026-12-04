@@ -32,16 +32,7 @@ impl TalosService {
             ));
         }
         let node_id = match request.node_id {
-            Some(node) => {
-                self.read_computer(
-                    actor,
-                    GetNodeRequest {
-                        node_id: node.clone(),
-                    },
-                )
-                .await?;
-                Some(self.resolve_computer_metadata_node(actor, &node).await?)
-            }
+            Some(node) => Some(self.read_computer_with_metadata_node(actor, &node).await?.0),
             None => None,
         };
         let after = request
@@ -84,7 +75,6 @@ impl TalosService {
                 agent_id: request.agent_id,
                 user_id: actor.user_id.clone(),
                 scope,
-                excluded_node: None,
                 node_id,
                 query: request.query,
                 after,

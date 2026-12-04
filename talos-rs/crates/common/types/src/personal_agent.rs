@@ -105,12 +105,11 @@ pub struct AgentMetadata {
     pub updated_at: i64,
 }
 
-/// Authorized directory preview of the fixed conversation; lastActivityAt uses Unix seconds.
+/// Authorized directory activity of the fixed conversation; lastActivityAt uses Unix seconds.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct AgentActivity {
-    pub preview: String,
     #[ts(type = "number")]
     pub last_activity_at: i64,
 }
@@ -220,31 +219,6 @@ pub struct AgentDeleteRequest {
 pub struct AgentDeleteResponse {
     pub agent_ref: AgentRef,
     pub error: Option<talos_error::ApiError>,
-}
-
-/// Worker availability to create an execution route.
-/// This does not verify authentication, model entitlement, or remaining quota.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[ts(rename_all = "camelCase")]
-pub struct AgentProviderInfo {
-    pub kind: AgentProviderKind,
-    pub name: String,
-    pub available: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[ts(rename_all = "camelCase")]
-pub struct AgentProviderCatalog {
-    pub data: Vec<AgentProviderInfo>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[ts(rename_all = "camelCase")]
-pub struct AgentProvidersRequest {
-    pub node_id: String,
 }
 
 /// Definition persistence has succeeded; metadata may be retried using the same Agent identity.

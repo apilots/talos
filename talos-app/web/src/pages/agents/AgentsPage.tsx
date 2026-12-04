@@ -4,7 +4,7 @@ import { TalosApiError, type AppProtocol } from "@talos/sdk-core";
 import { ArrowLeft, ChevronRight, Pencil, Plus, X } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { AgentAvatar, AgentSidebar, AgentEditorDialog, AgentDetails, defaultAgentAvatar, agentPath, useAgent, useAgentSummary } from "@/features/agents";
+import { AgentAvatar, AgentSidebar, AgentEditorDialog, AgentDetails, defaultAgentAvatar, agentPath, useAgent, useAgents, useAgentSummary } from "@/features/agents";
 import { useProductScope } from "@/features/computers";
 import { useSessionQuery } from "@/features/chat";
 import { AgentChatHome } from "@/pages/chat/AgentChatHome";
@@ -32,9 +32,13 @@ function AgentsWorkspace() {
   const detailsPanel = useRef<HTMLElement>(null);
   const createTrigger = useRef<HTMLButtonElement>(null);
   const ref = nodeId && agentId ? { nodeId, agentId } : undefined;
-  const summary = useAgentSummary(ref);
-  const detail = useAgent(ref, Boolean(summary.data?.available));
-  const agent = summary.data ?? undefined;
+  const [filter, setFilter] = useState("all");
+  const [query, setQuery] = useState("");
+  const agents = useAgents(filter === "all" ? undefined : filter, query);
+  const listed = agents.data?.pages.flatMap(page => page.data).find(entry => entry.agentRef.nodeId === nodeId && entry.agentRef.agentId === agentId);
+  const summary = useAgentSummary(listed ? undefined : ref);
+  const agent = listed ?? summary.data ?? undefined;
+  const detail = useAgent(ref, Boolean(agent?.available));
   const sessionId = agent?.conversationSessionId ?? undefined;
   const available = Boolean(agent?.conversationSessionId && agent.available && agent.enabled && !detail.error);
   useEffect(() => {
@@ -55,7 +59,7 @@ function AgentsWorkspace() {
   const detailContent = agent ? <AgentDetails active={detailsOpen} agent={agent} definition={detail.data?.definition} key={JSON.stringify(agent.agentRef)} /> : null;
   const panelActions = <div className="flex items-center justify-between"><button aria-label={t("edit")} className="agent-control" disabled={!detail.data || Boolean(detail.error)} onClick={() => setEditor("edit")} type="button"><Pencil aria-hidden size={17} /></button><button aria-label={t("close")} className="agent-control" onClick={closeDetails} type="button"><X aria-hidden size={17} /></button></div>;
   return <div className="agents-layout" data-selected={Boolean(agentId)}>
-    <AgentSidebar createRef={createTrigger} onCreate={() => setEditor("create")} onSelect={select} selected={ref} />
+    <AgentSidebar agents={agents} filter={filter} setFilter={setFilter} query={query} setQuery={setQuery} createRef={createTrigger} onCreate={() => setEditor("create")} onSelect={select} selected={ref} />
     <main aria-label={t("title")} className="agents-main">
       {agent ? <div className="agents-content" data-details-open={detailsOpen}><div className="agents-conversation">
         <header className="agent-conversation-header"><button aria-controls={wide ? "agent-details" : undefined} aria-expanded={detailsOpen} aria-haspopup={wide ? undefined : "dialog"} className="agent-name-pill" onClick={() => setDetailsOpen(open => !open)} ref={detailsTrigger} type="button"><AgentAvatar avatar={agent.metadata?.avatar ?? defaultAgentAvatar} className="!size-6" nodeId={agent.agentRef.nodeId} interactionRef={detailsTrigger} /><span className="truncate font-medium">{agent.name}</span><ChevronRight aria-hidden className="agent-name-chevron" size={14} /></button><button className="agent-control absolute left-2 md:hidden" onClick={() => void navigate("/agents")} type="button" aria-label={t("back")}><ArrowLeft aria-hidden size={16} /></button></header>

@@ -8,7 +8,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it("follows the pointer across its containing row and resets when the row is left", () => {
   vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false })));
-  const agent: AppProtocol.AgentSummary = { activity: { preview: "Latest activity", lastActivityAt: 1_700_000_000 }, conversationSessionId: "session-1", agentRef: { nodeId: "worker-1", agentId: "agent-1" }, name: "Agent name", enabled: true, providerKind: "kernel", definitionRevision: 1, system: false, metadata: null, available: true };
+  const agent: AppProtocol.AgentSummary = { activity: { lastActivityAt: 1_700_000_000 }, conversationSessionId: "session-1", agentRef: { nodeId: "worker-1", agentId: "agent-1" }, name: "Agent name", enabled: true, providerKind: "kernel", definitionRevision: 1, system: false, metadata: null, available: true };
   const { container } = render(<AgentSidebarRow agent={agent} active={false} onSelect={vi.fn()} />);
   const interaction = screen.getByRole("button");
   const avatar = container.querySelector<HTMLElement>(".agent-avatar")!;

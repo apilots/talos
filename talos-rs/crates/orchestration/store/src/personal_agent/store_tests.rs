@@ -46,9 +46,10 @@ fn observation(value: &AgentDefinitionInfo) -> agent_protocol::AgentDefinitionOb
 async fn metadata_survives_reconstruction_and_equal_attach_retry() {
     let (storage, store) = store().await;
     let first = store
-        .update(
+        .save_definition(
             "user-a",
             &target(),
+            &observation(&definition()),
             None,
             avatar(AgentAvatarColor::Ink),
             None,
@@ -59,9 +60,10 @@ async fn metadata_survives_reconstruction_and_equal_attach_retry() {
     assert_eq!(
         first,
         reloaded
-            .update(
+            .save_definition(
                 "user-a",
                 &target(),
+                &observation(&definition()),
                 None,
                 avatar(AgentAvatarColor::Ink),
                 None
@@ -75,21 +77,31 @@ async fn metadata_survives_reconstruction_and_equal_attach_retry() {
 async fn concurrent_metadata_edits_commit_only_one_expected_revision() {
     let (_, store) = store().await;
     let target = target();
+    let observed = observation(&definition());
     store
-        .update("user-a", &target, None, avatar(AgentAvatarColor::Ink), None)
+        .save_definition(
+            "user-a",
+            &target,
+            &observed,
+            None,
+            avatar(AgentAvatarColor::Ink),
+            None,
+        )
         .await
         .unwrap();
     let (left, right) = tokio::join!(
-        store.update(
+        store.save_definition(
             "user-a",
             &target,
+            &observed,
             Some(1),
             avatar(AgentAvatarColor::Blue),
             None
         ),
-        store.update(
+        store.save_definition(
             "user-a",
             &target,
+            &observed,
             Some(1),
             avatar(AgentAvatarColor::Coral),
             None
@@ -104,9 +116,10 @@ async fn concurrent_metadata_edits_commit_only_one_expected_revision() {
 async fn metadata_does_not_cross_accounts() {
     let (_, store) = store().await;
     store
-        .update(
+        .save_definition(
             "user-a",
             &target(),
+            &observation(&definition()),
             None,
             avatar(AgentAvatarColor::Ink),
             None,
@@ -121,9 +134,10 @@ async fn confirmed_removal_retires_inventory_and_retains_historical_metadata() {
     let (storage, store) = store().await;
     storage.execute("INSERT INTO agent_nodes(node_id,display_name,mode,status,created_at,updated_at) VALUES('node-a','Local','embedded','enabled',1,1)",&[]).await.unwrap();
     let metadata = store
-        .update(
+        .save_definition(
             "user-a",
             &target(),
+            &observation(&definition()),
             None,
             avatar(AgentAvatarColor::Ink),
             None,
@@ -140,7 +154,6 @@ async fn confirmed_removal_retires_inventory_and_retains_historical_metadata() {
             agent_id: None,
             user_id: "user-a".into(),
             scope: crate::node::NodeListScope::Embedded,
-            excluded_node: None,
             node_id: None,
             query: None,
             after: None,
@@ -167,12 +180,13 @@ async fn catalog_reads_join_metadata_and_page_without_crossing_owner_scope() {
         .await
         .unwrap();
     store
-        .update(
+        .save_definition(
             "user-a",
             &AgentRef {
                 node_id: "node-a".into(),
                 agent_id: "alpha".into(),
             },
+            &observation(&first),
             None,
             avatar(AgentAvatarColor::Blue),
             None,
@@ -183,7 +197,6 @@ async fn catalog_reads_join_metadata_and_page_without_crossing_owner_scope() {
         agent_id: None,
         user_id: "user-a".into(),
         scope: crate::node::NodeListScope::Embedded,
-        excluded_node: None,
         node_id: None,
         query: None,
         after,
@@ -221,9 +234,10 @@ async fn model_preference_survives_reload_and_catalog() {
     }))
     .unwrap();
     store
-        .update(
+        .save_definition(
             "user-a",
             &target(),
+            &observation(&definition()),
             None,
             avatar(AgentAvatarColor::Ink),
             Some(selection.clone()),
@@ -263,18 +277,10 @@ async fn catalog_activity_is_persisted_user_scoped_and_orders_before_pagination(
     ] {
         storage.execute("INSERT INTO sessions(session_key,agent_id,execution_node_id,workspace_id,user_id,source_type,source_provider,environment_json,conf_json,usage_json,created_at,last_activity) VALUES(?,?,'node-a','workspace','user-a','http','http','null','{}','{}',1,?)", &[id,agent,activity]).await.unwrap();
     }
-    for (seq, phase, text) in [
-        (1, "finalAnswer", "A concise answer"),
-        (2, "analysis", "Private reasoning"),
-    ] {
-        let payload = serde_json::json!({"type":"messageCompleted","data":{"blocks":[{"content":{"type":"assistantText","data":{"phase":phase,"text":text}}}]}}).to_string();
-        storage.execute("INSERT INTO agent_events(session_id,turn_id,sequence,occurred_at,persisted_at,payload_json) VALUES('session-beta','turn-1',?,2,2,?)", &[&seq.to_string(),&payload]).await.unwrap();
-    }
     let params = |user: &str, after| AgentCatalogParams {
         agent_id: None,
         user_id: user.into(),
         scope: crate::node::NodeListScope::Embedded,
-        excluded_node: None,
         node_id: None,
         query: None,
         after,
@@ -293,7 +299,6 @@ async fn catalog_activity_is_persisted_user_scoped_and_orders_before_pagination(
         (
             "beta",
             Some(talos_types::AgentActivity {
-                preview: "A concise answer".into(),
                 last_activity_at: 2
             })
         )

@@ -71,7 +71,6 @@ pub fn auth(request: &pb::worker_rpc_call::Request) -> Option<&pb::NodeAuth> {
         ResolveSkills,
         WorkspaceInfo,
         ListModels,
-        ListAgentProviders,
         ListAgentDefinitions,
         ReadAgentDefinition,
         CreateAgentDefinition,

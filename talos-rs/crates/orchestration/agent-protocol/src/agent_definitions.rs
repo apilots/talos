@@ -43,14 +43,7 @@ pub struct AgentDefinitionDeleteParams {
 }
 
 /// Installed by Worker composition; commits YAML and callable publication before acknowledgment.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AgentProviderListParams {}
-
 pub trait WorkerAgentDefinitions: Send + Sync {
-    fn providers(
-        &self,
-        context: WorkerEnvironmentContext,
-    ) -> AgentFuture<'_, TalosResult<talos_types::AgentProviderCatalog>>;
     fn list(
         &self,
         context: WorkerEnvironmentContext,

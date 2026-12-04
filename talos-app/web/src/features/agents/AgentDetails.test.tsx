@@ -11,7 +11,6 @@ const api = vi.hoisted(() => ({
     cancel: vi.fn(),
   },
   computers: { read: () => ({ displayName: "Local" }) },
-  agents: { providers: () => ({ data: [] }) },
 }));
 vi.mock("@/shared/api/client", () => ({ getTalosClient: () => api }));
 

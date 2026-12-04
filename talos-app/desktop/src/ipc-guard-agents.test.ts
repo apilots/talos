@@ -45,7 +45,6 @@ describe("desktop Agent and file list IPC guards", () => {
   it("allows Personal Agent management through the Desktop renderer with typed identities", () => {
     const agentRef = { nodeId: "computer-1", agentId: "reviewer" };
     const definition = { agentRef, name: "Reviewer", enabled: true, description: "Reviews changes", instructions: "Review carefully", avatar: { type: "preset", shape: "orbit", color: "ink" }, modelSelection: null };
-    expect(() => assertDesktopRendererInvoke("agent/providers", { nodeId: "computer-1" })).not.toThrow();
     expect(() => assertDesktopRendererInvoke("agent/list", { nodeId: "computer-1", agentId: "reviewer", query: null, cursor: null, limit: 20 })).not.toThrow();
     expect(() => assertDesktopRendererInvoke("agent/read", { agentRef })).not.toThrow();
     expect(() => assertDesktopRendererInvoke("agent/create", { ...definition, providerKind: "kernel" })).not.toThrow();

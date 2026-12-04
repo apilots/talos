@@ -64,11 +64,8 @@ pub trait WorkerEnvironment: Send + Sync {
         })
     }
 
-    fn list_agent_providers(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: crate::AgentProviderListParams,
-    ) -> AgentFuture<'_, AgentResult<talos_types::AgentProviderCatalog>>;
+    /// Return the committed Worker inventory. Connect observes earlier definition
+    /// writes on the same stream even when the caller did not receive their replies.
     fn list_agent_definitions(
         &self,
         context: WorkerEnvironmentContext,

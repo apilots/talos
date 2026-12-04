@@ -1,8 +1,11 @@
 //! Product-owned presentation records and redacted Worker observations.
+use agent_protocol::AgentDefinitionObservation;
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_storage::{Row, Storage};
+use talos_storage::{Row, Storage, StorageTransaction};
 use talos_types::{AgentAvatar, AgentMetadata, AgentProviderKind, AgentRef};
+
+const READ_METADATA: &str = "SELECT user_id,node_id,agent_id,avatar_type,avatar_shape,avatar_color,avatar_file_id,model_selection_json,revision AS metadata_revision,created_at AS metadata_created_at,updated_at AS metadata_updated_at FROM agents WHERE user_id=? AND node_id=? AND agent_id=?";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentMetadataRecord {
@@ -28,22 +31,15 @@ pub use catalog::{AgentCatalogCursor, AgentCatalogPage, AgentCatalogParams};
 #[path = "names_tests.rs"]
 mod name_tests;
 mod names;
+pub use names::AgentNameReservation;
 
 pub struct StorageAgentMetadataStore {
     storage: Arc<dyn Storage>,
-    name_write_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl StorageAgentMetadataStore {
     pub fn new(storage: Arc<dyn Storage>) -> Self {
-        Self {
-            storage,
-            name_write_lock: Arc::new(tokio::sync::Mutex::new(())),
-        }
-    }
-
-    pub async fn lock_name_writes(&self) -> tokio::sync::OwnedMutexGuard<()> {
-        self.name_write_lock.clone().lock_owned().await
+        Self { storage }
     }
 
     pub async fn read(
@@ -52,29 +48,34 @@ impl StorageAgentMetadataStore {
         target: &AgentRef,
     ) -> TalosResult<Option<AgentMetadataRecord>> {
         self.storage
-            .query(
-                "SELECT user_id,node_id,agent_id,avatar_type,avatar_shape,avatar_color,avatar_file_id,model_selection_json,revision AS metadata_revision,created_at AS metadata_created_at,updated_at AS metadata_updated_at FROM agents WHERE user_id = ? AND node_id = ? AND agent_id = ?",
-                &[user_id, &target.node_id, &target.agent_id],
-            )
+            .query(READ_METADATA, &[user_id, &target.node_id, &target.agent_id])
             .await?
             .first()
             .map(parse_metadata)
             .transpose()
     }
 
-    /// Attach or replace the exact presentation revision. Equal attachment retries are idempotent.
-    pub async fn update(
+    /// Publish one confirmed Worker definition and its presentation in one transaction.
+    /// Callers serialize this mutation with full inventory reads for the Computer.
+    /// An equal retry leaves a newer, already matching metadata revision intact.
+    pub async fn save_definition(
         &self,
         user_id: &str,
         target: &AgentRef,
+        definition: &AgentDefinitionObservation,
         expected: Option<u64>,
         avatar: AgentAvatar,
         model_selection: Option<talos_types::ModelSelection>,
     ) -> TalosResult<AgentMetadataRecord> {
+        if definition.agent_id != target.agent_id {
+            return Err(TalosError::internal(
+                "Worker returned an unexpected Agent identity.",
+            ));
+        }
         let selection_json = serde_json::to_string(&model_selection).map_err(|error| {
             TalosError::internal_with_source("Cannot encode Agent model preference.", error)
         })?;
-        let now = chrono::Utc::now().timestamp();
+        let now = chrono::Utc::now().timestamp().to_string();
         let (kind, shape, color, file) = match &avatar {
             AgentAvatar::Preset { shape, color } => (
                 "preset",
@@ -87,32 +88,56 @@ impl StorageAgentMetadataStore {
             }
         };
         let mut transaction = self.storage.begin_transaction().await?;
+        upsert_observation(transaction.as_mut(), &target.node_id, definition, &now).await?;
         let changed = match expected {
-            None => transaction.execute("INSERT INTO agents(user_id,node_id,agent_id,avatar_type,avatar_shape,avatar_color,avatar_file_id,model_selection_json,revision,created_at,updated_at) VALUES(?,?,?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),?,1,?,?) ON CONFLICT(user_id,node_id,agent_id) DO NOTHING", &[user_id,&target.node_id,&target.agent_id,kind,&shape,&color,&file,&selection_json,&now.to_string(),&now.to_string()]).await?,
-            Some(revision) => transaction.execute("UPDATE agents SET avatar_type=?,avatar_shape=NULLIF(?,''),avatar_color=NULLIF(?,''),avatar_file_id=NULLIF(?,''),model_selection_json=?,revision=revision+1,updated_at=? WHERE user_id=? AND node_id=? AND agent_id=? AND revision=?", &[kind,&shape,&color,&file,&selection_json,&now.to_string(),user_id,&target.node_id,&target.agent_id,&revision.to_string()]).await?,
+            None => transaction.execute("INSERT INTO agents(user_id,node_id,agent_id,avatar_type,avatar_shape,avatar_color,avatar_file_id,model_selection_json,revision,created_at,updated_at) VALUES(?,?,?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),?,1,?,?) ON CONFLICT(user_id,node_id,agent_id) DO NOTHING", &[user_id,&target.node_id,&target.agent_id,kind,&shape,&color,&file,&selection_json,&now,&now]).await?,
+            Some(revision) => transaction.execute("UPDATE agents SET avatar_type=?,avatar_shape=NULLIF(?,''),avatar_color=NULLIF(?,''),avatar_file_id=NULLIF(?,''),model_selection_json=?,revision=revision+1,updated_at=? WHERE user_id=? AND node_id=? AND agent_id=? AND revision=?", &[kind,&shape,&color,&file,&selection_json,&now,user_id,&target.node_id,&target.agent_id,&revision.to_string()]).await?,
         };
-        transaction.commit().await?;
-        let current = self.read(user_id, target).await?;
+        let current = transaction
+            .query(READ_METADATA, &[user_id, &target.node_id, &target.agent_id])
+            .await?
+            .first()
+            .map(parse_metadata)
+            .transpose()?;
         if changed == 0
-            && !(expected.is_none()
-                && current.as_ref().is_some_and(|value| {
-                    value.metadata.avatar == avatar
-                        && value.metadata.model_selection == model_selection
-                }))
+            && !current.as_ref().is_some_and(|value| {
+                expected.is_none_or(|revision| revision < value.metadata.metadata_revision)
+                    && value.metadata.avatar == avatar
+                    && value.metadata.model_selection == model_selection
+            })
         {
+            transaction.rollback().await?;
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "Agent metadata changed; reload it before saving.",
             ));
         }
-        current.ok_or_else(|| TalosError::internal("Saved Agent metadata is missing."))
+        let current =
+            current.ok_or_else(|| TalosError::internal("Saved Agent metadata is missing."))?;
+        Self::clear_name_reservations(transaction.as_mut(), target).await?;
+        transaction.commit().await?;
+        Ok(current)
     }
 
-    /// Replace one authorized snapshot without persisting instructions or Provider credentials.
+    /// Retire one confirmed Worker deletion while retaining its historical metadata.
+    pub async fn retire_definition(&self, target: &AgentRef) -> TalosResult<()> {
+        let mut transaction = self.storage.begin_transaction().await?;
+        transaction
+            .execute(
+                "UPDATE agent_definition_observations SET retired=1 WHERE node_id=? AND agent_id=?",
+                &[&target.node_id, &target.agent_id],
+            )
+            .await?;
+        Self::clear_name_reservations(transaction.as_mut(), target).await?;
+        transaction.commit().await
+    }
+
+    /// Replace one authorized snapshot. Callers must acquire the inventory guard
+    /// before reading the Worker and retain it through this commit.
     pub async fn observe(
         &self,
         node_id: &str,
-        definitions: &[agent_protocol::AgentDefinitionObservation],
+        definitions: &[AgentDefinitionObservation],
     ) -> TalosResult<()> {
         let now = chrono::Utc::now().timestamp().to_string();
         let mut transaction = self.storage.begin_transaction().await?;
@@ -123,10 +148,30 @@ impl StorageAgentMetadataStore {
             )
             .await?;
         for value in definitions {
-            transaction.execute("INSERT INTO agent_definition_observations(node_id,agent_id,conversation_session_id,name,enabled,provider_kind,definition_revision,system,retired,created_at,observed_at) VALUES(?,?,?,?,?,?,?,?,0,?,?) ON CONFLICT(node_id,agent_id) DO UPDATE SET conversation_session_id=excluded.conversation_session_id,name=excluded.name,enabled=excluded.enabled,provider_kind=excluded.provider_kind,definition_revision=excluded.definition_revision,system=excluded.system,retired=0,observed_at=excluded.observed_at", &[node_id,&value.agent_id,value.conversation_session_id.as_deref().unwrap_or(""),&value.name,if value.enabled {"1"} else {"0"},&enum_name(&value.provider_kind)?,&value.definition_revision.to_string(),if value.system {"1"} else {"0"},&now,&now]).await?;
+            upsert_observation(transaction.as_mut(), node_id, value, &now).await?;
         }
+        Self::reconcile_name_reservations(transaction.as_mut(), node_id).await?;
         transaction.commit().await
     }
+}
+
+async fn upsert_observation(
+    transaction: &mut dyn StorageTransaction,
+    node_id: &str,
+    value: &AgentDefinitionObservation,
+    now: &str,
+) -> TalosResult<()> {
+    transaction
+        .execute(
+            "INSERT INTO agent_definition_observations(node_id,agent_id,conversation_session_id,name,enabled,provider_kind,definition_revision,system,retired,created_at,observed_at)
+             VALUES(?,?,?,?,?,?,?,?,0,?,?)
+             ON CONFLICT(node_id,agent_id) DO UPDATE SET conversation_session_id=excluded.conversation_session_id,
+               name=excluded.name,enabled=excluded.enabled,provider_kind=excluded.provider_kind,
+               definition_revision=excluded.definition_revision,system=excluded.system,retired=0,observed_at=excluded.observed_at",
+            &[node_id,&value.agent_id,value.conversation_session_id.as_deref().unwrap_or(""),&value.name,if value.enabled {"1"} else {"0"},&enum_name(&value.provider_kind)?,&value.definition_revision.to_string(),if value.system {"1"} else {"0"},now,now],
+        )
+        .await?;
+    Ok(())
 }
 
 fn text(row: &Row, key: &str) -> TalosResult<String> {

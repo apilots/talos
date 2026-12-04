@@ -58,15 +58,6 @@ impl CoordinatorImpl {
             .await
     }
 
-    /// Refresh only the lightweight index used to select a Worker for new Sessions.
-    pub async fn update_worker_deployments(
-        &self,
-        node_id: &str,
-        deployments: Vec<agent_protocol::Deployment>,
-    ) -> TalosResult<()> {
-        self.registry.update_deployments(node_id, deployments).await
-    }
-
     pub async fn unregister_remote_node(&self, node_id: &str) {
         if node_id != "embedded" {
             self.registry.unregister_node(node_id).await;
@@ -238,6 +229,30 @@ impl AgentCoordinator for CoordinatorImpl {
     ) -> TalosResult<Arc<dyn agent_protocol::WorkerEnvironment>> {
         self.validate_environment_node(node_id, user_id).await?;
         self.registry.environment(node_id).await
+    }
+
+    async fn refresh_worker_inventory(
+        &self,
+        node_id: &str,
+        context: agent_protocol::WorkerEnvironmentContext,
+    ) -> TalosResult<Vec<agent_protocol::AgentDefinitionObservation>> {
+        let environment = self.registry.environment(node_id).await?;
+        let inventory = environment
+            .list_agent_definitions(context, agent_protocol::AgentDefinitionListParams {})
+            .await?
+            .data;
+        self.registry
+            .update_deployments(
+                node_id,
+                inventory
+                    .iter()
+                    .map(|definition| agent_protocol::Deployment {
+                        agent_id: definition.agent_id.clone(),
+                    })
+                    .collect(),
+            )
+            .await?;
+        Ok(inventory)
     }
 
     async fn session_harness(
@@ -525,7 +540,8 @@ mod affinity_tests {
             &remote
         ));
         coordinator
-            .update_worker_deployments("z-laptop", Vec::new())
+            .registry
+            .update_deployments("z-laptop", Vec::new())
             .await
             .unwrap();
         assert_eq!(

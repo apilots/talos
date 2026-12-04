@@ -196,6 +196,17 @@ impl crate::Config {
                 ));
             }
         };
+        self.resolve_scoped_agent_workspace(workspace_id, user_id, agent_id, scope)
+    }
+
+    /// Resolve workspace layout for a validated Agent definition.
+    pub fn resolve_scoped_agent_workspace(
+        &self,
+        workspace_id: &str,
+        user_id: &str,
+        agent_id: &str,
+        scope: crate::AgentWorkspaceScope,
+    ) -> TalosResult<EffectiveWorkspace> {
         let mut workspace = self.resolve_workspace(workspace_id, user_id)?;
         if scope == crate::AgentWorkspaceScope::Agent {
             crate::validate_agent_id(agent_id)?;

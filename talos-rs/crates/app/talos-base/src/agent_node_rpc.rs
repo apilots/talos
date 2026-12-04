@@ -20,9 +20,6 @@ use crate::agent_node_resources_rpc as resources;
 pub use resources::{
     NodeAutomationControlRpc, NodeSessionDataRpc, NodeSubagentControlRpc, NodeToolImageRpc,
 };
-#[path = "agent_node_catalog.rs"]
-mod catalog;
-
 #[path = "agent_node_connect.rs"]
 mod connect;
 #[path = "agent_desktop_rpc.rs"]
@@ -298,6 +295,22 @@ impl NodeControlRpc {
             remote_publisher,
             shutdown,
         }
+    }
+
+    async fn refresh_agent_inventory_request(
+        &self,
+        request: pb::PublishAgentDefinitionsRequest,
+    ) -> TalosResult<()> {
+        let auth = node_pb::decode_auth(request.auth)?;
+        node_pb::require_empty(request.params)?;
+        let _lifecycle = self.nodes.lock_lifecycle(&auth.node_id).await;
+        self.nodes.authenticate_lease(&auth).await?;
+        self.nodes
+            .refresh_agent_inventory_locked(
+                self.remote_publisher.coordinator.as_ref(),
+                &auth.node_id,
+            )
+            .await
     }
 }
 

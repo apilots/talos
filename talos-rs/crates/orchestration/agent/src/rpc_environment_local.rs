@@ -69,7 +69,6 @@ impl WorkerEnvironment for LocalEnvironment {
         })
     }
 
-    local_environment!(list_agent_providers, (params: agent_protocol::AgentProviderListParams), talos_types::AgentProviderCatalog, false);
     local_environment!(list_agent_definitions, (params: agent_protocol::AgentDefinitionListParams), agent_protocol::AgentDefinitionListResult, false);
     local_environment!(read_agent_definition, (params: agent_protocol::AgentDefinitionReadParams), talos_types::AgentDefinitionInfo, false);
     local_environment!(create_agent_definition, (params: agent_protocol::AgentDefinitionCreateParams), talos_types::AgentDefinitionInfo, false);

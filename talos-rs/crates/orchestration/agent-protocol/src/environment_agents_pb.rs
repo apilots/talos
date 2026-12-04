@@ -4,50 +4,6 @@ use crate::*;
 use agent_pb as pb;
 use talos_error::TalosResult;
 use talos_types::{AgentDefinitionInfo, AgentProviderKind};
-pub fn encode_list_agent_providers_params(
-    _value: AgentProviderListParams,
-) -> TalosResult<pb::AgentProviderListParams> {
-    Ok(pb::AgentProviderListParams {})
-}
-pub fn decode_list_agent_providers_params(
-    value: Option<pb::AgentProviderListParams>,
-) -> TalosResult<AgentProviderListParams> {
-    value.ok_or_else(invalid)?;
-    Ok(AgentProviderListParams {})
-}
-pub fn encode_list_agent_providers_result(
-    value: talos_types::AgentProviderCatalog,
-) -> TalosResult<pb::AgentProviderCatalog> {
-    Ok(pb::AgentProviderCatalog {
-        data: value
-            .data
-            .into_iter()
-            .map(|value| pb::AgentProviderInfo {
-                kind: encode_agent_provider(value.kind),
-                name: value.name,
-                available: value.available,
-            })
-            .collect(),
-    })
-}
-pub fn decode_list_agent_providers_result(
-    value: pb::AgentProviderCatalog,
-) -> TalosResult<talos_types::AgentProviderCatalog> {
-    Ok(talos_types::AgentProviderCatalog {
-        data: value
-            .data
-            .into_iter()
-            .map(|value| {
-                Ok(talos_types::AgentProviderInfo {
-                    kind: decode_agent_provider(value.kind)?,
-                    name: value.name,
-                    available: value.available,
-                })
-            })
-            .collect::<TalosResult<_>>()?,
-    })
-}
-
 pub fn encode_agent_provider(value: AgentProviderKind) -> i32 {
     match value {
         AgentProviderKind::Kernel => 1,
