@@ -69,6 +69,15 @@ impl UserWorkspaceMemoryReflection {
         {
             return Ok(());
         }
+        let reflection_enabled = self
+            .config
+            .read()
+            .expect("Worker config lock poisoned")
+            .memory
+            .reflection_enabled;
+        if !reflection_enabled {
+            return Ok(());
+        }
         if self
             .history
             .has_successful_tool_result(

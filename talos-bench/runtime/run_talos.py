@@ -249,6 +249,11 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
                            if llm is not None else None)
     if collaboration_tools not in {None, "0", "1"}:
         raise ValueError("TALOS_BENCH_COLLABORATION_TOOLS must be 0 or 1")
+    reflection = os.environ.get("TALOS_BENCH_MEMORY_REFLECTION", "1")
+    if reflection not in {"0", "1"}:
+        raise ValueError("TALOS_BENCH_MEMORY_REFLECTION must be 0 or 1")
+    if llm is None and "TALOS_BENCH_MEMORY_REFLECTION" in os.environ:
+        raise ValueError("TALOS_BENCH_MEMORY_REFLECTION requires a configured-model run")
     watch = os.environ.get("TALOS_BENCH_DELEGATION_WATCH") == "1" and collaboration_tools == "1"
     with tempfile.TemporaryDirectory(prefix="talos-bench-") as home:
         # Keep native warning records outside the disposable home for forced-stop collection.
@@ -264,6 +269,7 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
             config = Path(home) / "conf/talos.yaml"
             config.parent.mkdir()
             config.write_text(json.dumps({
+                "memory": {"reflection_enabled": reflection == "1"},
                 "gateway": {"host": "127.0.0.1", "port": 8080, "auth": False},
                 "workspaces": {"default_workspace_id": "default", "definitions": [
                     {"workspace_id": "default", "root_prefix": "workspace-talos"},
@@ -323,6 +329,7 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
             "model": model_key,
             "reasoning_effort": model_config.get("reasoning_effort"),
             "collaboration_tools": collaboration_tools == "1" if collaboration_tools is not None else None,
+            "memory_reflection": reflection == "1" if llm is not None else None,
             "prices_per_million": model_config.get("cost"),
             "elapsed_seconds": None,
             "exit_code": None,
