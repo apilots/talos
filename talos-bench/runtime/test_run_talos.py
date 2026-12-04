@@ -6,6 +6,63 @@ import unittest
 from run_talos import capture_answer, capture_provider_http_failures
 
 
+class ReflectionConfigTests(unittest.TestCase):
+    def test_arena_mode_rejects_unsupported_reflection_override(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import run_talos
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            binary = root / "release/current/bin/talos"
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b"\x7fELF\x02\x01" + bytes(12) + (183).to_bytes(2, "little"))
+            options = SimpleNamespace(logs=root / "logs")
+            with patch.object(run_talos, "PRODUCT", root), \
+                 patch.object(run_talos.platform, "machine", return_value="aarch64"), \
+                 patch.dict("os.environ", {"TALOS_BENCH_MEMORY_REFLECTION": "0"}, clear=True):
+                with self.assertRaisesRegex(ValueError, "requires a configured-model run"):
+                    run_talos.run(options, None, None)
+
+    def test_model_runner_forwards_reflection_setting(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import run_talos
+
+        llm = {"provider": "test", "model": "test-model", "test": {
+            "models": [{"id": "test-model"}],
+        }}
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            binary = root / "bin/talos"
+            binary.parent.mkdir()
+            binary.write_bytes(b"\x7fELF\x02\x01" + bytes(12) + (183).to_bytes(2, "little"))
+            options = SimpleNamespace(logs=root / "logs", run_id=None, capture=None,
+                                      include_content=False, instruction="test")
+
+            for value in (None, "0"):
+                with self.subTest(value=value):
+                    options.logs = root / ("default" if value is None else "disabled")
+
+                    def run_command(command, *, env, **kwargs):
+                        config = json.loads(Path(env["TALOS_CONFIG"]).read_text())
+                        if value is None:
+                            self.assertNotIn("memory", config)
+                        else:
+                            self.assertFalse(config["memory"]["reflection_enabled"])
+                        return SimpleNamespace(returncode=0)
+
+                    environment = {} if value is None else {"TALOS_BENCH_MEMORY_REFLECTION": value}
+                    with patch.object(run_talos, "PRODUCT", root), \
+                         patch.object(run_talos.platform, "machine", return_value="aarch64"), \
+                         patch.object(run_talos.subprocess, "check_output", return_value="talos test"), \
+                         patch.object(run_talos.subprocess, "run", side_effect=run_command), \
+                         patch.dict("os.environ", environment, clear=True):
+                        self.assertEqual(run_talos.run(options, llm, None), 0)
+                    metadata = json.loads((options.logs / "talos-run.json").read_text())
+                    self.assertEqual(metadata["memory_reflection"], value is None)
+
+
 class CaptureAnswerTests(unittest.TestCase):
     def test_only_the_matching_terminal_footer_is_removed(self):
         identity = {"sessionId": "session-1", "turnId": "turn-1"}

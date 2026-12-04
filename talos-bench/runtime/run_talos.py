@@ -249,6 +249,11 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
                            if llm is not None else None)
     if collaboration_tools not in {None, "0", "1"}:
         raise ValueError("TALOS_BENCH_COLLABORATION_TOOLS must be 0 or 1")
+    reflection = os.environ.get("TALOS_BENCH_MEMORY_REFLECTION", "1")
+    if reflection not in {"0", "1"}:
+        raise ValueError("TALOS_BENCH_MEMORY_REFLECTION must be 0 or 1")
+    if llm is None and reflection == "0":
+        raise ValueError("TALOS_BENCH_MEMORY_REFLECTION=0 requires a configured-model run")
     watch = os.environ.get("TALOS_BENCH_DELEGATION_WATCH") == "1" and collaboration_tools == "1"
     with tempfile.TemporaryDirectory(prefix="talos-bench-") as home:
         # Keep native warning records outside the disposable home for forced-stop collection.
@@ -263,7 +268,7 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
         if llm is not None:
             config = Path(home) / "conf/talos.yaml"
             config.parent.mkdir()
-            config.write_text(json.dumps({
+            config_values = {
                 "gateway": {"host": "127.0.0.1", "port": 8080, "auth": False},
                 "workspaces": {"default_workspace_id": "default", "definitions": [
                     {"workspace_id": "default", "root_prefix": "workspace-talos"},
@@ -284,7 +289,10 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
                 },
                 "llm": llm,
                 "logging": {"level": "warn", "format": "json", "stdout": False},
-            }))
+            }
+            if reflection == "0":
+                config_values["memory"] = {"reflection_enabled": False}
+            config.write_text(json.dumps(config_values))
         environment = dict(os.environ, TALOS_HOME=home, TALOS_CONFIG=str(config),
                            TALOS_TUI_NO_BROWSER="1")
         if llm is None:
@@ -323,6 +331,7 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
             "model": model_key,
             "reasoning_effort": model_config.get("reasoning_effort"),
             "collaboration_tools": collaboration_tools == "1" if collaboration_tools is not None else None,
+            "memory_reflection": reflection == "1" if llm is not None else None,
             "prices_per_million": model_config.get("cost"),
             "elapsed_seconds": None,
             "exit_code": None,

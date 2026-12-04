@@ -142,15 +142,23 @@ impl talos_llm_provider::LlmProviderRouter for ReflectionRouter {
 
 #[tokio::test]
 async fn reflection_reads_a_large_turn_through_bounded_canonical_windows() {
-    reflect_large_local_turn(/*successful_memory_tool*/ false).await;
+    reflect_large_local_turn(/*successful_memory_tool*/ false, /*enabled*/ true).await;
 }
 
 #[tokio::test]
 async fn reflection_skips_successful_memory_tools_outside_its_recent_window() {
-    reflect_large_local_turn(/*successful_memory_tool*/ true).await;
+    reflect_large_local_turn(/*successful_memory_tool*/ true, /*enabled*/ true).await;
 }
 
-async fn reflect_large_local_turn(successful_memory_tool: bool) {
+#[tokio::test]
+async fn disabled_reflection_does_not_call_the_model() {
+    reflect_large_local_turn(
+        /*successful_memory_tool*/ false, /*enabled*/ false,
+    )
+    .await;
+}
+
+async fn reflect_large_local_turn(successful_memory_tool: bool, enabled: bool) {
     let directory = tempfile::tempdir().unwrap();
     let history = Arc::new(
         talos_store::execution::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
@@ -286,6 +294,7 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
     };
     let provider = Arc::new(ReflectionModel(std::sync::Mutex::new(Vec::new())));
     let mut config = talos_config::Config::default();
+    config.memory.reflection_enabled = enabled;
     config.agent.inner_model = Some(talos_types::ModelRef {
         provider: "test".into(),
         id: "worker-inner-model".into(),
@@ -313,7 +322,7 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
     };
     let usage = reflection.reflect(&context, &event).await;
     let requests = provider.0.lock().unwrap();
-    if successful_memory_tool {
+    if successful_memory_tool || !enabled {
         assert!(requests.is_empty());
         assert!(usage.is_empty());
         return;
