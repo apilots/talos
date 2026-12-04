@@ -24,14 +24,26 @@ pub struct AgentObservationRecord {
 
 mod catalog;
 pub use catalog::{AgentCatalogCursor, AgentCatalogPage, AgentCatalogParams};
+#[cfg(test)]
+#[path = "names_tests.rs"]
+mod name_tests;
+mod names;
 
 pub struct StorageAgentMetadataStore {
     storage: Arc<dyn Storage>,
+    name_write_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl StorageAgentMetadataStore {
     pub fn new(storage: Arc<dyn Storage>) -> Self {
-        Self { storage }
+        Self {
+            storage,
+            name_write_lock: Arc::new(tokio::sync::Mutex::new(())),
+        }
+    }
+
+    pub async fn lock_name_writes(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.name_write_lock.clone().lock_owned().await
     }
 
     pub async fn read(

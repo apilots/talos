@@ -921,6 +921,7 @@ async fn execution_details_upgrade_preserves_main_history_with_null_details() {
     tables_before.extend([
         "agents".to_owned(),
         "agent_definition_observations".to_owned(),
+        "agent_name_reservations".to_owned(),
         "session_goals".to_owned(),
         "session_loops".to_owned(),
         "automation_native_job_controls".to_owned(),

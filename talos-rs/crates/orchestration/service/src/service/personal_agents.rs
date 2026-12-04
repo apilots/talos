@@ -5,7 +5,7 @@ use agent_protocol::{
     AgentDefinitionCreateParams, AgentDefinitionDeleteParams, AgentDefinitionReadParams,
     AgentDefinitionUpdateParams,
 };
-use std::sync::Arc;
+use std::{future::Future, sync::Arc};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::personal_agent::StorageAgentMetadataStore;
 use talos_types::*;
@@ -135,22 +135,29 @@ impl TalosService {
             .read(&actor.user_id, &local)
             .await?
             .map(|record| record.metadata);
+        let name_write_guard = self.agent_metadata_store()?.lock_name_writes().await;
         let (_admission, environment) = self
             .active_worker_environment(actor, Some(&request.agent_ref.node_id))
             .await?;
-        let definition = environment
-            .create_agent_definition(
-                crate::access::worker_environment_context(actor),
-                AgentDefinitionCreateParams {
-                    agent_id: local.agent_id.clone(),
-                    name: request.name,
-                    enabled: request.enabled,
-                    description: request.description,
-                    instructions: request.instructions,
-                    provider_kind: request.provider_kind,
-                },
-            )
+        let context = crate::access::worker_environment_context(actor);
+        let definition = self
+            .write_reserved_agent_definition(&local, &request.name, || async {
+                environment
+                    .create_agent_definition(
+                        context,
+                        AgentDefinitionCreateParams {
+                            agent_id: local.agent_id.clone(),
+                            name: request.name.clone(),
+                            enabled: request.enabled,
+                            description: request.description,
+                            instructions: request.instructions,
+                            provider_kind: request.provider_kind,
+                        },
+                    )
+                    .await
+            })
             .await?;
+        drop(name_write_guard);
         let mut agent = agent_info(request.agent_ref, definition, previous);
         let result = self
             .finish_agent_save(
@@ -178,22 +185,29 @@ impl TalosService {
             .read(&actor.user_id, &local)
             .await?
             .map(|record| record.metadata);
+        let name_write_guard = self.agent_metadata_store()?.lock_name_writes().await;
         let (_admission, environment) = self
             .active_worker_environment(actor, Some(&request.agent_ref.node_id))
             .await?;
-        let definition = environment
-            .update_agent_definition(
-                crate::access::worker_environment_context(actor),
-                AgentDefinitionUpdateParams {
-                    agent_id: local.agent_id.clone(),
-                    expected_definition_revision: request.expected_definition_revision,
-                    name: request.name,
-                    enabled: request.enabled,
-                    description: request.description,
-                    instructions: request.instructions,
-                },
-            )
+        let context = crate::access::worker_environment_context(actor);
+        let definition = self
+            .write_reserved_agent_definition(&local, &request.name, || async {
+                environment
+                    .update_agent_definition(
+                        context,
+                        AgentDefinitionUpdateParams {
+                            agent_id: local.agent_id.clone(),
+                            expected_definition_revision: request.expected_definition_revision,
+                            name: request.name.clone(),
+                            enabled: request.enabled,
+                            description: request.description,
+                            instructions: request.instructions,
+                        },
+                    )
+                    .await
+            })
             .await?;
+        drop(name_write_guard);
         let mut agent = agent_info(request.agent_ref, definition, previous);
         let result = self
             .finish_agent_save(
@@ -240,6 +254,7 @@ impl TalosService {
         request: AgentDeleteRequest,
     ) -> TalosResult<AgentDeleteResponse> {
         let local = self.agent_target(actor, &request.agent_ref).await?;
+        let name_write_guard = self.agent_metadata_store()?.lock_name_writes().await;
         let (_admission, environment) = self
             .active_worker_environment(actor, Some(&request.agent_ref.node_id))
             .await?;
@@ -249,11 +264,15 @@ impl TalosService {
             .delete_agent_definition(
                 crate::access::worker_environment_context(actor),
                 AgentDefinitionDeleteParams {
-                    agent_id: local.agent_id,
+                    agent_id: local.agent_id.clone(),
                     expected_definition_revision: request.expected_definition_revision,
                 },
             )
             .await?;
+        self.agent_metadata_store()?
+            .release_all_names(&local)
+            .await?;
+        drop(name_write_guard);
         let result = self.refresh_agent_inventory(&local.node_id).await;
         Ok(AgentDeleteResponse {
             agent_ref: request.agent_ref,
@@ -268,6 +287,48 @@ impl TalosService {
             )
         })?(node_id.to_owned())
         .await
+    }
+    async fn write_reserved_agent_definition<F, Fut>(
+        &self,
+        local: &AgentRef,
+        name: &str,
+        write: F,
+    ) -> TalosResult<AgentDefinitionInfo>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = TalosResult<AgentDefinitionInfo>>,
+    {
+        let (newly_reserved, previous_name) = self
+            .agent_metadata_store()?
+            .reserve_name(local, name)
+            .await?;
+        match write().await {
+            Ok(definition) => {
+                if let Some(previous_name) = previous_name
+                    .filter(|previous_name| !previous_name.trim().eq_ignore_ascii_case(name.trim()))
+                {
+                    self.agent_metadata_store()?
+                        .release_name(local, &previous_name)
+                        .await?;
+                }
+                Ok(definition)
+            }
+            Err(error) => {
+                if newly_reserved
+                    && !matches!(
+                        error.error_code(),
+                        ErrorCode::ServiceUnavailable
+                            | ErrorCode::InternalError
+                            | ErrorCode::Timeout
+                    )
+                {
+                    self.agent_metadata_store()?
+                        .release_name(local, name)
+                        .await?;
+                }
+                Err(error)
+            }
+        }
     }
 }
 fn agent_info(
