@@ -106,7 +106,7 @@ jobs:
         if: steps.cache.outputs.hit != 'true'
         run: cat .github/release-toolchain.env .github/ci-toolchain.env >> "$GITHUB_ENV"
       - name: Install selected scenario prerequisites
-        if: steps.cache.outputs.hit != 'true'
+        if: steps.cache.outputs.hit != 'true' && !matrix.office
         env:
           CATEGORY: ${{ matrix.category }}
           NEEDS_DISPLAY: ${{ matrix.display }}
@@ -118,13 +118,16 @@ jobs:
           fi
           if [[ "$CATEGORY" == desktop || "$NEEDS_CADDY" == true ]]; then packages+=(caddy); fi
           bash .github/scripts/ci_install_apt.sh "${packages[@]}"
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          bwrap --unshare-user --uid 0 --gid 0 --ro-bind / / true
       - name: Install locked preview prerequisites
         if: steps.cache.outputs.hit != 'true' && matrix.office
         uses: ./.github/actions/ci-preview-apt
         with:
           mode: install
+      - name: Verify host scenario sandbox
+        if: steps.cache.outputs.hit != 'true'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --unshare-user --uid 0 --gid 0 --ro-bind / / true
       - uses: dtolnay/rust-toolchain@master
         if: steps.cache.outputs.hit != 'true' && matrix.rust_tests
         with:
