@@ -256,10 +256,8 @@ pub struct RemoteNodePublisher {
 }
 
 impl RemoteNodePublisher {
-    pub(crate) fn new(
-        coordinator: Arc<CoordinatorImpl>,
-        coordinator_id: String,
-    ) -> TalosResult<Self> {
+    /// Create the publication owner used by a node control listener.
+    pub fn new(coordinator: Arc<CoordinatorImpl>, coordinator_id: String) -> TalosResult<Self> {
         uuid::Uuid::parse_str(&coordinator_id).map_err(|error| {
             TalosError::from_source(
                 ErrorCode::InvalidRequest,

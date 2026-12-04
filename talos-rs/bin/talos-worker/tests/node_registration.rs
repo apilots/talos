@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use agent_protocol::CreateNodeRequest;
 use talos_auth::{AuthService, RequestIdentity};
-use talos_base::{NodeResourceServices, NodeRpcServer, NodeSessionDataRpc, NodeToolImageRpc};
+use talos_base::{
+    NodeResourceServices, NodeRpcServer, NodeSessionDataRpc, NodeToolImageRpc, RemoteNodePublisher,
+};
 use talos_config::AgentNodeControlConfig;
 use talos_coordinator::{AgentCoordinator, CoordinatorImpl};
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -397,7 +399,11 @@ fn control_server(
         config,
         nodes.clone(),
         Arc::new(RejectManagement),
-        coordinator,
+        RemoteNodePublisher::new(
+            coordinator,
+            "00000000-0000-4000-8000-000000000001".to_string(),
+        )
+        .unwrap(),
         NodeResourceServices {
             session_data,
             agent_control: resources.clone(),

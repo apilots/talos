@@ -124,6 +124,7 @@ async fn migrates_only_the_single_legacy_workspace_derived_from_agent_name() {
     config.agent.name = "writer".to_string();
     config.agent.agents = vec![talos_config::AgentDefinitionConfig {
         instructions: String::new(),
+        conversation_session_id: None,
         revision: 1,
         workspace_scope: Default::default(),
         id: "reviewer".to_string(),

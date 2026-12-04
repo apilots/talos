@@ -39,6 +39,7 @@ fn file_info_serializes_the_shared_camel_case_contract() {
 #[test]
 fn optional_file_request_fields_preserve_omitted_and_empty_semantics() {
     let list = FileListRequest {
+        session_id: None,
         cursor: None,
         limit: None,
         scope: None,
@@ -57,6 +58,7 @@ fn optional_file_request_fields_preserve_omitted_and_empty_semantics() {
         ),
         (
             json!({
+                "sessionId": null,
                 "cursor": null,
                 "limit": null,
                 "scope": null,
