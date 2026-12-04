@@ -77,20 +77,7 @@ CI completes that check before the consuming application bundles.
 
 ### Static analysis policy
 
-The shared ESLint configuration applies `recommendedTypeChecked` across Web,
-Desktop and SDK sources, including unsafe value propagation, Promise handling
-and redundant types. Decode untrusted JSON as `unknown` and validate it at the
-owning boundary. Test doubles must follow the real interface; Vitest's method
-assertions use its framework-aware `unbound-method` rule. Its asymmetric matchers
-return `any`, so nested expected values explicitly use `unknown`.
-
-Web enforces Rules of Hooks, Effect dependencies, complete TanStack Query keys,
-stable Query clients/dependencies, and core image/ARIA checks. Include resource
-identity in cache keys; retain the intended connection lifetime when fixing
-Effect dependencies. Synchronize current event callbacks and ownership refs during the commit phase
-when their identity must not restart a stream. Rendered focus and modal lifecycle still require
-behavioral/browser acceptance. Test rules reject focused tests and unchecked
-asynchronous Testing Library calls.
+[ESLint](../../talos-app/eslint.config.mjs) owns frontend diagnostics. Preserve the intended connection lifetime when fixing Effect dependencies. Rendered focus and modal lifecycle require behavioral coverage.
 
 Handle asynchronous work with `await`, a returned Promise or an error-handling
 boundary. `void` documents intentionally detached work; it does not catch
@@ -99,108 +86,23 @@ the data router owns navigation and route errors. Resource-menu actions and
 authentication polling retain their local error handlers. Synchronous `act`
 callbacks return void; Promise-returning callbacks preserve asynchronous flushes.
 
-`pnpm --dir talos-app check:repo` also runs `check:architecture` and `check:unused`.
-Dependency-cruiser resolves aliases and relative imports before applying layer
-boundaries: shared capabilities and widgets cannot import features, and app/pages
-use feature barrels. All shared directories are protected, including new ones,
-with explicit exceptions for store composition and test helpers. The persisted app store remains the composition point for
-feature-owned Zustand slices. Knip checks unused files, exports and dependencies
-across all pnpm workspaces. Public SDK package exports and actual external script
-or HTML entrypoints remain explicit; do not mark all source files as entries.
+Keep the persisted app store as the composition point for feature-owned Zustand slices. Declare real external entry points for unused-export analysis.
 
-Rust PR/main quality tasks, pre-push and release source checks run scoped
-`just clippy --locked --all-targets` and workspace-wide `just deps-check`.
-Clippy type-checks test/example targets and workspace default Clippy lints are
-errors, together with `dbg!` and `todo!`. Fix diagnostics in their owning source
-or generator. Do not enable all features or restriction lints without checking
-supported combinations. `just deps-check` also validates isolated normal/build product dependency graphs; personal entries must exclude Server authority, managed runtime and Server Relay. The runtime quality gate checks the standalone Worker binary separately without test targets, so product dev-dependency feature unification cannot conceal missing node capabilities. Build distributable products in separate Cargo invocations because workspace feature unification can include Server code in otherwise personal artifacts. The Base CI gate checks personal and Server feature combinations and runs both actual test suites without a default-feature test archive.
-
-Cargo-machete rejects unused manifest dependencies;
-generated protobuf/gRPC runtime dependencies have explicit package metadata.
-`just install-tools` installs the pinned dependency checker, and CI installs it
-with Clippy and the pinned Rust toolchain.
+Build distributable Rust products in separate Cargo invocations. Workspace feature unification can otherwise include Server code in personal artifacts. Review supported combinations before enabling additional features or restriction lints.
 
 New custom rules need accepted/rejected fixtures. Preserve existing error,
 layering and metadata checks instead of introducing a second policy owner.
 
 ## Validation by delivery stage
 
-```text
-Local iteration --> pre-commit --> pre-push --> PR / main CI --> source Release
- scoped behavior    staged files  changed areas  path filters    public gates
- + quality gates    + fast checks + quality      + quality       before publication
-```
+The [pre-push hook](../../scripts/run-pre-push-checks.sh), [change selector](../../.github/scripts/ci_impact.py) and [CI plan](../../.github/scripts/ci_plan.py) define which checks run.
 
-| Stage | Current responsibility |
-| --- | --- |
-| Local | Scoped `just test -p <package>` and frontend scenarios, plus applicable quality gates |
-| pre-commit | Changed-file policy, selected frontend ESLint, shell syntax, Rust formatting |
-| pre-push | Product changes trigger frontend or Rust checks; tags validate metadata and require publisher/CI candidate provenance |
-| PR/main CI | Shared content-aware scopes include build/workflow inputs; version-only changes run metadata/policy checks |
-| Release | Public workflow runs source checks before builds and native installation before publication |
-
-See [hook scripts](../../scripts/run-pre-push-checks.sh) and
-[Rust workflow](../../.github/workflows/talos-rust.yml) for exact commands.
-Shared Rust/Node/pnpm versions come from `.github/release-toolchain.env`.
-[`pr-e2e.yml`](../../.github/workflows/pr-e2e.yml) coordinates PR/main CI; named
-reusable workflows expose WebUI, Desktop, TUI, Server modules and lightweight
-installer contracts. `talos-webui.yml` and `talos-desktop.yml` share `ci-category.yml`
-while receiving distinct module plans. The existing five required context names remain fixed
-aggregate gates. Documentation and metadata changes skip heavy jobs while the
-policy and aggregate checks still report results.
-Draft PR pushes run the same checks; marking an unchanged head ready does not
-repeat business CI.
 WebUI and Desktop preview scenarios use the same [Office package lock](../../.github/scripts/preview-office.lock).
 The preview preparation job warms the runner cache from the signed Ubuntu 24.04
 snapshot. Each preview job installs the locked packages on its own runner, using
 the cached archives when available. Update the snapshot date and package versions
 together when refreshing this lock.
 
-Module and aggregate job conditions use `!cancelled()` so failures still reach
-their gates while a new PR push can cancel obsolete work immediately. Cleanup
-and evidence-upload steps may still use `always()`.
-See [GitHub's cancellation behavior](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-cancellation).
-
-The selector resolves Cargo and pnpm workspace ownership and reverse dependencies.
-Each changed owner contributes checks; mixed changes take their union, including
-both sides of renames and deleted paths. Server selects affected Rust packages
-under client, SDK, skills, MCP, tools, actions, runtime and binary ownership.
-Leaf action/SDK edits select representative owning scenarios; common runtime and
-wire changes expand across consumers. Generated wire owners also select frontend
-consumers. Unknown executable/build inputs remain conservative. Runtime Markdown
-resources are product inputs; documentation ownership is not inferred solely
-from a Markdown suffix.
-
-| Owner | Hosted checks |
-| --- | --- |
-| WebUI, including build configuration | Web package checks, Computer deletion and resource tabs; native Desktop resource acceptance for the shared renderer |
-| Desktop | Desktop package checks and native resource/browser/MCP cases; media, preload, IPC, controller and packaging inputs also select Docker Worker media |
-| TUI presentation | `just check/test -p talos-tui` and secretless `08_tui/controlled_chat`; no Server/Browser/installation suites |
-| Server/shared runtime | Affected packages and public model, app-server, file, sandbox and output-log acceptance; dependent clients expand as required |
-| Installation scripts, packaging contracts and release-install tooling | Lightweight shell/archive contracts; heavy native/container installation and architecture matrices run in release or manual preflight |
-| E2E scenarios/helpers | Owning scenarios and harness regressions; shared runner/fixtures retain broad representative coverage |
-
-PR gates retain Docker Worker browser/files/control/authentication journeys and
-OS-specific MCP/sandbox business acceptance when their owners change. Release
-packaging checks do not substitute for these scenarios. Heavy installation runs
-only before publication or through `release-preflight.yml`; container acceptance
-consumes the same run's TUI product, without a Rust toolchain or build volume.
-
-All selected Linux E2E binary requirements are compiled together through
-`just build --locked`. An independent shared producer builds the selected Rust test
-archives through `just test-archive`, preserving each owner's package and feature
-selection while reusing one Cargo target directory. Server, TUI and Rust E2E
-consumers execute their own archive through `just test`; the native and Docker
-sandbox journeys execute the same Linux sandbox tests in both environments.
-The product and test producers run in parallel; frontend scenarios do not wait
-for Rust test compilation. Native macOS checks retain native build and execution.
-
-Each executable has its own checksum-verified, executable-preserving archive.
-Consumers download only their declared current-run binaries and test archive.
-Artifact names remain stable across failed-job retries; only the build producer
-may overwrite them on a full retry. Missing or corrupt supplied artifacts fail
-rather than starting a replacement build. Debug products and test harnesses are
-separate build outputs; release installation retains release-build verification.
 Integration tests read `CARGO_BIN_EXE_<name>` at runtime so Nextest can remap
 executables extracted from an archive; compile-time `env!` embeds the producer's
 target directory. See [Nextest build reuse](https://nexte.st/docs/ci-features/archiving/).
@@ -223,29 +125,6 @@ without creating a fresh target volume or compiling project/tool sources.
 The runtime image includes the checksum-verified Cargo executable matching the
 release Rust version for sandboxed development-tool acceptance, without rustc
 or a source-build toolchain.
-
-Dependency caches never count as test evidence. A separate exact-input success
-record may reuse a completed task within the same PR, runner image, architecture
-and UTC day. Its fingerprint includes task commands/selection, relevant merged-tree
-sources and transitive dependencies, manifests/locks, fixtures/resources,
-configuration and CI definitions. Repository-wide formatting/error/repository
-checks include their wider input sets. Build reuse also verifies the archive
-checksum. There are no prefix success restores: missing, invalid, failed or
-cancelled evidence reruns the task. Reuse additionally requires the originating
-workflow run's latest attempt to be completed and successful; API/access failures
-rerun checks. Manual dispatches and explicit rerun attempts always rerun tests.
-Current-head gates still require every
-selected job to succeed. Reused jobs report the prior run/SHA in the job summary.
-Changes to relevant base-tree inputs, compiler flags or workflow definitions
-invalidate reuse; comparing only the newest push is never sufficient.
-
-Check records use a fresh immutable storage slot for each run and attempt. A
-read-only, same-ref cache lookup resolves a complete key under the full input
-hash before exact restoration and origin validation. A later success can therefore
-replace rejected failed-origin evidence without modifying an old cache entry.
-Build archives retain one checksum-verified blob per input key. Source fingerprints
-track file kind and Git's executable bit, rather than runner-specific read/write
-permissions.
 
 Manually rerun maintainer/provider-backed E2E or release validation when their
 external/topology/packaging contracts apply; daily exact-input records do not
@@ -371,17 +250,7 @@ the runtime output cap unless model parameters select `max_tokens`.
 
 ## Plans and durable evidence
 
-For complex or staged work, maintain a task-owned `IMPLEMENTATION_PLAN.md`
-(ignored by Git) with stages, success criteria, checks, and factual status.
-Reuse the current task's plan; when the root plan belongs to another task, keep
-this plan alongside the current task's spec. Simple edits need no new plan.
-Specs describe architecture, objects, APIs, state schemas, errors, and safety
-constraints. Tracked documentation may include reusable verification procedures
-and acceptance checklists, but actual self-test/acceptance records, result tables,
-logs and screenshots belong only in ignored root `output/`, not verification-only
-spec or deployment Markdown. Keep implementation decisions in their owning
-contracts and summarize actual verification, limitations and blockers in PR
-evidence before retiring a local plan. Historical verification is not a new result.
+Keep design decisions and reusable acceptance procedures in their owning contracts. Record the commands and outcomes of a particular run in local evidence, then summarize them in the PR. A task plan belongs to one task. Start a separate plan when another task owns the existing file.
 
 At stage boundaries, check scope, non-goals, reusable infrastructure, and the
 smallest viable change. Complete that stage's checks and cleanup before starting

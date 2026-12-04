@@ -5,38 +5,6 @@
 This document describes the current top-level repository layout. Detailed crate
 inventory lives in [Rust workspace modules](RUST_MODULES.md).
 
-```text
-talos/
-|-- .githooks/             Repository-managed Git hooks
-|-- build/                 Packaging, release, branding, and product resources
-|-- conf/                  Shared configuration and database migrations
-|-- deploy/                Server deployment and TUI installation assets
-|-- docs/
-|   |-- architecture/      Current cross-component architecture
-|   |-- development/       Development workflow
-|   `-- reference/         Current repository and workspace facts
-|-- scripts/               Repository automation and quality checks
-|-- spec/                  Active and archived change specifications
-|-- talos-app/
-|   |-- desktop/           Electron Desktop shell
-|   |-- ts-sdk/            Core, browser, and app-server TypeScript SDKs
-|   `-- web/               React Web UI
-|-- talos-e2e/
-|   |-- docker/            E2E container resources
-|   |-- scenarios/         Executable scenarios grouped by product flow
-|   |-- scripts/           Shared E2E helpers
-|   `-- tests/             Runner and helper tests
-|-- talos-rs/
-|   |-- apps/              Rust SDKs, TUI, and protocol test client
-|   |-- bin/               Product and protocol-adapter binaries, including `talos-worker`
-|   `-- crates/            Layered Rust libraries
-|-- AGENTS.md              Repository engineering rules
-|-- CLAUDE.md              Claude-specific repository guidance
-|-- README.md              English product and repository entry point
-|-- README_zh.md           Chinese product and repository entry point
-`-- justfile               Canonical local development commands
-```
-
 ## Sources of truth
 
 | Fact | Source |

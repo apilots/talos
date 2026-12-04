@@ -2,21 +2,7 @@
 
 [English](RUST_MODULES.md)
 
-当前 59 个 workspace member 及其职责以 [RUST_MODULES.md](RUST_MODULES.md) 和
-`talos-rs/Cargo.toml` 为准。
-
-| 区域 | 数量 | Packages |
-| --- | ---: | --- |
-| Common | 12 | `talos-llm-provider`、Provider 实现、`talos-fs`、`talos-guard-task`、`talos-knowledge-format`、`talos-prompt`、`talos-types` |
-| Infrastructure | 7 | `talos-error`、`talos-config`、`talos-logging`、`talos-storage`、`talos-auth`、`talos-automation`、`talos-system-info` |
-| Perception | 1 | `talos-channel` |
-| Cognition | 1 | `talos-memory` |
-| Action | 11 | `talos-browser`、`talos-mcp`、`talos-plugin`、`talos-skills`、Tools、Policy、Sandbox SPI 和平台沙箱 |
-| Orchestration | 12 | `agent-pb`、`agent-protocol`、`agent-client`、`talos-agent-api`、`talos-run-control`、`talos-agent-kernel`、`talos-agent-provider-kernel`、`talos-agent`、`talos-store`、`talos-service`、`talos-router`、`talos-coordinator` |
-| Gateway | 4 | `talos-gateway`、`talos-gateway-http`、`talos-app-protocol`、`talos-app-server` |
-| Application composition | 3 | `talos-base`、`talos-worker`、`talos-upgrade` |
-| Apps and SDKs | 4 | `talos-sdk`、`talos-sdk-embedded`、`talos-app-server-test-client`、`talos-tui` |
-| Binaries | 3 | `app-server`、`talos-server`、`talos-worker` |
+[Cargo workspace](../../talos-rs/Cargo.toml)
 
 ## Common
 

@@ -20,24 +20,7 @@ based handoff. Ask for a decision only when unresolved ambiguity changes public
 behavior, security, data, or product design; make routine implementation choices
 from repository conventions.
 
-## Agent workflow
-
-1. Read the applicable `AGENTS.md` files and the referenced architecture or
-   development contract before editing.
-2. Inspect the current implementation and working tree. Preserve unrelated
-   changes and identify the owning module, workflow, or document.
-3. For staged work, maintain a task-owned `IMPLEMENTATION_PLAN.md` with scope,
-   decisions, stages, success criteria, verification, and current status. Do not
-   replace a plan owned by another task.
-4. Implement the smallest change that meets the accepted criteria. Keep
-   transport, lifecycle, state, execution, and presentation responsibilities in
-   their existing owners.
-5. Run the scoped checks required by repository guidance. Record the command and
-   observed result in the pull request. Never report an unrun check as passing.
-6. Use the pull request template to describe intent, implementation, decisions,
-   risk, verification, and unresolved questions. Keep code and technical
-   documentation in English unless the owning document has an established
-   localization convention.
+[Development workflow](docs/development/DEVELOPMENT.md) · [Pull request template](.github/PULL_REQUEST_TEMPLATE.md)
 
 ## CI and external contributions
 
@@ -64,19 +47,7 @@ because of an unresolved problem and has no other execution path, link its
 tracking issue. For intentional exclusions, document the existing test entry
 point or required environment instead.
 
-Every pull request runs lightweight file-policy and change-scope checks.
-Resource-heavy Rust, frontend, and business E2E jobs run only when product
-content or the owning build/workflow inputs change. PRs and main pushes use the
-same content-aware selector. Changes limited to the owned version fields and
-release Notes run actual version-metadata and policy checks; mixing a dependency,
-configuration or code change into those files still runs the affected product jobs.
-Documentation, specifications, issue forms, and
-pull request templates alone skip those jobs; product configuration such as
-`conf/**` still runs the applicable checks. Heavy installation and distribution
-architecture checks run only in release or
-manual installation preflight; related PR changes run lightweight installer contracts.
-Fixed required status checks remain
-successful for out-of-scope changes so documentation-only pull requests can merge.
+[CI change selection](.github/scripts/ci_impact.py)
 
 ## Review standard
 

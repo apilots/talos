@@ -4,7 +4,7 @@ Use for Rust implementation and test changes. Commands and delivery gates are ow
 
 ## Code and API shape
 
-- Use the `talos-*` crate naming convention and inherit workspace lints. Prefer private modules with explicit public exports; do not expose test-only APIs.
+- Use the `talos-*` crate naming convention. Prefer private modules with explicit public exports; do not expose test-only APIs.
 - Follow `uninlined_format_args`, `collapsible_if`, and `redundant_closure_for_method_calls`: use `format!("{name}")`, collapse eligible conditions, and prefer method references over redundant closures.
 - Avoid opaque positional `bool` or `Option` arguments. Prefer enums, named methods, newtypes, builders, or parameter objects. When the API cannot change, use precise argument comments such as `foo(/*enabled*/ false)` or `bar(/*timeout*/ None)`. A sole argument matching the method name, such as `.enabled(false)`, needs no comment; do not mechanically annotate string or character literals.
 - Prefer exhaustive enum matches over wildcard arms that hide new variants.

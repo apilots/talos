@@ -31,13 +31,7 @@ Database migrations handle persisted state during upgrade.
 
 ## Model reasoning effort
 
-`ReasoningEffort` preserves `light`, `medium`, `high`, and `xhigh`, and adds a
-separate `max` value. Models must explicitly include `max` in `reasoning_efforts`
-before it is selectable; omitted declarations retain the previous four levels.
-The protobuf values remain 1 through 4 with `max` assigned 5. Configuration,
-selection persistence, transports, generated SDKs and provider requests preserve
-the selected value. Upgrade clients and Workers together before selecting Max.
-Provider aliases do not imply an independently advertised product level.
+Upgrade clients and Workers together before selecting Max. Provider aliases do not imply an independently advertised product level.
 
 ## Compatibility review
 
@@ -49,8 +43,4 @@ Run the owning generators and update build inputs as described in [Generated art
 
 ## Execution capture capacity
 
-Sealed execution capture metadata is limited to 1 MiB, and individual execution
-events to 2 MiB minus the 1 KiB page-envelope reserve. Store admission and
-protobuf encoding and decoding use the same protocol constants. Workers and execution-history consumers must be upgraded
-together to transfer captures above the former 256 KiB boundary. The existing
-2 MiB page bound continues to apply to the complete encoded page.
+Upgrade Workers and execution-history consumers together before transferring captures above the former 256 KiB boundary.

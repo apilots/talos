@@ -1,10 +1,8 @@
 # Error contract
 
-Owner: `talos-error`. See [refactor-044](../../spec/refactor-044-unified-error-contract/design.md) for rationale.
+Owner: `talos-error`. See [refactor-044](../../spec/archive/2026/refactor-044-unified-error-contract/design.md) for rationale.
 
 ## One model, two categories
-
-One internal `TalosError` carries one public `ApiError`, private context, the original typed source, capture location and a shared native backtrace. `TalosResult<T>` is Rust's ordinary Result.
 
 - Business: known product meaning (validation, permissions, missing data, conflicts, limits, recognized provider rejection).
 - Internal: unclassified technical failure, malformed response, broken invariant or unexpected task failure. `InternalError` identifies this category; every other code is Business.
@@ -13,7 +11,7 @@ Both categories are visible and reported. Category does not determine retryabili
 
 ## Construction and propagation
 
-`TalosError::new(code, message)` takes a reviewed English explanation. `internal` requires static text; `from_source` / `internal_with_source` retain a new dependency cause. `with_source` attaches the original cause during construction. `context` and clone preserve public text, code, source and original capture. Never stringify/re-wrap an existing TalosError.
+Preserve the original typed cause at dependency boundaries. Add operation context where the error crosses a responsibility boundary.
 
 Ordinary Agent APIs return `TalosResult` directly. `AgentRunFailure` temporarily composes the original `TalosError` with operation-owned retry policy only while publishing or recovering a terminal Turn. Finished settlements retain the original in-process Result alongside the public event, avoiding reconstruction from JSON.
 
@@ -36,7 +34,7 @@ text, never a discriminator, retry condition, or decoder checksum. A wording cha
 does not change validity. The backend renders its English template once; consumers
 must not duplicate that template to compare incoming sentences.
 
-Localization is required and nullable. The generated ErrorLocalization union includes modelNotConfigured, attachmentCountExceeded, the Computer descriptors and browserCapabilityUnavailable. The Computer variants have no parameters and respectively preserve activeTurnRunning, resourceExpired and serviceUnavailable across transports. Automation's local request guards use automationRequest with a closed AutomationRequestReason: mode conflicts preserve conflict, a missing Computer or existing-chat context preserves invalidRequest, and a missing task, Goal or protected System Skill preserves resourceNotFound. These guards retain English text and the typed descriptor in state; English and Chinese clients translate at render time. No arbitrary translation keys, maps or diagnostic details bags. Messages are bounded to 4096 Unicode scalars, string parameters to 256, and integer parameters to nonnegative JavaScript-safe integers. Invalid wire data fails visibly. Oversized constructed messages carry an explicit truncation marker; invalid construction parameters omit localization, not the original cause.
+Clients translate the typed descriptor at render time. The [public error type and its wire validation](../../talos-rs/crates/infra/error/src/api_error.rs) own the field shapes, bounds and truncation behavior.
 
 HTTP and JSON-RPC application responses use ApiResponse. JSON-RPC framing errors retain protocol numeric codes. Failed events/history reuse `AgentTurnFailed { error: ApiError, retryable: bool }`; retryability belongs to the Turn. Framework rejection middleware uses the same projection. After SSE headers, failures use events/termination, never another HTTP response.
 

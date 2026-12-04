@@ -2,22 +2,7 @@
 
 [Chinese](RUST_MODULES_zh.md)
 
-The Talos Rust workspace currently contains 61 members. `talos-rs/Cargo.toml`
-is the authoritative membership source; this document explains ownership rather
-than replacing the manifest.
-
-| Area | Count | Packages |
-| --- | ---: | --- |
-| Common | 12 | `talos-llm-provider`, provider implementations, `talos-fs`, `talos-guard-task`, `talos-knowledge-format`, `talos-prompt`, `talos-types` |
-| Infrastructure | 7 | `talos-error`, `talos-config`, `talos-logging`, `talos-storage`, `talos-auth`, `talos-automation`, `talos-system-info` |
-| Perception | 1 | `talos-channel` |
-| Cognition | 1 | `talos-memory` |
-| Action | 11 | `talos-browser`, `talos-mcp`, `talos-plugin`, `talos-skills`, tools, policy, sandbox SPI, and platform sandboxes |
-| Orchestration | 13 | `agent-pb`, `agent-protocol`, `agent-client`, `talos-agent-api`, `talos-run-control`, `talos-agent-kernel`, `talos-agent-provider-kernel`, `talos-agent`, `talos-store`, `talos-control-plane`, `talos-service`, `talos-router`, `talos-coordinator` |
-| Gateway | 5 | `talos-gateway`, `talos-gateway-http`, `talos-app-protocol`, `talos-app-server`, `talos-relay-server` |
-| Application composition | 3 | `talos-base`, `talos-worker`, `talos-upgrade` |
-| Apps and SDKs | 4 | `talos-sdk`, `talos-sdk-embedded`, `talos-app-server-test-client`, `talos-tui` |
-| Binaries | 3 | `app-server`, `talos-server`, `talos-worker` |
+[Cargo workspace](../../talos-rs/Cargo.toml)
 
 ## Common
 

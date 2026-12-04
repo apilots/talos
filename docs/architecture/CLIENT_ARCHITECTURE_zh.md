@@ -201,29 +201,7 @@ header/body 两列，以 200ms ease-out CSS 在原宽度与零之间做抽屉过
 resize 策略，以原生 display/overlay 过渡呈现；隐藏立即 inert/aria-hidden 并清理
 Computer 媒体，不用计时器或延迟权限回收。
 
-初载、刷新和被动视口变化不因 body 获焦而聚焦导航。宽屏 sidebarOpen 是持久布局偏好，
-AppLayout 的窄屏抽屉是初始关闭、仅显式 toggle 打开的瞬时状态；进入工作区或离开窄屏
-时关闭，组件接受所属关闭/切换回调。工作区呈现变化保留仍存活地址框的焦点。
-跨域 iframe 仅用浏览器允许的 Window.focus 恢复浏览上下文，不读取子 DOM 或添加 bridge：
-Chromium 的原生 modal 进入会清除子页面内层输入焦点，用户需重新点选，但 DOM/草稿保留；
-退出 modal 保留其当前输入焦点。只有真实关闭/移除才恢复焦点，不抢占已移到其他区域的
-焦点，保留键盘焦点提示。
-
-只有 sidebar/main 和 middle/workspace 两条竖线支持拖宽，56px rail 固定。原 UiSlice
-中的 sidebarWidth/workspaceWidth/resizingPane 统一拥有临时几何，按账号/连接 scope
-重置且不持久化。有效宽度共享给 header/body 和侧栏内部，按视口及主内容空间执行
-min/max。两处复用 AppResizeHandle 键盘 separator（左右方向键、Home/End 和可见焦点）；
-pointer capture 拖动实时改宽并禁抽屉过渡，松手、取消、失去 capture 或卸载时释放
-capture 并清理临时 resize 状态，恢复原 200ms/reduced-motion 策略。不重挂载资源、
-不恢复 Agent 权限，不新增配置服务或布局框架。
-
-| 区域组件 | 责任 |
-| --- | --- |
-| `AppTopBar` / `AppNavigation` / `AppSessionContext` | 分区 header 基元、侧栏对齐的导航和主内容对齐的业务上下文；不拥有工作区几何 |
-| `ComputerRail` | 原 Computer 选择与全局 rail |
-| `AppSidebar` | 宽屏普通 aside / 窄屏 native modal 与焦点边界；复用 SidebarContainer 内容 |
-| `AppMainContent` | 主路由内容表面，保留各页面业务 owner |
-| `RightWorkspace` / `WorkspaceControls` | 右区 header/几何操作、typed Tab 与内容组装 |
+[Focus and resize contracts](CLIENT_ARCHITECTURE.md#application-shell-and-right-workspace)
 
 AppLayout 将独立组件组装为三宏区；ComputerDesktop、MarkdownFilePreview、WebPagePreview 分别负责
 具体内容。窗口外壳与几何不能成为第二个文件、浏览器或媒体授权 owner。
@@ -232,14 +210,7 @@ AppLayout 将独立组件组装为三宏区；ComputerDesktop、MarkdownFilePrev
 不拥有工作区。`shared/store/ui-slice.ts` 统一保存不持久化的
 闭合类型的真实资源描述、当前项、可见和展开状态。Computer 内容绑定明确 nodeId；
 Markdown 及网页/本地服务预览复用其实际内容 owner 的授权。
-单一 `shared/store/workspace-window.ts` 闭合定义 computer/nodeId、markdown/fileId、
-webpage/id/url 使用 UI owner 生成的稳定独立 id；Computer/Markdown 的 key 来自
-类型与真实资源身份。每次新建网页 Tab 都有独立身份，同 URL 可多 Tab 共存，地址
-改变不更换身份或按 URL 合并。原 UI slice 的 createWorkspaceWebpage 生成 id 和空 url，
-导航只更新该描述，不新建身份 owner。导航仍只接受规范化且无内嵌凭据的 HTTP/HTTPS 地址。重开同一 Computer
-只选中已有项，关闭移除描述并按需选相邻项。窗口数来自保留的描述，包含已收起项，
-不等于媒体流数或原生浏览器标签数。Computer/Markdown 按类型与真实资源身份去重，
-网页保持独立 Tab 身份；不虚构未实现的占位提供者或任意窗口类型，也不新增后端管理器、协议或持久注册表。
+[WorkspaceWindow](../../talos-app/web/src/shared/store/workspace-window.ts)
 
 三类真实描述以浏览器式 Tab 共存，每描述一项，与 Agent 浏览器内部标签分离，
 不保持全部内容后台活跃。Tab 条末尾“＋”立即创建并选中真实空网页 Tab，计入数量，
