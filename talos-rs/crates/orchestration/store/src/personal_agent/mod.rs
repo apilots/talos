@@ -128,6 +128,12 @@ impl StorageAgentMetadataStore {
                 &[&target.node_id, &target.agent_id],
             )
             .await?;
+        transaction
+            .execute(
+                "DELETE FROM agent_name_reservations WHERE node_id=? AND agent_id=?",
+                &[&target.node_id, &target.agent_id],
+            )
+            .await?;
         transaction.commit().await
     }
 

@@ -82,6 +82,25 @@ async fn concurrent_names_are_unique_across_computers_of_the_same_owner() {
 }
 
 #[tokio::test]
+async fn confirmed_deletion_releases_only_the_deleted_agents_pending_names() {
+    let (_, store) = setup().await;
+    let deleted = agent("node-a", "agent-a");
+    let sibling = agent("node-a", "agent-b");
+    let remote = agent("node-b", "agent-a");
+    store.reserve_name(&deleted, "Reviewer").await.unwrap();
+    store.reserve_name(&sibling, "Planner").await.unwrap();
+    store.reserve_name(&remote, "Writer").await.unwrap();
+
+    store.retire_definition(&deleted).await.unwrap();
+
+    store.reserve_name(&sibling, "Reviewer").await.unwrap();
+    for occupied in ["Planner", "Writer"] {
+        let error = store.reserve_name(&deleted, occupied).await.unwrap_err();
+        assert_eq!(error.error_code(), ErrorCode::Conflict);
+    }
+}
+
+#[tokio::test]
 async fn pending_and_committed_names_are_isolated_by_computer_owner() {
     let (_, store) = setup().await;
     let original = agent("node-a", "agent-a");

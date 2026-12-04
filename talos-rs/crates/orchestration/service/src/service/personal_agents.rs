@@ -106,10 +106,8 @@ impl TalosService {
             .await?;
         self.check_agent_metadata_revision(actor, &local, /*expected_metadata_revision*/ None)
             .await?;
-        let claim = self
-            .agent_metadata_store()?
-            .reserve_name(&local, &request.name)
-            .await?;
+        let catalog = self.agent_metadata_store()?;
+        let claim = catalog.reserve_name(&local, &request.name).await?;
         let result = environment
             .create_agent_definition(
                 crate::access::worker_environment_context(actor),
@@ -124,7 +122,7 @@ impl TalosService {
             )
             .await;
         let definition = self
-            .settle_agent_name_claim(&local, &request.name, claim, result)
+            .settle_agent_name_claim(catalog, &local, &request.name, claim, result)
             .await?;
         let metadata = self
             .save_agent_metadata(
@@ -154,10 +152,8 @@ impl TalosService {
             .await?;
         self.check_agent_metadata_revision(actor, &local, request.expected_metadata_revision)
             .await?;
-        let claim = self
-            .agent_metadata_store()?
-            .reserve_name(&local, &request.name)
-            .await?;
+        let catalog = self.agent_metadata_store()?;
+        let claim = catalog.reserve_name(&local, &request.name).await?;
         let result = environment
             .update_agent_definition(
                 crate::access::worker_environment_context(actor),
@@ -172,7 +168,7 @@ impl TalosService {
             )
             .await;
         let definition = self
-            .settle_agent_name_claim(&local, &request.name, claim, result)
+            .settle_agent_name_claim(catalog, &local, &request.name, claim, result)
             .await?;
         let metadata = self
             .save_agent_metadata(
@@ -257,39 +253,33 @@ impl TalosService {
         })
     }
     /// Keep an uncertain write reserved until the target Worker confirms it.
-    async fn settle_agent_name_claim<T>(
+    async fn settle_agent_name_claim(
         &self,
+        catalog: &StorageAgentMetadataStore,
         target: &AgentRef,
         name: &str,
         claim: AgentNameClaim,
-        result: TalosResult<T>,
-    ) -> TalosResult<T> {
-        let Err(error) = result else { return result };
-        if claim == AgentNameClaim::Existing {
-            return Err(error);
-        }
-        match error.error_code() {
-            ErrorCode::Conflict | ErrorCode::PermissionDenied => {}
-            ErrorCode::InvalidRequest | ErrorCode::ResourceNotFound => {
-                // A Worker rejection and a malformed reply can share a code. Publish
-                // its current definition before releasing the name in either case.
-                if let Err(refresh_error) =
-                    self.refresh_agent_inventory_locked(&target.node_id).await
-                {
-                    talos_logging::report_error(&refresh_error);
-                    return Err(error);
-                }
+        result: TalosResult<AgentDefinitionInfo>,
+    ) -> TalosResult<AgentDefinitionInfo> {
+        let (AgentNameClaim::New, Err(error)) = (claim, &result) else {
+            return result;
+        };
+        let release = match error.error_code() {
+            ErrorCode::Conflict | ErrorCode::PermissionDenied => true,
+            // A malformed reply can share these codes with a rejection after dispatch.
+            ErrorCode::InvalidRequest | ErrorCode::ResourceNotFound => self
+                .refresh_agent_inventory_locked(&target.node_id)
+                .await
+                .inspect_err(talos_logging::report_error)
+                .is_ok(),
+            _ => false,
+        };
+        if release {
+            if let Err(release_error) = catalog.release_name(target, name).await {
+                talos_logging::report_error(&release_error);
             }
-            _ => return Err(error),
         }
-        if let Err(release_error) = self
-            .agent_metadata_store()?
-            .release_name(target, name)
-            .await
-        {
-            talos_logging::report_error(&release_error);
-        }
-        Err(error)
+        result
     }
 }
 fn agent_info(

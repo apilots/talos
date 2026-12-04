@@ -35,9 +35,11 @@ CREATE INDEX active_agent_definition_names ON agent_definition_observations(lowe
 
 -- In-flight or uncertain Worker writes. Active observations carry committed names.
 CREATE TABLE agent_name_reservations (
-    name_key TEXT NOT NULL PRIMARY KEY,
+    name_key TEXT NOT NULL,
     node_id TEXT NOT NULL,
     agent_id TEXT NOT NULL,
+    lease_token_hash BLOB,
+    PRIMARY KEY (name_key, node_id, agent_id),
     FOREIGN KEY (node_id) REFERENCES agent_nodes(node_id) ON DELETE CASCADE
 );
 CREATE INDEX agent_name_reservations_target ON agent_name_reservations(node_id, agent_id);
