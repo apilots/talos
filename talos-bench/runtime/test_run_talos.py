@@ -26,34 +26,6 @@ class ReflectionConfigTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         run_talos.run(options, None, None)
 
-    def test_arena_default_is_compatible_with_older_release(self):
-        from types import SimpleNamespace
-        from unittest.mock import patch
-        import run_talos
-
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            binary = root / "release/current/bin/talos"
-            binary.parent.mkdir(parents=True)
-            binary.write_bytes(b"\x7fELF\x02\x01" + bytes(12) + (183).to_bytes(2, "little"))
-            (root / "arena-talos.yaml").write_text(
-                "memory:\n  reflection_enabled: true\n  memory_dirname: memory\n"
-            )
-            options = SimpleNamespace(logs=root / "logs", run_id=None, capture=None,
-                                      include_content=False, instruction="test")
-
-            def run_command(command, *, env, **kwargs):
-                config = Path(env["TALOS_CONFIG"]).read_text()
-                self.assertEqual(config, "memory:\n  memory_dirname: memory\n")
-                return SimpleNamespace(returncode=0)
-
-            with patch.object(run_talos, "PRODUCT", root), \
-                 patch.object(run_talos.platform, "machine", return_value="aarch64"), \
-                 patch.object(run_talos.subprocess, "check_output", return_value="talos test"), \
-                 patch.object(run_talos.subprocess, "run", side_effect=run_command), \
-                 patch.dict("os.environ", {}, clear=True):
-                self.assertEqual(run_talos.run(options, None, None), 0)
-
     def test_model_runner_forwards_reflection_setting(self):
         from types import SimpleNamespace
         from unittest.mock import patch
@@ -76,10 +48,7 @@ class ReflectionConfigTests(unittest.TestCase):
 
                     def run_command(command, *, env, **kwargs):
                         config = json.loads(Path(env["TALOS_CONFIG"]).read_text())
-                        if expected:
-                            self.assertNotIn("memory", config)
-                        else:
-                            self.assertFalse(config["memory"]["reflection_enabled"])
+                        self.assertEqual(config["memory"]["reflection_enabled"], expected)
                         return SimpleNamespace(returncode=0)
 
                     environment = {} if value is None else {"TALOS_BENCH_MEMORY_REFLECTION": value}

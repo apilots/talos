@@ -253,7 +253,7 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
     if reflection not in {"0", "1"}:
         raise ValueError("TALOS_BENCH_MEMORY_REFLECTION must be 0 or 1")
     if llm is None and "TALOS_BENCH_MEMORY_REFLECTION" in os.environ:
-        raise ValueError("TALOS_BENCH_MEMORY_REFLECTION=0 requires a configured-model run")
+        raise ValueError("TALOS_BENCH_MEMORY_REFLECTION requires a configured-model run")
     watch = os.environ.get("TALOS_BENCH_DELEGATION_WATCH") == "1" and collaboration_tools == "1"
     with tempfile.TemporaryDirectory(prefix="talos-bench-") as home:
         # Keep native warning records outside the disposable home for forced-stop collection.
@@ -265,20 +265,11 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
             shutil.move(secret, dotenv)
             dotenv.chmod(0o600)
         config = PRODUCT / "arena-talos.yaml"
-        if llm is None:
-            # Arena may install a release that predates this default-on field.
-            catalog = config.read_text()
-            compatible = re.sub(
-                r"(?m)^(memory:\s*\n)([ \t]+reflection_enabled: true[ \t]*\n)",
-                r"\1", catalog,
-            )
-            if compatible != catalog:
-                config = Path(home) / "arena-talos.yaml"
-                config.write_text(compatible)
-        else:
+        if llm is not None:
             config = Path(home) / "conf/talos.yaml"
             config.parent.mkdir()
-            config_values = {
+            config.write_text(json.dumps({
+                "memory": {"reflection_enabled": reflection == "1"},
                 "gateway": {"host": "127.0.0.1", "port": 8080, "auth": False},
                 "workspaces": {"default_workspace_id": "default", "definitions": [
                     {"workspace_id": "default", "root_prefix": "workspace-talos"},
@@ -299,11 +290,7 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
                 },
                 "llm": llm,
                 "logging": {"level": "warn", "format": "json", "stdout": False},
-            }
-            # Older Talos releases reject unknown memory configuration fields.
-            if reflection == "0":
-                config_values["memory"] = {"reflection_enabled": False}
-            config.write_text(json.dumps(config_values))
+            }))
         environment = dict(os.environ, TALOS_HOME=home, TALOS_CONFIG=str(config),
                            TALOS_TUI_NO_BROWSER="1")
         if llm is None:
