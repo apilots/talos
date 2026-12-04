@@ -34,12 +34,27 @@ describe("desktop IPC guard", () => {
       }),
     ).not.toThrow();
     expect(() => assertDesktopRendererInvoke("file/list", {})).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("file/list", { sessionId: "session-1", cursor: "next", limit: 20, scope: { type: "project", projectId: "project-1" }, tags: ["report"] })).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("file/list", { sessionId: 4 })).toThrow();
     expect(() => assertDesktopRendererInvoke("file/read", { fileId: "file-1" })).not.toThrow();
     expect(() => assertDesktopRendererInvoke("file/update", { fileId: "file-1", tags: [] })).not.toThrow();
     expect(() => assertDesktopRendererInvoke("file/delete", { fileId: "file-1" })).not.toThrow();
     expect(() => assertDesktopRendererInvoke("file/read", {})).toThrow(
       "Invalid desktop renderer params for method: file/read",
     );
+  });
+
+  it("allows Personal Agent management through the Desktop renderer with typed identities", () => {
+    const agentRef = { nodeId: "computer-1", agentId: "reviewer" };
+    const definition = { agentRef, name: "Reviewer", enabled: true, description: "Reviews changes", instructions: "Review carefully", avatar: { type: "preset", shape: "orbit", color: "ink" }, modelSelection: null };
+    expect(() => assertDesktopRendererInvoke("agent/providers", { nodeId: "computer-1" })).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("agent/list", { nodeId: "computer-1", agentId: "reviewer", query: null, cursor: null, limit: 20 })).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("agent/read", { agentRef })).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("agent/create", { ...definition, providerKind: "kernel" })).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("agent/update", { ...definition, expectedDefinitionRevision: 2, expectedMetadataRevision: null })).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("agent/delete", { agentRef, expectedDefinitionRevision: 2 })).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("agent/delete", { agentRef, expectedDefinitionRevision: -1 })).toThrow();
+    expect(() => assertDesktopRendererInvoke("agent/read", { agentRef: { agentId: "reviewer" } })).toThrow();
   });
 
   it("only accepts saved project or Session identities for Git checkout inspection", () => {
