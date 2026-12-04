@@ -41,7 +41,7 @@ impl StorageAgentMetadataStore {
     ) -> TalosResult<Option<AgentMetadataRecord>> {
         self.storage
             .query(
-                "SELECT * FROM agent_metadata WHERE user_id = ? AND node_id = ? AND agent_id = ?",
+                "SELECT user_id,node_id,agent_id,avatar_type,avatar_shape,avatar_color,avatar_file_id,model_selection_json,revision AS metadata_revision,created_at AS metadata_created_at,updated_at AS metadata_updated_at FROM agents WHERE user_id = ? AND node_id = ? AND agent_id = ?",
                 &[user_id, &target.node_id, &target.agent_id],
             )
             .await?
@@ -76,8 +76,8 @@ impl StorageAgentMetadataStore {
         };
         let mut transaction = self.storage.begin_transaction().await?;
         let changed = match expected {
-            None => transaction.execute("INSERT INTO agent_metadata(user_id,node_id,agent_id,avatar_type,avatar_shape,avatar_color,avatar_file_id,model_selection_json,revision,created_at,updated_at) VALUES(?,?,?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),?,1,?,?) ON CONFLICT(user_id,node_id,agent_id) DO NOTHING", &[user_id,&target.node_id,&target.agent_id,kind,&shape,&color,&file,&selection_json,&now.to_string(),&now.to_string()]).await?,
-            Some(revision) => transaction.execute("UPDATE agent_metadata SET avatar_type=?,avatar_shape=NULLIF(?,''),avatar_color=NULLIF(?,''),avatar_file_id=NULLIF(?,''),model_selection_json=?,revision=revision+1,updated_at=? WHERE user_id=? AND node_id=? AND agent_id=? AND revision=?", &[kind,&shape,&color,&file,&selection_json,&now.to_string(),user_id,&target.node_id,&target.agent_id,&revision.to_string()]).await?,
+            None => transaction.execute("INSERT INTO agents(user_id,node_id,agent_id,avatar_type,avatar_shape,avatar_color,avatar_file_id,model_selection_json,revision,created_at,updated_at) VALUES(?,?,?,?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),?,1,?,?) ON CONFLICT(user_id,node_id,agent_id) DO NOTHING", &[user_id,&target.node_id,&target.agent_id,kind,&shape,&color,&file,&selection_json,&now.to_string(),&now.to_string()]).await?,
+            Some(revision) => transaction.execute("UPDATE agents SET avatar_type=?,avatar_shape=NULLIF(?,''),avatar_color=NULLIF(?,''),avatar_file_id=NULLIF(?,''),model_selection_json=?,revision=revision+1,updated_at=? WHERE user_id=? AND node_id=? AND agent_id=? AND revision=?", &[kind,&shape,&color,&file,&selection_json,&now.to_string(),user_id,&target.node_id,&target.agent_id,&revision.to_string()]).await?,
         };
         transaction.commit().await?;
         let current = self.read(user_id, target).await?;
@@ -157,6 +157,17 @@ fn enum_value<T: serde::de::DeserializeOwned>(value: String) -> TalosResult<T> {
     })
 }
 fn parse_metadata(row: &Row) -> TalosResult<AgentMetadataRecord> {
+    let agent_ref = AgentRef {
+        node_id: text(row, "node_id")?,
+        agent_id: text(row, "agent_id")?,
+    };
+    Ok(AgentMetadataRecord {
+        user_id: text(row, "user_id")?,
+        metadata: parse_metadata_fields(row, agent_ref)?,
+    })
+}
+
+fn parse_metadata_fields(row: &Row, agent_ref: AgentRef) -> TalosResult<AgentMetadata> {
     let avatar = match text(row, "avatar_type")?.as_str() {
         "preset" => AgentAvatar::Preset {
             shape: enum_value(text(row, "avatar_shape")?)?,
@@ -167,19 +178,13 @@ fn parse_metadata(row: &Row) -> TalosResult<AgentMetadataRecord> {
         },
         _ => return Err(TalosError::internal("Stored Agent avatar is invalid.")),
     };
-    Ok(AgentMetadataRecord {
-        user_id: text(row, "user_id")?,
-        metadata: AgentMetadata {
-            agent_ref: AgentRef {
-                node_id: text(row, "node_id")?,
-                agent_id: text(row, "agent_id")?,
-            },
-            avatar,
-            model_selection: model_preference(row)?,
-            metadata_revision: revision(row, "revision")?,
-            created_at: number(row, "created_at")?,
-            updated_at: number(row, "updated_at")?,
-        },
+    Ok(AgentMetadata {
+        agent_ref,
+        avatar,
+        model_selection: model_preference(row)?,
+        metadata_revision: revision(row, "metadata_revision")?,
+        created_at: number(row, "metadata_created_at")?,
+        updated_at: number(row, "metadata_updated_at")?,
     })
 }
 fn parse_observation(row: &Row) -> TalosResult<AgentObservationRecord> {

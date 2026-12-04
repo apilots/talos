@@ -73,7 +73,7 @@ impl StorageAgentMetadataStore {
              FROM agent_definition_observations a JOIN agent_nodes n ON n.node_id=a.node_id
              LEFT JOIN sessions s ON s.session_key=a.conversation_session_id AND s.user_id=?
                AND s.agent_id=a.agent_id AND s.execution_node_id=a.node_id
-             LEFT JOIN agent_metadata m ON m.user_id=? AND m.node_id=a.node_id AND m.agent_id=a.agent_id
+             LEFT JOIN agents m ON m.user_id=? AND m.node_id=a.node_id AND m.agent_id=a.agent_id
              WHERE a.retired=0 AND a.system=0
                AND (?='' OR a.agent_id=?)
                AND (? OR n.owner_user_id=? OR (? AND n.mode='embedded'))
@@ -92,28 +92,7 @@ impl StorageAgentMetadataStore {
                 let observation = parse_observation(row)?;
                 let metadata = row
                     .get_string("avatar_type")
-                    .map(|kind| {
-                        let avatar = match kind.as_str() {
-                            "preset" => AgentAvatar::Preset {
-                                shape: enum_value(text(row, "avatar_shape")?)?,
-                                color: enum_value(text(row, "avatar_color")?)?,
-                            },
-                            "image" => AgentAvatar::Image {
-                                file_id: text(row, "avatar_file_id")?,
-                            },
-                            _ => {
-                                return Err(TalosError::internal("Stored Agent avatar is invalid."))
-                            }
-                        };
-                        Ok(AgentMetadata {
-                            agent_ref: observation.agent_ref.clone(),
-                            avatar,
-                            model_selection: super::model_preference(row)?,
-                            metadata_revision: revision(row, "metadata_revision")?,
-                            created_at: number(row, "metadata_created_at")?,
-                            updated_at: number(row, "metadata_updated_at")?,
-                        })
-                    })
+                    .map(|_| super::parse_metadata_fields(row, observation.agent_ref.clone()))
                     .transpose()?;
                 Ok(AgentSummary {
                     activity: row.get_i64("conversation_activity").map(|last_activity| {

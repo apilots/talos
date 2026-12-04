@@ -6,6 +6,63 @@ use talos_storage::SqliteStorage;
 use super::{run_migrations, test_migrations_dir};
 
 #[tokio::test]
+async fn personal_agent_preferences_survive_table_rename() {
+    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
+        .await
+        .unwrap();
+    let pool = storage.pool().clone();
+    let migration_dir = test_migrations_dir();
+    let migrations = sqlx::migrate::Migrator::new(migration_dir.clone())
+        .await
+        .unwrap();
+    let before_rename = sqlx::migrate::Migrator {
+        migrations: std::borrow::Cow::Owned(
+            migrations
+                .iter()
+                .filter(|migration| migration.version < 202612030003)
+                .cloned()
+                .collect(),
+        ),
+        ..sqlx::migrate::Migrator::DEFAULT
+    };
+    before_rename.run(&pool).await.unwrap();
+    let model = r#"{"modelRef":{"provider":"controlled","id":"alternate"},"reasoningEffort":null}"#;
+    sqlx::query(
+        "INSERT INTO agent_metadata (user_id, node_id, agent_id, avatar_type, avatar_file_id,
+         revision, created_at, updated_at, model_selection_json)
+         VALUES ('user', 'node', 'reviewer', 'image', 'file', 3, 10, 20, ?)",
+    )
+    .bind(model)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    run_migrations(&pool, &migration_dir).await.unwrap();
+    let target = talos_types::AgentRef {
+        node_id: "node".into(),
+        agent_id: "reviewer".into(),
+    };
+    let record = crate::personal_agent::StorageAgentMetadataStore::new(Arc::new(storage))
+        .read("user", &target)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        record.metadata,
+        talos_types::AgentMetadata {
+            agent_ref: target,
+            avatar: talos_types::AgentAvatar::Image {
+                file_id: "file".into()
+            },
+            model_selection: Some(serde_json::from_str(model).unwrap()),
+            metadata_revision: 3,
+            created_at: 10,
+            updated_at: 20,
+        }
+    );
+}
+
+#[tokio::test]
 async fn migration_normalizes_session_owned_facts_without_context_or_model_copies() {
     let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
         .await
@@ -862,7 +919,7 @@ async fn execution_details_upgrade_preserves_main_history_with_null_details() {
     tables_before.retain(|name| name != "agent_continuation_bindings");
     // Later migrations add independent tables without rewriting existing facts.
     tables_before.extend([
-        "agent_metadata".to_owned(),
+        "agents".to_owned(),
         "agent_definition_observations".to_owned(),
         "session_goals".to_owned(),
         "session_loops".to_owned(),
