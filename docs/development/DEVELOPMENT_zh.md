@@ -65,23 +65,7 @@ Provider secret 保存在 `.env` 中，配置引用对应的 `TALOS_LLM_*_API_KE
 内置 OpenAI Provider 使用 Responses。手动管理配置时，可以省略
 `llm.openai.protocol` 或将其设为 `responses`。自定义 Provider 可选择端点支持的协议。
 
-默认目录包含 GPT-6.2 Astra、GPT-6.2 Sol、GPT-6.1 Terra 和 GPT-6 Luna 四个模型。
-费用使用标准短上下文与 30 分钟缓存写入费率。
-
-关闭推理时，OpenAI 官方连接为 `gpt-6-luna` 和 `gpt-6.1-terra` 显式发送 `none`。
-GPT-6.2 Astra 和 Sol 要求推理。关闭这两个模型的推理设置时，Talos 省略推理强度，
-由 OpenAI 使用模型默认值。参见 [OpenAI GPT-6.2 指南](https://developers.openai.com/api/docs/guides/latest-model)。
-
-内置 OpenAI Provider 发送 `store: false`，
-并请求加密推理数据供本地历史回放。Responses 函数工具使用 `strict: false`，
-保留已声明的可选参数。Responses JSON 和 SSE 保留拒绝文本，纯文本达到
-输出上限时报告 `length`，上游失败以错误返回。
-Responses 将上游报告的缓存读取与写入映射到逐调用和回合用量字段。
-Agent 会单独记录上游报告的 `reasoning_tokens`，上游的输出和总量已经包含这部分用量。
-内置 OpenAI 发送已启用的推理档位时，会请求 `reasoning.summary: auto`。
-上游明确给出的助手阶段会更新同一个 Agent 文本块，文本完成后到达的阶段也会生效。
-
-官方 Responses 要求流式响应包含终止事件，并校验工具参数的最终值。
+[Bundled model catalog](../../conf/talos.yaml) · [Model connection acceptance](DEVELOPMENT.md#model-connection-acceptance)
 
 ## 百炼连接
 

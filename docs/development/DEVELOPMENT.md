@@ -159,27 +159,7 @@ available usage and leaving unreported usage unknown.
 
 ## Model connection acceptance
 
-The native OpenAI adapter retries HTTP 502, 503 and 504 gateway rejections
-before returning a response, with at most five retries and a fixed five-second
-wait after each retryable rejection. Each resend has its own HTTP timeout. The adapter preserves the
-serialized request and final typed error. HTTP rejection warnings record the
-protocol, status, attempt, elapsed time, retry decision and any validated
-upstream request ID. Transport warnings record the failure category.
-Explicit-protocol custom providers also emit HTTP rejection/transport warnings,
-including provider/model identity, protocol, stream mode, status when present,
-elapsed time and a validated upstream request ID. These diagnostics do not add
-retries. Bench retains both native OpenAI and explicit-protocol records using
-the lowercase protocol identifiers emitted by the adapters.
-
-Accepted responses, transport failures, rate-limit rejections and interrupted
-streams retain their existing behavior; emitted model/tool blocks are never
-replayed by this policy.
-
-Native and custom model connections share HTTP defaults: 10 seconds to connect,
-120 seconds for a non-streaming response, 90 seconds of streaming read inactivity,
-and 900 seconds total for a stream. Explicit `http_timeouts` overrides take
-precedence. Maintained configuration templates include nullable policy fields so
-managed upgrades preserve saved native-provider overrides across restarts.
+Configure provider deadlines with `http_timeouts`. The [network configuration](../../talos-rs/crates/infra/config/src/domains/network.rs) defines defaults and the [retry tests](../../talos-rs/crates/common/llm/openai/src/request_retry_tests.rs) cover gateway rejection boundaries.
 
 Select reasoning replay per model using its configured wire contract. A private
 Chat endpoint requiring `reasoning_content` must opt in; do not change replay
@@ -189,51 +169,7 @@ The built-in OpenAI provider uses Responses. In a hand-managed config, omit
 `llm.openai.protocol` or set it to `responses`. A custom provider can select
 the protocol supported by its endpoint.
 
-The default OpenAI catalog includes GPT-6.2 Astra/Sol, GPT-6.1 Sol/Terra,
-and GPT-6 Astra/Sol/Luna. The profiles use standard short-context rates and 30-minute
-cache-write rates.
-
-Reasoning effort includes an explicit `max` value. A model must list it in
-`reasoning_efforts` before clients can select it; unspecified lists preserve the
-previous four levels. Current OpenAI GPT-6 models and DeepSeek Flash/Pro expose
-`max`. Claude adaptive models send the selected level in `output_config.effort`,
-keeping `xhigh` and `max` distinct. Explicit `thinking: {type: adaptive}`
-remains in force when the selection is None/Off; those profiles use the provider
-default effort rather than disabling thinking. Qwen4 exposes `light`, `high`, and `xhigh`;
-its documented `max` compatibility alias is not advertised as another level.
-Ollama Qwen3.8 uses provider-default thinking until local model metadata confirms
-its accepted effort names. Bundled DeepSeek catalogs list `deepseek-flash`
-(V4.1 Flash) and `deepseek-v4-pro` (V4 Pro), with Flash selected for both the
-main and inner model. Managed upgrades preserve operator-owned saved catalogs
-and selections, including the legacy Flash aliases still accepted upstream;
-they do not forcibly migrate or prune those entries. OpenRouter free routes
-may change availability independently of the bundled catalog; check the provider
-model list before selecting a legacy route.
-
-When reasoning is off, the official OpenAI connection sends `none` for
-`gpt-6-luna` and `gpt-6.1-terra`. GPT-6.2 Astra and Sol require reasoning.
-Talos omits the effort for these models when reasoning is set to off, so OpenAI
-uses the model's default. See the [OpenAI GPT-6.2 guide](https://developers.openai.com/api/docs/guides/latest-model).
-
-The built-in OpenAI connection sends
-`store: false` and requests encrypted reasoning for manual history replay.
-It requests `reasoning.summary: auto` when it sends an enabled reasoning effort.
-Responses function tools set `strict: false` so optional tool arguments keep
-their declared semantics. Responses JSON and SSE retain refusal text, report
-text-only output limits as `length`, and propagate failed responses as errors.
-Official Responses requires a terminal event and checks finalized tool arguments.
-
-Native OpenAI, OpenRouter, and custom Responses connections share output decoding.
-Output indices and item IDs match deltas with completed parts, items, and the
-terminal snapshot. An explicit assistant phase resolves the same Agent text
-block, including when it arrives after that block's text is complete.
-Function calls need a name before dispatch, and encrypted reasoning stays in the
-continuation. Provider-hosted tools, artifacts, and annotations require dedicated
-Talos mappings.
-
-Responses maps reported cache reads and writes to per-call and turn metrics.
-The Agent records reported `reasoning_tokens` as a breakdown already included in
-the provider's output and total token counts.
+Use the [bundled catalog](../../conf/talos.yaml) for model identifiers, prices and supported reasoning efforts. Managed upgrades preserve operator-owned selections. Verify upstream availability before choosing a legacy route. New provider-hosted tools, artifacts and annotations need explicit Talos mappings.
 
 The native Bailian Chat adapter maps the explicit-cache fields documented in
 [Bailian Context Cache](https://help.aliyun.com/zh/model-studio/context-cache).
