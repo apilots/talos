@@ -1,0 +1,57 @@
+import { describe, expect, it } from "vitest";
+
+import { assertDesktopRendererInvoke } from "./ipc-guard";
+
+describe("desktop Agent and file list IPC guards", () => {
+  it("allows typed file methods without duplicating file business validation", () => {
+    expect(() =>
+      assertDesktopRendererInvoke("file/upload", {
+        request: {
+          filename: "diagram.png",
+          scope: { type: "personal" },
+          tags: [],
+          metadata: {},
+        },
+        dataBase64: "iVBORw==",
+      }),
+    ).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("file/list", {})).not.toThrow();
+    const serializedListRequest: unknown = JSON.parse(JSON.stringify({
+      sessionId: null,
+      cursor: null,
+      limit: null,
+      scope: null,
+      tags: null,
+    }));
+    expect(() => assertDesktopRendererInvoke("file/list", serializedListRequest)).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("file/list", { sessionId: "session-1", cursor: "next", limit: 20, scope: { type: "project", projectId: "project-1" }, tags: ["report"] })).not.toThrow();
+    for (const params of [
+      { sessionId: 4 },
+      { cursor: 4 },
+      { limit: "20" },
+      { scope: { type: "project" } },
+      { tags: [1] },
+    ]) {
+      expect(() => assertDesktopRendererInvoke("file/list", params)).toThrow();
+    }
+    expect(() => assertDesktopRendererInvoke("file/read", { fileId: "file-1" })).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("file/update", { fileId: "file-1", tags: [] })).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("file/delete", { fileId: "file-1" })).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("file/read", {})).toThrow(
+      "Invalid desktop renderer params for method: file/read",
+    );
+  });
+
+  it("allows Personal Agent management through the Desktop renderer with typed identities", () => {
+    const agentRef = { nodeId: "computer-1", agentId: "reviewer" };
+    const definition = { agentRef, name: "Reviewer", enabled: true, description: "Reviews changes", instructions: "Review carefully", avatar: { type: "preset", shape: "orbit", color: "ink" }, modelSelection: null };
+    expect(() => assertDesktopRendererInvoke("agent/providers", { nodeId: "computer-1" })).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("agent/list", { nodeId: "computer-1", agentId: "reviewer", query: null, cursor: null, limit: 20 })).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("agent/read", { agentRef })).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("agent/create", { ...definition, providerKind: "kernel" })).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("agent/update", { ...definition, expectedDefinitionRevision: 2, expectedMetadataRevision: null })).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("agent/delete", { agentRef, expectedDefinitionRevision: 2 })).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("agent/delete", { agentRef, expectedDefinitionRevision: -1 })).toThrow();
+    expect(() => assertDesktopRendererInvoke("agent/read", { agentRef: { agentId: "reviewer" } })).toThrow();
+  });
+});

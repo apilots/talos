@@ -34,10 +34,10 @@ const fileUploadParams = (params: unknown) =>
   isRecord(params) && isRecord(params.request) && typeof params.dataBase64 === "string";
 const fileIdParams = (params: unknown) => hasString(params, "fileId");
 const fileListParams = (params: unknown) => isRecord(params) &&
-  [params.sessionId, params.cursor].every((value) => value === undefined || typeof value === "string") &&
-  (params.limit === undefined || (typeof params.limit === "number" && Number.isInteger(params.limit) && params.limit >= 0 && params.limit <= 0xffffffff)) &&
-  (params.scope === undefined || (isRecord(params.scope) && (params.scope.type === "personal" || (params.scope.type === "project" && hasString(params.scope, "projectId"))))) &&
-  (params.tags === undefined || stringArray(params.tags));
+  [params.sessionId, params.cursor].every((value) => value == null || typeof value === "string") &&
+  (params.limit == null || (typeof params.limit === "number" && Number.isInteger(params.limit) && params.limit >= 0 && params.limit <= 0xffffffff)) &&
+  (params.scope == null || (isRecord(params.scope) && (params.scope.type === "personal" || (params.scope.type === "project" && hasString(params.scope, "projectId"))))) &&
+  (params.tags == null || stringArray(params.tags));
 const configGetParams = (params: unknown) =>
   isRecord(params) && (params.path === "llm" || params.path === "webSearch" || params.path === "sessionMessageSendPolicy");
 const configWriteParams = (params: unknown) =>
