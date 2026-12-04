@@ -1,15 +1,16 @@
 //! Talos LLM DeepSeek provider.
 
 use async_trait::async_trait;
-use reqwest::{header, Client, Response};
+use reqwest::{header, Client};
 use serde_json::Value;
 use talos_error::{TalosError, TalosResult};
+use talos_llm_provider::http::{ModelHttpContext, ModelHttpResponse, ProviderHttpClients};
 use talos_llm_provider::{
     protocols::{chat as chat_protocol, messages as messages_protocol},
-    read_model_response_json, validate_inline_attachments, Attachment, AttachmentKind,
-    AttachmentUsage, ChatMessage, ChatRequest, ChatResponse, ChatStream, LlmProtocol, LlmProvider,
-    MessageInputKind, MessageInputOrigin, MessageInputSource, ModelBlockStream, ModelHttpContext,
-    ProviderHttpClients, ProviderHttpTimeouts, ReasoningEffort, Role,
+    validate_inline_attachments, Attachment, AttachmentKind, AttachmentUsage, ChatMessage,
+    ChatRequest, ChatResponse, ChatStream, LlmProtocol, LlmProvider, MessageInputKind,
+    MessageInputOrigin, MessageInputSource, ModelBlockStream, ProviderHttpTimeouts,
+    ReasoningEffort, Role,
 };
 use tracing::info;
 
@@ -283,7 +284,7 @@ impl DeepSeekProvider {
         model: &str,
         body: Value,
         stream: bool,
-    ) -> TalosResult<Response> {
+    ) -> TalosResult<ModelHttpResponse> {
         let protocol = match self.config.protocol {
             DeepSeekProtocol::Chat => LlmProtocol::Chat,
             DeepSeekProtocol::Messages => LlmProtocol::Messages,
@@ -312,7 +313,7 @@ impl DeepSeekProvider {
         if status.is_success() {
             return Ok(response);
         }
-        Err(talos_llm_provider::http_rejection_error("DeepSeek", response).await)
+        Err(response.rejection_error("DeepSeek").await)
     }
 
     async fn send_chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
@@ -322,33 +323,23 @@ impl DeepSeekProvider {
         let response = self.post(endpoint, &model, body, false).await?;
         match protocol {
             DeepSeekProtocol::Chat => {
-                let response =
-                    read_model_response_json::<chat_protocol::ChatCompletionResponse>(response)
-                        .await
-                        .map_err(|error| {
-                            talos_llm_provider::transport_error(
-                                "DeepSeek Chat response parsing",
-                                error,
-                            )
-                        })?;
+                let response = response
+                    .json::<chat_protocol::ChatCompletionResponse>("DeepSeek Chat response parsing")
+                    .await?;
                 chat_protocol::chat_response(response, "DeepSeek")
             }
             DeepSeekProtocol::Messages => {
-                let response =
-                    read_model_response_json::<messages_protocol::MessagesResponse>(response)
-                        .await
-                        .map_err(|error| {
-                            talos_llm_provider::transport_error(
-                                "DeepSeek Messages response parsing",
-                                error,
-                            )
-                        })?;
+                let response = response
+                    .json::<messages_protocol::MessagesResponse>(
+                        "DeepSeek Messages response parsing",
+                    )
+                    .await?;
                 messages_protocol::chat_response(response)
             }
         }
     }
 
-    async fn send_stream(&self, request: ChatRequest) -> TalosResult<Response> {
+    async fn send_stream(&self, request: ChatRequest) -> TalosResult<ModelHttpResponse> {
         let model = request.model.clone();
         let (endpoint, body) = self.request_body(request, true)?;
         self.post(endpoint, &model, body, true).await

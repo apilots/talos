@@ -208,7 +208,7 @@ async fn thinking_and_text_content_indices_do_not_create_gaps_in_tool_ordinals()
         .iter()
         .map(|event| format!("data: {event}\n\n"))
         .collect::<String>();
-    let response = reqwest::Response::from(http::Response::new(sse));
+    let response = crate::http::ModelHttpResponse::test_response(http::Response::new(sse));
     let mut stream = model_blocks(response, "fixture", "fixture");
     let mut calls = Vec::new();
     let mut arguments = Vec::new();

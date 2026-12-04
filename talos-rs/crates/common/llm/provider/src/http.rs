@@ -1,8 +1,7 @@
-//! HTTP deadlines and stream diagnostics shared by model connections.
-use std::{
-    error::Error as _,
-    time::{Duration, Instant},
-};
+//! HTTP deadlines and per-attempt diagnostics shared by model connections.
+//! These warnings include retried attempts and byte/timing telemetry. They
+//! complement the handling owner's terminal error reporting.
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
@@ -11,7 +10,9 @@ use reqwest::{
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use talos_error::{TalosError, TalosResult};
+use talos_error::{ErrorCode, TalosError, TalosResult};
+
+use crate::error::{http_rejection_error, http_request_id, transport_error};
 use talos_types::LlmProtocol;
 pub use talos_types::ProviderHttpTimeouts;
 
@@ -107,19 +108,36 @@ impl ModelHttpRequest<'_> {
         })
     }
 
-    /// Send once. The adapter still maps non-success HTTP responses and errors.
-    pub async fn send(self) -> Result<Response, reqwest::Error> {
-        self.send_attempt(1, 1, |_| false).await
+    /// Send once. Non-success status and decoding remain the adapter's choice.
+    pub async fn send(self) -> Result<ModelHttpResponse, reqwest::Error> {
+        self.execute(1, 1, |_| false)
+            .await
+            .map(|(response, _)| response)
     }
 
-    /// Send one attempt without consuming the body. On a rejection, the adapter
-    /// reports whether it will retry; this method never performs a retry itself.
+    /// Send one attempt and report whether the adapter elected to retry a
+    /// rejected response. This never retries transport errors or consumes the body.
     pub async fn send_attempt(
         self,
         attempt: u32,
         max_attempts: u32,
-        on_rejection: impl FnOnce(StatusCode) -> bool,
-    ) -> Result<Response, reqwest::Error> {
+        should_retry: impl FnOnce(StatusCode) -> bool,
+        operation: &'static str,
+    ) -> TalosResult<(ModelHttpResponse, bool)> {
+        if !(1..=max_attempts).contains(&attempt) {
+            return Err(TalosError::internal("Invalid model HTTP attempt."));
+        }
+        self.execute(attempt, max_attempts, should_retry)
+            .await
+            .map_err(|error| transport_error(operation, error))
+    }
+
+    async fn execute(
+        self,
+        attempt: u32,
+        max_attempts: u32,
+        should_retry: impl FnOnce(StatusCode) -> bool,
+    ) -> Result<(ModelHttpResponse, bool), reqwest::Error> {
         let ModelHttpContext {
             provider,
             model,
@@ -128,7 +146,7 @@ impl ModelHttpRequest<'_> {
         } = self.context;
         let timeouts = self.timeouts;
         let started = Instant::now();
-        let mut response = self.request.send().await.inspect_err(|error| {
+        let response = self.request.send().await.inspect_err(|error| {
             if error.is_builder() {
                 return;
             }
@@ -146,27 +164,29 @@ impl ModelHttpRequest<'_> {
                 failure = transport_failure(error),
                 is_connect = error.is_connect(),
                 connect_secs = timeouts.connect_secs,
-                response_secs = timeouts.response_secs,
-                stream_idle_secs = timeouts.stream_idle_secs,
-                stream_total_secs = timeouts.stream_total_secs,
+                response_secs = (!stream).then_some(timeouts.response_secs),
+                stream_idle_secs = stream.then_some(timeouts.stream_idle_secs),
+                stream_total_secs = stream.then_some(timeouts.stream_total_secs),
                 "Model HTTP request failed without a response"
             );
         })?;
         let headers_received = Instant::now();
         let status = response.status();
-        if status.is_success() {
-            response.extensions_mut().insert(ResponseDiagnostics {
+        let mut will_retry = false;
+        let diagnostics = if status.is_success() {
+            Some(ResponseDiagnostics {
                 provider: provider.to_owned(),
                 model: model.to_owned(),
                 protocol,
+                stream,
                 started,
                 headers_received,
                 timeouts: timeouts.clone(),
                 attempt,
                 max_attempts,
-            });
+            })
         } else {
-            let will_retry = on_rejection(status);
+            will_retry = attempt < max_attempts && should_retry(status);
             tracing::warn!(
                 event = "http_rejection",
                 provider,
@@ -178,24 +198,97 @@ impl ModelHttpRequest<'_> {
                 will_retry,
                 elapsed_ms = headers_received.duration_since(started).as_millis() as u64,
                 http_status = status.as_u16(),
-                upstream_request_id = crate::error::http_request_id(&response),
+                upstream_request_id = http_request_id(&response),
                 "Model HTTP request rejected"
             );
-        }
-        Ok(response)
+            None
+        };
+        Ok((
+            ModelHttpResponse {
+                response,
+                diagnostics,
+            },
+            will_retry,
+        ))
     }
 }
 
-#[derive(Clone)]
 struct ResponseDiagnostics {
     provider: String,
     model: String,
     protocol: LlmProtocol,
+    stream: bool,
     started: Instant,
     headers_received: Instant,
     timeouts: ProviderHttpTimeouts,
     attempt: u32,
     max_attempts: u32,
+}
+
+/// The model transport's response. Consume it as JSON, through a protocol
+/// stream decoder, or as an HTTP rejection; no raw response escapes the module.
+pub struct ModelHttpResponse {
+    response: Response,
+    diagnostics: Option<ResponseDiagnostics>,
+}
+
+impl ModelHttpResponse {
+    pub fn status(&self) -> StatusCode {
+        self.response.status()
+    }
+
+    /// The adapter decides when a non-success response is terminal.
+    pub async fn rejection_error(self, provider: &'static str) -> TalosError {
+        http_rejection_error(provider, self.response).await
+    }
+
+    pub(crate) fn request_context(&self) -> String {
+        self.diagnostics
+            .as_ref()
+            .map(|context| format!("provider={} model={}", context.provider, context.model))
+            .unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_response<T: Into<reqwest::Body>>(response: ::http::Response<T>) -> Self {
+        Self {
+            response: response.into(),
+            diagnostics: None,
+        }
+    }
+    /// Read the buffered body before decoding JSON so a parse error cannot
+    /// be mistaken for an HTTP failure. Keep provider-specific error labels.
+    pub async fn json<T: DeserializeOwned>(self, operation: &'static str) -> TalosResult<T> {
+        let Self {
+            response,
+            diagnostics,
+        } = self;
+        let status = response.status().as_u16();
+        let request_id = http_request_id(&response).map(str::to_owned);
+        let bytes = response.bytes().await.inspect_err(|error| {
+            let Some(context) = &diagnostics else { return };
+            tracing::warn!(
+                event = "response_body_failure", phase = "body",
+                provider = %context.provider, model = %context.model,
+                protocol = context.protocol.as_str(), stream = context.stream,
+                attempt = context.attempt, max_attempts = context.max_attempts, will_retry = false,
+                http_status = status, upstream_request_id = request_id.as_deref(),
+                elapsed_ms = context.started.elapsed().as_millis() as u64,
+                response_headers_ms = context.headers_received.duration_since(context.started).as_millis() as u64,
+                failure = transport_failure(error), is_connect = error.is_connect(),
+                connect_secs = context.timeouts.connect_secs,
+                response_secs = (!context.stream).then_some(context.timeouts.response_secs),
+                "Model HTTP response body failed"
+            );
+        }).map_err(|error| transport_error(operation, error))?;
+        serde_json::from_slice(&bytes).map_err(|_| {
+            // Parser error text can contain upstream field names or values.
+            TalosError::new(
+                ErrorCode::InternalError,
+                format!("{operation} failed; technical details were withheld."),
+            )
+        })
+    }
 }
 
 fn transport_failure(error: &reqwest::Error) -> &'static str {
@@ -208,43 +301,15 @@ fn transport_failure(error: &reqwest::Error) -> &'static str {
     }
 }
 
-/// Read a successful non-streaming response as JSON. Report body transport
-/// failures without classifying JSON decoding as an HTTP failure.
-pub async fn read_model_response_json<T: DeserializeOwned>(
-    mut response: Response,
-) -> Result<T, reqwest::Error> {
-    let diagnostics = response.extensions_mut().remove::<ResponseDiagnostics>();
-    let status = response.status().as_u16();
-    let request_id = crate::error::http_request_id(&response).map(str::to_owned);
-    response.json().await.inspect_err(|error| {
-        let Some(context) = &diagnostics else { return };
-        // reqwest classifies both a failed body read and a JSON parse as
-        // Decode. Only the latter has serde_json as its immediate source.
-        if error.source().is_some_and(|source| source.is::<serde_json::Error>()) {
-            return;
-        }
-        tracing::warn!(
-            event = "response_body_failure", phase = "body",
-            provider = %context.provider, model = %context.model,
-            protocol = context.protocol.as_str(), stream = false,
-            attempt = context.attempt, max_attempts = context.max_attempts, will_retry = false,
-            http_status = status, upstream_request_id = request_id.as_deref(),
-            elapsed_ms = context.started.elapsed().as_millis() as u64,
-            response_headers_ms = context.headers_received.duration_since(context.started).as_millis() as u64,
-            failure = transport_failure(error), is_connect = error.is_connect(),
-            response_secs = context.timeouts.response_secs,
-            "Model HTTP response body failed"
-        );
-    })
-}
-
 /// Observe HTTP byte delivery before SSE decoding without changing stream behavior.
 pub(crate) fn response_bytes_stream(
-    mut response: reqwest::Response,
+    ModelHttpResponse {
+        response,
+        diagnostics,
+    }: ModelHttpResponse,
 ) -> impl Stream<Item = Result<Bytes, reqwest::Error>> {
-    let diagnostics = response.extensions_mut().remove::<ResponseDiagnostics>();
     let status = response.status().as_u16();
-    let request_id = crate::error::http_request_id(&response).map(str::to_owned);
+    let request_id = http_request_id(&response).map(str::to_owned);
     let mut first_byte = None;
     let mut last_byte = None;
     let mut received_bytes = 0_u64;
@@ -264,7 +329,7 @@ pub(crate) fn response_bytes_stream(
                 tracing::warn!(
                     event = "stream_failure", phase = "stream",
                     provider = %context.provider, model = %context.model,
-                    protocol = context.protocol.as_str(), stream = true,
+                    protocol = context.protocol.as_str(), stream = context.stream,
                     attempt = context.attempt, max_attempts = context.max_attempts, will_retry = false,
                     http_status = status, upstream_request_id = request_id.as_deref(),
                     elapsed_ms = now.duration_since(context.started).as_millis() as u64,

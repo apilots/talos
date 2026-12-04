@@ -2,7 +2,7 @@ use talos_error::{ErrorCode, TalosError};
 
 /// Map an upstream HTTP rejection without retaining its response body or URL.
 /// Provider credentials are server configuration, not the requesting user's identity.
-pub fn http_response_error(provider: &'static str, response: &reqwest::Response) -> TalosError {
+fn http_response_error(provider: &'static str, response: &reqwest::Response) -> TalosError {
     let status = response.status().as_u16();
     let (code, reason) = match status {
         401 | 403 => (
@@ -85,7 +85,7 @@ pub fn transport_error(operation: &'static str, error: reqwest::Error) -> TalosE
 }
 
 /// Return a bounded upstream correlation ID suitable for private diagnostics.
-pub fn http_request_id(response: &reqwest::Response) -> Option<&str> {
+pub(crate) fn http_request_id(response: &reqwest::Response) -> Option<&str> {
     ["x-request-id", "request-id", "x-ds-trace-id"]
         .into_iter()
         .find_map(|name| {
@@ -104,7 +104,7 @@ pub fn http_request_id(response: &reqwest::Response) -> Option<&str> {
 }
 
 /// Consume only a bounded rejection envelope. Arbitrary remote text is discarded.
-pub async fn http_rejection_error(
+pub(crate) async fn http_rejection_error(
     provider: &'static str,
     mut response: reqwest::Response,
 ) -> TalosError {
@@ -183,16 +183,4 @@ pub async fn http_rejection_error(
         error = error.context(format!("upstream_request_id={request_id}"));
     }
     error
-}
-
-/// Private request identity travels with a response, never in an upstream body.
-#[derive(Clone)]
-pub(crate) struct ModelRequestContext(pub String);
-
-pub(crate) fn response_context(response: &reqwest::Response) -> String {
-    response
-        .extensions()
-        .get::<ModelRequestContext>()
-        .map(|value| value.0.clone())
-        .unwrap_or_default()
 }

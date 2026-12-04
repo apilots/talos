@@ -4,11 +4,13 @@ use async_trait::async_trait;
 use reqwest::{header, Client};
 use std::time::Duration;
 use talos_error::TalosResult;
+use talos_llm_provider::http::{
+    ModelHttpContext, ModelHttpRequest, ModelHttpResponse, ProviderHttpClients,
+};
 use talos_llm_provider::{
-    protocols::responses as responses_protocol, read_model_response_json,
-    validate_inline_attachments, Attachment, AttachmentKind, AttachmentUsage, ChatRequest,
-    ChatResponse, ChatStream, LlmProtocol, LlmProvider, ModelBlockStream, ModelHttpContext,
-    ProviderHttpClients, ProviderHttpTimeouts, ReasoningEffort,
+    protocols::responses as responses_protocol, validate_inline_attachments, Attachment,
+    AttachmentKind, AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProtocol,
+    LlmProvider, ModelBlockStream, ProviderHttpTimeouts, ReasoningEffort,
 };
 use tracing::info;
 
@@ -177,28 +179,25 @@ impl OpenAIProvider {
     /// original error behavior; retries never replay emitted model/tool blocks.
     async fn send_request(
         &self,
-        mut request: talos_llm_provider::ModelHttpRequest<'_>,
-    ) -> TalosResult<reqwest::Response> {
+        mut request: ModelHttpRequest<'_>,
+    ) -> TalosResult<ModelHttpResponse> {
         let max_attempts = GATEWAY_RETRY_COUNT + 1;
         let mut attempt = 1;
         loop {
             let next = request.try_clone();
-            let mut retry = None;
-            let response = request
-                .send_attempt(attempt, max_attempts, |status| {
-                    retry = next
-                        .filter(|_| attempt < max_attempts && matches!(status.as_u16(), 502..=504));
-                    retry.is_some()
-                })
-                .await
-                .map_err(|error| {
-                    talos_llm_provider::transport_error("OpenAI HTTP request", error)
-                })?;
+            let (response, will_retry) = request
+                .send_attempt(
+                    attempt,
+                    max_attempts,
+                    |status| next.is_some() && matches!(status.as_u16(), 502..=504),
+                    "OpenAI HTTP request",
+                )
+                .await?;
             if response.status().is_success() {
                 return Ok(response);
             }
-            let Some(next) = retry else {
-                return Err(talos_llm_provider::http_rejection_error("OpenAI", response).await);
+            let Some(next) = next.filter(|_| will_retry) else {
+                return Err(response.rejection_error("OpenAI").await);
             };
             drop(response);
             tokio::time::sleep(GATEWAY_RETRY_DELAY).await;
@@ -209,9 +208,7 @@ impl OpenAIProvider {
 
     async fn send_responses(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
         let response = self.send_model_request(request, /*stream*/ false).await?;
-        let response = read_model_response_json(response).await.map_err(|error| {
-            talos_llm_provider::transport_error("OpenAI response decoding", error)
-        })?;
+        let response = response.json("OpenAI response decoding").await?;
         responses_protocol::official_chat_response(response)
     }
 
@@ -219,7 +216,7 @@ impl OpenAIProvider {
         &self,
         request: ChatRequest,
         stream: bool,
-    ) -> TalosResult<reqwest::Response> {
+    ) -> TalosResult<ModelHttpResponse> {
         self.validate_request_attachments(&request)?;
         let request_parameters = request.request_parameters.clone();
         let body = self.responses_request(request, stream.then_some(true))?;

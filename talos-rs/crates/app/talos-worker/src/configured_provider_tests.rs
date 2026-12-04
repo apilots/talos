@@ -298,6 +298,19 @@ async fn native_connections_report_request_body_and_idle_timeouts() {
         assert_eq!(fields["stream"], stream);
         assert_eq!(fields["failure"], "timeout");
         assert_eq!(fields["will_retry"], false);
+        assert_eq!(fields["connect_secs"], 1);
+        assert_eq!(
+            fields["response_secs"].as_u64(),
+            if stream { None } else { Some(1) }
+        );
+        assert_eq!(
+            fields["stream_idle_secs"].as_u64(),
+            if stream { Some(1) } else { None }
+        );
+        assert_eq!(
+            fields["stream_total_secs"].as_u64(),
+            if stream { Some(3) } else { None }
+        );
     }
     assert!(!raw.contains("127.0.0.1"));
     assert!(!raw.contains("loopback-only-key") && !raw.contains("loopback-only-prompt"));
@@ -332,6 +345,63 @@ async fn native_connections_log_rejections_without_replacing_typed_errors() {
         assert_eq!(fields["protocol"], protocol);
         assert_eq!(fields["http_status"], 400);
         assert_eq!(fields["will_retry"], false);
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn alternate_protocols_route_stream_diagnostics_with_wire_identity() {
+    let (log, _guard) = capture_model_http_log();
+    let cases = [
+        ("openrouter", "chat", "/v1/chat/completions"),
+        ("openrouter", "messages", "/v1/messages"),
+        ("custom-fixture", "responses", "/v1/responses"),
+        ("custom-fixture", "messages", "/v1/messages"),
+    ];
+    for (provider_name, protocol, path) in cases {
+        let (url, task) = serve_response(
+            "200 OK",
+            "text/event-stream",
+            Duration::ZERO,
+            vec![(Duration::from_secs(2), "{}")],
+        )
+        .await;
+        let config = if provider_name == "openrouter" {
+            native_config(provider_name, protocol, &url)
+        } else {
+            let mut config = Config::default();
+            config.llm = serde_json::from_value(serde_json::json!({
+                "provider": provider_name, "model": "model",
+                "custom_providers": {(provider_name): {"name": "Fixture", "base_url": url,
+                    "protocol": protocol, "models": [{"id": "model"}],
+                    "http_timeouts": {"connect_secs": 1, "response_secs": 1,
+                                      "stream_idle_secs": 1, "stream_total_secs": 3}}}
+            }))
+            .unwrap();
+            config
+        };
+        let provider = crate::create_llm_provider(&config).unwrap();
+        let mut stream = provider
+            .stream_model_blocks(ChatRequest::new_user("hello", "model"))
+            .await
+            .unwrap();
+        let error = stream.next().await.unwrap().unwrap_err();
+        assert_eq!(error.error_code(), talos_error::ErrorCode::Timeout);
+        assert!(error
+            .diagnostic_message()
+            .contains(&format!("provider={provider_name} model=model")));
+        // The request was sent through the selected wire protocol, not just labelled as such.
+        let (headers, body) = task.await.unwrap();
+        assert!(headers.starts_with(&format!("POST {path} ")));
+        assert_eq!(body["model"], "model");
+    }
+    let raw = std::fs::read_to_string(log.path()).unwrap();
+    let events = model_http_events(&raw);
+    assert_eq!(events.len(), cases.len(), "{raw}");
+    for (record, (provider, protocol, _)) in events.iter().zip(cases) {
+        assert_eq!(record["event"], "stream_failure");
+        assert_eq!(record["provider"], provider);
+        assert_eq!(record["protocol"], protocol);
+        assert_eq!(record["model"], "model");
     }
 }
 

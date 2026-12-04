@@ -3,11 +3,11 @@
 use async_trait::async_trait;
 use reqwest::{header, Client};
 use talos_error::{TalosError, TalosResult};
+use talos_llm_provider::http::{ModelHttpContext, ModelHttpResponse, ProviderHttpClients};
 use talos_llm_provider::{
-    protocols::messages as messages_protocol, read_model_response_json,
-    validate_inline_attachments, Attachment, AttachmentKind, AttachmentUsage, ChatRequest,
-    ChatResponse, ChatStream, LlmProtocol, LlmProvider, ModelBlockStream, ModelHttpContext,
-    PromptCacheSupport, ProviderHttpClients, ProviderHttpTimeouts, ReasoningEffort,
+    protocols::messages as messages_protocol, validate_inline_attachments, Attachment,
+    AttachmentKind, AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProtocol,
+    LlmProvider, ModelBlockStream, PromptCacheSupport, ProviderHttpTimeouts, ReasoningEffort,
 };
 use tracing::info;
 
@@ -211,9 +211,7 @@ impl AnthropicProvider {
 
     async fn send_chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
         let response = self.send_request(request, /*stream*/ false).await?;
-        let anthropic_resp = read_model_response_json(response)
-            .await
-            .map_err(|e| talos_llm_provider::transport_error("Anthropic response decoding", e))?;
+        let anthropic_resp = response.json("Anthropic response decoding").await?;
         messages_protocol::chat_response(anthropic_resp)
     }
 
@@ -221,7 +219,7 @@ impl AnthropicProvider {
         &self,
         request: ChatRequest,
         stream: bool,
-    ) -> TalosResult<reqwest::Response> {
+    ) -> TalosResult<ModelHttpResponse> {
         self.validate_request_attachments(&request)?;
         let request_parameters = request.request_parameters.clone();
         let anthropic_req = Self::build_request(request, stream.then_some(true))?;
@@ -245,7 +243,7 @@ impl AnthropicProvider {
             .await
             .map_err(|e| talos_llm_provider::transport_error("Anthropic HTTP request", e))?;
         if !response.status().is_success() {
-            return Err(talos_llm_provider::http_rejection_error("Anthropic", response).await);
+            return Err(response.rejection_error("Anthropic").await);
         }
         Ok(response)
     }

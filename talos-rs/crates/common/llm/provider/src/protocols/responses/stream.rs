@@ -1,4 +1,5 @@
 use super::{terminal, usage, ResponsesContract, ResponsesModelBlocks, ResponsesUsage};
+use crate::http::ModelHttpResponse;
 use crate::{
     ChatChunk, ChatStream, ModelBlockDelta, ModelBlockStream, ModelBlockStreamEvent, SseLineDecoder,
 };
@@ -12,13 +13,13 @@ mod content;
 
 use blocks::ResponseBlocks;
 
-pub fn stream(response: reqwest::Response, provider_name: impl Into<String>) -> ChatStream {
+pub fn stream(response: ModelHttpResponse, provider_name: impl Into<String>) -> ChatStream {
     stream_with_contract(response, provider_name, ResponsesContract::Compatible)
 }
 
 /// Projects the shared Responses stream onto the plain-text API.
 pub fn stream_with_contract(
-    response: reqwest::Response,
+    response: ModelHttpResponse,
     provider_name: impl Into<String>,
     contract: ResponsesContract,
 ) -> ChatStream {
@@ -60,7 +61,7 @@ pub fn stream_with_contract(
 }
 
 pub fn model_blocks(
-    response: reqwest::Response,
+    response: ModelHttpResponse,
     options: ResponsesModelBlocks,
 ) -> ModelBlockStream {
     model_blocks_with_contract(response, options, ResponsesContract::Compatible)
@@ -68,7 +69,7 @@ pub fn model_blocks(
 
 /// Decodes SSE into model blocks using the selected endpoint's termination contract.
 pub fn model_blocks_with_contract(
-    response: reqwest::Response,
+    response: ModelHttpResponse,
     options: ResponsesModelBlocks,
     contract: ResponsesContract,
 ) -> ModelBlockStream {
@@ -83,12 +84,12 @@ pub fn model_blocks_with_contract(
 }
 
 async fn decode_stream(
-    response: reqwest::Response,
+    response: ModelHttpResponse,
     options: ResponsesModelBlocks,
     contract: ResponsesContract,
     tx: &mpsc::Sender<TalosResult<ModelBlockStreamEvent>>,
 ) -> TalosResult<()> {
-    let request_context = crate::error::response_context(&response);
+    let request_context = response.request_context();
     let mut stream = crate::http::response_bytes_stream(response);
     let mut decoder = SseLineDecoder::new();
     let mut event_name = None;

@@ -1,8 +1,9 @@
 //! HTTP transport for explicitly configured wire protocols, without vendor routing.
 use std::collections::BTreeMap;
 
+use crate::http::{ModelHttpContext, ModelHttpResponse, ProviderHttpClients};
 use async_trait::async_trait;
-use reqwest::{header, Client, Response};
+use reqwest::{header, Client};
 use serde_json::Value;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{
@@ -12,9 +13,8 @@ use talos_types::{
 use crate::{
     has_boolean_thinking_control,
     protocols::{chat, messages, responses},
-    read_model_response_json, serialize_with_parameters, validate_inline_attachments, Attachment,
-    AttachmentKind, AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProvider,
-    ModelBlockStream, ModelHttpContext, ProviderHttpClients,
+    serialize_with_parameters, validate_inline_attachments, Attachment, AttachmentKind,
+    AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProvider, ModelBlockStream,
 };
 
 /// A custom connection whose only wire contract is its selected protocol.
@@ -211,7 +211,7 @@ impl ProtocolProvider {
         Ok((endpoint, body))
     }
 
-    async fn send(&self, request: ChatRequest, stream: bool) -> TalosResult<Response> {
+    async fn send(&self, request: ChatRequest, stream: bool) -> TalosResult<ModelHttpResponse> {
         let model = request.model.clone();
         let (endpoint, body) = self.body(request, stream)?;
         let context = ModelHttpContext {
@@ -220,7 +220,7 @@ impl ProtocolProvider {
             protocol: self.protocol,
             stream,
         };
-        let mut response = self
+        let response = self
             .clients
             .post_json(
                 format!("{}/{}", self.base_url.trim_end_matches('/'), endpoint),
@@ -235,19 +235,12 @@ impl ProtocolProvider {
                     .context(format!("provider={} model={model}", self.name))
             })?;
         if response.status().is_success() {
-            response
-                .extensions_mut()
-                .insert(crate::error::ModelRequestContext(format!(
-                    "provider={} model={model}",
-                    self.name
-                )));
             Ok(response)
         } else {
-            Err(
-                crate::error::http_rejection_error("Model protocol", response)
-                    .await
-                    .context(format!("provider={} model={model}", self.name)),
-            )
+            Err(response
+                .rejection_error("Model protocol")
+                .await
+                .context(format!("provider={} model={model}", self.name)))
         }
     }
 }
@@ -317,26 +310,20 @@ impl LlmProvider for ProtocolProvider {
         let response = self.send(request, false).await?;
         match self.protocol {
             LlmProtocol::Chat => chat::chat_response(
-                read_model_response_json::<chat::ChatCompletionResponse>(response)
-                    .await
-                    .map_err(|error| {
-                        crate::error::transport_error("Chat protocol response decoding", error)
-                    })?,
+                response
+                    .json::<chat::ChatCompletionResponse>("Chat protocol response decoding")
+                    .await?,
                 &self.name,
             ),
             LlmProtocol::Messages => messages::chat_response(
-                read_model_response_json::<messages::MessagesResponse>(response)
-                    .await
-                    .map_err(|error| {
-                        crate::error::transport_error("Messages protocol response decoding", error)
-                    })?,
+                response
+                    .json::<messages::MessagesResponse>("Messages protocol response decoding")
+                    .await?,
             ),
             LlmProtocol::Responses => Ok(responses::chat_response(
-                read_model_response_json::<responses::ResponsesResponse>(response)
-                    .await
-                    .map_err(|error| {
-                        crate::error::transport_error("Responses protocol response decoding", error)
-                    })?,
+                response
+                    .json::<responses::ResponsesResponse>("Responses protocol response decoding")
+                    .await?,
             )),
         }
     }
@@ -381,9 +368,6 @@ impl LlmProvider for ProtocolProvider {
 #[cfg(test)]
 #[path = "protocol_provider_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-use std::time::Duration;
 
 #[cfg(test)]
 #[path = "protocol_timeout_tests.rs"]

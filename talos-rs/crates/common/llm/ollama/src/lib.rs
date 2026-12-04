@@ -1,12 +1,12 @@
 //! Talos LLM Ollama provider.
 
 use async_trait::async_trait;
-use reqwest::{header, Client, Response};
+use reqwest::{header, Client};
 use talos_error::{TalosError, TalosResult};
+use talos_llm_provider::http::{ModelHttpContext, ModelHttpResponse, ProviderHttpClients};
 use talos_llm_provider::{
-    protocols::chat as chat_protocol, read_model_response_json, ChatRequest, ChatResponse,
-    ChatStream, LlmProtocol, LlmProvider, ModelBlockStream, ModelHttpContext, ProviderHttpClients,
-    ProviderHttpTimeouts, ReasoningEffort,
+    protocols::chat as chat_protocol, ChatRequest, ChatResponse, ChatStream, LlmProtocol,
+    LlmProvider, ModelBlockStream, ProviderHttpTimeouts, ReasoningEffort,
 };
 
 /// Ollama API configuration.
@@ -122,7 +122,7 @@ impl OllamaProvider {
         )
     }
 
-    async fn send(&self, request: ChatRequest, stream: bool) -> TalosResult<Response> {
+    async fn send(&self, request: ChatRequest, stream: bool) -> TalosResult<ModelHttpResponse> {
         self.validate_request_attachments(&request)?;
         let request_parameters = request.request_parameters.clone();
         let body = Self::build_request(request, stream)?;
@@ -147,7 +147,7 @@ impl OllamaProvider {
         if status.is_success() {
             return Ok(response);
         }
-        Err(talos_llm_provider::http_rejection_error("Ollama", response).await)
+        Err(response.rejection_error("Ollama").await)
     }
 }
 
@@ -163,11 +163,9 @@ impl LlmProvider for OllamaProvider {
 
     async fn chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
         let response = self.send(request, false).await?;
-        let response = read_model_response_json::<chat_protocol::ChatCompletionResponse>(response)
-            .await
-            .map_err(|error| {
-                talos_llm_provider::transport_error("Ollama Chat response parsing", error)
-            })?;
+        let response = response
+            .json::<chat_protocol::ChatCompletionResponse>("Ollama Chat response parsing")
+            .await?;
         chat_protocol::chat_response(response, "Ollama")
     }
 

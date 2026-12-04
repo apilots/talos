@@ -1,6 +1,7 @@
 use super::*;
-use crate::{ModelBlockStreamEvent, ProviderHttpTimeouts};
+use crate::{http::ProviderHttpClients, ModelBlockStreamEvent, ProviderHttpTimeouts};
 use serde_json::json;
+use std::time::Duration;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -183,13 +184,17 @@ async fn omitted_policy_uses_shared_deadlines_for_both_response_modes() {
     )
     .unwrap();
     for stream in [false, true] {
-        let (url, task) = server("200 OK", vec![(Duration::from_millis(30), "OK".into())]).await;
+        let (url, task) = server(
+            "200 OK",
+            vec![(Duration::from_millis(30), r#""OK""#.into())],
+        )
+        .await;
         let body = clients
             .post_json(
                 url,
                 reqwest::header::HeaderMap::new(),
                 &serde_json::json!({}),
-                crate::ModelHttpContext {
+                crate::http::ModelHttpContext {
                     provider: "mock",
                     model: "model",
                     protocol: LlmProtocol::Chat,
@@ -199,7 +204,7 @@ async fn omitted_policy_uses_shared_deadlines_for_both_response_modes() {
             .send()
             .await
             .unwrap()
-            .text()
+            .json::<String>("HTTP fixture")
             .await
             .unwrap();
         assert_eq!(body, "OK");
@@ -421,6 +426,13 @@ async fn model_http_classifies_connection_and_status_without_logging_json_decode
             .await
             .unwrap_err();
         assert_eq!(error.error_code(), expected);
+        if status == "200 OK" {
+            assert_eq!(
+                error.to_api_error().message,
+                "Chat protocol response decoding failed; technical details were withheld."
+            );
+            assert!(!error.diagnostic_message().contains("fixture-private-body"));
+        }
         task.await.unwrap();
     }
 

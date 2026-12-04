@@ -4,11 +4,11 @@ use crate::usage::BailianUsage;
 use async_trait::async_trait;
 use reqwest::{header, Client};
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_llm_provider::http::{ModelHttpContext, ModelHttpResponse, ProviderHttpClients};
 use talos_llm_provider::{
-    protocols::chat as chat_protocol, read_model_response_json, validate_inline_attachments,
-    Attachment, AttachmentKind, AttachmentUsage, ChatRequest, ChatResponse, ChatStream,
-    LlmProtocol, LlmProvider, ModelBlockStream, ModelHttpContext, PromptCacheSupport,
-    ProviderHttpClients, ProviderHttpTimeouts, ReasoningEffort,
+    protocols::chat as chat_protocol, validate_inline_attachments, Attachment, AttachmentKind,
+    AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProtocol, LlmProvider,
+    ModelBlockStream, PromptCacheSupport, ProviderHttpTimeouts, ReasoningEffort,
 };
 use tracing::info;
 
@@ -169,9 +169,7 @@ impl BailianProvider {
     async fn send_chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
         let response = self.send_request(request, /*stream*/ false).await?;
         let bailian_resp: chat_protocol::ChatCompletionResponse<BailianUsage> =
-            read_model_response_json(response)
-                .await
-                .map_err(|e| talos_llm_provider::transport_error("Bailian response decoding", e))?;
+            response.json("Bailian response decoding").await?;
 
         chat_protocol::chat_response_with_usage(bailian_resp, "Bailian", BailianUsage::into_usage)
     }
@@ -180,7 +178,7 @@ impl BailianProvider {
         &self,
         request: ChatRequest,
         stream: bool,
-    ) -> TalosResult<reqwest::Response> {
+    ) -> TalosResult<ModelHttpResponse> {
         self.validate_request_attachments(&request)?;
         let request_parameters = request.request_parameters.clone();
         let bailian_req = Self::build_request(request, stream)?;
@@ -206,7 +204,7 @@ impl BailianProvider {
             .map_err(|e| talos_llm_provider::transport_error("Bailian HTTP request", e))?;
 
         if !response.status().is_success() {
-            return Err(talos_llm_provider::http_rejection_error("Bailian", response).await);
+            return Err(response.rejection_error("Bailian").await);
         }
 
         Ok(response)
