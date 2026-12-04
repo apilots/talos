@@ -18,9 +18,9 @@ Coordinator
     +-- resolves Routed or Exact Agent bindings
     |
     v
-AgentRegistry
+Worker connection selected by the authorized Session binding
     |
-    +-- returns a registered AgentHarness
+    +-- forwards the Agent ID to the Worker
     |
     v
 AgentHarness
@@ -65,10 +65,10 @@ AgentDefinitionLoader
 Composition Root selects a ready AgentProvider from typed config
     |
     v
-AgentRegistry stores multiple AgentHarness registrations by Agent id
+Worker owns the local Agent definitions and Harnesses
     |
     v
-Router / Coordinator selects one registration for a Session or Turn
+Coordinator forwards the Session request to its Worker; Worker dispatches by Agent ID
 ```
 
 多个 Agent Definition 可以使用同一个 Provider 实现，同时具有不同 identity、Model、

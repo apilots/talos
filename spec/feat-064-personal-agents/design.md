@@ -48,8 +48,13 @@ not enter public product contracts.
 | --- | --- | --- |
 | Agent ID, name, instructions, Kernel execution settings | Worker configuration owner | Worker YAML `agent.agents[]` |
 | Avatar, initial model preference, management revision and timestamps | Product management owner | SQLite `agents`, keyed by user, Computer and Agent |
-| Worker assignment and definition summaries | Worker facts, projected once per Computer and Agent | SQLite `agent_definition_observations` through the registration / observation path |
+| Worker assignment and definition summaries | Worker facts, projected once per Computer and Agent | SQLite `agent_definition_observations` through Worker inventory synchronization |
 | Execution status, Sessions, history, approvals and output references | Worker execution owners | Existing canonical Talos storage |
+
+The Server enforces a single name for each managed Personal Agent across all
+Computers. It rejects a duplicate on create (including copy) before writing to
+the target Worker. Offline agents retain their names. Name checks are a management
+write concern; execution uses the immutable Agent reference.
 
 Agent ID is generated once on creation. AgentRef contains Computer ID and Agent
 ID and is checked against the authenticated caller. Name has one writable source
@@ -99,13 +104,10 @@ persistence and product metadata persistence. YAML and the product Store are not
 an atomic transaction: the result distinguishes success, rejection and incomplete
 metadata completion, retains the created ID/revision, and supports safe retry
 using existing request identity facilities. The UI does not orchestrate two writes
-or lock the whole editor behind a second-save state machine. Worker acknowledgement confirms definition persistence. The management operation
-then awaits the existing routing owner to refresh callable routes and updates its
-query projection before reporting complete. An unavailable routing refresh retains
-the created identity and returns an explicit incomplete result suitable for retry.
-Worker publishes only its internal executable view; it never calls an upstream
-management service. Registration, reconnect and configuration-change observations
-use the same routing/projection owner; there is no UI publication-ready gate.
+or lock the whole editor behind a second-save state machine. Worker acknowledgement confirms definition persistence. The management service refreshes
+the directory before reporting a coordinated save complete. A projection failure
+retains the created identity for retry. A definition change takes effect at the
+Worker independently of directory synchronization.
 
 The global list reads the management projection with Store filtering and cursor
 pagination. Reachability is overlaid from the existing authorized directory.
@@ -115,6 +117,17 @@ the existing synchronization owner. UI invalidates on relevant events and ordina
 refresh/reconnect; it does not depend on unconditional five-second polling.
 
 ## Execution, lifecycle and failure boundaries
+
+A Computer registers one Worker connection. The Server authorizes the caller
+and selects that connection using the Agent's Computer or the existing Session
+binding. It forwards the target Agent ID on the request. The Worker resolves the
+current local definition and invokes its bound Provider. Progress and completion
+return through the existing execution event and Session subscription paths.
+
+The management directory supplies Agent references to the UI. Its refresh does
+not publish an executable handle or reconnect a Worker. An explicit request can
+reach its Worker while directory synchronization is pending. Existing automatic
+placement for unbound chats can use deployment hints to choose a Computer.
 
 Definition state has one Worker authority; notifications signal changes without
 becoming the source for routing. Existing configuration concurrency controls own

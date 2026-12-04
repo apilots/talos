@@ -15,9 +15,9 @@ Coordinator
     +-- resolves Routed or Exact Agent bindings
     |
     v
-AgentRegistry
+Worker connection selected by the authorized Session binding
     |
-    +-- returns a registered AgentHarness
+    +-- forwards the Agent ID to the Worker
     |
     v
 AgentHarness
@@ -67,7 +67,7 @@ AgentDefinitionLoader
 Composition Root selects a ready AgentProvider from typed config
     |
     v
-AgentRegistry stores multiple AgentHarness registrations by Agent id
+Worker owns the local Agent definitions and Harnesses
     |
     v
 Router / Coordinator resolves the initial Session binding
