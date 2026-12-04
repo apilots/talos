@@ -4,7 +4,7 @@ Status: archived
 The current error model is authoritative for implemented APIs and ownership.
 Owner: Talos error, logging, gateway, SDK, and presentation boundaries.
 Baseline: repository inspected on 2026-09-06.
-Related: [current error model](../../../docs/architecture/ERROR_MODEL.md).
+Related: [current error model](../../../../docs/development/DEVELOPMENT.md#error-handling).
 
 ## 1. Decision and scope
 
@@ -514,8 +514,7 @@ public message text; apply reviewed disclosure rules to legacy diagnostic text.
 Record any deliberate changes. Do not recapture or invent missing historical
 stacks. Legacy decoding, if required, belongs only in that migration, not live
 service/SDK fallback paths. Migration failure leaves the old data recoverable and
-fails visibly before normal service begins. Rollback must account for the data
-shape change; reverting binaries alone is not a safe rollback plan.
+fails visibly before normal service begins.
 
 The confirmed database surface is `agent_events.payload_json`, owned by
 `talos-store` session/agent_execution. Use the existing database migration lane
@@ -529,12 +528,9 @@ sequence for product notices in that same table. It preserves the sqlite_sequenc
 high-water even after event deletion and restores all Session cleanup targets.
 Both migrations are part of coordinated protocol 0.4 deployment; raw event
 consumers migrate to the tagged Agent/SystemNotice envelope and history notices.
-The release procedure must require a verified, access-controlled, consistent
-database backup before migration and restore it with the matching old binary for
-rollback. Restoring the backup loses writes after its recovery point.
-Disclosure sanitization can be irreversible; do not claim a reverse
-JSON rewrite recovers the original text. Test interruption, restart, malformed
-legacy records, and backup restoration before enabling strict new decoding.
+See [Data upgrades](../../../../deploy/README.md#data-upgrades) for the deployment
+procedure. Test interruption, restart and malformed legacy records before
+enabling strict decoding.
 
 Audit raw-event consumers, subagent summaries, recovery, CLI behavior, IPC, and
 plugin/MCP status payloads as integration surfaces even if marked experimental.

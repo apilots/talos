@@ -40,22 +40,10 @@ before production use.
 For Kubernetes, use the [namespaced deployment guide](kubernetes/README.md)
 for Server, manually registered Worker, managed Talo and the local k3d profile.
 
-Start the Docker Compose example after setting a provider key in its `.env`:
-
-```bash
-cd deploy/docker/talos-server
-cp .env.example .env
-docker compose up -d
-curl http://127.0.0.1:8080/health
-```
-
-Before using the example, select an image version matching your SDK/UI and data
-format. The Compose sample's pinned release is not a promise that every current
-source-tree capability exists in that image.
-
-For Computer registration and RPC at `agent.talos.love`, use the
+Start with the [basic Server Compose profile](docker/talos-server/README.md#basic-webapi-profile).
+Select a published image compatible with your SDK, UI and data. For the public
+Agent registration and RPC endpoint, use the
 [Docker production profile](TALOS_CLOUD_DEPLOY.md#docker-production-on-talos-host).
-The general example above serves Web and HTTP API on loopback.
 
 ## Computer identity, transport and configuration access
 
@@ -100,16 +88,26 @@ cleanup. Unknown CreateNode outcomes retain the recovery barrier and use the
 existing owned-UUID recovery flow; known identities automatically register on
 restart without provisioning another Computer or rotating their credentials.
 
-## Data upgrades and rollback
+## Data upgrades
 
-Protocol 0.4 changes errors, Timeline payloads and history notices. Upgrade the
-server, SDKs, Web, Desktop and raw-event consumers together; HTTP integrations
-also need coordinated deployment. A successful health check is not protocol parity.
-Before migration, stop writers and make a verified, access-controlled consistent
-SQLite backup, retaining matching binaries/configuration and required Workspace
-sources/Provider artifacts. Rollback restores the old backup and binaries and
-loses later writes; binary-only rollback is unsafe. The authoritative migration
-details are in [Error contract](../docs/architecture/ERROR_MODEL.md#upgrade-and-rollback).
+Protocol 0.4 changes error envelopes, failed-Turn retry metadata, tagged
+Timeline payloads and history notices. Upgrade the backend, SDKs, Web, Desktop,
+TUI and external HTTP/raw-event consumers together. The handshake checks
+protocol version. TUI GatewayClient implementations use
+`subscribe_session_events` for queue updates and notices.
+
+The [error migration](../conf/migrations/sqlite/202609060001_unified_error.sql)
+updates canonical events, preserves identity and retry metadata, and replaces
+legacy internal diagnostics with a reviewed public message. The
+[notice migration](../conf/migrations/sqlite/202609060002_timeline_notices.sql)
+preserves event IDs and cursor high water while adding independent product
+notices. SQLx records completion only after each migration commits. Malformed
+legacy payloads abort the transaction. Current History reads canonical events.
+
+Before migration, stop writers and verify a consistent SQLite backup with
+restricted access. Include required Workspace sources and Provider artifacts
+in the upgrade preflight. See the
+[migration tests](../talos-rs/crates/orchestration/store/src/error_migration_tests.rs).
 
 The 0.1.8 repair is part of the SQLite startup upgrade and covers the legacy
 Timeline tables, Provider JSONL artifacts, and `MEMORY.md` documents as one

@@ -70,7 +70,7 @@ main 整体合入。需要共享修复时 cherry-pick 对应提交。
 共享校验器拒绝准备提交之后的非 fix 提交；提交分类只是守卫，review 仍须判断内容
 是否偷偷引入新特性。
 
-候选阶段通过现有 `scripts/generate-release-notes.sh`，从前一已发布 tag 到精确候选 SHA 生成英文 Notes。保持脚本的提交分类和标准内容；本地审阅文件、tag 注释和公开 Release 正文使用相同字节。通用升级/回滚说明放在部署文档。
+候选阶段通过现有 `scripts/generate-release-notes.sh`，从前一已发布 tag 到精确候选 SHA 生成英文 Notes。保持脚本的提交分类和标准内容；本地审阅文件、tag 注释和公开 Release 正文使用相同字节。通用升级说明见部署文档。
 
 ```bash
 ./release.sh 0.1.10 --dry-run --yes
@@ -133,4 +133,4 @@ macOS Intel 构建与原生安装 CI 已停用。
 保留 tag 的提交历史。发生版本冲突时保留 main 的开发版本。
 新版本成为 latest 时，更新 Docker 默认镜像。如果 main 尚未切下一版本，再用独立提交进入开发周期。
 已发布 tag 始终不变。协议和数据升级还需执行
-[部署文档](../../deploy/README_zh.md#数据升级与回滚)中的流程。
+[部署文档](../../deploy/README.md#data-upgrades)中的流程。

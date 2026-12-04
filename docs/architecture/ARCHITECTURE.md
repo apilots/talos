@@ -229,8 +229,8 @@ Failure -> Evidence -> Proposed change -> Review -> Apply -> Regression
 A future completion gate must identify criteria, evidence and artifact versions,
 including not-run/failed/not-applicable outcomes. Prefer deterministic checks.
 `TurnCompleted` today means execution completed, not acceptance passed. Changes
-to guidance or security policy require explicit review and rollback semantics;
-ordinary memory reflection does not grant permission to modify those policies.
+to guidance or security policy require explicit review and a defined failure path.
+Memory reflection updates its own memory scopes.
 
 ## Detailed documents
 
@@ -238,5 +238,5 @@ ordinary memory reflection does not grant permission to modify those policies.
 - [Domain model and scope](DOMAIN_MODEL.md)
 - [Memory architecture](MEMORY_ARCHITECTURE.md)
 - [Client architecture](CLIENT_ARCHITECTURE.md)
-- [Error model](ERROR_MODEL.md)
+- [Error handling](../development/DEVELOPMENT.md#error-handling)
 - [Rust workspace modules](../reference/RUST_MODULES.md)

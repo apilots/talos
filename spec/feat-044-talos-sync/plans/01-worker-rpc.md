@@ -1,6 +1,6 @@
 # 阶段1：统一Worker RPC与调用者边界
 
-Status: Complete（基线实现）；本轮开关/公开SDK接入及一次联合验收以根PLAN为准。
+Status: Complete（基线实现）。联合验收见[同步验收](../verification.md)。
 
 | 子阶段 | 动作 | 成功标准 | 状态 |
 | --- | --- | --- | --- |

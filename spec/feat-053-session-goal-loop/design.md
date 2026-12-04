@@ -109,8 +109,6 @@ Web / Desktop 导航增加 Automation 入口：显示自己的 Session Goal / Lo
 - 内置 Job 显示名称、来源、所属电脑执行实例、原配置日程 / 时区、下次时间、最近已观察结果和可用操作；提供暂停 / 恢复，只有明确声明支持的 Job 显示“执行一次”。仅返回当前 owner 有权管理的实例，不因连接同一 Server 而获得其他电脑的控制权。
 - 内置 Job 不可删除、改写为 prompt 或在本页编辑 cron。暂停只停止后续自动触发，不中断已运行回调；暂停与正在运行分开展示。
 
-局部草图：[交互预览](../../design/goal-loop/index.html)、[设计说明](../../design/goal-loop/README.md)。`design/` 按仓库规则为本地 ignored 评审材料，不是随产品发布的页面；无关界面仅使用占位横线。
-
 ## 4. 业务流程
 
 ### 4.1 Loop：创建、等待、执行、结束
@@ -270,7 +268,7 @@ flowchart LR
 | [Web 命令建议](../../talos-app/web/src/features/chat/components/composer-input/composer-suggestions.ts)、[TUI 建议](../../talos-rs/apps/tui/src/types.rs) / [执行](../../talos-rs/apps/tui/src/commands.rs) | Goal / Loop 命令描述、管理语法与 Activate 的 mode / 原 prompt 共用 common/types 合同，经 SDK 供客户端使用；前端只适配建议与输入，不解析周期，模型按 prompt 选择调度后由 Tool / Service 校验类型化参数，不改造其他既有 slash 命令 |
 | [ToolRegistry](../../talos-rs/crates/action/tools/src/registry.rs)、[ToolContext](../../talos-rs/crates/action/tools/src/context.rs) | 只保留一个共享 automation 工具，复用类型化调用 / 结果与 policy，沿现有 AgentControl 类似的组合方式新增受限 AutomationControl 端口到 Service，不让 action crate 直接依赖 orchestration Service，不新增 Skill 结果协议 |
 | [TalosService](../../talos-rs/crates/orchestration/service/src/service/facade.rs)、[资源访问](../../talos-rs/crates/orchestration/service/src/access/service.rs) | 增加薄业务能力，拥有授权、目标操作、到点选择与续跑决策；不增加另一套 Agent manager |
-| [Turn 准入](../../talos-rs/crates/orchestration/store/src/session/agent_execution/admission.rs) | 扩展类型化自动来源，复用持久准入、命令幂等与 Session 执行所有权；所有发起路径共用一个串行边界 |
+| [Turn 准入](../../talos-rs/crates/orchestration/service/src/turn/agent_execution.rs) | 扩展类型化自动来源，复用持久准入、命令幂等与 Session 执行所有权；所有发起路径共用一个串行边界 |
 | [消息队列](../../talos-rs/crates/orchestration/service/src/message_queue/service.rs)、[命令转发](../../talos-rs/crates/orchestration/service/src/service/message_queue.rs)、[空闲派发](../../talos-rs/crates/orchestration/service/src/turn/service/message_queue.rs) | 保留 process-local 生命周期与原 reserve / commit / release、转发和准入；仅新增类型化来源、User 优先、人工组内调序 / Loop 只读策略。User 与 Loop 共享唯一队列，不改造全量人工队列持久化 |
 | [完成效果](../../talos-rs/crates/orchestration/service/src/turn/service/completion.rs) | 回调也会收到等待用户的 settlement；waiting 不触发新 Turn，已提交 terminal fact 可驱动 Goal 检查 / Loop 结算。Automation 结算出错沿原 warning 报告，不阻断原 Turn 后续用量清理与 User 队列派发。Goal 也在已确认 Session 可用空闲时检查；注册 Turn 不作为业务首轮结算或完成，已知同一执行身份的重复结果沿原准入防重 |
 | [执行指标](../../talos-rs/crates/orchestration/agent-api/src/event.rs)、Timeline / History | 复用真实指标、过程、失败与取消；添加来源投影，不复制一份 transcript 或独立 Run 结果 |
@@ -278,7 +276,7 @@ flowchart LR
 
 Job 暂停控制由 `orchestration/store` 所属 automation 模块持久保存，Service 读取后交给 infra 调度器；infra 不直接依赖业务数据库。Job ID / 回调 / cron 仍来自原应用代码和配置，只新增暂停控制，不建 JobRun 历史表或通用注册中心。每个实际执行实例仍保留一个原生 Job owner，管理命令路由到该 owner，不实例化第二份回调或建设跨 Server 租约平台。
 
-现有两个 Job 仍是应用实例全局回调，尚非按电脑隔离；本期以 [Computer 归属访问](../../talos-rs/crates/orchestration/service/src/agent_node/computers.rs) 与 [本机 owner 校验](../../talos-rs/crates/app/talos-base/src/application_sync_computers.rs) 为适配基础，按 owner 实际可管理的当前执行实例投影。本机独占实例可管理其原生 Job；共享 Server 回调若影响其他电脑 / 用户，须先收窄实际作用域或确认完整实例归属，不能只贴 node ID 就授予该电脑 owner 全局控制权。
+现有两个 Job 仍是应用实例全局回调，尚非按电脑隔离；本期以 [Computer 归属访问](../../talos-rs/crates/orchestration/service/src/agent_node/product_access.rs) 与 [本机 owner 校验](../../talos-rs/crates/app/talos-base/src/application_sync_computers.rs) 为适配基础，按 owner 实际可管理的当前执行实例投影。本机独占实例可管理其原生 Job；共享 Server 回调若影响其他电脑 / 用户，须先收窄实际作用域或确认完整实例归属，不能只贴 node ID 就授予该电脑 owner 全局控制权。
 
 Loop 与 Goal 分别拥有自己的业务状态，同一 Session 互斥使用；动态 Loop 的下一次决定复用原结算点提交，不增加独立 evaluator。不把 Goal 塞进 cron，也不把 Loop 定义为“无限 Goal”。共用现有准入和结算点，不建设通用事件总线、规则引擎或 Hook 平台。
 

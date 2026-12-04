@@ -1,24 +1,29 @@
 # Public API conventions
 
-Use when changing public DTOs, wire contracts, or integration behavior. Apply the wire rules to the current App Server protocol; other public APIs still require the compatibility review below.
-
-## Domain objects and extensions
-
-- Name types for domain concepts rather than vague `Item`, `Details`, or `Content` containers. Shared fields belong on the main object and variant-specific fields on typed variants.
-- Public fields need reachable management paths; mark intentionally incomplete fields reserved or experimental.
+Use typed domain objects with reachable management paths. Keep shared fields on
+the owning object and variant fields on typed variants. Mark experimental
+surface in the schema and verify it at runtime.
 
 ## App Server and JSON-RPC
 
-- Add API surface only to the current major protocol version. Export its request, response, and notification types into the corresponding TypeScript/schema namespace.
-- Name DTOs by their owning boundary: Service/Gateway/SDK use `*Request` / `*Response`; JSON-RPC uses `*Params` / `*Response` / `*Notification`; Coordinator, AgentHarness, AgentProvider, and AgentSession SPI use `*Params` / `*Result`. Do not duplicate the same semantic object under multiple suffixes; rename it when ownership changes instead of retaining alias pairs.
-- Method names use singular `<resource>/<method>`, such as `thread/read` or `app/list`.
-- Wire fields and enum strings use `camelCase`. A configuration API may mirror `snake_case` config keys with an explicit explanation. Keep Rust serde and TypeScript renames and tagged-union tags identical and explicit.
-- Use `String` IDs at API boundaries and parse internally. Timestamps are integer Unix seconds (`i64`) with Rust field names ending in `*_at`, such as `created_at`.
-- Current-version optional payload fields must not use `skip_serializing_if = "Option::is_none"`. A client request with empty params may explicitly use `Option<()>`.
-- Define optional versus nullable semantics for each optional client request field. Use `Option<Vec<T>>` or `Option<HashMap<K, V>>` for optional collections; do not conflate omitted and empty values through `serde(default)`.
-- For request booleans whose omission means false, prefer `#[serde(default, skip_serializing_if = "std::ops::Not::not")]` over `Option<bool>`.
-- Mark experimental APIs explicitly; field-level experiments must be inspectable by schema/runtime checks.
-- New list methods default to cursor pagination: request `cursor` and `limit`, response `data` and `next_cursor`.
+- Extend the current major protocol. Use singular `<resource>/<method>` names.
+  Keep wire names and tags in camelCase. Configuration APIs may mirror documented
+  snake_case configuration keys.
+- Name types for their owner. Service, Gateway and SDK use `Request`/`Response`.
+  JSON-RPC uses `Params`/`Response`/`Notification`. Execution SPI uses
+  `Params`/`Result`. Share one definition for each semantic object.
+- Use string IDs at the boundary and integer Unix-second timestamps. Rust
+  timestamp fields use the `*_at` suffix.
+- Preserve the distinction between omitted, null and empty values. Current
+  optional payload fields serialize as null when unset. An empty request may
+  use `Option<()>`. For request flags that default to false, use a bool with a
+  serde default and omit false if appropriate.
+- Use cursor pagination for new list methods. Inputs are `cursor` and `limit`.
+  Outputs are `data` and `nextCursor` on the wire.
+
+The [schema fixture tests](../../talos-rs/crates/gateway/app-protocol/src/schema_tests.rs)
+check generated JSON Schema and TypeScript against Rust. Run the
+[owning generators](DEVELOPMENT.md#generated-artifacts) after changing a wire type.
 
 ## Worker registration
 
@@ -31,16 +36,16 @@ Database migrations handle persisted state during upgrade.
 
 ## Model reasoning effort
 
-Upgrade clients and Workers together before selecting Max. Provider aliases do not imply an independently advertised product level.
+Upgrade clients and Workers together before selecting Max. Provider aliases
+reuse the advertised reasoning option.
 
 ## Compatibility review
 
-- When public objects or behavior change, inspect affected app-server, JSON-RPC, HTTP, SDK, CLI, configuration, session recovery, raw events, frontend/TUI events, and plugin integrations. Widen the review for shared-layer changes; experimental APIs with external callers still require compatibility review.
-- Explain compatibility effects of removed/renamed fields, defaults, error codes, notification order, and state transitions. Update affected docs, README files, schemas, and examples with API behavior changes.
-
-Run the owning generators and update build inputs as described in [Generated artifacts](DEVELOPMENT.md#generated-artifacts).
-
+Review affected callers and replay paths for changes to fields, defaults, errors,
+ordering and state transitions. Test the value across each changed boundary.
+For errors, see [Error handling](DEVELOPMENT.md#error-handling).
 
 ## Execution capture capacity
 
-Upgrade Workers and execution-history consumers together before transferring captures above the former 256 KiB boundary.
+Upgrade Workers and execution-history consumers together before transferring
+captures above the former 256 KiB boundary.

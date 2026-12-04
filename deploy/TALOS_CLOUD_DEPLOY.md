@@ -198,7 +198,7 @@ Both Compose profiles use `TALOS_SERVER_IMAGE` and `TALOS_SERVER_VERSION` from
 this deployment file. Change the version field to select another published release.
 
 Use the sample only as a new/reviewed configuration. Existing databases require
-the coordinated backup/upgrade procedure in [deployment guidance](README.md#data-upgrades-and-rollback).
+the coordinated backup/upgrade procedure in [deployment guidance](README.md#data-upgrades).
 The runtime derives SQLite paths from `TALOS_HOME`; do not add
 `storage.connection_string` or `logging.file` overrides.
 
@@ -333,7 +333,7 @@ flows for deployment-file naming changes.
    expand provider secrets.
 4. **Stop here without deployment authorization.** Later, stop writers for this
    Talos service, take a consistent access-controlled backup of its entire home,
-   and verify that the backup restores in isolation with the original image.
+   and verify the backup against the original image in isolation.
    A live filesystem copy of SQLite/WAL is not a verified consistent backup.
 5. During that later window, install only the reviewed files for this service,
    preserve the external volume, and start the selected version with the same Compose
@@ -342,11 +342,6 @@ flows for deployment-file naming changes.
 6. Run the acceptance checklist below before declaring launch complete. Do not
    clear a stale history cursor, edit SQL, move a release tag or fall back to
    another Computer to make a check pass.
-
-For rollback, stop writers and restore the **matching old home backup, config and
-old image digest together**. Binary-only rollback after migration is unsafe;
-restoring a backup loses later writes. Record that cutoff. Retain the failed
-upgrade's data separately for investigation. Never restore over a live writer.
 
 ### Acceptance and launch gates
 

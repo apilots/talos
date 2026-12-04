@@ -96,7 +96,7 @@ The candidate generates English Notes with the existing
 `scripts/generate-release-notes.sh`, from the preceding published tag to the exact
 candidate SHA. Keep its commit-type sections and standard content. The same bytes
 become the local reviewed file, annotated tag and public Release body. Generic
-upgrade/rollback instructions belong in deployment documentation.
+upgrade instructions belong in deployment documentation.
 
 ```bash
 ./release.sh 0.1.10 --dry-run --yes
@@ -239,7 +239,7 @@ After successful publication, archive the exact tag Notes in
 version conflicts. Update Docker defaults when the new release becomes latest.
 If main has not advanced yet, start the next development version in a separate
 commit. Keep the released tag immutable.
-Protocol/data upgrades also follow [Deployment](../../deploy/README.md#data-upgrades-and-rollback).
+Protocol/data upgrades also follow [Deployment](../../deploy/README.md#data-upgrades).
 
 ## Official contributor update notification
 

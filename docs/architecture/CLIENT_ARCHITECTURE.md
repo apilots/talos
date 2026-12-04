@@ -235,16 +235,15 @@ is retained by LiveTurnProjection only as presentation metadata for the complete
 Turn cache; it never enters Agent messages or Provider continuation. UI projections are
 bounded app-owned presentation state, not SDK or database truth.
 
-Decode untrusted errors once at ingress. HTTP authentication responses also
-unwrap the application envelope; a successful HTTP status alone is not a domain
-response. Health uses its own documented shape. Electron main returns plain
-envelopes, preload forwards them, and the renderer reconstructs typed errors.
-Connection failure during bootstrap is not proof of logout.
+HTTP authentication responses unwrap the application envelope. Health has a
+separate response shape. Keep a valid identity when the bootstrap connection
+fails, and share concurrent initialization through one handshake.
 
-Keep errors structured in UI/terminal state and translate at render time through
-the existing presenter. Branch on codes/typed parameters, never English sentences.
-Show failed Turns even without assistant text. Public error disclosure, report
-ownership and protocol 0.4 migration are defined by [Error contract](ERROR_MODEL.md).
+Typed prompt warnings stay in their original Turn activity position. Web
+localizes both live and replayed descriptors, and CLI/TUI use the reviewed
+English message. Persisted plain text remains text. Deploy the backend and
+clients together when adding a notice content variant. See [Error handling](../development/DEVELOPMENT.md#error-handling)
+for public projection, ingress validation and reporting ownership.
 
 Desktop and Web settings follow ownership of the selected Computer. The central
 Server's embedded Worker is claimed by its first administrator as a personal
