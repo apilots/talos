@@ -123,9 +123,9 @@ def inspect_registry(
         current = seen.get(spec_id)
         if original.parts[0] == "archive" and spec_id in rows:
             errors.append(f"Retired spec ID returned to active use: {spec_id}")
-        if current is None or current == original:
-            continue
-        if original.parts[0] == "archive" or current.name != original.name:
+        if current is None:
+            errors.append(f"Missing allocated spec directory for {spec_id}")
+        elif current != original and (original.parts[0] == "archive" or current.name != original.name):
             errors.append(f"Changed spec directory for {spec_id}")
 
     for spec_id, owner in sorted(baseline.reservations.items()):

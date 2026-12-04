@@ -124,6 +124,20 @@ class RegistryTests(unittest.TestCase):
         )
         self.assertIn("Changed reservation owner for feat-002", errors)
 
+    def test_rejects_replacing_an_active_design_with_a_reservation(self):
+        (self.root / self.name / "design.md").unlink()
+        (self.root / self.name).rmdir()
+        self.registry = self.registry.replace(
+            "| feat-001 | [Example](feat-001-test/design.md) | active |\n"
+            "## Reserved IDs\n",
+            "## Reserved IDs\n| feat-001 | Replacement | Reserved |\n",
+        )
+        (self.root / "REGISTRY.md").write_text(self.registry)
+        _, errors = inspect_registry(
+            self.root, RegistryBaseline(directories={"feat-001": Path(self.name)})
+        )
+        self.assertIn("Missing allocated spec directory for feat-001", errors)
+
     def test_accepts_archiving_without_reallocating(self):
         archive = self.root / "archive/2026"
         archive.mkdir(parents=True)
