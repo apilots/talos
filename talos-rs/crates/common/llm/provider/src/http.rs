@@ -1,17 +1,26 @@
-//! HTTP deadlines and stream diagnostics shared by model connections.
+//! HTTP deadlines and per-attempt diagnostics shared by model connections.
+//! These warnings include retried attempts and byte/timing telemetry. They
+//! complement the handling owner's terminal error reporting.
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
-use reqwest::{Client, ClientBuilder};
-use talos_error::{TalosError, TalosResult};
+use reqwest::{
+    header::HeaderMap, Client, ClientBuilder, IntoUrl, RequestBuilder, Response, StatusCode,
+};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use talos_error::{ErrorCode, TalosError, TalosResult};
+
+use crate::error::{http_rejection_error, http_request_id, transport_error};
+use talos_types::LlmProtocol;
 pub use talos_types::ProviderHttpTimeouts;
 
 /// HTTP clients selected by response mode, independently of the model API dialect.
 pub struct ProviderHttpClients {
     response: Client,
     stream: Client,
-    pub(crate) timeouts: ProviderHttpTimeouts,
+    timeouts: ProviderHttpTimeouts,
 }
 
 impl ProviderHttpClients {
@@ -51,53 +60,272 @@ impl ProviderHttpClients {
         })
     }
 
-    pub fn for_request(&self, stream: bool) -> &Client {
-        if stream {
+    /// Build a JSON model request using the client for its response mode.
+    /// The adapter supplies the final wire identity and retains protocol/error policy.
+    pub fn post_json<'a>(
+        &'a self,
+        url: impl IntoUrl,
+        headers: HeaderMap,
+        body: &Value,
+        context: ModelHttpContext<'a>,
+    ) -> ModelHttpRequest<'a> {
+        let client = if context.stream {
             &self.stream
         } else {
             &self.response
+        };
+        ModelHttpRequest {
+            request: client.post(url).headers(headers).json(body),
+            context,
+            timeouts: &self.timeouts,
         }
-    }
-
-    /// Attach diagnostics to a successful streaming response immediately after headers arrive.
-    /// Use the model and wire protocol sent upstream and the instant just before sending.
-    /// The shared response reader observes progress without changing deadlines or parsing.
-    pub fn attach_stream_diagnostics(
-        &self,
-        response: &mut reqwest::Response,
-        provider: &str,
-        model: &str,
-        protocol: &'static str,
-        started: Instant,
-    ) {
-        response.extensions_mut().insert(StreamDiagnostics {
-            provider: provider.to_owned(),
-            model: model.to_owned(),
-            protocol,
-            started,
-            headers_received: Instant::now(),
-            timeouts: self.timeouts.clone(),
-        });
     }
 }
 
-#[derive(Clone)]
-struct StreamDiagnostics {
+/// Safe diagnostic identity taken from the outgoing model request.
+#[derive(Clone, Copy)]
+pub struct ModelHttpContext<'a> {
+    pub provider: &'a str,
+    pub model: &'a str,
+    pub protocol: LlmProtocol,
+    pub stream: bool,
+}
+
+/// A prepared model request whose send always records HTTP failure diagnostics.
+pub struct ModelHttpRequest<'a> {
+    request: RequestBuilder,
+    context: ModelHttpContext<'a>,
+    timeouts: &'a ProviderHttpTimeouts,
+}
+
+impl ModelHttpRequest<'_> {
+    /// Clone the prepared wire request for an adapter that already supports retries.
+    pub fn try_clone(&self) -> Option<Self> {
+        Some(Self {
+            request: self.request.try_clone()?,
+            context: self.context,
+            timeouts: self.timeouts,
+        })
+    }
+
+    /// Send once. Non-success status and decoding remain the adapter's choice.
+    pub async fn send(self) -> Result<ModelHttpResponse, reqwest::Error> {
+        self.execute(1, 1, |_| false)
+            .await
+            .map(|(response, _)| response)
+    }
+
+    /// Send one attempt and report whether the adapter elected to retry a
+    /// rejected response. This never retries transport errors or consumes the body.
+    pub async fn send_attempt(
+        self,
+        attempt: u32,
+        max_attempts: u32,
+        should_retry: impl FnOnce(StatusCode) -> bool,
+        operation: &'static str,
+    ) -> TalosResult<(ModelHttpResponse, bool)> {
+        if !(1..=max_attempts).contains(&attempt) {
+            return Err(TalosError::internal("Invalid model HTTP attempt."));
+        }
+        self.execute(attempt, max_attempts, should_retry)
+            .await
+            .map_err(|error| transport_error(operation, error))
+    }
+
+    async fn execute(
+        self,
+        attempt: u32,
+        max_attempts: u32,
+        should_retry: impl FnOnce(StatusCode) -> bool,
+    ) -> Result<(ModelHttpResponse, bool), reqwest::Error> {
+        let ModelHttpContext {
+            provider,
+            model,
+            protocol,
+            stream,
+        } = self.context;
+        let timeouts = self.timeouts;
+        let started = Instant::now();
+        let response = self.request.send().await.inspect_err(|error| {
+            if error.is_builder() {
+                return;
+            }
+            tracing::warn!(
+                event = "transport_failure",
+                phase = "send",
+                provider,
+                model,
+                protocol = protocol.as_str(),
+                stream,
+                attempt,
+                max_attempts,
+                will_retry = false,
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                failure = transport_failure(error),
+                is_connect = error.is_connect(),
+                connect_secs = timeouts.connect_secs,
+                response_secs = (!stream).then_some(timeouts.response_secs),
+                stream_idle_secs = stream.then_some(timeouts.stream_idle_secs),
+                stream_total_secs = stream.then_some(timeouts.stream_total_secs),
+                "Model HTTP request failed without a response"
+            );
+        })?;
+        let headers_received = Instant::now();
+        let status = response.status();
+        let mut will_retry = false;
+        let diagnostics = if status.is_success() {
+            Some(ResponseDiagnostics {
+                provider: provider.to_owned(),
+                model: model.to_owned(),
+                protocol,
+                stream,
+                started,
+                headers_received,
+                timeouts: timeouts.clone(),
+                attempt,
+                max_attempts,
+            })
+        } else {
+            will_retry = attempt < max_attempts && should_retry(status);
+            tracing::warn!(
+                event = "http_rejection",
+                provider,
+                model,
+                protocol = protocol.as_str(),
+                stream,
+                attempt,
+                max_attempts,
+                will_retry,
+                elapsed_ms = headers_received.duration_since(started).as_millis() as u64,
+                http_status = status.as_u16(),
+                upstream_request_id = http_request_id(&response),
+                "Model HTTP request rejected"
+            );
+            None
+        };
+        Ok((
+            ModelHttpResponse {
+                response,
+                diagnostics,
+            },
+            will_retry,
+        ))
+    }
+}
+
+struct ResponseDiagnostics {
     provider: String,
     model: String,
-    protocol: &'static str,
+    protocol: LlmProtocol,
+    stream: bool,
     started: Instant,
     headers_received: Instant,
     timeouts: ProviderHttpTimeouts,
+    attempt: u32,
+    max_attempts: u32,
+}
+
+impl ResponseDiagnostics {
+    fn request_context(&self) -> String {
+        format!("provider={} model={}", self.provider, self.model)
+    }
+}
+
+/// The model transport's response. Consume it as JSON, through a protocol
+/// stream decoder, or as an HTTP rejection; no raw response escapes the module.
+pub struct ModelHttpResponse {
+    response: Response,
+    diagnostics: Option<ResponseDiagnostics>,
+}
+
+impl ModelHttpResponse {
+    pub fn status(&self) -> StatusCode {
+        self.response.status()
+    }
+
+    /// The adapter decides when a non-success response is terminal.
+    pub async fn rejection_error(self, provider: &'static str) -> TalosError {
+        http_rejection_error(provider, self.response).await
+    }
+
+    pub(crate) fn request_context(&self) -> String {
+        self.diagnostics
+            .as_ref()
+            .map(ResponseDiagnostics::request_context)
+            .unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_response<T: Into<reqwest::Body>>(response: ::http::Response<T>) -> Self {
+        Self {
+            response: response.into(),
+            diagnostics: None,
+        }
+    }
+    /// Read the buffered body before decoding JSON so a parse error cannot
+    /// be mistaken for an HTTP failure. Keep provider-specific error labels.
+    pub async fn json<T: DeserializeOwned>(self, operation: &'static str) -> TalosResult<T> {
+        let Self {
+            response,
+            diagnostics,
+        } = self;
+        let status = response.status().as_u16();
+        let request_id = http_request_id(&response).map(str::to_owned);
+        let bytes = response.bytes().await.inspect_err(|error| {
+            let Some(context) = &diagnostics else { return };
+            tracing::warn!(
+                event = "response_body_failure", phase = "body",
+                provider = %context.provider, model = %context.model,
+                protocol = context.protocol.as_str(), stream = context.stream,
+                attempt = context.attempt, max_attempts = context.max_attempts, will_retry = false,
+                http_status = status, upstream_request_id = request_id.as_deref(),
+                elapsed_ms = context.started.elapsed().as_millis() as u64,
+                response_headers_ms = context.headers_received.duration_since(context.started).as_millis() as u64,
+                failure = transport_failure(error), is_connect = error.is_connect(),
+                connect_secs = context.timeouts.connect_secs,
+                response_secs = (!context.stream).then_some(context.timeouts.response_secs),
+                "Model HTTP response body failed"
+            );
+        }).map_err(|error| transport_error(operation, error))?;
+        serde_json::from_slice(&bytes).map_err(|error| {
+            // Retain only safe coordinates and classification, never parser text or its source.
+            let failure = TalosError::new(
+                ErrorCode::InternalError,
+                format!("{operation} failed; technical details were withheld."),
+            )
+            .context(format_args!(
+                "json_category={:?} json_line={} json_column={}",
+                error.classify(),
+                error.line(),
+                error.column(),
+            ));
+            match diagnostics {
+                Some(context) => failure.context(context.request_context()),
+                None => failure,
+            }
+        })
+    }
+}
+
+fn transport_failure(error: &reqwest::Error) -> &'static str {
+    if error.is_timeout() {
+        "timeout"
+    } else if error.is_connect() {
+        "connection"
+    } else {
+        "transport"
+    }
 }
 
 /// Observe HTTP byte delivery before SSE decoding without changing stream behavior.
 pub(crate) fn response_bytes_stream(
-    response: reqwest::Response,
+    ModelHttpResponse {
+        response,
+        diagnostics,
+    }: ModelHttpResponse,
 ) -> impl Stream<Item = Result<Bytes, reqwest::Error>> {
-    let diagnostics = response.extensions().get::<StreamDiagnostics>().cloned();
     let status = response.status().as_u16();
-    let request_id = crate::error::http_request_id(&response).map(str::to_owned);
+    let request_id = http_request_id(&response).map(str::to_owned);
     let mut first_byte = None;
     let mut last_byte = None;
     let mut received_bytes = 0_u64;
@@ -113,12 +341,12 @@ pub(crate) fn response_bytes_stream(
                 }
             }
             Err(error) => {
-                let failure = if error.is_timeout() { "timeout" } else { "transport" };
+                let failure = transport_failure(error);
                 tracing::warn!(
                     event = "stream_failure", phase = "stream",
                     provider = %context.provider, model = %context.model,
-                    protocol = context.protocol, stream = true,
-                    attempt = 1, max_attempts = 1, will_retry = false,
+                    protocol = context.protocol.as_str(), stream = context.stream,
+                    attempt = context.attempt, max_attempts = context.max_attempts, will_retry = false,
                     http_status = status, upstream_request_id = request_id.as_deref(),
                     elapsed_ms = now.duration_since(context.started).as_millis() as u64,
                     response_headers_ms = context.headers_received.duration_since(context.started).as_millis() as u64,

@@ -1,3 +1,4 @@
+use crate::http::ModelHttpResponse;
 use crate::{
     ChatChunk, ChatMessage, ChatRequest, ChatStream, FunctionCall, ModelBlockCompleted,
     ModelBlockDelta, ModelBlockKind, ModelBlockStarted, ModelBlockStream, ModelBlockStreamEvent,
@@ -231,12 +232,12 @@ pub fn request(
 #[path = "messages_tests.rs"]
 mod tests;
 
-pub fn stream(response: reqwest::Response, provider_name: impl Into<String>) -> ChatStream {
+pub fn stream(response: ModelHttpResponse, provider_name: impl Into<String>) -> ChatStream {
     let (tx, rx) = mpsc::channel::<TalosResult<ChatChunk>>(100);
     let provider_name = provider_name.into();
 
     tokio::spawn(async move {
-        let request_context = crate::error::response_context(&response);
+        let request_context = response.request_context();
         let mut stream = crate::http::response_bytes_stream(response);
         let mut stop_reason: Option<String> = None;
         let mut decoder = SseLineDecoder::new();
@@ -338,7 +339,7 @@ pub fn stream(response: reqwest::Response, provider_name: impl Into<String>) -> 
 }
 
 pub fn model_blocks(
-    response: reqwest::Response,
+    response: ModelHttpResponse,
     provider_name: impl Into<String>,
     item_prefix: impl Into<String>,
 ) -> ModelBlockStream {
@@ -347,7 +348,7 @@ pub fn model_blocks(
     let item_prefix = item_prefix.into();
 
     tokio::spawn(async move {
-        let request_context = crate::error::response_context(&response);
+        let request_context = response.request_context();
         let mut stream = crate::http::response_bytes_stream(response);
         let mut active_blocks: HashMap<usize, ActiveMessagesBlock> = HashMap::new();
         let mut next_tool_index = 0;

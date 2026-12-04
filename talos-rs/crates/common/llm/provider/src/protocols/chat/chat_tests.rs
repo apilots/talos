@@ -8,7 +8,7 @@ use bytes::Bytes;
 #[tokio::test]
 async fn chat_sse_error_is_not_lost_until_end_of_stream() {
     let body = "data: {\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"SECRET\"}}\n\n";
-    let response = || reqwest::Response::from(http::Response::new(body));
+    let response = || crate::http::ModelHttpResponse::test_response(http::Response::new(body));
     let error = stream(response(), "fixture")
         .next()
         .await
@@ -335,7 +335,8 @@ async fn native_stream_modes_preserve_their_existing_reasoning_representations()
         (ChatCompletionModelBlocks::openai(), false),
         (ChatCompletionModelBlocks::openrouter(), true),
     ] {
-        let response = reqwest::Response::from(http::Response::new(sse.clone()));
+        let response =
+            crate::http::ModelHttpResponse::test_response(http::Response::new(sse.clone()));
         let mut stream = model_blocks(response, options);
         let mut continuation = None;
         while let Some(event) = stream.next().await {
