@@ -42,11 +42,10 @@ apt+=(
   -o Acquire::Retries=2
   -o Acquire::https::Timeout=30
 )
-if "${apt[@]}" --no-download --download-only "${install[@]}"; then
-  "${apt[@]}" --no-download "${install[@]}"
-else
-  echo "Runner needs packages outside the prebuilt archive. Refreshing the Ubuntu package lists."
+if ! "${apt[@]}" --download-only "${install[@]}"; then
+  echo "Could not complete the package archive using the cached lists. Refreshing the Ubuntu package lists."
   "${apt[@]}" update --error-on=any
-  "${apt[@]}" "${install[@]}"
+  "${apt[@]}" --download-only "${install[@]}"
 fi
+"${apt[@]}" --no-download "${install[@]}"
 echo "Preview apt installation completed in ${SECONDS}s"
