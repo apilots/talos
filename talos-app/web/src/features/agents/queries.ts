@@ -15,7 +15,7 @@ export function useAgents(nodeId?: string, query = "", enabled = true) {
     queryFn: async ({ pageParam }) => (await getTalosClient({ service: "server" })).agents.list({ nodeId, query: query || undefined, cursor: pageParam, limit: 50 }),
     getNextPageParam: page => page.nextCursor ?? undefined,
     retry: false,
-    refetchInterval: 5_000,
+    refetchOnWindowFocus: true,
     enabled,
   });
 }
@@ -40,6 +40,7 @@ export function useAgentSummary(ref?: AppProtocol.AgentRef) {
       return page.data[0] ?? null;
     },
     enabled: Boolean(ref),
+    refetchOnWindowFocus: true,
     retry: false,
   });
 }

@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { TalosApiError, type AppProtocol } from "@talos/sdk-core";
 import { ArrowLeft, ChevronRight, Pencil, Plus, X } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { AgentAvatar, AgentSidebar, AgentEditorDialog, AgentDetails, defaultAgentAvatar, agentPath, useAgent, useAgents, useAgentSummary } from "@/features/agents";
-import { useProductScope } from "@/features/computers";
+import { useComputers, useProductScope } from "@/features/computers";
 import { useSessionQuery } from "@/features/chat";
 import { AgentChatHome } from "@/pages/chat/AgentChatHome";
 import { ChatSessionContent } from "@/pages/chat/ChatSessionPage";
@@ -21,6 +21,8 @@ export function AgentsPage() {
 }
 function AgentsWorkspace() {
   const { t } = useTranslation("agents");
+  const computers = useComputers();
+  const cache = useQueryClient();
   const { nodeId, agentId } = useParams();
   const [search] = useSearchParams();
   const navigate = useNavigate();
@@ -41,6 +43,27 @@ function AgentsWorkspace() {
   const detail = useAgent(ref, Boolean(agent?.available));
   const sessionId = agent?.conversationSessionId ?? undefined;
   const available = Boolean(agent?.conversationSessionId && agent.available && agent.enabled && !detail.error);
+  const computerAvailability = computers.list.data
+    ? JSON.stringify(computers.nodes
+      .map(({ nodeId, available }) => [nodeId, available] as const)
+      .sort(([left], [right]) => left.localeCompare(right)))
+    : undefined;
+  const localAvailability = computers.localNode?.available;
+  const previousAvailability = useRef<{ directory?: string; local?: boolean }>({});
+  useEffect(() => {
+    const previous = previousAvailability.current;
+    const directoryChanged = computerAvailability !== undefined && previous.directory !== undefined
+      && previous.directory !== computerAvailability;
+    const localChanged = localAvailability !== undefined && previous.local !== undefined
+      && previous.local !== localAvailability;
+    previousAvailability.current = {
+      directory: computerAvailability ?? previous.directory,
+      local: localAvailability ?? previous.local,
+    };
+    if (!directoryChanged && !localChanged) return;
+    void cache.invalidateQueries({ queryKey: ["talos", computers.scope, "agents"] });
+    void cache.invalidateQueries({ queryKey: ["talos", computers.scope, "agent-summary"] });
+  }, [cache, computerAvailability, computers.scope, localAvailability]);
   useEffect(() => {
     const media = window.matchMedia("(min-width: 1280px)");
     const resize = () => {
@@ -59,7 +82,7 @@ function AgentsWorkspace() {
   const detailContent = agent ? <AgentDetails active={detailsOpen} agent={agent} definition={detail.data?.definition} key={JSON.stringify(agent.agentRef)} /> : null;
   const panelActions = <div className="flex items-center justify-between"><button aria-label={t("edit")} className="agent-control" disabled={!detail.data || Boolean(detail.error)} onClick={() => setEditor("edit")} type="button"><Pencil aria-hidden size={17} /></button><button aria-label={t("close")} className="agent-control" onClick={closeDetails} type="button"><X aria-hidden size={17} /></button></div>;
   return <div className="agents-layout" data-selected={Boolean(agentId)}>
-    <AgentSidebar agents={agents} filter={filter} setFilter={setFilter} query={query} setQuery={setQuery} createRef={createTrigger} onCreate={() => setEditor("create")} onSelect={select} selected={ref} />
+    <AgentSidebar agents={agents} computers={computers} filter={filter} setFilter={setFilter} query={query} setQuery={setQuery} createRef={createTrigger} onCreate={() => setEditor("create")} onSelect={select} selected={ref} />
     <main aria-label={t("title")} className="agents-main">
       {agent ? <div className="agents-content" data-details-open={detailsOpen}><div className="agents-conversation">
         <header className="agent-conversation-header"><button aria-controls={wide ? "agent-details" : undefined} aria-expanded={detailsOpen} aria-haspopup={wide ? undefined : "dialog"} className="agent-name-pill" onClick={() => setDetailsOpen(open => !open)} ref={detailsTrigger} type="button"><AgentAvatar avatar={agent.metadata?.avatar ?? defaultAgentAvatar} className="!size-6" nodeId={agent.agentRef.nodeId} interactionRef={detailsTrigger} /><span className="truncate font-medium">{agent.name}</span><ChevronRight aria-hidden className="agent-name-chevron" size={14} /></button><button className="agent-control absolute left-2 md:hidden" onClick={() => void navigate("/agents")} type="button" aria-label={t("back")}><ArrowLeft aria-hidden size={16} /></button></header>
@@ -74,11 +97,31 @@ function AgentsWorkspace() {
 }
 function AgentConversation({ agent, sessionId, executionAvailable }: { agent: AppProtocol.AgentSummary; sessionId: string; executionAvailable: boolean }) {
   const { t } = useTranslation("agents");
+  const scope = useProductScope();
+  const cache = useQueryClient();
   const session = useSessionQuery(sessionId);
-  if (session.error instanceof TalosApiError && (session.error.code === "resourceNotFound" || session.error.code === "sessionNotFound")) return <AgentChatHome agent={agent} executionAvailable={executionAvailable} onStarted={() => { void session.refetch(); }} />;
+  const { nodeId, agentId } = agent.agentRef;
+  const matchesAgent = session.data?.agentId === agentId && session.data.nodeId === nodeId;
+  const lastActivity = matchesAgent ? session.data?.lastActivity : undefined;
+  const previousActivity = useRef<number>(undefined);
+  const refreshCatalog = useCallback(() => {
+    void cache.invalidateQueries({ queryKey: ["talos", scope, "agents"] });
+    void cache.invalidateQueries({ queryKey: ["talos", scope, "agent-summary", { nodeId, agentId }] });
+  }, [agentId, cache, nodeId, scope]);
+  useEffect(() => {
+    if (lastActivity === undefined) return;
+    const previous = previousActivity.current;
+    previousActivity.current = lastActivity;
+    if (previous !== undefined && previous !== lastActivity) refreshCatalog();
+  }, [lastActivity, refreshCatalog]);
+  function refreshStartedConversation() {
+    void session.refetch();
+    refreshCatalog();
+  }
+  if (session.error instanceof TalosApiError && (session.error.code === "resourceNotFound" || session.error.code === "sessionNotFound")) return <AgentChatHome agent={agent} executionAvailable={executionAvailable} onStarted={refreshStartedConversation} />;
   if (session.error) return <p role="alert" className="p-6 text-sm text-danger">{userVisibleErrorMessage(session.error, t("sessionsFailed"))}</p>;
   if (!session.data) return <p className="p-6 text-xs text-muted">{t("loading")}</p>;
-  if (session.data.agentId !== agent.agentRef.agentId || session.data.nodeId !== agent.agentRef.nodeId) return <p role="alert" className="p-6 text-sm text-danger">{t("bindingMismatch")}</p>;
+  if (!matchesAgent) return <p role="alert" className="p-6 text-sm text-danger">{t("bindingMismatch")}</p>;
   return <ChatSessionContent composerPlaceholder={t("messageAgent", { name: agent.name })} agentRef={agent.agentRef} executionAvailable={executionAvailable} sessionId={sessionId} />;
 }
 function DetailsDialog({ children, onClose, title, trigger }: { children: React.ReactNode; onClose: () => void; title: string; trigger: RefObject<HTMLButtonElement | null> }) {

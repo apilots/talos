@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TalosApiError } from "@talos/sdk-core";
 import type { AppProtocol } from "@talos/sdk-core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -10,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   summary: {} as Record<string, unknown>,
   detail: {} as Record<string, unknown>,
   session: {} as Record<string, unknown>,
+  computers: { scope: "test", list: { data: {} }, nodes: [] as Array<Pick<AppProtocol.NodeInfo, "nodeId" | "available" | "lastHeartbeatAt">> },
   refetch: vi.fn(),
 }));
 
@@ -24,7 +26,7 @@ vi.mock("@/features/agents", () => ({
   useAgents: () => ({ data: undefined }),
   useAgentSummary: () => mocks.summary,
 }));
-vi.mock("@/features/computers", () => ({ useProductScope: () => "test" }));
+vi.mock("@/features/computers", () => ({ useProductScope: () => "test", useComputers: () => mocks.computers }));
 vi.mock("@/features/chat", () => ({ useSessionQuery: () => mocks.session }));
 vi.mock("@/pages/chat/AgentChatHome", () => ({ AgentChatHome: ({ onStarted }: { onStarted: () => void }) => <button onClick={onStarted}>Send agent message</button> }));
 vi.mock("@/pages/chat/ChatSessionPage", () => ({ ChatSessionContent: () => <div>Bound agent conversation</div> }));
@@ -48,12 +50,15 @@ beforeEach(() => {
   mocks.summary = { data: agent, error: null, isFetching: false };
   mocks.detail = { data: { summary: agent, definition: {} }, error: null };
   mocks.session = { data: undefined, error: null, refetch: mocks.refetch };
+  mocks.computers.nodes = [];
   Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-function renderPage() {
-  return render(<MemoryRouter initialEntries={["/agents/worker/reviewer"]}><Routes><Route path="/agents/:nodeId/:agentId" element={<AgentsPage />} /></Routes></MemoryRouter>);
+function renderPage(cache = new QueryClient()) {
+  const page = () => <QueryClientProvider client={cache}><MemoryRouter initialEntries={["/agents/worker/reviewer"]}><Routes><Route path="/agents/:nodeId/:agentId" element={<AgentsPage />} /></Routes></MemoryRouter></QueryClientProvider>;
+  const result = render(page());
+  return { ...result, update: () => result.rerender(page()) };
 }
 
 it("shows a read-only state when an Agent has no bound conversation Session", () => {
@@ -63,6 +68,28 @@ it("shows a read-only state when an Agent has no bound conversation Session", ()
   expect(screen.queryByRole("button", { name: "Send agent message" })).toBeNull();
 });
 
+it("refreshes Agent availability when an observed Worker reconnects", () => {
+  const worker = { nodeId: "worker", available: false, lastHeartbeatAt: 1 };
+  const otherWorker = { nodeId: "other-worker", available: true, lastHeartbeatAt: 1 };
+  mocks.computers.nodes = [worker, otherWorker];
+  const cache = new QueryClient();
+  const catalogKey = ["talos", "test", "agents", "worker", "reviewer"];
+  const summaryKey = ["talos", "test", "agent-summary", ref];
+  cache.setQueryData(catalogKey, [agent]);
+  cache.setQueryData(summaryKey, agent);
+  const page = renderPage(cache);
+
+  mocks.computers.nodes = [otherWorker, { ...worker, lastHeartbeatAt: 2 }];
+  page.update();
+  expect(cache.getQueryState(catalogKey)?.isInvalidated).toBe(false);
+  expect(cache.getQueryState(summaryKey)?.isInvalidated).toBe(false);
+
+  mocks.computers.nodes = [otherWorker, { ...worker, available: true, lastHeartbeatAt: 3 }];
+  page.update();
+  expect(cache.getQueryState(catalogKey)?.isInvalidated).toBe(true);
+  expect(cache.getQueryState(summaryKey)?.isInvalidated).toBe(true);
+});
+
 it("keeps sending available for an already-bound Session that has not been created yet", () => {
   mocks.summary = { data: { ...agent, conversationSessionId: "fixed-session" }, error: null, isFetching: false };
   mocks.session = {
@@ -70,9 +97,16 @@ it("keeps sending available for an already-bound Session that has not been creat
     error: new TalosApiError({ code: "resourceNotFound", message: "Not materialized.", localization: null }),
     refetch: mocks.refetch,
   };
-  renderPage();
+  const cache = new QueryClient();
+  const catalogKey = ["talos", "test", "agents", "worker", "reviewer"];
+  const summaryKey = ["talos", "test", "agent-summary", ref];
+  cache.setQueryData(catalogKey, [agent]);
+  cache.setQueryData(summaryKey, agent);
+  renderPage(cache);
 
   fireEvent.click(screen.getByRole("button", { name: "Send agent message" }));
   expect(mocks.refetch).toHaveBeenCalledOnce();
+  expect(cache.getQueryState(catalogKey)?.isInvalidated).toBe(true);
+  expect(cache.getQueryState(summaryKey)?.isInvalidated).toBe(true);
   expect(screen.queryByText("This agent does not have a conversation yet.")).toBeNull();
 });

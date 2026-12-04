@@ -2,14 +2,15 @@ import { useState, type Ref } from "react";
 import { ChevronDown, Plus, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { AppProtocol } from "@talos/sdk-core";
-import { useComputers } from "../computers/hooks";
+import type { useComputers } from "../computers/hooks";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { AgentComputerFilter } from "./AgentComputerFilter";
 import { AgentSidebarRow } from "./AgentSidebarRow";
 import type { useAgents } from "./queries";
 
-export function AgentSidebar({ selected, onSelect, onCreate, createRef, agents, filter, setFilter, query, setQuery }: {
+export function AgentSidebar({ selected, onSelect, onCreate, createRef, agents, computers, filter, setFilter, query, setQuery }: {
   agents: ReturnType<typeof useAgents>;
+  computers: Pick<ReturnType<typeof useComputers>, "list" | "localId" | "nodes" | "runtime">;
   filter: string;
   setFilter: (value: string) => void;
   query: string;
@@ -20,7 +21,6 @@ export function AgentSidebar({ selected, onSelect, onCreate, createRef, agents, 
   createRef?: Ref<HTMLButtonElement>;
 }) {
   const { t } = useTranslation("agents");
-  const computers = useComputers();
   const [expanded, setExpanded] = useState(true);
   const entries = agents.data?.pages.flatMap(page => page.data) ?? [];
   return <aside aria-label={t("title")} className="agents-sidebar bg-sidebar">
