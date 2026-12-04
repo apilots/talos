@@ -20,7 +20,7 @@ def directory_id(name: str) -> str | None:
     return None
 
 
-def previous_ids(root: Path, base: str) -> set[str]:
+def previous_ids(root: Path, base: str) -> tuple[set[str], set[str]]:
     registry = subprocess.check_output(
         ["git", "show", f"{base}:spec/REGISTRY.md"], cwd=root, text=True
     )
@@ -29,14 +29,17 @@ def previous_ids(root: Path, base: str) -> set[str]:
         ["git", "ls-tree", "-r", "--name-only", "-z", base, "--", "spec/archive"],
         cwd=root,
     )
+    retired = set()
     for path in tree.decode().split("\0"):
         parts = Path(path).parts
         if len(parts) >= 5 and (spec_id := directory_id(parts[3])):
-            ids.add(spec_id)
-    return ids
+            retired.add(spec_id)
+    return ids | retired, retired
 
 
-def inspect_registry(root: Path, previous: set[str]) -> tuple[set[str], list[str]]:
+def inspect_registry(
+    root: Path, previous: set[str], retired: set[str]
+) -> tuple[set[str], list[str]]:
     errors = []
     rows = {}
     section = ""
@@ -87,6 +90,8 @@ def inspect_registry(root: Path, previous: set[str]) -> tuple[set[str], list[str
     for spec_id, (section, _) in rows.items():
         if section == "Active Specs" and spec_id not in seen:
             errors.append(f"Missing directory: {spec_id}")
+    for spec_id in sorted(retired.intersection(rows)):
+        errors.append(f"Retired spec ID returned to active use: {spec_id}")
     allocated = seen.union(rows)
     for spec_id in sorted(previous - allocated):
         errors.append(f"Removed spec allocation: {spec_id}")
@@ -108,9 +113,8 @@ if __name__ == "__main__":
     parser.add_argument("--next", choices=TYPES, help="Print the next available ID")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    ids, problems = inspect_registry(
-        root / "spec", previous_ids(root, args.base) if args.base else set()
-    )
+    previous, retired = previous_ids(root, args.base) if args.base else (set(), set())
+    ids, problems = inspect_registry(root / "spec", previous, retired)
     for problem in problems:
         print(problem, file=sys.stderr)
     if args.next and not problems:

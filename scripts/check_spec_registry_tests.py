@@ -22,11 +22,11 @@ class RegistryTests(unittest.TestCase):
 
     def errors(self):
         (self.root / "REGISTRY.md").write_text(self.registry)
-        return inspect_registry(self.root, set())[1]
+        return inspect_registry(self.root, set(), set())[1]
 
     def test_includes_reserved_ids_in_next_allocation(self):
         self.assertEqual(self.errors(), [])
-        ids, _ = inspect_registry(self.root, set())
+        ids, _ = inspect_registry(self.root, set(), set())
         self.assertEqual(next_id(ids, "feat"), "feat-003")
         self.assertEqual(next_id(ids, "fix"), "fix-001")
 
@@ -56,8 +56,13 @@ class RegistryTests(unittest.TestCase):
             "| feat-002 | External | Already allocated |\n", ""
         )
         (self.root / "REGISTRY.md").write_text(self.registry)
-        _, errors = inspect_registry(self.root, {"feat-002"})
+        _, errors = inspect_registry(self.root, {"feat-002"}, set())
         self.assertIn("Removed spec allocation: feat-002", errors)
+
+    def test_past_archive_cannot_be_replaced_by_an_active_spec_with_the_same_id(self):
+        (self.root / "REGISTRY.md").write_text(self.registry)
+        _, errors = inspect_registry(self.root, {"feat-001"}, {"feat-001"})
+        self.assertIn("Retired spec ID returned to active use: feat-001", errors)
 
     def test_accepts_archiving_without_reallocating(self):
         archive = self.root / "archive/2026"
