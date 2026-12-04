@@ -598,6 +598,15 @@ class GitScopeTests(unittest.TestCase):
             'server': [],
         })
 
+    def test_preview_image_inputs_select_both_preview_cases(self):
+        for path in ('.github/preview-apt-base.env', '.github/scripts/preview-system-packages.txt'):
+            with self.subTest(path=path):
+                selected = plan([path])
+                for category in ('webui', 'desktop'):
+                    tasks = selected['categories'][category]['scenarios']['include']
+                    self.assertEqual(len(tasks), 1)
+                    self.assertTrue(tasks[0]['office'])
+
     def test_rename_and_delete_keep_old_and_new_owners(self):
         self.write('talos-rs/apps/tui/src/fixture.rs', 'pub fn fixture() {}\n')
         self.base = self.commit('test: initialize path')

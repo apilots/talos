@@ -3,33 +3,38 @@ set -euo pipefail
 
 mode=${1:?expected download or install}
 cache_dir=${2:?expected a cache directory}
-case "$mode" in
-  download) apt_mode=(--download-only) ;;
-  install) apt_mode=() ;;
-  *) echo "Unknown preview apt mode: $mode" >&2; exit 2 ;;
-esac
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+mkdir -p "$cache_dir"
 
-mapfile -t lock < "$(dirname "$0")/preview-office.lock"
-mkdir -p "$cache_dir"/{archives,lists}
-source_file=$(mktemp --suffix=.sources)
-trap 'rm -f "$source_file"' EXIT
-cat > "$source_file" <<EOF
-Types: deb
-URIs: https://snapshot.ubuntu.com/ubuntu/${lock[0]}/
-Suites: noble noble-updates noble-security
-Components: main universe
-Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-Check-Valid-Until: no
-EOF
-chmod 644 "$source_file"
+if [[ "$mode" == download ]]; then
+  image=$(sed -n 's/^CI_PREVIEW_APT_IMAGE=//p' "$root/.github/preview-apt-base.env")
+  if [[ ! "$image" =~ ^ghcr\.io/apilots/talos-sandbox-base:preview-apt-v[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$ ]]; then
+    echo "Preview apt image must be pinned to a version and digest." >&2
+    exit 2
+  fi
+  docker pull "$image"
+  container=$(docker create "$image" /unused)
+  trap 'docker rm "$container" >/dev/null' EXIT
+  docker cp "$container:/preview-apt/." "$cache_dir/"
+elif [[ "$mode" != install ]]; then
+  echo "Unknown preview apt mode: $mode" >&2
+  exit 2
+fi
 
+cmp "$cache_dir/preview-office.lock" "$root/.github/scripts/preview-office.lock"
+cmp "$cache_dir/preview-system-packages.txt" "$root/.github/scripts/preview-system-packages.txt"
+if [[ "$mode" == download ]]; then exit 0; fi
+
+mapfile -t office < "$cache_dir/preview-office.lock"
+mapfile -t packages < "$cache_dir/preview-system-packages.txt"
+install=(install -y --no-install-recommends "${office[@]:1}" "${packages[@]}")
 export DEBIAN_FRONTEND=noninteractive
 apt=(apt-get)
 if (( EUID != 0 )); then
   apt=(sudo --preserve-env=DEBIAN_FRONTEND "${apt[@]}")
 fi
 apt+=(
-  -o "Dir::Etc::SourceList=$source_file"
+  -o "Dir::Etc::SourceList=$cache_dir/ubuntu.sources"
   -o Dir::Etc::SourceParts=-
   -o "Dir::State::lists=$cache_dir/lists"
   -o "Dir::Cache::archives=$cache_dir/archives"
@@ -37,7 +42,11 @@ apt+=(
   -o Acquire::Retries=2
   -o Acquire::https::Timeout=30
 )
-
-"${apt[@]}" update --error-on=any
-"${apt[@]}" install -y --no-install-recommends "${apt_mode[@]}" "${lock[@]:1}"
-echo "Preview apt $mode completed in ${SECONDS}s"
+if "${apt[@]}" --no-download --download-only "${install[@]}"; then
+  "${apt[@]}" --no-download "${install[@]}"
+else
+  echo "Runner needs packages outside the prebuilt archive. Refreshing the Ubuntu package lists."
+  "${apt[@]}" update --error-on=any
+  "${apt[@]}" "${install[@]}"
+fi
+echo "Preview apt installation completed in ${SECONDS}s"

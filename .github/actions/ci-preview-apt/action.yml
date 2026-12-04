@@ -1,8 +1,8 @@
 name: Preview apt dependencies
-description: Share locked LibreOffice and fonts across Ubuntu 24.04 preview runners
+description: Restore the pinned package archive for Ubuntu 24.04 preview runners
 inputs:
   mode:
-    description: Download the shared archive cache or install the locked packages
+    description: Restore the image archive or install the locked packages
     required: true
 runs:
   using: composite
@@ -15,7 +15,10 @@ runs:
           ${{ runner.temp }}/preview-apt/archives/*.deb
           ${{ runner.temp }}/preview-apt/lists/*_Packages*
           ${{ runner.temp }}/preview-apt/lists/*_InRelease
-        key: preview-apt-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('.github/scripts/preview-office.lock', '.github/scripts/ci_preview_apt.sh') }}
+          ${{ runner.temp }}/preview-apt/ubuntu.sources
+          ${{ runner.temp }}/preview-apt/preview-office.lock
+          ${{ runner.temp }}/preview-apt/preview-system-packages.txt
+        key: preview-apt-ubuntu-24.04-${{ runner.arch }}-${{ hashFiles('.github/preview-apt-base.env', '.github/scripts/preview-office.lock', '.github/scripts/preview-system-packages.txt', '.github/scripts/ci_preview_apt.sh') }}
     - name: Apply preview apt lock
       if: inputs.mode == 'install' || steps.cache.outputs.cache-hit != 'true'
       shell: bash
@@ -30,4 +33,7 @@ runs:
           ${{ runner.temp }}/preview-apt/archives/*.deb
           ${{ runner.temp }}/preview-apt/lists/*_Packages*
           ${{ runner.temp }}/preview-apt/lists/*_InRelease
+          ${{ runner.temp }}/preview-apt/ubuntu.sources
+          ${{ runner.temp }}/preview-apt/preview-office.lock
+          ${{ runner.temp }}/preview-apt/preview-system-packages.txt
         key: ${{ steps.cache.outputs.cache-primary-key }}

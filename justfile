@@ -81,9 +81,9 @@ test *args:
 test-archive *args:
     cargo nextest archive "$@"
 
-# Build the single-platform reusable sandbox environment, separately from PR tests.
+# Build the reusable sandbox environment, separately from PR tests.
 sandbox-base *args:
-    docker buildx build --platform linux/amd64 --target runtime -f crates/action/linux-sandbox/tests/docker/ubuntu-24.04.Dockerfile "$@" ..
+    docker buildx build --platform "${TALOS_SANDBOX_PLATFORMS:-linux/amd64}" --target runtime -f crates/action/linux-sandbox/tests/docker/ubuntu-24.04.Dockerfile "$@" ..
 
 # Reject unused Cargo dependencies across the workspace.
 deps-check:

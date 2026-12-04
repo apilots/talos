@@ -77,8 +77,15 @@ maintainer-only validation. For documentation edits, verify links, examples,
 diagrams and factual claims against their owners.
 
 Integration tests read `CARGO_BIN_EXE_<name>` at runtime so Nextest can remap
-archived executables. Preview dependencies use the [Office package lock](../../.github/scripts/preview-office.lock)
-and its Ubuntu snapshot together. The [sandbox workflow](../../.github/workflows/sandbox-base.yml)
+archived executables. The [runtime image workflow](../../.github/workflows/runtime-base.yml)
+builds shared Server and Worker runtime layers and a Preview APT archive for both
+Linux architectures. Preview jobs restore the locked archive and install it on
+the runner before checking the host sandbox. When updating these dependencies,
+publish a new image version, record the manifest digest in both product
+Dockerfiles or the Preview image lock as appropriate, and run both Preview
+scenarios against the new pins.
+
+The [sandbox workflow](../../.github/workflows/sandbox-base.yml)
 publishes immutable versions through main or maintainer dispatch. Refresh the
 version and digest together in the [sandbox lock](../../.github/sandbox-base.env)
 after verifying the public image and sandbox scenarios. See the
