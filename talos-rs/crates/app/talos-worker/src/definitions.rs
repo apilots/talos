@@ -210,6 +210,7 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
         _params: AgentDefinitionListParams,
     ) -> AgentFuture<'_, TalosResult<AgentDefinitionListResult>> {
         Box::pin(async move {
+            let _publication = self.factory.plugin_manager.begin_publication().await;
             Ok(AgentDefinitionListResult {
                 data: self.definition_observations(),
             })
@@ -220,7 +221,10 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
         _context: WorkerEnvironmentContext,
         params: AgentDefinitionReadParams,
     ) -> AgentFuture<'_, TalosResult<AgentDefinitionInfo>> {
-        Box::pin(async move { self.read_definition(&params.agent_id) })
+        Box::pin(async move {
+            let _publication = self.factory.plugin_manager.begin_publication().await;
+            self.read_definition(&params.agent_id)
+        })
     }
     fn create(
         &self,
@@ -238,7 +242,7 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
                 ));
             }
             validate_fields(&params.name, &params.instructions)?;
-            let _publication = self.factory.plugin_manager.try_begin_publication()?;
+            let _publication = self.factory.plugin_manager.begin_publication().await;
             if let Some(existing) = self.match_existing_create(&params)? {
                 return Ok(existing);
             }
@@ -279,7 +283,7 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
             let mut params = params;
             params.name = params.name.trim().to_owned();
             validate_fields(&params.name, &params.instructions)?;
-            let _publication = self.factory.plugin_manager.try_begin_publication()?;
+            let _publication = self.factory.plugin_manager.begin_publication().await;
             let existing = self.read_definition(&params.agent_id)?;
             if existing.system {
                 return Err(TalosError::new(
@@ -327,7 +331,7 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
         params: AgentDefinitionDeleteParams,
     ) -> AgentFuture<'_, TalosResult<()>> {
         Box::pin(async move {
-            let publication = self.factory.plugin_manager.try_begin_publication()?;
+            let publication = self.factory.plugin_manager.begin_publication().await;
             let Some(removed) = self.harness(&params.agent_id) else {
                 return Ok(());
             };

@@ -11,6 +11,7 @@ fn context() -> WorkerEnvironmentContext {
 }
 async fn build_worker(home: &std::path::Path) -> crate::TalosWorker {
     let mut config = Config::default().with_runtime_paths(TalosPaths::from_home(home.to_owned()));
+    config.apply_derived_paths();
     // An unconfigured model produces a local setup error, never a supplier request.
     config.llm.anthropic.api_key = None;
     config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
@@ -60,6 +61,45 @@ fn create() -> AgentDefinitionCreateParams {
         instructions: "Use evidence".into(),
         provider_kind: AgentProviderKind::Kernel,
     }
+}
+
+#[tokio::test]
+async fn definition_reads_wait_for_an_admitted_publication() {
+    use std::future::poll_fn;
+    use std::task::Poll;
+
+    let home = tempfile::tempdir().unwrap();
+    let worker = build_worker(home.path()).await;
+    let definitions = worker.agent_definitions();
+    let params = create();
+    let publication = definitions.factory.plugin_manager.begin_publication().await;
+    let mut create = definitions.create(context(), params.clone());
+    let mut list = definitions.list(context(), AgentDefinitionListParams {});
+    let mut read = definitions.read(
+        context(),
+        AgentDefinitionReadParams {
+            agent_id: params.agent_id,
+        },
+    );
+    poll_fn(|cx| {
+        assert!(create.as_mut().poll(cx).is_pending());
+        assert!(list.as_mut().poll(cx).is_pending());
+        assert!(read.as_mut().poll(cx).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+    drop(publication);
+
+    let created = create.await.unwrap();
+    let snapshot = list.await.unwrap();
+    let observed = snapshot
+        .data
+        .iter()
+        .find(|definition| definition.agent_id == created.agent_id)
+        .unwrap();
+    assert_eq!(observed.definition_revision, created.definition_revision);
+    assert_eq!(read.await.unwrap(), created);
+    worker.shutdown().await.unwrap();
 }
 
 #[tokio::test]

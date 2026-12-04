@@ -31,7 +31,6 @@ struct Pending {
     sender: Option<mpsc::Sender<Result<Call, tonic::Status>>>,
     cancel: CancellationToken,
     failure: watch::Sender<Option<TalosError>>,
-    definition_write: Option<CancellationToken>,
 }
 
 struct Invocation {
@@ -40,7 +39,6 @@ struct Invocation {
     cancel: CancellationToken,
     failed: watch::Receiver<Option<TalosError>>,
     window: Arc<ResponseWindow>,
-    earlier_definition_writes: Vec<CancellationToken>,
 }
 
 impl AgentNodeClient {
@@ -133,7 +131,7 @@ impl AgentNodeClient {
         tokio::select! {
             result = &mut calls => result,
             result = publish => {
-                // Reconnect must drain mutations that may already be writing durable state.
+                // Drain dispatched calls before returning to the reconnect loop.
                 stop.cancel();
                 calls.await?;
                 result
@@ -243,10 +241,7 @@ pub(crate) async fn serve_calls(
                     }
                     Some(pb::control_to_node_frame::Body::Cancel(cancel)) => {
                         dispatcher.authorize(&node_pb::decode_auth(cancel.auth)?)?;
-                        if let Some(pending) = calls.get(&cancel.call_id) {
-                            pending.cancel.cancel();
-                            if pending.definition_write.is_none() { calls.remove(&cancel.call_id); }
-                        }
+                        if let Some(pending) = calls.remove(&cancel.call_id) { pending.cancel.cancel(); }
                     }
                     Some(pb::control_to_node_frame::Body::Call(frame)) => {
                         if frame.call_id == 0 || frame.sequence == 0 { return Err(invalid_frame()); }
@@ -264,28 +259,18 @@ pub(crate) async fn serve_calls(
                             let (sender, receiver) = mpsc::channel(CALL_CAPACITY);
                             let cancel = stop.child_token();
                             let (failure, failed) = watch::channel(None);
-                            let writes_definition = matches!(&frame.request, Some(Call::CreateAgentDefinition(_) | Call::UpdateAgentDefinition(_) | Call::DeleteAgentDefinition(_)));
-                            // An inventory snapshot must describe the outcome of earlier writes
-                            // even if their caller timed out or cancelled before receiving it.
-                            let earlier_definition_writes = if writes_definition || matches!(&frame.request, Some(Call::ListAgentDefinitions(_))) {
-                                calls.values().filter_map(|call| call.definition_write.clone()).collect()
-                            } else {
-                                Vec::new()
-                            };
-                            let definition_write = writes_definition.then(CancellationToken::new);
-                            calls.insert(frame.call_id, Pending { sequence: 1, response_window: response_window.clone(), sender: Some(sender), cancel: cancel.clone(), failure, definition_write: definition_write.clone() });
+                            calls.insert(frame.call_id, Pending { sequence: 1, response_window: response_window.clone(), sender: Some(sender), cancel: cancel.clone(), failure });
                             let out = writer.call(frame.call_id)?;
                             let dispatcher = dispatcher.clone();
                             let id = frame.call_id;
                             let timeout = frame.timeout_ms;
                             tasks.spawn(async move {
-                                let _write_settled = definition_write.map(CancellationToken::drop_guard);
-                                let result = dispatch(dispatcher, receiver, out, Invocation { id, timeout_ms: timeout, cancel, failed, window: response_window, earlier_definition_writes }).await;
+                                let result = dispatch(dispatcher, receiver, out, Invocation { id, timeout_ms: timeout, cancel, failed, window: response_window }).await;
                                 (id, result)
                             });
                         }
                         let pending = calls.get_mut(&frame.call_id).expect("live call");
-                        if pending.failure.borrow().is_some() || pending.cancel.is_cancelled() { continue; }
+                        if pending.failure.borrow().is_some() { continue; }
                         if frame.sequence != pending.sequence || pending.sender.is_none() { return Err(invalid_frame()); }
                         pending.sequence += 1;
                         if let Some(request) = frame.request {
@@ -333,7 +318,6 @@ async fn dispatch(
         cancel,
         mut failed,
         window,
-        earlier_definition_writes,
     } = invocation;
     let mut sequence = 1;
     let deadline = async {
@@ -349,9 +333,6 @@ async fn dispatch(
         _ = deadline => Err(TalosError::new(ErrorCode::Timeout, "Agent invocation timed out")),
         _ = failed.changed() => Err(failed.borrow().clone().unwrap_or_else(closed)),
         result = async {
-            for write in earlier_definition_writes {
-                write.cancelled().await;
-            }
             let mut replies = dispatcher.dispatch(super::transport_stream::RpcStream::new(ReceiverStream::new(requests))).await.map_err(crate::decode_rpc_status)?;
             while let Some(reply) = replies.message().await.map_err(crate::decode_rpc_status)? {
                 window.reserve().await?;
