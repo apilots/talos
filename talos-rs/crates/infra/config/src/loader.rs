@@ -472,12 +472,43 @@ pub(crate) fn default_config_path() -> PathBuf {
 }
 
 pub(crate) fn resolve_env_placeholders(
-    config: Config,
+    mut config: Config,
     runtime_env: &RuntimeEnv,
 ) -> TalosResult<Config> {
+    let definitions = resolve_agent_definitions(&config.agent.agents, runtime_env)?;
+    config.agent.agents.clear();
+    let mut config: Config = resolve_value_from_env(&config, runtime_env)?;
+    config.agent.agents = definitions;
+    Ok(config)
+}
+
+pub(crate) fn resolve_agent_definitions(
+    definitions: &[crate::AgentDefinitionConfig],
+    runtime_env: &RuntimeEnv,
+) -> TalosResult<Vec<crate::AgentDefinitionConfig>> {
+    definitions
+        .iter()
+        .map(|definition| {
+            // Names, descriptions, and instructions come from editable text.
+            let mut resolved = definition.clone();
+            resolved.id = expand_env_in_string_with_env(&definition.id, runtime_env);
+            resolved.conversation_session_id = definition
+                .conversation_session_id
+                .as_deref()
+                .map(|id| expand_env_in_string_with_env(id, runtime_env));
+            resolved.provider = resolve_value_from_env(&definition.provider, runtime_env)?;
+            Ok(resolved)
+        })
+        .collect()
+}
+
+fn resolve_value_from_env<T: serde::de::DeserializeOwned>(
+    value: &(impl serde::Serialize + ?Sized),
+    runtime_env: &RuntimeEnv,
+) -> TalosResult<T> {
     use talos_error::TalosError;
 
-    let mut value = serde_json::to_value(config).map_err(|e| {
+    let mut value = serde_json::to_value(value).map_err(|e| {
         TalosError::internal_with_source(
             "Failed to encode config; technical details were withheld.",
             e,

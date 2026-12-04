@@ -42,7 +42,7 @@ fn loader_resolves_explicit_agent_definition() {
     let definition = &definitions[0];
     assert_eq!(definition.id, "reviewer");
     assert_eq!(definition.name, "Reviewer");
-    assert_eq!(definition.description, "Reviewer agent");
+    assert!(definition.description.is_empty());
 }
 
 #[test]

@@ -132,18 +132,26 @@ impl WorkerDefinitions {
         ))
     }
 
-    fn prepare_definitions(
-        &self,
-        next: Vec<AgentDefinitionConfig>,
-    ) -> TalosResult<ConfigReloadPlan> {
+    fn prepare_definitions(&self, next: &[AgentDefinitionConfig]) -> TalosResult<ConfigReloadPlan> {
         let mut candidate = self
             .factory
             .config
             .read()
             .expect("Worker config lock")
             .clone();
-        candidate.agent.agents = next;
+        candidate.agent.agents = candidate.resolve_agent_definitions(next)?;
         self.prepare_config(candidate)
+    }
+
+    fn resolve_definitions(
+        &self,
+        definitions: &[AgentDefinitionConfig],
+    ) -> TalosResult<Vec<AgentDefinitionConfig>> {
+        self.factory
+            .config
+            .read()
+            .expect("Worker config lock")
+            .resolve_agent_definitions(definitions)
     }
 
     pub(crate) fn prepare_config(
@@ -243,33 +251,36 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
             }
             validate_fields(&params.name, &params.instructions)?;
             let _publication = self.factory.plugin_manager.begin_publication().await;
-            if let Some(existing) = self.match_existing_create(&params)? {
-                return Ok(existing);
-            }
             let store = self.definition_store();
             let previous = store.load_agent_definitions_raw()?;
-            if previous
+            let resolved = self.resolve_definitions(&previous)?;
+            if let Some(existing) = self.match_existing_create(&params)? {
+                definition_index(&resolved, &params.agent_id, existing.definition_revision)?;
+                return Ok(existing);
+            }
+            if resolved
                 .iter()
                 .any(|definition| definition.id.trim() == params.agent_id)
             {
                 return Err(disk_conflict());
             }
             let mut next = previous.clone();
-            next.push(AgentDefinitionConfig {
+            let definition = AgentDefinitionConfig {
                 id: params.agent_id.clone(),
                 name: params.name,
                 enabled: params.enabled,
-                description: Some(params.description),
+                description: nonempty_description(params.description),
                 instructions: params.instructions,
-                revision: 1,
+                revision: 0,
                 workspace_scope: AgentWorkspaceScope::Agent,
                 conversation_session_id: Some(uuid::Uuid::new_v4().to_string()),
                 provider: match params.provider_kind {
                     AgentProviderKind::Kernel => None,
                 },
-            });
-            let plan = self.prepare_definitions(next.clone())?;
-            store.save_agent_definitions(&previous, &next)?;
+            };
+            next.push(definition);
+            let plan = self.prepare_definitions(&next)?;
+            store.save_agent_definition(&previous, previous.len(), next.last())?;
             plan.publish();
             self.read_definition(&params.agent_id)
         })
@@ -291,6 +302,11 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
                     "System Agent definitions are read-only.",
                 ));
             }
+            let store = self.definition_store();
+            let previous = store.load_agent_definitions_raw()?;
+            let resolved = self.resolve_definitions(&previous)?;
+            let index =
+                definition_index(&resolved, &params.agent_id, existing.definition_revision)?;
             // Equal retries need no second YAML write after an uncertain coordinated response.
             if existing.name == params.name
                 && existing.enabled == params.enabled
@@ -299,28 +315,21 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
             {
                 return Ok(existing);
             }
-            let store = self.definition_store();
-            let previous = store.load_agent_definitions_raw()?;
+            if params.expected_definition_revision != existing.definition_revision {
+                return Err(disk_conflict());
+            }
             let mut next = previous.clone();
-            let index = definition_index(
-                &next,
-                &params.agent_id,
-                existing.definition_revision,
-                params.expected_definition_revision,
-            )?;
             let definition = &mut next[index];
-            definition.name = params.name;
+            if existing.name != params.name {
+                definition.name = params.name;
+            }
             definition.enabled = params.enabled;
-            definition.description = Some(params.description);
-            definition.instructions = params.instructions;
-            definition.revision = definition.revision.checked_add(1).ok_or_else(|| {
-                TalosError::new(
-                    ErrorCode::Conflict,
-                    "Agent definition revision is exhausted.",
-                )
-            })?;
-            let plan = self.prepare_definitions(next.clone())?;
-            store.save_agent_definitions(&previous, &next)?;
+            definition.description = nonempty_description(params.description);
+            if existing.instructions != params.instructions {
+                definition.instructions = params.instructions;
+            }
+            let plan = self.prepare_definitions(&next)?;
+            store.save_agent_definition(&previous, index, next.get(index))?;
             plan.publish();
             self.read_definition(&params.agent_id)
         })
@@ -333,6 +342,14 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
         Box::pin(async move {
             let publication = self.factory.plugin_manager.begin_publication().await;
             let Some(removed) = self.harness(&params.agent_id) else {
+                let raw = self.definition_store().load_agent_definitions_raw()?;
+                if self
+                    .resolve_definitions(&raw)?
+                    .iter()
+                    .any(|definition| definition.id.trim() == params.agent_id)
+                {
+                    return Err(disk_conflict());
+                }
                 return Ok(());
             };
             if is_system_agent(&params.agent_id) {
@@ -361,16 +378,18 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
                 .read()
                 .expect("Worker definition lock")
                 .revision;
-            definition_index(
-                &previous,
+            if params.expected_definition_revision != published_revision {
+                return Err(disk_conflict());
+            }
+            let index = definition_index(
+                &self.resolve_definitions(&previous)?,
                 &params.agent_id,
                 published_revision,
-                params.expected_definition_revision,
             )?;
             let mut next = previous.clone();
-            next.retain(|definition| definition.id.trim() != params.agent_id);
-            let plan = self.prepare_definitions(next.clone())?;
-            store.save_agent_definitions(&previous, &next)?;
+            next.remove(index);
+            let plan = self.prepare_definitions(&next)?;
+            store.save_agent_definition(&previous, index, /*replacement*/ None)?;
             plan.publish();
             *admission = false;
             drop(admission);
@@ -439,13 +458,19 @@ fn definition_index(
     definitions: &[AgentDefinitionConfig],
     id: &str,
     published: u64,
-    expected: u64,
 ) -> TalosResult<usize> {
-    definitions
+    let index = definitions
         .iter()
         .position(|definition| definition.id.trim() == id)
-        .filter(|&index| definitions[index].revision == published && published == expected)
-        .ok_or_else(disk_conflict)
+        .ok_or_else(disk_conflict)?;
+    if definitions[index].content_revision()? != published {
+        return Err(disk_conflict());
+    }
+    Ok(index)
+}
+
+fn nonempty_description(description: String) -> Option<String> {
+    (!description.is_empty()).then_some(description)
 }
 fn disk_conflict() -> TalosError {
     TalosError::new(

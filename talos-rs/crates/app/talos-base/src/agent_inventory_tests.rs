@@ -76,9 +76,8 @@ async fn delayed_notifications_and_reconnect_keep_the_latest_worker_definitions(
         _ = await_inventory(&fixture.catalog, &node_id, 1) => {}
     }
     let guard = fixture.control.nodes.lock_lifecycle(&node_id).await;
-    for id in ["designer", "reviewer"] {
-        create(&worker, id).await;
-    }
+    create(&worker, "designer").await;
+    let reviewer = create(&worker, "reviewer").await;
     drop(guard);
     await_inventory(&fixture.catalog, &node_id, 3).await;
     let guard = fixture.control.nodes.lock_lifecycle(&node_id).await;
@@ -92,7 +91,7 @@ async fn delayed_notifications_and_reconnect_keep_the_latest_worker_definitions(
             },
             agent_protocol::AgentDefinitionDeleteParams {
                 agent_id: "reviewer".into(),
-                expected_definition_revision: 1,
+                expected_definition_revision: reviewer.definition_revision,
             },
         )
         .await
@@ -148,7 +147,7 @@ async fn await_inventory(catalog: &StorageAgentMetadataStore, node_id: &str, cou
     assert!(result.is_ok(), "Expected {count} agents; observed {last:?}");
 }
 
-async fn create(worker: &talos_worker::TalosWorker, id: &str) {
+async fn create(worker: &talos_worker::TalosWorker, id: &str) -> talos_types::AgentDefinitionInfo {
     worker
         .environment()
         .create_agent_definition(
@@ -167,5 +166,5 @@ async fn create(worker: &talos_worker::TalosWorker, id: &str) {
             },
         )
         .await
-        .unwrap();
+        .unwrap()
 }

@@ -342,6 +342,14 @@ impl Config {
         loader::load_config_at(self.source_path(), self.talos_paths())
     }
 
+    /// Resolve a candidate definition snapshot using this configuration's runtime environment.
+    pub fn resolve_agent_definitions(
+        &self,
+        definitions: &[AgentDefinitionConfig],
+    ) -> TalosResult<Vec<AgentDefinitionConfig>> {
+        loader::resolve_agent_definitions(definitions, &self.agent.kernel.runtime_env)
+    }
+
     /// Return the file that produced this configuration instance.
     pub fn source_path(&self) -> PathBuf {
         self.source_path

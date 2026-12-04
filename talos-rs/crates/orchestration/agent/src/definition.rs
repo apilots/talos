@@ -106,14 +106,11 @@ fn definition_from_config(
         id: id.to_string(),
         name: non_empty_or(&definition.name, id),
         enabled: definition.enabled,
-        description: definition
-            .description
-            .clone()
-            .unwrap_or_else(|| format!("{} agent", non_empty_or(&definition.name, id))),
+        description: definition.description.clone().unwrap_or_default(),
         provider,
         instructions: definition.instructions.clone(),
         conversation_session_id: definition.conversation_session_id.clone(),
-        revision: definition.revision,
+        revision: definition.content_revision()?,
         workspace_scope: definition.workspace_scope,
     })
 }

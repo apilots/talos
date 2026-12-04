@@ -108,6 +108,11 @@ needed. An offline source can be displayed from observations; authoritative read
 or mutation requiring its Worker reports unavailable rather than guessing.
 
 The Worker commits the definition to YAML and returns its identity and revision.
+The edit preserves the surrounding configuration and comments. The definition
+revision is an opaque token derived from the effective definition content. Its
+value survives a restart, and clients compare it for equality. Agent names,
+descriptions and instructions are literal text. Environment interpolation
+remains available in executable configuration such as explicit Provider settings.
 The management service writes that single observation and the caller's metadata in
 one local transaction. Other Agents on the Computer keep their current entries.
 Full snapshots and individual writes share the Computer's inventory owner.

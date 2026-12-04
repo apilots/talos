@@ -108,26 +108,29 @@ async fn definition_edits_are_retryable_and_reject_external_revision_changes() {
     let worker = build_worker(home.path()).await;
     let definitions = worker.agent_definitions();
     let mut params = create();
-    params.instructions.clear();
+    params.instructions = "Use ${PERSONAL_AGENT_TEST_VALUE}\n  Preserve indentation".into();
+    params.description.clear();
     let first = definitions.create(context(), params.clone()).await.unwrap();
     let store = definitions.definition_store();
     let stored = store.load_agent_definitions_raw().unwrap();
     assert_eq!(stored.len(), 1);
     assert_eq!(stored[0].id, first.agent_id);
-    assert!(stored[0].instructions.is_empty());
+    assert_eq!(stored[0].instructions, params.instructions);
     assert!(stored[0].provider.is_none());
+    assert!(stored[0].description.is_none());
+    assert!(first.description.is_empty());
     assert_eq!(definitions.create(context(), params).await.unwrap(), first);
 
     let mut edit = AgentDefinitionUpdateParams {
         agent_id: first.agent_id.clone(),
-        expected_definition_revision: 1,
+        expected_definition_revision: first.definition_revision,
         name: "Updated".into(),
         enabled: true,
         description: "Changed".into(),
         instructions: "New instructions".into(),
     };
     let changed = definitions.update(context(), edit.clone()).await.unwrap();
-    assert_eq!(changed.definition_revision, 2);
+    assert_ne!(changed.definition_revision, first.definition_revision);
     assert_eq!(
         definitions.update(context(), edit.clone()).await.unwrap(),
         changed
@@ -136,14 +139,18 @@ async fn definition_edits_are_retryable_and_reject_external_revision_changes() {
     let previous = store.load_agent_definitions_raw().unwrap();
     let mut next = previous.clone();
     next[0].name = "Edited on disk".into();
-    next[0].revision = 3;
-    next.push(AgentDefinitionConfig {
+    store
+        .save_agent_definition(&previous, 0, next.first())
+        .unwrap();
+    let updated_revision = next[0].content_revision().unwrap();
+    let additional = AgentDefinitionConfig {
         id: "yaml-agent".into(),
         name: "From YAML".into(),
-        workspace_scope: AgentWorkspaceScope::Agent,
         ..Default::default()
-    });
-    store.save_agent_definitions(&previous, &next).unwrap();
+    };
+    store
+        .save_agent_definition(&next, 1, Some(&additional))
+        .unwrap();
     edit.expected_definition_revision = changed.definition_revision;
     edit.name = "Must not overwrite disk edit".into();
     assert!(definitions
@@ -172,8 +179,28 @@ async fn definition_edits_are_retryable_and_reject_external_revision_changes() {
     assert!(updates.has_changed().unwrap());
     let reloaded = definitions.read_definition(&first.agent_id).unwrap();
     assert_eq!(reloaded.name, "Edited on disk");
-    assert_eq!(reloaded.definition_revision, 3);
+    assert_eq!(reloaded.definition_revision, updated_revision);
     assert!(worker.harnesses().iter().any(|(id, _)| id == "yaml-agent"));
+    let manual = definitions.read_definition("yaml-agent").unwrap();
+    assert!(manual.description.is_empty());
+    let renamed = definitions
+        .update(
+            context(),
+            AgentDefinitionUpdateParams {
+                agent_id: manual.agent_id,
+                expected_definition_revision: manual.definition_revision,
+                name: "Renamed in UI".into(),
+                enabled: manual.enabled,
+                description: manual.description,
+                instructions: manual.instructions,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(renamed.description.is_empty());
+    assert!(store.load_agent_definitions_raw().unwrap()[1]
+        .description
+        .is_none());
     worker.shutdown().await.unwrap();
 }
 
@@ -250,6 +277,11 @@ fn run(worker: &crate::TalosWorker, agent_id: &str, session_id: &str) -> AgentRu
 async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal() {
     let home = tempfile::tempdir().unwrap();
     let worker = build_worker(home.path()).await;
+    std::fs::write(
+        home.path().join(".env"),
+        "PERSONAL_AGENT_TEST_VALUE=expanded\n",
+    )
+    .unwrap();
     let first = worker
         .agent_definitions()
         .create(context(), create())
@@ -280,17 +312,17 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
         .workspace
         .root
         .ends_with("workspace-talos/owner/agents/agent-id"));
-    worker
+    let changed = worker
         .agent_definitions()
         .update(
             context(),
             AgentDefinitionUpdateParams {
                 agent_id: first.agent_id.clone(),
-                expected_definition_revision: 1,
-                name: "Changed".into(),
+                expected_definition_revision: first.definition_revision,
+                name: "${PERSONAL_AGENT_TEST_VALUE}".into(),
                 enabled: true,
                 description: "Changed".into(),
-                instructions: "New instructions".into(),
+                instructions: "New instructions\n  Keep ${PERSONAL_AGENT_TEST_VALUE}".into(),
             },
         )
         .await
@@ -304,6 +336,13 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
     worker.shutdown().await.unwrap();
     drop(worker);
     let worker = build_worker(home.path()).await;
+    assert_eq!(
+        worker
+            .agent_definitions()
+            .read_definition(&first.agent_id)
+            .unwrap(),
+        changed
+    );
     let (_, harness) = worker
         .harnesses()
         .into_iter()
@@ -329,7 +368,7 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
             context(),
             AgentDefinitionDeleteParams {
                 agent_id: first.agent_id.clone(),
-                expected_definition_revision: 2,
+                expected_definition_revision: changed.definition_revision,
             },
         )
         .await

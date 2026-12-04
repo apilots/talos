@@ -1,7 +1,8 @@
 use std::num::{NonZeroU32, NonZeroUsize};
 
 use serde::{Deserialize, Serialize};
-use talos_error::TalosResult;
+use sha2::{Digest, Sha256};
+use talos_error::{TalosError, TalosResult};
 
 use crate::{AgentKernelConfig, ModelRef};
 
@@ -11,6 +12,10 @@ fn default_agent_id() -> String {
 
 fn default_agent_enabled() -> bool {
     true
+}
+
+fn is_empty_description(description: &Option<String>) -> bool {
+    description.as_deref().is_none_or(str::is_empty)
 }
 
 fn default_max_messages_per_session() -> u32 {
@@ -133,10 +138,6 @@ pub fn validate_agent_id(id: &str) -> TalosResult<()> {
     Ok(())
 }
 
-fn default_definition_revision() -> u64 {
-    1
-}
-
 /// Config-file representation of an Agent definition.
 ///
 /// The config layer owns parsing and schema shape. The Harness layer converts
@@ -157,7 +158,7 @@ pub struct AgentDefinitionConfig {
     pub enabled: bool,
 
     /// Optional human-readable description.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_empty_description")]
     pub description: Option<String>,
 
     /// Trusted instructions snapshotted for newly opened Sessions.
@@ -168,8 +169,8 @@ pub struct AgentDefinitionConfig {
     #[serde(default)]
     pub conversation_session_id: Option<String>,
 
-    /// Optimistic concurrency revision, incremented for each accepted edit.
-    #[serde(default = "default_definition_revision")]
+    /// Read legacy configuration that carried an explicitly persisted revision.
+    #[serde(default, skip_serializing)]
     pub revision: u64,
 
     /// Durable workspace layout; independent of display name and Provider kind.
@@ -177,8 +178,22 @@ pub struct AgentDefinitionConfig {
     pub workspace_scope: AgentWorkspaceScope,
 
     /// Optional typed Provider configuration; omitted uses the default Kernel Provider.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<AgentProviderConfig>,
+}
+
+impl AgentDefinitionConfig {
+    /// Stable optimistic concurrency token for this definition's content.
+    /// The nonzero 53-bit range permits lossless transport to JavaScript clients.
+    pub fn content_revision(&self) -> TalosResult<u64> {
+        let mut content = serde_json::to_value(self).map_err(|error| {
+            TalosError::internal_with_source("Encode Agent definition revision.", error)
+        })?;
+        content.sort_all_objects();
+        let hash = Sha256::digest(content.to_string());
+        let bytes = std::array::from_fn(|index| hash[index]);
+        Ok(u64::from_be_bytes(bytes) % ((1 << 53) - 1) + 1)
+    }
 }
 
 impl Default for AgentDefinitionConfig {
@@ -190,7 +205,7 @@ impl Default for AgentDefinitionConfig {
             description: None,
             instructions: String::new(),
             conversation_session_id: None,
-            revision: 1,
+            revision: 0,
             workspace_scope: AgentWorkspaceScope::User,
             provider: None,
         }
