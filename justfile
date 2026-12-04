@@ -27,7 +27,7 @@ test-release-notes:
 
 # Verify changed-file policy behavior.
 test-change-policy:
-    python3 ../scripts/check_changed_files_tests.py
+    python3 -m unittest discover -s ../scripts -p 'check_*_tests.py'
 
 # Run the checks applied to the current staged snapshot.
 check-staged:

@@ -169,12 +169,28 @@ def load_allowlist(path: Path) -> set[str]:
     }
 
 
+def task_artifact(path: str) -> bool:
+    return path.startswith(("output/", ".tmp/")) or Path(path).name == "IMPLEMENTATION_PLAN.md"
+
+
 def validate_json(path: str, content: bytes) -> str | None:
     if not path.endswith(".json"):
         return None
+
+    def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"duplicate object key {key!r}")
+            result[key] = value
+        return result
+
+    def reject_constant(token: str) -> None:
+        raise ValueError(f"invalid numeric constant {token}")
+
     try:
-        json.loads(content)
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        json.loads(content, object_pairs_hook=unique_object, parse_constant=reject_constant)
+    except ValueError as error:
         return f"invalid JSON: {path}: {error}"
     return None
 
@@ -189,6 +205,9 @@ def validate_changes(
     paths = changed_paths(source)
     for change in paths:
         path = change.path
+        if task_artifact(path):
+            errors.append(f"local task artifact cannot be committed: {path}")
+            continue
         content = current_content(source, path)
         if content is None:
             continue

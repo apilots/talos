@@ -4,21 +4,6 @@
 
 ## Directory Model
 
-New specs must use typed, incrementing directories:
-
-```text
-spec/
-  README.md
-  REGISTRY.md
-  feat-001-short-name/
-  fix-001-short-name/
-  refactor-001-short-name/
-  docs-001-short-name/
-  archive/
-    2026/
-      refactor-001-short-name/
-```
-
 Types:
 
 - `feat-*`: New product capability or user-visible behavior.
@@ -26,24 +11,9 @@ Types:
 - `refactor-*`: Architecture, module boundary, runtime, config, or protocol cleanup where the main goal is structural quality.
 - `docs-*`: Documentation, process, spec governance, or non-product documentation work.
 
-Rules:
+## Spec contents
 
-- IDs are independent per type and never reused.
-- IDs are three digits: `001`, `002`, `003`.
-- Directory suffixes use English kebab-case.
-- Before creating a spec, read and update `REGISTRY.md`.
-- Existing archived IDs still count as used IDs.
-
-## Spec Contents
-
-Each active spec directory should keep a single core technical design document:
-
-```text
-feat-001-short-name/
-  design.md
-```
-
-`design.md` should include:
+The primary design should include:
 
 - Status: `draft | active | implemented | verified | archived`
 - Background and problem

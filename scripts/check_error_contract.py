@@ -1,6 +1,7 @@
 """Reject known regressions; behavioral contract tests remain authoritative."""
 from pathlib import Path
 import re
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -33,12 +34,24 @@ def violations(path, text):
     return errors
 
 
+def workspace_lint_errors(directory: Path) -> list[str]:
+    errors = []
+    for manifest in directory.rglob("Cargo.toml"):
+        with manifest.open("rb") as source:
+            try:
+                lints = tomllib.load(source).get("lints")
+            except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
+                errors.append(f"{manifest}: invalid TOML: {error}")
+                continue
+        if not isinstance(lints, dict) or lints.get("workspace") is not True:
+            errors.append(f"{manifest}: expected lints.workspace = true")
+    return errors
+
+
 def main():
     errors = []
     for directory in ["talos-rs/crates", "talos-rs/apps", "talos-rs/bin"]:
-        for file in (ROOT / directory).rglob("Cargo.toml"):
-            if not re.search(r"(?m)^\[lints\]\s*\nworkspace\s*=\s*true\s*$", file.read_text()):
-                errors.append(f"{file.relative_to(ROOT)}: Inherit workspace unused-Result enforcement.")
+        errors.extend(workspace_lint_errors(ROOT / directory))
         for file in (ROOT / directory).rglob("*.rs"):
             if "tests" in file.parts or file.stem.endswith("tests"):
                 continue
