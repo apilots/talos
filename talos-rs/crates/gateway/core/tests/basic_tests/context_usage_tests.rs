@@ -319,6 +319,7 @@ async fn multi_round_usage_persists_the_last_request_context_through_session_get
             &actor,
             super::request_source(),
             StartTurnRequest {
+                agent_id: None,
                 git_placement: None,
                 node_id: None,
                 session_id: SESSION_ID.to_string(),

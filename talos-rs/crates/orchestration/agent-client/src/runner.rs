@@ -35,6 +35,7 @@ pub struct AgentNodeRunner {
     system_info: Option<talos_types::NodeSystemInfo>,
     lease_observer: Option<AgentNodeLeaseObserver>,
     execution_adapter: Option<talos_agent::AgentHarnessRpcAdapter>,
+    inventory: Option<tokio::sync::watch::Receiver<()>>,
 }
 
 pub type AgentNodeLeaseObserver =
@@ -49,6 +50,12 @@ pub struct AgentNodeLeaseUpdate {
 }
 
 impl AgentNodeRunner {
+    #[must_use]
+    pub fn with_agent_inventory(mut self, inventory: tokio::sync::watch::Receiver<()>) -> Self {
+        self.inventory = Some(inventory);
+        self
+    }
+
     pub fn new(
         client: AgentNodeClient,
         node_id: String,
@@ -64,6 +71,7 @@ impl AgentNodeRunner {
             system_info: None,
             lease_observer: None,
             execution_adapter: None,
+            inventory: None,
         }
     }
 
@@ -275,11 +283,12 @@ impl AgentNodeRunner {
             let client = self.client.clone();
             let auth = auth.clone();
             let adapter = adapter.clone();
+            let inventory = self.inventory.clone();
             ExecutionConnectionTask {
                 stop,
                 handle: Some(tokio::spawn(async move {
                     client
-                        .run_execution_connection(auth, adapter, task_stop)
+                        .run_execution_connection(auth, adapter, task_stop, inventory)
                         .await
                 })),
             }

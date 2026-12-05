@@ -54,6 +54,9 @@ pub(super) enum TestAgentExecutionMode {
     WorkerClearBlocked,
 }
 
+#[path = "personal_agent_catalog_tests.rs"]
+mod personal_agent_catalog_tests;
+
 #[path = "first_turn_rollback_tests.rs"]
 mod first_turn_rollback_tests;
 #[path = "project_lifecycle_tests.rs"]
@@ -160,10 +163,6 @@ fn configured_test_config_with_turn_model() -> TalosConfig {
 impl AgentCoordinator for TestAgentCoordinator {
     async fn resolve_agent(&self, _params: AgentSelectionParams) -> TalosResult<String> {
         Ok("default".to_string())
-    }
-
-    async fn ensure_agent(&self, _agent_id: &str) -> TalosResult<()> {
-        Ok(())
     }
 
     async fn select_execution_node(
@@ -382,10 +381,6 @@ impl AgentCoordinator for TestAgentCoordinator {
     ) -> TalosResult<()> {
         Ok(())
     }
-
-    async fn shutdown(&self, _timeout: Duration) -> TalosResult<()> {
-        Ok(())
-    }
 }
 
 #[async_trait]
@@ -414,10 +409,6 @@ impl AgentCoordinator for TestExecutionCoordinator {
 
     async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String> {
         self.delegate.resolve_agent(params).await
-    }
-
-    async fn ensure_agent(&self, agent_id: &str) -> TalosResult<()> {
-        self.delegate.ensure_agent(agent_id).await
     }
 
     async fn select_execution_node(
@@ -544,10 +535,6 @@ impl AgentCoordinator for TestExecutionCoordinator {
         self.delegate
             .close_session(params, expected_history_cursor)
             .await
-    }
-
-    async fn shutdown(&self, timeout: Duration) -> TalosResult<()> {
-        self.delegate.shutdown(timeout).await
     }
 }
 
@@ -767,6 +754,7 @@ fn request_source() -> SessionSource {
 
 fn start_turn_request(session_id: &str, text: &str) -> StartTurnRequest {
     StartTurnRequest {
+        agent_id: None,
         git_placement: None,
         node_id: None,
         session_id: session_id.to_string(),
@@ -813,6 +801,7 @@ fn create_session_params(
     current_directory: Option<std::path::PathBuf>,
 ) -> CreateSessionRequest {
     CreateSessionRequest {
+        agent_id: None,
         node_id: None,
         session_id: session_id.to_string(),
         source,

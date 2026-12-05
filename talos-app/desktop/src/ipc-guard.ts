@@ -33,6 +33,11 @@ const fsDirectoryCreateParams = (params: unknown) =>
 const fileUploadParams = (params: unknown) =>
   isRecord(params) && isRecord(params.request) && typeof params.dataBase64 === "string";
 const fileIdParams = (params: unknown) => hasString(params, "fileId");
+const fileListParams = (params: unknown) => isRecord(params) &&
+  [params.sessionId, params.cursor].every((value) => value == null || typeof value === "string") &&
+  (params.limit == null || (typeof params.limit === "number" && Number.isInteger(params.limit) && params.limit >= 0 && params.limit <= 0xffffffff)) &&
+  (params.scope == null || (isRecord(params.scope) && (params.scope.type === "personal" || (params.scope.type === "project" && hasString(params.scope, "projectId"))))) &&
+  (params.tags == null || stringArray(params.tags));
 const configGetParams = (params: unknown) =>
   isRecord(params) && (params.path === "llm" || params.path === "webSearch" || params.path === "sessionMessageSendPolicy");
 const configWriteParams = (params: unknown) =>
@@ -110,6 +115,25 @@ const pluginUpdateParams = (params: unknown) =>
     params.expected_source_commit === undefined ||
     typeof params.expected_source_commit === "string") &&
   ["reject_local_changes", "replace_local_changes"].includes(String(params.conflict_policy));
+const agentRefParams = (value: unknown) => isRecord(value) && hasString(value, "nodeId") && hasString(value, "agentId");
+const agentListParams = (params: unknown) => isRecord(params) &&
+  [params.agentId, params.nodeId, params.query, params.cursor].every((value) => value === undefined || value === null || typeof value === "string") &&
+  (params.limit === undefined || params.limit === null || (typeof params.limit === "number" && Number.isInteger(params.limit) && params.limit >= 0 && params.limit <= 0xffffffff));
+const agentAvatar = (value: unknown) => isRecord(value) && (
+  (value.type === "preset" && ["orbit", "clover", "kite", "hex", "capsule", "pebble", "arch", "petal", "frame", "wedge"].includes(String(value.shape)) &&
+    ["ink", "sand", "orange", "coral", "red", "pink", "lilac", "blue", "cyan", "mint", "olive", "slate"].includes(String(value.color))) ||
+  (value.type === "image" && hasString(value, "fileId"))
+);
+const agentReadParams = (params: unknown) => isRecord(params) && agentRefParams(params.agentRef);
+const agentDefinitionParams = (params: unknown) => agentReadParams(params) && isRecord(params) &&
+  hasString(params, "name") && typeof params.enabled === "boolean" && hasString(params, "description") && hasString(params, "instructions") &&
+  agentAvatar(params.avatar) && (params.modelSelection === null || isRecord(params.modelSelection));
+const agentCreateParams = (params: unknown) => agentDefinitionParams(params) && isRecord(params) && params.providerKind === "kernel";
+const agentUpdateParams = (params: unknown) => agentDefinitionParams(params) && isRecord(params) &&
+  Number.isSafeInteger(params.expectedDefinitionRevision) && Number(params.expectedDefinitionRevision) >= 0 &&
+  (params.expectedMetadataRevision === undefined || params.expectedMetadataRevision === null || (Number.isSafeInteger(params.expectedMetadataRevision) && Number(params.expectedMetadataRevision) >= 0));
+const agentDeleteParams = (params: unknown) => agentReadParams(params) && isRecord(params) &&
+  Number.isSafeInteger(params.expectedDefinitionRevision) && Number(params.expectedDefinitionRevision) >= 0;
 const turnIdentity = (value: unknown) =>
   isRecord(value) && hasString(value, "sessionId") && hasString(value, "turnId");
 const trajectoryParams = (params: unknown) => isRecord(params) && turnIdentity(params.identity);
@@ -143,6 +167,11 @@ const messageQueueMessageParams = (params: unknown) =>
   messageQueueSessionParams(params) && hasString(params, "messageId");
 
 const DESKTOP_RENDERER_METHOD_GUARDS = {
+  "agent/list": agentListParams,
+  "agent/read": agentReadParams,
+  "agent/create": agentCreateParams,
+  "agent/update": agentUpdateParams,
+  "agent/delete": agentDeleteParams,
   "desktop/workerIdentity": (params) => params === null || params === undefined,
   "desktop/workerEnroll": (params) => isRecord(params) && (params.nodeId === undefined || params.nodeId === null || typeof params.nodeId === "string"),
   "computer/list": (params) => isRecord(params) &&
@@ -166,7 +195,7 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
   "event/subscribe": sessionParams,
   "event/unsubscribe": (params) => hasString(params, "subscriptionId"),
   "file/upload": fileUploadParams,
-  "file/list": emptyParams,
+  "file/list": fileListParams,
   "file/read": fileIdParams,
   "file/content": fileIdParams,
   "file/update": fileIdParams,

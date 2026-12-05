@@ -53,6 +53,7 @@ impl DesktopWorkerEnvironment {
 
 /// Request accepted by `TalosService` when a caller needs a session handle.
 pub(crate) struct CreateSessionRequest {
+    pub agent_id: Option<String>,
     pub node_id: Option<String>,
     pub session_id: String,
     pub source: talos_types::talos::SessionSource,
@@ -63,6 +64,30 @@ pub(crate) struct CreateSessionRequest {
 }
 
 impl ResourceAccessService {
+    pub(crate) fn coordinator(&self) -> &dyn AgentCoordinator {
+        self.coordinator.as_ref()
+    }
+
+    pub(crate) async fn ensure_product_config_access(&self, actor: &Actor) -> TalosResult<()> {
+        if actor.user_id.trim().is_empty()
+            || (self.node_type == talos_types::NodeType::Managed && actor.auth_disabled)
+        {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::Unauthenticated,
+                "Product configuration requires an authenticated actor.",
+            ));
+        }
+        match self.node_type {
+            talos_types::NodeType::Personal => self.ensure_worker_access(actor, "embedded").await,
+            talos_types::NodeType::Managed => {
+                if actor.role != talos_auth::UserRole::Admin {
+                    return Err(talos_error::TalosError::authorization_denied());
+                }
+                Ok(())
+            }
+        }
+    }
+
     pub(crate) fn with_services(
         coordinator: Arc<dyn AgentCoordinator>,
         sessions: Arc<SessionService>,
@@ -155,13 +180,59 @@ impl ResourceAccessService {
             .as_ref()
             .map(|project| project.execution_node_id.as_str())
             .or(params.node_id.as_deref());
-        let target_agent = self
-            .resolve_target_agent(&params.source, &actor.user_id)
-            .await?;
+        if params.agent_id.is_some() && preferred.is_none() {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "An explicit Agent requires its Computer binding.",
+            ));
+        }
+        let explicit_agent = params.agent_id.is_some();
+        let target_agent = match params.agent_id {
+            Some(agent_id) => agent_id,
+            None => {
+                self.resolve_target_agent(&params.source, &actor.user_id)
+                    .await?
+            }
+        };
         let execution_node_id = self
             .coordinator
             .select_execution_node(&target_agent, &actor.user_id, preferred)
             .await?;
+        if explicit_agent {
+            let definition = self
+                .worker_environment(actor, &execution_node_id)
+                .await?
+                .read_agent_definition(
+                    crate::access::worker_environment_context(actor),
+                    agent_protocol::AgentDefinitionReadParams {
+                        agent_id: target_agent.clone(),
+                    },
+                )
+                .await?;
+            if !definition.system
+                && execution_node_id == "embedded"
+                && self.node_type == talos_types::NodeType::Managed
+            {
+                self.ensure_product_config_access(actor).await?;
+            }
+            if let Some(session_id) = &definition.conversation_session_id {
+                if session_id != &params.session_id
+                    || params.project_id.is_some()
+                    || params.current_directory.is_some()
+                {
+                    return Err(TalosError::new(
+                        talos_error::ErrorCode::InvalidRequest,
+                        "Personal Agent requires its fixed conversation without a project binding.",
+                    ));
+                }
+            }
+            if !definition.enabled {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::Conflict,
+                    "This Agent is disabled for new conversations.",
+                ));
+            }
+        }
         let workspace = self
             .worker_environment(actor, &execution_node_id)
             .await?
@@ -203,6 +274,12 @@ impl ResourceAccessService {
                 "Node ID cannot be empty",
             ));
         }
+        if request.agent_id.is_some() && request.node_id.is_none() {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Agent Session filtering requires its Computer binding.",
+            ));
+        }
         let query = SessionQuery {
             worker_execution_only: actor.request_origin
                 == talos_auth::ProductRequestOrigin::RemoteProduct,
@@ -211,6 +288,7 @@ impl ResourceAccessService {
             channel_id: None,
             provider: None,
             execution_node_id: request.node_id,
+            agent_id: request.agent_id,
             project_id: request.project_id,
             limit: request.limit,
             offset: request.offset,

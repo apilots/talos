@@ -12,7 +12,12 @@ use talos_config::Config;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::*;
 
+#[path = "worker_history.rs"]
+mod history;
+
 pub struct WorkerEnvironmentService {
+    history: Option<Arc<talos_store::execution::WorkerExecutionStore>>,
+    definitions: Option<Arc<dyn agent_protocol::WorkerAgentDefinitions>>,
     worktrees: Option<Arc<crate::WorkerWorktreeService>>,
     config: Arc<RwLock<Config>>,
     preview_roots: crate::fs::preview::PreviewRoots,
@@ -28,6 +33,8 @@ impl WorkerEnvironmentService {
     /// The Worker passes its live configuration and host home at composition.
     pub fn new(config: Arc<RwLock<Config>>, home: Option<PathBuf>) -> Self {
         Self {
+            history: None,
+            definitions: None,
             worktrees: None,
             config,
             preview_roots: Default::default(),
@@ -39,6 +46,24 @@ impl WorkerEnvironmentService {
             browser: None,
         }
     }
+    #[must_use]
+    pub fn with_execution_history(
+        mut self,
+        history: Arc<talos_store::execution::WorkerExecutionStore>,
+    ) -> Self {
+        self.history = Some(history);
+        self
+    }
+
+    #[must_use]
+    pub fn with_agent_definitions(
+        mut self,
+        definitions: Arc<dyn agent_protocol::WorkerAgentDefinitions>,
+    ) -> Self {
+        self.definitions = Some(definitions);
+        self
+    }
+
     pub fn with_worktrees(mut self, worktrees: Arc<crate::WorkerWorktreeService>) -> Self {
         self.worktrees = Some(worktrees);
         self
@@ -165,6 +190,119 @@ macro_rules! plugin_environment_method {
     };
 }
 impl WorkerEnvironment for WorkerEnvironmentService {
+    fn read_session_events(
+        &self,
+        mut params: agent_protocol::AgentSessionEventsParams,
+    ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentSessionEventsResult>> {
+        Box::pin(async move {
+            params.session = self.history_scope(params.session).await?;
+            self.execution_history()?.read_events(params).await
+        })
+    }
+    fn read_execution_payload(
+        &self,
+        mut params: agent_protocol::AgentExecutionPayloadParams,
+    ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentExecutionPayloadResult>> {
+        Box::pin(async move {
+            params.session = self.history_scope(params.session).await?;
+            self.execution_history()?.read_payload(params).await
+        })
+    }
+    fn read_session_execution_state(
+        &self,
+        session: agent_protocol::AgentSessionContext,
+    ) -> AgentFuture<'_, TalosResult<Option<agent_protocol::SessionExecutionState>>> {
+        Box::pin(async move {
+            let session = self.history_scope(session).await?;
+            self.execution_history()?.execution_state(&session).await
+        })
+    }
+
+    fn list_agent_definitions(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: agent_protocol::AgentDefinitionListParams,
+    ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentDefinitionListResult>> {
+        Box::pin(async move {
+            Self::actor(&context)?;
+            let definitions = self.definitions.as_ref().ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::ServiceUnavailable,
+                    "Worker Agent management is unavailable.",
+                )
+            })?;
+            definitions.list(context, params).await
+        })
+    }
+
+    fn read_agent_definition(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: agent_protocol::AgentDefinitionReadParams,
+    ) -> AgentFuture<'_, TalosResult<talos_types::AgentDefinitionInfo>> {
+        Box::pin(async move {
+            Self::actor(&context)?;
+            let definitions = self.definitions.as_ref().ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::ServiceUnavailable,
+                    "Worker Agent management is unavailable.",
+                )
+            })?;
+            definitions.read(context, params).await
+        })
+    }
+
+    fn create_agent_definition(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: agent_protocol::AgentDefinitionCreateParams,
+    ) -> AgentFuture<'_, TalosResult<talos_types::AgentDefinitionInfo>> {
+        Box::pin(async move {
+            Self::actor(&context)?;
+            let definitions = self.definitions.as_ref().ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::ServiceUnavailable,
+                    "Worker Agent management is unavailable.",
+                )
+            })?;
+            definitions.create(context, params).await
+        })
+    }
+
+    fn update_agent_definition(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: agent_protocol::AgentDefinitionUpdateParams,
+    ) -> AgentFuture<'_, TalosResult<talos_types::AgentDefinitionInfo>> {
+        Box::pin(async move {
+            Self::actor(&context)?;
+            let definitions = self.definitions.as_ref().ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::ServiceUnavailable,
+                    "Worker Agent management is unavailable.",
+                )
+            })?;
+            definitions.update(context, params).await
+        })
+    }
+
+    fn delete_agent_definition(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: agent_protocol::AgentDefinitionDeleteParams,
+    ) -> AgentFuture<'_, TalosResult<()>> {
+        Box::pin(async move {
+            Self::actor(&context)?;
+            let definitions = self.definitions.as_ref().ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::ServiceUnavailable,
+                    "Worker Agent management is unavailable.",
+                )
+            })?;
+            definitions.delete(context, params).await
+        })
+    }
+
     fn desktop_open(
         &self,
         context: WorkerEnvironmentContext,

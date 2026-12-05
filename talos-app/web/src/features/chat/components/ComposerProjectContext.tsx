@@ -14,6 +14,7 @@ import { ComposerComputerPicker, type ComposerComputerPickerProps } from "./Comp
 import { ComposerGitSettings, type ComposerGitSettingsProps } from "./ComposerGitSettings";
 
 interface ComposerProjectContextProps {
+  nodeId?: string;
   activeProjectId: string;
   compact: boolean;
   onCreateProject?: (input: string | { directory: string; name?: string }) => Promise<void>;
@@ -26,6 +27,7 @@ interface ComposerProjectContextProps {
 }
 
 export function ComposerProjectContext({
+  nodeId,
   activeProjectId,
   compact,
   onCreateProject,
@@ -173,11 +175,11 @@ export function ComposerProjectContext({
 
       {onCreateProject ? (
         <ProjectDirectoryDialog
-          createDirectory={createFsDirectory}
+          createDirectory={(parent, name) => createFsDirectory(parent, name, nodeId)}
           mode={directoryDialogMode}
           onClose={() => setDirectoryDialogMode(null)}
           onCreateProject={onCreateProject}
-          readDirectory={readFsDirectory}
+          readDirectory={path => readFsDirectory(path, nodeId)}
         />
       ) : null}
     </>

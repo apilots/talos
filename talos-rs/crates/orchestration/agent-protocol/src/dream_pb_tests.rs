@@ -47,6 +47,7 @@ fn product_consumption_position_and_target_scope_round_trip() {
     let config = talos_config::Config::default();
     let params = DreamMemoryParams {
         session: crate::AgentSessionContext {
+            definition: None,
             agent_id: "worker-agent".into(),
             session_id: "session".into(),
             workspace: config

@@ -71,8 +71,16 @@ mod timeline_access;
 #[path = "trajectory.rs"]
 mod trajectory;
 
+#[path = "agent_inventory.rs"]
+mod agent_inventory;
+#[path = "personal_agent_catalog.rs"]
+mod personal_agent_catalog;
+#[path = "personal_agents.rs"]
+mod personal_agents;
+
 #[derive(Clone)]
 pub struct TalosService {
+    agent_metadata: Option<Arc<talos_store::personal_agent::StorageAgentMetadataStore>>,
     product_config_store: Arc<dyn talos_config::ConfigStore>,
     file_preview_base_url: Option<String>,
     file_previews:
@@ -212,6 +220,7 @@ impl TalosService {
                 base_config.source_path(),
                 base_config.talos_paths().env_file,
             )),
+            agent_metadata: None,
             file_preview_base_url: base_config.storage.files.preview_base_url.clone(),
             file_previews: Default::default(),
             management_host: Default::default(),
@@ -435,6 +444,7 @@ impl TalosService {
                     .create_session(
                         actor,
                         CreateSessionRequest {
+                            agent_id: request.agent_id.clone(),
                             node_id: request.node_id.clone(),
                             session_id: session_id.clone(),
                             source,
@@ -517,6 +527,16 @@ impl TalosService {
         session: &SessionRecord,
         request: &StartTurnRequest,
     ) -> ServiceResult<SessionPatch> {
+        if request
+            .agent_id
+            .as_ref()
+            .is_some_and(|agent_id| agent_id != &session.agent_id)
+        {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Session Agent binding is immutable.",
+            ));
+        }
         if request
             .node_id
             .as_ref()

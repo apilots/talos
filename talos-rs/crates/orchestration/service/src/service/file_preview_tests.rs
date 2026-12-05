@@ -302,6 +302,7 @@ async fn worker_worktree_binding_survives_reopen_and_scopes_preview() {
             &actor,
             request_source(),
             StartTurnRequest {
+                agent_id: None,
                 git_placement: Some(GitPlacement::BindWorktree {
                     checkout: unrelated_worktree.clone(),
                 }),
@@ -325,6 +326,7 @@ async fn worker_worktree_binding_survives_reopen_and_scopes_preview() {
             &actor,
             request_source(),
             StartTurnRequest {
+                agent_id: None,
                 git_placement: Some(GitPlacement::BindWorktree {
                     checkout: checkout.clone(),
                 }),

@@ -180,6 +180,7 @@ async fn competing_sessions_cannot_bind_an_idle_sessions_checkout_and_retirement
     assert!(conflict.is_code(ErrorCode::Conflict));
     execute(&f.owner, f.request("first", bind())).await.unwrap();
     let scope = agent_protocol::AgentSessionContext {
+        definition: None,
         session_id: "first".into(),
         agent_id: "default".into(),
         workspace: talos_config::EffectiveWorkspace {
@@ -226,6 +227,7 @@ async fn removal_checks_occupancy_and_dirty_state_and_preserves_the_branch() {
     f.owner
         .store
         .retire(&agent_protocol::AgentSessionContext {
+            definition: None,
             session_id: "first".into(),
             agent_id: "default".into(),
             workspace: talos_config::EffectiveWorkspace {

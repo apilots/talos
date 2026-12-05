@@ -22,6 +22,7 @@ mod automation_restart_e2e;
 mod mcp_e2e;
 mod memory_e2e;
 mod message_queue_e2e;
+mod personal_agents_e2e;
 mod plugin_lifecycle;
 mod request;
 mod resource_matrix;
@@ -55,6 +56,9 @@ async fn main() -> Result<()> {
         return automation_restart_e2e::run().await;
     }
 
+    if scenario == Scenario::PersonalAgentsE2e {
+        return personal_agents_e2e::run(&binary).await;
+    }
     if scenario == Scenario::Malformed {
         return malformed(&binary).await;
     }
@@ -74,6 +78,9 @@ async fn main() -> Result<()> {
     })
     .await?;
     match scenario {
+        Scenario::PersonalAgentsE2e => {
+            unreachable!("personal Agent scenario uses raw protocol harness")
+        }
         Scenario::Smoke => smoke(&mut client).await?,
         Scenario::Malformed => unreachable!("malformed scenario uses raw protocol harness"),
         Scenario::Replay => replay(&mut client).await?,

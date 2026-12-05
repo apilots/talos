@@ -10,6 +10,7 @@ use talos_agent_api::{
 
 fn session() -> AgentSessionContext {
     AgentSessionContext {
+        definition: None,
         agent_id: "agent".into(),
         session_id: "session".into(),
         workspace: talos_config::EffectiveWorkspace {

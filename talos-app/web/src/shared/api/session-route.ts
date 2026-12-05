@@ -13,6 +13,8 @@ export function sessionRouteComputer(
   const route = location.hash.startsWith("/") || location.hash.startsWith("#/")
     ? new URL(location.hash.replace(/^#/, ""), "http://router.local")
     : location;
+  const bot = /^\/agents\/([^/]+)\/[^/]+$/.exec(route.pathname);
+  if (bot) return decodeURIComponent(bot[1]);
   if (route.pathname !== `/sessions/${encodeURIComponent(sessionId)}`) return undefined;
   return new URLSearchParams(route.search).get("computerId")?.trim() || undefined;
 }

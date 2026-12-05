@@ -8,7 +8,8 @@ mod test_support;
 
 pub use agent_coordinator::CoordinatorImpl;
 pub use r#trait::AgentCoordinator;
-pub(crate) use registry::AgentRegistry;
+pub use registry::WorkerHarnessFactory;
+pub(crate) use registry::WorkerRegistry;
 pub(crate) use router::AgentRouter;
 pub use router::AgentSelectionParams;
 

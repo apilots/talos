@@ -150,7 +150,35 @@ pub(crate) fn turn_submission_hash(
 }
 
 pub(crate) fn start_turn_hash(request: &talos_types::StartTurnRequest) -> TalosResult<String> {
-    let bytes = serde_json::to_vec(request).map_err(|error| {
+    // Keep the current public command fingerprint stable when no Agent is selected.
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Fingerprint<'a> {
+        node_id: &'a Option<String>,
+        session_id: &'a str,
+        input: &'a AgentUserInput,
+        git_placement: &'a Option<talos_types::GitPlacement>,
+        model_selection: &'a Option<talos_types::ModelSelection>,
+        user_permission_mode: &'a Option<talos_types::UserPermissionMode>,
+        project_id: &'a Option<String>,
+        current_directory: &'a Option<std::path::PathBuf>,
+        client_request_id: &'a Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        agent_id: &'a Option<String>,
+    }
+    let fingerprint = Fingerprint {
+        node_id: &request.node_id,
+        session_id: &request.session_id,
+        input: &request.input,
+        git_placement: &request.git_placement,
+        model_selection: &request.model_selection,
+        user_permission_mode: &request.user_permission_mode,
+        project_id: &request.project_id,
+        current_directory: &request.current_directory,
+        client_request_id: &request.client_request_id,
+        agent_id: &request.agent_id,
+    };
+    let bytes = serde_json::to_vec(&fingerprint).map_err(|error| {
         TalosError::internal_with_source(
             "Failed to serialize the turn request; technical details were withheld.",
             error,

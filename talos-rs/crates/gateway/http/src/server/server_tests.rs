@@ -534,10 +534,6 @@ impl AgentCoordinator for TestAgentCoordinator {
         Ok("default".to_string())
     }
 
-    async fn ensure_agent(&self, _agent_id: &str) -> TalosResult<()> {
-        Ok(())
-    }
-
     async fn select_execution_node(
         &self,
         _agent_id: &str,
@@ -596,10 +592,6 @@ impl AgentCoordinator for TestAgentCoordinator {
         _expected_history_cursor: talos_types::SessionHistoryCursor,
     ) -> TalosResult<()> {
         let _ = params;
-        Ok(())
-    }
-
-    async fn shutdown(&self, _timeout: std::time::Duration) -> TalosResult<()> {
         Ok(())
     }
 }
@@ -832,6 +824,7 @@ async fn seed_worker_fixture(
         return;
     };
     let session = AgentSessionContext {
+        definition: None,
         agent_id: "default".into(),
         session_id: "mock-session".into(),
         workspace: config.resolve_workspace("default", "static-token").unwrap(),

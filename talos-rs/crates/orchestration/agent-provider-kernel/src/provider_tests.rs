@@ -415,6 +415,7 @@ async fn kernel_provider_clear_session_deletes_only_private_artifacts() {
     harness
         .clear_session(
             AgentSessionContext {
+                definition: None,
                 agent_id: "agent-1".to_string(),
                 session_id: "session-1".to_string(),
                 workspace: workspace(temp_dir.path()),
@@ -526,6 +527,7 @@ fn context(identity: AgentTurnRef, workspace_root: &Path) -> AgentContext {
         tree_identity: talos_types::SessionTreeIdentity::Primary,
         history_cursor: None,
         session: AgentSessionContext {
+            definition: None,
             agent_id: "agent-1".to_string(),
             session_id: identity.session_id,
             workspace: workspace(workspace_root),

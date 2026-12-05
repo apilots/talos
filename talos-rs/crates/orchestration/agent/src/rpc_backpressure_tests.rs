@@ -112,6 +112,7 @@ async fn unread_progress_stream_still_interrupts_on_revocation_and_expiry() {
                 settlement: AgentRunSettlementReceiver::new(settlement),
             },
             AgentSessionContext {
+                definition: None,
                 agent_id: "agent".into(),
                 session_id: "session".into(),
                 workspace: adapter
@@ -133,6 +134,7 @@ async fn unread_progress_stream_still_interrupts_on_revocation_and_expiry() {
                     .session_gate
                     .reserve(
                         &agent_protocol::AgentSessionContext {
+                            definition: None,
                             agent_id: "agent".into(),
                             session_id: "session".into(),
                             workspace: adapter
@@ -273,6 +275,7 @@ async fn assert_disconnected_cleanup(finished: bool) {
             settlement: AgentRunSettlementReceiver::new(settlement),
         },
         agent_protocol::AgentSessionContext {
+            definition: None,
             agent_id: "agent".into(),
             session_id: "session".into(),
             workspace: adapter
@@ -294,6 +297,7 @@ async fn assert_disconnected_cleanup(finished: bool) {
                 .session_gate
                 .reserve(
                     &agent_protocol::AgentSessionContext {
+                        definition: None,
                         agent_id: "agent".into(),
                         session_id: "session".into(),
                         workspace: adapter

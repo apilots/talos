@@ -7,6 +7,16 @@ use crate::errors::AppServerErrorBody;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 pub enum ClientMethod {
+    #[serde(rename = "agent/list")]
+    AgentList,
+    #[serde(rename = "agent/read")]
+    AgentRead,
+    #[serde(rename = "agent/create")]
+    AgentCreate,
+    #[serde(rename = "agent/update")]
+    AgentUpdate,
+    #[serde(rename = "agent/delete")]
+    AgentDelete,
     #[serde(rename = "automation/read")]
     AutomationRead,
     #[serde(rename = "automation/execute")]
@@ -252,6 +262,11 @@ pub enum ClientMethod {
 impl ClientMethod {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::AgentList => "agent/list",
+            Self::AgentRead => "agent/read",
+            Self::AgentCreate => "agent/create",
+            Self::AgentUpdate => "agent/update",
+            Self::AgentDelete => "agent/delete",
             Self::AutomationRead => "automation/read",
             Self::AutomationExecute => "automation/execute",
             Self::AutomationList => "automation/list",
@@ -388,6 +403,11 @@ impl FromStr for ClientMethod {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
+            "agent/list" => Ok(Self::AgentList),
+            "agent/read" => Ok(Self::AgentRead),
+            "agent/create" => Ok(Self::AgentCreate),
+            "agent/update" => Ok(Self::AgentUpdate),
+            "agent/delete" => Ok(Self::AgentDelete),
             "automation/read" => Ok(Self::AutomationRead),
             "automation/execute" => Ok(Self::AutomationExecute),
             "automation/list" => Ok(Self::AutomationList),

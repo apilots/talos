@@ -36,7 +36,7 @@ impl AgentHarnessRpcAdapter {
         &self,
         request: pb::ReadSessionExecutionStateRequest,
     ) -> TalosResult<agent_protocol::SessionExecutionState> {
-        let session = self.state_context(request.auth, request.params)?;
+        let session = self.history_context(request.auth, request.params)?;
         self.coordinator_id(request.caller.as_ref(), &session)?;
         self.durable_state(&session).await
     }
@@ -45,11 +45,7 @@ impl AgentHarnessRpcAdapter {
         session: &agent_protocol::AgentSessionContext,
     ) -> TalosResult<agent_protocol::SessionExecutionState> {
         let mut marker = self.session_gate.read(session)?;
-        if let Some(mut state) = self
-            .harness(&session.agent_id)?
-            .read_session_execution_state(session.clone())
-            .await?
-        {
+        if let Some(mut state) = self.history_state(session.clone()).await? {
             if state.active_turn.is_none() {
                 if let Some(identity) = marker.active_turn.clone() {
                     if state.history_cursor.completed_turn_id.as_deref()

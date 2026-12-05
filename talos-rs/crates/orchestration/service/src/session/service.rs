@@ -122,6 +122,7 @@ impl SessionService {
             .user_permission_mode
             .unwrap_or(configured_default_mode);
         Ok(SessionInfo {
+            agent_id: record.agent_id.clone(),
             session_kind: record.session_kind,
             node_id: record.execution_node_id.clone(),
             id: record.id.clone(),
@@ -271,6 +272,7 @@ impl SessionService {
     ) -> TalosResult<(SessionRecord, i64)> {
         let scope = self.build_agent_session_context(binding).await?;
         let target = agent_protocol::AgentSessionContext {
+            definition: None,
             session_id: child_id.into(),
             ..scope.clone()
         };
@@ -278,6 +280,7 @@ impl SessionService {
         let copied_through = worker
             .fork_session_history(agent_protocol::AgentSessionForkParams {
                 source: agent_protocol::AgentSessionContext {
+                    definition: None,
                     session_id: source_id.into(),
                     ..scope.clone()
                 },

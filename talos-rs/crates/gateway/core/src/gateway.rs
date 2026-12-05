@@ -49,6 +49,36 @@ use talos_types::{
 
 #[async_trait]
 pub trait Gateway: Send + Sync {
+    async fn list_agents(
+        &self,
+        actor: &Actor,
+        request: talos_types::AgentListRequest,
+    ) -> TalosResult<talos_types::AgentListResponse>;
+
+    async fn read_agent(
+        &self,
+        actor: &Actor,
+        request: talos_types::AgentReadRequest,
+    ) -> TalosResult<talos_types::PersonalAgentInfo>;
+
+    async fn create_agent(
+        &self,
+        actor: &Actor,
+        request: talos_types::AgentCreateRequest,
+    ) -> TalosResult<talos_types::PersonalAgentInfo>;
+
+    async fn update_agent(
+        &self,
+        actor: &Actor,
+        request: talos_types::AgentUpdateRequest,
+    ) -> TalosResult<talos_types::PersonalAgentInfo>;
+
+    async fn delete_agent(
+        &self,
+        actor: &Actor,
+        request: talos_types::AgentDeleteRequest,
+    ) -> TalosResult<talos_types::AgentDeleteResponse>;
+
     async fn session_automation(
         &self,
         actor: &Actor,

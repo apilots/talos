@@ -638,6 +638,7 @@ function AuthorizedTaloConsole({
             </div>
           ) : (
             <TaloConsoleFilesTab
+              sessionId={automationSessionId ?? ""}
               active={open && tab === "files"}
               nodeId={instance.nodeId}
               phase={phase}

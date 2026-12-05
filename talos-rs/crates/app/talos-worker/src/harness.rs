@@ -7,10 +7,13 @@ use talos_service::UserWorkspaceMemoryService;
 /// Adds execution-node Workspace access to the original execution Harness.
 /// Both embedded and standalone hosts construct this same adapter.
 pub(crate) struct WorkerHarness {
-    pub provider: talos_agent_provider_kernel::KernelAgentProvider,
+    pub definition: std::sync::RwLock<talos_agent::AgentDefinition>,
+    // Dream Memory formation and Kernel config publication are Provider operations.
+    pub kernel: talos_agent_provider_kernel::KernelAgentProvider,
     pub execution: Arc<dyn AgentHarness>,
     pub config: Arc<std::sync::RwLock<talos_config::Config>>,
     pub execution_gate: Arc<tokio::sync::RwLock<()>>,
+    pub admission_gate: Arc<tokio::sync::RwLock<bool>>,
     pub model_router: Arc<dyn talos_llm_provider::LlmProviderRouter>,
     pub history: Arc<talos_store::execution::WorkerExecutionStore>,
     pub worktrees: Arc<talos_service::WorkerWorktreeService>,
@@ -20,12 +23,95 @@ pub(crate) struct WorkerHarness {
 }
 
 impl WorkerHarness {
-    fn resolve_context(&self, context: &mut AgentContext) -> talos_error::TalosResult<()> {
+    async fn execution_permit(
+        &self,
+    ) -> AgentResult<(
+        tokio::sync::OwnedRwLockReadGuard<()>,
+        tokio::sync::OwnedRwLockReadGuard<bool>,
+    )> {
+        let execution = self.execution_gate.clone().read_owned().await;
+        let admission = self.admission_gate.clone().read_owned().await;
+        if !*admission {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ResourceNotFound,
+                "This Agent definition has been removed.",
+            ));
+        }
+        Ok((execution, admission))
+    }
+
+    pub(super) async fn resolve_session(
+        &self,
+        session: AgentSessionContext,
+    ) -> AgentResult<AgentSessionContext> {
+        if let Some(saved) = self.saved_session(&session).await? {
+            return Ok(saved);
+        }
+        let config = self.config.read().expect("Worker config lock");
+        let definition = self.definition.read().expect("Worker definition lock");
+        if !definition.enabled {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::Conflict,
+                "This Agent is disabled for new Sessions.",
+            ));
+        }
+        if definition
+            .conversation_session_id
+            .as_deref()
+            .is_some_and(|id| id != session.session_id)
+        {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Personal Agent requires its fixed conversation.",
+            ));
+        }
+        bind_session(session, &config, &definition)
+    }
+
+    async fn saved_session(
+        &self,
+        session: &AgentSessionContext,
+    ) -> AgentResult<Option<AgentSessionContext>> {
+        let saved = self.history.session_scope(&session.session_id).await?;
+        if saved.as_ref().is_some_and(|saved| {
+            saved.agent_id != session.agent_id
+                || saved.workspace.workspace_id != session.workspace.workspace_id
+                || saved.workspace.user_id != session.workspace.user_id
+        }) {
+            return Err(talos_error::TalosError::authorization_denied());
+        }
+        Ok(saved)
+    }
+
+    async fn maintenance_scope(
+        &self,
+        session: AgentSessionContext,
+    ) -> AgentResult<AgentSessionContext> {
+        if let Some(saved) = self.saved_session(&session).await? {
+            return Ok(saved);
+        }
+        // Maintenance can also target a Session that has never admitted a Turn.
+        let config = self.config.read().expect("Worker config lock");
+        let definition = self.definition.read().expect("Worker definition lock");
+        bind_session(session, &config, &definition)
+    }
+
+    async fn resolve_context(&self, context: &mut AgentContext) -> talos_error::TalosResult<()> {
+        context.session = self.resolve_session(context.session.clone()).await?;
+        if context
+            .session
+            .definition
+            .as_ref()
+            .and_then(|definition| definition.conversation_session_id.as_ref())
+            .is_some()
+            && (context.project_id.is_some() || context.working_directory.is_some())
+        {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Personal Agent conversations do not bind a project directory.",
+            ));
+        }
         let config = self.config.read().expect("Worker config lock poisoned");
-        context.session.workspace = config.resolve_workspace(
-            &context.session.workspace.workspace_id,
-            &context.session.workspace.user_id,
-        )?;
         let catalog = talos_types::resolve_model_catalog(&config.llm);
         context.model = catalog
             .into_iter()
@@ -49,7 +135,10 @@ impl AgentHarness for WorkerHarness {
         &self,
         session: AgentSessionContext,
     ) -> AgentFuture<'_, AgentResult<Option<SessionExecutionState>>> {
-        self.execution.read_session_execution_state(session)
+        Box::pin(async move {
+            let session = self.resolve_session(session).await?;
+            self.execution.read_session_execution_state(session).await
+        })
     }
 
     fn fork_session_history(
@@ -58,23 +147,39 @@ impl AgentHarness for WorkerHarness {
     ) -> AgentFuture<'_, AgentResult<i64>> {
         Box::pin(async move {
             let _admission = self.execution_gate.read().await;
+            let source = self.resolve_session(params.source).await?;
+            let mut target = self.resolve_session(params.target).await?;
+            if target.agent_id != source.agent_id
+                || target.workspace.user_id != source.workspace.user_id
+                || target.workspace.workspace_id != source.workspace.workspace_id
+            {
+                return Err(talos_error::TalosError::authorization_denied());
+            }
+            target.definition = source.definition.clone();
+            target.workspace = source.workspace.clone();
             self.history
-                .fork_session_history(&params.source, &params.target, &params.at_turn_id)
+                .fork_session_history(&source, &target, &params.at_turn_id)
                 .await
         })
     }
 
     fn read_execution_payload(
         &self,
-        params: AgentExecutionPayloadParams,
+        mut params: AgentExecutionPayloadParams,
     ) -> AgentFuture<'_, AgentResult<AgentExecutionPayloadResult>> {
-        self.execution.read_execution_payload(params)
+        Box::pin(async move {
+            params.session = self.resolve_session(params.session).await?;
+            self.execution.read_execution_payload(params).await
+        })
     }
     fn read_session_events(
         &self,
-        params: AgentSessionEventsParams,
+        mut params: AgentSessionEventsParams,
     ) -> AgentFuture<'_, AgentResult<AgentSessionEventsResult>> {
-        self.execution.read_session_events(params)
+        Box::pin(async move {
+            params.session = self.resolve_session(params.session).await?;
+            self.execution.read_session_events(params).await
+        })
     }
 
     fn replay_admitted_run(
@@ -82,17 +187,27 @@ impl AgentHarness for WorkerHarness {
         mut params: AgentRunParams,
     ) -> AgentFuture<'_, AgentResult<Option<AgentRunExecution>>> {
         Box::pin(async move {
-            self.resolve_context(&mut params.context)?;
+            self.resolve_context(&mut params.context).await?;
             self.execution.replay_admitted_run(params).await
         })
     }
 
     fn start(&self, params: AgentRunParams) -> AgentFuture<'_, AgentResult<AgentRunExecution>> {
         Box::pin(async move {
-            let guard = self.execution_gate.clone().read_owned().await;
+            let guard = self.execution_permit().await?;
+            let disabled_personal_agent = {
+                let definition = self.definition.read().expect("Worker definition lock");
+                definition.conversation_session_id.is_some() && !definition.enabled
+            };
+            if disabled_personal_agent {
+                return Err(talos_error::TalosError::new(
+                    talos_error::ErrorCode::Conflict,
+                    "This Personal Agent is disabled.",
+                ));
+            }
             let checkout_guard = self.worktrees.execution_guard().await;
             let mut params = params;
-            self.resolve_context(&mut params.context)?;
+            self.resolve_context(&mut params.context).await?;
             self.worktrees.prepare_admission(&params.context).await?;
             let browser_guard = BrowserTurnGuard {
                 browser: self.browser.clone(),
@@ -121,9 +236,9 @@ impl AgentHarness for WorkerHarness {
         context: AgentContext,
     ) -> AgentFuture<'_, AgentResult<AgentRunExecution>> {
         Box::pin(async move {
-            let guard = self.execution_gate.clone().read_owned().await;
+            let guard = self.execution_permit().await?;
             let mut context = context;
-            self.resolve_context(&mut context)?;
+            self.resolve_context(&mut context).await?;
             let execution = self.execution.compact_session(context).await?;
             Ok(guard_execution(execution, guard, None))
         })
@@ -133,8 +248,12 @@ impl AgentHarness for WorkerHarness {
         context: AgentSessionContext,
         expected_history_cursor: talos_types::SessionHistoryCursor,
     ) -> AgentFuture<'_, AgentResult<()>> {
-        self.execution
-            .clear_session(context, expected_history_cursor)
+        Box::pin(async move {
+            let context = self.maintenance_scope(context).await?;
+            self.execution
+                .clear_session(context, expected_history_cursor)
+                .await
+        })
     }
     fn retire_session(
         &self,
@@ -143,6 +262,7 @@ impl AgentHarness for WorkerHarness {
     ) -> AgentFuture<'_, AgentResult<()>> {
         Box::pin(async move {
             let _checkout_guard = self.worktrees.execution_guard().await;
+            let context = self.maintenance_scope(context).await?;
             self.execution
                 .retire_session(context, expected_history_cursor)
                 .await
@@ -153,8 +273,12 @@ impl AgentHarness for WorkerHarness {
         context: AgentSessionContext,
         expected_history_cursor: talos_types::SessionHistoryCursor,
     ) -> AgentFuture<'_, AgentResult<()>> {
-        self.execution
-            .close_session(context, expected_history_cursor)
+        Box::pin(async move {
+            let context = self.maintenance_scope(context).await?;
+            self.execution
+                .close_session(context, expected_history_cursor)
+                .await
+        })
     }
     fn stop_execution(&self, timeout: Duration) -> AgentFuture<'_, AgentResult<()>> {
         self.execution.stop_execution(timeout)
@@ -178,13 +302,7 @@ impl AgentHarness for WorkerHarness {
         Box::pin(async move {
             let _guard = self.execution_gate.clone().read_owned().await;
             let mut params = params;
-            {
-                let config = self.config.read().expect("Worker config lock poisoned");
-                params.session.workspace = config.resolve_workspace(
-                    &params.session.workspace.workspace_id,
-                    &params.session.workspace.user_id,
-                )?;
-            }
+            params.session = self.resolve_session(params.session).await?;
             let replay = self.history.read_dream_formation(&params).await?;
             if replay.formation.is_some() {
                 return Ok(replay);
@@ -195,7 +313,7 @@ impl AgentHarness for WorkerHarness {
             let history = self.history.clone();
             let session = context.clone();
             let result = self
-                .provider
+                .kernel
                 .resources_for(&context)?
                 .form_dream_memory(
                     talos_agent_provider_kernel::KernelDreamMemoryParams {
@@ -253,7 +371,11 @@ impl AgentHarness for WorkerHarness {
         &self,
         context: AgentSessionContext,
     ) -> AgentFuture<'_, AgentResult<talos_memory::UserWorkspaceMemorySnapshot>> {
-        Box::pin(async move { self.workspace_memory.read(&scope(context)).await })
+        Box::pin(async move {
+            self.workspace_memory
+                .read(&scope(self.resolve_session(context).await?))
+                .await
+        })
     }
     fn update_workspace_memory(
         &self,
@@ -261,7 +383,7 @@ impl AgentHarness for WorkerHarness {
         update: UserWorkspaceMemoryUpdate,
     ) -> AgentFuture<'_, AgentResult<talos_memory::UserWorkspaceMemorySnapshot>> {
         Box::pin(async move {
-            let scope = scope(context);
+            let scope = scope(self.resolve_session(context).await?);
             match update {
                 UserWorkspaceMemoryUpdate::CreateEntry { entry } => {
                     self.workspace_memory.create_entry(&scope, entry).await
@@ -293,6 +415,24 @@ impl AgentHarness for WorkerHarness {
     }
 }
 
+fn bind_session(
+    mut session: AgentSessionContext,
+    config: &talos_config::Config,
+    definition: &talos_agent::AgentDefinition,
+) -> AgentResult<AgentSessionContext> {
+    if definition.id != session.agent_id {
+        return Err(talos_error::TalosError::authorization_denied());
+    }
+    session.workspace = config.resolve_scoped_agent_workspace(
+        &session.workspace.workspace_id,
+        &session.workspace.user_id,
+        &session.agent_id,
+        definition.workspace_scope,
+    )?;
+    session.definition = Some(crate::definitions::info(definition));
+    Ok(session)
+}
+
 fn scope(context: AgentSessionContext) -> MemoryScope {
     MemoryScope {
         workspace_id: context.workspace.workspace_id,
@@ -305,7 +445,10 @@ fn scope(context: AgentSessionContext) -> MemoryScope {
 /// The existing paused admission, event channel and result remain unchanged.
 fn guard_execution(
     mut execution: AgentRunExecution,
-    guard: tokio::sync::OwnedRwLockReadGuard<()>,
+    guard: (
+        tokio::sync::OwnedRwLockReadGuard<()>,
+        tokio::sync::OwnedRwLockReadGuard<bool>,
+    ),
     browser_guard: Option<BrowserTurnGuard>,
 ) -> AgentRunExecution {
     let (sender, receiver) = tokio::sync::oneshot::channel();

@@ -367,6 +367,12 @@ impl PluginManagerService {
         Ok(response)
     }
 
+    /// Serializes a Worker environment change or reads a snapshot between changes.
+    /// Hold the guard until the change is published or the snapshot is captured.
+    pub async fn begin_publication(&self) -> OwnedMutexGuard<()> {
+        self.publication.clone().lock_owned().await
+    }
+
     /// Keeps credential staging, manifest publication and recovery in one mutation.
     pub fn try_begin_publication(&self) -> TalosResult<OwnedMutexGuard<()>> {
         self.publication.clone().try_lock_owned().map_err(|_| {

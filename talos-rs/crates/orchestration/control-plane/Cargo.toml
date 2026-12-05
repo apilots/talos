@@ -15,6 +15,7 @@ sha2.workspace = true
 subtle.workspace = true
 talos-auth.workspace = true
 talos-config.workspace = true
+talos-coordinator = { path = "../coordinator" }
 talos-error.workspace = true
 talos-logging.workspace = true
 talos-store = { workspace = true, default-features = false }

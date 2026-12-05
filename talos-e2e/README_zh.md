@@ -142,8 +142,9 @@ Session 中执行 On→Off 的实际 Bash 工具闭环；Chat 额外覆盖四种
 
 维护者可从 `main` 手动运行provider集成工作流 `trusted-e2e.yml`，包含需要真实模型
 凭据的完整 `09_app_server` 执行、MCP、Memory和Skills场景。公开app-server smoke
-复用原客户端，实际验证模型列表、Session创建、配置及Workspace/Memory API读取，
-不执行模型。`11_auth`、`17_multi_node` 和 `18_computer_workspace` 使用配置好的 Cloud fixture
+复用原客户端，实际验证模型列表、Session 创建、配置、Workspace/Memory API 读取
+和个人 Agent 管理，且无需执行模型。Agent 场景验证创建和更新在 JSON-RPC 的
+`result.data` 中返回完整 Agent，以及读取能返回已保存的数据。`11_auth`、`17_multi_node` 和 `18_computer_workspace` 使用配置好的 Cloud fixture
 可执行文件启动本地隔离服务。上述排除项
 均明确记录，不得声称已在 GitHub CI 通过。
 

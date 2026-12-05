@@ -13,6 +13,7 @@ use talos_store::execution::WorkerExecutionStore;
 
 fn session() -> AgentSessionContext {
     AgentSessionContext {
+        definition: None,
         agent_id: "agent".into(),
         session_id: "session".into(),
         workspace: talos_config::EffectiveWorkspace {

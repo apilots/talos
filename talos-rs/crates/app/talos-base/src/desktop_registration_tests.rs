@@ -51,7 +51,9 @@ impl DesktopFixture {
         .await
         .unwrap();
         let store = Arc::new(DatabaseAgentNodeStore::new(&storage));
-        let nodes = AgentNodeService::new(store.clone());
+        let nodes = AgentNodeService::new(store.clone()).with_agent_catalog_store(Arc::new(
+            talos_store::personal_agent::StorageAgentMetadataStore::new(storage.clone()),
+        ));
         let sessions = Arc::new(DatabaseSessionStore::new(storage).await.unwrap());
         let coordinator = Arc::new(CoordinatorImpl::new(
             Arc::new(talos_router::RouterImpl::new()),
@@ -66,7 +68,11 @@ impl DesktopFixture {
             },
             nodes.clone(),
             gateway_auth,
-            coordinator.clone(),
+            crate::agent_node_rpc::RemoteNodePublisher::new(
+                coordinator.clone(),
+                uuid::Uuid::new_v4().to_string(),
+            )
+            .unwrap(),
             NodeResourceServices {
                 session_data: NodeSessionDataRpc::new(
                     nodes.clone(),
@@ -842,6 +848,7 @@ async fn retained_metadata_and_identity_do_not_wait_for_registration_retirement(
             .list_sessions(
                 &actor,
                 talos_types::SessionListRequest {
+                    agent_id: None,
                     node_id: Some("embedded".into()),
                     limit: None,
                     offset: None,

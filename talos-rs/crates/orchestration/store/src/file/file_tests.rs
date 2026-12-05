@@ -136,6 +136,7 @@ async fn file_list_applies_project_and_all_tag_filters() {
 
     let actual = store
         .list_files_for_owner(FileListQuery {
+            session_id: None,
             owner_user_id: "user-1".to_string(),
             scope: Some(FileScope::Project {
                 project_id: "project-1".to_string(),
@@ -158,6 +159,7 @@ async fn file_list_cursor_is_stable_for_equal_timestamps() {
 
     let first_page = store
         .list_files_for_owner(FileListQuery {
+            session_id: None,
             owner_user_id: "user-1".to_string(),
             scope: None,
             tags: Vec::new(),
@@ -168,6 +170,7 @@ async fn file_list_cursor_is_stable_for_equal_timestamps() {
         .unwrap();
     let second_page = store
         .list_files_for_owner(FileListQuery {
+            session_id: None,
             owner_user_id: "user-1".to_string(),
             scope: None,
             tags: Vec::new(),

@@ -26,6 +26,7 @@ async fn local_resource_scope_is_bound_to_the_persisted_session() {
     sessions.insert_session_record(&record).await.unwrap();
     let data = NodeSessionDataRpc::local(sessions, Arc::new(TestAttachments));
     let context = agent_protocol::AgentSessionContext {
+        definition: None,
         agent_id: record.agent_id.clone(),
         session_id: record.id.clone(),
         workspace: talos_config::Config::default()

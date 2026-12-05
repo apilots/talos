@@ -55,6 +55,10 @@ fn agent_definitions_do_not_change_user_workspace_resolution() {
     let mut agent_kernel = config.agent.kernel.clone();
     agent_kernel.workspace_dir = "/agent-owned-path-must-be-ignored".to_string();
     config.agent.agents = vec![talos_config::AgentDefinitionConfig {
+        conversation_session_id: None,
+        instructions: String::new(),
+        revision: 1,
+        workspace_scope: Default::default(),
         id: "alternate-agent".to_string(),
         name: "Alternate".to_string(),
         enabled: true,

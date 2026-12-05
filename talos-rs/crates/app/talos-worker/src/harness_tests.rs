@@ -20,7 +20,10 @@ async fn config_commit_is_excluded_until_the_actual_invocation_settles() {
             events: AgentProgressEventReceiver::new(events),
             settlement: AgentRunSettlementReceiver::new(settlement),
         },
-        gate.clone().read_owned().await,
+        (
+            gate.clone().read_owned().await,
+            Arc::new(tokio::sync::RwLock::new(true)).read_owned().await,
+        ),
         None,
     );
     execution.admission.permit.consume().await.unwrap();

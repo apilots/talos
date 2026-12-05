@@ -109,6 +109,14 @@ impl Default for PromptWindowPolicy {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentKernelPromptConfig {
+    /// Personal Agent identity and instructions captured by Kernel for each new Turn.
+    #[serde(skip)]
+    pub agent_name: Option<String>,
+
+    /// Trusted instructions for the current execution.
+    #[serde(skip)]
+    pub agent_instructions: String,
+
     /// Prompt context window governance policy.
     #[serde(default)]
     pub window: PromptWindowPolicy,

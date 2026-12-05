@@ -410,6 +410,7 @@ pub(super) fn context(identity: AgentTurnRef) -> AgentContext {
         tree_identity: talos_types::SessionTreeIdentity::Primary,
         history_cursor: None,
         session: AgentSessionContext {
+            definition: None,
             agent_id: "agent-1".to_string(),
             session_id: identity.session_id,
             workspace: workspace(),
@@ -444,6 +445,7 @@ pub(super) fn context(identity: AgentTurnRef) -> AgentContext {
 
 pub(super) fn session_params() -> AgentSessionContext {
     AgentSessionContext {
+        definition: None,
         agent_id: "agent-1".to_string(),
         session_id: "session-1".to_string(),
         workspace: workspace(),

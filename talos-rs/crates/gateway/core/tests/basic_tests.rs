@@ -15,8 +15,8 @@ use talos_agent_api::{
 };
 use talos_auth::{AuthService, RequestIdentity, UserDto, UserRole, UserService};
 use talos_config::{InMemoryLlmConfigStore, ProviderModelConfig};
-use talos_coordinator::{AgentCoordinator, CoordinatorImpl};
-use talos_error::TalosResult;
+use talos_coordinator::{AgentCoordinator, CoordinatorImpl, WorkerHarnessFactory};
+use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_gateway::{Gateway, ServiceGateway};
 use talos_service::TimelineEventService;
 use talos_service::{
@@ -172,27 +172,39 @@ async fn test_worker_coordinator(
         Arc::new(tokio::sync::RwLock::new(())),
         test_config_reload_hook(config.clone()),
     );
-    coordinator
-        .register_environment(
-            "embedded".into(),
-            Arc::new(
-                talos_service::WorkerEnvironmentService::new(
-                    Arc::new(std::sync::RwLock::new(config.clone())),
-                    Some(std::env::temp_dir()),
-                )
-                .with_worktrees(Arc::new(talos_service::WorkerWorktreeService::new(
-                    journal.clone(),
-                    config.talos_paths().talos_home.clone(),
-                )))
-                .with_config_service(settings),
-            ),
+    let environment = Arc::new(
+        talos_service::WorkerEnvironmentService::new(
+            Arc::new(std::sync::RwLock::new(config.clone())),
+            Some(std::env::temp_dir()),
         )
-        .await;
+        .with_worktrees(Arc::new(talos_service::WorkerWorktreeService::new(
+            journal.clone(),
+            config.talos_paths().talos_home.clone(),
+        )))
+        .with_execution_history(journal.clone())
+        .with_config_service(settings),
+    );
+    let local_harness: Arc<dyn AgentHarness> =
+        Arc::new(talos_agent::LocalExecutionHarness::new(harness, journal));
+    let registered_agent = agent_id.to_owned();
+    let harness_factory: WorkerHarnessFactory = Arc::new(move |requested_agent| {
+        if requested_agent == registered_agent {
+            Ok(local_harness.clone())
+        } else {
+            Err(TalosError::new(
+                ErrorCode::ResourceNotFound,
+                "Agent is not registered on this Worker",
+            ))
+        }
+    });
     coordinator
-        .register_agent(
+        .register_worker(
             "embedded".into(),
-            agent_id.into(),
-            Arc::new(talos_agent::LocalExecutionHarness::new(harness, journal)),
+            harness_factory,
+            environment,
+            vec![agent_protocol::Deployment {
+                agent_id: agent_id.into(),
+            }],
         )
         .await
         .unwrap();
@@ -352,6 +364,7 @@ async fn gateway_start_turn_delegates_to_service() {
             &Actor::regular("user-1"),
             request_source(),
             StartTurnRequest {
+                agent_id: None,
                 git_placement: None,
                 node_id: None,
                 session_id: "session-1".to_string(),
@@ -383,6 +396,7 @@ async fn gateway_start_turn_rejects_invalid_request() {
             &Actor::regular("user-1"),
             request_source(),
             StartTurnRequest {
+                agent_id: None,
                 git_placement: None,
                 node_id: None,
                 session_id: "session-1".to_string(),

@@ -20,6 +20,12 @@ impl ClientRequestParams {
     /// persisted binding and are never rebound from a transport header.
     pub fn computer_target(&self) -> Option<&str> {
         match self {
+            Self::AgentList(request) => request.node_id.as_deref(),
+            Self::AgentRead(request) => Some(&request.agent_ref.node_id),
+            Self::AgentCreate(request) => Some(&request.agent_ref.node_id),
+            Self::AgentUpdate(request) => Some(&request.agent_ref.node_id),
+            Self::AgentDelete(request) => Some(&request.agent_ref.node_id),
+
             Self::BuiltinJobList(request) => Some(request.computer_id.as_str()),
             Self::BuiltinJobControl(request) => Some(request.computer_id.as_str()),
             Self::SessionList(request) => request.node_id.as_deref(),
@@ -83,6 +89,20 @@ impl ClientRequestParams {
         alias: Option<&str>,
     ) -> talos_error::TalosResult<()> {
         match self {
+            Self::AgentList(request) => bind_optional_target(&mut request.node_id, target, alias),
+            Self::AgentRead(request) => {
+                bind_required_target(&mut request.agent_ref.node_id, target, alias)
+            }
+            Self::AgentCreate(request) => {
+                bind_required_target(&mut request.agent_ref.node_id, target, alias)
+            }
+            Self::AgentUpdate(request) => {
+                bind_required_target(&mut request.agent_ref.node_id, target, alias)
+            }
+            Self::AgentDelete(request) => {
+                bind_required_target(&mut request.agent_ref.node_id, target, alias)
+            }
+
             Self::BuiltinJobList(request) => {
                 bind_required_target(&mut request.computer_id, target, alias)
             }

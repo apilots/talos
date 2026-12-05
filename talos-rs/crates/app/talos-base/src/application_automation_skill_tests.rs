@@ -121,14 +121,27 @@ impl ResolverFixture {
             sessions.clone(),
             nodes.clone(),
         ));
+        let unavailable: talos_coordinator::WorkerHarnessFactory = Arc::new(|_| {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Test Worker has no execution Harness.",
+            ))
+        });
         // An available local environment is an explicit no-fallback decoy.
         coordinator
-            .register_environment("embedded".into(), environment.clone())
-            .await;
+            .register_worker(
+                "embedded".into(),
+                unavailable.clone(),
+                environment.clone(),
+                vec![],
+            )
+            .await
+            .unwrap();
         if publish_remote {
             coordinator
-                .register_environment("laptop-1".into(), environment.clone())
-                .await;
+                .register_worker("laptop-1".into(), unavailable, environment.clone(), vec![])
+                .await
+                .unwrap();
         }
         let mut session = session_record();
         session.workspace_id = "saved".into();

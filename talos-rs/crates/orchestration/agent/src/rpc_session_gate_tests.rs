@@ -1,6 +1,7 @@
 use super::*;
 fn context() -> AgentSessionContext {
     AgentSessionContext {
+        definition: None,
         agent_id: "kernel".into(),
         session_id: "session".into(),
         workspace: talos_config::EffectiveWorkspace {

@@ -8,8 +8,9 @@ const TITLE_PROMPT: &str = "Generate a concise session title for the conversatio
 impl WorkerHarness {
     pub(super) async fn generate_title(
         &self,
-        params: AgentSessionTitleParams,
+        mut params: AgentSessionTitleParams,
     ) -> TalosResult<Option<AgentSessionTitleResult>> {
+        params.session = self.resolve_session(params.session).await?;
         // Concurrent title deliveries share the retained result for this Turn.
         let _title_guard = self
             .title_requests

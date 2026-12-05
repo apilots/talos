@@ -14,6 +14,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   Reflect.deleteProperty(window, "talos");
   useAppStore.setState(useAppStore.getInitialState());
+  window.history.replaceState(null, "", "/");
 });
 
 function desktopAccount() {
@@ -133,4 +134,16 @@ it("prepares an attachment on its Server and uses the issued native grant for pr
   expect(files.preview.resourceUrl(descriptor)).toBe("talos-preview://server-preview/report.pdf");
   await files.preview.close({ previewId: descriptor.previewId });
   expect(invoke).toHaveBeenCalledWith("file/preview/close", { previewId: "server-preview" }, expect.anything());
+});
+
+it("keeps bot management on Server while a registered local bot's Session and Library use Desktop", async () => {
+  const { http, invoke } = desktopAccount();
+  invoke.mockImplementation((method: string) => Promise.resolve({ status: "success", data: method === "desktop/workerIdentity" ? { nodeId: "local-uuid" } : { session: { id: "bot-session", nodeId: "local-uuid" } } }));
+  window.history.replaceState(null, "", "/agents/local-uuid/reviewer");
+  await (await getTalosClient({ service: "server" })).agents.list({ nodeId: "local-uuid", agentId: "reviewer" });
+  await (await getTalosClient({ sessionId: "bot-session" })).sessions.get({ sessionId: "bot-session" });
+  await (await getTalosClient({ service: "files", nodeId: "local-uuid" })).files.list({ sessionId: "bot-session", limit: 50 });
+  expect(http).toHaveBeenCalledWith(expect.stringContaining("/v1/agents"), expect.anything());
+  expect(invoke).toHaveBeenCalledWith("session/get", expect.objectContaining({ sessionId: "bot-session" }), expect.anything());
+  expect(invoke).toHaveBeenCalledWith("file/list", expect.objectContaining({ sessionId: "bot-session" }), expect.anything());
 });

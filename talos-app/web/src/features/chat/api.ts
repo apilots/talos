@@ -132,23 +132,26 @@ export async function suggestSkills(query: string, limit = 8, nodeId?: string) {
   return response.data;
 }
 
-export async function createProject(input: string | CreateProjectInput) {
+export async function createProject(input: string | CreateProjectInput, nodeId?: string) {
   const directory = typeof input === "string" ? input : input.directory;
   const name = typeof input === "string" ? deriveProjectName(directory) : input.name?.trim() || deriveProjectName(directory);
-  const response = await getTalosClient().projects.create({
+  const client = nodeId ? await getTalosClient({ nodeId }) : getTalosClient();
+  const response = await client.projects.create({
     name,
     directory,
   });
   return mapProjectView(response.project);
 }
 
-export async function readFsDirectory(path?: string | null) {
-  const response = await getTalosClient().fs.directory.read({ path: path ?? null, wakeIfSleeping: true });
+export async function readFsDirectory(path?: string | null, nodeId?: string) {
+  const client = nodeId ? await getTalosClient({ nodeId }) : getTalosClient();
+  const response = await client.fs.directory.read({ path: path ?? null, wakeIfSleeping: true });
   return response.directory;
 }
 
-export async function createFsDirectory(parent: string, name: string) {
-  return getTalosClient().fs.directory.create({ parent, name });
+export async function createFsDirectory(parent: string, name: string, nodeId?: string) {
+  const client = nodeId ? await getTalosClient({ nodeId }) : getTalosClient();
+  return client.fs.directory.create({ parent, name });
 }
 
 export async function deleteProject(projectId: string) {

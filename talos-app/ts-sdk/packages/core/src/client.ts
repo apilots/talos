@@ -516,6 +516,36 @@ export class TalosClient {
     ).then(decodeManagedWorkerResponse);
   }
 
+  agents = {
+    list: (request: TrajectoryAPI.AgentListRequest = {}, signal?: AbortSignal): Promise<TrajectoryAPI.AgentListResponse> => {
+      const query = new URLSearchParams();
+      if (request.nodeId != null) query.set("nodeId", request.nodeId);
+      if (request.agentId != null) query.set("agentId", request.agentId);
+      if (request.query != null) query.set("query", request.query);
+      if (request.cursor != null) query.set("cursor", request.cursor);
+      if (request.limit != null) query.set("limit", String(request.limit));
+      const root = this.routeRoot ?? this;
+      const url = root.url(`/v1/agents${query.size ? `?${query.toString()}` : ""}`);
+      return root.http.request(url, signal ? { signal } : undefined);
+    },
+    read: (request: TrajectoryAPI.AgentReadRequest): Promise<TrajectoryAPI.PersonalAgentInfo> => {
+      const scoped = this.forComputer(request.agentRef.nodeId);
+      return scoped.http.request(scoped.url(`/v1/agents/${encodeURIComponent(request.agentRef.agentId)}?nodeId=${encodeURIComponent(request.agentRef.nodeId)}`));
+    },
+    create: (request: TrajectoryAPI.AgentCreateRequest): Promise<TrajectoryAPI.PersonalAgentInfo> => {
+      const scoped = this.forComputer(request.agentRef.nodeId);
+      return scoped.http.request(scoped.url(`/v1/agents`), { method: "POST", body: JSON.stringify(request) });
+    },
+    update: (request: TrajectoryAPI.AgentUpdateRequest): Promise<TrajectoryAPI.PersonalAgentInfo> => {
+      const scoped = this.forComputer(request.agentRef.nodeId);
+      return scoped.http.request(scoped.url(`/v1/agents/${encodeURIComponent(request.agentRef.agentId)}`), { method: "PUT", body: JSON.stringify(request) });
+    },
+    delete: (request: TrajectoryAPI.AgentDeleteRequest): Promise<TrajectoryAPI.AgentDeleteResponse> => {
+      const scoped = this.forComputer(request.agentRef.nodeId);
+      return scoped.http.request(scoped.url(`/v1/agents/${encodeURIComponent(request.agentRef.agentId)}`), { method: "DELETE", body: JSON.stringify(request) });
+    },
+  };
+
   computers = {
     local: (): Promise<LocalComputerResponse> => this.http.request(this.url("/v1/computers/local")),
     readManagedWorker: (signal?: AbortSignal): Promise<ManagedWorkerResponse> =>
@@ -623,6 +653,7 @@ export class TalosClient {
     },
     list: (request: FileListRequest = {}): Promise<FileListResponse> => {
       const query = new URLSearchParams();
+      if (request.sessionId !== undefined) query.set("sessionId", request.sessionId);
       if (request.cursor !== undefined) {
         query.set("cursor", request.cursor);
       }

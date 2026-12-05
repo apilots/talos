@@ -369,6 +369,10 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
     config.cloud.api_base_url = api;
     config.agent_node.embedded_worker = false;
     config.agent.agents = vec![talos_config::AgentDefinitionConfig {
+        conversation_session_id: None,
+        instructions: String::new(),
+        revision: 1,
+        workspace_scope: Default::default(),
         id: "default".into(),
         name: "Routing identity".into(),
         enabled: false,
@@ -491,7 +495,7 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
     let stop = worker_stop.clone();
     let worker = tokio::spawn(async move {
         transport
-            .run_execution_connection(auth, adapter, stop)
+            .run_execution_connection(auth, adapter, stop, None)
             .await
     });
     wait_for("network Worker published", async || {

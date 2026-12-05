@@ -49,3 +49,45 @@ For errors, see [Error handling](DEVELOPMENT.md#error-handling).
 
 Upgrade Workers and execution-history consumers together before transferring
 captures above the former 256 KiB boundary.
+
+## Personal Agent Session binding
+
+StartTurnRequest.agentId selects an exact definition together with nodeId only
+when creating a Session. Existing Sessions reject a different Agent identity.
+SessionInfo exposes its persisted agentId; Session list filtering occurs in Store.
+The internal start-command fingerprint preserves main's existing nine-field order
+when agentId is null and appends a non-null agentId. Public payloads retain explicit
+null semantics. This does not alter ModelSelection or migrate stored receipts.
+
+### Personal Agent directory activity
+
+`agent/list` reads the requesting user's fixed Session timestamp (`activity.lastActivityAt`, Unix seconds). The directory orders by Session activity before cursor pagination,
+using definition creation time for Agents without a conversation. Definition
+reads and saves return null activity and do not read execution history. This
+is a read projection, not another persisted activity log or Worker polling API.
+
+### Personal Agent writes and recovery
+
+`agent/create` and `agent/update` return `PersonalAgentInfo` after the Worker
+definition and the Server metadata are both confirmed. Read `summary` and
+`definition` under JSON-RPC `result.data` or HTTP `data`. Clients
+consuming the earlier development response must remove the intermediate
+`agent` lookup. `agent/delete` returns the deleted identity after the Server
+retires the confirmed Worker deletion. Failures use the standard API error
+envelope.
+
+The Server checks the caller's metadata revision under the Computer's
+inventory guard before reserving the name or mutating the Worker definition.
+An omitted or null `expectedMetadataRevision` requires that the caller has
+no metadata record for the Agent. A stale metadata revision returns
+`conflict` before either write.
+
+A lost reply or storage failure can leave the outcome unknown because the
+Worker publishes its YAML separately from the Server's metadata transaction.
+Keep the same Computer and Agent ID when retrying a create. Retry with the
+original fields and revisions. When only the Worker write succeeded, the
+identical Worker request reuses the committed definition and the Server can
+complete its write. If the retry conflicts, use `agent/read` on the same
+identity to confirm the current definition and metadata before submitting
+any new changes. An identical delete can finish retiring the catalog entry
+after the Worker definition has already been removed.

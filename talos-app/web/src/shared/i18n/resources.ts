@@ -1,3 +1,4 @@
+import { agentResources } from "./agentResources";
 import { automationResources } from "./automationResources";
 import { tracingResources } from "./tracingResources";
 import { timelineResources } from "./timelineResources";
@@ -14,6 +15,7 @@ import { webPreviewResources } from "./webPreviewResources";
 
 export const resources = {
   en: {
+    agents: agentResources.en,
     automation: automationResources.en,
     tracing: tracingResources.en,
     computers: computerResources.en,

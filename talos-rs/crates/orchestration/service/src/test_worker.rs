@@ -76,8 +76,8 @@ impl AgentHarness for CoordinatorHarness {
     ) -> AgentFuture<'_, AgentResult<()>> {
         Box::pin(self.0.close_session(context, expected))
     }
-    fn shutdown(&self, timeout: Duration) -> AgentFuture<'_, AgentResult<()>> {
-        Box::pin(self.0.shutdown(timeout))
+    fn shutdown(&self, _timeout: Duration) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(async { Ok(()) })
     }
 }
 /// Select one admission or title-delivery fault; consuming it restores healthy delivery.
@@ -100,9 +100,6 @@ struct DurableCoordinator {
 impl AgentCoordinator for DurableCoordinator {
     async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String> {
         self.delegate.resolve_agent(params).await
-    }
-    async fn ensure_agent(&self, agent_id: &str) -> TalosResult<()> {
-        self.delegate.ensure_agent(agent_id).await
     }
     async fn select_execution_node(
         &self,
@@ -204,9 +201,6 @@ impl AgentCoordinator for DurableCoordinator {
         expected: talos_types::SessionHistoryCursor,
     ) -> TalosResult<()> {
         self.harness.close_session(params, expected).await
-    }
-    async fn shutdown(&self, timeout: Duration) -> TalosResult<()> {
-        self.harness.shutdown(timeout).await
     }
 }
 pub(crate) async fn durable_with_store(

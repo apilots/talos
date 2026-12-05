@@ -188,6 +188,9 @@ impl SessionConfigOverridePolicy {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct SessionListRequest {
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub agent_id: Option<String>,
     /// Omitted or null preserves the existing target selection.
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
@@ -242,6 +245,7 @@ impl SessionKind {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct SessionInfo {
+    pub agent_id: String,
     #[serde(rename = "nodeId")]
     #[ts(rename = "nodeId")]
     pub node_id: String,

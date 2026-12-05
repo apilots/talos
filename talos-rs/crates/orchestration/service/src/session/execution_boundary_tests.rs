@@ -1,7 +1,6 @@
 //! Worker idleness controls manager transfer independently of product copies and Sync.
 use super::*;
 use agent_protocol::SessionExecutionState;
-use std::time::Duration;
 use talos_agent::{
     AgentAdmission, AgentInputParams, AgentInterruptParams, AgentRunExecution, AgentRunParams,
 };
@@ -144,10 +143,6 @@ impl AgentCoordinator for BoundaryCoordinator {
         Ok("default".to_string())
     }
 
-    async fn ensure_agent(&self, _agent_id: &str) -> TalosResult<()> {
-        Ok(())
-    }
-
     async fn select_execution_node(
         &self,
         _agent_id: &str,
@@ -186,10 +181,6 @@ impl AgentCoordinator for BoundaryCoordinator {
         _params: AgentSessionContext,
         _expected_history_cursor: talos_types::SessionHistoryCursor,
     ) -> TalosResult<()> {
-        Ok(())
-    }
-
-    async fn shutdown(&self, _timeout: Duration) -> TalosResult<()> {
         Ok(())
     }
 }

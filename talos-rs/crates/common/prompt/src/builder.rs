@@ -41,6 +41,18 @@ impl<'a> Default for PromptBuilder<'a> {
 }
 
 impl<'a> PromptBuilder<'a> {
+    pub(super) fn identity_payload(&self) -> String {
+        let mut payload = format!(
+        "- agent_name: {}\n- agent_role: {}\n- mission: operate as a long-running intelligent steward\n- evidence_discipline: prefer verified facts over confident guesses\n- completion_rule: finish with a concrete result or clearly state the blocker",
+        self.agent_name, self.agent_description
+    );
+        if !self.config.prompt.agent_instructions.is_empty() {
+            payload.push_str("\n\nAgent instructions:\n");
+            payload.push_str(&self.config.prompt.agent_instructions);
+        }
+        payload
+    }
+
     pub fn new() -> Self {
         Self {
             agent_name: "talos".to_string(),
