@@ -211,8 +211,8 @@ Use `CustomAgent` for the [official Arena workflow](https://arena.frontierharnes
 For checkpoint runs, see [Run FrontierHarness v1.1](#run-frontierharness-v11).
 
 Set `VERSION` in `talos-bench/runtime/arena_agent.py` to a published release
-with native model environment overrides. The current `v0.1.19` pin predates
-that support. Render from a published commit to pin the runtime and
+with native model environment overrides. The current pin is `v0.1.20`.
+Render from a published commit to pin the runtime and
 `conf/talos-dev.yaml` by SHA-256:
 
 ```bash

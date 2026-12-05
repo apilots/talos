@@ -19,7 +19,7 @@ from harbor.agents.capabilities import AgentCapabilities
 from harbor.models.model_api_format import ModelApiFormat
 
 
-VERSION = "0.1.19"
+VERSION = "0.1.20"
 DEFAULT_PROVIDER = "deepseek"
 MIN_NATIVE_ENV_VERSION = (0, 1, 20)
 API_KEY_ENV = {
