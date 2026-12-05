@@ -177,7 +177,7 @@ available usage and leaving unreported usage unknown.
 
 ## Model connection acceptance
 
-Configure provider deadlines with `http_timeouts`. The [network configuration](../../talos-rs/crates/infra/config/src/domains/network.rs) defines defaults and the [retry tests](../../talos-rs/crates/common/llm/openai/src/request_retry_tests.rs) cover gateway rejection boundaries.
+Configure provider deadlines with `http_timeouts`. The [network configuration](../../talos-rs/crates/infra/config/src/domains/network.rs) defines defaults and the [retry tests](../../talos-rs/crates/common/llm/openai/src/request_retry_tests.rs) cover gateway rejection boundaries. All model HTTP providers retry replayable requests on HTTP 502, 503 and 504 up to five times at five-second intervals. Send timeouts and failures after response acceptance propagate immediately.
 
 Select reasoning replay per model using its configured wire contract. A private
 Chat endpoint requiring `reasoning_content` must opt in; do not change replay

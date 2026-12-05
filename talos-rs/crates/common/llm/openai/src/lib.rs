@@ -2,20 +2,14 @@
 
 use async_trait::async_trait;
 use reqwest::{header, Client};
-use std::time::Duration;
 use talos_error::TalosResult;
-use talos_llm_provider::http::{
-    ModelHttpContext, ModelHttpRequest, ModelHttpResponse, ProviderHttpClients,
-};
+use talos_llm_provider::http::{ModelHttpContext, ModelHttpResponse, ProviderHttpClients};
 use talos_llm_provider::{
     protocols::responses as responses_protocol, validate_inline_attachments, Attachment,
     AttachmentKind, AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProtocol,
     LlmProvider, ModelBlockStream, ProviderHttpTimeouts, ReasoningEffort,
 };
 use tracing::info;
-
-const GATEWAY_RETRY_COUNT: u32 = 5;
-const GATEWAY_RETRY_DELAY: Duration = Duration::from_secs(5);
 
 /// OpenAI API configuration.
 #[derive(Debug, Clone)]
@@ -174,38 +168,6 @@ impl OpenAIProvider {
             })
     }
 
-    /// Retry rejected gateway requests before any response can reach the caller.
-    /// Accepted responses, transport failures and stream decoding retain their
-    /// original error behavior; retries never replay emitted model/tool blocks.
-    async fn send_request(
-        &self,
-        mut request: ModelHttpRequest<'_>,
-    ) -> TalosResult<ModelHttpResponse> {
-        let max_attempts = GATEWAY_RETRY_COUNT + 1;
-        let mut attempt = 1;
-        loop {
-            let next = request.try_clone();
-            let (response, will_retry) = request
-                .send_attempt(
-                    attempt,
-                    max_attempts,
-                    |status| next.is_some() && matches!(status.as_u16(), 502..=504),
-                    "OpenAI HTTP request",
-                )
-                .await?;
-            if response.status().is_success() {
-                return Ok(response);
-            }
-            let Some(next) = next.filter(|_| will_retry) else {
-                return Err(response.rejection_error("OpenAI").await);
-            };
-            drop(response);
-            tokio::time::sleep(GATEWAY_RETRY_DELAY).await;
-            request = next;
-            attempt += 1;
-        }
-    }
-
     async fn send_responses(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
         let response = self.send_model_request(request, /*stream*/ false).await?;
         let response = response.json("OpenAI response decoding").await?;
@@ -232,7 +194,15 @@ impl OpenAIProvider {
             &talos_llm_provider::serialize_with_parameters(&body, &request_parameters)?,
             context,
         );
-        self.send_request(request).await
+        let response = request
+            .send()
+            .await
+            .map_err(|error| talos_llm_provider::transport_error("OpenAI HTTP request", error))?;
+        if response.status().is_success() {
+            Ok(response)
+        } else {
+            Err(response.rejection_error("OpenAI").await)
+        }
     }
 }
 
