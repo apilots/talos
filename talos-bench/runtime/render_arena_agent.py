@@ -24,7 +24,7 @@ def render(revision, provider=None):
                                   for target in node.targets)), None)
     if not isinstance(runtime_files, tuple):
         raise ValueError("The selected commit does not include the native-environment Arena adapter")
-    paths = ("conf/talos-dev.yaml", *(f"{RUNTIME_DIR}/{name}" for name in runtime_files))
+    paths = ("conf/talos-bench.yaml", *(f"{RUNTIME_DIR}/{name}" for name in runtime_files))
     hashes = {path: sha256(git("show", f"{revision}:{path}")).hexdigest() for path in paths}
     source = source.replace("CONFIG_SOURCE = None", f"CONFIG_SOURCE = {revision!r}", 1)
     source = source.replace("CONFIG_FILES = {}", f"CONFIG_FILES = {hashes!r}", 1)

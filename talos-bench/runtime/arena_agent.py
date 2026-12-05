@@ -55,10 +55,10 @@ def prepare_runtime(directory):
             download(f"{root}/{name}", directory / Path(name).name, checksum, 512 * 1024)
     else:
         source = Path(__file__).resolve()
-        catalog = source.parent.parent.parent / "conf/talos-dev.yaml"
+        catalog = source.parent.parent.parent / "conf/talos-bench.yaml"
         if not catalog.is_file():
             raise RuntimeError("Render the standalone Arena adapter with a pinned Talos configuration")
-        shutil.copyfile(catalog, directory / "talos-dev.yaml")
+        shutil.copyfile(catalog, directory / "talos-bench.yaml")
         for name in RUNTIME_FILES:
             shutil.copyfile(source.with_name(name), directory / name)
     return directory
@@ -171,7 +171,7 @@ class CustomAgent(BaseAgent):
                 or not re.fullmatch(r"[0-9a-f]{64}", lines[-1])):
             raise RuntimeError("The official Talos installer did not install the pinned release")
         await environment.upload_file(self.product / "run_talos.py", f"{self.payload.REMOTE}/run_talos.py")
-        catalog = self.product / "talos-dev.yaml"
+        catalog = self.product / "talos-bench.yaml"
         await environment.upload_file(catalog, f"{self.payload.REMOTE}/arena-talos.yaml")
         # Talos also loads environment values from its private dotenv. Use it for
         # the credential so Harbor never has to place the key in an exec command.
