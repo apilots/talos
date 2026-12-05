@@ -211,9 +211,10 @@ Use `CustomAgent` for the [official Arena workflow](https://arena.frontierharnes
 For checkpoint runs, see [Run FrontierHarness v1.1](#run-frontierharness-v11).
 
 Set `VERSION` in `talos-bench/runtime/arena_agent.py` to a published release
-with native model environment overrides. The current `v0.1.19` pin predates
-that support. Render from a published commit to pin the runtime and
-`conf/talos-dev.yaml` by SHA-256:
+with native model environment overrides. The current pin is `v0.1.20`.
+Render from a published commit to pin the runtime and
+`conf/talos-bench.yaml` by SHA-256. This profile disables memory reflection, sets
+the output limit to 131,072 tokens, and defaults DeepSeek Flash to max effort:
 
 ```bash
 mkdir -p output/arena-upload
@@ -224,7 +225,7 @@ python3 talos-bench/runtime/render_arena_agent.py --revision HEAD \
 | Arena setting | Talos behavior |
 | --- | --- |
 | `provider` | Defaults to native `deepseek`. Pass `provider=baseten` in Harbor or render with `--provider baseten` for an adapter link. A recognized provider prefix in the model name must match. |
-| Model | Use `deepseek-flash` or the exact Baseten slug from `conf/talos-dev.yaml`. If omitted, Talos uses the profile model or the first entry when switching providers. |
+| Model | Use `deepseek-flash` or the exact Baseten slug from `conf/talos-bench.yaml`. If omitted, Talos uses the profile model or the first entry when switching providers. |
 | Base URL and API key | Use the selected Chat Completions connection in Runta **Secrets**. A supplied URL overrides the profile. The key is loaded through the selected provider's private dotenv variable. |
 | Reasoning effort | A supplied value overrides the selected model's profile. Harbor `low` maps to Talos `light`. Confirm Muse Spark Open's effort before a full run. Baseten documents up to `xhigh`. |
 

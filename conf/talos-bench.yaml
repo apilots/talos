@@ -1,0 +1,1036 @@
+timezone: Asia/Shanghai
+
+workspaces:
+  default_workspace_id: default
+  definitions:
+    - workspace_id: default
+      root_prefix: workspace-talos
+
+memory:
+  reflection_enabled: false
+  memory_dirname: memory
+  file_list_default_limit: 20
+  file_list_max_limit: 90
+automation:
+  profile_usage_retention:
+    cron: "0 15 3 * * 1"
+    retention_days: 366
+    batch_size: 1000
+    max_batches: 10
+  dream_memory_maintenance:
+    cron: "0 30 3 * * *"
+    batch_size: 50
+    max_batches: 10
+gateway:
+  port: 8080
+  host: 0.0.0.0
+  auth: false
+agent_node:
+  embedded_worker: true
+  control_plane: null
+  runner: null
+# Managed Talo Workers are opt-in on the authenticated Server.
+talos:
+  worker:
+    runtime: null
+  server:
+    runtime:
+      idle_timeout_seconds: 900
+      request_wait_seconds: 45
+      start_timeout_seconds: 120
+      wake_cooldown_seconds: 60
+
+cloud:
+  api_base_url: http://127.0.0.1:8787
+  agent_base_url: https://127.0.0.1:9210
+  agent_trusted_ca_file: null
+  web_base_url: http://127.0.0.1:3000
+  auth:
+    introspection_cache_ttl_seconds: 300
+fs:
+  directory_picker:
+    enabled: true
+    root: home
+    show_hidden: true
+agent:
+  name: talos
+  inner_model:
+    provider: deepseek
+    id: deepseek-flash
+  kernel:
+    tool_parallelism: 3
+    tool_result_max_bytes: 65536
+    context_compaction_max_bytes: 262144
+    tools:
+      environment:
+        # Absolute directories on the Worker, in PATH precedence order.
+        path_prepend: []
+      enable_collaboration_tools: true
+      sandbox_policy:
+        user_permission_mode: "full_access"
+        default_mode: "use_default"
+        network: "use_default"
+        platform:
+          linux_helper_executable: null
+      web_search:
+        provider: firecrawl
+        firecrawl:
+          api_key: ${TALOS_WEB_SEARCH_FIRECRAWL_API_KEY}
+          base_url: https://api.firecrawl.dev
+          timeout_ms: 15000
+        brave:
+          api_key: ${TALOS_WEB_SEARCH_BRAVE_API_KEY}
+          base_url: https://api.search.brave.com/res/v1/web/search
+          timeout_ms: 15000
+        tavily:
+          api_key: ${TALOS_WEB_SEARCH_TAVILY_API_KEY}
+          base_url: https://api.tavily.com
+          timeout_ms: 15000
+      dynamic:
+        on_timeout: error_to_model
+        response_timeout_ms: 300000
+      enable_dynamic_tools: false
+      enable_mcp_tools: true
+      file:
+        default_list_limit: 200
+        default_read_limit: 200
+        default_search_limit: 200
+      bash:
+        default_timeout_ms: 60000
+        max_output_bytes: 65536
+        output_log:
+          max_file_bytes: 67108864
+          max_workspace_bytes: 5368709120  # 5 GiB per user Workspace
+          retention_days: 7
+          cleanup_interval_secs: 3600  # Worker-owned hourly maintenance
+      mcp_runtime:
+        enable_resource_tools: true
+        enable_tools: true
+    skills:
+      max_skill_md_bytes: 65536
+      max_available_summary_bytes: 8192
+    plugins:
+      sources:
+      - source_type: official
+        display_name: Apilots Skills
+        kind: git
+        url: https://github.com/apilots/skills
+        reference: main
+        sparse_paths:
+        - skills
+      roots:
+      - kind: skill
+        path: ~/.agents/skills
+        read_only: true
+      - kind: skill
+        path: ~/.codex/skills
+        read_only: true
+    planner_mode: built_in
+    prompt:
+      window:
+        reserved_output_tokens:
+          kind: fixed
+          tokens: 8192
+        compaction_buffer_tokens: 4096
+      bootstrap:
+        enabled: true
+        auto_create_missing_files: true
+        max_chars_per_file: 8000
+        warning_mode: once
+        include_agents: true
+        include_soul: true
+        include_identity: true
+        include_user: true
+        include_heartbeat: true
+    output:
+      max_tokens: 131072
+      upper_limit: 131072
+    compaction:
+      trigger_ratio_percent: 85
+      hard_ratio_percent: 95
+      recent_messages_keep: 24
+      recent_messages_max_chars: 4000
+      compacted_recent_messages_keep: 2
+      compacted_recent_messages_max_chars: 1200
+      recent_summaries_keep: 2
+      summary_max_chars: 1200
+      compacted_summary_max_chars: 800
+      source_recent_messages_limit: 48
+      source_recent_tool_results_limit: 12
+      tool_output_keep_last: 2
+      tool_output_max_chars: 2000
+      compacted_tool_output_max_chars: 600
+      source_recent_tool_exchanges_limit: 12
+      tool_exchange_keep_last: 2
+      tool_exchange_max_chars: 600
+      compacted_tool_exchange_max_chars: 300
+      retrieved_memories_keep: 4
+      retrieved_memory_max_chars: 2000
+      compacted_retrieved_memory_max_chars: 800
+      model: null
+  agents: []
+  command_idempotency_ttl_hours: 24
+  identity: null
+  message_queue:
+    max_messages_per_session: 10
+    default_send_policy: queue
+  subagent_admission:
+    max_depth: 3
+    max_active_turns: 20
+  timeline_replay_batch_size: 1024
+channels:
+  whatsapp:
+    enabled: false
+    allow_from: []
+    dm_policy: open
+    dm_scope: per_channel_peer_topic
+    token: null
+  telegram:
+    enabled: false
+    token: ${TALOS_TELEGRAM_BOT_TOKEN}
+    allow_from: []
+    dm_policy: open
+    group_policy: mention
+    group_allow_from: []
+    dm_scope: per_channel_peer_topic
+    mode: polling
+    webhook_url: null
+    accounts:
+    - id: telegram-default
+      enabled: false
+      token: ${TALOS_TELEGRAM_ACCOUNT_1_TOKEN}
+      dm_policy: open
+      group_policy: mention
+      allow_from: []
+      group_allow_from: []
+      mode: polling
+      webhook_url: ${TALOS_TELEGRAM_ACCOUNT_1_WEBHOOK_URL}
+      groups:
+      - id: ${TALOS_TELEGRAM_GROUP_ID}
+        require_mention: true
+        allow_from: []
+        topics:
+        - id: ${TALOS_TELEGRAM_TOPIC_ID}
+          require_mention: false
+          allow_from: []
+    - id: telegram-webhook
+      enabled: false
+      token: ${TALOS_TELEGRAM_ACCOUNT_2_TOKEN}
+      dm_policy: open
+      group_policy: mention
+      allow_from: []
+      group_allow_from: []
+      mode: webhook
+      webhook_url: ${TALOS_TELEGRAM_ACCOUNT_2_WEBHOOK_URL}
+      groups: []
+    webhook_secret: null
+  discord:
+    enabled: false
+    allow_from: []
+    dm_policy: open
+    dm_scope: per_channel_peer_topic
+    token: null
+  feishu:
+    enabled: false
+    allow_from: []
+    dm_policy: open
+    dm_scope: per_channel_peer_topic
+    token: null
+llm:
+  provider: deepseek
+  model: deepseek-flash
+  # https://docs.baseten.co/inference/model-apis/overview
+  custom_providers:
+    baseten:
+      name: Baseten
+      protocol: chat
+      base_url: https://inference.baseten.co/v1
+      api_key: ${TALOS_LLM_CUSTOM_BASETEN_API_KEY}
+      models:
+        - id: deepseek-ai/DeepSeek-V4.1-Flash-1017
+          name: DeepSeek V4.1 Flash 1017
+          context_window: 1048576
+          input: [text, image]
+          reasoning: true
+          reasoning_effort: high
+          reasoning_efforts: [light, medium, high, xhigh, max]
+          reasoning_replay: reasoning_content
+        - id: zai-org/GLM-5.3
+          name: GLM 5.3
+          context_window: 1048576
+          input: [text, image]
+          reasoning: true
+          reasoning_effort: high
+          reasoning_efforts: [light, high, max]
+        - id: zai-org/GLM-5.3-Flash
+          name: GLM 5.3 Flash
+          context_window: 1048576
+          input: [text, image]
+          reasoning: true
+          reasoning_effort: high
+          reasoning_efforts: [light, high, max]
+        - id: moonshotai/Kimi-K3
+          name: Kimi K3
+          context_window: 1048576
+          input: [text, image]
+          reasoning: true
+          reasoning_effort: max
+          reasoning_efforts: [light, high, max]
+        - id: meta-models/muse-spark-open
+          name: Muse Spark Open
+          context_window: 1048576
+          input: [text, image]
+          reasoning: true
+          reasoning_effort: xhigh
+          reasoning_efforts: [light, medium, high, xhigh]
+  # Optional custom Provider example. Comments only; this endpoint is not usable.
+  # Keep llm.provider, llm.model and agent.inner_model unchanged until configured.
+  # custom_providers:
+  #   example-connection:
+  #     name: Example Connection
+  #     protocol: chat
+  #     base_url: https://llm.example.invalid/v1
+  #     api_key: ${TALOS_LLM_CUSTOM_EXAMPLE_CONNECTION_API_KEY}
+  #     http_timeouts:
+  #       connect_secs: 10
+  #       response_secs: 120
+  #       stream_idle_secs: 90
+  #       stream_total_secs: 900
+  #     models:
+  #       - id: example-model
+  #         name: Example Model
+  #         context_window: 131072
+  #         reasoning: true
+  #         reasoning_effort: medium
+  #         # Accepted effort values; independent of enable_thinking. [] means no graded effort.
+  #         reasoning_efforts: [light, medium, high]
+  #         speed: standard
+  #         input: [text]
+  #         # Chat-only outgoing reasoning projection; this is not request KV.
+  #         reasoning_replay: protocol_default
+  #         # Use only extension fields accepted by your endpoint.
+  #         request_parameters:
+  #           chat_template_kwargs:
+  #             enable_thinking: true
+  anthropic:
+    http_timeouts: null
+    api_key: ${TALOS_LLM_ANTHROPIC_API_KEY}
+    base_url: https://api.anthropic.com/v1
+    protocol: messages
+    models:
+    - id: claude-fable-5-2
+      name: Claude Fable 5.2
+      context_window: 1000000
+      reasoning: true
+      reasoning_effort: high
+      reasoning_efforts:
+      - light
+      - medium
+      - high
+      - xhigh
+      - max
+      speed: standard
+      input:
+      - text
+      - image
+      - file
+      request_parameters:
+        thinking:
+          type: adaptive
+      cost:
+        input: 8
+        output: 40
+        cache_read: 0.2
+        cache_write: 10
+    - id: claude-opus-5-5
+      name: Claude Opus 5.5
+      context_window: 1000000
+      reasoning: true
+      reasoning_effort: medium
+      reasoning_efforts:
+      - light
+      - medium
+      - high
+      - xhigh
+      - max
+      speed: standard
+      input:
+      - text
+      - image
+      - file
+      request_parameters:
+        thinking:
+          type: adaptive
+      cost:
+        input: 4
+        output: 20
+        cache_read: 0.2
+        cache_write: 5
+    - id: claude-opus-5
+      name: Claude Opus 5
+      context_window: 1000000
+      reasoning: true
+      reasoning_effort: high
+      reasoning_efforts:
+      - light
+      - medium
+      - high
+      - xhigh
+      - max
+      speed: standard
+      input:
+      - text
+      - image
+      - file
+      request_parameters:
+        thinking:
+          type: adaptive
+      cost:
+        input: 5
+        output: 25
+        cache_read: 0.5
+        cache_write: 6.25
+    - id: claude-sonnet-5-5
+      name: Claude Sonnet 5.5
+      context_window: 1000000
+      reasoning: true
+      reasoning_effort: high
+      reasoning_efforts:
+      - light
+      - medium
+      - high
+      - xhigh
+      - max
+      speed: standard
+      input:
+      - text
+      - image
+      - file
+      request_parameters:
+        thinking:
+          type: adaptive
+      cost:
+        input: 2
+        output: 10
+        cache_read: 0.1
+        cache_write: 2.5
+    - id: claude-haiku-5-5
+      name: Claude Haiku 5.5
+      context_window: 1000000
+      reasoning: true
+      reasoning_effort: medium
+      reasoning_efforts:
+      - light
+      - medium
+      - high
+      - xhigh
+      - max
+      speed: standard
+      input:
+      - text
+      - image
+      - file
+      request_parameters:
+        thinking:
+          type: adaptive
+    - id: claude-opus-4-8
+      name: Claude Opus 4.8
+      context_window: 1000000
+      reasoning: true
+      reasoning_effort: medium
+      reasoning_efforts:
+      - light
+      - medium
+      - high
+      - xhigh
+      - max
+      speed: standard
+      input:
+      - text
+      - image
+      - file
+      request_parameters:
+        thinking:
+          type: adaptive
+      cost:
+        input: 0
+        output: 0
+        cache_read: 0
+        cache_write: 0
+    - id: claude-sonnet-4-6
+      name: Claude Sonnet 4.6
+      context_window: 1000000
+      reasoning: true
+      reasoning_effort: medium
+      reasoning_efforts:
+      - light
+      - medium
+      - high
+      - max
+      speed: standard
+      input:
+      - text
+      - image
+      - file
+      request_parameters:
+        thinking:
+          type: adaptive
+      cost:
+        input: 0
+        output: 0
+        cache_read: 0
+        cache_write: 0
+    - id: claude-haiku-4-5-20251001
+      name: Claude Haiku 4.5
+      context_window: 200000
+      reasoning: true
+      reasoning_effort: medium
+      speed: standard
+      input:
+      - text
+      - image
+      - file
+      cost:
+        input: 0.0
+        output: 0.0
+        cache_read: 0.0
+        cache_write: 0.0
+  # All built-in and custom connections accept the same optional HTTP policy.
+  # Omit it or use null for shared defaults: connect 10s, response 120s,
+  # stream idle 90s, stream total 900s. Responses uses HTTP/SSE here.
+  openai:
+    http_timeouts: null
+    # http_timeouts:
+    #   connect_secs: 10
+    #   response_secs: 120
+    #   stream_idle_secs: 90
+    #   stream_total_secs: 900
+    api_key: ${TALOS_LLM_OPENAI_API_KEY}
+    base_url: https://api.openai.com/v1
+    protocol: responses
+    models:
+    - id: gpt-6.2-astra
+      name: GPT-6.2 Astra
+      context_window: 1050000
+      reasoning: true
+      reasoning_effort: medium
+      reasoning_efforts:
+      - light
+      - medium
+      - high
+      - xhigh
+      - max
+      speed: standard
+      input:
+      - text
+      - image
+      - file
+      cost:
+        input: 8.0
+        output: 40.0
+        cache_read: 0.4
+        cache_write: 10.0
+    - id: gpt-6.2-sol
+      name: GPT-6.2 Sol
+      context_window: 1050000
+      reasoning: true
+      reasoning_effort: medium
+      reasoning_efforts:
+      - light
+      - medium
+      - high
+      - xhigh
+      - max
+      speed: standard
+      input:
+      - text
+      - image
+      - file
+      cost:
+        input: 2.0
+        output: 10.0
+        cache_read: 0.1
+        cache_write: 2.5
+    - id: gpt-6.1-terra
+      name: GPT-6.1 Terra
+      context_window: 1050000
+      reasoning: true
+      reasoning_effort: medium
+      reasoning_efforts:
+      - light
+      - medium
+      - high
+      - xhigh
+      - max
+      speed: standard
+      input:
+      - text
+      - image
+      - file
+      cost:
+        input: 1.0
+        output: 5.0
+        cache_read: 0.05
+        cache_write: 1.25
+    - id: gpt-6-luna
+      name: GPT-6 Luna
+      context_window: 1050000
+      reasoning: true
+      reasoning_effort: medium
+      reasoning_efforts:
+      - light
+      - medium
+      - high
+      - xhigh
+      - max
+      speed: standard
+      input:
+      - text
+      - image
+      - file
+      cost:
+        input: 0.1
+        output: 0.5
+        cache_read: 0.01
+        cache_write: 0.125
+    - id: gpt-6.1-sol
+      name: GPT-6.1 Sol
+      context_window: 1050000
+      reasoning: true
+      reasoning_effort: medium
+      reasoning_efforts:
+      - light
+      - medium
+      - high
+      - xhigh
+      - max
+      speed: standard
+      input:
+      - text
+      - image
+      - file
+      cost:
+        input: 2
+        output: 10
+        cache_read: 0.1
+        cache_write: 2.5
+    - id: gpt-6-astra
+      name: GPT-6 Astra
+      context_window: 1050000
+      reasoning: true
+      reasoning_effort: medium
+      reasoning_efforts:
+      - light
+      - medium
+      - high
+      - xhigh
+      - max
+      speed: standard
+      input:
+      - text
+      - image
+      - file
+      cost:
+        input: 10
+        output: 50
+        cache_read: 1
+        cache_write: 12.5
+    - id: gpt-6-sol
+      name: GPT-6 Sol
+      context_window: 1050000
+      reasoning: true
+      reasoning_effort: medium
+      reasoning_efforts:
+      - light
+      - medium
+      - high
+      - xhigh
+      - max
+      speed: standard
+      input:
+      - text
+      - image
+      - file
+      cost:
+        input: 2
+        output: 10
+        cache_read: 0.2
+        cache_write: 2.5
+  bailian:
+    http_timeouts: null
+    api_key: ${TALOS_LLM_BAILIAN_API_KEY}
+    base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    protocol: chat
+    models:
+    - id: qwen4-max
+      name: Qwen4 Max
+      context_window: 1000000
+      reasoning: true
+      reasoning_effort: high
+      reasoning_efforts:
+      - light
+      - high
+      - xhigh
+      speed: standard
+      input:
+      - text
+      - image
+    - id: qwen3.8-max
+      name: Qwen 3.8 Max
+      context_window: 1000000
+      reasoning: true
+      reasoning_effort: medium
+      reasoning_efforts:
+      - light
+      - medium
+      - xhigh
+      speed: standard
+      input:
+      - text
+      - image
+    - id: qwen3.8-flash
+      name: Qwen 3.8 Flash
+      context_window: 1000000
+      reasoning: true
+      reasoning_effort: medium
+      reasoning_efforts:
+      - light
+      - medium
+      - xhigh
+      speed: standard
+      input:
+      - text
+      - image
+    - id: qwen3.7-plus
+      name: Qwen 3.7 Plus
+      context_window: 1000000
+      reasoning: true
+      reasoning_effort: medium
+      speed: standard
+      input:
+      - text
+      - image
+      cost:
+        input: 0
+        output: 0
+        cache_read: 0
+        cache_write: 0
+    - id: qwen3.8-max-0902
+      name: Qwen 3.8 Max 0902
+      context_window: 1000000
+      reasoning: true
+      reasoning_effort: medium
+      reasoning_efforts:
+      - light
+      - medium
+      - xhigh
+      speed: standard
+      input:
+      - text
+      - image
+    - id: qwen3.7-max
+      name: Qwen 3.7 Max
+      context_window: 1000000
+      reasoning: true
+      reasoning_effort: medium
+      speed: standard
+      input:
+      - text
+      - image
+      cost:
+        input: 0
+        output: 0
+        cache_read: 0
+        cache_write: 0
+    - id: qwen3.6-flash
+      name: Qwen 3.6 Flash
+      context_window: 1000000
+      reasoning: true
+      reasoning_effort: medium
+      speed: standard
+      input:
+      - text
+      - image
+      cost:
+        input: 0.0
+        output: 0.0
+        cache_read: 0.0
+        cache_write: 0.0
+    - id: qwen3.8-27b
+      name: Qwen 3.8 27B
+      context_window: 1000000
+      reasoning: true
+      reasoning_effort: medium
+      reasoning_efforts:
+      - light
+      - medium
+      - xhigh
+      speed: standard
+      input:
+      - text
+      - image
+  deepseek:
+    http_timeouts: null
+    api_key: ${TALOS_LLM_DEEPSEEK_API_KEY}
+    base_url: https://api.deepseek.com
+    protocol: chat
+    models:
+    - id: deepseek-flash
+      name: DeepSeek V4.1 Flash
+      context_window: 1048576
+      reasoning: true
+      reasoning_effort: max
+      reasoning_efforts:
+      - light
+      - high
+      - max
+      speed: standard
+      input:
+      - text
+      - image
+    - id: deepseek-v4-pro
+      name: DeepSeek V4 Pro 0813
+      context_window: 1048576
+      reasoning: true
+      reasoning_effort: high
+      reasoning_efforts:
+      - light
+      - high
+      - max
+      speed: standard
+      input:
+      - text
+      cost:
+        input: 0
+        output: 0
+        cache_read: 0
+        cache_write: 0
+  ollama:
+    http_timeouts: null
+    api_key: null
+    base_url: http://localhost:11434
+    protocol: chat
+    models:
+      - id: qwen3.8:27b
+        name: Qwen3.8 27B
+        context_window: 262144
+        reasoning: true
+        reasoning_effort: medium
+        reasoning_efforts: []
+        speed: standard
+        input:
+        - text
+        - image
+      - id: "qwen3:8b"
+        name: "Qwen3 8B"
+        context_window: 40960
+        reasoning: true
+        reasoning_effort: "medium"
+        speed: "standard"
+        input: ["text"]
+        cost:
+          input: 0
+          output: 0
+          cache_read: 0
+          cache_write: 0
+      - id: "deepseek-r1:8b"
+        name: "DeepSeek R1 8B"
+        context_window: 131072
+        reasoning: true
+        reasoning_effort: "medium"
+        speed: "standard"
+        input: ["text"]
+        cost:
+          input: 0
+          output: 0
+          cache_read: 0
+          cache_write: 0
+      - id: "gpt-oss:20b"
+        name: "GPT OSS 20B"
+        context_window: 131072
+        reasoning: true
+        reasoning_effort: "medium"
+        speed: "standard"
+        input: ["text"]
+        cost:
+          input: 0
+          output: 0
+          cache_read: 0
+          cache_write: 0
+  openrouter:
+    http_timeouts: null
+    api_key: ${TALOS_LLM_OPENROUTER_API_KEY}
+    base_url: https://openrouter.ai/api/v1
+    protocol: chat
+    models:
+    - id: openai/gpt-6.2-astra
+      name: GPT-6.2 Astra
+      context_window: 1050000
+      reasoning: true
+      reasoning_effort: medium
+      reasoning_efforts:
+      - light
+      - medium
+      - high
+      - xhigh
+      - max
+      speed: standard
+      input:
+      - text
+      - image
+      - file
+      cost:
+        input: 8
+        output: 40
+        cache_read: 0.4
+        cache_write: 10
+    - id: openai/gpt-6.2-sol
+      name: GPT-6.2 Sol
+      context_window: 1050000
+      reasoning: true
+      reasoning_effort: medium
+      reasoning_efforts:
+      - light
+      - medium
+      - high
+      - xhigh
+      - max
+      speed: standard
+      input:
+      - text
+      - image
+      - file
+      cost:
+        input: 2
+        output: 10
+        cache_read: 0.1
+        cache_write: 2.5
+    - id: openai/gpt-oss-120b:free
+      name: GPT OSS 120B Free
+      context_window: 131072
+      reasoning: true
+      reasoning_effort: medium
+      speed: standard
+      input:
+      - text
+      cost:
+        input: 0.0
+        output: 0.0
+        cache_read: 0.0
+        cache_write: 0.0
+    - id: openai/gpt-oss-20b
+      name: GPT OSS 20B
+      context_window: 131072
+      reasoning: true
+      reasoning_effort: medium
+      speed: standard
+      input:
+      - text
+      cost:
+        input: 0.03
+        output: 0.13
+        cache_read: 0.03
+        cache_write: 0
+    - id: tencent/hy3:free
+      name: Tencent HY3 Free
+      context_window: 262144
+      reasoning: false
+      reasoning_effort: medium
+      speed: standard
+      input:
+      - text
+      cost:
+        input: 0.0
+        output: 0.0
+        cache_read: 0.0
+        cache_write: 0.0
+    - id: meta-llama/llama-3.3-70b-instruct
+      name: Llama 3.3 70B Instruct
+      context_window: 131072
+      reasoning: false
+      reasoning_effort: medium
+      speed: standard
+      input:
+      - text
+      cost:
+        input: 0.59
+        output: 0.79
+        cache_read: 0.295
+        cache_write: 0
+    - id: meta-llama/llama-3.3-70b-instruct:free
+      name: Llama 3.3 70B Instruct Free
+      context_window: 131072
+      reasoning: false
+      reasoning_effort: medium
+      speed: standard
+      input:
+      - text
+      cost:
+        input: 0.0
+        output: 0.0
+        cache_read: 0.0
+        cache_write: 0.0
+logging:
+  level: info
+  format: text
+  stdout: true
+  # Exact tracing target thresholds.
+  target_levels: {}
+  # Use root timezone for timestamps and daily rotation.
+  # Rotate on a calendar-day change OR the size threshold.
+  # Keep logs/talos.log plus four library-managed numbered archives.
+  # Complete records may exceed max_bytes. Set rotation: null to disable.
+  rotation:
+    max_bytes: 20971520
+    max_files: 5
+
+storage:
+  database_type: sqlite
+  max_connections: 5
+  files:
+    default: "local"
+    preview_base_url: null
+    backends:
+      local:
+        type: "fs"
+        # Relative FS roots resolve under $TALOS_HOME/data.
+        root: "files"
+      # S3-compatible backend example. Credentials resolve from $TALOS_HOME/.env.
+      # Uncomment this block and set `default: "s3"` to route new uploads to S3.
+      # s3:
+      #   type: "s3"
+      #   # S3 root is a bucket prefix, not a local path; the leading slash is optional.
+      #   root: "/talos-files"
+      #   bucket: "talos-files"
+      #   region: "us-east-1"
+      #   endpoint: "https://s3.example.com"
+      #   access_key_id: "${TALOS_FILE_S3_ACCESS_KEY_ID}"
+      #   secret_access_key: "${TALOS_FILE_S3_SECRET_ACCESS_KEY}"
+    limits:
+      max_upload_bytes: 52428800
+      max_files_per_turn: 5
+      max_turn_file_bytes: 20971520
+      max_filename_bytes: 255
+      max_tags: 20
+      max_tag_bytes: 64
+      max_metadata_entries: 32
+      max_metadata_key_bytes: 64
+      max_metadata_value_bytes: 2048
+      max_metadata_bytes: 8192
+    # Opt in to generated previews by adding text/html, application/json and/or
+    # text/plain here. Unrecognized UTF-8 source uses text/plain; recognized types
+    # retain their detected MIME and need its allowlist entry. Defaults stay unchanged.
+    allowed_mime_types:
+      - "application/msword"
+      - "application/pdf"
+      - "application/vnd.ms-excel"
+      - "image/png"
+      - "image/jpeg"
+      - "image/webp"
+      - "text/csv"
+      - "text/markdown"
+      - "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      - "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      - "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+
+# Account data sharing is independent of Worker RPC and registration.

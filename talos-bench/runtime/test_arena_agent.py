@@ -6,6 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+import yaml
 from unittest.mock import patch
 
 from harbor.models.model_api_format import ModelApiFormat
@@ -15,6 +16,20 @@ from arena_agent import VERSION, CustomAgent, download, talos_environment
 import payload
 
 CATALOG = Path(__file__).resolve().parents[2] / "conf/talos.yaml"
+
+
+class BenchmarkConfigTests(unittest.TestCase):
+    def test_arena_profile_defaults_match_arena_rules(self):
+        profile = Path(__file__).resolve().parents[2] / "conf/talos-bench.yaml"
+        config = yaml.safe_load(profile.read_text())
+        self.assertFalse(config["memory"]["reflection_enabled"])
+        self.assertEqual(config["agent"]["kernel"]["output"],
+                         {"max_tokens": 131072, "upper_limit": 131072})
+        self.assertEqual((config["llm"]["provider"], config["llm"]["model"]),
+                         ("deepseek", "deepseek-flash"))
+        model = next(item for item in config["llm"]["deepseek"]["models"]
+                     if item["id"] == "deepseek-flash")
+        self.assertEqual(model["reasoning_effort"], "max")
 
 
 class ConnectionTests(unittest.TestCase):
