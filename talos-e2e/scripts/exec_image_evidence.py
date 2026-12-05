@@ -21,9 +21,6 @@ class Fixture(BaseHTTPRequestHandler):
         if not body.get('stream'):
             self.send_json({'model': MODEL, 'choices': [{'message': {'role': 'assistant', 'content': 'Fixture'}}]})
             return
-        if case == 'http502':
-            self.send_json({'error': {'type': 'server_error', 'message': 'fixture rejection'}}, 502)
-            return
         if case == 'stream-idle':
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
@@ -34,6 +31,11 @@ class Fixture(BaseHTTPRequestHandler):
             time.sleep(2)
             return
         results = [m for m in body['messages'] if m['role'] == 'tool']
+        if results and case == 'http502':
+            self.server.followups.append(body)
+            if len(self.server.followups) == 1:
+                self.send_json({'error': {'type': 'server_error', 'message': 'fixture rejection'}}, 502)
+                return
         if results and case == 'interrupted':
             self.server.waiting.set()
             self.server.release.wait(30)
@@ -79,6 +81,7 @@ def exercise(root, work, report):
         server.image = work / 'frame.png'
         server.image.write_bytes((root / 'talos-e2e/fixtures/file-attachment.png').read_bytes())
         server.png = base64.b64encode(server.image.read_bytes()).decode()
+        server.followups = []
         server.image_seen = False
         server.waiting, server.release = threading.Event(), threading.Event()
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -99,6 +102,10 @@ def exercise(root, work, report):
                     durable = report / case
                     (durable / 'provider-logs').mkdir(parents=True)
                     (home / 'logs').symlink_to(durable / 'provider-logs', target_is_directory=True)
+                model = 'chat-protocol-default:' + MODEL
+                if case == 'http502':
+                    settings['llm']['deepseek'].update(api_key='fixture-key', base_url=provider['base_url'])
+                    model = 'deepseek:deepseek-flash'
                 provider['models'][0]['input'] = ['text'] if case == 'text-only' else ['text', 'image']
                 settings['agent']['kernel']['plugins']['sources'] = []
                 config.write_text(yaml.safe_dump(settings))
@@ -106,7 +113,7 @@ def exercise(root, work, report):
                            TALOS_RESOURCE_DIR=str(root), TALOS_TUI_NO_BROWSER='1')
                 paths = {name: report / (case + '.' + name) for name in ('stdout', 'stderr', 'events.jsonl', 'trajectory.json', 'transcript.json')}
                 command = [env['TALOS_E2E_CLI_BIN'], 'exec', '--dangerously-skip-permissions',
-                           '--model', 'chat-protocol-default:' + MODEL,
+                           '--model', model,
                            '--trajectory', str(paths['trajectory.json']), '--transcript', str(paths['transcript.json']),
                            '--events', str(paths['events.jsonl']), case]
                 with paths['stdout'].open('w') as out, paths['stderr'].open('w') as err:
@@ -129,12 +136,15 @@ def exercise(root, work, report):
                             process.wait()
                 if case == 'image':
                     assert process.returncode == 0 and server.image_seen, paths['stderr'].read_text()
-                elif case in ('text-only', 'http502', 'stream-idle'):
+                elif case in ('text-only', 'stream-idle'):
                     assert process.returncode == 1, process.returncode
                 if case == 'http502':
+                    assert process.returncode == 0, paths['stderr'].read_text()
+                    assert len(server.followups) == 2 and server.followups[0] == server.followups[1]
                     capture_provider_http_failures(home, report)
                     captured = json.loads((report / 'provider-http-failures.json').read_text())
                     assert len(captured) == 1 and captured[0]['http_status'] == 502, captured
+                    assert captured[0]['provider'] == 'deepseek' and captured[0]['will_retry'], captured
                     assert captured[0]['protocol'] == 'chat' and captured[0]['upstream_request_id'] == 'fixture-http-502', captured
                 if case == 'stream-idle':
                     shutil.rmtree(home)

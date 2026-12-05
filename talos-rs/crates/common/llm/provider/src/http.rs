@@ -99,45 +99,35 @@ pub struct ModelHttpRequest<'a> {
 }
 
 impl ModelHttpRequest<'_> {
-    /// Clone the prepared wire request for an adapter that already supports retries.
-    pub fn try_clone(&self) -> Option<Self> {
-        Some(Self {
-            request: self.request.try_clone()?,
-            context: self.context,
-            timeouts: self.timeouts,
-        })
-    }
+    const MAX_ATTEMPTS: u32 = 6;
 
-    /// Send once. Non-success status and decoding remain the adapter's choice.
-    pub async fn send(self) -> Result<ModelHttpResponse, reqwest::Error> {
-        self.execute(1, 1, |_| false)
-            .await
-            .map(|(response, _)| response)
-    }
-
-    /// Send one attempt and report whether the adapter elected to retry a
-    /// rejected response. This never retries transport errors or consumes the body.
-    pub async fn send_attempt(
-        self,
-        attempt: u32,
-        max_attempts: u32,
-        should_retry: impl FnOnce(StatusCode) -> bool,
-        operation: &'static str,
-    ) -> TalosResult<(ModelHttpResponse, bool)> {
-        if !(1..=max_attempts).contains(&attempt) {
-            return Err(TalosError::internal("Invalid model HTTP attempt."));
+    /// Retry a replayable JSON request only after a 502, 503 or 504 rejection.
+    /// Transport and accepted-response errors propagate without replay.
+    pub async fn send(mut self) -> Result<ModelHttpResponse, reqwest::Error> {
+        const RETRY_DELAY: Duration = Duration::from_secs(5);
+        let mut attempt = 1;
+        loop {
+            let next = self
+                .request
+                .try_clone()
+                .map(|request| Self { request, ..self });
+            let (response, retry) = self.execute(attempt, next.is_some()).await?;
+            let Some(next) = next.filter(|_| retry) else {
+                return Ok(response);
+            };
+            drop(response);
+            tokio::time::sleep(RETRY_DELAY).await;
+            self = next;
+            attempt += 1;
         }
-        self.execute(attempt, max_attempts, should_retry)
-            .await
-            .map_err(|error| transport_error(operation, error))
     }
 
     async fn execute(
         self,
         attempt: u32,
-        max_attempts: u32,
-        should_retry: impl FnOnce(StatusCode) -> bool,
+        replayable: bool,
     ) -> Result<(ModelHttpResponse, bool), reqwest::Error> {
+        let max_attempts = Self::MAX_ATTEMPTS;
         let ModelHttpContext {
             provider,
             model,
@@ -186,7 +176,8 @@ impl ModelHttpRequest<'_> {
                 max_attempts,
             })
         } else {
-            will_retry = attempt < max_attempts && should_retry(status);
+            will_retry =
+                replayable && attempt < max_attempts && matches!(status.as_u16(), 502..=504);
             tracing::warn!(
                 event = "http_rejection",
                 provider,

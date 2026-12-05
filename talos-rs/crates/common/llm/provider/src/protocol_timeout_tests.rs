@@ -7,7 +7,7 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
-async fn read_request(socket: &mut TcpStream) {
+async fn read_request(socket: &mut TcpStream) -> Vec<u8> {
     let mut request = Vec::new();
     loop {
         let mut bytes = [0; 4096];
@@ -25,7 +25,7 @@ async fn read_request(socket: &mut TcpStream) {
                 })
                 .unwrap();
             if request.len() >= start + 4 + length {
-                break;
+                return request;
             }
         }
     }
@@ -380,6 +380,31 @@ async fn dropping_the_consumer_closes_an_idle_upstream_without_waiting_for_timeo
 }
 
 #[tokio::test]
+async fn configured_chat_recovers_after_gateway_rejection() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let gateway = tokio::spawn(async move {
+        let (mut first, _) = listener.accept().await.unwrap();
+        let rejected = read_request(&mut first).await;
+        first
+            .write_all(
+                b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        let (mut second, _) = listener.accept().await.unwrap();
+        assert_eq!(read_request(&mut second).await, rejected);
+        second.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"model\":\"opaque\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"recovered\"}}]}").await.unwrap();
+    });
+    let reply = connection(&url, short_timeouts())
+        .chat(ChatRequest::new_user("hello", "opaque"))
+        .await
+        .unwrap();
+    assert_eq!(reply.content, "recovered");
+    gateway.await.unwrap();
+}
+
+#[tokio::test]
 async fn waiting_for_response_headers_is_bounded_and_classified() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -400,12 +425,10 @@ async fn waiting_for_response_headers_is_bounded_and_classified() {
 #[tokio::test(flavor = "current_thread")]
 async fn model_http_classifies_connection_and_status_without_logging_json_decode() {
     let (log, _guard) = capture_logs();
-    // Reserve a loopback port without listening so connect is refused without a port-reuse race.
-    let socket = tokio::net::TcpSocket::new_v4().unwrap();
-    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-    let url = format!("http://{}", socket.local_addr().unwrap());
+    // Port zero cannot be a listening TCP endpoint.
+    let url = "http://127.0.0.1:0";
     let request = || ChatRequest::new_user("fixture-private-prompt", "opaque");
-    let error = connection(&url, short_timeouts())
+    let error = connection(url, short_timeouts())
         .chat(request())
         .await
         .unwrap_err();
@@ -413,7 +436,7 @@ async fn model_http_classifies_connection_and_status_without_logging_json_decode
 
     for (status, expected) in [
         ("429 Too Many Requests", ErrorCode::UsageLimitExceeded),
-        ("503 Service Unavailable", ErrorCode::ProviderUnavailable),
+        ("403 Forbidden", ErrorCode::ProviderUnavailable),
         ("200 OK", ErrorCode::InternalError),
     ] {
         let body = r#"{"choices":"fixture-private-body"}"#;
@@ -449,7 +472,7 @@ async fn model_http_classifies_connection_and_status_without_logging_json_decode
     assert_eq!(fields[0]["phase"], "send");
     assert_eq!(fields[0]["failure"], "connection");
     assert!(fields[0]["upstream_request_id"].is_null());
-    for (record, status) in fields[1..].iter().zip([429, 503]) {
+    for (record, status) in fields[1..].iter().zip([429, 403]) {
         assert_eq!(record["event"], "http_rejection");
         assert_eq!(record["http_status"], status);
         assert_eq!(record["upstream_request_id"], "test-123");
