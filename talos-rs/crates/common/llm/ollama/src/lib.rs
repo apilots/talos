@@ -132,22 +132,15 @@ impl OllamaProvider {
             protocol: LlmProtocol::Chat,
             stream,
         };
-        let response = self
-            .clients
+        self.clients
             .post_json(
                 self.endpoint_url(),
                 self.build_headers()?,
                 &talos_llm_provider::serialize_with_parameters(&body, &request_parameters)?,
                 context,
             )
-            .send()
+            .send_accepted("Ollama")
             .await
-            .map_err(|error| talos_llm_provider::transport_error("Ollama Chat request", error))?;
-        let status = response.status();
-        if status.is_success() {
-            return Ok(response);
-        }
-        Err(response.rejection_error("Ollama").await)
     }
 }
 

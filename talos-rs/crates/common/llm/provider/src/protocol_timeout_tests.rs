@@ -201,7 +201,7 @@ async fn omitted_policy_uses_shared_deadlines_for_both_response_modes() {
                     stream,
                 },
             )
-            .send()
+            .send_accepted("mock")
             .await
             .unwrap()
             .json::<String>("HTTP fixture")

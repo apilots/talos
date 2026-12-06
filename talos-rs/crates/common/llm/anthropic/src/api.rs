@@ -231,21 +231,15 @@ impl AnthropicProvider {
             protocol: LlmProtocol::Messages,
             stream,
         };
-        let response = self
-            .clients
+        self.clients
             .post_json(
                 format!("{}/messages", self.config.base_url),
                 self.build_headers(),
                 &body,
                 context,
             )
-            .send()
+            .send_accepted("Anthropic")
             .await
-            .map_err(|e| talos_llm_provider::transport_error("Anthropic HTTP request", e))?;
-        if !response.status().is_success() {
-            return Err(response.rejection_error("Anthropic").await);
-        }
-        Ok(response)
     }
 }
 

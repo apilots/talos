@@ -101,9 +101,25 @@ pub struct ModelHttpRequest<'a> {
 impl ModelHttpRequest<'_> {
     const MAX_ATTEMPTS: u32 = 6;
 
+    /// The only way to send a model request. Applies the shared 502/503/504
+    /// retry policy, then returns the accepted response or the provider's
+    /// transport or rejection error. Adapters add context with `map_err`
+    /// instead of reimplementing retries or status handling.
+    pub async fn send_accepted(self, provider: &'static str) -> TalosResult<ModelHttpResponse> {
+        let response = self
+            .send()
+            .await
+            .map_err(|error| transport_error(format_args!("{provider} HTTP request"), error))?;
+        if response.status().is_success() {
+            Ok(response)
+        } else {
+            Err(http_rejection_error(provider, response.response).await)
+        }
+    }
+
     /// Retry a replayable JSON request only after a 502, 503 or 504 rejection.
     /// Transport and accepted-response errors propagate without replay.
-    pub async fn send(mut self) -> Result<ModelHttpResponse, reqwest::Error> {
+    async fn send(mut self) -> Result<ModelHttpResponse, reqwest::Error> {
         const RETRY_DELAY: Duration = Duration::from_secs(5);
         let mut attempt = 1;
         loop {
@@ -230,13 +246,8 @@ pub struct ModelHttpResponse {
 }
 
 impl ModelHttpResponse {
-    pub fn status(&self) -> StatusCode {
+    fn status(&self) -> StatusCode {
         self.response.status()
-    }
-
-    /// The adapter decides when a non-success response is terminal.
-    pub async fn rejection_error(self, provider: &'static str) -> TalosError {
-        http_rejection_error(provider, self.response).await
     }
 
     pub(crate) fn request_context(&self) -> String {
