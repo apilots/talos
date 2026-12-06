@@ -16,4 +16,4 @@
 
 | Rule | Enforced by |
 | --- | --- |
-| Model provider adapters send through `ModelHttpRequest::send_accepted`; retries, transport errors and HTTP rejections are owned by `talos_llm_provider::http`. | `send` and `ModelHttpResponse::status` are private, so a provider-local retry or status branch does not compile. |
+| Model provider adapters send through `ModelHttpRequest::send_accepted`; retries, transport errors and HTTP rejections are owned by `talos_llm_provider::http`. | `send` and `ModelHttpResponse::status` are private, so adapters cannot call the raw send method or inspect the raw response status. |
