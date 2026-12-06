@@ -72,7 +72,7 @@ pub(crate) fn stream_response_error(error_type: Option<&str>) -> TalosError {
 
 /// Preserve dependency timeout classification without leaking the request URL.
 #[track_caller]
-pub fn transport_error(operation: &'static str, error: reqwest::Error) -> TalosError {
+pub fn transport_error(operation: impl std::fmt::Display, error: reqwest::Error) -> TalosError {
     let (code, reason) = if error.is_timeout() {
         (ErrorCode::Timeout, "timed out")
     } else {

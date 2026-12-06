@@ -194,15 +194,7 @@ impl OpenAIProvider {
             &talos_llm_provider::serialize_with_parameters(&body, &request_parameters)?,
             context,
         );
-        let response = request
-            .send()
-            .await
-            .map_err(|error| talos_llm_provider::transport_error("OpenAI HTTP request", error))?;
-        if response.status().is_success() {
-            Ok(response)
-        } else {
-            Err(response.rejection_error("OpenAI").await)
-        }
+        request.send_accepted("OpenAI").await
     }
 }
 

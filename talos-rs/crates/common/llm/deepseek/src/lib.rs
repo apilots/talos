@@ -295,25 +295,16 @@ impl DeepSeekProvider {
             protocol,
             stream,
         };
-        let response = self
-            .clients
+        self.clients
             .post_json(
                 self.endpoint_url(endpoint),
                 self.build_headers()?,
                 &body,
                 context,
             )
-            .send()
+            .send_accepted("DeepSeek")
             .await
-            .map_err(|error| {
-                let diagnostic = format!("DeepSeek {endpoint} request failed");
-                talos_llm_provider::transport_error("DeepSeek request", error).context(diagnostic)
-            })?;
-        let status = response.status();
-        if status.is_success() {
-            return Ok(response);
-        }
-        Err(response.rejection_error("DeepSeek").await)
+            .map_err(|error| error.context(format!("DeepSeek {endpoint} request failed")))
     }
 
     async fn send_chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {

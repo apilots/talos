@@ -220,28 +220,16 @@ impl ProtocolProvider {
             protocol: self.protocol,
             stream,
         };
-        let response = self
-            .clients
+        self.clients
             .post_json(
                 format!("{}/{}", self.base_url.trim_end_matches('/'), endpoint),
                 self.headers()?,
                 &body,
                 context,
             )
-            .send()
+            .send_accepted("Model protocol")
             .await
-            .map_err(|error| {
-                crate::error::transport_error("Model protocol request", error)
-                    .context(format!("provider={} model={model}", self.name))
-            })?;
-        if response.status().is_success() {
-            Ok(response)
-        } else {
-            Err(response
-                .rejection_error("Model protocol")
-                .await
-                .context(format!("provider={} model={model}", self.name)))
-        }
+            .map_err(|error| error.context(format!("provider={} model={model}", self.name)))
     }
 }
 

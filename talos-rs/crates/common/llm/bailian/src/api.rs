@@ -191,23 +191,15 @@ impl BailianProvider {
             protocol: LlmProtocol::Chat,
             stream,
         };
-        let response = self
-            .clients
+        self.clients
             .post_json(
                 url,
                 self.build_headers(),
                 &talos_llm_provider::serialize_with_parameters(&bailian_req, &request_parameters)?,
                 context,
             )
-            .send()
+            .send_accepted("Bailian")
             .await
-            .map_err(|e| talos_llm_provider::transport_error("Bailian HTTP request", e))?;
-
-        if !response.status().is_success() {
-            return Err(response.rejection_error("Bailian").await);
-        }
-
-        Ok(response)
     }
 }
 
