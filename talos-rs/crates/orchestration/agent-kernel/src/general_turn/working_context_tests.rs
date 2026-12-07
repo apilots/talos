@@ -45,8 +45,10 @@ fn prepared_with_budget(effective_prompt_budget: usize) -> PreparedGeneralTurn {
 
 #[test]
 fn test_working_context_trim_preserves_recent_complete_tool_exchange() {
-    let prepared = prepared_with_budget(80);
+    let mut prepared = prepared_with_budget(80);
+    prepared.attachment_tokens = 11;
     let mut state = GeneralTurnLoopState::new(&prepared);
+    state.active_turn_attachment_tokens = 17;
     let body = "The user prefers tea. ".repeat(80);
     let memory = talos_types::MemoryInfo {
         memory_id: "mem-1".to_string(),
@@ -102,16 +104,34 @@ fn test_working_context_trim_preserves_recent_complete_tool_exchange() {
         ChatMessage::tool("call-fresh", "Read", "fresh output"),
     ];
 
-    let report = working_context::trim_working_context_to_budget(
-        &prepared,
-        &mut state,
-        80,
-        1,
-        &AgentKernelConfig::default(),
-    )
-    .expect("working context should trim");
+    let config = AgentKernelConfig::default();
+    let attachment_tokens = prepared.attachment_tokens + state.active_turn_attachment_tokens;
+    let mut original_prompt = prepared.messages.clone();
+    original_prompt.extend_from_slice(&state.messages);
 
-    assert!(report.trimmed_messages > 0);
+    let report =
+        working_context::trim_working_context_to_budget(&prepared, &mut state, 80, 1, &config)
+            .expect("working context should trim");
+
+    let mut trimmed_prompt = prepared.messages.clone();
+    trimmed_prompt.extend_from_slice(&state.messages);
+    trimmed_prompt.push(
+        talos_prompt::render_retrieved_memories(
+            std::slice::from_ref(&memory),
+            config.compaction.retrieved_memories_keep,
+            config.compaction.retrieved_memory_max_chars,
+        )
+        .expect("transferred memory should be part of the prompt"),
+    );
+    assert_eq!(
+        report.pre_tokens,
+        attachment_tokens + working_context::estimate_messages_tokens(&original_prompt),
+    );
+    assert_eq!(
+        report.post_tokens,
+        attachment_tokens + working_context::estimate_messages_tokens(&trimmed_prompt),
+    );
+    assert_eq!(report.trimmed_messages, 3);
     assert!(state.messages.iter().any(|message| {
         message.tool_call_id.as_deref() == Some("call-fresh")
             || message

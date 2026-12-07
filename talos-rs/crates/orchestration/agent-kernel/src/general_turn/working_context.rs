@@ -93,23 +93,6 @@ pub(crate) async fn enforce_working_context_budget(
     Ok(())
 }
 
-fn combined_messages(
-    prepared: &PreparedGeneralTurn,
-    state: &GeneralTurnLoopState,
-    kernel_config: &AgentKernelConfig,
-) -> Vec<ChatMessage> {
-    let mut messages = prepared.messages.clone();
-    messages.extend(state.messages.clone());
-    if let Some(retrieved) = talos_prompt::render_retrieved_memories(
-        &state.retrieved_memories,
-        kernel_config.compaction.retrieved_memories_keep,
-        kernel_config.compaction.retrieved_memory_max_chars,
-    ) {
-        messages.push(retrieved);
-    }
-    messages
-}
-
 pub(super) fn trim_working_context_to_budget(
     prepared: &PreparedGeneralTurn,
     state: &mut GeneralTurnLoopState,
@@ -119,10 +102,10 @@ pub(super) fn trim_working_context_to_budget(
 ) -> TalosResult<WorkingContextTrimReport> {
     let input_messages = state.messages.len();
     let pre_tokens = estimate_working_context_tokens(prepared, state, kernel_config);
+    let mut current_tokens = pre_tokens;
     let mut preserved_recent_exchanges = 0;
 
     loop {
-        let current_tokens = estimate_working_context_tokens(prepared, state, kernel_config);
         if current_tokens <= effective_prompt_budget {
             return Ok(WorkingContextTrimReport {
                 pre_tokens,
@@ -193,6 +176,7 @@ pub(super) fn trim_working_context_to_budget(
             kernel_config.compaction.retrieved_memories_keep,
         );
         state.retrieved_memories.extend(retrieved);
+        current_tokens = estimate_working_context_tokens(prepared, state, kernel_config);
     }
 }
 
@@ -300,14 +284,22 @@ fn estimate_working_context_tokens(
     state: &GeneralTurnLoopState,
     kernel_config: &AgentKernelConfig,
 ) -> usize {
+    let retrieved = talos_prompt::render_retrieved_memories(
+        &state.retrieved_memories,
+        kernel_config.compaction.retrieved_memories_keep,
+        kernel_config.compaction.retrieved_memory_max_chars,
+    );
+    let message_tokens = prepared
+        .messages
+        .iter()
+        .chain(&state.messages)
+        .chain(&retrieved)
+        .map(estimate_message_tokens)
+        .sum();
     prepared
         .attachment_tokens
         .saturating_add(state.active_turn_attachment_tokens)
-        .saturating_add(estimate_messages_tokens(&combined_messages(
-            prepared,
-            state,
-            kernel_config,
-        )))
+        .saturating_add(message_tokens)
 }
 
 fn estimate_message_tokens(message: &ChatMessage) -> usize {
