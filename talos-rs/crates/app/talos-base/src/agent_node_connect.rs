@@ -1,11 +1,9 @@
 //! Accept outbound execution streams into the existing node publication owner.
 use super::*;
-use agent_client::AgentExecutionConnection;
 use axum_ws::extract::ws::{WebSocket, WebSocketUpgrade};
 use futures_util::{Stream, StreamExt};
 use prost::Message;
 use std::pin::Pin;
-use talos_service::AgentNodeRevocationHook;
 use tokio_stream::wrappers::ReceiverStream;
 
 const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
@@ -201,81 +199,17 @@ impl NodeControlRpc {
             .await
             .map_err(control_status)?;
         let (connection, output) = AgentExecutionConnection::accept(auth.clone(), input);
-        let environment = Arc::new(agent_client::AgentEnvironmentClient::from_connection(
-            connection.clone(),
-            auth.clone(),
-        ));
-        let admission = environment.clone();
-        self.nodes
-            .set_registration_deletion_hook(
+        let revoke = self
+            .remote_publisher
+            .publish(
+                &self.nodes,
                 &auth,
-                Arc::new(move |blocked| {
-                    let admission = admission.clone();
-                    Box::pin(async move { admission.set_registration_admission(blocked).await })
-                }),
+                deployments,
+                &connection,
+                first.stream_heartbeat,
             )
             .await
             .map_err(control_status)?;
-        let coordinator = self.remote_publisher.coordinator.clone();
-        let revoke_node = auth.node_id.clone();
-        let revoke_connection = connection.clone();
-        let revoke: AgentNodeRevocationHook = Arc::new(move || {
-            let coordinator = coordinator.clone();
-            let node_id = revoke_node.clone();
-            let connection = revoke_connection.clone();
-            Box::pin(async move {
-                connection.close();
-                coordinator.unregister_remote_node(&node_id).await;
-            })
-        });
-        if let Err(error) = self
-            .nodes
-            .mark_registration_published(&auth, revoke.clone())
-            .await
-        {
-            connection.close();
-            self.remote_publisher.unpublish(&auth.node_id).await;
-            return Err(control_status(error));
-        }
-        let ready = if first.stream_heartbeat {
-            connection.ready_with_heartbeat()
-        } else {
-            connection.ready()
-        };
-        if let Err(error) = ready {
-            self.nodes.withdraw_publication(&auth, &revoke).await;
-            return Err(control_status(error));
-        }
-        // Queue Connected before publishing a callable client. A caller may
-        // dispatch immediately when the coordinator exposes the environment;
-        // otherwise its Call can become the Worker's first handshake frame.
-        for deployment in deployments {
-            let client = RemoteAgentClient::from_connection(
-                connection.clone(),
-                deployment.agent_id.clone(),
-                auth.clone(),
-            )
-            .with_coordinator_id(self.remote_publisher.coordinator_id.clone())
-            .map_err(control_status)?;
-            if let Err(error) = self
-                .remote_publisher
-                .coordinator
-                .replace_remote_agent(auth.node_id.clone(), deployment.agent_id, Arc::new(client))
-                .await
-            {
-                self.nodes.withdraw_publication(&auth, &revoke).await;
-                return Err(control_status(error));
-            }
-        }
-        self.remote_publisher
-            .coordinator
-            .register_environment(auth.node_id.clone(), environment.clone())
-            .await;
-        self.remote_publisher
-            .connections
-            .lock()
-            .await
-            .insert(auth.node_id.clone(), environment);
         drop(lifecycle);
         let nodes = self.nodes.clone();
         let shutdown = self.shutdown.clone();
