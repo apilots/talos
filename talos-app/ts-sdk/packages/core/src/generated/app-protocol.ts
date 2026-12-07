@@ -652,6 +652,10 @@ openrouter: ProviderConfig, };
 
 export type CustomProviderConfig = { name: string,
 /**
+ * Disable HTTPS certificate and hostname verification for this provider.
+ */
+tls_insecure_skip_verify: boolean,
+/**
  * Optional HTTP policy; native adapters retain their defaults when absent.
  */
 http_timeouts?: ProviderHttpTimeouts | null,
@@ -691,6 +695,10 @@ stream_idle_secs: number,
 stream_total_secs: number, };
 
 export type ProviderConfig = {
+/**
+ * Disable HTTPS certificate and hostname verification for this provider.
+ */
+tls_insecure_skip_verify: boolean,
 /**
  * Optional HTTP policy; native adapters retain their defaults when absent.
  */

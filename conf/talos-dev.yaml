@@ -243,6 +243,7 @@ llm:
   custom_providers:
     baseten:
       name: Baseten
+      tls_insecure_skip_verify: false
       protocol: chat
       base_url: https://inference.baseten.co/v1
       api_key: ${TALOS_LLM_CUSTOM_BASETEN_API_KEY}
@@ -291,6 +292,7 @@ llm:
   #     protocol: chat
   #     base_url: https://llm.example.invalid/v1
   #     api_key: ${TALOS_LLM_CUSTOM_EXAMPLE_CONNECTION_API_KEY}
+  #     tls_insecure_skip_verify: false # Set true only for an untrusted HTTPS endpoint.
   #     http_timeouts:
   #       connect_secs: 10
   #       response_secs: 120
@@ -314,6 +316,7 @@ llm:
   #             enable_thinking: true
   anthropic:
     http_timeouts: null
+    tls_insecure_skip_verify: false
     api_key: ${TALOS_LLM_ANTHROPIC_API_KEY}
     base_url: https://api.anthropic.com/v1
     protocol: messages
@@ -500,6 +503,7 @@ llm:
   # stream idle 90s, stream total 900s. Responses uses HTTP/SSE here.
   openai:
     http_timeouts: null
+    tls_insecure_skip_verify: false
     # http_timeouts:
     #   connect_secs: 10
     #   response_secs: 120
@@ -658,6 +662,7 @@ llm:
         cache_write: 2.5
   bailian:
     http_timeouts: null
+    tls_insecure_skip_verify: false
     api_key: ${TALOS_LLM_BAILIAN_API_KEY}
     base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
     protocol: chat
@@ -771,6 +776,7 @@ llm:
       - image
   deepseek:
     http_timeouts: null
+    tls_insecure_skip_verify: false
     api_key: ${TALOS_LLM_DEEPSEEK_API_KEY}
     base_url: https://api.deepseek.com
     protocol: chat
@@ -807,6 +813,7 @@ llm:
         cache_write: 0
   ollama:
     http_timeouts: null
+    tls_insecure_skip_verify: false
     api_key: null
     base_url: http://localhost:11434
     protocol: chat
@@ -859,6 +866,7 @@ llm:
           cache_write: 0
   openrouter:
     http_timeouts: null
+    tls_insecure_skip_verify: false
     api_key: ${TALOS_LLM_OPENROUTER_API_KEY}
     base_url: https://openrouter.ai/api/v1
     protocol: chat

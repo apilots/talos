@@ -4,7 +4,9 @@ use async_trait::async_trait;
 use reqwest::{header, Client};
 use serde_json::Value;
 use talos_error::{TalosError, TalosResult};
-use talos_llm_provider::http::{ModelHttpContext, ModelHttpResponse, ProviderHttpClients};
+use talos_llm_provider::http::{
+    ModelHttpContext, ModelHttpResponse, ProviderHttpClients, TlsVerification,
+};
 use talos_llm_provider::{
     protocols::{
         chat as chat_protocol, messages as messages_protocol, responses as responses_protocol,
@@ -29,6 +31,7 @@ pub struct OpenRouterConfig {
     pub api_key: String,
     pub base_url: String,
     pub http_timeouts: Option<ProviderHttpTimeouts>,
+    pub tls_insecure_skip_verify: bool,
     pub default_model: String,
     pub protocol: OpenRouterProtocol,
 }
@@ -39,6 +42,7 @@ impl OpenRouterConfig {
             api_key: api_key.into(),
             base_url: "https://openrouter.ai/api/v1".to_string(),
             http_timeouts: None,
+            tls_insecure_skip_verify: false,
             default_model: "openrouter/auto".to_string(),
             protocol: OpenRouterProtocol::Chat,
         }
@@ -52,6 +56,11 @@ impl OpenRouterConfig {
     /// Use the shared HTTP policy when no explicit deadlines are supplied.
     pub fn with_http_timeouts(mut self, timeouts: Option<ProviderHttpTimeouts>) -> Self {
         self.http_timeouts = timeouts;
+        self
+    }
+
+    pub fn with_tls_insecure_skip_verify(mut self, skip: bool) -> Self {
+        self.tls_insecure_skip_verify = skip;
         self
     }
 
@@ -83,8 +92,12 @@ pub struct OpenRouterProvider {
 
 impl OpenRouterProvider {
     pub fn new(config: OpenRouterConfig) -> Self {
-        let clients = ProviderHttpClients::new(Client::builder, config.http_timeouts.as_ref())
-            .expect("Failed to build model HTTP clients");
+        let clients = ProviderHttpClients::new(
+            Client::builder,
+            config.http_timeouts.as_ref(),
+            TlsVerification::for_provider("openrouter", config.tls_insecure_skip_verify),
+        )
+        .expect("Failed to build model HTTP clients");
         Self { config, clients }
     }
 

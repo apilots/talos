@@ -6730,6 +6730,11 @@
           ],
           "default": null,
           "description": "Wire protocol used for this provider."
+        },
+        "tls_insecure_skip_verify": {
+          "default": false,
+          "description": "Disable HTTPS certificate and hostname verification for this provider.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -8596,7 +8601,8 @@
             "base_url": null,
             "http_timeouts": null,
             "models": [],
-            "protocol": null
+            "protocol": null,
+            "tls_insecure_skip_verify": false
           },
           "description": "Anthropic config"
         },
@@ -8611,7 +8617,8 @@
             "base_url": null,
             "http_timeouts": null,
             "models": [],
-            "protocol": null
+            "protocol": null,
+            "tls_insecure_skip_verify": false
           },
           "description": "Bailian config"
         },
@@ -8634,7 +8641,8 @@
             "base_url": null,
             "http_timeouts": null,
             "models": [],
-            "protocol": null
+            "protocol": null,
+            "tls_insecure_skip_verify": false
           },
           "description": "DeepSeek config"
         },
@@ -8654,7 +8662,8 @@
             "base_url": null,
             "http_timeouts": null,
             "models": [],
-            "protocol": null
+            "protocol": null,
+            "tls_insecure_skip_verify": false
           },
           "description": "Ollama config"
         },
@@ -8669,7 +8678,8 @@
             "base_url": null,
             "http_timeouts": null,
             "models": [],
-            "protocol": null
+            "protocol": null,
+            "tls_insecure_skip_verify": false
           },
           "description": "OpenAI config"
         },
@@ -8684,7 +8694,8 @@
             "base_url": null,
             "http_timeouts": null,
             "models": [],
-            "protocol": null
+            "protocol": null,
+            "tls_insecure_skip_verify": false
           },
           "description": "OpenRouter config"
         },
@@ -11726,6 +11737,11 @@
           ],
           "default": null,
           "description": "Wire protocol used for this provider."
+        },
+        "tls_insecure_skip_verify": {
+          "default": false,
+          "description": "Disable HTTPS certificate and hostname verification for this provider.",
+          "type": "boolean"
         }
       },
       "type": "object"

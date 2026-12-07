@@ -181,6 +181,7 @@ async fn omitted_policy_uses_shared_deadlines_for_both_response_modes() {
     let clients = ProviderHttpClients::new(
         || reqwest::Client::builder().timeout(Duration::from_millis(1)),
         None,
+        crate::http::TlsVerification::Verify,
     )
     .unwrap();
     for stream in [false, true] {
@@ -479,4 +480,30 @@ async fn model_http_classifies_connection_and_status_without_logging_json_decode
         assert_eq!(record["will_retry"], false);
     }
     assert!(!raw.contains("127.0.0.1") && !raw.contains("fixture-private-"));
+}
+
+#[test]
+fn disabling_tls_verification_emits_provider_warning() {
+    let (log, _guard) = capture_logs();
+    ProviderHttpClients::new(
+        reqwest::Client::builder,
+        None,
+        crate::http::TlsVerification::Verify,
+    )
+    .unwrap();
+    assert!(log.0.lock().unwrap().is_empty());
+    ProviderHttpClients::new(
+        reqwest::Client::builder,
+        None,
+        crate::http::TlsVerification::Insecure {
+            provider: "test-connection",
+        },
+    )
+    .unwrap();
+    let output = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(
+        output.contains("TLS certificate and hostname verification disabled"),
+        "{output}"
+    );
+    assert!(output.contains("test-connection"), "{output}");
 }

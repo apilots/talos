@@ -23,17 +23,38 @@ pub struct ProviderHttpClients {
     timeouts: ProviderHttpTimeouts,
 }
 
+/// Certificate verification policy for a model provider connection.
+#[derive(Debug, Clone, Copy)]
+pub enum TlsVerification<'a> {
+    Verify,
+    Insecure { provider: &'a str },
+}
+
+impl<'a> TlsVerification<'a> {
+    pub fn for_provider(provider: &'a str, insecure: bool) -> Self {
+        if insecure {
+            Self::Insecure { provider }
+        } else {
+            Self::Verify
+        }
+    }
+}
+
 impl ProviderHttpClients {
     /// Adapters supply transport options; omitted deadlines use the shared policy.
     pub fn new(
         builder: impl Fn() -> ClientBuilder,
         timeouts: Option<&ProviderHttpTimeouts>,
+        tls_verification: TlsVerification<'_>,
     ) -> TalosResult<Self> {
+        let tls_insecure_skip_verify = matches!(tls_verification, TlsVerification::Insecure { .. });
         let defaults = ProviderHttpTimeouts::default();
         let timeouts = timeouts.unwrap_or(&defaults);
         timeouts.validate()?;
         let build = |stream: bool| {
-            let mut client = builder();
+            let mut client = builder()
+                .danger_accept_invalid_certs(tls_insecure_skip_verify)
+                .danger_accept_invalid_hostnames(tls_insecure_skip_verify);
             client = client
                 .connect_timeout(Duration::from_secs(timeouts.connect_secs))
                 .timeout(Duration::from_secs(if stream {
@@ -53,6 +74,12 @@ impl ProviderHttpClients {
         };
         let response = build(false)?;
         let stream = build(true)?;
+        if let TlsVerification::Insecure { provider } = tls_verification {
+            tracing::warn!(
+                provider,
+                "TLS certificate and hostname verification disabled for model provider"
+            );
+        }
         Ok(Self {
             response,
             stream,
@@ -365,3 +392,7 @@ pub(crate) fn response_bytes_stream(
         }
     })
 }
+
+#[cfg(test)]
+#[path = "http_tls_tests.rs"]
+mod tls_tests;

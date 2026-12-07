@@ -25,6 +25,7 @@ fn decode_protocol(value: i32) -> TalosResult<LlmProtocol> {
 }
 fn encode_provider(name: &str, value: ProviderConfig) -> pb::ProviderConfig {
     pb::ProviderConfig {
+        tls_insecure_skip_verify: value.tls_insecure_skip_verify,
         http_timeouts: value.http_timeouts.map(|value| pb::ProviderHttpTimeouts {
             connect_secs: value.connect_secs,
             response_secs: value.response_secs,
@@ -44,6 +45,7 @@ fn encode_provider(name: &str, value: ProviderConfig) -> pb::ProviderConfig {
 fn decode_provider(value: Option<pb::ProviderConfig>) -> TalosResult<ProviderConfig> {
     let value = value.ok_or_else(invalid)?;
     Ok(ProviderConfig {
+        tls_insecure_skip_verify: value.tls_insecure_skip_verify,
         http_timeouts: value
             .http_timeouts
             .map(|value| -> TalosResult<_> {

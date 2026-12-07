@@ -34,6 +34,7 @@ export class RecordingTransport implements AppServerTransport {
 }
 
 const emptyProvider = {
+  tls_insecure_skip_verify: false,
   models: [],
 };
 
