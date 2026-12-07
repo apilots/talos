@@ -46,6 +46,9 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+rcgen = "0.14"
+rustls = { workspace = true }
+tokio-rustls = "0.26"
 talos-agent-kernel.workspace = true
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }

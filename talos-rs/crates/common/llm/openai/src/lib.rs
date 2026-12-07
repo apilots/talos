@@ -3,7 +3,9 @@
 use async_trait::async_trait;
 use reqwest::{header, Client};
 use talos_error::TalosResult;
-use talos_llm_provider::http::{ModelHttpContext, ModelHttpResponse, ProviderHttpClients};
+use talos_llm_provider::http::{
+    ModelHttpContext, ModelHttpResponse, ProviderHttpClients, TlsVerification,
+};
 use talos_llm_provider::{
     protocols::responses as responses_protocol, validate_inline_attachments, Attachment,
     AttachmentKind, AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProtocol,
@@ -17,6 +19,7 @@ pub struct OpenAIConfig {
     pub api_key: String,
     pub base_url: String,
     pub http_timeouts: Option<ProviderHttpTimeouts>,
+    pub tls_insecure_skip_verify: bool,
     pub default_model: String,
 }
 
@@ -26,6 +29,7 @@ impl OpenAIConfig {
             api_key: api_key.into(),
             base_url: "https://api.openai.com/v1".to_string(),
             http_timeouts: None,
+            tls_insecure_skip_verify: false,
             default_model: "gpt-5.5".to_string(),
         }
     }
@@ -38,6 +42,11 @@ impl OpenAIConfig {
     /// Use the shared HTTP policy when no explicit deadlines are supplied.
     pub fn with_http_timeouts(mut self, timeouts: Option<ProviderHttpTimeouts>) -> Self {
         self.http_timeouts = timeouts;
+        self
+    }
+
+    pub fn with_tls_insecure_skip_verify(mut self, skip: bool) -> Self {
+        self.tls_insecure_skip_verify = skip;
         self
     }
 
@@ -64,8 +73,12 @@ pub struct OpenAIProvider {
 
 impl OpenAIProvider {
     pub fn new(config: OpenAIConfig) -> Self {
-        let clients = ProviderHttpClients::new(Client::builder, config.http_timeouts.as_ref())
-            .expect("Failed to build model HTTP clients");
+        let clients = ProviderHttpClients::new(
+            Client::builder,
+            config.http_timeouts.as_ref(),
+            TlsVerification::for_provider("openai", config.tls_insecure_skip_verify),
+        )
+        .expect("Failed to build model HTTP clients");
         Self { config, clients }
     }
 

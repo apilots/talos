@@ -76,6 +76,7 @@ fn create_adapter(config: &Config) -> TalosResult<Arc<dyn LlmProvider>> {
                 .unwrap_or_else(|| "https://api.anthropic.com/v1".to_string());
             let anthropic_config = talos_llm_anthropic::AnthropicConfig::new(&api_key)
                 .with_http_timeouts(config.llm.anthropic.http_timeouts.clone())
+                .with_tls_insecure_skip_verify(config.llm.anthropic.tls_insecure_skip_verify)
                 .with_base_url(&base_url)
                 .with_default_model(&config.llm.model);
             Ok(Arc::new(AnthropicProvider::new(anthropic_config)))
@@ -89,6 +90,7 @@ fn create_adapter(config: &Config) -> TalosResult<Arc<dyn LlmProvider>> {
             })?;
             let mut openai_config = talos_llm_openai::OpenAIConfig::new(&api_key)
                 .with_http_timeouts(config.llm.openai.http_timeouts.clone())
+                .with_tls_insecure_skip_verify(config.llm.openai.tls_insecure_skip_verify)
                 .with_default_model(&config.llm.model);
             if let Some(base_url) = config.llm.openai.base_url.as_deref() {
                 openai_config = openai_config.with_base_url(base_url);
@@ -110,6 +112,7 @@ fn create_adapter(config: &Config) -> TalosResult<Arc<dyn LlmProvider>> {
             })?;
             let bailian_config = talos_llm_bailian::BailianConfig::new(&api_key)
                 .with_http_timeouts(config.llm.bailian.http_timeouts.clone())
+                .with_tls_insecure_skip_verify(config.llm.bailian.tls_insecure_skip_verify)
                 .with_base_url(&base_url);
             Ok(Arc::new(BailianProvider::new(bailian_config)))
         }
@@ -128,6 +131,7 @@ fn create_adapter(config: &Config) -> TalosResult<Arc<dyn LlmProvider>> {
                 .unwrap_or_else(|| "https://api.deepseek.com".to_string());
             let deepseek_config = DeepSeekConfig::new(&api_key)
                 .with_http_timeouts(config.llm.deepseek.http_timeouts.clone())
+                .with_tls_insecure_skip_verify(config.llm.deepseek.tls_insecure_skip_verify)
                 .with_base_url(&base_url)
                 .with_default_model(&config.llm.model)
                 .with_protocol(deepseek_protocol(&config.llm.deepseek)?);
@@ -141,7 +145,8 @@ fn create_adapter(config: &Config) -> TalosResult<Arc<dyn LlmProvider>> {
                 )
             })?;
             let mut ollama_config = OllamaConfig::new(&base_url, &config.llm.model)
-                .with_http_timeouts(config.llm.ollama.http_timeouts.clone());
+                .with_http_timeouts(config.llm.ollama.http_timeouts.clone())
+                .with_tls_insecure_skip_verify(config.llm.ollama.tls_insecure_skip_verify);
             if let Some(api_key) = config.llm.ollama.api_key.as_deref() {
                 ollama_config = ollama_config.with_api_key(api_key);
             }
@@ -162,6 +167,7 @@ fn create_adapter(config: &Config) -> TalosResult<Arc<dyn LlmProvider>> {
                 .unwrap_or_else(|| "https://openrouter.ai/api/v1".to_string());
             let openrouter_config = OpenRouterConfig::new(&api_key)
                 .with_http_timeouts(config.llm.openrouter.http_timeouts.clone())
+                .with_tls_insecure_skip_verify(config.llm.openrouter.tls_insecure_skip_verify)
                 .with_base_url(&base_url)
                 .with_default_model(&config.llm.model)
                 .with_protocol(openrouter_protocol(&config.llm.openrouter)?);

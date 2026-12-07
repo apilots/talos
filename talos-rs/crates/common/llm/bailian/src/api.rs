@@ -4,7 +4,9 @@ use crate::usage::BailianUsage;
 use async_trait::async_trait;
 use reqwest::{header, Client};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_llm_provider::http::{ModelHttpContext, ModelHttpResponse, ProviderHttpClients};
+use talos_llm_provider::http::{
+    ModelHttpContext, ModelHttpResponse, ProviderHttpClients, TlsVerification,
+};
 use talos_llm_provider::{
     protocols::chat as chat_protocol, validate_inline_attachments, Attachment, AttachmentKind,
     AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProtocol, LlmProvider,
@@ -18,6 +20,7 @@ pub struct BailianConfig {
     pub api_key: String,
     pub base_url: String,
     pub http_timeouts: Option<ProviderHttpTimeouts>,
+    pub tls_insecure_skip_verify: bool,
 }
 
 impl BailianConfig {
@@ -26,6 +29,7 @@ impl BailianConfig {
             api_key: api_key.into(),
             base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1".to_string(),
             http_timeouts: None,
+            tls_insecure_skip_verify: false,
         }
     }
 
@@ -37,6 +41,11 @@ impl BailianConfig {
     /// Use the shared HTTP policy when no explicit deadlines are supplied.
     pub fn with_http_timeouts(mut self, timeouts: Option<ProviderHttpTimeouts>) -> Self {
         self.http_timeouts = timeouts;
+        self
+    }
+
+    pub fn with_tls_insecure_skip_verify(mut self, skip: bool) -> Self {
+        self.tls_insecure_skip_verify = skip;
         self
     }
 
@@ -58,8 +67,12 @@ pub struct BailianProvider {
 
 impl BailianProvider {
     pub fn new(config: BailianConfig) -> Self {
-        let clients = ProviderHttpClients::new(Client::builder, config.http_timeouts.as_ref())
-            .expect("Failed to build model HTTP clients");
+        let clients = ProviderHttpClients::new(
+            Client::builder,
+            config.http_timeouts.as_ref(),
+            TlsVerification::for_provider("bailian", config.tls_insecure_skip_verify),
+        )
+        .expect("Failed to build model HTTP clients");
         Self { config, clients }
     }
 

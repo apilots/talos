@@ -627,3 +627,124 @@ async fn native_provider_defaults_preserve_identity_and_protocol() {
         assert!(headers.starts_with(&format!("POST {path} ")));
     }
 }
+
+#[test]
+fn provider_tls_policy_is_verified_without_a_proxy() {
+    if std::env::var_os("TALOS_TEST_TLS_CHILD").is_some() {
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(exercise_provider_https_verification());
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "configured_provider::tests::provider_tls_policy_is_verified_without_a_proxy",
+            "--nocapture",
+        ])
+        .env("TALOS_TEST_TLS_CHILD", "1")
+        .env("NO_PROXY", "127.0.0.1,localhost")
+        .env("no_proxy", "127.0.0.1,localhost")
+        .env_remove("HTTP_PROXY")
+        .env_remove("HTTPS_PROXY")
+        .env_remove("ALL_PROXY")
+        .env_remove("http_proxy")
+        .env_remove("https_proxy")
+        .env_remove("all_proxy")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+async fn exercise_provider_https_verification() {
+    use std::sync::Arc;
+    use tokio_rustls::TlsAcceptor;
+
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let certificate = rcgen::generate_simple_self_signed(vec!["other.invalid".into()]).unwrap();
+    let tls = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![certificate.cert.der().clone()],
+            certificate.signing_key.into(),
+        )
+        .unwrap();
+    let acceptor = TlsAcceptor::from(Arc::new(tls));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("https://{}/v1", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let mut accepted = 0;
+        for _ in 0..21 {
+            let (socket, _) = listener.accept().await.unwrap();
+            if let Ok(mut stream) = acceptor.accept(socket).await {
+                let mut request = [0; 4096];
+                assert_ne!(stream.read(&mut request).await.unwrap(), 0);
+                accepted += 1;
+                stream
+                    .write_all(
+                        b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .await
+                    .unwrap();
+            }
+        }
+        accepted
+    });
+    for provider in [
+        "anthropic",
+        "openai",
+        "bailian",
+        "deepseek",
+        "ollama",
+        "openrouter",
+        "local",
+    ] {
+        for skip in [None, Some(false), Some(true)] {
+            let mut connection =
+                serde_json::json!({"base_url":url,"api_key":"fixture", "models":[{"id":"model"}]});
+            if let Some(skip) = skip {
+                connection["tls_insecure_skip_verify"] = skip.into();
+            }
+            let mut llm = serde_json::json!({"provider":provider,"model":"model"});
+            if provider == "local" {
+                let mut custom = connection;
+                custom["name"] = "Local".into();
+                custom["protocol"] = "chat".into();
+                llm["custom_providers"] = serde_json::json!({"local":custom});
+            } else {
+                llm[provider] = connection;
+            }
+            let mut config = Config::default();
+            config.llm = serde_json::from_value(llm).unwrap();
+            let provider_name = provider;
+            let provider = crate::create_llm_provider(&config).unwrap();
+            let error = tokio::time::timeout(
+                Duration::from_secs(10),
+                provider.chat(ChatRequest::new_user("hello", "model")),
+            )
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(
+                error.error_code(),
+                if skip == Some(true) {
+                    talos_error::ErrorCode::ProviderUnavailable
+                } else {
+                    talos_error::ErrorCode::InternalError
+                },
+                "provider={provider_name} skip={skip:?}",
+            );
+        }
+    }
+    assert_eq!(server.await.unwrap(), 7);
+}

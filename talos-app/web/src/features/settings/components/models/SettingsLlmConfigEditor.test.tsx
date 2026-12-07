@@ -43,7 +43,7 @@ function createWrapper() {
 }
 
 function customProviderFixture(): Awaited<ReturnType<typeof getLlmConfig>> {
-  const connection = { api_key: "", base_url: "http://localhost:8000/v1", protocol: "chat" as const, models: [], http_timeouts: { connect_secs: 5, response_secs: 30, stream_idle_secs: 45, stream_total_secs: 120 } };
+  const connection = { tls_insecure_skip_verify: false, api_key: "", base_url: "http://localhost:8000/v1", protocol: "chat" as const, models: [], http_timeouts: { connect_secs: 5, response_secs: 30, stream_idle_secs: 45, stream_total_secs: 120 } };
   const capabilities: import("@talos/sdk-core").AppProtocol.ProviderProtocolCapabilities = { default_protocol: "chat", protocols: ["chat"] };
   return {
     type: "llm",
@@ -98,6 +98,37 @@ describe("SettingsLlmConfigEditor", () => {
     expect(updateLlmConfig.mock.calls[0][0].deepseek.http_timeouts).toEqual(response.config.deepseek.http_timeouts);
   });
 
+  it("saves the HTTPS verification setting for built-in and custom providers", async () => {
+    const response = customProviderFixture();
+    getLlmConfig.mockResolvedValue(response);
+    updateLlmConfig.mockImplementation((config) => Promise.resolve({ ...response, config }));
+    render(<SettingsLlmConfigEditor />, { wrapper: createWrapper() });
+    const toggle = await screen.findByRole("switch", { name: /Skip HTTPS certificate verification/ });
+    expect(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+    await userEvent.click(screen.getByRole("button", { name: "Custom" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "LLM Gateway" }));
+    await userEvent.click(screen.getByRole("switch", { name: /Skip HTTPS certificate verification/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() => expect(updateLlmConfig).toHaveBeenCalledOnce());
+    expect(updateLlmConfig.mock.calls[0][0].anthropic.tls_insecure_skip_verify).toBe(true);
+    expect(updateLlmConfig.mock.calls[0][0].custom_providers["llm-gateway"]?.tls_insecure_skip_verify).toBe(true);
+    expect(updateLlmConfig.mock.calls[0][0].openai.tls_insecure_skip_verify).not.toBe(true);
+  });
+
+  it("clears the unsaved state when the TLS setting is toggled back", async () => {
+    getLlmConfig.mockResolvedValue(customProviderFixture());
+    render(<SettingsLlmConfigEditor />, { wrapper: createWrapper() });
+    const toggle = await screen.findByRole("switch", { name: /Skip HTTPS certificate verification/ });
+    const save = screen.getByRole("button", { name: "Save Changes" });
+    expect(save).toBeDisabled();
+    await userEvent.click(toggle);
+    expect(save).toBeEnabled();
+    expect(screen.getByText(/Trust any certificate and hostname/)).toHaveClass("text-warning");
+    await userEvent.click(toggle);
+    expect(save).toBeDisabled();
+  });
+
   it("shows config read errors instead of staying in loading state", async () => {
     getLlmConfig.mockRejectedValue(new Error("failed to read config"));
 
@@ -111,7 +142,7 @@ describe("SettingsLlmConfigEditor", () => {
 
   it("fixes OpenAI to Responses and offers provider-specific protocols elsewhere", async () => {
     const provider = (protocol?: "chat" | "responses" | "messages") => ({
-      api_key: "",
+      tls_insecure_skip_verify: false, api_key: "",
       base_url: "https://example.com",
       protocol,
       models: [],
@@ -173,7 +204,7 @@ describe("SettingsLlmConfigEditor", () => {
   });
 
   it("restores focus to the custom provider edit action after Escape in Strict Mode", async () => {
-    const connection = { api_key: "", base_url: "http://localhost:8000/v1", protocol: "chat" as const, models: [] };
+    const connection = { tls_insecure_skip_verify: false, api_key: "", base_url: "http://localhost:8000/v1", protocol: "chat" as const, models: [] };
     const providerCapabilities: import("@talos/sdk-core").AppProtocol.ProviderProtocolCapabilities = { default_protocol: "chat", protocols: ["chat"] };
     getLlmConfig.mockResolvedValue({
       ...customProviderFixture(),

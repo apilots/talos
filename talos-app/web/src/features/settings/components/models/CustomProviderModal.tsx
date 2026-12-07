@@ -28,7 +28,7 @@ export function CustomProviderModal({ initial, onSave, onClose }: {
       if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash || !name.trim()) throw new Error();
     } catch { setError("fields"); return; }
     if (incompatibleModel) { setError("replay"); return; }
-    onSave({ ...initial, name: name.trim(), protocol, base_url: baseUrl.trim(), api_key: apiKey, models: initial?.models ?? [] });
+    onSave({ ...initial, tls_insecure_skip_verify: initial?.tls_insecure_skip_verify ?? false, name: name.trim(), protocol, base_url: baseUrl.trim(), api_key: apiKey, models: initial?.models ?? [] });
   }
   return (
     <Dialog onOpenChange={(open) => { if (!open) onClose(); }} open>

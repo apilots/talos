@@ -113,6 +113,15 @@ export function SettingsProviderModels({ config, capabilities, keyConfigured, cu
           value={config.api_key ?? ""}
         />
 
+        <div className="px-4">
+          <label className="inline-flex min-h-8 cursor-pointer items-center gap-2 text-sm text-ink">
+            <input className="peer sr-only" role="switch" type="checkbox" checked={config.tls_insecure_skip_verify ?? false} onChange={(event) => onChange({ tls_insecure_skip_verify: event.target.checked })} />
+            <span aria-hidden="true" className="relative h-4 w-7 shrink-0 rounded-full bg-muted/50 after:absolute after:left-0.5 after:top-0.5 after:size-3 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-warning peer-checked:after:translate-x-3 peer-focus-visible:ring-2 peer-focus-visible:ring-ink" />
+            {t("modelsPanel.skipTlsVerification")}
+          </label>
+          {config.tls_insecure_skip_verify && <p role="status" className="pl-9 text-xs text-warning">{t("modelsPanel.skipTlsVerificationDescription")}</p>}
+        </div>
+
         {/* Base URL */}
         <div className="flex items-center gap-4 rounded-[var(--radius-panel)] border border-border/70 bg-background/40 px-4 py-3">
           <span className="w-24 shrink-0 text-sm text-muted">{t("modelsPanel.baseUrl")}</span>

@@ -1,7 +1,7 @@
 //! HTTP transport for explicitly configured wire protocols, without vendor routing.
 use std::collections::BTreeMap;
 
-use crate::http::{ModelHttpContext, ModelHttpResponse, ProviderHttpClients};
+use crate::http::{ModelHttpContext, ModelHttpResponse, ProviderHttpClients, TlsVerification};
 use async_trait::async_trait;
 use reqwest::{header, Client};
 use serde_json::Value;
@@ -41,7 +41,11 @@ impl ProtocolProvider {
                 "Custom provider Base URL is required",
             )
         })?;
-        let clients = ProviderHttpClients::new(Client::builder, config.http_timeouts.as_ref())?;
+        let clients = ProviderHttpClients::new(
+            Client::builder,
+            config.http_timeouts.as_ref(),
+            TlsVerification::for_provider(name, config.tls_insecure_skip_verify),
+        )?;
         Ok(Self {
             name: name.to_owned(),
             protocol,

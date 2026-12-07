@@ -177,6 +177,12 @@ available usage and leaving unreported usage unknown.
 
 ## Model connection acceptance
 
+Each built-in or custom LLM provider accepts `tls_insecure_skip_verify: true` to
+skip HTTPS certificate and hostname verification for that provider. Verification
+is enabled by default. Use this only for a trusted endpoint; it permits an
+attacker on the network to impersonate the service and intercept requests.
+The setting applies to both streamed and non-streamed model requests.
+
 Configure provider deadlines with `http_timeouts`. The [network configuration](../../talos-rs/crates/infra/config/src/domains/network.rs) defines defaults and the [retry tests](../../talos-rs/crates/common/llm/openai/src/request_retry_tests.rs) cover gateway rejection boundaries. All model HTTP providers retry replayable requests on HTTP 502, 503 and 504 up to five times at five-second intervals. Send timeouts and failures after response acceptance propagate immediately.
 
 Select reasoning replay per model using its configured wire contract. A private
