@@ -25,8 +25,7 @@ fn bundled_backend(
         },
         components: AsyncMutex::new(None),
         state: AsyncMutex::new(Default::default()),
-        status: AtomicU8::new(0),
-        failure: Mutex::new(None),
+        status: watch::Sender::new(ChromeState::Stopped),
     })
 }
 
@@ -45,11 +44,11 @@ async fn packaged_desktop_capability_survives_component_failure_without_becoming
     let backend = bundled_backend(home.path(), cleanup.clone());
     *backend.components.lock().await = Some(Components {
         children: vec![child],
-        browser_index: 0,
-        endpoint: String::new(),
-        _profile_lock: profile_lock,
+        home_url: String::new(),
+        chrome: None,
+        _display_lock: profile_lock,
     });
-    backend.status.store(2, Ordering::Release);
+
     let runtime = BrowserRuntime::new(
         home.path().join("docker"),
         BrowserHostKind::Docker,

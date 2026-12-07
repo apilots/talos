@@ -24,6 +24,7 @@ pub(crate) struct Driver {
 }
 #[derive(Default)]
 pub(crate) struct DriverState {
+    endpoint: String,
     target: Option<String>,
     owner: Option<(String, String, String, u64)>,
     elements: HashMap<String, Element>,
@@ -66,6 +67,12 @@ impl Driver {
                 is_error: false,
                 structured_content: None,
             });
+        }
+        if state.endpoint != endpoint {
+            *state = DriverState {
+                endpoint: endpoint.clone(),
+                ..Default::default()
+            };
         }
         let upload = if let BrowserAction::Upload { file_id, .. } = &action {
             Some(crate::files::prepare_upload(
