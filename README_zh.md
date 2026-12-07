@@ -86,5 +86,5 @@ cargo run --manifest-path talos-rs/Cargo.toml -p talos-tui --bin talos
 
 ## 许可证
 
-Talos 使用 [Apache License 2.0](LICENSE)。Talos 代码归属声明见 [NOTICE](NOTICE)，
+Talos 原创代码使用 [MIT 许可证](LICENSE)。Talos 代码归属声明见 [NOTICE](NOTICE)，
 依赖许可和源码信息见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。

@@ -3,7 +3,7 @@ name = "talos-tools-sandbox"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
-license.workspace = true
+license = "MIT AND Apache-2.0"
 description = "Talos - tools-sandbox"
 repository.workspace = true
 
