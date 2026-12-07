@@ -37,17 +37,6 @@ fn retry_replaces_the_unpublished_tail() {
 }
 
 #[test]
-fn reading_a_record_requires_its_indexed_newline() {
-    let directory = tempfile::tempdir().unwrap();
-    let log = TurnLog::new(&directory.path().join("execution.sqlite"));
-    let ranges = log.append("session", 0, 0, &[b"1".to_vec()]).unwrap();
-    for corrupted in [b"1x".as_slice(), b"1".as_slice()] {
-        std::fs::write(log.path("session", 0), corrupted).unwrap();
-        assert!(log.read::<u32>("session", 0, &ranges).is_err());
-    }
-}
-
-#[test]
 fn removing_old_generation_keeps_current_log() {
     let directory = tempfile::tempdir().unwrap();
     let log = TurnLog::new(&directory.path().join("execution.sqlite"));

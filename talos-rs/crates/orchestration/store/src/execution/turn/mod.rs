@@ -123,12 +123,10 @@ impl TurnLog {
                 ));
             }
             file.seek(SeekFrom::Start(offset)).map_err(log_error)?;
-            buffer.resize(bytes.checked_add(1).ok_or_else(invalid_range)?, 0);
+            buffer.resize(bytes, 0);
             file.read_exact(&mut buffer).map_err(log_error)?;
-            let Some((&b'\n', payload)) = buffer.split_last() else {
-                return Err(invalid_range());
-            };
-            values.push(serde_json::from_slice(payload).map_err(|error| {
+            require_newline(&mut file)?;
+            values.push(serde_json::from_slice(&buffer).map_err(|error| {
                 TalosError::internal_with_source("Decode Turn log record.", error)
             })?);
         }
