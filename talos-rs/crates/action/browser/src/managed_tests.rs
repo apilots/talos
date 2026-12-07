@@ -141,3 +141,26 @@ async fn packaged_startup_failure_preserves_display_and_reports_readiness_error(
     drop(backend);
     cleanup.drain().await.unwrap();
 }
+
+#[test]
+fn recreated_container_recovers_profile_only_after_old_socket_disappears() {
+    use std::os::unix::fs::symlink;
+    use std::os::unix::net::UnixListener;
+
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path();
+    let lock = profile.join("SingletonLock");
+    symlink("35a48f10893b-116", &lock).unwrap();
+    let socket = profile.join("chrome.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    symlink(&socket, profile.join("SingletonSocket")).unwrap();
+    recover_container_profile(profile, "123456abcdef").unwrap();
+    assert!(lock.is_symlink());
+    drop(listener);
+    std::fs::remove_file(socket).unwrap();
+    recover_container_profile(profile, "35a48f10893b").unwrap();
+    assert!(lock.is_symlink());
+    recover_container_profile(profile, "123456abcdef").unwrap();
+    assert!(!lock.is_symlink());
+    recover_container_profile(profile, "123456abcdef").unwrap();
+}
