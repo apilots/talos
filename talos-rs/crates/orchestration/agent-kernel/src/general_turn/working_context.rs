@@ -51,13 +51,7 @@ pub(crate) async fn enforce_working_context_budget(
     )
     .await;
 
-    let report = trim_working_context_to_budget(
-        prepared,
-        state,
-        window_usage.effective_prompt_budget,
-        kernel_config.compaction.tool_output_keep_last.max(1),
-        kernel_config,
-    )?;
+    let report = trim_working_context_to_budget(prepared, state, pre_tokens, kernel_config)?;
     let outcome = if report.post_tokens <= window_usage.effective_prompt_budget {
         talos_types::talos::ContextCompactionOutcome::TrimmedFallbackApplied
     } else {
@@ -96,12 +90,15 @@ pub(crate) async fn enforce_working_context_budget(
 pub(super) fn trim_working_context_to_budget(
     prepared: &PreparedGeneralTurn,
     state: &mut GeneralTurnLoopState,
-    effective_prompt_budget: usize,
-    preserve_recent_exchanges: usize,
+    pre_tokens: usize,
     kernel_config: &AgentKernelConfig,
 ) -> TalosResult<WorkingContextTrimReport> {
+    let effective_prompt_budget = prepared
+        .prompt_diagnostics
+        .window_usage
+        .effective_prompt_budget;
+    let preserve_recent_exchanges = kernel_config.compaction.tool_output_keep_last.max(1);
     let input_messages = state.messages.len();
-    let pre_tokens = estimate_working_context_tokens(prepared, state, kernel_config);
     let mut current_tokens = pre_tokens;
     let mut preserved_recent_exchanges = 0;
 
@@ -279,7 +276,7 @@ pub(super) fn estimate_messages_tokens(messages: &[ChatMessage]) -> usize {
     messages.iter().map(estimate_message_tokens).sum()
 }
 
-fn estimate_working_context_tokens(
+pub(super) fn estimate_working_context_tokens(
     prepared: &PreparedGeneralTurn,
     state: &GeneralTurnLoopState,
     kernel_config: &AgentKernelConfig,
