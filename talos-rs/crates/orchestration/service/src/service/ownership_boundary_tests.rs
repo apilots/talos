@@ -165,11 +165,12 @@ async fn permanently_removed_cloud_worker_retains_idle_product_history_and_clean
         .nodes
         .server()
         .unwrap()
-        .set_registration_deletion_hook(
+        .mark_registration_published(
             &agent_protocol::NodeAuth {
                 node_id: node.node.node_id.clone(),
                 token: registration.lease_token,
             },
+            Arc::new(|| Box::pin(async {})),
             Arc::new(|_| Box::pin(async { Ok(()) })),
         )
         .await

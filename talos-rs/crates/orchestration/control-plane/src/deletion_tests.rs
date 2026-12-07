@@ -144,11 +144,12 @@ async fn waiting_turn_prevents_deletion_and_failure_restores_worker_admission() 
     let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
     let observed = calls.clone();
     service
-        .set_registration_deletion_hook(
+        .mark_registration_published(
             &agent_protocol::NodeAuth {
                 node_id: auth.node_id.clone(),
                 token: lease.lease_token.clone(),
             },
+            Arc::new(|| Box::pin(async {})),
             Arc::new(move |blocked| {
                 observed
                     .lock()
@@ -222,11 +223,12 @@ async fn expired_unreachable_publication_can_be_removed_but_busy_worker_cannot()
     let busy = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let observed = busy.clone();
     service
-        .set_registration_deletion_hook(
+        .mark_registration_published(
             &agent_protocol::NodeAuth {
                 node_id: created.node.node_id.clone(),
                 token: lease.lease_token,
             },
+            Arc::new(|| Box::pin(async {})),
             Arc::new(move |blocked| {
                 let busy = observed.load(std::sync::atomic::Ordering::SeqCst);
                 Box::pin(async move {

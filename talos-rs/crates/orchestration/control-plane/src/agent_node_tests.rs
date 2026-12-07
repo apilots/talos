@@ -132,7 +132,11 @@ async fn owner_registration_restart_and_credential_rotation() {
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
     service
-        .mark_registration_published(&lease_auth, Arc::new(|| Box::pin(async {})))
+        .mark_registration_published(
+            &lease_auth,
+            Arc::new(|| Box::pin(async {})),
+            Arc::new(|_| Box::pin(async { Ok(()) })),
+        )
         .await
         .unwrap();
     let lifetime = service.lease_cancellation(&lease_auth).await.unwrap();
@@ -141,12 +145,20 @@ async fn owner_registration_restart_and_credential_rotation() {
     assert!(lifetime.is_cancelled());
     let old_hook: AgentNodeRevocationHook = Arc::new(|| Box::pin(async {}));
     service
-        .mark_registration_published(&lease_auth, old_hook.clone())
+        .mark_registration_published(
+            &lease_auth,
+            old_hook.clone(),
+            Arc::new(|_| Box::pin(async { Ok(()) })),
+        )
         .await
         .unwrap();
     let new_hook: AgentNodeRevocationHook = Arc::new(|| Box::pin(async {}));
     service
-        .mark_registration_published(&lease_auth, new_hook)
+        .mark_registration_published(
+            &lease_auth,
+            new_hook,
+            Arc::new(|_| Box::pin(async { Ok(()) })),
+        )
         .await
         .unwrap();
     let replacement = service.lease_cancellation(&lease_auth).await.unwrap();
