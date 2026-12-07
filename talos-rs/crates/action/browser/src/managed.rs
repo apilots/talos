@@ -180,6 +180,22 @@ impl ManagedBrowser {
                     "Another Worker owns this browser profile.",
                 )
             })?;
+        #[cfg(target_os = "linux")]
+        {
+            let hostname =
+                std::fs::read_to_string("/proc/sys/kernel/hostname").map_err(|error| {
+                    TalosError::internal_with_source(
+                        "Failed to read the browser container hostname.",
+                        error,
+                    )
+                })?;
+            recover_container_profile(&profile, hostname.trim()).map_err(|error| {
+                TalosError::internal_with_source(
+                    "Failed to inspect the browser profile lock.",
+                    error,
+                )
+            })?;
+        }
         let authority = root.join("Xauthority");
         let mut auth = Command::new("/usr/bin/xauth");
         auth.args(["-f"])
@@ -592,6 +608,36 @@ fn protect_directory(path: &Path) -> TalosResult<()> {
         )?;
     }
     Ok(())
+}
+// Called under the exclusive Worker profile lock. Docker replaces the hostname
+// and private /tmp on recreation, while the user-data directory survives.
+#[cfg(any(target_os = "linux", all(test, unix)))]
+fn recover_container_profile(profile: &Path, hostname: &str) -> std::io::Result<()> {
+    use std::io::ErrorKind;
+
+    let container_id = |name: &str| name.len() == 12 && name.bytes().all(|b| b.is_ascii_hexdigit());
+    if !container_id(hostname) {
+        return Ok(());
+    }
+    let lock = profile.join("SingletonLock");
+    let owner = match std::fs::read_link(&lock) {
+        Ok(owner) => owner,
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidInput) => {
+            return Ok(());
+        }
+        Err(e) => return Err(e),
+    };
+    let Some((host, pid)) = owner.to_str().and_then(|s| s.rsplit_once('-')) else {
+        return Ok(());
+    };
+    if host == hostname || !container_id(host) || !pid.parse::<i32>().is_ok_and(|pid| pid > 0) {
+        return Ok(());
+    }
+    match std::fs::metadata(profile.join("SingletonSocket")) {
+        Err(e) if e.kind() == ErrorKind::NotFound => std::fs::remove_file(lock),
+        Err(e) => Err(e),
+        Ok(_) => Ok(()),
+    }
 }
 fn cleanup_stale_x() -> TalosResult<()> {
     let lock = Path::new("/tmp/.X99-lock");
