@@ -8,10 +8,7 @@ use serde::Deserialize;
 use std::{
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{
-        atomic::{AtomicU8, Ordering},
-        Arc, Mutex,
-    },
+    sync::Arc,
     time::Duration,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -34,11 +31,16 @@ struct Package {
     driver: PathBuf,
     chromium: PathBuf,
 }
+#[path = "managed_chromium.rs"]
+mod chromium;
+use chromium::{ChromeState, ChromeTask};
+use tokio::sync::watch;
+
 struct Components {
     children: Vec<BrowserProcess>,
-    browser_index: usize,
-    endpoint: String,
-    _profile_lock: talos_fs::FileLock,
+    home_url: String,
+    chrome: Option<ChromeTask>,
+    _display_lock: talos_fs::FileLock,
 }
 impl Components {
     fn ensure_running(&mut self) -> TalosResult<()> {
@@ -66,8 +68,7 @@ pub struct ManagedBrowser {
     driver: Driver,
     components: AsyncMutex<Option<Components>>,
     state: AsyncMutex<DriverState>,
-    status: AtomicU8,
-    failure: Mutex<Option<talos_error::ApiError>>,
+    status: watch::Sender<ChromeState>,
 }
 impl ManagedBrowser {
     /// Only the composition root passes the standard image's protected resource directory.
@@ -92,7 +93,7 @@ impl ManagedBrowser {
             ));
         }
         for path in [&package.driver, &package.chromium] {
-            if !path.is_absolute() || !path.is_file() || !path.starts_with(resources) {
+            if !path.is_absolute() || !path.starts_with(resources) {
                 return Err(unavailable("The packaged browser runtime is incomplete."));
             }
         }
@@ -116,51 +117,80 @@ impl ManagedBrowser {
             home,
             components: AsyncMutex::new(None),
             state: AsyncMutex::new(Default::default()),
-            status: AtomicU8::new(0),
-            failure: Mutex::new(None),
+            status: watch::Sender::new(ChromeState::Stopped),
         }))
     }
     pub async fn endpoint(&self) -> TalosResult<String> {
-        let mut components = self.components.lock().await;
-        if let Some(running) = components.as_mut() {
-            if let Err(error) = running.ensure_running() {
-                self.status.store(3, Ordering::Release);
-                return Err(error);
+        let mut status = self.ensure_desktop(true).await?;
+        loop {
+            match status.borrow_and_update().clone() {
+                ChromeState::Ready(endpoint) => return Ok(endpoint),
+                ChromeState::Failed(error) => return Err(error),
+                ChromeState::Stopped => return Err(unavailable("The managed browser is stopped.")),
+                ChromeState::Starting => {}
             }
-            return Ok(running.endpoint.clone());
-        }
-        self.driver.cleanup.drain().await?;
-        self.status.store(1, Ordering::Release);
-        let _starting = Starting(&self.status);
-        let started = tokio::time::timeout(Duration::from_secs(25), self.start())
-            .await
-            .map_err(|error| {
-                TalosError::from_source(
-                    ErrorCode::Timeout,
-                    "The managed browser did not become ready in time.",
-                    error,
-                )
-            })
-            .and_then(|value| value);
-        match started {
-            Ok(started) => {
-                let endpoint = started.endpoint.clone();
-                *components = Some(started);
-                self.status.store(2, Ordering::Release);
-                Ok(endpoint)
-            }
-            Err(error) => {
-                self.status.store(3, Ordering::Release);
-                *self
-                    .failure
-                    .lock()
-                    .map_err(|_| TalosError::internal("Browser readiness lock is poisoned."))? =
-                    Some(error.to_api_error());
-                Err(error)
-            }
+            status
+                .changed()
+                .await
+                .map_err(|_| unavailable("The managed browser stopped."))?;
         }
     }
-    async fn start(&self) -> TalosResult<Components> {
+
+    async fn ensure_desktop(
+        &self,
+        retry_browser: bool,
+    ) -> TalosResult<watch::Receiver<ChromeState>> {
+        let mut components = self.components.lock().await;
+        let desktop = if let Some(desktop) = components.as_mut() {
+            if let Err(error) = desktop.ensure_running() {
+                self.status.send_replace(ChromeState::Failed(error.clone()));
+                return Err(error);
+            }
+            desktop
+        } else {
+            self.driver.cleanup.drain().await?;
+            self.status.send_replace(ChromeState::Starting);
+            let _startup = DesktopStartup(Some(&self.status));
+            let started = tokio::time::timeout(Duration::from_secs(25), self.start_desktop())
+                .await
+                .map_err(|error| {
+                    TalosError::from_source(
+                        ErrorCode::Timeout,
+                        "The remote desktop did not become ready in time.",
+                        error,
+                    )
+                })
+                .and_then(|result| result);
+            match started {
+                Ok(desktop) => {
+                    _startup.complete();
+                    components.insert(desktop)
+                }
+                Err(error) => {
+                    self.status.send_replace(ChromeState::Failed(error.clone()));
+                    return Err(error);
+                }
+            }
+        };
+        if desktop.chrome.is_none()
+            || (retry_browser
+                && desktop
+                    .chrome
+                    .as_ref()
+                    .is_some_and(|task| task.is_finished()))
+        {
+            self.status.send_replace(ChromeState::Starting);
+            desktop.chrome = Some(chromium::launch(
+                self.home.join("browser"),
+                self.package.chromium.clone(),
+                desktop.home_url.clone(),
+                self.driver.clone(),
+                self.status.clone(),
+            ));
+        }
+        Ok(self.status.subscribe())
+    }
+    async fn start_desktop(&self) -> TalosResult<Components> {
         #[cfg(unix)]
         if unsafe { libc::geteuid() } == 0 {
             return Err(unavailable(
@@ -169,33 +199,12 @@ impl ManagedBrowser {
         }
         let root = self.home.join("browser");
         protect_directory(&root)?;
-        protect_directory(&self.driver.downloads)?;
         let profile = root.join("profile");
-        protect_directory(&profile)?;
         let lock = talos_fs::StdFileSystem
-            .try_file_lock(&root.join("profile.lock"))?
+            .try_file_lock(&root.join("desktop.lock"))?
             .ok_or_else(|| {
-                TalosError::new(
-                    ErrorCode::Conflict,
-                    "Another Worker owns this browser profile.",
-                )
+                TalosError::new(ErrorCode::Conflict, "Another Worker owns this desktop.")
             })?;
-        #[cfg(target_os = "linux")]
-        {
-            let hostname =
-                std::fs::read_to_string("/proc/sys/kernel/hostname").map_err(|error| {
-                    TalosError::internal_with_source(
-                        "Failed to read the browser container hostname.",
-                        error,
-                    )
-                })?;
-            recover_container_profile(&profile, hostname.trim()).map_err(|error| {
-                TalosError::internal_with_source(
-                    "Failed to inspect the browser profile lock.",
-                    error,
-                )
-            })?;
-        }
         let authority = root.join("Xauthority");
         let mut auth = Command::new("/usr/bin/xauth");
         auth.args(["-f"])
@@ -219,9 +228,9 @@ impl ManagedBrowser {
         cleanup_stale_x()?;
         let mut running = Components {
             children: Vec::new(),
-            browser_index: 0,
-            endpoint: String::new(),
-            _profile_lock: lock,
+            home_url: String::new(),
+            chrome: None,
+            _display_lock: lock,
         };
         let mut homepage = command(&self.package.python, &authority);
         homepage
@@ -333,57 +342,6 @@ impl ManagedBrowser {
         running
             .children
             .push(BrowserProcess::spawn(dock, self.driver.cleanup.clone())?);
-        let active = profile.join("DevToolsActivePort");
-        if active.exists() {
-            talos_fs::remove_file(&active)?;
-        }
-        let mut chrome = command(&self.package.chromium, &authority);
-        chrome
-            .args([
-                "--remote-debugging-address=127.0.0.1",
-                "--remote-debugging-port=0",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--disable-background-networking",
-                "--disable-component-update",
-                // The pinned Chrome for Testing keeps its supervised process/CDP
-                // alive when users close the last window; the dock opens a new one.
-                "--keep-alive-for-test",
-            ])
-            .arg(format!("--user-data-dir={}", profile.display()))
-            .arg("--window-size=1280,760")
-            .arg("--window-position=80,50")
-            .arg(format!("--homepage={home_url}"))
-            .arg(home_url);
-        running.browser_index = running.children.len();
-        running
-            .children
-            .push(BrowserProcess::spawn(chrome, self.driver.cleanup.clone())?);
-        loop {
-            if let Ok(value) = tokio::fs::read_to_string(&active).await {
-                let mut lines = value.lines();
-                let port = lines.next().and_then(|port| port.parse::<u16>().ok());
-                let path = lines.next();
-                if let (Some(port), Some(path)) = (port, path) {
-                    if port == 0
-                        || !path.starts_with("/devtools/browser/")
-                        || path.len() > 128
-                        || path.chars().any(char::is_control)
-                    {
-                        return Err(unavailable("The managed browser endpoint is invalid."));
-                    }
-                    if TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port))
-                        .await
-                        .is_ok()
-                    {
-                        running.endpoint = format!("ws://127.0.0.1:{port}{path}");
-                        break;
-                    }
-                }
-            }
-            running.ensure_running()?;
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
         let mut vnc = command("/usr/bin/x11vnc", &authority);
         vnc.args([
             "-display",
@@ -418,13 +376,14 @@ impl ManagedBrowser {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         running.ensure_running()?;
+        running.home_url = home_url;
         Ok(running)
     }
 }
 impl BrowserBackend for ManagedBrowser {
     fn desktop(&self) -> BrowserFuture<'_, TcpStream> {
         Box::pin(async move {
-            self.endpoint().await?;
+            self.ensure_desktop(false).await?;
             TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, 5900))
                 .await
                 .map_err(|error| {
@@ -442,19 +401,12 @@ impl BrowserBackend for ManagedBrowser {
                 error: unavailable("Docker Workers use their managed browser.").to_api_error(),
             };
         }
-        match self.status.load(Ordering::Acquire) {
-            0 => BrowserReadiness::Stopped,
-            1 => BrowserReadiness::Starting,
-            2 => BrowserReadiness::Ready,
-            _ => BrowserReadiness::Unavailable {
-                error: self
-                    .failure
-                    .lock()
-                    .ok()
-                    .and_then(|value| value.clone())
-                    .unwrap_or_else(|| {
-                        unavailable("The managed browser is unavailable.").to_api_error()
-                    }),
+        match &*self.status.borrow() {
+            ChromeState::Stopped => BrowserReadiness::Stopped,
+            ChromeState::Starting => BrowserReadiness::Starting,
+            ChromeState::Ready(_) => BrowserReadiness::Ready,
+            ChromeState::Failed(error) => BrowserReadiness::Unavailable {
+                error: error.to_api_error(),
             },
         }
     }
@@ -517,30 +469,30 @@ impl BrowserBackend for ManagedBrowser {
             if held.is_empty() {
                 return Ok(());
             }
-            let endpoint = self
-                .components
-                .lock()
-                .await
-                .as_ref()
-                .map(|running| running.endpoint.clone())
-                .ok_or_else(|| unavailable("The browser input release cannot be confirmed."))?;
+            let ChromeState::Ready(endpoint) = self.status.borrow().clone() else {
+                return Err(unavailable(
+                    "The browser input release cannot be confirmed.",
+                ));
+            };
             crate::proxy::release(endpoint, held).await?;
             self.driver.pressed.clear()
         })
     }
     fn shutdown(&self) -> BrowserFuture<'_, ()> {
         Box::pin(async move {
-            if let Some(mut running) = self.components.lock().await.take() {
-                // Ask Chrome to flush its own profile before terminating the process groups.
-                if crate::proxy::close_browser(running.endpoint.clone())
-                    .await
-                    .is_ok()
-                {
-                    let _ = tokio::time::timeout(
-                        Duration::from_secs(3),
-                        running.children[running.browser_index].wait(),
-                    )
-                    .await;
+            let mut components = self.components.lock().await;
+            if let Some(mut running) = components.take() {
+                if let Some(mut task) = running.chrome.take() {
+                    let state = self.status.borrow().clone();
+                    if let ChromeState::Ready(endpoint) = state {
+                        if crate::proxy::close_browser(endpoint).await.is_ok() {
+                            let _ = tokio::time::timeout(Duration::from_secs(3), &mut task).await;
+                        }
+                    }
+                    if !task.is_finished() {
+                        task.abort();
+                        let _ = task.await;
+                    }
                 }
                 for child in running.children.iter_mut().rev() {
                     if let Err(error) = child.start_kill() {
@@ -571,7 +523,7 @@ impl BrowserBackend for ManagedBrowser {
                 }
             }
             self.driver.cleanup.drain().await?;
-            self.status.store(0, Ordering::Release);
+            self.status.send_replace(ChromeState::Stopped);
             Ok(())
         })
     }
@@ -720,9 +672,9 @@ mod tests {
             .unwrap();
         let mut components = Components {
             children: vec![child],
-            browser_index: 0,
-            endpoint: String::new(),
-            _profile_lock: lock,
+            home_url: String::new(),
+            chrome: None,
+            _display_lock: lock,
         };
         assert!(components
             .ensure_running()
@@ -737,11 +689,22 @@ mod tests {
 #[path = "managed_tests.rs"]
 mod capability_tests;
 
-struct Starting<'a>(&'a AtomicU8);
-impl Drop for Starting<'_> {
+// Cancellation drops the startup future before it can publish a result.
+struct DesktopStartup<'a>(Option<&'a watch::Sender<ChromeState>>);
+impl DesktopStartup<'_> {
+    fn complete(mut self) {
+        self.0.take();
+    }
+}
+impl Drop for DesktopStartup<'_> {
     fn drop(&mut self) {
-        let _ = self
-            .0
-            .compare_exchange(1, 0, Ordering::AcqRel, Ordering::Acquire);
+        let Some(status) = self.0 else { return };
+        status.send_if_modified(|state| {
+            if matches!(state, ChromeState::Starting) {
+                *state = ChromeState::Stopped;
+                return true;
+            }
+            false
+        });
     }
 }

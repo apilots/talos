@@ -35,5 +35,6 @@ build_cli_binary
 [[ -x "${TALOS_E2E_SERVER_BIN}" && -x "${TALOS_E2E_APP_SERVER_BIN}" ]] || { echo "Current Server and app-server binaries are required" >&2; exit 1; }
 pnpm --dir "${TALOS_APP_DIR}/desktop" build:main
 node "${TALOS_E2E_DIR}/scripts/browser-worker/build-native.mjs" media viewer
+python3 "${TALOS_E2E_DIR}/scripts/browser-worker/fixture.py" --desktop-without-chromium
 export TALOS_E2E_NATIVE_MEDIA=1
 python3 "${TALOS_E2E_DIR}/scripts/browser-worker/fixture.py"

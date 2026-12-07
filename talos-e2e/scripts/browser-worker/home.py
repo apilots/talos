@@ -175,6 +175,8 @@ asyncio.run(run())'''.replace('CLOSE', str(close))
         return json.loads(subprocess.check_output(['docker','exec',container,
             '/opt/talos/browser/venv/bin/python','-c',code], text=True))
     def loaded():
+        if state()['targets'][0]['readiness']['status'] != 'ready':
+            return None
         value = inspect()
         return value if value.get('home')=='Ready when you are.' and value.get('clock') not in (None,'--:--') else None
     try:
