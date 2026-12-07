@@ -1,5 +1,7 @@
 # Talos repository guidance
 
+Read [lessons from merged work](LESSONS.md) before starting a change.
+
 - Ask the maintainer when product intent, security boundaries or acceptance criteria are ambiguous.
 - Obtain explicit authorization before merging, publishing, deploying or using external credentials.
 - Keep tests, lint and Git hooks enabled throughout validation.
