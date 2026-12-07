@@ -1,7 +1,7 @@
 {
   "name": "@talos/sdk-core",
   "version": "0.1.21-SNAPSHOT",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "exports": {

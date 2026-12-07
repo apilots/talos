@@ -53,7 +53,7 @@ ARG REVISION=unknown
 
 LABEL org.opencontainers.image.title="Talos Server" \
       org.opencontainers.image.description="Talos HTTP API and WebUI server" \
-      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.source="https://github.com/apilots/talos" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"

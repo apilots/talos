@@ -94,6 +94,6 @@ Run scoped checks from the [development guide](docs/development/DEVELOPMENT.md).
 
 ## License
 
-Talos is licensed under the [Apache License, Version 2.0](LICENSE). Talos
+Talos original code is licensed under the [MIT License](LICENSE). Talos
 attributions are in [NOTICE](NOTICE), and dependency notices are in
 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
