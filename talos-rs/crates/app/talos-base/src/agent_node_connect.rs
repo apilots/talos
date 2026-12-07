@@ -228,27 +228,8 @@ impl NodeControlRpc {
                 coordinator.unregister_remote_node(&node_id).await;
             })
         });
-        if let Err(error) = self
-            .nodes
-            .mark_registration_published(&auth, revoke.clone())
-            .await
-        {
-            connection.close();
-            self.remote_publisher.unpublish(&auth.node_id).await;
-            return Err(control_status(error));
-        }
-        let ready = if first.stream_heartbeat {
-            connection.ready_with_heartbeat()
-        } else {
-            connection.ready()
-        };
-        if let Err(error) = ready {
-            self.nodes.withdraw_publication(&auth, &revoke).await;
-            return Err(control_status(error));
-        }
-        // Queue Connected before publishing a callable client. A caller may
-        // dispatch immediately when the coordinator exposes the environment;
-        // otherwise its Call can become the Worker's first handshake frame.
+        let mut agents: Vec<(String, Arc<dyn agent_protocol::AgentHarness>)> =
+            Vec::with_capacity(deployments.len());
         for deployment in deployments {
             let client = RemoteAgentClient::from_connection(
                 connection.clone(),
@@ -256,26 +237,44 @@ impl NodeControlRpc {
                 auth.clone(),
             )
             .with_coordinator_id(self.remote_publisher.coordinator_id.clone())
+            .inspect_err(|_| connection.close())
             .map_err(control_status)?;
-            if let Err(error) = self
-                .remote_publisher
-                .coordinator
-                .replace_remote_agent(auth.node_id.clone(), deployment.agent_id, Arc::new(client))
-                .await
-            {
-                self.nodes.withdraw_publication(&auth, &revoke).await;
-                return Err(control_status(error));
-            }
+            agents.push((deployment.agent_id, Arc::new(client)));
         }
-        self.remote_publisher
+
+        // Queue Connected before exposing a callable client so a dispatched Call
+        // cannot become the Worker's first handshake frame.
+        let ready = if first.stream_heartbeat {
+            connection.ready_with_heartbeat()
+        } else {
+            connection.ready()
+        };
+        if let Err(error) = ready {
+            connection.close();
+            return Err(control_status(error));
+        }
+        if let Err(error) = self
+            .remote_publisher
             .coordinator
-            .register_environment(auth.node_id.clone(), environment.clone())
-            .await;
+            .replace_remote_node(auth.node_id.clone(), agents, environment.clone())
+            .await
+        {
+            connection.close();
+            return Err(control_status(error));
+        }
         self.remote_publisher
             .connections
             .lock()
             .await
             .insert(auth.node_id.clone(), environment);
+        if let Err(error) = self
+            .nodes
+            .mark_registration_published(&auth, revoke.clone())
+            .await
+        {
+            self.remote_publisher.unpublish(&auth.node_id).await;
+            return Err(control_status(error));
+        }
         drop(lifecycle);
         let nodes = self.nodes.clone();
         let shutdown = self.shutdown.clone();

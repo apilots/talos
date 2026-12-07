@@ -316,6 +316,118 @@ async fn worker_reconnect_scenario(transport: talos_config::AgentNodeTransport) 
 }
 
 #[tokio::test]
+async fn failed_connection_publication_does_not_report_available() {
+    let fixture = Fixture::new(/* endpoint */ None).await;
+    let lease = registered(
+        fixture
+            .control
+            .register(fixture.registration(&["talos"]))
+            .await
+            .unwrap()
+            .into_inner(),
+    );
+    fixture.heartbeat(lease.clone()).await;
+    let publisher = RemoteNodePublisher {
+        coordinator_id: "invalid coordinator ID".into(),
+        ..fixture.publisher.clone()
+    };
+    let ingress = Ingress::new(NodeControlRpc::new(
+        fixture.control.nodes.clone(),
+        publisher,
+        CancellationToken::new(),
+    ))
+    .await;
+    let node_id = fixture.credential.node_id.clone();
+    assert!(ingress
+        .connect(pb::NodeAuth {
+            node_id: node_id.clone(),
+            token: lease,
+        })
+        .await
+        .is_err());
+    let info = fixture
+        .control
+        .nodes
+        .get_node(
+            &Actor::regular("user-1"),
+            agent_protocol::GetNodeRequest {
+                node_id: node_id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        !info.available,
+        "a failed Connect did not publish an execution route"
+    );
+    assert!(fixture
+        .publisher
+        .coordinator
+        .worker_environment(&node_id, "user-1")
+        .await
+        .is_err());
+    ingress.close().await;
+}
+
+#[tokio::test]
+async fn connect_reports_available_only_after_publication_completes() {
+    let fixture = Fixture::new(/* endpoint */ None).await;
+    let lease = registered(
+        fixture
+            .control
+            .register(fixture.registration(&["talos"]))
+            .await
+            .unwrap()
+            .into_inner(),
+    );
+    fixture.heartbeat(lease.clone()).await;
+    let ingress = Ingress::new(fixture.control.clone()).await;
+    let node_id = fixture.credential.node_id.clone();
+    let actor = Actor::regular("user-1");
+    let read_node = || {
+        fixture.control.nodes.get_node(
+            &actor,
+            agent_protocol::GetNodeRequest {
+                node_id: node_id.clone(),
+            },
+        )
+    };
+    // Stop Connect after the Coordinator installs the route but before the
+    // transport owner retains the handle and the Worker can receive Connected.
+    let connections = fixture.publisher.connections.lock().await;
+    let during_publication = async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while fixture
+                .publisher
+                .coordinator
+                .worker_environment(&node_id, "user-1")
+                .await
+                .is_err()
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("Coordinator route installed before connection publication");
+        let available = read_node().await.unwrap().available;
+        drop(connections);
+        available
+    };
+    let (available, connection) = tokio::join!(
+        during_publication,
+        ingress.connect(pb::NodeAuth {
+            node_id: node_id.clone(),
+            token: lease,
+        })
+    );
+    let (_sender, mut stream) = connection.unwrap();
+    ready(&mut stream).await;
+    assert!(!available, "Connect had not completed the live publication");
+    assert!(read_node().await.unwrap().available);
+    ingress.close().await;
+}
+
+#[tokio::test]
 async fn connect_replaces_only_the_live_stream_and_disable_revokes_it() {
     let fixture = Fixture::new(/* endpoint */ None).await;
     let lease = registered(
