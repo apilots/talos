@@ -9,7 +9,6 @@ export interface ComposerGitSettingsProps {
   context: AppProtocol.GitCheckoutContext;
   placement?: AppProtocol.GitPlacement;
   disabled?: boolean;
-  showCheckout?: boolean;
   onChange: (placement?: AppProtocol.GitPlacement) => void;
 }
 
@@ -17,7 +16,7 @@ type View = "settings" | "branches" | "name";
 
 const row = "flex min-h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-sm text-ink hover:bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand";
 
-export function ComposerGitSettings({ context, placement, disabled, showCheckout, onChange }: ComposerGitSettingsProps) {
+export function ComposerGitSettings({ context, placement, disabled, onChange }: ComposerGitSettingsProps) {
   const { t } = useTranslation("chat");
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<View>("settings");
@@ -77,7 +76,6 @@ export function ComposerGitSettings({ context, placement, disabled, showCheckout
         >
           {view === "settings" ? <>
             <p className="px-2.5 py-1 text-xs text-muted">{t("gitSettings.title")}</p>
-            {showCheckout ? <p className="truncate px-2.5 pb-1 text-xs text-muted" title={context.checkoutRoot}>{context.checkoutRoot}</p> : null}
             <button type="button" role="switch" aria-checked={worktree} className={row} onClick={toggleWorktree}>
               <GitFork aria-hidden="true" size={15} />
               <span className="flex-1">{t("gitSettings.newWorktree")}</span>
