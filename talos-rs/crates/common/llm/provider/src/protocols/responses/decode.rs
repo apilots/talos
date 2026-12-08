@@ -43,6 +43,14 @@ pub fn official_chat_response(response: OfficialResponsesResponse) -> TalosResul
             .as_ref()
             .and_then(|error| error.code.as_deref()),
         response
+            .error
+            .as_ref()
+            .and_then(|error| error.error_type.as_deref()),
+        response
+            .error
+            .as_ref()
+            .and_then(|error| error.message.as_deref()),
+        response
             .incomplete_details
             .as_ref()
             .and_then(|details| details.reason.as_deref()),
@@ -51,7 +59,18 @@ pub fn official_chat_response(response: OfficialResponsesResponse) -> TalosResul
             .output
             .iter()
             .any(|item| item_type(item) == "function_call"),
-    )?;
+    )
+    .map_err(|error| {
+        error.context(format_args!(
+            "upstream_status={}",
+            match response.response.status.as_deref() {
+                Some("failed") => "failed",
+                Some("incomplete") => "incomplete",
+                Some("cancelled") => "cancelled",
+                _ => "unrecognized",
+            }
+        ))
+    })?;
     Ok(build_chat_response(response.response, finish_reason))
 }
 

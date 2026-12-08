@@ -2,6 +2,17 @@ use super::{ApiError, ErrorCode, TalosError};
 use std::error::Error;
 
 #[test]
+fn public_detail_is_bounded_and_cannot_inject_control_characters() {
+    let detail = format!("first\nsecond\r{}", "x".repeat(3000));
+    let error = TalosError::new(ErrorCode::InternalError, "Failure.").with_public_detail(&detail);
+    let message = error.to_api_error().message;
+    assert!(message.starts_with("Failure. Details: first second "));
+    assert!(!message.contains('\n'));
+    assert!(message.ends_with("… [truncated]"));
+    assert!(message.chars().count() < 2100);
+}
+
+#[test]
 fn context_and_clone_keep_original_source_and_capture() {
     let original = TalosError::from_source(
         ErrorCode::PermissionDenied,

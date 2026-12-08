@@ -116,7 +116,8 @@ Preserve the original in-process result alongside the published terminal fact. S
 
 Project failures through [ApiError](../../talos-rs/crates/infra/error/src/api_error.rs).
 Use a specific, reviewed English reason. Keep credentials, server paths, SQL,
-remote bodies and diagnostic display text private. User-requested resource
+remote bodies and diagnostic display text private, except for the model provider
+error details described under Model connection acceptance. User-requested resource
 names can be included. Treat message wording as display text.
 
 - HTTP and JSON-RPC application failures use `ApiResponse`. JSON-RPC framing
@@ -183,7 +184,7 @@ is enabled by default. Use this only for a trusted endpoint; it permits an
 attacker on the network to impersonate the service and intercept requests.
 The setting applies to both streamed and non-streamed model requests.
 
-Configure provider deadlines with `http_timeouts`. The [network configuration](../../talos-rs/crates/infra/config/src/domains/network.rs) defines defaults and the [retry tests](../../talos-rs/crates/common/llm/openai/src/request_retry_tests.rs) cover gateway rejection boundaries. All model HTTP providers retry replayable requests on HTTP 502, 503 and 504 up to five times at five-second intervals. Send timeouts and failures after response acceptance propagate immediately.
+Configure provider deadlines with `http_timeouts`. The [network configuration](../../talos-rs/crates/infra/config/src/domains/network.rs) defines defaults and the [retry tests](../../talos-rs/crates/common/llm/openai/src/request_retry_tests.rs) cover rejection boundaries. All model HTTP providers retry replayable requests on HTTP 429, 500, 502, 503, 504 and 529 up to five times. They wait five seconds by default and honor `Retry-After` delays up to 60 seconds; invalid or longer values stop retries. A known exhausted quota is not retried. Send timeouts and failures after response acceptance propagate immediately. Provider error messages are shown to the requesting client and recorded in failure logs, bounded to 2048 characters and with control characters replaced. These messages may contain sensitive provider-supplied data. Upstream request IDs are hashed in diagnostics.
 
 Select reasoning replay per model using its configured wire contract. A private
 Chat endpoint requiring `reasoning_content` must opt in; do not change replay

@@ -13,6 +13,8 @@ pub(super) fn compatible_finish_reason(status: Option<&str>) -> Option<String> {
 pub(super) fn official_finish_reason(
     status: Option<&str>,
     error_code: Option<&str>,
+    error_type: Option<&str>,
+    error_message: Option<&str>,
     incomplete_reason: Option<&str>,
     has_tool_calls: bool,
 ) -> TalosResult<Option<String>> {
@@ -27,6 +29,8 @@ pub(super) fn official_finish_reason(
         )),
         Some("failed" | "incomplete") => Err(crate::error::stream_response_error(
             error_code.or(incomplete_reason),
+            error_type,
+            error_message,
         )),
         Some("queued" | "in_progress") => Err(TalosError::internal(
             "The model response has not reached a terminal state.",
@@ -49,21 +53,40 @@ pub(super) fn stream_terminal(
         _ => return None,
     };
     let response = &event["response"];
-    let error_code = event["code"]
+    let raw_code = event["code"]
         .as_str()
         .or_else(|| event["error"]["code"].as_str())
         .or_else(|| response["error"]["code"].as_str());
+    let raw_type = event["error"]["type"]
+        .as_str()
+        .or_else(|| response["error"]["type"].as_str());
+    let error_code = crate::error::select_upstream_error([
+        event["code"].as_str(),
+        event["error"]["code"].as_str(),
+        event["error"]["type"].as_str(),
+        response["error"]["code"].as_str(),
+        response["error"]["type"].as_str(),
+    ]);
     let incomplete_reason = response["incomplete_details"]["reason"].as_str();
+    let error_message = event["message"]
+        .as_str()
+        .or_else(|| event["error"]["message"].as_str())
+        .or_else(|| response["error"]["message"].as_str());
 
     if contract == ResponsesContract::Compatible && status != "cancelled" {
-        return Some(if status == "completed" {
+        let result = if status == "completed" {
             Ok(compatible_finish_reason(response["status"].as_str())
                 .unwrap_or_else(|| "stop".to_owned()))
         } else {
             Err(crate::error::stream_response_error(
-                error_code.or(incomplete_reason),
+                raw_code.or(incomplete_reason),
+                raw_type,
+                error_message,
             ))
-        });
+        };
+        return Some(result.map_err(|error| {
+            terminal_diagnostics(error, event_type(event), error_code, incomplete_reason)
+        }));
     }
 
     let has_tool_calls = has_tool_calls
@@ -71,9 +94,43 @@ pub(super) fn stream_terminal(
             .as_array()
             .is_some_and(|items| items.iter().any(|item| item_type(item) == "function_call"));
     Some(
-        official_finish_reason(Some(status), error_code, incomplete_reason, has_tool_calls)
-            .map(|reason| reason.expect("terminal Responses status has a finish reason")),
+        official_finish_reason(
+            Some(status),
+            raw_code,
+            raw_type,
+            error_message,
+            incomplete_reason,
+            has_tool_calls,
+        )
+        .map(|reason| reason.expect("terminal Responses status has a finish reason"))
+        .map_err(|error| {
+            terminal_diagnostics(error, event_type(event), error_code, incomplete_reason)
+        }),
     )
+}
+
+fn terminal_diagnostics(
+    mut error: TalosError,
+    event: &str,
+    code: Option<&str>,
+    incomplete_reason: Option<&str>,
+) -> TalosError {
+    // Only fixed protocol values can reach private logs; upstream text is untrusted.
+    error = error.context(format_args!("upstream_event={event}"));
+    if let Some(code) = code {
+        error = error.context(format_args!(
+            "upstream_code={}",
+            crate::error::safe_upstream_code(code)
+        ));
+    }
+    if let Some(reason) = incomplete_reason {
+        let reason = match reason {
+            "max_output_tokens" | "content_filter" => reason,
+            _ => "unrecognized",
+        };
+        error = error.context(format_args!("upstream_incomplete_reason={reason}"));
+    }
+    error
 }
 
 pub(super) fn unterminated_stream(request_context: &str) -> TalosError {

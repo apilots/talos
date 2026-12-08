@@ -102,6 +102,9 @@ pub struct OfficialResponsesResponse {
 #[derive(Debug, Clone, Deserialize)]
 pub(super) struct ResponsesError {
     pub code: Option<String>,
+    #[serde(rename = "type")]
+    pub error_type: Option<String>,
+    pub message: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

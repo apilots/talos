@@ -97,17 +97,16 @@ async fn exhausted_gateway_retries_keep_the_final_typed_error() {
     assert_eq!(error.error_code(), talos_error::ErrorCode::Timeout);
     assert!(error
         .diagnostic_message()
-        .contains("upstream_request_id=req-504"));
+        .contains("upstream_request_id_sha256=aa5c3c30f3f346e2880b758543c045432a70bd94e0b4869073224d019b739336"));
     assert_eq!(requests.lock().unwrap().len(), 6);
     server.abort();
 }
 
 #[tokio::test]
-async fn permanent_or_rate_limit_rejections_are_returned_without_gateway_retry() {
+async fn permanent_rejections_are_returned_without_gateway_retry() {
     for (status, expected) in [
         (400, talos_error::ErrorCode::InternalError),
         (401, talos_error::ErrorCode::ProviderUnavailable),
-        (429, talos_error::ErrorCode::UsageLimitExceeded),
     ] {
         let (url, requests, server) = gateway(vec![status, 200], RESPONSES_STREAM).await;
         let provider = OpenAIProvider::new(OpenAIConfig::new("test-key").with_base_url(url));
@@ -120,6 +119,24 @@ async fn permanent_or_rate_limit_rejections_are_returned_without_gateway_retry()
         assert_eq!(requests.lock().unwrap().len(), 1);
         server.abort();
     }
+}
+
+#[tokio::test]
+async fn rate_limit_rejection_retries_the_identical_request() {
+    let (url, requests, server) = gateway(vec![429, 200], RESPONSES_STREAM).await;
+    let provider = OpenAIProvider::new(OpenAIConfig::new("test-key").with_base_url(url));
+    let events = collect_model_events(
+        provider
+            .stream_model_blocks(ChatRequest::new_user("task", "test"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert!(events.iter().any(|event| matches!(event, ModelBlockStreamEvent::BlockDelta { delta: ModelBlockDelta::AssistantText { delta }, .. } if delta == "recovered")));
+    let observed = requests.lock().unwrap();
+    assert_eq!(observed.len(), 2);
+    assert_eq!(observed[0], observed[1]);
+    server.abort();
 }
 
 #[tokio::test]

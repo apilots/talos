@@ -276,13 +276,11 @@ pub fn stream(response: ModelHttpResponse, provider_name: impl Into<String>) -> 
                         let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
                         match event_type {
                             "error" => {
-                                let error = crate::error::stream_response_error(
-                                    event
-                                        .get("error")
-                                        .and_then(|error| error.get("type"))
-                                        .and_then(Value::as_str),
-                                );
-                                let _ = tx.send(Err(error.context(provider_name))).await;
+                                if let Some(error) =
+                                    crate::error::stream_event_error(&event, &request_context)
+                                {
+                                    let _ = tx.send(Err(error)).await;
+                                }
                                 return;
                             }
                             "content_block_delta" => {
@@ -393,13 +391,11 @@ pub fn model_blocks(
                         let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
                         match event_type {
                             "error" => {
-                                let error = crate::error::stream_response_error(
-                                    event
-                                        .get("error")
-                                        .and_then(|error| error.get("type"))
-                                        .and_then(Value::as_str),
-                                );
-                                let _ = tx.send(Err(error.context(provider_name))).await;
+                                if let Some(error) =
+                                    crate::error::stream_event_error(&event, &request_context)
+                                {
+                                    let _ = tx.send(Err(error)).await;
+                                }
                                 return;
                             }
                             "message_start" => match stream_input_usage(&event) {

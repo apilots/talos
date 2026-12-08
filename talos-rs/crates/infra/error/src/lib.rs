@@ -214,6 +214,24 @@ impl TalosError {
         self
     }
 
+    /// Append a bounded detail intended for the requesting client.
+    pub fn with_public_detail(mut self, detail: &str) -> Self {
+        let mut chars = detail.chars();
+        let mut detail: String = chars
+            .by_ref()
+            .take(2048)
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        if chars.next().is_some() {
+            detail.push_str("… [truncated]");
+        }
+        if !detail.trim().is_empty() {
+            self.state.error.message.push_str(" Details: ");
+            self.state.error.message.push_str(detail.trim());
+        }
+        self
+    }
+
     /// Pure public projection. The handling boundary owns diagnostic reporting.
     pub fn to_api_error(&self) -> ApiError {
         self.state.error.clone()

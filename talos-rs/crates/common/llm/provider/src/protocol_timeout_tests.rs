@@ -128,7 +128,10 @@ async fn idle_failure_logs_received_bytes_deadlines_and_request_identity() {
             ("provider", json!("test-connection")),
             ("model", json!("opaque")),
             ("protocol", json!("chat")),
-            ("upstream_request_id", json!("test-123")),
+            (
+                "upstream_request_id_sha256",
+                json!("37eb19184eb9e4983307ec14d5441f731334fd473dee8556ed6bc7682fc4da32"),
+            ),
             ("http_status", json!(200)),
             ("received_bytes", json!(heartbeat.len())),
             ("stream_idle_secs", json!(1)),
@@ -334,7 +337,7 @@ async fn response_body_timeout_remains_typed_and_malformed_sse_is_distinct() {
 }
 
 #[tokio::test]
-async fn http_rejections_classify_codes_without_retaining_remote_messages() {
+async fn http_rejections_classify_codes_and_show_bounded_remote_messages() {
     for (body, code) in [
         (json!({"error":{"code":"context_length_exceeded","message":"secret-body","param":"messages"}}).to_string(), ErrorCode::ContextWindowExceeded),
         (json!({"error":{"type":"invalid_request_error","param":"reasoning_effort","message":"secret-body"}}).to_string(), ErrorCode::InternalError),
@@ -346,7 +349,8 @@ async fn http_rejections_classify_codes_without_retaining_remote_messages() {
         assert!(error.to_api_error().message.contains("HTTP 400"));
         assert!(!error.to_api_error().message.contains("stream"));
         let diagnostic = format!("{error:?}");
-        assert!(!diagnostic.contains("secret-body"));
+        assert!(error.to_api_error().message.contains("secret-body"));
+        assert!(error.to_api_error().message.chars().count() < 2200);
         assert!(!diagnostic.contains(&url));
         task.await.unwrap();
     }
@@ -440,7 +444,11 @@ async fn model_http_classifies_connection_and_status_without_logging_json_decode
         ("403 Forbidden", ErrorCode::ProviderUnavailable),
         ("200 OK", ErrorCode::InternalError),
     ] {
-        let body = r#"{"choices":"fixture-private-body"}"#;
+        let body = if status.starts_with("429") {
+            r#"{"error":{"code":"insufficient_quota","message":"fixture-private-body"}}"#
+        } else {
+            r#"{"choices":"fixture-private-body"}"#
+        };
         let (url, task) = server(status, vec![(Duration::ZERO, body.into())]).await;
         let error = connection(&url, short_timeouts())
             .chat(request())
@@ -472,11 +480,14 @@ async fn model_http_classifies_connection_and_status_without_logging_json_decode
     assert_eq!(fields[0]["event"], "transport_failure");
     assert_eq!(fields[0]["phase"], "send");
     assert_eq!(fields[0]["failure"], "connection");
-    assert!(fields[0]["upstream_request_id"].is_null());
+    assert!(fields[0]["upstream_request_id_sha256"].is_null());
     for (record, status) in fields[1..].iter().zip([429, 403]) {
         assert_eq!(record["event"], "http_rejection");
         assert_eq!(record["http_status"], status);
-        assert_eq!(record["upstream_request_id"], "test-123");
+        assert_eq!(
+            record["upstream_request_id_sha256"],
+            "37eb19184eb9e4983307ec14d5441f731334fd473dee8556ed6bc7682fc4da32"
+        );
         assert_eq!(record["will_retry"], false);
     }
     assert!(!raw.contains("127.0.0.1") && !raw.contains("fixture-private-"));
@@ -506,4 +517,46 @@ fn disabling_tls_verification_emits_provider_warning() {
         "{output}"
     );
     assert!(output.contains("test-connection"), "{output}");
+}
+
+#[tokio::test]
+async fn exhausted_quota_is_not_retried_and_keeps_safe_error_details() {
+    let (url, task) = server(
+        "429 Too Many Requests",
+        vec![(
+            Duration::ZERO,
+            r#"{"error":{"code":"unknown_code","type":"insufficient_quota","message":"secret response"}}"#.into(),
+        )],
+    )
+    .await;
+    let error = tokio::time::timeout(
+        Duration::from_secs(2),
+        connection(&url, short_timeouts()).chat(ChatRequest::new_user("hello", "opaque")),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert_eq!(error.error_code(), ErrorCode::UsageLimitExceeded);
+    assert!(error
+        .diagnostic_message()
+        .contains("upstream_type=insufficient_quota"));
+    assert!(error.to_api_error().message.contains("quota or credits"));
+    assert!(!error.diagnostic_message().contains("secret response"));
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn accepted_json_error_reaches_the_client() {
+    let body = r#"{"error":{"type":"insufficient_quota","message":"Add credits to continue."}}"#;
+    let (url, task) = server("200 OK", vec![(Duration::ZERO, body.into())]).await;
+    let error = connection(&url, short_timeouts())
+        .chat(ChatRequest::new_user("hello", "opaque"))
+        .await
+        .unwrap_err();
+    assert_eq!(error.error_code(), ErrorCode::UsageLimitExceeded);
+    assert!(error
+        .to_api_error()
+        .message
+        .contains("Add credits to continue."));
+    task.await.unwrap();
 }

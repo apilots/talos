@@ -8,6 +8,18 @@ import { i18n } from "@/shared/i18n/setup";
 
 afterEach(async () => { cleanup(); await i18n.changeLanguage("en"); });
 
+it("shows the provider quota error details in the user's locale", async () => {
+  const error: AppProtocol.ApiError = {
+    code: AppProtocol.ErrorCode.UsageLimitExceeded,
+    message: "The model response failed because the provider quota or credits were exhausted; check billing and usage limits. Details: Type: insufficient_quota; Message: Add credits to continue.",
+    localization: null,
+  };
+  await i18n.changeLanguage("zh-CN");
+  render(<MessageTimelineBlock block={{ id: "failed", kind: "timeline", items: [], error }}
+    copiedLabel="Copied" copyLabel="Copy" helpfulLabel="Helpful" notHelpfulLabel="Not helpful" />);
+  expect(screen.getByRole("alert").textContent).toBe(error.message);
+});
+
 it("shows a failed history turn even without generated text and reacts to locale changes", async () => {
   const error: AppProtocol.ApiError = {
     code: AppProtocol.ErrorCode.ProviderUnavailable,

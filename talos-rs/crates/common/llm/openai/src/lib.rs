@@ -183,8 +183,9 @@ impl OpenAIProvider {
 
     async fn send_responses(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
         let response = self.send_model_request(request, /*stream*/ false).await?;
+        let context = response.request_context();
         let response = response.json("OpenAI response decoding").await?;
-        responses_protocol::official_chat_response(response)
+        responses_protocol::official_chat_response(response).map_err(|error| error.context(context))
     }
 
     async fn send_model_request(

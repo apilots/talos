@@ -91,14 +91,19 @@ fn canonical_assistant_block_lifecycle_finalizes_one_answer() {
 #[test]
 fn canonical_turn_failure_adds_one_system_notice() {
     let mut engine = RenderRuntimeEngine::default();
+    let message =
+        "Provider quota exhausted. Details: Type: insufficient_quota; Message: Add credits.";
     engine.apply_agent_event_payload(AgentEventPayload::TurnFailed(AgentTurnFailed {
         error: talos_error::ApiError {
-            code: ErrorCode::InternalError,
-            message: "boom".to_string(),
+            code: ErrorCode::UsageLimitExceeded,
+            message: message.to_string(),
             localization: None,
         },
         retryable: false,
     }));
 
-    assert_eq!(pending_plain_text(&engine), vec!["Stream error: boom"]);
+    assert_eq!(
+        pending_plain_text(&engine),
+        vec![format!("Stream error: {message}")]
+    );
 }

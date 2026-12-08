@@ -12,7 +12,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
-use crate::error::{http_rejection_error, http_request_id, transport_error};
+use crate::error::{http_rejection_error, http_request_id, read_rejection_body, transport_error};
 use talos_types::LlmProtocol;
 pub use talos_types::ProviderHttpTimeouts;
 
@@ -140,26 +140,25 @@ impl ModelHttpRequest<'_> {
         if response.status().is_success() {
             Ok(response)
         } else {
-            Err(http_rejection_error(provider, response.response).await)
+            Err(http_rejection_error(provider, response.response, response.rejection_body).await)
         }
     }
 
-    /// Retry a replayable JSON request only after a 502, 503 or 504 rejection.
+    /// Retry replayable requests on bounded, transient HTTP rejections.
     /// Transport and accepted-response errors propagate without replay.
     async fn send(mut self) -> Result<ModelHttpResponse, reqwest::Error> {
-        const RETRY_DELAY: Duration = Duration::from_secs(5);
         let mut attempt = 1;
         loop {
             let next = self
                 .request
                 .try_clone()
                 .map(|request| Self { request, ..self });
-            let (response, retry) = self.execute(attempt, next.is_some()).await?;
-            let Some(next) = next.filter(|_| retry) else {
+            let (response, retry_delay) = self.execute(attempt, next.is_some()).await?;
+            let Some((next, delay)) = next.zip(retry_delay) else {
                 return Ok(response);
             };
             drop(response);
-            tokio::time::sleep(RETRY_DELAY).await;
+            tokio::time::sleep(delay).await;
             self = next;
             attempt += 1;
         }
@@ -169,7 +168,7 @@ impl ModelHttpRequest<'_> {
         self,
         attempt: u32,
         replayable: bool,
-    ) -> Result<(ModelHttpResponse, bool), reqwest::Error> {
+    ) -> Result<(ModelHttpResponse, Option<Duration>), reqwest::Error> {
         let max_attempts = Self::MAX_ATTEMPTS;
         let ModelHttpContext {
             provider,
@@ -179,7 +178,7 @@ impl ModelHttpRequest<'_> {
         } = self.context;
         let timeouts = self.timeouts;
         let started = Instant::now();
-        let response = self.request.send().await.inspect_err(|error| {
+        let mut response = self.request.send().await.inspect_err(|error| {
             if error.is_builder() {
                 return;
             }
@@ -205,7 +204,8 @@ impl ModelHttpRequest<'_> {
         })?;
         let headers_received = Instant::now();
         let status = response.status();
-        let mut will_retry = false;
+        let mut retry_delay = None;
+        let mut rejection_body = None;
         let diagnostics = if status.is_success() {
             Some(ResponseDiagnostics {
                 provider: provider.to_owned(),
@@ -219,8 +219,27 @@ impl ModelHttpRequest<'_> {
                 max_attempts,
             })
         } else {
-            will_retry =
-                replayable && attempt < max_attempts && matches!(status.as_u16(), 502..=504);
+            if status.as_u16() == 429 {
+                rejection_body = read_rejection_body(&mut response).await;
+            }
+            if replayable && attempt < max_attempts {
+                let quota_exhausted = rejection_body
+                    .as_deref()
+                    .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+                    .is_some_and(|body| {
+                        body["error"]["code"] == "insufficient_quota"
+                            || body["error"]["type"] == "insufficient_quota"
+                    });
+                if matches!(status.as_u16(), 429 | 500 | 502..=504 | 529)
+                    && !(status.as_u16() == 429
+                        && (quota_exhausted
+                            || rejection_body
+                                .as_ref()
+                                .is_none_or(|body| body.len() == 8192)))
+                {
+                    retry_delay = retry_after(&response);
+                }
+            }
             tracing::warn!(
                 event = "http_rejection",
                 provider,
@@ -229,10 +248,11 @@ impl ModelHttpRequest<'_> {
                 stream,
                 attempt,
                 max_attempts,
-                will_retry,
+                will_retry = retry_delay.is_some(),
+                retry_delay_ms = retry_delay.map(|delay| delay.as_millis() as u64),
                 elapsed_ms = headers_received.duration_since(started).as_millis() as u64,
                 http_status = status.as_u16(),
-                upstream_request_id = http_request_id(&response),
+                upstream_request_id_sha256 = http_request_id(&response).as_deref(),
                 "Model HTTP request rejected"
             );
             None
@@ -241,11 +261,36 @@ impl ModelHttpRequest<'_> {
             ModelHttpResponse {
                 response,
                 diagnostics,
+                rejection_body,
             },
-            will_retry,
+            retry_delay,
         ))
     }
 }
+
+fn retry_after(response: &Response) -> Option<Duration> {
+    const DEFAULT_DELAY: Duration = Duration::from_secs(5);
+    const MAX_DELAY: Duration = Duration::from_secs(60);
+    match response.headers().get(reqwest::header::RETRY_AFTER) {
+        None => Some(DEFAULT_DELAY),
+        Some(value) => {
+            let value = value.to_str().ok()?;
+            let delay = match value.parse::<u64>() {
+                Ok(seconds) => Duration::from_secs(seconds),
+                Err(_) => httpdate::parse_http_date(value)
+                    .ok()?
+                    .duration_since(std::time::SystemTime::now())
+                    .unwrap_or_default(),
+            }
+            .max(Duration::from_millis(100));
+            (delay <= MAX_DELAY).then_some(delay)
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "http_retry_tests.rs"]
+mod retry_tests;
 
 struct ResponseDiagnostics {
     provider: String,
@@ -270,6 +315,7 @@ impl ResponseDiagnostics {
 pub struct ModelHttpResponse {
     response: Response,
     diagnostics: Option<ResponseDiagnostics>,
+    rejection_body: Option<Vec<u8>>,
 }
 
 impl ModelHttpResponse {
@@ -277,11 +323,20 @@ impl ModelHttpResponse {
         self.response.status()
     }
 
-    pub(crate) fn request_context(&self) -> String {
-        self.diagnostics
+    /// Safe private diagnostic context for errors raised after decoding.
+    pub fn request_context(&self) -> String {
+        let mut context = self
+            .diagnostics
             .as_ref()
             .map(ResponseDiagnostics::request_context)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some(request_id) = http_request_id(&self.response) {
+            if !context.is_empty() {
+                context.push(' ');
+            }
+            context.push_str(&format!("upstream_request_id_sha256={request_id}"));
+        }
+        context
     }
 
     #[cfg(test)]
@@ -289,17 +344,20 @@ impl ModelHttpResponse {
         Self {
             response: response.into(),
             diagnostics: None,
+            rejection_body: None,
         }
     }
     /// Read the buffered body before decoding JSON so a parse error cannot
     /// be mistaken for an HTTP failure. Keep provider-specific error labels.
     pub async fn json<T: DeserializeOwned>(self, operation: &'static str) -> TalosResult<T> {
+        let request_context = self.request_context();
         let Self {
             response,
             diagnostics,
+            ..
         } = self;
         let status = response.status().as_u16();
-        let request_id = http_request_id(&response).map(str::to_owned);
+        let request_id = http_request_id(&response);
         let bytes = response.bytes().await.inspect_err(|error| {
             let Some(context) = &diagnostics else { return };
             tracing::warn!(
@@ -307,7 +365,7 @@ impl ModelHttpResponse {
                 provider = %context.provider, model = %context.model,
                 protocol = context.protocol.as_str(), stream = context.stream,
                 attempt = context.attempt, max_attempts = context.max_attempts, will_retry = false,
-                http_status = status, upstream_request_id = request_id.as_deref(),
+                http_status = status, upstream_request_id_sha256 = request_id.as_deref(),
                 elapsed_ms = context.started.elapsed().as_millis() as u64,
                 response_headers_ms = context.headers_received.duration_since(context.started).as_millis() as u64,
                 failure = transport_failure(error), is_connect = error.is_connect(),
@@ -316,6 +374,21 @@ impl ModelHttpResponse {
                 "Model HTTP response body failed"
             );
         }).map_err(|error| transport_error(operation, error))?;
+        if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
+            if let Some(envelope) = value.get("error").filter(|value| !value.is_null()) {
+                let code = envelope.get("code").and_then(Value::as_str);
+                let kind = envelope.get("type").and_then(Value::as_str);
+                let message = envelope
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .or_else(|| envelope.as_str());
+                if code.is_some() || kind.is_some() || message.is_some() {
+                    return Err(crate::error::stream_response_error(code, kind, message)
+                        .context("upstream_event=json_error")
+                        .context(&request_context));
+                }
+            }
+        }
         serde_json::from_slice(&bytes).map_err(|error| {
             // Retain only safe coordinates and classification, never parser text or its source.
             let failure = TalosError::new(
@@ -328,10 +401,7 @@ impl ModelHttpResponse {
                 error.line(),
                 error.column(),
             ));
-            match diagnostics {
-                Some(context) => failure.context(context.request_context()),
-                None => failure,
-            }
+            failure.context(&request_context)
         })
     }
 }
@@ -351,10 +421,11 @@ pub(crate) fn response_bytes_stream(
     ModelHttpResponse {
         response,
         diagnostics,
+        ..
     }: ModelHttpResponse,
 ) -> impl Stream<Item = Result<Bytes, reqwest::Error>> {
     let status = response.status().as_u16();
-    let request_id = http_request_id(&response).map(str::to_owned);
+    let request_id = http_request_id(&response);
     let mut first_byte = None;
     let mut last_byte = None;
     let mut received_bytes = 0_u64;
@@ -376,7 +447,7 @@ pub(crate) fn response_bytes_stream(
                     provider = %context.provider, model = %context.model,
                     protocol = context.protocol.as_str(), stream = context.stream,
                     attempt = context.attempt, max_attempts = context.max_attempts, will_retry = false,
-                    http_status = status, upstream_request_id = request_id.as_deref(),
+                    http_status = status, upstream_request_id_sha256 = request_id.as_deref(),
                     elapsed_ms = now.duration_since(context.started).as_millis() as u64,
                     response_headers_ms = context.headers_received.duration_since(context.started).as_millis() as u64,
                     first_byte_ms = first_byte.map(|t| t.duration_since(context.started).as_millis() as u64),
