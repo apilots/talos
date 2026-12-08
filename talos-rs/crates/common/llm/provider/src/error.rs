@@ -278,7 +278,10 @@ pub(crate) async fn http_rejection_error(
             error = error.with_public_detail(&detail);
         }
     } else if let Some(bytes) = bytes.as_deref() {
-        error = error.with_public_detail(&String::from_utf8_lossy(bytes));
+        let detail = String::from_utf8_lossy(bytes);
+        if !detail.trim_start().starts_with(['{', '[']) {
+            error = error.with_public_detail(&detail);
+        }
     }
     if let Some(request_id) = request_id {
         error = error.context(format!("upstream_request_id_sha256={request_id}"));

@@ -219,7 +219,8 @@ impl ModelHttpRequest<'_> {
                 max_attempts,
             })
         } else {
-            if status.as_u16() == 429 {
+            let transient = matches!(status.as_u16(), 429 | 500 | 502..=504 | 529);
+            if transient {
                 rejection_body = read_rejection_body(&mut response).await;
             }
             if replayable && attempt < max_attempts {
@@ -230,12 +231,11 @@ impl ModelHttpRequest<'_> {
                         body["error"]["code"] == "insufficient_quota"
                             || body["error"]["type"] == "insufficient_quota"
                     });
-                if matches!(status.as_u16(), 429 | 500 | 502..=504 | 529)
-                    && !(status.as_u16() == 429
-                        && (quota_exhausted
-                            || rejection_body
-                                .as_ref()
-                                .is_none_or(|body| body.len() == 8192)))
+                if transient
+                    && !quota_exhausted
+                    && rejection_body
+                        .as_ref()
+                        .is_some_and(|body| body.len() < 8192)
                 {
                     retry_delay = retry_after(&response);
                 }

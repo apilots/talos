@@ -723,7 +723,12 @@ async fn native_stream_reports_stalls_and_leaves_success_unreported() {
                 ("model", serde_json::json!("requested-model")),
                 ("protocol", serde_json::json!(wire_protocol)),
                 ("http_status", serde_json::json!(200)),
-                ("upstream_request_id", serde_json::json!("fixture-123")),
+                (
+                    "upstream_request_id_sha256",
+                    serde_json::json!(
+                        "6362d136c980a9f1b1b5ec4813e216c0e4fe1a1f570b45bacb236846ce6b9ae5"
+                    ),
+                ),
                 ("received_bytes", serde_json::json!(body.len())),
                 ("failure", serde_json::json!("timeout")),
                 ("will_retry", serde_json::json!(false)),
