@@ -128,10 +128,7 @@ async fn idle_failure_logs_received_bytes_deadlines_and_request_identity() {
             ("provider", json!("test-connection")),
             ("model", json!("opaque")),
             ("protocol", json!("chat")),
-            (
-                "upstream_request_id_sha256",
-                json!("37eb19184eb9e4983307ec14d5441f731334fd473dee8556ed6bc7682fc4da32"),
-            ),
+            ("upstream_request_id", json!("test-123")),
             ("http_status", json!(200)),
             ("received_bytes", json!(heartbeat.len())),
             ("stream_idle_secs", json!(1)),
@@ -482,14 +479,11 @@ async fn model_http_classifies_connection_and_status_without_logging_json_decode
     assert_eq!(fields[0]["event"], "transport_failure");
     assert_eq!(fields[0]["phase"], "send");
     assert_eq!(fields[0]["failure"], "connection");
-    assert!(fields[0]["upstream_request_id_sha256"].is_null());
+    assert!(fields[0]["upstream_request_id"].is_null());
     for (record, status) in fields[1..].iter().zip([429, 403]) {
         assert_eq!(record["event"], "http_rejection");
         assert_eq!(record["http_status"], status);
-        assert_eq!(
-            record["upstream_request_id_sha256"],
-            "37eb19184eb9e4983307ec14d5441f731334fd473dee8556ed6bc7682fc4da32"
-        );
+        assert_eq!(record["upstream_request_id"], "test-123");
         assert_eq!(record["will_retry"], false);
     }
     assert!(!raw.contains("127.0.0.1") && !raw.contains("fixture-private-"));

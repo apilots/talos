@@ -34,8 +34,6 @@ fn request_correlation_accepts_provider_trace_ids_without_relaxing_bounds() {
             builder = builder.header(name, value);
         }
         let response = reqwest::Response::from(builder.body("").unwrap());
-        use sha2::{Digest, Sha256};
-        let expected = expected.map(|id| format!("{:x}", Sha256::digest(id.as_bytes())));
         assert_eq!(crate::error::http_request_id(&response), expected);
     }
 }

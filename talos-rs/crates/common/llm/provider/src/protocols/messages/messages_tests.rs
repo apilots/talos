@@ -29,7 +29,7 @@ async fn messages_stream_error_has_safe_request_diagnostics() {
         assert!(error.to_api_error().message.contains("secret body"));
         assert!(diagnostic.contains("upstream_event=error"));
         assert!(diagnostic.contains("upstream_code=overloaded_error"));
-        assert!(diagnostic.contains("upstream_request_id_sha256="));
+        assert!(!diagnostic.contains("upstream_request_id="));
         assert!(!diagnostic.contains("sk-secret-value"));
         assert!(!diagnostic.contains("secret body"));
     }

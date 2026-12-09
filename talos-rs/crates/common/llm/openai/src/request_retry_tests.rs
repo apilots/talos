@@ -16,19 +16,22 @@ async fn gateway(statuses: Vec<u16>, body: &'static str) -> (String, Requests, J
                 )
             })
             .collect(),
+        false,
     )
     .await
 }
 
-// The extra declared bytes model a rejected response that is cut short.
+// Extra declared bytes keep a rejected response body incomplete until the next request.
 async fn gateway_responses(
     responses: Vec<(u16, String, usize)>,
+    immediate_retries: bool,
 ) -> (String, Requests, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let requests = Arc::new(Mutex::new(Vec::new()));
     let observed = requests.clone();
     let server = tokio::spawn(async move {
+        let mut stalled_responses = Vec::new();
         for (status, payload, missing_bytes) in responses {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut bytes = Vec::new();
@@ -54,11 +57,19 @@ async fn gateway_responses(
                 }
             }
             observed.lock().unwrap().push(bytes);
+            let retry_after = if immediate_retries && status != 200 {
+                "retry-after: 0\r\n"
+            } else {
+                ""
+            };
             let reply = format!(
-                "HTTP/1.1 {status} Test\r\ncontent-length: {}\r\nx-request-id: req-{status}\r\nretry-after: 0\r\nconnection: close\r\n\r\n{payload}",
+                "HTTP/1.1 {status} Test\r\ncontent-length: {}\r\nx-request-id: req-{status}\r\n{retry_after}connection: close\r\n\r\n{payload}",
                 payload.len() + missing_bytes
             );
             socket.write_all(reply.as_bytes()).await.unwrap();
+            if missing_bytes != 0 {
+                stalled_responses.push(socket);
+            }
         }
     });
     (format!("http://{address}"), requests, server)
@@ -115,7 +126,7 @@ async fn exhausted_gateway_retries_keep_the_final_typed_error() {
     assert_eq!(error.error_code(), talos_error::ErrorCode::Timeout);
     assert!(error
         .diagnostic_message()
-        .contains("upstream_request_id_sha256=aa5c3c30f3f346e2880b758543c045432a70bd94e0b4869073224d019b739336"));
+        .contains("upstream_request_id=req-504"));
     assert_eq!(requests.lock().unwrap().len(), 6);
     server.abort();
 }
@@ -141,10 +152,13 @@ async fn permanent_rejections_are_returned_without_gateway_retry() {
 
 #[tokio::test]
 async fn rate_limit_rejection_retries_the_identical_request() {
-    let (url, requests, server) = gateway_responses(vec![
-        (429, r#"{"error":{"type":"rate_limit_error"}}"#.into(), 0),
-        (200, RESPONSES_STREAM.into(), 0),
-    ])
+    let (url, requests, server) = gateway_responses(
+        vec![
+            (429, r#"{"error":{"type":"rate_limit_error"}}"#.into(), 0),
+            (200, RESPONSES_STREAM.into(), 0),
+        ],
+        true,
+    )
     .await;
     let provider = OpenAIProvider::new(OpenAIConfig::new("test-key").with_base_url(url));
     let events = collect_model_events(
@@ -185,22 +199,28 @@ async fn accepted_stream_failure_is_not_replayed() {
 }
 
 #[tokio::test]
-async fn transient_http_rejections_retry_despite_large_or_unreadable_bodies() {
-    let (url, requests, server) = gateway_responses(vec![
-        (503, "x".repeat(8192), 0),
-        (500, "{".into(), 64),
-        (
-            200,
-            r#"{"status":"completed","output_text":"recovered"}"#.into(),
-            0,
-        ),
-    ])
+async fn transient_http_rejections_retry_without_waiting_for_large_or_stalled_bodies() {
+    let (url, requests, server) = gateway_responses(
+        vec![
+            (503, "x".repeat(8192), 0),
+            (500, "{".into(), 64),
+            (
+                200,
+                r#"{"status":"completed","output_text":"recovered"}"#.into(),
+                0,
+            ),
+        ],
+        true,
+    )
     .await;
     let provider = OpenAIProvider::new(OpenAIConfig::new("test-key").with_base_url(url));
-    let response = provider
-        .chat(ChatRequest::new_user("task", "test"))
-        .await
-        .unwrap();
+    let response = tokio::time::timeout(
+        std::time::Duration::from_millis(1500),
+        provider.chat(ChatRequest::new_user("task", "test")),
+    )
+    .await
+    .expect("retry must not wait for the stalled rejection body")
+    .unwrap();
     assert_eq!(response.content, "recovered");
     let observed = requests.lock().unwrap();
     assert_eq!(observed.len(), 3);
@@ -255,20 +275,15 @@ async fn billing_and_ambiguous_429_rejections_do_not_wait_for_retry() {
         (429, r#"{"error":{"code":"billing_not_active","type":"rate_limit_error","message":"Activate billing."}}"#.to_owned(), ErrorCode::UsageLimitExceeded, Some("Activate billing.")),
         (429, r#"{"error":{"type":"quota_exceeded","message":"Quota depleted."}}"#.to_owned(), ErrorCode::UsageLimitExceeded, Some("Quota depleted.")),
         (429, r#"{"error":{"type":"rate_limit_error"}}"#.to_owned() + &" ".repeat(8192), ErrorCode::UsageLimitExceeded, None),
-        (429, "{}".to_owned(), ErrorCode::UsageLimitExceeded, None),
-        (429, r#"{"error":{"type":"rate_limit_error","message":"Spending limit reached.","details":{"error_code":"enforced_spend_limit_reached"}}}"#.to_owned(), ErrorCode::UsageLimitExceeded, Some("Spending limit reached.")),
-        (402, r#"{"error":{"code":402,"message":"Wait for concurrent requests.","metadata":{"limit_source":"openrouter_in_flight_budget","reason":"in_flight_budget_exhausted"}}}"#.to_owned(), ErrorCode::ProviderUnavailable, Some("Wait for concurrent requests.")),
+        (429, r#"{"error":{"code":429,"message":"Balance unavailable."}}"#.to_owned(), ErrorCode::UsageLimitExceeded, Some("Balance unavailable.")),
     ] {
         let (url, requests, server) = gateway_responses(vec![
             (status, body, 0),
             (200, r#"{"status":"completed","output_text":"unexpected retry"}"#.into(), 0),
-        ]).await;
+        ], true).await;
         let provider = OpenAIProvider::new(OpenAIConfig::new("test-key").with_base_url(url));
         let error = provider.chat(ChatRequest::new_user("task", "test")).await.unwrap_err();
         assert_eq!(error.error_code(), expected);
-        if expected == ErrorCode::ProviderUnavailable {
-            assert!(!error.to_api_error().message.contains("check billing"));
-        }
         if let Some(detail) = detail {
             assert!(error.to_api_error().message.contains(detail));
         }

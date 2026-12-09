@@ -1,4 +1,5 @@
 use super::{event_type, item_type, ResponsesContract};
+use crate::error::UpstreamError;
 use serde_json::Value;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
@@ -12,9 +13,7 @@ pub(super) fn compatible_finish_reason(status: Option<&str>) -> Option<String> {
 
 pub(super) fn official_finish_reason(
     status: Option<&str>,
-    error_code: Option<&str>,
-    error_type: Option<&str>,
-    error_message: Option<&str>,
+    upstream: &UpstreamError<'_>,
     incomplete_reason: Option<&str>,
     has_tool_calls: bool,
 ) -> TalosResult<Option<String>> {
@@ -27,11 +26,7 @@ pub(super) fn official_finish_reason(
             ErrorCode::Cancelled,
             "The provider cancelled the model response.",
         )),
-        Some("failed" | "incomplete") => Err(crate::error::stream_response_error(
-            error_code.or(incomplete_reason.filter(|_| error_type.is_none())),
-            error_type,
-            error_message,
-        )),
+        Some("failed" | "incomplete") => Err(upstream.response_failure()),
         Some("queued" | "in_progress") => Err(TalosError::internal(
             "The model response has not reached a terminal state.",
         )),
@@ -53,19 +48,14 @@ pub(super) fn stream_terminal(
         _ => return None,
     };
     let response = &event["response"];
-    let fields = [
-        (event["code"].as_str(), None, event["message"].as_str()),
-        error_fields(&event["error"]),
-        error_fields(&response["error"]),
-    ];
-    let selected = crate::error::select_upstream_error(
-        fields.iter().flat_map(|(code, kind, _)| [*code, *kind]),
-    );
-    let (code, kind, message) = fields
-        .into_iter()
-        .find(|(code, kind, _)| selected.is_some() && (*code == selected || *kind == selected))
-        .unwrap_or((None, None, None));
-    let error_message = message.or_else(|| fields.iter().find_map(|(_, _, message)| *message));
+    let upstream = [
+        UpstreamError::parse(event).without_kind(),
+        UpstreamError::parse(&event["error"]),
+        UpstreamError::parse(&response["error"]),
+    ]
+    .into_iter()
+    .min_by_key(UpstreamError::rank)
+    .unwrap_or_default();
     let incomplete_reason = response["incomplete_details"]["reason"].as_str();
 
     if contract == ResponsesContract::Compatible && status != "cancelled" {
@@ -73,11 +63,7 @@ pub(super) fn stream_terminal(
             Ok(compatible_finish_reason(response["status"].as_str())
                 .unwrap_or_else(|| "stop".to_owned()))
         } else {
-            Err(crate::error::stream_response_error(
-                code.or(incomplete_reason.filter(|_| kind.is_none())),
-                kind,
-                error_message,
-            ))
+            Err(upstream.response_failure())
         };
         return Some(
             result
@@ -90,24 +76,9 @@ pub(super) fn stream_terminal(
             .as_array()
             .is_some_and(|items| items.iter().any(|item| item_type(item) == "function_call"));
     Some(
-        official_finish_reason(
-            Some(status),
-            code,
-            kind,
-            error_message,
-            incomplete_reason,
-            has_tool_calls,
-        )
-        .map(|reason| reason.expect("terminal Responses status has a finish reason"))
-        .map_err(|error| terminal_diagnostics(error, event_type(event), incomplete_reason)),
-    )
-}
-
-fn error_fields(value: &Value) -> (Option<&str>, Option<&str>, Option<&str>) {
-    (
-        crate::error::upstream_error_code(value),
-        value["type"].as_str(),
-        value["message"].as_str(),
+        official_finish_reason(Some(status), &upstream, incomplete_reason, has_tool_calls)
+            .map(|reason| reason.expect("terminal Responses status has a finish reason"))
+            .map_err(|error| terminal_diagnostics(error, event_type(event), incomplete_reason)),
     )
 }
 

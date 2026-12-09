@@ -364,51 +364,34 @@ async fn responses_streams_deliver_refusals_and_output_limit() {
 }
 
 #[tokio::test]
-async fn responses_stream_shows_exhausted_quota_from_error_type() {
+async fn responses_stream_prioritizes_quota_and_preserves_the_provider_message() {
+    use talos_error::ErrorCode;
     for sse in [
-        "data: {\"type\":\"error\",\"error\":{\"code\":\"unknown_code\",\"type\":\"insufficient_quota\",\"message\":\"private billing details\"}}\n\n",
-        "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"unknown_code\",\"type\":\"insufficient_quota\",\"message\":\"private billing details\"}}}\n\n",
-    ] {
-        let mut blocks = model_blocks_with_contract(
-            crate::http::ModelHttpResponse::test_response(http::Response::new(sse)),
-            ResponsesModelBlocks::openai(), ResponsesContract::Official,
-        );
-        let error = blocks.next().await.unwrap().unwrap_err().to_api_error();
-        assert_eq!(error.code, talos_error::ErrorCode::UsageLimitExceeded);
-        assert!(error.message.contains("quota or credits"), "{}", error.message);
-        assert!(error.message.contains("Type: insufficient_quota"));
-        assert!(error.message.contains("Code: unknown_code"));
-        assert!(error.message.contains("Message: private billing details"));
-        assert!(error.message.contains("private billing details"));
-    }
-}
-
-#[tokio::test]
-async fn responses_stream_classifies_and_displays_the_same_error() {
-    let sse = concat!(
+        r#"data: {"type":"error","error":{"code":"unknown_code","type":"insufficient_quota","message":"Add credits."}}"#,
         r#"data: {"type":"response.failed","code":"server_overloaded","response":{"error":{"type":"insufficient_quota","message":"Add credits."}}}"#,
-        "\n\n"
-    );
-    for contract in [ResponsesContract::Official, ResponsesContract::Compatible] {
-        let mut blocks = model_blocks_with_contract(
-            crate::http::ModelHttpResponse::test_response(http::Response::new(sse)),
-            ResponsesModelBlocks::openai(),
-            contract,
-        );
-        let error = blocks.next().await.unwrap().unwrap_err();
-        let message = error.to_api_error().message;
-        assert_eq!(
-            error.error_code(),
-            talos_error::ErrorCode::UsageLimitExceeded
-        );
-        assert!(message.contains("Type: insufficient_quota"), "{message}");
-        assert!(!message.contains("server_overloaded"), "{message}");
-        let diagnostic = error.diagnostic_message();
-        assert!(
-            diagnostic.contains("upstream_code=insufficient_quota"),
-            "{diagnostic}"
-        );
-        assert_eq!(diagnostic.matches("upstream_code=").count(), 1);
+    ] {
+        let sse = format!("{sse}\n\n");
+        for contract in [ResponsesContract::Official, ResponsesContract::Compatible] {
+            let mut blocks = model_blocks_with_contract(
+                crate::http::ModelHttpResponse::test_response(http::Response::new(sse.clone())),
+                ResponsesModelBlocks::openai(),
+                contract,
+            );
+            let error = blocks.next().await.unwrap().unwrap_err();
+            let message = error.to_api_error().message;
+            assert_eq!(error.error_code(), ErrorCode::UsageLimitExceeded);
+            assert!(
+                message.contains("Type: insufficient_quota")
+                    && message.contains("Message: Add credits."),
+                "{message}"
+            );
+            let diagnostic = error.diagnostic_message();
+            assert!(
+                diagnostic.contains("upstream_code=insufficient_quota"),
+                "{diagnostic}"
+            );
+            assert_eq!(diagnostic.matches("upstream_code=").count(), 1);
+        }
     }
 }
 
@@ -427,7 +410,7 @@ async fn responses_stream_failure_retains_safe_diagnostics() {
     let error = blocks.next().await.unwrap().unwrap_err();
     let diagnostic = error.diagnostic_message();
     for expected in [
-        "upstream_request_id_sha256=4e4af1e8fe818e12e32bac7236e1082513dd86fee61e894491067d5ee91ada74",
+        "upstream_request_id=req-123",
         "upstream_event=response.failed",
         "upstream_code=server_error",
     ] {

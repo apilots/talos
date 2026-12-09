@@ -5,16 +5,14 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
-use reqwest::{
-    header::HeaderMap, Client, ClientBuilder, IntoUrl, RequestBuilder, Response, StatusCode,
-};
+use reqwest::{header::HeaderMap, Client, ClientBuilder, IntoUrl, RequestBuilder, Response};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
 use crate::error::{
-    http_rejection_error, http_request_id, is_quota_exhausted, read_rejection_body,
-    rejection_envelope, transport_error, upstream_error_code,
+    http_rejection_error, http_request_id, read_rejection_body, transport_error, UpstreamClass,
+    UpstreamError,
 };
 use talos_types::LlmProtocol;
 pub use talos_types::ProviderHttpTimeouts;
@@ -108,6 +106,7 @@ impl ProviderHttpClients {
             request: client.post(url).headers(headers).json(body),
             context,
             timeouts: &self.timeouts,
+            quota_check: |_| false,
         }
     }
 }
@@ -126,113 +125,107 @@ pub struct ModelHttpRequest<'a> {
     request: RequestBuilder,
     context: ModelHttpContext<'a>,
     timeouts: &'a ProviderHttpTimeouts,
+    quota_check: fn(&Value) -> bool,
 }
 
 impl ModelHttpRequest<'_> {
     const MAX_ATTEMPTS: u32 = 6;
 
-    /// The only way to send a model request. Applies bounded retries for transient HTTP
-    /// rejections, except exhausted quota, then returns the accepted response or the provider's
-    /// transport or rejection error. Adapters add context with `map_err`
-    /// instead of reimplementing retries or status handling.
-    pub async fn send_accepted(self, provider: &'static str) -> TalosResult<ModelHttpResponse> {
-        let response = self
-            .send()
-            .await
-            .map_err(|error| transport_error(format_args!("{provider} HTTP request"), error))?;
-        if response.status().is_success() {
-            Ok(response)
-        } else {
-            Err(http_rejection_error(
-                provider,
-                &response.response,
-                response.rejection_body.as_ref(),
-            ))
-        }
+    /// Let a native adapter identify quota in its own wire format.
+    pub fn with_quota_check(mut self, check: fn(&Value) -> bool) -> Self {
+        self.quota_check = check;
+        self
     }
 
-    /// Retry replayable requests on bounded, transient HTTP rejections.
-    /// Transport and accepted-response errors propagate without replay.
-    async fn send(mut self) -> Result<ModelHttpResponse, reqwest::Error> {
+    /// Send a model request. Replay transient 5xx or explicitly throttled 429
+    /// rejections, never a transport failure or an accepted response.
+    pub async fn send_accepted(mut self, label: &'static str) -> TalosResult<ModelHttpResponse> {
+        let max_attempts = Self::MAX_ATTEMPTS;
         let mut attempt = 1;
         loop {
-            let next = self
-                .request
-                .try_clone()
-                .map(|request| Self { request, ..self });
-            let (response, retry_delay) = self.execute(attempt, next.is_some()).await?;
-            let Some((next, delay)) = next.zip(retry_delay) else {
-                return Ok(response);
+            let next = if attempt < max_attempts {
+                self.request
+                    .try_clone()
+                    .map(|request| Self { request, ..self })
+            } else {
+                None
             };
-            drop(response);
-            tokio::time::sleep(delay).await;
-            self = next;
-            attempt += 1;
-        }
-    }
-
-    async fn execute(
-        self,
-        attempt: u32,
-        replayable: bool,
-    ) -> Result<(ModelHttpResponse, Option<Duration>), reqwest::Error> {
-        let max_attempts = Self::MAX_ATTEMPTS;
-        let ModelHttpContext {
-            provider,
-            model,
-            protocol,
-            stream,
-        } = self.context;
-        let timeouts = self.timeouts;
-        let started = Instant::now();
-        let mut response = self.request.send().await.inspect_err(|error| {
-            if error.is_builder() {
-                return;
-            }
-            tracing::warn!(
-                event = "transport_failure",
-                phase = "send",
+            let ModelHttpContext {
                 provider,
                 model,
-                protocol = protocol.as_str(),
-                stream,
-                attempt,
-                max_attempts,
-                will_retry = false,
-                elapsed_ms = started.elapsed().as_millis() as u64,
-                failure = transport_failure(error),
-                is_connect = error.is_connect(),
-                connect_secs = timeouts.connect_secs,
-                response_secs = (!stream).then_some(timeouts.response_secs),
-                stream_idle_secs = stream.then_some(timeouts.stream_idle_secs),
-                stream_total_secs = stream.then_some(timeouts.stream_total_secs),
-                "Model HTTP request failed without a response"
-            );
-        })?;
-        let headers_received = Instant::now();
-        let status = response.status();
-        let mut retry_delay = None;
-        let mut rejection_body = None;
-        let diagnostics = if status.is_success() {
-            Some(ResponseDiagnostics {
-                provider: provider.to_owned(),
-                model: model.to_owned(),
                 protocol,
                 stream,
-                started,
-                headers_received,
-                timeouts: timeouts.clone(),
-                attempt,
-                max_attempts,
-            })
-        } else {
-            rejection_body = read_rejection_body(&mut response).await;
-            if replayable
-                && attempt < max_attempts
-                && retryable_rejection(status, rejection_body.as_ref())
-            {
-                retry_delay = retry_after(&response);
+            } = self.context;
+            let timeouts = self.timeouts;
+            let started = Instant::now();
+            let mut response = self
+                .request
+                .send()
+                .await
+                .inspect_err(|error| {
+                    if error.is_builder() {
+                        return;
+                    }
+                    tracing::warn!(
+                        event = "transport_failure",
+                        phase = "send",
+                        provider,
+                        model,
+                        protocol = protocol.as_str(),
+                        stream,
+                        attempt,
+                        max_attempts,
+                        will_retry = false,
+                        elapsed_ms = started.elapsed().as_millis() as u64,
+                        failure = transport_failure(error),
+                        is_connect = error.is_connect(),
+                        connect_secs = timeouts.connect_secs,
+                        response_secs = (!stream).then_some(timeouts.response_secs),
+                        stream_idle_secs = stream.then_some(timeouts.stream_idle_secs),
+                        stream_total_secs = stream.then_some(timeouts.stream_total_secs),
+                        "Model HTTP request failed without a response"
+                    );
+                })
+                .map_err(|error| transport_error(format_args!("{label} HTTP request"), error))?;
+            let headers_received = Instant::now();
+            let status = response.status().as_u16();
+            if response.status().is_success() {
+                return Ok(ModelHttpResponse {
+                    response,
+                    diagnostics: Some(ResponseDiagnostics {
+                        provider: provider.to_owned(),
+                        model: model.to_owned(),
+                        protocol,
+                        stream,
+                        started,
+                        headers_received,
+                        timeouts: timeouts.clone(),
+                        attempt,
+                        max_attempts,
+                    }),
+                });
             }
+
+            let eligible_delay = next.as_ref().and_then(|_| retry_after(&response));
+            let retry_5xx = matches!(status, 500 | 502..=504 | 529) && eligible_delay.is_some();
+            // A transient server rejection can be replayed without waiting for
+            // the error page. Read only to classify a 429 or report a final error.
+            let body = if retry_5xx {
+                None
+            } else {
+                read_rejection_body(&mut response).await
+            };
+            let upstream = body
+                .as_ref()
+                .map(|value| UpstreamError::parse(UpstreamError::nested(value).unwrap_or(value)))
+                .unwrap_or_default();
+            let class = if body.as_ref().is_some_and(self.quota_check) {
+                UpstreamClass::Quota
+            } else {
+                upstream.class()
+            };
+            let retry_delay = eligible_delay
+                .filter(|_| retry_5xx || (status == 429 && class == UpstreamClass::RateLimit));
             tracing::warn!(
                 event = "http_rejection",
                 provider,
@@ -244,44 +237,19 @@ impl ModelHttpRequest<'_> {
                 will_retry = retry_delay.is_some(),
                 retry_delay_ms = retry_delay.map(|delay| delay.as_millis() as u64),
                 elapsed_ms = headers_received.duration_since(started).as_millis() as u64,
-                http_status = status.as_u16(),
-                upstream_request_id_sha256 = http_request_id(&response).as_deref(),
+                http_status = status,
+                upstream_request_id = http_request_id(&response),
                 "Model HTTP request rejected"
             );
-            None
-        };
-        Ok((
-            ModelHttpResponse {
-                response,
-                diagnostics,
-                rejection_body,
-            },
-            retry_delay,
-        ))
-    }
-}
-
-fn retryable_rejection(status: StatusCode, body: Option<&Value>) -> bool {
-    let envelope = body.map(rejection_envelope);
-    let codes = [
-        envelope.and_then(upstream_error_code),
-        envelope.and_then(|value| value["type"].as_str()),
-    ];
-    if codes.into_iter().flatten().any(is_quota_exhausted) {
-        return false;
-    }
-    match status.as_u16() {
-        // A 429 can also mean a permanent billing failure. Retry only when
-        // a complete envelope positively identifies a transient rate limit.
-        429 => {
-            codes
-                .into_iter()
-                .flatten()
-                .any(|value| matches!(value, "rate_limit_error" | "rate_limit_exceeded"))
-                || envelope.is_some_and(|value| value["code"].as_u64() == Some(429))
+            if let Some((next, delay)) = next.zip(retry_delay) {
+                drop(response);
+                tokio::time::sleep(delay).await;
+                self = next;
+                attempt += 1;
+            } else {
+                return Err(http_rejection_error(label, &response, &upstream, class));
+            }
         }
-        500 | 502..=504 | 529 => true,
-        _ => false,
     }
 }
 
@@ -332,14 +300,9 @@ impl ResponseDiagnostics {
 pub struct ModelHttpResponse {
     response: Response,
     diagnostics: Option<ResponseDiagnostics>,
-    rejection_body: Option<Value>,
 }
 
 impl ModelHttpResponse {
-    fn status(&self) -> StatusCode {
-        self.response.status()
-    }
-
     /// Safe private diagnostic context for errors raised after decoding.
     pub fn request_context(&self) -> String {
         let mut context = self
@@ -351,7 +314,7 @@ impl ModelHttpResponse {
             if !context.is_empty() {
                 context.push(' ');
             }
-            context.push_str(&format!("upstream_request_id_sha256={request_id}"));
+            context.push_str(&format!("upstream_request_id={request_id}"));
         }
         context
     }
@@ -361,7 +324,6 @@ impl ModelHttpResponse {
         Self {
             response: response.into(),
             diagnostics: None,
-            rejection_body: None,
         }
     }
     /// Read the buffered body before decoding JSON so a parse error cannot
@@ -374,7 +336,7 @@ impl ModelHttpResponse {
             ..
         } = self;
         let status = response.status().as_u16();
-        let request_id = http_request_id(&response);
+        let request_id = http_request_id(&response).map(str::to_owned);
         let bytes = response.bytes().await.inspect_err(|error| {
             let Some(context) = &diagnostics else { return };
             tracing::warn!(
@@ -382,7 +344,7 @@ impl ModelHttpResponse {
                 provider = %context.provider, model = %context.model,
                 protocol = context.protocol.as_str(), stream = context.stream,
                 attempt = context.attempt, max_attempts = context.max_attempts, will_retry = false,
-                http_status = status, upstream_request_id_sha256 = request_id.as_deref(),
+                http_status = status, upstream_request_id = request_id.as_deref(),
                 elapsed_ms = context.started.elapsed().as_millis() as u64,
                 response_headers_ms = context.headers_received.duration_since(context.started).as_millis() as u64,
                 failure = transport_failure(error), is_connect = error.is_connect(),
@@ -434,7 +396,7 @@ pub(crate) fn response_bytes_stream(
     }: ModelHttpResponse,
 ) -> impl Stream<Item = Result<Bytes, reqwest::Error>> {
     let status = response.status().as_u16();
-    let request_id = http_request_id(&response);
+    let request_id = http_request_id(&response).map(str::to_owned);
     let mut first_byte = None;
     let mut last_byte = None;
     let mut received_bytes = 0_u64;
@@ -456,7 +418,7 @@ pub(crate) fn response_bytes_stream(
                     provider = %context.provider, model = %context.model,
                     protocol = context.protocol.as_str(), stream = context.stream,
                     attempt = context.attempt, max_attempts = context.max_attempts, will_retry = false,
-                    http_status = status, upstream_request_id_sha256 = request_id.as_deref(),
+                    http_status = status, upstream_request_id = request_id.as_deref(),
                     elapsed_ms = now.duration_since(context.started).as_millis() as u64,
                     response_headers_ms = context.headers_received.duration_since(context.started).as_millis() as u64,
                     first_byte_ms = first_byte.map(|t| t.duration_since(context.started).as_millis() as u64),

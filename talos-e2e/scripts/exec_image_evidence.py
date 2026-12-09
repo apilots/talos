@@ -1,7 +1,6 @@
 """Exercise image tool input, HTTP rejection diagnostics and killed exec evidence."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import base64
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -112,6 +111,10 @@ def exercise(root, work, report):
                 config.write_text(yaml.safe_dump(settings))
                 env = dict(os.environ, TALOS_HOME=str(home), TALOS_CONFIG=str(config),
                            TALOS_RESOURCE_DIR=str(root), TALOS_TUI_NO_BROWSER='1')
+                if case == 'stream-idle':
+                    env['TALOS_LOG_UPSTREAM_REQUEST_ID'] = '0'
+                else:
+                    env.pop('TALOS_LOG_UPSTREAM_REQUEST_ID', None)
                 paths = {name: report / (case + '.' + name) for name in ('stdout', 'stderr', 'events.jsonl', 'trajectory.json', 'transcript.json')}
                 command = [env['TALOS_E2E_CLI_BIN'], 'exec', '--dangerously-skip-permissions',
                            '--model', model,
@@ -146,13 +149,18 @@ def exercise(root, work, report):
                     captured = json.loads((report / 'provider-http-failures.json').read_text())
                     assert len(captured) == 1 and captured[0]['http_status'] == 502, captured
                     assert captured[0]['provider'] == 'deepseek' and captured[0]['will_retry'], captured
-                    assert captured[0]['protocol'] == 'chat' and captured[0]['upstream_request_id_sha256'] == hashlib.sha256(b'fixture-http-502').hexdigest(), captured
+                    assert captured[0]['protocol'] == 'chat' and 'upstream_request_id' not in captured[0], captured
+                    private = [json.loads(line)['fields'] for path in (home / 'logs').glob('talos*.log*')
+                               for line in path.read_text().splitlines()]
+                    assert any(fields.get('upstream_request_id') == 'fixture-http-502' for fields in private)
                 if case == 'stream-idle':
                     shutil.rmtree(home)
                     capture_provider_http_failures(None, durable)
                     captured = json.loads((durable / 'provider-http-failures.json').read_text())
                     assert len(captured) == 1 and captured[0]['phase'] == 'stream', captured
-                    assert captured[0]['upstream_request_id_sha256'] == hashlib.sha256(b'fixture-stream-idle').hexdigest(), captured
+                    assert 'upstream_request_id' not in captured[0], captured
+                    assert all('fixture-stream-idle' not in path.read_text()
+                               for path in (durable / 'provider-logs').glob('talos*.log*'))
                     assert captured[0]['http_status'] == 200 and captured[0]['received_bytes'] == 13, captured
                     assert captured[0]['stream_idle_secs'] == 1 and not captured[0]['will_retry'], captured
                 if case == 'interrupted':

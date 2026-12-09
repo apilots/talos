@@ -444,18 +444,8 @@ async fn openai_keeps_retry_attempt_identity_when_the_accepted_stream_stalls() {
     let events = model_http_events(&raw);
     assert_eq!(events.len(), 2, "{raw}");
     for (index, (event, id, status, will_retry)) in [
-        (
-            "http_rejection",
-            "678fd860742547c32c16fc9a7ebe9dac578f4ef01fd341e361a6f026e7470fb7",
-            503,
-            true,
-        ),
-        (
-            "stream_failure",
-            "1412503fc1b8817986d36cf74bac86e1214e77925323878e498dc2b89274184b",
-            200,
-            false,
-        ),
+        ("http_rejection", "retry-503", 503, true),
+        ("stream_failure", "accepted-200", 200, false),
     ]
     .into_iter()
     .enumerate()
@@ -467,7 +457,7 @@ async fn openai_keeps_retry_attempt_identity_when_the_accepted_stream_stalls() {
         assert_eq!(fields["attempt"], index + 1);
         assert_eq!(fields["max_attempts"], 6);
         assert_eq!(fields["event"], event);
-        assert_eq!(fields["upstream_request_id_sha256"], id);
+        assert_eq!(fields["upstream_request_id"], id);
         assert_eq!(fields["http_status"], status);
         assert_eq!(fields["will_retry"], will_retry);
     }

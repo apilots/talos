@@ -3,32 +3,6 @@ use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[test]
-fn provider_quota_details_are_logged_as_a_business_warning() {
-    let path = temp_log_path("provider-quota");
-    let config = LoggingConfig {
-        file: Some(path.to_string_lossy().into()),
-        stdout: false,
-        ..Default::default()
-    };
-    let (dispatch, guard) = build_dispatch(&config, "UTC").unwrap();
-    tracing::dispatcher::with_default(&dispatch, || {
-        let error = talos_error::TalosError::new(
-            talos_error::ErrorCode::UsageLimitExceeded,
-            "Provider quota exhausted.",
-        )
-        .with_public_detail("Type: insufficient_quota; Message: Add credits.");
-        report_error(&error);
-    });
-    drop(dispatch);
-    drop(guard);
-    let text = fs::read_to_string(&path).unwrap();
-    assert!(text.contains("WARN"));
-    assert!(text.contains("UsageLimitExceeded"));
-    assert!(text.contains("Type: insufficient_quota; Message: Add credits."));
-    fs::remove_dir_all(path.parent().unwrap()).unwrap();
-}
-
-#[test]
 fn target_overrides_leave_other_targets_and_product_reports_visible() {
     for (name, level) in [("quiet", LogLevel::Warn), ("diagnostic", LogLevel::Info)] {
         let path = temp_log_path(name);

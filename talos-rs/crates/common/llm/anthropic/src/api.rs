@@ -248,6 +248,9 @@ impl AnthropicProvider {
                 &body,
                 context,
             )
+            .with_quota_check(|body| {
+                body["error"]["details"]["error_code"] == "enforced_spend_limit_reached"
+            })
             .send_accepted("Anthropic")
             .await
     }

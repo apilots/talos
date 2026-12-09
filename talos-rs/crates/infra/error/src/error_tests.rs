@@ -8,7 +8,7 @@ fn public_detail_is_bounded_and_cannot_inject_control_characters() {
     let message = error.to_api_error().message;
     assert!(message.starts_with("Failure. Details: first second "));
     assert!(!message.contains('\n'));
-    assert!(message.ends_with("… [truncated]"));
+    assert!(message.ends_with(" [truncated]"));
     assert_eq!(
         message
             .strip_prefix("Failure. Details: ")

@@ -1,5 +1,5 @@
 use serde_json::Value;
-use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use talos_error::{ErrorCode, TalosError};
 
 /// Classify an HTTP status without exposing a response body or URL.
@@ -13,7 +13,7 @@ fn http_response_error(provider: &'static str, response: &reqwest::Response) -> 
         ),
         402 => (
             ErrorCode::UsageLimitExceeded,
-            "the provider reported a credit or spending limit; check billing and usage limits",
+            "the provider rejected the request under its credit or spending limits",
         ),
         404 => (
             ErrorCode::ProviderUnavailable,
@@ -37,130 +37,164 @@ fn http_response_error(provider: &'static str, response: &reqwest::Response) -> 
     TalosError::new(code, message)
 }
 
-pub(crate) fn is_quota_exhausted(code: &str) -> bool {
-    matches!(
-        code,
-        "insufficient_quota"
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+pub(crate) enum UpstreamClass {
+    Quota,
+    RateLimit,
+    Overload,
+    ContextWindow,
+    Auth,
+    #[default]
+    Other,
+}
+
+impl UpstreamClass {
+    fn from_identifier(value: &str) -> Self {
+        match value {
+            "insufficient_quota"
             | "quota_exceeded"
             | "billing_not_active"
             | "api_key_spend_limit_exceeded"
             | "insufficient_balance"
-            | "insufficient_credits"
-            | "enforced_spend_limit_reached"
-    )
-}
-
-/// Only protocol identifiers carry semantic rejection meaning, never remote text.
-fn upstream_rejection(error_type: &str) -> Option<(ErrorCode, &'static str)> {
-    Some(match error_type {
-        "rate_limit_error" | "rate_limit_exceeded" => (
-            ErrorCode::UsageLimitExceeded,
-            "the provider rate limit was exceeded",
-        ),
-        code if is_quota_exhausted(code) => (
-            ErrorCode::UsageLimitExceeded,
-            "the provider quota or credits were exhausted; check billing and usage limits",
-        ),
-        "overloaded_error" | "server_overloaded" => {
-            (ErrorCode::ProviderUnavailable, "the provider is overloaded")
+            | "insufficient_credits" => Self::Quota,
+            "rate_limit_error" | "rate_limit_exceeded" => Self::RateLimit,
+            "overloaded_error" | "server_overloaded" => Self::Overload,
+            "context_length_exceeded" => Self::ContextWindow,
+            "authentication_error" | "invalid_api_key" => Self::Auth,
+            _ => Self::Other,
         }
-        "context_length_exceeded" => (
-            ErrorCode::ContextWindowExceeded,
-            "the context window was exceeded",
-        ),
-        "authentication_error" | "invalid_api_key" => (
-            ErrorCode::ProviderUnavailable,
-            "the provider rejected its configured credentials",
-        ),
-        _ => return None,
-    })
-}
+    }
 
-pub(crate) fn select_upstream_error<'a>(
-    values: impl IntoIterator<Item = Option<&'a str>>,
-) -> Option<&'a str> {
-    values
-        .into_iter()
-        .flatten()
-        .min_by_key(|value| match *value {
-            value if is_quota_exhausted(value) => 0,
-            value if upstream_rejection(value).is_some() => 1,
-            _ => 2,
+    fn explanation(self) -> Option<(ErrorCode, &'static str)> {
+        Some(match self {
+            Self::Quota => (
+                ErrorCode::UsageLimitExceeded,
+                "the provider quota or credits were exhausted; check billing and usage limits",
+            ),
+            Self::RateLimit => (
+                ErrorCode::UsageLimitExceeded,
+                "the provider rate limit was exceeded",
+            ),
+            Self::Overload => (ErrorCode::ProviderUnavailable, "the provider is overloaded"),
+            Self::ContextWindow => (
+                ErrorCode::ContextWindowExceeded,
+                "the context window was exceeded",
+            ),
+            Self::Auth => (
+                ErrorCode::ProviderUnavailable,
+                "the provider rejected its configured credentials",
+            ),
+            Self::Other => return None,
         })
-}
-
-/// Classify an upstream failure and include bounded, explicit error fields for the client.
-#[track_caller]
-pub(crate) fn stream_response_error(
-    code: Option<&str>,
-    kind: Option<&str>,
-    message: Option<&str>,
-) -> TalosError {
-    let error_type = select_upstream_error([code, kind]);
-    let error = match error_type.and_then(upstream_rejection) {
-        Some((code, reason)) => {
-            TalosError::new(code, format!("The model response failed because {reason}."))
-        }
-        None => TalosError::internal("The provider reported a model response failure."),
-    };
-    let error = match error_type {
-        Some(code) => error.context(format_args!("upstream_code={}", safe_upstream_code(code))),
-        None => error,
-    };
-    let detail = provider_detail(code, kind, message);
-    match detail {
-        Some(detail) => error.with_public_detail(&detail),
-        None => error,
     }
 }
 
-pub(crate) fn stream_event_error(event: &serde_json::Value, context: &str) -> Option<TalosError> {
-    let upstream = event
-        .get("error")
-        .filter(|value| !value.is_null())
-        .or_else(|| {
-            (event.get("type").and_then(serde_json::Value::as_str) == Some("error"))
-                .then_some(event)
-        })?;
+#[derive(Default)]
+pub(crate) struct UpstreamError<'a> {
+    code: Option<Cow<'a, str>>,
+    kind: Option<&'a str>,
+    message: Option<&'a str>,
+    param: Option<&'a str>,
+}
+
+impl<'a> UpstreamError<'a> {
+    pub(crate) fn nested(value: &'a Value) -> Option<&'a Value> {
+        value.get("error").filter(|error| !error.is_null())
+    }
+
+    pub(crate) fn parse(value: &'a Value) -> Self {
+        let code = match &value["code"] {
+            Value::String(code) => Some(Cow::Borrowed(code.as_str())),
+            Value::Number(code) => Some(Cow::Owned(code.to_string())),
+            _ => None,
+        };
+        Self {
+            code,
+            kind: value["type"].as_str().filter(|kind| *kind != "error"),
+            message: value["message"].as_str().or_else(|| value.as_str()),
+            param: value["param"].as_str(),
+        }
+    }
+
+    pub(crate) fn without_kind(mut self) -> Self {
+        self.kind = None;
+        self
+    }
+
+    fn classified_id(&self) -> Option<(&str, UpstreamClass)> {
+        [self.code.as_deref(), self.kind]
+            .into_iter()
+            .flatten()
+            .map(|value| (value, UpstreamClass::from_identifier(value)))
+            .min_by_key(|(_, class)| match class {
+                UpstreamClass::Quota => 0,
+                UpstreamClass::Other => 2,
+                _ => 1,
+            })
+    }
+
+    pub(crate) fn class(&self) -> UpstreamClass {
+        self.classified_id()
+            .map_or(UpstreamClass::Other, |(_, class)| class)
+    }
+
+    pub(crate) fn rank(&self) -> u8 {
+        match self.class() {
+            UpstreamClass::Quota => 0,
+            UpstreamClass::Other if self.code.is_some() || self.kind.is_some() => 2,
+            UpstreamClass::Other if self.message.is_some() => 3,
+            UpstreamClass::Other => 4,
+            _ => 1,
+        }
+    }
+
+    fn with_detail(&self, error: TalosError) -> TalosError {
+        let fields = [
+            ("Type", self.kind),
+            ("Code", self.code.as_deref()),
+            ("Message", self.message),
+        ];
+        let detail = fields
+            .into_iter()
+            .filter_map(|(label, value)| value.map(|value| format!("{label}: {value}")))
+            .collect::<Vec<_>>()
+            .join("; ");
+        error.with_public_detail(&detail)
+    }
+
+    pub(crate) fn response_failure(&self) -> TalosError {
+        let error = self.class().explanation().map_or_else(
+            || TalosError::internal("The provider reported a model response failure."),
+            |(code, reason)| {
+                TalosError::new(code, format!("The model response failed because {reason}."))
+            },
+        );
+        let error = match self.classified_id() {
+            Some((code, _)) => {
+                error.context(format_args!("upstream_code={}", safe_upstream_code(code)))
+            }
+            None => error,
+        };
+        self.with_detail(error)
+    }
+}
+
+pub(crate) fn stream_event_error(event: &Value, context: &str) -> Option<TalosError> {
+    if UpstreamError::nested(event).is_none() && event["type"] != "error" {
+        return None;
+    }
     Some(
-        response_envelope_error(upstream)
+        UpstreamError::parse(UpstreamError::nested(event).unwrap_or(event))
+            .response_failure()
             .context("upstream_event=error")
             .context(context),
     )
 }
 
-pub(crate) fn response_envelope_error(upstream: &Value) -> TalosError {
-    stream_response_error(
-        upstream_error_code(upstream),
-        upstream["type"].as_str().filter(|kind| *kind != "error"),
-        upstream["message"].as_str().or_else(|| upstream.as_str()),
-    )
-}
-
-fn provider_detail(
-    code: Option<&str>,
-    kind: Option<&str>,
-    message: Option<&str>,
-) -> Option<String> {
-    let fields = [("Type", kind), ("Code", code), ("Message", message)];
-    let parts: Vec<String> = fields
-        .into_iter()
-        .filter_map(|(label, value)| value.map(|value| format!("{label}: {value}")))
-        .collect();
-    (!parts.is_empty()).then(|| parts.join("; "))
-}
-
-pub(crate) fn safe_upstream_code(code: &str) -> &str {
+fn safe_upstream_code(code: &str) -> &str {
     match code {
-        value if is_quota_exhausted(value) => value,
-        "rate_limit_error"
-        | "rate_limit_exceeded"
-        | "overloaded_error"
-        | "server_overloaded"
-        | "context_length_exceeded"
-        | "authentication_error"
-        | "invalid_api_key"
-        | "server_error"
+        value if UpstreamClass::from_identifier(value) != UpstreamClass::Other => value,
+        "server_error"
         | "invalid_prompt"
         | "invalid_request_error"
         | "model_not_found"
@@ -187,8 +221,13 @@ pub fn transport_error(operation: impl std::fmt::Display, error: reqwest::Error)
     TalosError::from_source(code, format!("{operation} {reason}."), error.without_url())
 }
 
-/// Hash a bounded upstream correlation ID for private diagnostics.
-pub(crate) fn http_request_id(response: &reqwest::Response) -> Option<String> {
+/// Keep a bounded original ID in private diagnostics, unless disabled at the source.
+pub(crate) fn http_request_id(response: &reqwest::Response) -> Option<&str> {
+    if std::env::var_os("TALOS_LOG_UPSTREAM_REQUEST_ID").as_deref()
+        == Some(std::ffi::OsStr::new("0"))
+    {
+        return None;
+    }
     ["x-request-id", "request-id", "x-ds-trace-id"]
         .into_iter()
         .find_map(|name| {
@@ -198,95 +237,57 @@ pub(crate) fn http_request_id(response: &reqwest::Response) -> Option<String> {
                 .and_then(|value| value.to_str().ok())
                 .filter(|value| {
                     !value.is_empty()
+                        && !value.starts_with("sk-")
                         && value.len() <= 128
                         && value
                             .bytes()
                             .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
                 })
         })
-        .map(|id| format!("{:x}", Sha256::digest(id.as_bytes())))
-}
-
-pub(crate) fn upstream_error_code(upstream: &Value) -> Option<&str> {
-    // Claude Messages puts the spend-cap discriminator under details.
-    upstream["details"]["error_code"]
-        .as_str()
-        .filter(|code| is_quota_exhausted(code))
-        .or_else(|| upstream["code"].as_str())
-}
-
-pub(crate) fn rejection_envelope(body: &Value) -> &Value {
-    body.get("error")
-        .filter(|value| !value.is_null())
-        .unwrap_or(body)
 }
 
 /// Expose explicit structured error fields, never arbitrary bodies or HTML.
 pub(crate) fn http_rejection_error(
     provider: &'static str,
     response: &reqwest::Response,
-    body: Option<&Value>,
+    upstream: &UpstreamError<'_>,
+    class: UpstreamClass,
 ) -> TalosError {
-    let mut error = http_response_error(provider, response);
-    if let Some(body) = body {
-        let envelope = rejection_envelope(body);
-        let code = upstream_error_code(envelope);
-        let kind = envelope["type"].as_str();
-        let status = response.status().as_u16();
-        let classification = if status == 402 {
-            // OpenRouter distinguishes a full in-flight spend budget from depleted credits.
-            (envelope["metadata"]["limit_source"].as_str() == Some("openrouter_in_flight_budget"))
-                .then_some((
-                    ErrorCode::ProviderUnavailable,
-                    "the provider's concurrent spending budget is temporarily full",
-                ))
-        } else {
-            select_upstream_error([code, kind]).and_then(upstream_rejection)
-        };
-        if let Some((code, reason)) = classification {
-            error = TalosError::new(
-                code,
-                format!("{provider} request failed (HTTP {status}): {reason}."),
-            );
+    let status = response.status().as_u16();
+    let mut error = match class.explanation().filter(|_| status != 402) {
+        Some((code, reason)) => TalosError::new(
+            code,
+            format!("{provider} request failed (HTTP {status}): {reason}."),
+        ),
+        None => http_response_error(provider, response),
+    };
+    for (name, value) in [("code", upstream.code.as_deref()), ("type", upstream.kind)] {
+        if let Some(value) = value {
+            error = error.context(format_args!(
+                "upstream_{name}={}",
+                safe_upstream_code(value)
+            ));
         }
-        for (name, value) in [("code", code), ("type", kind)] {
-            if let Some(value) = value {
-                error = error.context(format_args!(
-                    "upstream_{name}={}",
-                    safe_upstream_code(value)
-                ));
-            }
-        }
-        if let Some(param) = envelope["param"].as_str().filter(|value| {
-            matches!(
-                *value,
-                "reasoning_effort"
-                    | "reasoning.effort"
-                    | "max_tokens"
-                    | "max_completion_tokens"
-                    | "messages"
-                    | "model"
-                    | "tools"
-                    | "chat_template_kwargs"
-            )
-        }) {
-            error = error.context(format_args!("upstream_param={param}"));
-        }
-        let numeric_code = envelope["code"].as_i64().map(|value| value.to_string());
-        if let Some(detail) = provider_detail(
-            code.or(numeric_code.as_deref()),
-            kind,
-            envelope["message"]
-                .as_str()
-                .or_else(|| body.get("error").and_then(Value::as_str)),
-        ) {
-            error = error.with_public_detail(&detail);
-        }
+    }
+    if let Some(param) = upstream.param.filter(|value| {
+        matches!(
+            *value,
+            "reasoning_effort"
+                | "reasoning.effort"
+                | "max_tokens"
+                | "max_completion_tokens"
+                | "messages"
+                | "model"
+                | "tools"
+                | "chat_template_kwargs"
+        )
+    }) {
+        error = error.context(format_args!("upstream_param={param}"));
     }
     if let Some(request_id) = http_request_id(response) {
-        error = error.context(format_args!("upstream_request_id_sha256={request_id}"));
+        error = error.context(format_args!("upstream_request_id={request_id}"));
     }
-    error
+    upstream.with_detail(error)
 }
 
 pub(crate) async fn read_rejection_body(response: &mut reqwest::Response) -> Option<Value> {

@@ -96,16 +96,7 @@ pub struct ResponsesResponse {
 pub struct OfficialResponsesResponse {
     #[serde(flatten)]
     pub(super) response: ResponsesResponse,
-    pub(super) error: Option<ResponsesError>,
     pub(super) incomplete_details: Option<ResponsesIncompleteDetails>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub(super) struct ResponsesError {
-    pub code: Option<String>,
-    #[serde(rename = "type")]
-    pub error_type: Option<String>,
-    pub message: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

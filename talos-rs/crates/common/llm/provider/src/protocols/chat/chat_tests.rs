@@ -11,7 +11,7 @@ async fn chat_sse_error_is_not_lost_until_end_of_stream() {
     let response = || {
         crate::http::ModelHttpResponse::test_response(
             http::Response::builder()
-                .header("x-request-id", "sk-proj-EXAMPLESECRET123")
+                .header("x-request-id", "req-chat-fixture")
                 .body(body)
                 .unwrap(),
         )
@@ -30,8 +30,8 @@ async fn chat_sse_error_is_not_lost_until_end_of_stream() {
         .contains("upstream_code=rate_limit_exceeded"));
     assert!(error
         .diagnostic_message()
-        .contains("upstream_request_id_sha256="));
-    assert!(!error.diagnostic_message().contains("EXAMPLESECRET123"));
+        .contains("upstream_request_id=req-chat-fixture"));
+    assert!(!error.to_api_error().message.contains("req-chat-fixture"));
     let error = model_blocks(response(), ChatCompletionModelBlocks::openai())
         .next()
         .await
@@ -41,8 +41,8 @@ async fn chat_sse_error_is_not_lost_until_end_of_stream() {
     assert!(error.to_api_error().message.contains("SECRET"));
     assert!(error
         .diagnostic_message()
-        .contains("upstream_request_id_sha256="));
-    assert!(!error.diagnostic_message().contains("EXAMPLESECRET123"));
+        .contains("upstream_request_id=req-chat-fixture"));
+    assert!(!error.to_api_error().message.contains("req-chat-fixture"));
 }
 
 #[test]

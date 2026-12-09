@@ -7,6 +7,17 @@ const MAX_MESSAGE_CHARS: usize = 4096;
 const MAX_PARAMETER_CHARS: usize = 256;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
+pub(super) fn truncate_message(message: &mut String, limit: usize) {
+    const SUFFIX: &str = " [truncated]";
+    let mut indices = message.char_indices();
+    if let Some((cut, _)) = indices.nth(limit - SUFFIX.len()) {
+        if indices.nth(SUFFIX.len() - 1).is_some() {
+            message.truncate(cut);
+            message.push_str(SUFFIX);
+        }
+    }
+}
+
 /// Public failure shared by requests, terminal events, SDKs, and history.
 /// Message is a reviewed English explanation, never a diagnostic source dump.
 #[derive(Debug, Clone, Serialize, TS, PartialEq, Eq)]
@@ -274,14 +285,7 @@ impl ApiError {
                 code.default_message()
             );
         }
-        if message.chars().count() > MAX_MESSAGE_CHARS {
-            const SUFFIX: &str = " [truncated]";
-            message = message
-                .chars()
-                .take(MAX_MESSAGE_CHARS - SUFFIX.len())
-                .collect();
-            message.push_str(SUFFIX);
-        }
+        truncate_message(&mut message, MAX_MESSAGE_CHARS);
         Self {
             code,
             message,

@@ -1,8 +1,9 @@
 use super::{
     item_type,
     terminal::{compatible_finish_reason, official_finish_reason},
-    OfficialResponsesResponse, ResponsesError, ResponsesResponse, ResponsesUsage,
+    OfficialResponsesResponse, ResponsesResponse, ResponsesUsage,
 };
+use crate::error::UpstreamError;
 use crate::{
     ChatResponse, FunctionCall, ReasoningBlock, ReasoningContinuation, ReasoningEncryptedBlock,
     ReasoningOutput, ReasoningSummaryBlock, ReasoningTextBlock, Usage,
@@ -29,21 +30,13 @@ pub fn usage(usage: Option<ResponsesUsage>) -> Usage {
     }
 }
 
-fn response_error(error: &ResponsesError) -> talos_error::TalosError {
-    crate::error::stream_response_error(
-        error.code.as_deref(),
-        error.error_type.as_deref(),
-        error.message.as_deref(),
-    )
-}
-
 pub fn chat_response(response: ResponsesResponse) -> TalosResult<ChatResponse> {
     if let Some(error) = response
         .error
         .as_ref()
         .filter(|_| matches!(response.status.as_deref(), None | Some("failed")))
     {
-        return Err(crate::error::response_envelope_error(error));
+        return Err(UpstreamError::parse(error).response_failure());
     }
     let finish_reason = compatible_finish_reason(response.status.as_deref());
     Ok(build_chat_response(response, finish_reason))
@@ -51,15 +44,16 @@ pub fn chat_response(response: ResponsesResponse) -> TalosResult<ChatResponse> {
 
 /// Maps the official API's explicit terminal states before returning the reply.
 pub fn official_chat_response(response: OfficialResponsesResponse) -> TalosResult<ChatResponse> {
-    let upstream = response.error.as_ref();
-    if let Some(error) = upstream.filter(|_| response.response.status.is_none()) {
-        return Err(response_error(error));
+    let upstream = response.response.error.as_ref().map(UpstreamError::parse);
+    if let Some(error) = upstream
+        .as_ref()
+        .filter(|_| response.response.status.is_none())
+    {
+        return Err(error.response_failure());
     }
     let finish_reason = official_finish_reason(
         response.response.status.as_deref(),
-        upstream.and_then(|error| error.code.as_deref()),
-        upstream.and_then(|error| error.error_type.as_deref()),
-        upstream.and_then(|error| error.message.as_deref()),
+        &upstream.unwrap_or_default(),
         response
             .incomplete_details
             .as_ref()
