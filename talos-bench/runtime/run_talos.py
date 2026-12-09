@@ -159,9 +159,8 @@ def scrub_durable_request_ids(logs):
             fields = event.get("fields") if isinstance(event, dict) else None
             if isinstance(fields, dict):
                 fields.pop("upstream_request_id", None)
-                fields.pop("upstream_request_id_sha256", None)
                 if isinstance(fields.get("context"), str):
-                    fields["context"] = re.sub(r"\bupstream_request_id(?:_sha256)?=[A-Za-z0-9_.-]+",
+                    fields["context"] = re.sub(r"\bupstream_request_id=[A-Za-z0-9_.-]+",
                                                "upstream_request_id=[omitted]", fields["context"])
             clean.append(json.dumps(event) + "\n")
         if clean != lines:
