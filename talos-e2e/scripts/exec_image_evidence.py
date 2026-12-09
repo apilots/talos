@@ -98,6 +98,7 @@ def exercise(root, work, report):
                 provider['base_url'] = f'http://127.0.0.1:{server.server_port}/{case}/v1'
                 provider['http_timeouts'].update(response_secs=30, stream_idle_secs=30, stream_total_secs=40)
                 if case == 'stream-idle':
+                    settings['logging']['upstream_request_id'] = False
                     provider['http_timeouts']['stream_idle_secs'] = 1
                     durable = report / case
                     (durable / 'provider-logs').mkdir(parents=True)
@@ -111,10 +112,6 @@ def exercise(root, work, report):
                 config.write_text(yaml.safe_dump(settings))
                 env = dict(os.environ, TALOS_HOME=str(home), TALOS_CONFIG=str(config),
                            TALOS_RESOURCE_DIR=str(root), TALOS_TUI_NO_BROWSER='1')
-                if case == 'stream-idle':
-                    env['TALOS_LOG_UPSTREAM_REQUEST_ID'] = '0'
-                else:
-                    env.pop('TALOS_LOG_UPSTREAM_REQUEST_ID', None)
                 paths = {name: report / (case + '.' + name) for name in ('stdout', 'stderr', 'events.jsonl', 'trajectory.json', 'transcript.json')}
                 command = [env['TALOS_E2E_CLI_BIN'], 'exec', '--dangerously-skip-permissions',
                            '--model', model,

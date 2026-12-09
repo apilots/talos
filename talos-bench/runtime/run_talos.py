@@ -316,10 +316,13 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
                     },
                 },
                 "llm": llm,
-                "logging": {"level": "warn", "format": "json", "stdout": False},
+                "logging": {
+                    "level": "warn", "format": "json", "stdout": False,
+                    "upstream_request_id": False,
+                },
             }))
         environment = dict(os.environ, TALOS_HOME=home, TALOS_CONFIG=str(config),
-                           TALOS_TUI_NO_BROWSER="1", TALOS_LOG_UPSTREAM_REQUEST_ID="0")
+                           TALOS_TUI_NO_BROWSER="1")
         if llm is None:
             environment.pop("TALOS_RESOURCE_DIR", None)
             environment["TALOS_LOG_FORMAT"] = "json"

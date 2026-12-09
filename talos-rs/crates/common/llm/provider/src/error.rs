@@ -4,8 +4,7 @@ use talos_error::{ErrorCode, TalosError};
 
 /// Classify an HTTP status without exposing a response body or URL.
 /// Provider credentials are server configuration, not the requesting user's identity.
-fn http_response_error(provider: &'static str, response: &reqwest::Response) -> TalosError {
-    let status = response.status().as_u16();
+fn http_response_error(provider: &'static str, status: u16) -> TalosError {
     let (code, reason) = match status {
         401 | 403 => (
             ErrorCode::ProviderUnavailable,
@@ -221,13 +220,8 @@ pub fn transport_error(operation: impl std::fmt::Display, error: reqwest::Error)
     TalosError::from_source(code, format!("{operation} {reason}."), error.without_url())
 }
 
-/// Keep a bounded original ID in private diagnostics, unless disabled at the source.
+/// Extract a bounded original response ID without applying logging policy.
 pub(crate) fn http_request_id(response: &reqwest::Response) -> Option<&str> {
-    if std::env::var_os("TALOS_LOG_UPSTREAM_REQUEST_ID").as_deref()
-        == Some(std::ffi::OsStr::new("0"))
-    {
-        return None;
-    }
     ["x-request-id", "request-id", "x-ds-trace-id"]
         .into_iter()
         .find_map(|name| {
@@ -249,17 +243,17 @@ pub(crate) fn http_request_id(response: &reqwest::Response) -> Option<&str> {
 /// Expose explicit structured error fields, never arbitrary bodies or HTML.
 pub(crate) fn http_rejection_error(
     provider: &'static str,
-    response: &reqwest::Response,
+    status: u16,
     upstream: &UpstreamError<'_>,
     class: UpstreamClass,
+    request_id: Option<&str>,
 ) -> TalosError {
-    let status = response.status().as_u16();
     let mut error = match class.explanation().filter(|_| status != 402) {
         Some((code, reason)) => TalosError::new(
             code,
             format!("{provider} request failed (HTTP {status}): {reason}."),
         ),
-        None => http_response_error(provider, response),
+        None => http_response_error(provider, status),
     };
     for (name, value) in [("code", upstream.code.as_deref()), ("type", upstream.kind)] {
         if let Some(value) = value {
@@ -284,7 +278,7 @@ pub(crate) fn http_rejection_error(
     }) {
         error = error.context(format_args!("upstream_param={param}"));
     }
-    if let Some(request_id) = http_request_id(response) {
+    if let Some(request_id) = request_id {
         error = error.context(format_args!("upstream_request_id={request_id}"));
     }
     upstream.with_detail(error)

@@ -22,6 +22,7 @@ pub struct ProviderHttpClients {
     response: Client,
     stream: Client,
     timeouts: ProviderHttpTimeouts,
+    log_upstream_request_id: bool,
 }
 
 /// Certificate verification policy for a model provider connection.
@@ -85,7 +86,14 @@ impl ProviderHttpClients {
             response,
             stream,
             timeouts: timeouts.clone(),
+            log_upstream_request_id: true,
         })
+    }
+
+    /// Apply the caller's diagnostic policy at client construction.
+    pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
+        self.log_upstream_request_id = enabled;
+        self
     }
 
     /// Build a JSON model request using the client for its response mode.
@@ -106,6 +114,7 @@ impl ProviderHttpClients {
             request: client.post(url).headers(headers).json(body),
             context,
             timeouts: &self.timeouts,
+            log_upstream_request_id: self.log_upstream_request_id,
             quota_check: |_| false,
         }
     }
@@ -125,6 +134,7 @@ pub struct ModelHttpRequest<'a> {
     request: RequestBuilder,
     context: ModelHttpContext<'a>,
     timeouts: &'a ProviderHttpTimeouts,
+    log_upstream_request_id: bool,
     quota_check: fn(&Value) -> bool,
 }
 
@@ -189,9 +199,15 @@ impl ModelHttpRequest<'_> {
                 .map_err(|error| transport_error(format_args!("{label} HTTP request"), error))?;
             let headers_received = Instant::now();
             let status = response.status().as_u16();
+            let request_id = if self.log_upstream_request_id {
+                http_request_id(&response).map(str::to_owned)
+            } else {
+                None
+            };
             if response.status().is_success() {
                 return Ok(ModelHttpResponse {
                     response,
+                    request_id,
                     diagnostics: Some(ResponseDiagnostics {
                         provider: provider.to_owned(),
                         model: model.to_owned(),
@@ -238,7 +254,7 @@ impl ModelHttpRequest<'_> {
                 retry_delay_ms = retry_delay.map(|delay| delay.as_millis() as u64),
                 elapsed_ms = headers_received.duration_since(started).as_millis() as u64,
                 http_status = status,
-                upstream_request_id = http_request_id(&response),
+                upstream_request_id = request_id.as_deref(),
                 "Model HTTP request rejected"
             );
             if let Some((next, delay)) = next.zip(retry_delay) {
@@ -247,7 +263,13 @@ impl ModelHttpRequest<'_> {
                 self = next;
                 attempt += 1;
             } else {
-                return Err(http_rejection_error(label, &response, &upstream, class));
+                return Err(http_rejection_error(
+                    label,
+                    status,
+                    &upstream,
+                    class,
+                    request_id.as_deref(),
+                ));
             }
         }
     }
@@ -299,6 +321,7 @@ impl ResponseDiagnostics {
 /// stream decoder, or as an HTTP rejection; no raw response escapes the module.
 pub struct ModelHttpResponse {
     response: Response,
+    request_id: Option<String>,
     diagnostics: Option<ResponseDiagnostics>,
 }
 
@@ -310,7 +333,7 @@ impl ModelHttpResponse {
             .as_ref()
             .map(ResponseDiagnostics::request_context)
             .unwrap_or_default();
-        if let Some(request_id) = http_request_id(&self.response) {
+        if let Some(request_id) = &self.request_id {
             if !context.is_empty() {
                 context.push(' ');
             }
@@ -321,8 +344,11 @@ impl ModelHttpResponse {
 
     #[cfg(test)]
     pub(crate) fn test_response<T: Into<reqwest::Body>>(response: ::http::Response<T>) -> Self {
+        let response = Response::from(response);
+        let request_id = http_request_id(&response).map(str::to_owned);
         Self {
-            response: response.into(),
+            response,
+            request_id,
             diagnostics: None,
         }
     }
@@ -333,10 +359,9 @@ impl ModelHttpResponse {
         let Self {
             response,
             diagnostics,
-            ..
+            request_id,
         } = self;
         let status = response.status().as_u16();
-        let request_id = http_request_id(&response).map(str::to_owned);
         let bytes = response.bytes().await.inspect_err(|error| {
             let Some(context) = &diagnostics else { return };
             tracing::warn!(
@@ -392,11 +417,10 @@ pub(crate) fn response_bytes_stream(
     ModelHttpResponse {
         response,
         diagnostics,
-        ..
+        request_id,
     }: ModelHttpResponse,
 ) -> impl Stream<Item = Result<Bytes, reqwest::Error>> {
     let status = response.status().as_u16();
-    let request_id = http_request_id(&response).map(str::to_owned);
     let mut first_byte = None;
     let mut last_byte = None;
     let mut received_bytes = 0_u64;

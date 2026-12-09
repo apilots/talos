@@ -9,6 +9,8 @@ pub struct LoggingConfig {
     pub format: String,
     pub file: Option<String>,
     pub stdout: bool,
+    /// Retain validated upstream model request IDs in private diagnostics.
+    pub upstream_request_id: bool,
     /// Exact tracing target thresholds, overriding `level` for those targets.
     pub target_levels: BTreeMap<String, LogLevel>,
     /// Calendar-day or size rotation. None keeps the configured file unbounded.
@@ -22,6 +24,7 @@ impl Default for LoggingConfig {
             format: "text".into(),
             file: None,
             stdout: true,
+            upstream_request_id: true,
             target_levels: BTreeMap::new(),
             rotation: Some(LogRotation::default()),
         }

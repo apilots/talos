@@ -29,6 +29,11 @@ pub struct ProtocolProvider {
 }
 
 impl ProtocolProvider {
+    pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
+        self.clients = self.clients.with_upstream_request_id_logging(enabled);
+        self
+    }
+
     pub fn new(
         name: &str,
         protocol: LlmProtocol,

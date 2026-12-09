@@ -41,12 +41,15 @@ pub fn create_llm_provider(config: &Config) -> TalosResult<Arc<dyn LlmProvider>>
                 "Custom provider protocol is required",
             )
         })?;
-        Arc::new(talos_llm_provider::ProtocolProvider::new(
-            &config.llm.provider,
-            protocol,
-            &custom.config,
-            &config.llm.model,
-        )?) as Arc<dyn LlmProvider>
+        Arc::new(
+            talos_llm_provider::ProtocolProvider::new(
+                &config.llm.provider,
+                protocol,
+                &custom.config,
+                &config.llm.model,
+            )?
+            .with_upstream_request_id_logging(config.logging.upstream_request_id),
+        ) as Arc<dyn LlmProvider>
     } else {
         create_adapter(config)?
     };
@@ -79,7 +82,10 @@ fn create_adapter(config: &Config) -> TalosResult<Arc<dyn LlmProvider>> {
                 .with_tls_insecure_skip_verify(config.llm.anthropic.tls_insecure_skip_verify)
                 .with_base_url(&base_url)
                 .with_default_model(&config.llm.model);
-            Ok(Arc::new(AnthropicProvider::new(anthropic_config)))
+            Ok(Arc::new(
+                AnthropicProvider::new(anthropic_config)
+                    .with_upstream_request_id_logging(config.logging.upstream_request_id),
+            ))
         }
         "openai" => {
             let api_key = config.llm.openai.api_key.clone().ok_or_else(|| {
@@ -95,7 +101,10 @@ fn create_adapter(config: &Config) -> TalosResult<Arc<dyn LlmProvider>> {
             if let Some(base_url) = config.llm.openai.base_url.as_deref() {
                 openai_config = openai_config.with_base_url(base_url);
             }
-            Ok(Arc::new(OpenAIProvider::new(openai_config)))
+            Ok(Arc::new(
+                OpenAIProvider::new(openai_config)
+                    .with_upstream_request_id_logging(config.logging.upstream_request_id),
+            ))
         }
         "bailian" => {
             let api_key = config.llm.bailian.api_key.clone().ok_or_else(|| {
@@ -114,7 +123,10 @@ fn create_adapter(config: &Config) -> TalosResult<Arc<dyn LlmProvider>> {
                 .with_http_timeouts(config.llm.bailian.http_timeouts.clone())
                 .with_tls_insecure_skip_verify(config.llm.bailian.tls_insecure_skip_verify)
                 .with_base_url(&base_url);
-            Ok(Arc::new(BailianProvider::new(bailian_config)))
+            Ok(Arc::new(
+                BailianProvider::new(bailian_config)
+                    .with_upstream_request_id_logging(config.logging.upstream_request_id),
+            ))
         }
         "deepseek" => {
             let api_key = config.llm.deepseek.api_key.clone().ok_or_else(|| {
@@ -135,7 +147,10 @@ fn create_adapter(config: &Config) -> TalosResult<Arc<dyn LlmProvider>> {
                 .with_base_url(&base_url)
                 .with_default_model(&config.llm.model)
                 .with_protocol(deepseek_protocol(&config.llm.deepseek)?);
-            Ok(Arc::new(DeepSeekProvider::new(deepseek_config)))
+            Ok(Arc::new(
+                DeepSeekProvider::new(deepseek_config)
+                    .with_upstream_request_id_logging(config.logging.upstream_request_id),
+            ))
         }
         "ollama" => {
             let base_url = config.llm.ollama.base_url.clone().ok_or_else(|| {
@@ -150,7 +165,10 @@ fn create_adapter(config: &Config) -> TalosResult<Arc<dyn LlmProvider>> {
             if let Some(api_key) = config.llm.ollama.api_key.as_deref() {
                 ollama_config = ollama_config.with_api_key(api_key);
             }
-            Ok(Arc::new(OllamaProvider::new(ollama_config)))
+            Ok(Arc::new(
+                OllamaProvider::new(ollama_config)
+                    .with_upstream_request_id_logging(config.logging.upstream_request_id),
+            ))
         }
         "openrouter" => {
             let api_key = config.llm.openrouter.api_key.clone().ok_or_else(|| {
@@ -171,7 +189,10 @@ fn create_adapter(config: &Config) -> TalosResult<Arc<dyn LlmProvider>> {
                 .with_base_url(&base_url)
                 .with_default_model(&config.llm.model)
                 .with_protocol(openrouter_protocol(&config.llm.openrouter)?);
-            Ok(Arc::new(OpenRouterProvider::new(openrouter_config)))
+            Ok(Arc::new(
+                OpenRouterProvider::new(openrouter_config)
+                    .with_upstream_request_id_logging(config.logging.upstream_request_id),
+            ))
         }
         _ => Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,
