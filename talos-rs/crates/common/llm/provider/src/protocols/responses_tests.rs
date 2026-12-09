@@ -156,7 +156,7 @@ fn responses_chat_response_reads_output_items() {
     }))
     .expect("response should parse");
 
-    let mapped = chat_response(response);
+    let mapped = chat_response(response).unwrap();
 
     assert_eq!(mapped.content, "hello");
     assert_eq!(mapped.reasoning.display_text, vec!["thinking".to_string()]);
@@ -191,7 +191,7 @@ fn responses_chat_response_does_not_duplicate_output_text() {
     }))
     .expect("response should parse");
 
-    let mapped = chat_response(response);
+    let mapped = chat_response(response).unwrap();
 
     assert_eq!(mapped.content, "hello");
 }
@@ -266,7 +266,7 @@ fn encrypted_reasoning_round_trips_with_an_empty_summary() {
         "status": "completed", "output": [item]
     }))
     .unwrap();
-    let mapped = chat_response(response);
+    let mapped = chat_response(response).unwrap();
     assert!(mapped.reasoning.display_text.is_empty());
     let messages = vec![ChatMessage::assistant("")
         .with_reasoning_continuation(mapped.reasoning.continuation.unwrap())];
@@ -384,6 +384,35 @@ async fn responses_stream_shows_exhausted_quota_from_error_type() {
 }
 
 #[tokio::test]
+async fn responses_stream_classifies_and_displays_the_same_error() {
+    let sse = concat!(
+        r#"data: {"type":"response.failed","code":"server_overloaded","response":{"error":{"type":"insufficient_quota","message":"Add credits."}}}"#,
+        "\n\n"
+    );
+    for contract in [ResponsesContract::Official, ResponsesContract::Compatible] {
+        let mut blocks = model_blocks_with_contract(
+            crate::http::ModelHttpResponse::test_response(http::Response::new(sse)),
+            ResponsesModelBlocks::openai(),
+            contract,
+        );
+        let error = blocks.next().await.unwrap().unwrap_err();
+        let message = error.to_api_error().message;
+        assert_eq!(
+            error.error_code(),
+            talos_error::ErrorCode::UsageLimitExceeded
+        );
+        assert!(message.contains("Type: insufficient_quota"), "{message}");
+        assert!(!message.contains("server_overloaded"), "{message}");
+        let diagnostic = error.diagnostic_message();
+        assert!(
+            diagnostic.contains("upstream_code=insufficient_quota"),
+            "{diagnostic}"
+        );
+        assert_eq!(diagnostic.matches("upstream_code=").count(), 1);
+    }
+}
+
+#[tokio::test]
 async fn responses_stream_failure_retains_safe_diagnostics() {
     let sse = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"server_error\",\"message\":\"private message\"}}}\n\n";
     let response = http::Response::builder()
@@ -407,6 +436,7 @@ async fn responses_stream_failure_retains_safe_diagnostics() {
             "missing {expected}: {diagnostic}"
         );
     }
+    assert_eq!(diagnostic.matches("upstream_code=").count(), 1);
     assert!(!diagnostic.contains("private message"));
     assert!(error.to_api_error().message.contains("server_error"));
 }
@@ -548,7 +578,7 @@ fn compatible_responses_keep_existing_json_status_and_ignore_unknown_terminal_me
         "incomplete_details":{"reason":"max_output_tokens"},
     }))
     .unwrap();
-    let mapped = chat_response(response);
+    let mapped = chat_response(response).unwrap();
     assert_eq!(mapped.content, "Partial text");
     assert_eq!(mapped.finish_reason.as_deref(), Some("incomplete"));
 }

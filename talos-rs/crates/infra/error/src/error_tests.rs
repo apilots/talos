@@ -9,7 +9,32 @@ fn public_detail_is_bounded_and_cannot_inject_control_characters() {
     assert!(message.starts_with("Failure. Details: first second "));
     assert!(!message.contains('\n'));
     assert!(message.ends_with("… [truncated]"));
-    assert!(message.chars().count() < 2100);
+    assert_eq!(
+        message
+            .strip_prefix("Failure. Details: ")
+            .unwrap()
+            .chars()
+            .count(),
+        2048
+    );
+}
+
+#[test]
+fn augmented_public_message_round_trips_at_the_wire_limit() {
+    let error = TalosError::new(ErrorCode::InternalError, "测".repeat(3600))
+        .with_public_detail(&"详".repeat(2000));
+    let wire = error.to_api_error();
+    assert!(wire.message.contains(" Details: "));
+    assert!(wire.message.ends_with(" [truncated]"));
+    assert_eq!(
+        serde_json::from_value::<ApiError>(serde_json::to_value(&wire).unwrap()).unwrap(),
+        wire
+    );
+    let localized = TalosError::localized(super::ErrorLocalization::ComputerDeletionActive)
+        .with_public_detail("Extra explanation.")
+        .to_api_error();
+    assert!(localized.message.contains("Extra explanation."));
+    assert!(localized.localization.is_none());
 }
 
 #[test]

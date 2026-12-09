@@ -338,10 +338,11 @@ async fn response_body_timeout_remains_typed_and_malformed_sse_is_distinct() {
 
 #[tokio::test]
 async fn http_rejections_classify_codes_and_show_bounded_remote_messages() {
-    for (body, code) in [
-        (json!({"error":{"code":"context_length_exceeded","message":"secret-body","param":"messages"}}).to_string(), ErrorCode::ContextWindowExceeded),
-        (json!({"error":{"type":"invalid_request_error","param":"reasoning_effort","message":"secret-body"}}).to_string(), ErrorCode::InternalError),
-        ("secret-body".repeat(1000), ErrorCode::InternalError),
+    for (body, code, exposed) in [
+        (json!({"error":{"code":"context_length_exceeded","message":"secret-body","param":"messages"}}).to_string(), ErrorCode::ContextWindowExceeded, true),
+        (json!({"error":{"type":"invalid_request_error","param":"reasoning_effort","message":"secret-body"}}).to_string(), ErrorCode::InternalError, true),
+        (json!({"error": null, "message": "secret-body"}).to_string(), ErrorCode::InternalError, true),
+        ("<html>secret-body</html>".repeat(400), ErrorCode::InternalError, false),
     ] {
         let (url, task) = server("400 Bad Request", vec![(Duration::ZERO, body)]).await;
         let error = connection(&url, short_timeouts()).chat(ChatRequest::new_user("hello", "opaque")).await.unwrap_err();
@@ -349,7 +350,8 @@ async fn http_rejections_classify_codes_and_show_bounded_remote_messages() {
         assert!(error.to_api_error().message.contains("HTTP 400"));
         assert!(!error.to_api_error().message.contains("stream"));
         let diagnostic = format!("{error:?}");
-        assert!(error.to_api_error().message.contains("secret-body"));
+        assert_eq!(error.to_api_error().message.contains("secret-body"), exposed);
+        assert!(error.diagnostic_message().matches("upstream_type=").count() <= 1);
         assert!(error.to_api_error().message.chars().count() < 2200);
         assert!(!diagnostic.contains(&url));
         task.await.unwrap();
@@ -548,15 +550,31 @@ async fn exhausted_quota_is_not_retried_and_keeps_safe_error_details() {
 #[tokio::test]
 async fn accepted_json_error_reaches_the_client() {
     let body = r#"{"error":{"type":"insufficient_quota","message":"Add credits to continue."}}"#;
-    let (url, task) = server("200 OK", vec![(Duration::ZERO, body.into())]).await;
-    let error = connection(&url, short_timeouts())
-        .chat(ChatRequest::new_user("hello", "opaque"))
-        .await
-        .unwrap_err();
-    assert_eq!(error.error_code(), ErrorCode::UsageLimitExceeded);
-    assert!(error
-        .to_api_error()
-        .message
-        .contains("Add credits to continue."));
-    task.await.unwrap();
+    for protocol in [
+        LlmProtocol::Chat,
+        LlmProtocol::Messages,
+        LlmProtocol::Responses,
+    ] {
+        let (url, task) = server("200 OK", vec![(Duration::ZERO, body.into())]).await;
+        let config = serde_json::from_value(
+            json!({"base_url": url, "http_timeouts": short_timeouts(), "models": [{"id":"opaque"}]}),
+        )
+        .unwrap();
+        let provider =
+            ProtocolProvider::new("test-connection", protocol, &config, "opaque").unwrap();
+        let error = provider
+            .chat(ChatRequest::new_user("hello", "opaque"))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.error_code(),
+            ErrorCode::UsageLimitExceeded,
+            "{protocol:?}"
+        );
+        assert!(error
+            .to_api_error()
+            .message
+            .contains("Add credits to continue."));
+        task.await.unwrap();
+    }
 }

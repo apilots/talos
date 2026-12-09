@@ -28,7 +28,7 @@ pub(super) fn official_finish_reason(
             "The provider cancelled the model response.",
         )),
         Some("failed" | "incomplete") => Err(crate::error::stream_response_error(
-            error_code.or(incomplete_reason),
+            error_code.or(incomplete_reason.filter(|_| error_type.is_none())),
             error_type,
             error_message,
         )),
@@ -53,25 +53,20 @@ pub(super) fn stream_terminal(
         _ => return None,
     };
     let response = &event["response"];
-    let raw_code = event["code"]
-        .as_str()
-        .or_else(|| event["error"]["code"].as_str())
-        .or_else(|| response["error"]["code"].as_str());
-    let raw_type = event["error"]["type"]
-        .as_str()
-        .or_else(|| response["error"]["type"].as_str());
-    let error_code = crate::error::select_upstream_error([
-        event["code"].as_str(),
-        event["error"]["code"].as_str(),
-        event["error"]["type"].as_str(),
-        response["error"]["code"].as_str(),
-        response["error"]["type"].as_str(),
-    ]);
+    let fields = [
+        (event["code"].as_str(), None, event["message"].as_str()),
+        error_fields(&event["error"]),
+        error_fields(&response["error"]),
+    ];
+    let selected = crate::error::select_upstream_error(
+        fields.iter().flat_map(|(code, kind, _)| [*code, *kind]),
+    );
+    let (code, kind, message) = fields
+        .into_iter()
+        .find(|(code, kind, _)| selected.is_some() && (*code == selected || *kind == selected))
+        .unwrap_or((None, None, None));
+    let error_message = message.or_else(|| fields.iter().find_map(|(_, _, message)| *message));
     let incomplete_reason = response["incomplete_details"]["reason"].as_str();
-    let error_message = event["message"]
-        .as_str()
-        .or_else(|| event["error"]["message"].as_str())
-        .or_else(|| response["error"]["message"].as_str());
 
     if contract == ResponsesContract::Compatible && status != "cancelled" {
         let result = if status == "completed" {
@@ -79,14 +74,15 @@ pub(super) fn stream_terminal(
                 .unwrap_or_else(|| "stop".to_owned()))
         } else {
             Err(crate::error::stream_response_error(
-                raw_code.or(incomplete_reason),
-                raw_type,
+                code.or(incomplete_reason.filter(|_| kind.is_none())),
+                kind,
                 error_message,
             ))
         };
-        return Some(result.map_err(|error| {
-            terminal_diagnostics(error, event_type(event), error_code, incomplete_reason)
-        }));
+        return Some(
+            result
+                .map_err(|error| terminal_diagnostics(error, event_type(event), incomplete_reason)),
+        );
     }
 
     let has_tool_calls = has_tool_calls
@@ -96,33 +92,32 @@ pub(super) fn stream_terminal(
     Some(
         official_finish_reason(
             Some(status),
-            raw_code,
-            raw_type,
+            code,
+            kind,
             error_message,
             incomplete_reason,
             has_tool_calls,
         )
         .map(|reason| reason.expect("terminal Responses status has a finish reason"))
-        .map_err(|error| {
-            terminal_diagnostics(error, event_type(event), error_code, incomplete_reason)
-        }),
+        .map_err(|error| terminal_diagnostics(error, event_type(event), incomplete_reason)),
+    )
+}
+
+fn error_fields(value: &Value) -> (Option<&str>, Option<&str>, Option<&str>) {
+    (
+        crate::error::upstream_error_code(value),
+        value["type"].as_str(),
+        value["message"].as_str(),
     )
 }
 
 fn terminal_diagnostics(
     mut error: TalosError,
     event: &str,
-    code: Option<&str>,
     incomplete_reason: Option<&str>,
 ) -> TalosError {
     // Only fixed protocol values can reach private logs; upstream text is untrusted.
     error = error.context(format_args!("upstream_event={event}"));
-    if let Some(code) = code {
-        error = error.context(format_args!(
-            "upstream_code={}",
-            crate::error::safe_upstream_code(code)
-        ));
-    }
     if let Some(reason) = incomplete_reason {
         let reason = match reason {
             "max_output_tokens" | "content_filter" => reason,

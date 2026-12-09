@@ -88,6 +88,7 @@ pub struct ResponsesResponse {
     pub output: Vec<Value>,
     #[serde(default)]
     pub usage: Option<ResponsesUsage>,
+    pub(super) error: Option<Value>,
 }
 
 /// Adds terminal metadata validated by the official API decoder.

@@ -283,12 +283,13 @@ impl OpenRouterProvider {
                 chat_protocol::chat_response(response, "OpenRouter")
             }
             OpenRouterProtocol::Responses => {
+                let context = response.request_context();
                 let response = response
                     .json::<responses_protocol::ResponsesResponse>(
                         "OpenRouter Responses response parsing",
                     )
                     .await?;
-                Ok(responses_protocol::chat_response(response))
+                responses_protocol::chat_response(response).map_err(|error| error.context(context))
             }
             OpenRouterProtocol::Messages => {
                 let response = response

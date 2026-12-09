@@ -216,18 +216,26 @@ impl TalosError {
 
     /// Append a bounded detail intended for the requesting client.
     pub fn with_public_detail(mut self, detail: &str) -> Self {
+        const MAX_DETAIL_CHARS: usize = 2048;
+        const SUFFIX: &str = "… [truncated]";
         let mut chars = detail.chars();
         let mut detail: String = chars
             .by_ref()
-            .take(2048)
+            .take(MAX_DETAIL_CHARS)
             .map(|c| if c.is_control() { ' ' } else { c })
             .collect();
         if chars.next().is_some() {
-            detail.push_str("… [truncated]");
+            detail = detail
+                .chars()
+                .take(MAX_DETAIL_CHARS - SUFFIX.chars().count())
+                .collect();
+            detail.push_str(SUFFIX);
         }
         if !detail.trim().is_empty() {
-            self.state.error.message.push_str(" Details: ");
-            self.state.error.message.push_str(detail.trim());
+            self.state.error = ApiError::with_message(
+                self.state.error.code,
+                format!("{} Details: {}", self.state.error.message, detail.trim()),
+            );
         }
         self
     }

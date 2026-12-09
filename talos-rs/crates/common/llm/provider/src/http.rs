@@ -12,7 +12,10 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
-use crate::error::{http_rejection_error, http_request_id, read_rejection_body, transport_error};
+use crate::error::{
+    http_rejection_error, http_request_id, is_quota_exhausted, read_rejection_body,
+    rejection_envelope, transport_error, upstream_error_code,
+};
 use talos_types::LlmProtocol;
 pub use talos_types::ProviderHttpTimeouts;
 
@@ -128,8 +131,8 @@ pub struct ModelHttpRequest<'a> {
 impl ModelHttpRequest<'_> {
     const MAX_ATTEMPTS: u32 = 6;
 
-    /// The only way to send a model request. Applies the shared 502/503/504
-    /// retry policy, then returns the accepted response or the provider's
+    /// The only way to send a model request. Applies bounded retries for transient HTTP
+    /// rejections, except exhausted quota, then returns the accepted response or the provider's
     /// transport or rejection error. Adapters add context with `map_err`
     /// instead of reimplementing retries or status handling.
     pub async fn send_accepted(self, provider: &'static str) -> TalosResult<ModelHttpResponse> {
@@ -140,7 +143,11 @@ impl ModelHttpRequest<'_> {
         if response.status().is_success() {
             Ok(response)
         } else {
-            Err(http_rejection_error(provider, response.response, response.rejection_body).await)
+            Err(http_rejection_error(
+                provider,
+                &response.response,
+                response.rejection_body.as_ref(),
+            ))
         }
     }
 
@@ -219,26 +226,12 @@ impl ModelHttpRequest<'_> {
                 max_attempts,
             })
         } else {
-            let transient = matches!(status.as_u16(), 429 | 500 | 502..=504 | 529);
-            if transient {
-                rejection_body = read_rejection_body(&mut response).await;
-            }
-            if replayable && attempt < max_attempts {
-                let quota_exhausted = rejection_body
-                    .as_deref()
-                    .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
-                    .is_some_and(|body| {
-                        body["error"]["code"] == "insufficient_quota"
-                            || body["error"]["type"] == "insufficient_quota"
-                    });
-                if transient
-                    && !quota_exhausted
-                    && rejection_body
-                        .as_ref()
-                        .is_some_and(|body| body.len() < 8192)
-                {
-                    retry_delay = retry_after(&response);
-                }
+            rejection_body = read_rejection_body(&mut response).await;
+            if replayable
+                && attempt < max_attempts
+                && retryable_rejection(status, rejection_body.as_ref())
+            {
+                retry_delay = retry_after(&response);
             }
             tracing::warn!(
                 event = "http_rejection",
@@ -265,6 +258,30 @@ impl ModelHttpRequest<'_> {
             },
             retry_delay,
         ))
+    }
+}
+
+fn retryable_rejection(status: StatusCode, body: Option<&Value>) -> bool {
+    let envelope = body.map(rejection_envelope);
+    let codes = [
+        envelope.and_then(upstream_error_code),
+        envelope.and_then(|value| value["type"].as_str()),
+    ];
+    if codes.into_iter().flatten().any(is_quota_exhausted) {
+        return false;
+    }
+    match status.as_u16() {
+        // A 429 can also mean a permanent billing failure. Retry only when
+        // a complete envelope positively identifies a transient rate limit.
+        429 => {
+            codes
+                .into_iter()
+                .flatten()
+                .any(|value| matches!(value, "rate_limit_error" | "rate_limit_exceeded"))
+                || envelope.is_some_and(|value| value["code"].as_u64() == Some(429))
+        }
+        500 | 502..=504 | 529 => true,
+        _ => false,
     }
 }
 
@@ -315,7 +332,7 @@ impl ResponseDiagnostics {
 pub struct ModelHttpResponse {
     response: Response,
     diagnostics: Option<ResponseDiagnostics>,
-    rejection_body: Option<Vec<u8>>,
+    rejection_body: Option<Value>,
 }
 
 impl ModelHttpResponse {
@@ -374,22 +391,14 @@ impl ModelHttpResponse {
                 "Model HTTP response body failed"
             );
         }).map_err(|error| transport_error(operation, error))?;
-        if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
-            if let Some(envelope) = value.get("error").filter(|value| !value.is_null()) {
-                let code = envelope.get("code").and_then(Value::as_str);
-                let kind = envelope.get("type").and_then(Value::as_str);
-                let message = envelope
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .or_else(|| envelope.as_str());
-                if code.is_some() || kind.is_some() || message.is_some() {
-                    return Err(crate::error::stream_response_error(code, kind, message)
-                        .context("upstream_event=json_error")
-                        .context(&request_context));
-                }
-            }
-        }
         serde_json::from_slice(&bytes).map_err(|error| {
+            // Protocol decoders own valid typed responses, including terminal statuses.
+            if let Some(upstream) = serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .and_then(|value| crate::error::stream_event_error(&value, &request_context))
+            {
+                return upstream;
+            }
             // Retain only safe coordinates and classification, never parser text or its source.
             let failure = TalosError::new(
                 ErrorCode::InternalError,

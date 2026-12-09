@@ -1,6 +1,7 @@
 """Exercise image tool input, HTTP rejection diagnostics and killed exec evidence."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -145,13 +146,13 @@ def exercise(root, work, report):
                     captured = json.loads((report / 'provider-http-failures.json').read_text())
                     assert len(captured) == 1 and captured[0]['http_status'] == 502, captured
                     assert captured[0]['provider'] == 'deepseek' and captured[0]['will_retry'], captured
-                    assert captured[0]['protocol'] == 'chat' and captured[0]['upstream_request_id'] == 'fixture-http-502', captured
+                    assert captured[0]['protocol'] == 'chat' and captured[0]['upstream_request_id_sha256'] == hashlib.sha256(b'fixture-http-502').hexdigest(), captured
                 if case == 'stream-idle':
                     shutil.rmtree(home)
                     capture_provider_http_failures(None, durable)
                     captured = json.loads((durable / 'provider-http-failures.json').read_text())
                     assert len(captured) == 1 and captured[0]['phase'] == 'stream', captured
-                    assert captured[0]['upstream_request_id'] == 'fixture-stream-idle', captured
+                    assert captured[0]['upstream_request_id_sha256'] == hashlib.sha256(b'fixture-stream-idle').hexdigest(), captured
                     assert captured[0]['http_status'] == 200 and captured[0]['received_bytes'] == 13, captured
                     assert captured[0]['stream_idle_secs'] == 1 and not captured[0]['will_retry'], captured
                 if case == 'interrupted':

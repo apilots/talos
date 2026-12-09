@@ -97,7 +97,7 @@ class ProviderRetryEvidenceTests(unittest.TestCase):
                       "max_attempts": 1, "elapsed_ms": 90300, "failure": "timeout",
                       "provider": "arena", "model": "test-model", "stream": True,
                       "will_retry": False, "http_status": 200,
-                      "upstream_request_id": "stream-1", "response_headers_ms": 20,
+                      "upstream_request_id_sha256": "1" * 64, "response_headers_ms": 20,
                       "first_byte_ms": 30, "last_byte_ms": 300, "idle_ms": 90000,
                       "received_bytes": 42, "stream_idle_secs": 90,
                       "stream_total_secs": 900, "connect_secs": 10,
@@ -122,13 +122,13 @@ class ProviderRetryEvidenceTests(unittest.TestCase):
                       "max_attempts": 6}
             records = [
                 {**common, "event": "http_rejection", "attempt": 1, "elapsed_ms": 10,
-                 "http_status": 503, "upstream_request_id": "rate-1", "will_retry": True},
+                 "http_status": 503, "upstream_request_id_sha256": "2" * 64, "will_retry": True},
                 {**common, "event": "response_body_failure", "phase": "body", "attempt": 2, "elapsed_ms": 1000,
-                 "http_status": 200, "upstream_request_id": "accepted-2", "failure": "timeout",
+                 "http_status": 200, "upstream_request_id_sha256": "3" * 64, "failure": "timeout",
                  "response_headers_ms": 15, "response_secs": 1, "stream": False,
                  "will_retry": False},
             ]
-            records.append({**records[1], "phase": "stream", "upstream_request_id": "conflicting"})
+            records.append({**records[1], "phase": "stream", "upstream_request_id_sha256": "4" * 64})
             (private / "talos.log").write_text("".join(
                 json.dumps({"target": "talos_llm_provider::http",
                             "timestamp": f"2026-12-04T00:00:0{index}Z", "fields": fields}) + "\n"
@@ -153,11 +153,11 @@ class ProviderRetryEvidenceTests(unittest.TestCase):
             logs.mkdir()
             fields = {"event": "http_rejection", "protocol": "responses", "attempt": 5,
                       "max_attempts": 6, "elapsed_ms": 80, "http_status": 502,
-                      "will_retry": True, "upstream_request_id": "req-502", "message": "private diagnostic"}
+                      "will_retry": True, "upstream_request_id_sha256": "5" * 64, "message": "private diagnostic"}
             retry = {"timestamp": "2026-11-18T00:00:00Z", "target": "talos_llm_openai", "fields": fields}
             terminal = {**retry, "timestamp": "2026-11-18T00:00:00.100000001Z",
                         "fields": {**fields, "attempt": 6, "http_status": 504, "will_retry": False,
-                                   "upstream_request_id": "https://example.invalid/private"}}
+                                   "upstream_request_id_sha256": "https://example.invalid/private"}}
             timeout = {**retry, "timestamp": "2026-11-18T00:00:06.1Z",
                        "fields": {"event": "transport_failure", "protocol": "chat", "attempt": 1,
                                   "max_attempts": 6, "elapsed_ms": 120000, "failure": "timeout"}}
@@ -169,13 +169,33 @@ class ProviderRetryEvidenceTests(unittest.TestCase):
             self.assertEqual(failures, [
                 {"timestamp": retry["timestamp"], "protocol": "responses", "attempt": 5,
                  "max_attempts": 6, "elapsed_ms": 80, "http_status": 502,
-                 "will_retry": True, "upstream_request_id": "req-502"},
+                 "will_retry": True, "upstream_request_id_sha256": "5" * 64},
                 {"timestamp": terminal["timestamp"], "protocol": "responses", "attempt": 6,
                  "max_attempts": 6, "elapsed_ms": 80, "http_status": 504, "will_retry": False},
                 {"timestamp": timeout["timestamp"], "protocol": "chat", "attempt": 1,
                  "max_attempts": 6, "elapsed_ms": 120000, "failure": "timeout", "will_retry": False, "phase": "send"},
             ])
             self.assertNotIn("private", preserved)
+
+    def test_new_retryable_statuses_are_captured(self):
+        with TemporaryDirectory() as directory:
+            logs = Path(directory)
+            private = logs / "provider-logs"
+            private.mkdir()
+            fields = {"event": "http_rejection", "protocol": "chat", "attempt": 1,
+                      "max_attempts": 6, "elapsed_ms": 10, "will_retry": True}
+            statuses = [429, 500, 529]
+            (private / "talos.log").write_text("".join(
+                json.dumps({"target": "talos_llm_provider::http",
+                            "timestamp": "2026-12-04T00:00:00Z",
+                            "fields": {**fields, "http_status": status,
+                                       "upstream_request_id": "legacy-raw-id"}}) + "\n"
+                for status in statuses
+            ))
+            self.assertEqual(capture_provider_http_failures(None, logs), len(statuses))
+            records = json.loads((logs / "provider-http-failures.json").read_text())
+            self.assertEqual([record["http_status"] for record in records], statuses)
+            self.assertTrue(all("upstream_request_id" not in record for record in records))
 
     def test_custom_provider_diagnostics_preserve_request_identity(self):
         with TemporaryDirectory() as temporary:
@@ -186,7 +206,7 @@ class ProviderRetryEvidenceTests(unittest.TestCase):
             fields = {"event": "http_rejection", "protocol": "chat", "attempt": 1,
                       "max_attempts": 1, "elapsed_ms": 42, "http_status": 502,
                       "will_retry": False, "provider": "arena", "model": "test-model",
-                      "stream": True, "upstream_request_id": "request-502"}
+                      "stream": True, "upstream_request_id_sha256": "6" * 64}
             event = {"target": "talos_llm_provider::protocol_provider",
                      "timestamp": "2026-11-29T00:00:00Z", "fields": fields}
             (root / "home/logs/talos.log").write_text(json.dumps(event) + "\n")
