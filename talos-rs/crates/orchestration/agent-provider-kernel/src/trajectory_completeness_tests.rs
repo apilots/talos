@@ -70,7 +70,8 @@ async fn nonstream_protocol_argument_text_survives_the_capture_boundary() {
             "output":[{"type":"function_call","call_id":"call","name":"bash","arguments":raw}]
         }))
         .unwrap(),
-    );
+    )
+    .unwrap();
     for response in [chat_response, responses_response] {
         let original_call = &response.get_tool_calls()[0];
         assert_eq!(original_call.arguments_text.as_deref(), Some(raw));

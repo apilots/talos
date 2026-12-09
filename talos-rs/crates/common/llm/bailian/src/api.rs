@@ -66,6 +66,11 @@ pub struct BailianProvider {
 }
 
 impl BailianProvider {
+    pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
+        self.clients = self.clients.with_upstream_request_id_logging(enabled);
+        self
+    }
+
     pub fn new(config: BailianConfig) -> Self {
         let clients = ProviderHttpClients::new(
             Client::builder,

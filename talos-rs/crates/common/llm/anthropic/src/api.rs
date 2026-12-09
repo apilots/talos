@@ -78,6 +78,11 @@ pub struct AnthropicProvider {
 }
 
 impl AnthropicProvider {
+    pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
+        self.clients = self.clients.with_upstream_request_id_logging(enabled);
+        self
+    }
+
     pub fn new(config: AnthropicConfig) -> Self {
         let clients = ProviderHttpClients::new(
             || Client::builder().referer(false),
@@ -248,6 +253,9 @@ impl AnthropicProvider {
                 &body,
                 context,
             )
+            .with_quota_check(|body| {
+                body["error"]["details"]["error_code"] == "enforced_spend_limit_reached"
+            })
             .send_accepted("Anthropic")
             .await
     }

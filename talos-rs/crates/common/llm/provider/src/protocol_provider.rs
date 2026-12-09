@@ -29,6 +29,11 @@ pub struct ProtocolProvider {
 }
 
 impl ProtocolProvider {
+    pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
+        self.clients = self.clients.with_upstream_request_id_logging(enabled);
+        self
+    }
+
     pub fn new(
         name: &str,
         protocol: LlmProtocol,
@@ -312,11 +317,13 @@ impl LlmProvider for ProtocolProvider {
                     .json::<messages::MessagesResponse>("Messages protocol response decoding")
                     .await?,
             ),
-            LlmProtocol::Responses => Ok(responses::chat_response(
-                response
-                    .json::<responses::ResponsesResponse>("Responses protocol response decoding")
-                    .await?,
-            )),
+            LlmProtocol::Responses => {
+                let context = response.request_context();
+                let response = response
+                    .json("Responses protocol response decoding")
+                    .await?;
+                responses::chat_response(response).map_err(|error| error.context(context))
+            }
         }
     }
 

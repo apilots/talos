@@ -825,6 +825,7 @@ logging:
   level: "info"
   format: "text"
   stdout: true
+  upstream_request_id: true
   # Exact tracing target thresholds.
   target_levels: {}
   # Use root timezone for timestamps and daily rotation.

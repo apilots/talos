@@ -72,6 +72,11 @@ pub struct OpenAIProvider {
 }
 
 impl OpenAIProvider {
+    pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
+        self.clients = self.clients.with_upstream_request_id_logging(enabled);
+        self
+    }
+
     pub fn new(config: OpenAIConfig) -> Self {
         let clients = ProviderHttpClients::new(
             Client::builder,
@@ -183,8 +188,9 @@ impl OpenAIProvider {
 
     async fn send_responses(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
         let response = self.send_model_request(request, /*stream*/ false).await?;
+        let context = response.request_context();
         let response = response.json("OpenAI response decoding").await?;
-        responses_protocol::official_chat_response(response)
+        responses_protocol::official_chat_response(response).map_err(|error| error.context(context))
     }
 
     async fn send_model_request(

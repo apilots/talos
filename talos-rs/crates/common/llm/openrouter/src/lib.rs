@@ -91,6 +91,11 @@ pub struct OpenRouterProvider {
 }
 
 impl OpenRouterProvider {
+    pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
+        self.clients = self.clients.with_upstream_request_id_logging(enabled);
+        self
+    }
+
     pub fn new(config: OpenRouterConfig) -> Self {
         let clients = ProviderHttpClients::new(
             Client::builder,
@@ -283,12 +288,13 @@ impl OpenRouterProvider {
                 chat_protocol::chat_response(response, "OpenRouter")
             }
             OpenRouterProtocol::Responses => {
+                let context = response.request_context();
                 let response = response
                     .json::<responses_protocol::ResponsesResponse>(
                         "OpenRouter Responses response parsing",
                     )
                     .await?;
-                Ok(responses_protocol::chat_response(response))
+                responses_protocol::chat_response(response).map_err(|error| error.context(context))
             }
             OpenRouterProtocol::Messages => {
                 let response = response

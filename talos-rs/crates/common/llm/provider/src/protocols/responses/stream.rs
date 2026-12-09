@@ -102,7 +102,7 @@ async fn decode_stream(
             crate::error::transport_error("Model response stream", error).context(&request_context)
         })?;
         for line in decoder.push(&bytes) {
-            let line = line?;
+            let line = line.map_err(|error| error.context(&request_context))?;
             if let Some(name) = line.strip_prefix("event:") {
                 event_name = Some(name.trim().to_owned());
                 continue;

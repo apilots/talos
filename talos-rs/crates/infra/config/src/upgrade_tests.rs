@@ -348,6 +348,7 @@ fn managed_profiles_preserve_complete_valid_operator_config() {
             let template_path = repo_root.join("conf").join(profile);
             let mut config: Config =
                 serde_yaml::from_value(read_yaml_file(&template_path).unwrap()).unwrap();
+            config.logging.upstream_request_id = false;
             config.workspaces = crate::WorkspaceConfig {
                 default_workspace_id: "research".into(),
                 definitions: vec![crate::WorkspaceDefinition::new(
