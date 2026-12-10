@@ -67,6 +67,54 @@ async fn retry_rejects_a_completed_canonical_turn() {
     assert!(error.is_code(talos_error::ErrorCode::RetrySourceCompleted));
 }
 
+#[tokio::test]
+async fn retry_observes_terminal_committed_by_targeted_worker_state_read() {
+    let execution = Arc::new(RecordingAgentExecution::default());
+    let (service, _, store, _) = test_service(execution.clone()).await;
+    let locks = tempfile::tempdir().unwrap();
+    service.set_session_owner(talos_agent::SessionOwner::new(
+        locks.path(),
+        talos_error::SessionOwnerKind::Server,
+        talos_agent::SessionScanScope::All,
+    ));
+    create_test_session_record(store.clone()).await;
+    let identity = talos_agent_api::AgentTurnRef::new("s1", "original");
+    let message =
+        completed_agent_user_input("original", "initial", test_user_input("work"), 1).unwrap();
+    seed_worker_fixture(
+        &service,
+        &store,
+        &execution,
+        canonical_user_admission(identity, message, 1, true),
+    )
+    .await;
+    let retry = || TurnRetryParams {
+        input: test_user_input("retry"),
+        client_message_id: "retry-command".into(),
+        retry_of_message_id: "initial".into(),
+    };
+    let actor = crate::Actor::regular(test_session().user_id);
+    // A detached product projection does not by itself authorize another execution.
+    let err = service
+        .submit_retry(&actor, test_session(), retry())
+        .await
+        .unwrap_err();
+    assert!(err.is_code(talos_error::ErrorCode::ActiveTurnRunning));
+    let worker = execution.clone();
+    *execution.admission_fault.lock().unwrap() = crate::test_worker::AdmissionFault::OnStateRead {
+        session_id: "s1".into(),
+        effect: Box::pin(async move {
+            fail_worker_fixture(&worker, talos_error::ErrorCode::InternalError).await;
+        }),
+    };
+    let response = service
+        .submit_retry(&actor, test_session(), retry())
+        .await
+        .unwrap();
+    assert_eq!(response.status, talos_types::TurnCommandStatus::Accepted);
+    assert_eq!(execution.stream_requests.lock().unwrap().len(), 1);
+}
+
 async fn commit_terminal_source(
     store: &DatabaseSessionStore,
     message_id: &str,

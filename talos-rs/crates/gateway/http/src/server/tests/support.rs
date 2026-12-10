@@ -65,6 +65,7 @@ pub(crate) async fn test_file_service(
             projects,
             BTreeMap::from([("local".to_string(), operator)]),
             config,
+            std::env::temp_dir().join("talos-test-uploads"),
         )
         .unwrap(),
     )

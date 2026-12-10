@@ -33,6 +33,7 @@ pub struct FileContent {
 /// Gateways pass shared request objects and byte streams to this service. The
 /// service does not expose database records, OpenDAL operators, or object keys.
 pub struct FileService {
+    upload_dir: std::path::PathBuf,
     pub(super) peer_access: std::sync::RwLock<Option<Arc<dyn FilePeerAccess>>>,
     pub(super) store: Arc<dyn FileStore>,
     pub(super) projects: Arc<dyn ProjectStore>,

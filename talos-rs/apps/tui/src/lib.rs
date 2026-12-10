@@ -73,6 +73,7 @@ pub(crate) const PASTED_BLOCK_CHAR_THRESHOLD: usize = 800;
 
 /// Main TUI app.
 pub struct TuiApp {
+    pub(crate) submitted_draft: Option<types::ComposerDraft>,
     pub(crate) input_buffer: String,
     pub(crate) cursor_index: usize,
     pub(crate) pasted_blocks: Vec<PastedTextBlock>,
@@ -95,7 +96,6 @@ pub struct TuiApp {
     pub(crate) available_model_info: Vec<ModelInfo>,
     pub(crate) available_models: Vec<String>,
     pub(crate) session_id: Option<String>,
-    pub(crate) session_read_only: bool,
     pub(crate) connection_status: String,
     pub(crate) right_panel_events: Vec<String>,
     pub(crate) rendered_chat_lines: Vec<RenderedChatLine>,

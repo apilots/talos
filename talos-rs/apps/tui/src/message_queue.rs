@@ -20,7 +20,7 @@ impl TuiApp {
             self.clear_message_queue_projection();
             return;
         };
-        if self.connection_status != "connected" || self.session_read_only {
+        if self.connection_status != "connected" {
             self.clear_message_queue_projection();
             return;
         }
@@ -68,6 +68,9 @@ impl TuiApp {
         if let Some(subscription) = self.session_subscription.as_mut() {
             loop {
                 match subscription.try_recv() {
+                    Ok(crate::client::SessionEvent::TurnChanged(seq)) => {
+                        subscription.turn_change_seq = subscription.turn_change_seq.max(seq);
+                    }
                     Ok(crate::client::SessionEvent::AutomationChanged(change)) => {
                         if self.session_id.as_deref() == Some(change.session_id.as_str()) {
                             automation_changed = true;
@@ -112,7 +115,7 @@ impl TuiApp {
                 self.refresh_message_queue(revision).await;
             }
         }
-        self.reconcile_queue_driven_turn().await;
+        self.reconcile_session_turn().await;
     }
 
     pub(crate) async fn enqueue_message(
@@ -428,7 +431,7 @@ impl TuiApp {
                     .any(|current| !queue.messages.iter().any(|next| next.id == current.id));
                 self.apply_message_queue(queue);
                 self.message_queue_turn_reconcile_pending |= removed_message;
-                self.reconcile_queue_driven_turn().await;
+                self.reconcile_session_turn().await;
             }
             Ok(_) => self.handle_message_queue_disconnect(TalosError::internal(
                 "message queue list did not reach the notified revision",
@@ -437,12 +440,19 @@ impl TuiApp {
         }
     }
 
-    async fn reconcile_queue_driven_turn(&mut self) {
-        if !self.message_queue_turn_reconcile_pending {
-            return;
-        }
+    async fn reconcile_session_turn(&mut self) {
         if self.in_flight || self.pending_stream.is_some() || self.pending_stream_connect.is_some()
         {
+            return;
+        }
+        // The Turn stream may already have rendered this Session notification.
+        let unseen_turn = self
+            .session_subscription
+            .as_mut()
+            .is_some_and(|subscription| {
+                std::mem::take(&mut subscription.turn_change_seq) > subscription.rendered_event_seq
+            });
+        if !unseen_turn && !self.message_queue_turn_reconcile_pending {
             return;
         }
         let (Some(client), Some(session_id)) =
@@ -539,12 +549,6 @@ impl TuiApp {
 
     fn handle_message_queue_disconnect(&mut self, error: TalosError) {
         self.clear_message_queue_projection();
-        if error.is_code(ErrorCode::SessionHeld) {
-            self.session_read_only = true;
-            self.message_queue_retry_at = None;
-            self.push_system_notice(format!("Read-only. {}", error.to_api_error().message));
-            return;
-        }
         self.message_queue_retry_at = Some(Instant::now() + QUEUE_SUBSCRIPTION_RETRY_DELAY);
         self.push_right_event(format!(
             "message queue disconnected: {}",
@@ -553,6 +557,10 @@ impl TuiApp {
     }
 
     fn show_message_queue_error(&mut self, error: &TalosError) {
+        if error.is_code(ErrorCode::SessionHeld) {
+            self.push_system_notice(error.to_api_error().message);
+            return;
+        }
         let message = if error.is_code(ErrorCode::MessageQueueFull) {
             "Queue is full. The message remains in the composer.".to_string()
         } else {

@@ -8,6 +8,7 @@ use talos_agent_api::{
     AgentMessageRole, AgentMessageStatus, AgentRunMetrics, AgentStopReason, AgentTurnCompleted,
     AgentTurnRef, AgentTurnStarted, AgentUserContent,
 };
+use talos_error::ErrorCode;
 
 fn completed_message_events(
     identity: &AgentTurnRef,
@@ -284,7 +285,7 @@ async fn worker_restart_settles_only_its_own_unfinished_execution() {
         .await
         .unwrap();
     admit_turn(&store, &scope(), 0, 10, false).await;
-    recover_interrupted(&store).await.unwrap();
+    store.recover_interrupted().await.unwrap();
     let terminal = store.terminal_events("session-1", None, 256).await.unwrap();
     assert!(
         matches!(&terminal[0].1.payload,AgentEventPayload::TurnFailed(failed) if failed.error.code==ErrorCode::Cancelled)

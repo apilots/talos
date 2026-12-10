@@ -12,6 +12,7 @@ impl TalosService {
             .ensure_execution_supported(&session.id)
             .await?;
 
+        let _ownership = self.turns.pin_session(&session.id)?;
         TurnService::validate_message_queue_input(&request.input)?;
         let automation = self.turns.installed_automation();
         let guard = if let Some(a) = automation.as_ref() {

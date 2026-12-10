@@ -29,6 +29,12 @@ struct WorktreeOperationRow {
 }
 
 impl WorkerExecutionStore {
+    /// Lock checkout mutations across all Workers using this database.
+    pub fn lock_worktree_mutations(&self) -> TalosResult<talos_fs::FileLock> {
+        use talos_fs::FileSystem;
+        talos_fs::std_fs().with_file_lock(&self.worktree_lock)
+    }
+
     pub async fn worktree_binding(
         &self,
         user_id: &str,

@@ -311,7 +311,7 @@ pub(crate) async fn prepare_registered_worker(
     let (host, _) = worker.execution_host(
         &runner.node_id,
         talos_error::SessionOwnerKind::Server,
-        talos_agent::SessionHold::Turn,
+        talos_agent::SessionScanScope::All,
         || adapter,
     )?;
     let adapter = host.adapter();

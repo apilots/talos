@@ -1,6 +1,5 @@
 use std::path::Path;
 use std::sync::{Arc, RwLock};
-use talos_fs::FileSystem;
 
 use agent_protocol::{AgentHarness, Deployment};
 use talos_agent::{
@@ -51,7 +50,7 @@ pub struct TalosWorker {
     background_tasks: Arc<talos_guard_task::GuardTasks>,
     execution_store: Arc<talos_store::execution::WorkerExecutionStore>,
     worktrees: Arc<talos_service::WorkerWorktreeService>,
-    pub(crate) _execution_namespace: Arc<talos_fs::FileLock>,
+    pub(crate) execution_namespace: Arc<crate::startup::RuntimeLease>,
     pub(crate) execution_boundary: Arc<std::sync::Mutex<Option<crate::rpc_host::WorkerBoundary>>>,
 }
 
@@ -67,40 +66,30 @@ impl TalosWorker {
         resources: TalosWorkerResources,
         host: talos_types::BrowserHostKind,
     ) -> TalosResult<Self> {
-        let namespace_lock = config.talos_paths().data_dir.join("worker/execution.lock");
-        let execution_namespace = Arc::new(
-            talos_fs::std_fs()
-                .try_file_lock(&namespace_lock)?
-                .ok_or_else(|| {
-                    TalosError::new(
-                        ErrorCode::SessionHeld,
-                        "Worker execution namespace is already in use.",
-                    )
-                })?,
-        );
-        let execution_path = config
-            .talos_paths()
-            .data_dir
-            .join("worker/execution.sqlite");
-        let startup_namespace = execution_namespace.clone();
-        let execution_store = tokio::spawn(async move {
-            let _namespace = startup_namespace;
-            talos_upgrade::run_worker_execution_upgrade(&execution_path).await?;
-            let store = Arc::new(
-                talos_store::execution::WorkerExecutionStore::open(&execution_path).await?,
-            );
-            store.recover_turn_logs().await?;
-            Ok::<_, talos_error::TalosError>(store)
-        })
-        .await
-        .map_err(|error| {
-            talos_error::TalosError::internal_with_source("Initialize Worker history.", error)
-        })??;
+        let startup = crate::WorkerStartup::exclusive(&config)?;
+        Self::build_with_startup(config, resources, host, startup).await
+    }
+
+    pub async fn build_personal(
+        config: Config,
+        resources: TalosWorkerResources,
+        host: talos_types::BrowserHostKind,
+    ) -> TalosResult<Self> {
+        let startup = crate::WorkerStartup::personal(&config).await?;
+        Self::build_with_startup(config, resources, host, startup).await
+    }
+
+    async fn build_with_startup(
+        config: Config,
+        resources: TalosWorkerResources,
+        host: talos_types::BrowserHostKind,
+        startup: crate::WorkerStartup,
+    ) -> TalosResult<Self> {
+        let (execution_namespace, execution_store) = startup.initialize().await?;
         let worktrees = Arc::new(talos_service::WorkerWorktreeService::new(
             execution_store.clone(),
             config.talos_paths().talos_home.clone(),
         ));
-        crate::execution_history::recover_interrupted(&execution_store).await?;
         let local_history = Arc::new(crate::execution_history::WorkerExecutionHistory(
             execution_store.clone(),
         ));
@@ -359,7 +348,7 @@ impl TalosWorker {
         Ok(Self {
             execution_store,
             worktrees,
-            _execution_namespace: execution_namespace,
+            execution_namespace,
             execution_boundary: Default::default(),
             background_tasks,
             system_info,
@@ -468,17 +457,28 @@ impl TalosWorker {
                 .stop_execution(deadline.saturating_duration_since(tokio::time::Instant::now()))
                 .await?;
         }
-        if !self
-            .execution_store
-            .interrupted_executions()
-            .await?
-            .is_empty()
-        {
+        if self.has_unfinished_executions().await? {
             return Err(TalosError::internal(
                 "Worker execution facts remain unfinished after stopping.",
             ));
         }
         Ok(())
+    }
+
+    async fn has_unfinished_executions(&self) -> TalosResult<bool> {
+        if self.execution_namespace.is_exclusive() {
+            return Ok(!self
+                .execution_store
+                .interrupted_executions()
+                .await?
+                .is_empty());
+        }
+        for turn in self.retained_turns() {
+            if self.execution_store.is_interrupted_turn(&turn).await? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub async fn shutdown(&self) -> TalosResult<()> {

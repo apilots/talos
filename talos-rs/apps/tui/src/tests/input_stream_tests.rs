@@ -205,6 +205,14 @@ async fn test_submit_input_composes_pasted_blocks_into_plain_text_message() {
 
     assert!(!should_quit);
     assert!(interactive_transcript_text(&app).contains(&format!("Explain this log\n\n{}", pasted)));
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while app.pending_stream_connect.is_some() {
+            app.poll_stream_connect().await;
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
     assert!(app.pasted_blocks.is_empty());
     assert!(app.input_buffer.is_empty());
 }

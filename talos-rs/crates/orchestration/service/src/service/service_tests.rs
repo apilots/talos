@@ -502,6 +502,11 @@ impl AgentCoordinator for TestExecutionCoordinator {
     }
 
     async fn compact_session(&self, params: AgentContext) -> TalosResult<AgentRunExecution> {
+        if let TestAgentExecutionMode::AdmissionBlocked { reached, release } = &self.execution.mode
+        {
+            reached.notify_one();
+            release.notified().await;
+        }
         self.delegate.compact_session(params).await
     }
 
@@ -683,6 +688,7 @@ async fn test_application_with_worker_storage(
             project_store.clone(),
             BTreeMap::from([("local".to_string(), file_operator)]),
             talos_config::FileStorageConfig::default(),
+            std::env::temp_dir().join("talos-test-uploads"),
         )
         .unwrap(),
     );

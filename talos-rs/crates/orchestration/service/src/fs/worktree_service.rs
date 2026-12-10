@@ -31,8 +31,16 @@ impl WorkerWorktreeService {
     }
 
     /// Admission holds this guard only until its Worker facts commit.
-    pub async fn execution_guard(&self) -> tokio::sync::OwnedMutexGuard<()> {
-        self.mutation.clone().lock_owned().await
+    pub async fn execution_guard(&self) -> TalosResult<talos_fs::FileLock> {
+        // Queue local contenders before entering the blocking pool.
+        let slot = self.mutation.clone().lock_owned().await;
+        let store = self.store.clone();
+        tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            store.lock_worktree_mutations()
+        })
+        .await
+        .map_err(|error| TalosError::internal_with_source("Acquire Worker worktree lock.", error))?
     }
 
     /// Called under the admission guard, before the invocation can start tools.
@@ -144,7 +152,7 @@ impl WorkerWorktreeService {
         ) {
             None
         } else {
-            Some(self.mutation.lock().await)
+            Some(self.execution_guard().await?)
         };
         self.authorize(user, &request).await?;
         let binding = if matches!(request.command, WorktreeCommand::Read) {

@@ -35,14 +35,14 @@ pub(crate) enum TerminalMode {
 }
 
 pub(crate) fn session_ownership(mode: &TerminalMode) -> talos_base::SessionOwnershipPolicy {
-    let (kind, hold) = match mode {
+    let (kind, scan_scope) = match mode {
         TerminalMode::Tui => (
             talos_error::SessionOwnerKind::Tui,
-            talos_base::SessionHold::Attached,
+            talos_base::SessionScanScope::Selected,
         ),
         TerminalMode::Command(Commands::Exec(_)) => (
             talos_error::SessionOwnerKind::Exec,
-            talos_base::SessionHold::Process,
+            talos_base::SessionScanScope::Disabled,
         ),
         TerminalMode::Command(Commands::Goal(command))
             if matches!(
@@ -52,7 +52,7 @@ pub(crate) fn session_ownership(mode: &TerminalMode) -> talos_base::SessionOwner
         {
             (
                 talos_error::SessionOwnerKind::Cli,
-                talos_base::SessionHold::Process,
+                talos_base::SessionScanScope::Selected,
             )
         }
         TerminalMode::Command(Commands::Loop(command))
@@ -60,15 +60,15 @@ pub(crate) fn session_ownership(mode: &TerminalMode) -> talos_base::SessionOwner
         {
             (
                 talos_error::SessionOwnerKind::Cli,
-                talos_base::SessionHold::Process,
+                talos_base::SessionScanScope::Selected,
             )
         }
         TerminalMode::Command(_) => (
             talos_error::SessionOwnerKind::Cli,
-            talos_base::SessionHold::Turn,
+            talos_base::SessionScanScope::Disabled,
         ),
     };
-    talos_base::SessionOwnershipPolicy { kind, hold }
+    talos_base::SessionOwnershipPolicy { kind, scan_scope }
 }
 
 /// Product management commands coexist with the foreground executor without its namespace.

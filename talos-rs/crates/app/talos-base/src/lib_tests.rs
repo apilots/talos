@@ -13,6 +13,9 @@ use talos_config::{
 use talos_coordinator::AgentCoordinator;
 use tokio::time::Duration;
 
+#[path = "upload_process_test.rs"]
+mod upload_process_test;
+
 #[path = "application_shutdown_tests.rs"]
 mod shutdown_tests;
 
@@ -23,6 +26,17 @@ static TEMP_DIR_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 fn test_migrations_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite")
+}
+
+#[test]
+fn desktop_uses_turn_scoped_ownership() {
+    assert_eq!(
+        super::desktop_session_options().session_ownership,
+        Some(super::SessionOwnershipPolicy {
+            kind: talos_error::SessionOwnerKind::Desktop,
+            scan_scope: talos_agent::SessionScanScope::All,
+        }),
+    );
 }
 
 #[test]
@@ -310,10 +324,12 @@ async fn product_management_assembly_does_not_open_the_live_worker_namespace() {
     let execution_dir = config.talos_paths().data_dir.join("worker");
     let lock = execution_dir.join("execution.lock");
     let executor_lock = talos_fs::std_fs().try_file_lock(&lock).unwrap().unwrap();
-    let runtime =
-        super::application_runtime::build_product_runtime(config.clone(), &test_migrations_dir())
-            .await
-            .unwrap();
+    let runtime = super::application_runtime::build_product_runtime(
+        config.clone(),
+        Some(&test_migrations_dir()),
+    )
+    .await
+    .unwrap();
     #[cfg(feature = "server")]
     assert!(runtime.service.nodes.server().is_err());
     assert!(!execution_dir.join("execution.sqlite").exists());
@@ -349,9 +365,10 @@ async fn product_management_assembly_does_not_open_the_live_worker_namespace() {
         })
         .await
         .unwrap();
-    let second = super::application_runtime::build_product_runtime(config, &test_migrations_dir())
-        .await
-        .unwrap();
+    let second =
+        super::application_runtime::build_product_runtime(config, Some(&test_migrations_dir()))
+            .await
+            .unwrap();
     let upload = files
         .get_file_for_owner(&talos_store::file::FileOwnerKey {
             file_id: "live-upload".into(),
@@ -381,7 +398,7 @@ async fn personal_product_assembly_has_no_registration_or_managed_worker_authori
     config.save(config.source_path().to_str().unwrap()).unwrap();
     let runtime = super::application_runtime::build_application_runtime_with_policy(
         config,
-        &test_migrations_dir(),
+        Some(&test_migrations_dir()),
         Default::default(),
         talos_types::NodeType::Personal,
     )
@@ -430,7 +447,7 @@ async fn server_product_assembly_shares_control_plane_admission_with_product_ope
     config.llm.anthropic.models = vec![provider_model(&config.llm.model)];
     let runtime = super::application_runtime::build_application_runtime_with_policy(
         config,
-        &test_migrations_dir(),
+        Some(&test_migrations_dir()),
         Default::default(),
         talos_types::NodeType::Managed,
     )
@@ -463,7 +480,7 @@ async fn personal_build_rejects_server_composition_before_opening_storage() {
     config.storage.connection_string = database.to_string_lossy().into();
     let error = super::application_runtime::build_application_runtime_with_policy(
         config,
-        &workspace.join("missing-migrations"),
+        Some(&workspace.join("missing-migrations")),
         Default::default(),
         talos_types::NodeType::Managed,
     )

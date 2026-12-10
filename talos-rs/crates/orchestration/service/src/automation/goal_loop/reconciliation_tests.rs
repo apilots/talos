@@ -54,6 +54,40 @@ async fn started_turns(store: &DatabaseSessionStore) -> usize {
 }
 
 #[tokio::test]
+async fn a_personal_view_selects_the_idle_goal_without_starting_it() {
+    let (service, store) = fixture().await;
+    let service = service.with_node_type(talos_types::NodeType::Personal);
+    let locks = tempfile::tempdir().unwrap();
+    let owner = talos_agent::SessionOwner::new(
+        locks.path(),
+        talos_error::SessionOwnerKind::Desktop,
+        talos_agent::SessionScanScope::All,
+    );
+    let lease = owner.pin("alice").unwrap();
+    service.set_session_owner(talos_agent::SessionOwner::new(
+        locks.path(),
+        talos_error::SessionOwnerKind::Tui,
+        talos_agent::SessionScanScope::Selected,
+    ));
+    let original = goal("g", "alice", GoalStatus::Active);
+    let automation = store.automation_store();
+    automation.create_goal(&original, None).await.unwrap();
+    for entry in ENTRIES {
+        read_goal(&service, entry).await;
+        assert_eq!(started_turns(&store).await, 0);
+        assert_eq!(automation.goal("g").await.unwrap(), original);
+    }
+    drop(lease);
+    read_goal(&service, ReadEntry::Recover).await;
+    assert_eq!(started_turns(&store).await, 0);
+    service
+        .scan_session_loops(chrono::Utc::now().timestamp())
+        .await
+        .unwrap();
+    assert_eq!(started_turns(&store).await, 1);
+}
+
+#[tokio::test]
 async fn persisted_idle_goal_continues_from_each_original_read_and_admits_only_one_turn() {
     for entry in ENTRIES {
         let (service, store) = fixture().await;

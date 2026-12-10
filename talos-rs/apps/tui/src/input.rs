@@ -580,6 +580,7 @@ impl TuiApp {
         };
         let turn_ack = match self.pending_turn_start.take() {
             Some(PendingTurnStart::AwaitingAck(turn_ack)) => {
+                self.clear_submitted_draft();
                 self.pending_turn_start = Some(PendingTurnStart::InterruptRequested);
                 Some(turn_ack)
             }

@@ -59,6 +59,10 @@ impl TuiApp {
                 return;
             }
         }
+        if let Some(subscription) = self.session_subscription.as_mut() {
+            subscription.rendered_event_seq =
+                subscription.rendered_event_seq.max(envelope.event_seq);
+        }
         self.last_stream_sequence = Some(event.sequence);
         self.last_stream_event_id = Some(envelope.event_id);
         self.request_chat_activity();

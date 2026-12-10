@@ -33,7 +33,7 @@ pub(crate) async fn build_application_runtime_with_migration_dir(
     };
     build_application_runtime_with_policy(
         config,
-        migration_dir,
+        Some(migration_dir),
         crate::SessionOwnershipPolicy::default(),
         node_type,
     )
@@ -42,7 +42,7 @@ pub(crate) async fn build_application_runtime_with_migration_dir(
 
 pub(crate) async fn build_application_runtime_with_policy(
     config: Config,
-    migration_dir: &Path,
+    migration_dir: Option<&Path>,
     session_ownership: crate::SessionOwnershipPolicy,
     node_type: talos_types::NodeType,
 ) -> TalosResult<TalosApplicationRuntime> {
@@ -64,34 +64,33 @@ pub(crate) async fn build_application_runtime_with_policy(
         file_service,
         event_service,
     } = build_product_stores(&config, migration_dir).await?;
+    file_service.reconcile_incomplete().await?;
     let session_store: Arc<dyn SessionStore> = session_store_impl.clone();
     let project_store: Arc<dyn ProjectStore> = project_store_impl.clone();
     let attachment_reader: Arc<dyn talos_agent::AttachmentReader> = file_service.clone();
     let tool_image_store: Arc<dyn ToolImageStore> =
         Arc::new(super::tool_images::ToolImages(file_service.clone()));
-    let worker =
-        if node_type == talos_types::NodeType::Personal || config.agent_node.embedded_worker {
-            Some(
-                TalosWorker::build_with_browser_host(
-                    config.clone(),
-                    TalosWorkerResources {
-                        attachment_reader: file_service.clone(),
-                        tool_image_store: tool_image_store.clone(),
-                        agent_control: None,
-                        automation_control: None,
-                    },
-                    if std::env::var_os("TALOS_DESKTOP_HOSTNAME").is_some() {
-                        talos_types::BrowserHostKind::Desktop
-                    } else {
-                        talos_types::BrowserHostKind::Server
-                    },
-                )
-                .await?,
-            )
-        } else {
-            None
+    let personal = node_type == talos_types::NodeType::Personal;
+    let worker = if personal || config.agent_node.embedded_worker {
+        let resources = TalosWorkerResources {
+            attachment_reader: file_service.clone(),
+            tool_image_store: tool_image_store.clone(),
+            agent_control: None,
+            automation_control: None,
         };
-    file_service.reconcile_incomplete().await?;
+        let host = if std::env::var_os("TALOS_DESKTOP_HOSTNAME").is_some() {
+            talos_types::BrowserHostKind::Desktop
+        } else {
+            talos_types::BrowserHostKind::Server
+        };
+        Some(if personal {
+            TalosWorker::build_personal(config.clone(), resources, host).await?
+        } else {
+            TalosWorker::build_with_browser_host(config.clone(), resources, host).await?
+        })
+    } else {
+        None
+    };
     let router: Arc<dyn Router> = Arc::new(RouterImpl::new());
     let default_agent_id = if let Some(worker) = &worker {
         worker
@@ -128,7 +127,7 @@ pub(crate) async fn build_application_runtime_with_policy(
     use talos_store::node::AgentNodeStore;
     let (worker_rpc, embedded) = if let Some(worker) = &worker {
         let (rpc, local_auth) = worker
-            .start_local(session_ownership.kind, session_ownership.hold)
+            .start_local(session_ownership.kind, session_ownership.scan_scope)
             .await?;
         coordinator
             .register_environment(
@@ -496,15 +495,31 @@ struct ProductStores {
     event_service: Arc<TimelineEventService>,
 }
 
-async fn build_product_stores(config: &Config, migration_dir: &Path) -> TalosResult<ProductStores> {
+async fn build_product_stores(
+    config: &Config,
+    migration_dir: Option<&Path>,
+) -> TalosResult<ProductStores> {
     let storage_connection = application_storage::connect_application_storage(config).await?;
-    let upgrade_report = talos_upgrade::run_startup_upgrades(talos_upgrade::StartupUpgradeParams {
-        config,
-        storage: &storage_connection,
-        database_migration_dir: migration_dir,
-    })
+    talos_fs::with_file_lock(
+        &config.talos_paths().data_dir.join("product-startup"),
+        || async {
+            let assets;
+            let migration_dir = match migration_dir {
+                Some(path) => path,
+                None => {
+                    assets = talos_upgrade::prepare_runtime_resources(config)?;
+                    &assets.database_migrations.backend_dir
+                }
+            };
+            talos_upgrade::run_startup_upgrades(talos_upgrade::StartupUpgradeParams {
+                config,
+                storage: &storage_connection,
+                database_migration_dir: migration_dir,
+            })
+            .await
+        },
+    )
     .await?;
-    tracing::info!(report = ?upgrade_report, "startup upgrades completed");
     let (storage_impl, profile_store, file_store) =
         application_storage::build_database_stores(&storage_connection);
     let storage: Arc<dyn talos_storage::Storage> = storage_impl;
@@ -513,10 +528,11 @@ async fn build_product_stores(config: &Config, migration_dir: &Path) -> TalosRes
     let node_store = Arc::new(DatabaseAgentNodeStore::new(&storage_connection));
     let project_store_impl = Arc::new(StorageProjectStore::new(storage.clone()).await?);
     let file_service = Arc::new(FileService::new(
-        file_store.clone(),
+        file_store,
         project_store_impl.clone(),
         application_storage::build_file_operators(&config.storage.files)?,
         config.storage.files.clone(),
+        config.talos_paths().data_dir.join("uploads"),
     )?);
     let agent_execution_store: Arc<dyn AgentExecutionStore> = session_store_impl.clone();
     let event_service = Arc::new(TimelineEventService::new(agent_execution_store.clone()));
@@ -536,7 +552,7 @@ async fn build_product_stores(config: &Config, migration_dir: &Path) -> TalosRes
 /// Assemble product-definition management without execution, registration or background work.
 pub(crate) async fn build_product_runtime(
     config: Config,
-    migration_dir: &Path,
+    migration_dir: Option<&Path>,
 ) -> TalosResult<super::TalosProductRuntime> {
     let stores = build_product_stores(&config, migration_dir).await?;
     use talos_store::node::AgentNodeStore;

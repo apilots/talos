@@ -1,12 +1,14 @@
+mod lock;
 mod rooted;
+pub use lock::FileLock;
 pub use rooted::{FileRangeRead, PreviewFile, RootedDirectory};
 
 use std::fs::{self, File, OpenOptions};
 use std::future::Future;
-use std::io::{Seek, SeekFrom, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use fs4::{FileExt, TryLockError};
+use fs4::FileExt;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use talos_error::{TalosError, TalosResult};
@@ -228,6 +230,8 @@ pub trait FileSystem {
     fn with_file_lock(&self, path: &Path) -> TalosResult<FileLock>;
     /// Try to acquire an exclusive lock without blocking.
     fn try_file_lock(&self, path: &Path) -> TalosResult<Option<FileLock>>;
+    /// Try to join other readers of a lock file, excluding exclusive holders.
+    fn try_shared_file_lock(&self, path: &Path) -> TalosResult<Option<FileLock>>;
 }
 
 /// Standard-library backed filesystem implementation.
@@ -469,75 +473,11 @@ impl FileSystem for StdFileSystem {
     }
 
     fn try_file_lock(&self, path: &Path) -> TalosResult<Option<FileLock>> {
-        create_parent_dir(path)?;
-        let file = open_lock_file(path)?;
-        match FileExt::try_lock(&file) {
-            Ok(()) => Ok(Some(FileLock {
-                path: path.to_path_buf(),
-                file: Some(file),
-            })),
-            Err(TryLockError::WouldBlock) => Ok(None),
-            Err(TryLockError::Error(err)) => Err({
-                let diagnostic = format!("try lock file `{}` exclusively: {err}", path.display());
-                storage_error("try lock file", err).context(diagnostic)
-            }),
-        }
-    }
-}
-
-/// Exclusive file lock released on drop or explicit unlock.
-#[derive(Debug)]
-pub struct FileLock {
-    path: PathBuf,
-    file: Option<File>,
-}
-
-impl FileLock {
-    /// Replace this lock file's bytes without renaming it.
-    ///
-    /// The advisory lock is tied to this open file description. A replace that
-    /// writes a new inode would drop the lock, so callers that store holder
-    /// metadata must overwrite the locked descriptor in place.
-    pub fn overwrite(&self, bytes: &[u8]) -> TalosResult<()> {
-        let Some(file) = &self.file else {
-            return Ok(());
-        };
-        let mut writer = file.try_clone().map_err(|err| {
-            let diagnostic = format!("clone lock file `{}`: {err}", self.path.display());
-            storage_error("clone lock file", err).context(diagnostic)
-        })?;
-        writer.seek(SeekFrom::Start(0)).map_err(|err| {
-            let diagnostic = format!("rewind lock file `{}`: {err}", self.path.display());
-            storage_error("rewind lock file", err).context(diagnostic)
-        })?;
-        writer.set_len(0).map_err(|err| {
-            let diagnostic = format!("truncate lock file `{}`: {err}", self.path.display());
-            storage_error("truncate lock file", err).context(diagnostic)
-        })?;
-        writer.write_all(bytes).map_err(|err| {
-            let diagnostic = format!("write lock file `{}`: {err}", self.path.display());
-            storage_error("write lock file", err).context(diagnostic)
-        })?;
-        Ok(())
+        lock::try_lock_file(path, FileExt::try_lock)
     }
 
-    /// Release the lock before the guard is dropped.
-    pub fn unlock(mut self) -> TalosResult<()> {
-        let Some(file) = self.file.take() else {
-            return Ok(());
-        };
-        FileExt::unlock(&file).map_err(|err| {
-            let diagnostic = format!("unlock file `{}`: {err}", self.path.display());
-            storage_error("unlock file", err).context(diagnostic)
-        })
-    }
-}
-
-impl Drop for FileLock {
-    fn drop(&mut self) {
-        if let Some(file) = self.file.take() {
-            let _ = FileExt::unlock(&file);
-        }
+    fn try_shared_file_lock(&self, path: &Path) -> TalosResult<Option<FileLock>> {
+        lock::try_lock_file(path, FileExt::try_lock_shared)
     }
 }
 
@@ -767,7 +707,7 @@ fn write_create_new(path: &Path, bytes: &[u8], options: WriteOptions) -> TalosRe
     Ok(())
 }
 
-fn create_parent_dir(path: &Path) -> TalosResult<()> {
+pub(crate) fn create_parent_dir(path: &Path) -> TalosResult<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|err| {
             let diagnostic = format!("create parent directory `{}`: {err}", parent.display());
@@ -777,7 +717,7 @@ fn create_parent_dir(path: &Path) -> TalosResult<()> {
     Ok(())
 }
 
-fn open_lock_file(path: &Path) -> TalosResult<File> {
+pub(crate) fn open_lock_file(path: &Path) -> TalosResult<File> {
     OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -857,7 +797,7 @@ fn sidecar_lock_path(path: &Path) -> PathBuf {
     path.with_extension(extension)
 }
 
-fn storage_error(
+pub(crate) fn storage_error(
     operation: &str,
     source: impl std::error::Error + Send + Sync + 'static,
 ) -> TalosError {

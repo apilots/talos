@@ -5,7 +5,7 @@ use agent_protocol::{AgentExecutionCommand, AgentSessionContext};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
 use super::super::{conflict, database_error, decode, encode, WorkerExecutionStore};
-use super::{events::commit_index, RecordRange};
+use super::RecordRange;
 
 type ForkCheckpoint = (String, i64, String, Option<i64>, Option<i64>);
 
@@ -109,16 +109,18 @@ impl WorkerExecutionStore {
             .collect::<Vec<_>>();
         snapshot.commit().await.map_err(database_error)?;
 
-        let log = self.turn_log.clone();
         let parent = source.session_id.clone();
         let child = target.session_id.clone();
         let leases = (first.clone(), second.clone());
-        let (ranges, anchors) = tokio::task::spawn_blocking(move || {
-            let _leases = leases;
-            log.copy_prefix(&parent, generation, &events, &anchors, &child)
-        })
-        .await
-        .map_err(|error| TalosError::internal_with_source("Copy Worker Turn history.", error))??;
+        let (ranges, anchors) = self
+            .spawn_log_task(move |log| {
+                let _leases = leases;
+                log.copy_prefix(&parent, generation, &events, &anchors, &child)
+            })
+            .await
+            .map_err(|error| {
+                TalosError::internal_with_source("Copy Worker Turn history.", error)
+            })??;
 
         let mut tx = self.pool.begin().await.map_err(database_error)?;
         sqlx::query(
@@ -232,7 +234,7 @@ impl WorkerExecutionStore {
                 .bind(anchor.map(|range| range.offset)).bind(anchor.map(|range| range.bytes))
                 .execute(&mut *tx).await.map_err(database_error)?;
         }
-        commit_index(tx, (first, second)).await?;
+        self.commit_index(tx, (first, second)).await?;
         Ok(copied_through)
     }
 }

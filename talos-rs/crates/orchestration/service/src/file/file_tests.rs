@@ -109,6 +109,7 @@ impl TestFiles {
             project_store.clone(),
             BTreeMap::from([("local".to_string(), operator.clone())]),
             config,
+            root.path().join("uploads"),
         )
         .unwrap();
         Self {

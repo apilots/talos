@@ -11,7 +11,31 @@ use super::{
     validation, FileByteStream, FileService,
 };
 
+// File IDs are unique and never reused. Once the writer or cleaner finishes,
+// the next opener can discard the marker.
+pub(super) struct UploadGuard {
+    _lock: talos_fs::FileLock,
+    path: std::path::PathBuf,
+}
+
+impl Drop for UploadGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 impl FileService {
+    pub(super) fn try_guard_upload(&self, file_id: &str) -> TalosResult<Option<UploadGuard>> {
+        use sha2::{Digest, Sha256};
+        use talos_fs::FileSystem;
+        let path = self
+            .upload_dir
+            .join(format!("{:x}", Sha256::digest(file_id)));
+        Ok(talos_fs::std_fs()
+            .try_file_lock(&path)?
+            .map(|lock| UploadGuard { _lock: lock, path }))
+    }
+
     pub async fn upload(
         &self,
         actor: &Actor,
@@ -50,6 +74,9 @@ impl FileService {
             created_at: now,
             updated_at: now,
         };
+        let _upload = self
+            .try_guard_upload(&file_id)?
+            .ok_or_else(|| TalosError::internal("New file ID is already in use."))?;
         self.store.create_file(record.clone()).await?;
 
         let operator = self.operator(record.local_location()?.0)?;
