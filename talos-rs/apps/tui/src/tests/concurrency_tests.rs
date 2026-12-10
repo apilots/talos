@@ -1,6 +1,56 @@
 use super::*;
 
 #[tokio::test]
+async fn refused_turn_is_submitted_once_and_keeps_the_draft() {
+    let client = Arc::new(MockGatewayClient::new());
+    client.state.lock().unwrap().next_start_error = Some(talos_error::TalosError::new(
+        talos_error::ErrorCode::SessionHeld,
+        "busy peer",
+    ));
+    let mut app = TuiApp::new_with_gateway_client(client.clone());
+    app.session_id = Some("session".into());
+    app.input_buffer = "keep this message".into();
+    app.submit_input().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while app.pending_stream_connect.is_some() {
+            app.poll_stream_connect().await;
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(client.state.lock().unwrap().sent_requests.len(), 1);
+    assert_eq!(app.input_buffer, "keep this message");
+    assert!(!app.in_flight);
+}
+
+#[tokio::test]
+async fn quit_exits_observing_tui_while_another_process_owns_the_turn() {
+    let client = Arc::new(MockGatewayClient::new());
+    client.state.lock().unwrap().close_session_error = Some(talos_error::TalosError::new(
+        talos_error::ErrorCode::SessionHeld,
+        "busy peer",
+    ));
+    let mut app = TuiApp::new_with_gateway_client(client.clone());
+    app.session_id = Some("session".into());
+    app.in_flight = true;
+    app.close_session_command().unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while app.close_in_progress {
+            app.poll_close_updates();
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("local exit should not wait for a foreign Turn");
+    assert!(app.should_exit);
+    assert!(app.client_shutdown_completed);
+    let state = client.state.lock().unwrap();
+    assert_eq!(state.shutdown_calls, 1);
+    assert!(state.cancelled_sessions.is_empty());
+}
+
+#[tokio::test]
 async fn test_escape_cancels_in_flight_turn() {
     let client = Arc::new(MockGatewayClient::new());
     let state = client.state.clone();

@@ -267,7 +267,11 @@ async fn newly_created_session_keeps_accepted_worker_after_lost_confirmation() {
         .unwrap()
         .active_turn
         .unwrap();
-    service.reconcile_worker_events().await.unwrap();
+    service
+        .turns
+        .reconcile_worker_events(&request.session_id)
+        .await
+        .unwrap();
     let replay = service
         .start_turn(
             &actor,

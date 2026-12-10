@@ -43,22 +43,30 @@ impl TurnService {
         let observation_stop = self
             .execution
             .observation_stop(&profile_context.execution_node_id);
+        let retry_stop = self.execution.delivery_stop();
         let turn_service = self.clone();
         self.execution.spawn_delivery(async move {
-            let _ownership = ownership;
             let completed = tokio::select! {
                 biased;
                 _ = observation_stop.cancelled() => return,
                 completed = completion => completed,
             };
-            let settlement = match completed {
-                Ok(Ok(settlement)) => settlement,
+            let mut needs_projection = match completed {
+                Ok(Ok(settlement)) => {
+                    if let AgentRunSettlement::Finished {
+                        result: Err(error), ..
+                    } = settlement
+                    {
+                        talos_logging::report_error(&error);
+                    }
+                    false
+                }
                 Ok(Err(error)) => {
                     turn_service
                         .execution
                         .report_warning(&identity, error)
                         .await;
-                    return;
+                    true
                 }
                 Err(error) => {
                     turn_service
@@ -71,46 +79,122 @@ impl TurnService {
                             ),
                         )
                         .await;
-                    return;
+                    true
                 }
             };
-            if let AgentRunSettlement::Finished {
-                result: Err(error), ..
-            } = &settlement
-            {
-                talos_logging::report_error(error);
-            }
             if let Some(receiver) = auto_dispatch_ready {
                 let _ = receiver.await;
             }
-            if let Err(error) = turn_service
-                .recover_worker_settlements(&identity.session_id, true)
-                .await
-            {
-                turn_service
+            if !needs_projection {
+                match turn_service
+                    .finish_pending_delivery(&identity.session_id)
+                    .await
+                {
+                    Ok(true) => return,
+                    Ok(false) => {}
+                    Err(error) => {
+                        turn_service
+                            .execution
+                            .report_warning(
+                                &identity,
+                                error.context("apply committed Worker settlement effects"),
+                            )
+                            .await
+                    }
+                }
+            }
+            drop(ownership);
+
+            // Only failed deliveries reach this loop. Release admission during backoff.
+            let mut delay = std::time::Duration::from_secs(1);
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = retry_stop.cancelled() => return,
+                    _ = tokio::time::sleep(delay) => {}
+                }
+                delay = (delay * 2).min(std::time::Duration::from_secs(30));
+                let _lease = match turn_service.pin_session(&identity.session_id) {
+                    Ok(lease)
+                        if lease
+                            .as_ref()
+                            .is_none_or(talos_agent::SessionLease::can_reconcile) =>
+                    {
+                        lease
+                    }
+                    Ok(_) => continue,
+                    Err(error) if error.is_code(talos_error::ErrorCode::SessionHeld) => continue,
+                    Err(error) => {
+                        talos_logging::report_error(&error);
+                        continue;
+                    }
+                };
+                if turn_service
                     .execution
-                    .report_warning(
-                        &identity,
-                        error.context("apply committed Worker settlement effects"),
-                    )
-                    .await;
+                    .has_live_execution(&identity.session_id)
+                {
+                    continue;
+                }
+                if needs_projection {
+                    match turn_service
+                        .execution
+                        .sessions
+                        .load_record(&identity.session_id)
+                        .await
+                    {
+                        Ok(Some(session)) => {
+                            match turn_service.refresh_worker_state(&session).await {
+                                Ok(_) => needs_projection = false,
+                                Err(error) => {
+                                    talos_logging::report_error(&error);
+                                    continue;
+                                }
+                            }
+                        }
+                        Ok(None) => return,
+                        Err(error) => {
+                            talos_logging::report_error(&error);
+                            continue;
+                        }
+                    }
+                }
+                match turn_service
+                    .finish_pending_delivery(&identity.session_id)
+                    .await
+                {
+                    Ok(true) => return,
+                    Ok(false) => {}
+                    Err(error) => talos_logging::report_error(&error),
+                }
             }
         });
     }
 
+    async fn finish_pending_delivery(&self, session_id: &str) -> TalosResult<bool> {
+        self.recover_worker_settlements(session_id, true).await?;
+        Ok(self
+            .execution
+            .execution_store
+            .pending_worker_settlements(session_id)
+            .await?
+            .is_empty())
+    }
+
+    /// The caller holds admission for this Session through projection and settlement.
     pub(crate) async fn reconcile_worker_events(&self, session_id: &str) -> TalosResult<()> {
         let Some(record) = self.execution.sessions.load_record(session_id).await? else {
             return Ok(());
         };
         self.refresh_worker_state(&record).await?;
-        if !self.execution.has_live_execution(session_id) {
-            self.recover_worker_settlements(session_id, true).await?;
-        }
-        Ok(())
+        self.settle_pending_if_idle(session_id).await
     }
 
-    /// Refresh committed facts without applying product effects on a Timeline read.
-    pub(crate) async fn refresh_worker_state(&self, record: &SessionRecord) -> TalosResult<()> {
+    /// Reading durable state can make the Worker commit an orphan terminal. Project
+    /// *after* that read so this request sees the new fact, without dispatching effects.
+    pub(crate) async fn refresh_worker_state(
+        &self,
+        record: &SessionRecord,
+    ) -> TalosResult<Option<agent_protocol::SessionExecutionState>> {
         self.execution
             .sessions
             .ensure_execution_supported(&record.id)
@@ -120,11 +204,19 @@ impl TurnService {
             .sessions
             .build_agent_session_context(record)
             .await?;
-        self.execution.project_worker(&context).await?;
-        self.execution
+        let state = self
+            .execution
             .coordinator
-            .read_session_execution_state(context)
+            .read_session_execution_state(context.clone())
             .await?;
+        self.execution.project_worker(&context).await?;
+        Ok(state)
+    }
+
+    pub(crate) async fn settle_pending_if_idle(&self, session_id: &str) -> TalosResult<()> {
+        if !self.execution.has_live_execution(session_id) {
+            self.recover_worker_settlements(session_id, true).await?;
+        }
         Ok(())
     }
 
@@ -135,6 +227,14 @@ impl TurnService {
         session_id: &str,
         dispatch: bool,
     ) -> TalosResult<()> {
+        let pending = self
+            .execution
+            .execution_store
+            .pending_worker_settlements(session_id)
+            .await?;
+        if pending.is_empty() {
+            return Ok(());
+        }
         let session = self
             .execution
             .sessions
@@ -157,12 +257,7 @@ impl TurnService {
             .get_agent_active_turn(session_id)
             .await?
             .is_none();
-        for fact in self
-            .execution
-            .execution_store
-            .pending_worker_settlements(session_id)
-            .await?
-        {
+        for fact in pending {
             let event = talos_agent_api::AgentEvent {
                 identity: fact.event.identity.clone(),
                 sequence: fact.event.sequence,

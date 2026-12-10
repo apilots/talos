@@ -762,9 +762,18 @@ async fn library_client_with_binder(
     Arc<dyn AgentHarness>,
 ) {
     let home = tempfile::tempdir().unwrap();
+    let (provider, adapter, client) = library_client_in(home.path(), mode, binder).await;
+    (home, provider, adapter, client)
+}
+
+async fn library_client_in(
+    home: &std::path::Path,
+    mode: FakeMode,
+    binder: Option<crate::AgentInvocationResourceBinder>,
+) -> (FakeProvider, AgentHarnessRpcAdapter, Arc<dyn AgentHarness>) {
     let provider = FakeProvider::new(mode);
     let journal = Arc::new(
-        talos_store::execution::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
+        talos_store::execution::WorkerExecutionStore::open(&home.join("worker.sqlite"))
             .await
             .unwrap(),
     );
@@ -780,7 +789,7 @@ async fn library_client_with_binder(
         "embedded".into(),
         Arc::new(std::sync::RwLock::new(
             Config::default()
-                .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()))
+                .with_runtime_paths(talos_config::TalosPaths::from_home(home.to_owned()))
                 .with_workspace_definition(WorkspaceDefinition::new("workspace-1", "/tmp")),
         )),
         vec![(TEST_AGENT_ID.into(), durable)],
@@ -797,7 +806,53 @@ async fn library_client_with_binder(
     let client = adapter
         .local_harness(TEST_AGENT_ID.into(), auth, uuid::Uuid::new_v4().to_string())
         .unwrap();
-    (home, provider, adapter, client)
+    (provider, adapter, client)
+}
+
+#[tokio::test]
+async fn foreign_read_preserves_pending_admission_and_observes_the_next_handoff() {
+    let (home, _, _, first) = library_client(FakeMode::LargeHistory).await;
+    let (_, _, second) = library_client_in(home.path(), FakeMode::LargeHistory, None).await;
+    let mut previous: Option<AgentTurnRef> = None;
+    for (writer, reader, turn) in [(&first, &second, "first"), (&second, &first, "second")] {
+        let identity = AgentTurnRef::new("session-1", turn);
+        let mut run = writer
+            .start(run_params(identity.clone(), turn))
+            .await
+            .unwrap();
+        // The marker exists, but the admission permit has not committed any journal facts.
+        let read = reader
+            .read_session_execution_state(session_params())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(read.active_turn.as_ref(), Some(&identity));
+        assert!(!read.handoff_ready);
+        assert_eq!(
+            read.history_cursor.completed_turn_id.as_ref(),
+            previous.as_ref().map(|id| &id.turn_id)
+        );
+        assert!(
+            matches!(reader.start(run_params(AgentTurnRef::new("session-1", "contender"), "unexpected")).await, Err(error) if error.is_code(ErrorCode::SessionHeld))
+        );
+        run.admission.permit.consume().await.unwrap();
+        while run.events.recv().await.is_some() {}
+        assert!(matches!(
+            run.settlement.recv().await.unwrap(),
+            AgentRunSettlement::Finished { result: Ok(()), .. }
+        ));
+        previous = Some(identity);
+    }
+    let read = first
+        .read_session_execution_state(session_params())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(read.active_turn.is_none() && read.handoff_ready);
+    assert_eq!(
+        read.history_cursor.completed_turn_id.as_deref(),
+        Some("second")
+    );
 }
 
 #[tokio::test]

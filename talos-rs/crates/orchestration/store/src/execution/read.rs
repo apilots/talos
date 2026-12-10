@@ -1,7 +1,6 @@
 use agent_protocol::{
-    AgentCommittedEvent, AgentExecutionSettlement, AgentRunCheckpoint, AgentSessionContext,
-    AgentSessionEventsParams, AgentSessionEventsResult, MAX_EXECUTION_PAGE_BYTES,
-    MAX_EXECUTION_PAGE_EVENTS,
+    AgentCommittedEvent, AgentExecutionSettlement, AgentSessionContext, AgentSessionEventsParams,
+    AgentSessionEventsResult, MAX_EXECUTION_PAGE_BYTES, MAX_EXECUTION_PAGE_EVENTS,
 };
 use talos_agent_api::{trajectory::SessionHistorySupplement, AgentEvent, AgentTurnRef};
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -19,25 +18,6 @@ type StoredExecutionEvent = (
 );
 
 impl WorkerExecutionStore {
-    /// Called only after the host acquires the existing namespace file lock.
-    pub async fn interrupted_executions(
-        &self,
-    ) -> TalosResult<Vec<(AgentSessionContext, AgentTurnRef, AgentRunCheckpoint)>> {
-        let rows: Vec<(String, String)> = sqlx::query_as("SELECT s.binding_json, s.active_turn_id FROM sessions s JOIN turn_checkpoints c ON c.session_id=s.session_id AND c.generation=s.generation AND c.turn_id=s.active_turn_id WHERE s.active_turn_id IS NOT NULL AND COALESCE((SELECT json_extract(e.settlement_json, '$.type') FROM agent_events e WHERE e.session_id=s.session_id AND e.generation=s.generation AND e.turn_id=s.active_turn_id ORDER BY e.event_offset DESC LIMIT 1), '') <> 'waitingForInput' LIMIT 256")
-            .fetch_all(&self.pool).await.map_err(database_error)?;
-        let mut result = Vec::with_capacity(rows.len());
-        for (binding, turn) in rows {
-            let context: AgentSessionContext = decode(&binding)?;
-            let identity = AgentTurnRef::new(&context.session_id, turn);
-            let snapshot = self
-                .checkpoint(&identity)
-                .await?
-                .ok_or_else(super::conflict)?;
-            result.push((context, identity, snapshot));
-        }
-        Ok(result)
-    }
-
     pub async fn execution_state(
         &self,
         session: &AgentSessionContext,

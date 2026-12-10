@@ -24,20 +24,6 @@ struct SessionLogHead {
     retired: bool,
 }
 
-/// Once COMMIT is enqueued, SQLx can finish it after the caller is cancelled.
-/// The published file prefix remains protected until SQLite confirms the outcome.
-pub(in crate::execution) async fn commit_index(
-    tx: sqlx::Transaction<'static, sqlx::Sqlite>,
-    lease: impl Send + 'static,
-) -> TalosResult<()> {
-    tokio::spawn(async move {
-        let _lease = lease;
-        tx.commit().await.map_err(database_error)
-    })
-    .await
-    .map_err(|error| TalosError::internal_with_source("Publish Worker Turn index.", error))?
-}
-
 pub(in crate::execution) struct EventIndex<'a> {
     pub kind: Option<&'static str>,
     pub message_id: Option<&'a str>,
@@ -88,16 +74,51 @@ impl<'a> From<&'a AgentEvent> for EventIndex<'a> {
 }
 
 impl WorkerExecutionStore {
-    /// Reconcile file tails once, while the Worker owns the storage namespace.
+    /// A cancelled caller detaches the blocking task, including during startup recovery.
+    pub(in crate::execution) fn spawn_log_task<T: Send + 'static>(
+        &self,
+        run: impl FnOnce(super::TurnLog) -> T + Send + 'static,
+    ) -> tokio::task::JoinHandle<T> {
+        let log = self.turn_log.clone();
+        let runtime_lease = self.runtime_lease.clone();
+        tokio::task::spawn_blocking(move || {
+            let _runtime_lease = runtime_lease;
+            run(log)
+        })
+    }
+
+    /// Once COMMIT is enqueued, SQLx can finish it after the caller is cancelled.
+    /// Retain both namespace ownership and session gates until SQLite confirms the outcome.
+    pub(in crate::execution) async fn commit_index(
+        &self,
+        tx: sqlx::Transaction<'static, sqlx::Sqlite>,
+        lease: impl Send + 'static,
+    ) -> TalosResult<()> {
+        let runtime_lease = self.runtime_lease.clone();
+        tokio::spawn(async move {
+            let _leases = (runtime_lease, lease);
+            tx.commit().await.map_err(database_error)
+        })
+        .await
+        .map_err(|error| TalosError::internal_with_source("Publish Worker Turn index.", error))?
+    }
+
+    /// Reconcile file tails. The caller must still hold the exclusive namespace lease,
+    /// even when this store was originally opened by the initializer.
     pub async fn recover_turn_logs(&self) -> TalosResult<()> {
+        if self.open_mode == crate::execution::OpenMode::SharedJoin {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "A shared Worker cannot recover namespace-wide Turn logs.",
+            ));
+        }
         self.reclaim_retired_logs().await?;
         let sessions: Vec<(String, i64, i64)> =
             sqlx::query_as("SELECT session_id,generation,log_end FROM sessions WHERE log_end > 0")
                 .fetch_all(&self.pool)
                 .await
                 .map_err(database_error)?;
-        let log = self.turn_log.clone();
-        tokio::task::spawn_blocking(move || log.recover(sessions))
+        self.spawn_log_task(move |log| log.recover(sessions))
             .await
             .map_err(|error| TalosError::internal_with_source("Recover Worker Turn logs.", error))?
     }
@@ -144,9 +165,8 @@ impl WorkerExecutionStore {
         let Some(generation) = generation else {
             return Ok(());
         };
-        let log = self.turn_log.clone();
         let id = session.to_owned();
-        tokio::task::spawn_blocking(move || {
+        self.spawn_log_task(move |log| {
             let _lease = lease;
             log.remove(&id, generation as u64)
         })
@@ -258,14 +278,16 @@ impl WorkerExecutionStore {
                 "Agent event exceeds the bounded execution event limit.",
             ));
         }
-        let log = self.turn_log.clone();
         let session = session.session_id.clone();
-        let ranges = tokio::task::spawn_blocking(move || {
-            let _lease = lease;
-            log.append(&session, generation, end, &records)
-        })
-        .await
-        .map_err(|error| TalosError::internal_with_source("Stage Worker Turn records.", error))??;
+        let ranges = self
+            .spawn_log_task(move |log| {
+                let _lease = lease;
+                log.append(&session, generation, end, &records)
+            })
+            .await
+            .map_err(|error| {
+                TalosError::internal_with_source("Stage Worker Turn records.", error)
+            })??;
         Ok((generation, ranges))
     }
 
@@ -283,9 +305,8 @@ impl WorkerExecutionStore {
                 "Worker Turn event exceeds its record limit.",
             ));
         }
-        let log = self.turn_log.clone();
         let session = session.to_owned();
-        tokio::task::spawn_blocking(move || log.read(&session, generation, &ranges))
+        self.spawn_log_task(move |log| log.read(&session, generation, &ranges))
             .await
             .map_err(|error| TalosError::internal_with_source("Read Worker Turn records.", error))?
     }

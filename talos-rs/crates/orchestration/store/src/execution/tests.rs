@@ -763,6 +763,9 @@ async fn waiting_private_reference_requires_its_exact_committed_fact_and_survive
         .is_code(ErrorCode::Conflict));
 }
 
+#[path = "open_current_tests.rs"]
+mod open_current;
+
 #[path = "history_window_tests.rs"]
 mod history_window;
 
@@ -774,6 +777,9 @@ mod session_title;
 
 #[path = "capture_capacity_tests.rs"]
 mod capture_capacity_tests;
+
+#[path = "runtime_lease_tests.rs"]
+mod runtime_lease;
 
 #[path = "fork_tests.rs"]
 mod fork;

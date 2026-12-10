@@ -76,20 +76,20 @@ mod tool_images;
 #[cfg(test)]
 pub(crate) use application_runtime::build_application_runtime_with_migration_dir;
 
-pub use talos_agent::SessionHold;
+pub use talos_agent::SessionScanScope;
 
-/// Who holds a session lock in this process, and for how long.
+/// Local owner diagnostics and background Session scan scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionOwnershipPolicy {
     pub kind: talos_error::SessionOwnerKind,
-    pub hold: talos_agent::SessionHold,
+    pub scan_scope: talos_agent::SessionScanScope,
 }
 
 impl Default for SessionOwnershipPolicy {
     fn default() -> Self {
         Self {
             kind: talos_error::SessionOwnerKind::Server,
-            hold: talos_agent::SessionHold::Turn,
+            scan_scope: talos_agent::SessionScanScope::All,
         }
     }
 }
@@ -221,9 +221,7 @@ pub async fn run_app_server() -> TalosResult<()> {
         let config = load_runtime_config()?;
         let config_source = resolve_config_source_path(&config);
         log_config_source(config_source);
-        let startup_report = startup::finish_startup(&config)?;
-
-        run_json_rpc_stdio_after_startup(config, &startup_report).await
+        run_json_rpc_stdio_after_startup(config).await
     }
     .await
     .inspect_err(talos_logging::report_error)
@@ -247,10 +245,9 @@ pub async fn run_embedded_app_server(
         let config = load_runtime_config()?;
         let config_source = resolve_config_source_path(&config);
         log_config_source(config_source);
-        let startup_report = startup::finish_startup(&config)?;
         build_application_runtime_after_startup(
             config,
-            &startup_report,
+            None,
             options,
             talos_types::NodeType::Personal,
         )
@@ -267,12 +264,7 @@ pub async fn run_embedded_product_server(
 ) -> TalosResult<EmbeddedProductServer> {
     let log_guard = startup::prepare_startup(options)?;
     let config = load_runtime_config()?;
-    let report = startup::finish_startup(&config)?;
-    let runtime = application_runtime::build_product_runtime(
-        config,
-        &report.resources.database_migrations.backend_dir,
-    )
-    .await?;
+    let runtime = application_runtime::build_product_runtime(config, None).await?;
     Ok(EmbeddedProductServer { log_guard, runtime })
 }
 
@@ -338,10 +330,7 @@ pub fn init_logging(
     talos_logging::init_with_config(config.logging, &config.timezone)
 }
 
-async fn run_json_rpc_stdio_after_startup(
-    config: Config,
-    startup_report: &startup::FinishStartupReport,
-) -> TalosResult<()> {
+async fn run_json_rpc_stdio_after_startup(config: Config) -> TalosResult<()> {
     let max_incoming_frame_bytes = usize::try_from(
         config
             .storage
@@ -362,8 +351,11 @@ async fn run_json_rpc_stdio_after_startup(
     }
     let runtime = build_application_runtime_after_startup(
         runtime_config,
-        startup_report,
-        desktop_session_options().as_ref(),
+        None,
+        desktop_host_name
+            .as_ref()
+            .map(|_| desktop_session_options())
+            .as_ref(),
         talos_types::NodeType::Personal,
     )
     .await?;
@@ -463,13 +455,13 @@ pub(crate) fn product_capability_routes(owner: talos_types::NodeType) -> axum::R
 
 async fn build_application_runtime_after_startup(
     config: Config,
-    startup_report: &startup::FinishStartupReport,
+    migration_dir: Option<&std::path::Path>,
     options: Option<&TalosServerOptions>,
     node_type: talos_types::NodeType,
 ) -> TalosResult<TalosApplicationRuntime> {
     application_runtime::build_application_runtime_with_policy(
         config,
-        &startup_report.resources.database_migrations.backend_dir,
+        migration_dir,
         options
             .and_then(|options| options.session_ownership)
             .unwrap_or_default(),
@@ -478,14 +470,14 @@ async fn build_application_runtime_after_startup(
     .await
 }
 
-fn desktop_session_options() -> Option<TalosServerOptions> {
-    std::env::var_os("TALOS_DESKTOP_HOSTNAME").map(|_| TalosServerOptions {
+fn desktop_session_options() -> TalosServerOptions {
+    TalosServerOptions {
         session_ownership: Some(SessionOwnershipPolicy {
             kind: talos_error::SessionOwnerKind::Desktop,
-            hold: talos_agent::SessionHold::Turn,
+            scan_scope: talos_agent::SessionScanScope::All,
         }),
         ..TalosServerOptions::default()
-    })
+    }
 }
 
 fn apply_runtime_options(mut config: Config, options: Option<&TalosServerOptions>) -> Config {

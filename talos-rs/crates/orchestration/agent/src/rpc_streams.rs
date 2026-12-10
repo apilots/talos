@@ -1,5 +1,10 @@
 use super::*;
 
+struct OwnedRun {
+    lease: Lease,
+    ownership: crate::SessionLease,
+}
+
 struct PreparedRun {
     lease: Lease,
     harness: Arc<dyn AgentHarness>,
@@ -18,24 +23,31 @@ impl AgentHarnessRpcAdapter {
         identity: &talos_agent_api::AgentTurnRef,
         settlement: impl Future<Output = TalosResult<agent_protocol::AgentRunSettlement>>,
     ) {
-        let cleanup = match interrupt_disconnected(harness, agent_id, identity).await {
+        let receipt = match interrupt_disconnected(harness, agent_id, identity).await {
+            // Provider effects can stop before the recorder commits the settlement.
+            Ok(()) => settlement.await,
             Err(error) if error.is_code(ErrorCode::ResourceNotFound) => {
                 // Harness sends the receipt before removing its live invocation.
-                // A missing invocation alone cannot establish cleanup ownership.
-                let confirmed = tokio::select! {
+                tokio::select! {
                     biased;
-                    receipt = settlement => receipt.is_ok_and(|receipt| confirms_cleanup(&receipt)),
-                    () = std::future::ready(()) => false,
-                };
-                if confirmed {
-                    Ok(())
-                } else {
-                    Err(error)
+                    receipt = settlement => receipt,
+                    () = std::future::ready(()) => Err(error),
                 }
             }
-            outcome => outcome,
+            Err(error) => Err(error),
         };
-        if let Err(error) = cleanup.and_then(|_| self.session_gate.cleaned(identity)) {
+        let cleanup = receipt.and_then(|receipt| {
+            if !confirms_cleanup(&receipt) {
+                return Err(TalosError::new(
+                    ErrorCode::RunCleanupUnconfirmed,
+                    "Disconnected Agent Turn settlement could not confirm cleanup",
+                ));
+            }
+            self.session_gate.cleaned(identity)?;
+            self.session_owner.release_turn(identity);
+            Ok(())
+        });
+        if let Err(error) = cleanup {
             talos_logging::report_error(&error);
             self.cleanup_failure
                 .lock()
@@ -187,8 +199,8 @@ impl AgentHarnessRpcAdapter {
                     },
                     result = &mut settlement, if !events_open => {
                         let result = match result {
-                            Ok(settlement) => {
-                                let confirmed = if confirms_cleanup(&settlement) { adapter.session_gate.cleaned(&identity) } else { Ok(()) };
+                            Ok(settlement) if confirms_cleanup(&settlement) => {
+                                let confirmed = adapter.session_gate.cleaned(&identity);
                                 let confirmed = match (&settlement, confirmed) {
                                     (agent_protocol::AgentRunSettlement::Finished { .. }, Ok(())) => match harness.read_session_execution_state(session.clone()).await {
                                         Ok(Some(state)) if state.active_turn.is_none() => adapter.session_gate.settled(&session, &identity, state.history_cursor),
@@ -197,10 +209,12 @@ impl AgentHarnessRpcAdapter {
                                     },
                                     (_, result) => result,
                                 };
-                                if confirmed.is_ok() && (matches!(settlement, agent_protocol::AgentRunSettlement::Finished { .. }) || adapter.session_owner.hold() == crate::SessionHold::Attached) { adapter.session_owner.release_turn(&identity); }
-                                confirmed.map(|()| settlement)
+                                confirmed.map(|()| {
+                                    adapter.session_owner.release_turn(&identity);
+                                    settlement
+                                })
                             }
-                            Err(error) => Err(error),
+                            result => result,
                         };
                         adapter.active.lock().expect("Agent active lock poisoned").remove(&(agent_id, identity.session_id, identity.turn_id));
                         drop(reservation);
@@ -334,19 +348,28 @@ impl AgentHarnessRpcAdapter {
         Response::new(Box::pin(ReceiverStream::new(rx)))
     }
 
-    async fn prepare_run(
+    fn own_run(
         &self,
         auth: &NodeAuth,
         context: &agent_protocol::AgentContext,
-        admission: super::session_gate::RunAdmission,
-        coordinator: TalosResult<&str>,
-    ) -> TalosResult<PreparedRun> {
+    ) -> TalosResult<OwnedRun> {
         let lease = self.authorize(auth)?;
+        let ownership = self.session_owner.pin(&context.session.session_id)?;
+        Ok(OwnedRun { lease, ownership })
+    }
+
+    async fn prepare_run(
+        &self,
+        owned: OwnedRun,
+        auth: &NodeAuth,
+        context: &agent_protocol::AgentContext,
+        admission: super::session_gate::RunAdmission,
+        coordinator: &str,
+    ) -> TalosResult<PreparedRun> {
+        let OwnedRun { lease, ownership } = owned;
         let identity = context.identity();
         let agent_id = context.session.agent_id.clone();
         let harness = self.harness(&agent_id)?;
-        let coordinator = coordinator?;
-        let ownership = self.session_owner.pin(&identity.session_id)?;
         if matches!(admission, super::session_gate::RunAdmission::Continuation) {
             self.session_gate
                 .confirm_orphan_cleanup(&agent_id, &identity, coordinator, || {
@@ -398,11 +421,10 @@ impl AgentHarnessRpcAdapter {
 
     async fn replay_active(
         &self,
-        auth: &NodeAuth,
+        _owned: &OwnedRun,
         params: &agent_protocol::AgentRunParams,
         coordinator: &str,
     ) -> TalosResult<Option<AgentRunExecution>> {
-        self.authorize(auth)?;
         let marker = self.session_gate.read(&params.context.session)?;
         if marker.active_turn.as_ref() != Some(&params.context.identity())
             || marker.coordinator_id.as_deref() != Some(coordinator)
@@ -429,7 +451,8 @@ impl AgentHarnessRpcAdapter {
         params: agent_protocol::AgentRunParams,
         coordinator: &str,
     ) -> TalosResult<AgentRunExecution> {
-        if let Some(execution) = self.replay_active(auth, &params, coordinator).await? {
+        let owned = self.own_run(auth, &params.context)?;
+        if let Some(execution) = self.replay_active(&owned, &params, coordinator).await? {
             return Ok(execution);
         }
         let admission = if params.intent == agent_protocol::AgentRunIntent::RespondUserAction {
@@ -438,7 +461,7 @@ impl AgentHarnessRpcAdapter {
             super::session_gate::RunAdmission::NewTurn
         };
         let prepared = self
-            .prepare_run(auth, &params.context, admission, Ok(coordinator))
+            .prepare_run(owned, auth, &params.context, admission, coordinator)
             .await?;
         let execution = prepared.harness.start(params).await?;
         self.finish_admission(prepared, execution, None).await
@@ -476,8 +499,11 @@ impl AgentHarnessRpcAdapter {
         };
         let coordinator = self.coordinator_id(first.caller.as_ref(), &params.context.session);
         let coordinator = coordinator.map_err(status_from_error)?;
+        let owned = self
+            .own_run(&auth, &params.context)
+            .map_err(status_from_error)?;
         if let Some(execution) = self
-            .replay_active(&auth, &params, coordinator)
+            .replay_active(&owned, &params, coordinator)
             .await
             .map_err(status_from_error)?
         {
@@ -490,7 +516,7 @@ impl AgentHarnessRpcAdapter {
             return Ok(self.serve_run(commit, lease, Ok(execution)));
         }
         let prepared = self
-            .prepare_run(&auth, &params.context, admission, Ok(coordinator))
+            .prepare_run(owned, &auth, &params.context, admission, coordinator)
             .await
             .map_err(status_from_error)?;
         let execution = match prepared.harness.start(params).await {
@@ -517,10 +543,11 @@ impl AgentHarnessRpcAdapter {
     ) -> TalosResult<AgentRunExecution> {
         let prepared = self
             .prepare_run(
+                self.own_run(auth, &context)?,
                 auth,
                 &context,
                 super::session_gate::RunAdmission::NewTurn,
-                Ok(coordinator),
+                coordinator,
             )
             .await?;
         let execution = prepared.harness.compact_session(context).await?;
@@ -553,9 +580,12 @@ impl AgentHarnessRpcAdapter {
             &self.config.read().expect("Worker config lock poisoned"),
         )
         .map_err(status_from_error)?;
-        let coordinator = self.coordinator_id(first.caller.as_ref(), &context.session);
+        let coordinator = self
+            .coordinator_id(first.caller.as_ref(), &context.session)
+            .map_err(status_from_error)?;
         let prepared = self
             .prepare_run(
+                self.own_run(&auth, &context).map_err(status_from_error)?,
                 &auth,
                 &context,
                 super::session_gate::RunAdmission::NewTurn,

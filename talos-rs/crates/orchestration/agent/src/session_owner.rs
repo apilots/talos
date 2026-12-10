@@ -14,15 +14,12 @@ use sha2::{Digest, Sha256};
 use talos_error::{ErrorCode, ErrorLocalization, SessionOwnerKind, TalosError, TalosResult};
 use talos_fs::{std_fs, FileLock, FileSystem};
 
-/// How long a successful claim stays with this process.
+/// Which Sessions this runtime may drive during background automation scans.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SessionHold {
-    /// One open session until switch or process exit. TUI and interactive CLI.
-    Attached,
-    /// Hold until this process exits. `exec`, `goal start`, and `loop start`.
-    Process,
-    /// Hold from admission through terminal settlement. Server, Desktop, SDK.
-    Turn,
+pub enum SessionScanScope {
+    All,
+    Selected,
+    Disabled,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,22 +35,20 @@ struct HeldSession {
     _lock: FileLock,
     leases: usize,
     turns: HashSet<String>,
-    process_hold: bool,
 }
 
 #[derive(Default)]
 struct State {
     held: HashMap<String, HeldSession>,
-    open_session: Option<String>,
+    selected_session: Option<String>,
 }
 
 impl State {
     fn release_idle(&mut self, session_id: &str) {
-        if self.open_session.as_deref() != Some(session_id)
-            && self
-                .held
-                .get(session_id)
-                .is_some_and(|held| held.leases == 0 && held.turns.is_empty() && !held.process_hold)
+        if self
+            .held
+            .get(session_id)
+            .is_some_and(|held| held.leases == 0 && held.turns.is_empty())
         {
             self.held.remove(session_id);
         }
@@ -63,7 +58,7 @@ impl State {
 struct Inner {
     root: PathBuf,
     kind: SessionOwnerKind,
-    hold: SessionHold,
+    scan_scope: SessionScanScope,
     state: Mutex<State>,
 }
 
@@ -81,51 +76,34 @@ pub struct SessionLease {
 }
 
 impl SessionOwner {
-    pub fn new(root: impl Into<PathBuf>, kind: SessionOwnerKind, hold: SessionHold) -> Self {
+    pub fn new(
+        root: impl Into<PathBuf>,
+        kind: SessionOwnerKind,
+        scan_scope: SessionScanScope,
+    ) -> Self {
         Self {
             inner: Arc::new(Inner {
                 root: root.into(),
                 kind,
-                hold,
+                scan_scope,
                 state: Mutex::default(),
             }),
         }
-    }
-
-    pub fn hold(&self) -> SessionHold {
-        self.inner.hold
     }
 
     pub fn root(&self) -> &Path {
         &self.inner.root
     }
 
-    /// Retain an explicitly opened session according to the runtime policy.
-    pub fn claim_open(&self, session_id: &str) -> TalosResult<()> {
-        let mut state = self.inner.state.lock().expect("session owner lock");
-        match self.inner.hold {
-            SessionHold::Turn => {}
-            SessionHold::Process => self.acquire(&mut state, session_id)?.process_hold = true,
-            SessionHold::Attached => {
-                if let Some(other) = state.open_session.as_deref() {
-                    if other == session_id {
-                        return Ok(());
-                    }
-                    let held = &state.held[other];
-                    if held.leases > 0 || !held.turns.is_empty() {
-                        return Err(TalosError::new(
-                            ErrorCode::ActiveTurnRunning,
-                            "Finish the active turn before switching sessions.",
-                        ));
-                    }
-                }
-                self.acquire(&mut state, session_id)?;
-                if let Some(previous) = state.open_session.replace(session_id.to_owned()) {
-                    state.release_idle(&previous);
-                }
-            }
+    /// Foreground selection scopes scans without reserving the Session.
+    pub fn select_for_scan(&self, session_id: &str) {
+        if self.inner.scan_scope == SessionScanScope::Selected {
+            self.inner
+                .state
+                .lock()
+                .expect("session owner lock")
+                .selected_session = Some(session_id.to_owned());
         }
-        Ok(())
     }
 
     pub fn pin(&self, session_id: &str) -> TalosResult<SessionLease> {
@@ -135,36 +113,18 @@ impl SessionOwner {
     }
 
     pub fn background_scan_enabled(&self) -> bool {
-        self.scans_unowned()
-            || matches!(
-                (self.inner.kind, self.inner.hold),
-                (SessionOwnerKind::Tui, SessionHold::Attached)
-                    | (SessionOwnerKind::Cli, SessionHold::Process)
-            )
+        self.inner.scan_scope != SessionScanScope::Disabled
     }
 
-    fn scans_unowned(&self) -> bool {
-        matches!(
-            self.inner.kind,
-            SessionOwnerKind::Server | SessionOwnerKind::Desktop
-        )
-    }
-
-    /// The scanner can run only on an explicitly attached session for a foreground runtime.
+    /// Skip a Session outside the configured scope or in use by a peer.
     pub fn try_for_scan(&self, session_id: &str) -> TalosResult<Option<SessionLease>> {
         let mut state = self.inner.state.lock().expect("session owner lock");
-        let foreground_owner = match (self.inner.kind, self.inner.hold) {
-            (SessionOwnerKind::Tui, SessionHold::Attached) => {
-                state.open_session.as_deref() == Some(session_id)
+        match self.inner.scan_scope {
+            SessionScanScope::Disabled => return Ok(None),
+            SessionScanScope::Selected if state.selected_session.as_deref() != Some(session_id) => {
+                return Ok(None)
             }
-            (SessionOwnerKind::Cli, SessionHold::Process) => state
-                .held
-                .get(session_id)
-                .is_some_and(|held| held.process_hold),
-            _ => false,
-        };
-        if !self.scans_unowned() && !foreground_owner {
-            return Ok(None);
+            SessionScanScope::Selected | SessionScanScope::All => {}
         }
         match self.acquire(&mut state, session_id) {
             Ok(held) => {
@@ -174,6 +134,20 @@ impl SessionOwner {
             Err(error) if error.is_code(ErrorCode::SessionHeld) => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    /// Snapshot the exact Turns whose settlement is still this runtime's responsibility.
+    pub fn retained_turns(&self) -> Vec<talos_types::AgentTurnRef> {
+        let state = self.inner.state.lock().expect("session owner lock");
+        state
+            .held
+            .iter()
+            .flat_map(|(session, held)| {
+                held.turns
+                    .iter()
+                    .map(move |turn| talos_types::AgentTurnRef::new(session, turn))
+            })
+            .collect()
     }
 
     pub(crate) fn holds_turn(&self, identity: &talos_types::AgentTurnRef) -> bool {
@@ -236,7 +210,6 @@ impl SessionOwner {
                     _lock: lock,
                     leases: 0,
                     turns: HashSet::new(),
-                    process_hold: false,
                 }))
             }
         }

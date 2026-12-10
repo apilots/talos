@@ -23,6 +23,7 @@ async fn screenshots_use_owned_files_and_preserve_completed_uploads_on_later_fai
             Arc::new(StorageProjectStore::new(storage).await.unwrap()),
             BTreeMap::from([("local".into(), operator)]),
             Default::default(),
+            std::env::temp_dir().join("talos-test-uploads"),
         )
         .unwrap(),
     );

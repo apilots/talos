@@ -27,6 +27,7 @@ const SESSION_INIT_RETRY_DELAY_MS: u64 = 250;
 impl TuiApp {
     pub(crate) fn build(gateway_client: Option<Arc<dyn GatewayClient>>) -> Self {
         let mut app = Self {
+            submitted_draft: None,
             input_buffer: String::new(),
             cursor_index: 0,
             pasted_blocks: Vec::new(),
@@ -49,7 +50,6 @@ impl TuiApp {
             available_model_info: vec![],
             available_models: vec![],
             session_id: None,
-            session_read_only: false,
             connection_status: "disconnected".to_string(),
             right_panel_events: vec![],
             rendered_chat_lines: vec![],

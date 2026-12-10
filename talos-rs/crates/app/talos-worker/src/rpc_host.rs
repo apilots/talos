@@ -11,7 +11,7 @@ pub(crate) struct WorkerBoundary {
     auth: NodeAuth,
     node_id: String,
     kind: talos_error::SessionOwnerKind,
-    hold: talos_agent::SessionHold,
+    scan_scope: talos_agent::SessionScanScope,
 }
 
 /// Embedded execution boundary sharing the adapter's admission and session gates.
@@ -61,13 +61,13 @@ impl crate::TalosWorker {
     pub async fn start_local(
         &self,
         session_kind: talos_error::SessionOwnerKind,
-        session_hold: talos_agent::SessionHold,
+        scan_scope: talos_agent::SessionScanScope,
     ) -> TalosResult<(Arc<WorkerRpcHost>, NodeAuth)> {
-        self.execution_host("embedded", session_kind, session_hold, || {
+        self.execution_host("embedded", session_kind, scan_scope, || {
             AgentHarnessRpcAdapter::new("embedded".into(), self.config(), self.harnesses().to_vec())
                 .with_environment(self.environment())
                 .with_resource_binder(self.resource_binder())
-                .with_session_policy(session_kind, session_hold)
+                .with_session_policy(session_kind, scan_scope)
                 .with_registration_revocation_hook({
                     let plugins = self.plugin_manager();
                     Arc::new(move || plugins.cancel_remote_mcp_authorizations())
@@ -79,7 +79,7 @@ impl crate::TalosWorker {
         &self,
         node_id: &str,
         kind: talos_error::SessionOwnerKind,
-        hold: talos_agent::SessionHold,
+        scan_scope: talos_agent::SessionScanScope,
         build: impl FnOnce() -> AgentHarnessRpcAdapter,
     ) -> TalosResult<(Arc<WorkerRpcHost>, NodeAuth)> {
         let mut boundary = self
@@ -87,7 +87,10 @@ impl crate::TalosWorker {
             .lock()
             .expect("Worker boundary lock");
         if let Some(existing) = boundary.as_ref() {
-            if existing.node_id != node_id || existing.kind != kind || existing.hold != hold {
+            if existing.node_id != node_id
+                || existing.kind != kind
+                || existing.scan_scope != scan_scope
+            {
                 return Err(TalosError::new(
                     ErrorCode::Conflict,
                     "Worker execution entry policy is already fixed.",
@@ -101,7 +104,7 @@ impl crate::TalosWorker {
             }
             return Ok((existing.host.clone(), existing.auth.clone()));
         }
-        let adapter = build();
+        let adapter = build().with_execution_store(self.execution_store());
         let auth = NodeAuth {
             node_id: node_id.into(),
             token: format!(
@@ -120,9 +123,18 @@ impl crate::TalosWorker {
             auth: auth.clone(),
             node_id: node_id.into(),
             kind,
-            hold,
+            scan_scope,
         });
         Ok((host, auth))
+    }
+
+    pub(crate) fn retained_turns(&self) -> Vec<talos_types::AgentTurnRef> {
+        self.execution_boundary
+            .lock()
+            .expect("Worker boundary lock")
+            .as_ref()
+            .map(|boundary| boundary.host.session_owner().retained_turns())
+            .unwrap_or_default()
     }
 
     pub(crate) async fn stop_execution_host(&self) -> TalosResult<()> {
@@ -239,7 +251,7 @@ pub(crate) mod tests {
         let (first, auth) = worker
             .start_local(
                 talos_error::SessionOwnerKind::Server,
-                talos_agent::SessionHold::Turn,
+                talos_agent::SessionScanScope::All,
             )
             .await
             .unwrap();
@@ -247,7 +259,7 @@ pub(crate) mod tests {
             .clone()
             .start_local(
                 talos_error::SessionOwnerKind::Server,
-                talos_agent::SessionHold::Turn,
+                talos_agent::SessionScanScope::All,
             )
             .await
             .unwrap();
@@ -256,7 +268,7 @@ pub(crate) mod tests {
         assert!(worker
             .start_local(
                 talos_error::SessionOwnerKind::Tui,
-                talos_agent::SessionHold::Attached
+                talos_agent::SessionScanScope::Selected
             )
             .await
             .err()

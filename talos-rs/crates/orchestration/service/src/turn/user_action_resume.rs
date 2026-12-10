@@ -123,6 +123,7 @@ impl TurnService {
         _active: AgentActiveTurnRecord,
         dispatch: bool,
     ) -> TalosResult<()> {
+        let _ownership = self.pin_session(&session.id)?;
         self.observe_active_turn(&session).await?;
         if !self.execution.has_live_execution(&session.id) {
             self.recover_worker_settlements(&session.id, dispatch)
@@ -135,23 +136,12 @@ impl TurnService {
         &self,
         session: &talos_store::session::SessionRecord,
     ) -> TalosResult<()> {
-        let context = self
-            .execution
-            .sessions
-            .build_agent_session_context(session)
-            .await?;
-        self.execution.project_worker(&context).await?;
-        let state = self
-            .execution
-            .coordinator
-            .read_session_execution_state(context)
-            .await?
-            .ok_or_else(|| {
-                TalosError::new(
-                    talos_error::ErrorCode::ServiceUnavailable,
-                    "Worker execution state is unavailable.",
-                )
-            })?;
+        let state = self.refresh_worker_state(session).await?.ok_or_else(|| {
+            TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Worker execution state is unavailable.",
+            )
+        })?;
         let projected = self.canonical_active_turn(&session.id).await?;
         if projected.as_ref().map(|turn| &turn.identity) != state.active_turn.as_ref() {
             return Err(TalosError::new(

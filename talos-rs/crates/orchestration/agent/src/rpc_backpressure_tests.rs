@@ -95,7 +95,7 @@ async fn unread_progress_stream_still_interrupts_on_revocation_and_expiry() {
             })
             .unwrap();
         let identity = AgentTurnRef::new("session", "turn");
-        let (_settle, settlement) = oneshot::channel();
+        let (settle, settlement) = oneshot::channel();
         let (accepted, did_accept) = oneshot::channel();
         let execution = adapter.guard_run(
             lease.clone(),
@@ -192,6 +192,10 @@ async fn unread_progress_stream_still_interrupts_on_revocation_and_expiry() {
         tokio::time::timeout(Duration::from_secs(2), events.closed())
             .await
             .unwrap();
+        assert!(adapter.session_owner.holds_turn(&identity));
+        settle.send(Ok(finished_receipt(&identity))).unwrap();
+        adapter.drain_disconnected().await.unwrap();
+        assert!(!adapter.session_owner.holds_turn(&identity));
         assert!(adapter.active.lock().unwrap().is_empty());
         // Cancellation never fabricates a successful settlement.
         let mut stream = response.into_inner();
@@ -314,22 +318,7 @@ async fn assert_disconnected_cleanup(finished: bool) {
     let response = adapter.serve_run(Box::pin(async { Ok(()) }), lease.clone(), Ok(execution));
     did_accept.await.unwrap();
     if finished {
-        settle
-            .send(Ok(agent_protocol::AgentRunSettlement::Finished {
-                event: AgentEvent {
-                    identity: identity.clone(),
-                    sequence: 2,
-                    occurred_at: 1,
-                    payload: AgentEventPayload::TurnCompleted(
-                        talos_agent_api::AgentTurnCompleted {
-                            stop_reason: talos_agent_api::AgentStopReason::EndTurn,
-                        },
-                    ),
-                },
-                metrics: AgentRunMetrics::default(),
-                result: Ok(()),
-            }))
-            .unwrap();
+        settle.send(Ok(finished_receipt(&identity))).unwrap();
     }
     drop(response);
     tokio::task::yield_now().await;
@@ -339,6 +328,7 @@ async fn assert_disconnected_cleanup(finished: bool) {
         .await
         .unwrap();
     assert!(stopped.is_cancelled());
+    assert_eq!(adapter.session_owner.holds_turn(&identity), !finished);
     if finished {
         cleanup.unwrap();
         assert!(adapter
@@ -353,5 +343,20 @@ async fn assert_disconnected_cleanup(finished: bool) {
             .session_gate
             .authorize_active("agent", &identity, &peer)
             .unwrap());
+    }
+}
+
+fn finished_receipt(identity: &AgentTurnRef) -> agent_protocol::AgentRunSettlement {
+    agent_protocol::AgentRunSettlement::Finished {
+        event: AgentEvent {
+            identity: identity.clone(),
+            sequence: 2,
+            occurred_at: 1,
+            payload: AgentEventPayload::TurnCompleted(talos_agent_api::AgentTurnCompleted {
+                stop_reason: talos_agent_api::AgentStopReason::EndTurn,
+            }),
+        },
+        metrics: AgentRunMetrics::default(),
+        result: Ok(()),
     }
 }

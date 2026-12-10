@@ -162,6 +162,10 @@ impl AgentExecutionDriver {
         self.delivery_tasks.wait().await;
     }
 
+    pub(super) fn delivery_stop(&self) -> tokio_util::sync::CancellationToken {
+        self.remote_observation_stop.clone()
+    }
+
     pub(super) fn observation_stop(
         &self,
         execution_node_id: &str,
@@ -287,11 +291,9 @@ impl AgentExecutionDriver {
     }
 
     /// Run one Provider Session maintenance operation through the canonical
-    /// Service commit and publication path.
-    pub(crate) async fn compact(
-        &self,
-        context: AgentContext,
-    ) -> TalosResult<talos_types::talos::TokenUsage> {
+    /// Service commit and publication path. The outer result is delivery;
+    /// a delivered terminal failure still needs product settlement.
+    pub(crate) async fn compact(&self, context: AgentContext) -> TalosResult<TalosResult<()>> {
         let identity = context.identity();
         self.begin_admission(identity.clone()).await?;
         let execution = match self.coordinator.compact_session(context.clone()).await {
@@ -321,15 +323,9 @@ impl AgentExecutionDriver {
             )
         })??;
         match settlement {
-            AgentRunSettlement::Finished {
-                event,
-                metrics,
-                result,
-                ..
-            } => match event.payload {
+            AgentRunSettlement::Finished { event, result, .. } => match event.payload {
                 AgentEventPayload::TurnCompleted(_) | AgentEventPayload::TurnFailed(_) => {
-                    result?;
-                    Ok(metrics.usage)
+                    Ok(result)
                 }
                 _ => Err(TalosError::internal(
                     "Agent compaction settled with a nonterminal event",

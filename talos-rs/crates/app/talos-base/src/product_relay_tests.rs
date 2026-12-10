@@ -28,7 +28,7 @@ async fn runtime(label: &str, owner: NodeType) -> TalosApplicationRuntime {
     super::mcp_tests::save(&config);
     crate::application_runtime::build_application_runtime_with_policy(
         config,
-        &test_migrations_dir(),
+        Some(&test_migrations_dir()),
         crate::SessionOwnershipPolicy::default(),
         owner,
     )

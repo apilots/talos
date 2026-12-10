@@ -286,15 +286,12 @@ impl TuiApp {
             }
         };
         let result = match upload.submission.take().expect("image submission") {
-            ImageSubmission::Message(text) => self.submit_composed_message(text, file_ids).await,
+            ImageSubmission::Message(text) => {
+                self.submit_composed_message(text, self.selected_skills.clone(), file_ids)
+                    .await
+            }
             ImageSubmission::Automation { prompt, skills } => {
-                let result = self
-                    .send_user_message_with_skills(prompt, skills, file_ids)
-                    .await;
-                if matches!(result, Ok(true)) {
-                    self.reset_input();
-                }
-                result
+                self.submit_composed_message(prompt, skills, file_ids).await
             }
         };
         if let Err(error) = result {
