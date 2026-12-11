@@ -294,7 +294,9 @@ impl ResourceAccessService {
             offset: request.offset,
             ..SessionQuery::default()
         };
-        self.sessions.list_sessions(query).await
+        self.sessions
+            .list_sessions(query, request.include_agent_identity)
+            .await
     }
 
     pub(crate) async fn load_session(

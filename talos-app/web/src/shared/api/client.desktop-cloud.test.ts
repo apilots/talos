@@ -147,3 +147,21 @@ it("keeps bot management on Server while a registered local bot's Session and Li
   expect(invoke).toHaveBeenCalledWith("session/get", expect.objectContaining({ sessionId: "bot-session" }), expect.anything());
   expect(invoke).toHaveBeenCalledWith("file/list", expect.objectContaining({ sessionId: "bot-session" }), expect.anything());
 });
+
+it.each([false, true])("keeps Agent management and avatar files on Server with Desktop bridge %s", async bridge => {
+  const { http, invoke, scope } = desktopAccount();
+  if (!bridge) Reflect.deleteProperty(window, "talos");
+  useAppStore.getState().selectComputer(scope, "selected-personal-computer");
+  http.mockImplementation(() => Promise.resolve(Response.json({ status: "success", data: {} })));
+  const server = await getTalosClient({ service: "server" });
+  const agentRef = { nodeId: "local-uuid", agentId: "reviewer" };
+  await server.agents.read({ agentRef });
+  await server.agents.delete({ agentRef, expectedDefinitionRevision: 1 });
+  await server.files.read({ fileId: "avatar" });
+  for (const [, init] of http.mock.calls) {
+    const headers = new Headers(init?.headers);
+    expect(headers.get("x-talos-computer")).toBeNull();
+    expect(headers.get("authorization")).toBe("Bearer alice-token");
+  }
+  expect(invoke).not.toHaveBeenCalled();
+});

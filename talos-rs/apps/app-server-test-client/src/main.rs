@@ -343,6 +343,7 @@ async fn get_session_by_id(
         client,
         SessionGetRequest {
             session_id: session_id.to_string(),
+            include_agent_identity: false,
         },
     )
     .await

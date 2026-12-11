@@ -40,6 +40,11 @@ pub trait SessionStore: Send + Sync {
 
     async fn get_session_record(&self, session_id: &str) -> TalosResult<Option<SessionRecord>>;
 
+    /// Identify a Personal Agent conversation from durable observations, including retired Agents.
+    async fn is_personal_agent_conversation(&self, _record: &SessionRecord) -> TalosResult<bool> {
+        Ok(false)
+    }
+
     /// Product consumption position for retained Worker Dream execution facts.
     async fn dream_memory_cursor(
         &self,
@@ -191,6 +196,14 @@ impl DatabaseSessionStore {
 
 #[async_trait]
 impl SessionStore for DatabaseSessionStore {
+    async fn is_personal_agent_conversation(&self, record: &SessionRecord) -> TalosResult<bool> {
+        let rows = self.storage.query(
+            "SELECT 1 FROM agent_definition_observations WHERE node_id=? AND agent_id=? AND conversation_session_id=? LIMIT 1",
+            &[&record.execution_node_id, &record.agent_id, &record.id],
+        ).await?;
+        Ok(!rows.is_empty())
+    }
+
     async fn dream_memory_cursor(
         &self,
         session_id: &str,

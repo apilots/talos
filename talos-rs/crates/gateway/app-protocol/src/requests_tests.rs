@@ -320,6 +320,7 @@ fn product_scope_binds_typed_defaults_and_rejects_conflicting_targets() {
 fn product_scope_never_rebinds_session_identity() {
     let mut request = ClientRequestParams::SessionGet(SessionGetRequest {
         session_id: "saved-session".into(),
+        include_agent_identity: false,
     });
     let before = request.clone();
     request.bind_computer_target("worker-a").unwrap();
@@ -338,4 +339,33 @@ fn jsonrpc_product_scope_survives_round_trip_independently_of_credentials() {
     assert_eq!(encoded["computerId"], "computer-a");
     let decoded: crate::JsonRpcRequest = serde_json::from_value(encoded).unwrap();
     assert_eq!(decoded.computer_id.as_deref(), Some("computer-a"));
+}
+
+#[test]
+fn agent_management_preserves_public_identity_outside_product_scope() {
+    let agent_ref = json!({"nodeId":"personal-computer", "agentId":"reviewer"});
+    for (method, params) in [
+        ("agent/list", json!({"nodeId":"personal-computer"})),
+        ("agent/read", json!({"agentRef":agent_ref})),
+        (
+            "agent/create",
+            json!({"agentRef":agent_ref,"name":"Reviewer","enabled":true,"description":"","instructions":"","providerKind":"kernel","avatar":{"type":"preset","shape":"orbit","color":"blue"}}),
+        ),
+        (
+            "agent/update",
+            json!({"agentRef":agent_ref,"expectedDefinitionRevision":1,"name":"Renamed","enabled":true,"description":"","instructions":"","avatar":{"type":"preset","shape":"orbit","color":"blue"}}),
+        ),
+        (
+            "agent/delete",
+            json!({"agentRef":agent_ref,"expectedDefinitionRevision":2}),
+        ),
+    ] {
+        let mut request = ClientRequest::decode(method, Some(params)).unwrap().params;
+        assert_eq!(request.computer_target(), None, "{method}");
+        let before = request.clone();
+        request
+            .bind_computer_target_from_alias("embedded", Some("personal-computer"))
+            .unwrap();
+        assert_eq!(request, before, "{method}");
+    }
 }

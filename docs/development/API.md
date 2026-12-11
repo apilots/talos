@@ -54,10 +54,11 @@ captures above the former 256 KiB boundary.
 
 StartTurnRequest.agentId selects an exact definition together with nodeId only
 when creating a Session. Existing Sessions reject a different Agent identity.
-SessionInfo exposes its persisted agentId; Session list filtering occurs in Store.
+Session get/list responses expose agentId only when includeAgentIdentity is true.
+The flag defaults to false and is omitted from ordinary requests. Agents UI
+requests the identity explicitly. Session list filtering occurs in Store.
 The internal start-command fingerprint preserves main's existing nine-field order
-when agentId is null and appends a non-null agentId. Public payloads retain explicit
-null semantics. This does not alter ModelSelection or migrate stored receipts.
+when agentId is null and appends a non-null agentId. Unset Agent selectors are omitted for compatibility with strict older clients. This does not alter ModelSelection or migrate stored receipts.
 
 ### Personal Agent directory activity
 
@@ -67,6 +68,8 @@ reads and saves return null activity and do not read execution history. This
 is a read projection, not another persisted activity log or Worker polling API.
 
 ### Personal Agent writes and recovery
+
+Agent management is coordinated by the Server for every Computer. AgentRef keeps the public Computer identity across management calls.
 
 `agent/create` and `agent/update` return `PersonalAgentInfo` after the Worker
 definition and the Server metadata are both confirmed. Read `summary` and
@@ -87,7 +90,7 @@ Worker publishes its YAML separately from the Server's metadata transaction.
 Keep the same Computer and Agent ID when retrying a create. Retry with the
 original fields and revisions. When only the Worker write succeeded, the
 identical Worker request reuses the committed definition and the Server can
-complete its write. If the retry conflicts, use `agent/read` on the same
+complete its write. When both writes committed, an identical retry returns the existing definition and metadata without changing revisions or the fixed Session. If the retry conflicts, use `agent/read` on the same
 identity to confirm the current definition and metadata before submitting
 any new changes. An identical delete can finish retiring the catalog entry
 after the Worker definition has already been removed.

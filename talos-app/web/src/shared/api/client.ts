@@ -46,7 +46,7 @@ export type TalosWebClient = {
     | "activeTurn"
     | "history"
     | "recoverTimeline"
-  > & { get: (request: { sessionId: string }) => Promise<SessionDetail> };
+  > & { get: (request: Parameters<BrowserTalosClient["sessions"]["get"]>[0]) => Promise<SessionDetail> };
   messageQueue: Methods<
     BrowserTalosClient["messageQueue"],
     "list" | "add" | "update" | "delete" | "reorder" | "start"
@@ -136,11 +136,12 @@ export function getTalosClient(target?: string | ClientTarget): TalosWebClient |
   const bind = (client: TalosWebClient) => nodeId ? bindComputerTarget(client, nodeId) : client;
   const bridge = getDesktopBridge();
   if (clientFactory || !bridge) {
-    const client = bind(clientFactory ? clientFactory() : getServerTalosClient());
+    const server = clientFactory ? clientFactory() : getServerTalosClient();
+    const client = request?.service === "server" ? server : bind(server);
     return request ? Promise.resolve(client) : !clientFactory && target === undefined ? {
       ...client,
-      sessions: { ...client.sessions, get: async ({ sessionId }) =>
-        (await getTalosClient({ sessionId, readOnly: true })).sessions.get({ sessionId }) },
+      sessions: { ...client.sessions, get: async request =>
+        (await getTalosClient({ sessionId: request.sessionId, readOnly: true })).sessions.get(request) },
     } : client;
   }
 
@@ -178,7 +179,7 @@ export function getTalosClient(target?: string | ClientTarget): TalosWebClient |
       return response.data.nodeId;
     }, nodeId ?? undefined);
   if (request) return routing.resolve({ ...request, nodeId }).then(bind);
-  const host = { ...local, sessions: { ...local.sessions, get: ({ sessionId }: { sessionId: string }) => routing.readSession(sessionId) } };
+  const host = { ...local, sessions: { ...local.sessions, get: (request: Parameters<TalosWebClient["sessions"]["get"]>[0]) => routing.readSession(request.sessionId, request.includeAgentIdentity) } };
   const client = nodeId ? bindComputerTarget(deferProductClient(host, () => routing.resolve({ nodeId })), nodeId) : host;
-  return target === undefined ? { ...client, sessions: { ...client.sessions, get: ({ sessionId }) => routing.readSession(sessionId) } } : client;
+  return target === undefined ? { ...client, sessions: { ...client.sessions, get: request => routing.readSession(request.sessionId, request.includeAgentIdentity) } } : client;
 }

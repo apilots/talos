@@ -1,14 +1,13 @@
-//! Personal Agent management routes share typed product authorization and Worker routing.
+//! Server-coordinated Agent management preserves authoritative public identities.
 use super::{
     access::shared_actor,
     errors::{api_success, ApiError, JsonResponse},
-    product_routing::SelectedComputer,
-    product_scope::{ProductJson, ProductQuery, ScopedRequest},
     state::HttpApiState,
 };
 use axum::{
     extract::{Extension, Path, Query, State},
     routing::get,
+    Json,
 };
 use serde::Deserialize;
 use std::sync::Arc;
@@ -24,7 +23,7 @@ pub(super) fn routes() -> axum::Router<Arc<HttpApiState>> {
 async fn list(
     State(state): State<Arc<HttpApiState>>,
     Extension(identity): Extension<RequestIdentity>,
-    ProductQuery(request): ProductQuery<AgentListRequest>,
+    Query(request): Query<AgentListRequest>,
 ) -> Result<JsonResponse<AgentListResponse>, ApiError> {
     state
         .gateway
@@ -42,7 +41,6 @@ struct ReadQuery {
 async fn read(
     State(state): State<Arc<HttpApiState>>,
     Extension(identity): Extension<RequestIdentity>,
-    scope: Option<Extension<SelectedComputer>>,
     Path(agent_id): Path<String>,
     Query(query): Query<ReadQuery>,
 ) -> Result<JsonResponse<PersonalAgentInfo>, ApiError> {
@@ -51,10 +49,6 @@ async fn read(
             node_id: query.node_id,
             agent_id,
         },
-    };
-    let request = match scope {
-        Some(Extension(scope)) => request.bind(&scope).map_err(ApiError::from_talos_error)?,
-        None => request,
     };
     state
         .gateway
@@ -66,7 +60,7 @@ async fn read(
 async fn create(
     State(state): State<Arc<HttpApiState>>,
     Extension(identity): Extension<RequestIdentity>,
-    ProductJson(request): ProductJson<AgentCreateRequest>,
+    Json(request): Json<AgentCreateRequest>,
 ) -> Result<JsonResponse<PersonalAgentInfo>, ApiError> {
     state
         .gateway
@@ -79,7 +73,7 @@ async fn update(
     State(state): State<Arc<HttpApiState>>,
     Extension(identity): Extension<RequestIdentity>,
     Path(agent_id): Path<String>,
-    ProductJson(request): ProductJson<AgentUpdateRequest>,
+    Json(request): Json<AgentUpdateRequest>,
 ) -> Result<JsonResponse<PersonalAgentInfo>, ApiError> {
     require_path(&agent_id, &request.agent_ref)?;
     state
@@ -93,7 +87,7 @@ async fn delete(
     State(state): State<Arc<HttpApiState>>,
     Extension(identity): Extension<RequestIdentity>,
     Path(agent_id): Path<String>,
-    ProductJson(request): ProductJson<AgentDeleteRequest>,
+    Json(request): Json<AgentDeleteRequest>,
 ) -> Result<JsonResponse<AgentDeleteResponse>, ApiError> {
     require_path(&agent_id, &request.agent_ref)?;
     state

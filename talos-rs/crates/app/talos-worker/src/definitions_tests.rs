@@ -2,6 +2,9 @@ use super::*;
 use crate::rpc_host::tests::UnusedFiles;
 use talos_config::{Config, TalosPaths};
 
+#[path = "harness_personal_session_tests.rs"]
+mod personal_sessions;
+
 fn context() -> WorkerEnvironmentContext {
     WorkerEnvironmentContext {
         user_id: "owner".into(),

@@ -13637,6 +13637,9 @@
     "SessionGetRequest": {
       "additionalProperties": false,
       "properties": {
+        "includeAgentIdentity": {
+          "type": "boolean"
+        },
         "sessionId": {
           "type": "string"
         }
@@ -13872,7 +13875,10 @@
       "additionalProperties": false,
       "properties": {
         "agentId": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "configuredDefaultMode": {
           "$ref": "#/definitions/UserPermissionMode"
@@ -13957,7 +13963,6 @@
         }
       },
       "required": [
-        "agentId",
         "configuredDefaultMode",
         "createdAt",
         "effectiveMode",
@@ -13986,7 +13991,10 @@
       "description": "A live Session list row. Activity is derived from existing Turn facts; immutable SessionInfo and synchronized metadata remain unchanged.",
       "properties": {
         "agentId": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "configuredDefaultMode": {
           "$ref": "#/definitions/UserPermissionMode"
@@ -14075,7 +14083,6 @@
         }
       },
       "required": [
-        "agentId",
         "configuredDefaultMode",
         "createdAt",
         "effectiveMode",
@@ -14097,11 +14104,13 @@
       "additionalProperties": false,
       "properties": {
         "agentId": {
-          "default": null,
           "type": [
             "string",
             "null"
           ]
+        },
+        "includeAgentIdentity": {
+          "type": "boolean"
         },
         "limit": {
           "default": null,
@@ -14886,7 +14895,6 @@
       "description": "Request payload used by clients to start a turn in a session.",
       "properties": {
         "agentId": {
-          "default": null,
           "description": "Explicit Agent on the selected Worker when creating a Session; immutable thereafter.",
           "type": [
             "string",

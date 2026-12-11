@@ -18,6 +18,9 @@ use talos_types::{
 
 use super::CreateSessionParams;
 
+#[path = "session_compatibility_tests.rs"]
+mod compatibility_tests;
+
 fn project_record(project_id: &str, user_id: &str) -> ProjectRecord {
     ProjectRecord {
         execution_node_id: "embedded".into(),
@@ -702,7 +705,7 @@ async fn session_without_explicit_model_selection_is_rejected_without_writing() 
     }
 
     let error = service
-        .list_sessions(SessionQuery::default())
+        .list_sessions(SessionQuery::default(), false)
         .await
         .expect_err("persisted session without model selection must fail");
 

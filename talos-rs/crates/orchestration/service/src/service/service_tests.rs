@@ -57,6 +57,9 @@ pub(super) enum TestAgentExecutionMode {
 #[path = "personal_agent_catalog_tests.rs"]
 mod personal_agent_catalog_tests;
 
+#[path = "session_compatibility_tests.rs"]
+mod compatibility_tests;
+
 #[path = "first_turn_rollback_tests.rs"]
 mod first_turn_rollback_tests;
 #[path = "project_lifecycle_tests.rs"]

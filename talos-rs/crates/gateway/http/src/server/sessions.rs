@@ -24,6 +24,13 @@ pub(super) struct SessionHistoryQuery {
     limit: Option<usize>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SessionGetQuery {
+    #[serde(default)]
+    include_agent_identity: bool,
+}
+
 pub(super) async fn list_sessions_handler(
     State(state): State<Arc<HttpApiState>>,
     actor: axum::extract::Extension<RequestIdentity>,
@@ -41,10 +48,17 @@ pub(super) async fn get_session_handler(
     State(state): State<Arc<HttpApiState>>,
     actor: axum::extract::Extension<RequestIdentity>,
     Path(session_id): Path<String>,
+    Query(query): Query<SessionGetQuery>,
 ) -> Result<JsonResponse<talos_types::SessionGetResponse>, ApiError> {
     let session = state
         .gateway
-        .get_session(&shared_actor(&actor.0), SessionGetRequest { session_id })
+        .get_session(
+            &shared_actor(&actor.0),
+            SessionGetRequest {
+                session_id,
+                include_agent_identity: query.include_agent_identity,
+            },
+        )
         .await
         .map_err(ApiError::from_talos_error)?;
 

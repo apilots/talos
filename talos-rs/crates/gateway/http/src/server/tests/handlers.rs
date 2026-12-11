@@ -286,6 +286,7 @@ async fn test_get_session_handler_returns_not_found_for_unknown_session() {
             &crate::server::access::shared_actor(&test_auth()),
             talos_types::SessionGetRequest {
                 session_id: "unknown-session".to_string(),
+                include_agent_identity: false,
             },
         )
         .await
@@ -296,6 +297,7 @@ async fn test_get_session_handler_returns_not_found_for_unknown_session() {
         State(state),
         axum::extract::Extension(test_auth()),
         Path("unknown-session".to_string()),
+        Query(crate::server::sessions::SessionGetQuery::default()),
     )
     .await
     .expect_err("unknown session should return error");
@@ -319,6 +321,7 @@ async fn test_get_session_handler_returns_session_usage() {
         State(state),
         axum::extract::Extension(test_auth()),
         Path("mock-session".to_string()),
+        Query(crate::server::sessions::SessionGetQuery::default()),
     )
     .await
     .expect("known session should be returned");

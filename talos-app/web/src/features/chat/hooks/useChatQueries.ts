@@ -90,12 +90,12 @@ export function useProjectsView(nodeId?: string) {
   };
 }
 
-export function useSessionQuery(sessionId: string, enabled = true) {
+export function useSessionQuery(sessionId: string, enabled = true, { includeAgentIdentity }: { includeAgentIdentity?: boolean } = {}) {
   const connectionKey = useConnectionKey();
   const computerId = sessionRouteComputer(sessionId);
   return useQuery({
-    queryKey: chatKeys.session(connectionKey, sessionId, computerId),
-    queryFn: () => getSession(sessionId, computerId),
+    queryKey: chatKeys.session(connectionKey, sessionId, computerId, includeAgentIdentity),
+    queryFn: () => getSession(sessionId, computerId, { includeAgentIdentity }),
     select: detail => detail.session,
     enabled: Boolean(sessionId) && enabled,
   });

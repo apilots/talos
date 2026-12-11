@@ -426,11 +426,27 @@ async fn multi_round_usage_persists_the_last_request_context_through_session_get
             &actor,
             SessionGetRequest {
                 session_id: SESSION_ID.to_string(),
+                include_agent_identity: false,
             },
         )
         .await
         .expect("completed session should be readable")
         .session;
+    assert_eq!(session.agent_id, None);
+    let with_identity = gateway
+        .get_session(
+            &actor,
+            SessionGetRequest {
+                session_id: SESSION_ID.to_string(),
+                include_agent_identity: true,
+            },
+        )
+        .await
+        .unwrap()
+        .session;
+    let mut expected_with_identity = session.clone();
+    expected_with_identity.agent_id = Some(AGENT_ID.into());
+    assert_eq!(with_identity, expected_with_identity);
     assert_eq!(session.usage.tokens.total_tokens, 180);
     let context = session
         .usage

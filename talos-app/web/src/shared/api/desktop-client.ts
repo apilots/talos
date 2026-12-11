@@ -101,6 +101,7 @@ export function createDesktopTalosClient(
           projectId: query?.projectId ?? null,
           limit: query?.limit ?? null,
           offset: query?.offset ?? null,
+          ...(query?.includeAgentIdentity ? { includeAgentIdentity: true } : {}),
         }),
       get: (request: Parameters<TalosWebClient["sessions"]["get"]>[0]) =>
         client.getSession(request),

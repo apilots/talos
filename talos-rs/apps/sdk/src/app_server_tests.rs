@@ -845,3 +845,59 @@ async fn account_bootstrap_failure_or_second_unauthorized_response_never_loops()
         task.abort();
     }
 }
+
+#[tokio::test]
+async fn product_http_agent_management_uses_server_without_selected_product_scope() {
+    use axum::{http::HeaderMap, routing::post, Json, Router};
+    let router = Router::new().route(
+        "/v1/app/request",
+        post(|headers: HeaderMap, Json(params): Json<Value>| async move {
+            assert_eq!(headers["authorization"], "Bearer private-token");
+            assert!(!headers.contains_key("x-talos-computer"));
+            assert!(!headers.contains_key("x-talos-source-peer"));
+            Json(talos_types::ApiResponse::success(params))
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let mut client = AppServerClient::connect_product_http(
+        &endpoint,
+        "private-token".into(),
+        "different-selected-product".into(),
+        None,
+    )
+    .unwrap();
+    let agent_ref = serde_json::json!({"nodeId":"personal-computer", "agentId":"reviewer"});
+    for (method, params) in [
+        (
+            "agent/list",
+            serde_json::json!({"nodeId":"personal-computer"}),
+        ),
+        ("agent/read", serde_json::json!({"agentRef":agent_ref})),
+        (
+            "agent/create",
+            serde_json::json!({"agentRef":agent_ref,"name":"Reviewer","enabled":true,"description":"","instructions":"","providerKind":"kernel","avatar":{"type":"preset","shape":"orbit","color":"blue"}}),
+        ),
+        (
+            "agent/update",
+            serde_json::json!({"agentRef":agent_ref,"expectedDefinitionRevision":1,"name":"Renamed","enabled":true,"description":"","instructions":"","avatar":{"type":"preset","shape":"orbit","color":"blue"}}),
+        ),
+        (
+            "agent/delete",
+            serde_json::json!({"agentRef":agent_ref,"expectedDefinitionRevision":2}),
+        ),
+    ] {
+        let expected = serde_json::to_value(
+            talos_app_protocol::requests::ClientRequest::decode(method, Some(params.clone()))
+                .unwrap()
+                .params,
+        )
+        .unwrap();
+        assert_eq!(
+            client.request_value(method, params).await.unwrap(),
+            expected
+        );
+    }
+    task.abort();
+}

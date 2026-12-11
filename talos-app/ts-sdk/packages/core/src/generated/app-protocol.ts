@@ -63,7 +63,7 @@ export type ProfileDailyUsage = { date: string, usage: TokenUsage, usageAvailabl
 
 export type ProfileModelUsage = { modelRef: ModelRef, turnCount: number, usage: TokenUsage, usageAvailable: boolean, };
 
-export type SessionListRequest = { agentId?: string | null,
+export type SessionListRequest = { includeAgentIdentity?: boolean, agentId?: string | null,
 /**
  * Omitted or null preserves the existing target selection.
  */
@@ -74,11 +74,11 @@ export type SessionListEntry = {
  * Includes running, waiting-for-input and cancelling Turns.
  * False does not assert a successful terminal outcome.
  */
-hasActiveTurn: boolean, agentId: string, nodeId: string, id: string, sessionKind: "standard" | "talo", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode: UserPermissionMode, effectiveMode: UserPermissionMode, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
+hasActiveTurn: boolean, agentId?: string | null, nodeId: string, id: string, sessionKind: "standard" | "talo", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode: UserPermissionMode, effectiveMode: UserPermissionMode, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
 
 export type SessionListResponse = { sessions: Array<SessionListEntry>, };
 
-export type SessionGetRequest = { sessionId: string, };
+export type SessionGetRequest = { sessionId: string, includeAgentIdentity?: boolean, };
 
 export type SessionGetResponse = { session: SessionInfo, };
 
@@ -146,7 +146,7 @@ export type AgentDeleteRequest = { agentRef: AgentRef, expectedDefinitionRevisio
 
 export type AgentDeleteResponse = { agentRef: AgentRef, };
 
-export type SessionInfo = { agentId: string, nodeId: string, id: string, sessionKind: "standard" | "talo", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode: UserPermissionMode, effectiveMode: UserPermissionMode, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
+export type SessionInfo = { agentId?: string | null, nodeId: string, id: string, sessionKind: "standard" | "talo", title: string, userId: string, sourceType: SessionSourceType, sourceProvider: SessionSourceProvider, modelSelection: ModelSelection, configuredDefaultMode: UserPermissionMode, effectiveMode: UserPermissionMode, createdAt: number, lastActivity: number, messageCount: number, usage: SessionUsage, projectId: string | null, currentDirectory: string | null, pinned: boolean, };
 
 export type SessionUsage = { tokens: TokenUsage, context: ContextUsage | null, };
 

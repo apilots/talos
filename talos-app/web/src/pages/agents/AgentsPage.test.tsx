@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   session: {} as Record<string, unknown>,
   computers: { scope: "test", list: { data: {} }, nodes: [] as Array<Pick<AppProtocol.NodeInfo, "nodeId" | "available" | "lastHeartbeatAt">> },
   refetch: vi.fn(),
+  useSessionQuery: vi.fn(),
 }));
 
 vi.mock("@/features/agents", () => ({
@@ -27,7 +28,7 @@ vi.mock("@/features/agents", () => ({
   useAgentSummary: () => mocks.summary,
 }));
 vi.mock("@/features/computers", () => ({ useProductScope: () => "test", useComputers: () => mocks.computers }));
-vi.mock("@/features/chat", () => ({ useSessionQuery: () => mocks.session }));
+vi.mock("@/features/chat", () => ({ useSessionQuery: (...args: unknown[]) => { mocks.useSessionQuery(...args); return mocks.session; } }));
 vi.mock("@/pages/chat/AgentChatHome", () => ({ AgentChatHome: ({ onStarted }: { onStarted: () => void }) => <button onClick={onStarted}>Send agent message</button> }));
 vi.mock("@/pages/chat/ChatSessionPage", () => ({ ChatSessionContent: () => <div>Bound agent conversation</div> }));
 vi.mock("@/shared/api/client", () => ({ getTalosClient: vi.fn() }));
@@ -109,4 +110,12 @@ it("keeps sending available for an already-bound Session that has not been creat
   expect(cache.getQueryState(catalogKey)?.isInvalidated).toBe(true);
   expect(cache.getQueryState(summaryKey)?.isInvalidated).toBe(true);
   expect(screen.queryByText("This agent does not have a conversation yet.")).toBeNull();
+});
+
+it("requests Agent identity before accepting a bound conversation", () => {
+  mocks.summary = { data: { ...agent, conversationSessionId: "fixed-session" }, error: null, isFetching: false };
+  mocks.session = { data: { id: "fixed-session", nodeId: "worker", agentId: "reviewer" }, error: null };
+  renderPage();
+  expect(mocks.useSessionQuery).toHaveBeenCalledWith("fixed-session", true, { includeAgentIdentity: true });
+  expect(screen.getByText("Bound agent conversation")).toBeTruthy();
 });

@@ -188,7 +188,11 @@ impl SessionConfigOverridePolicy {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct SessionListRequest {
-    #[serde(default)]
+    // Opt in to Agent identities; omitted by ordinary clients for legacy response compatibility.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub include_agent_identity: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub agent_id: Option<String>,
     /// Omitted or null preserves the existing target selection.
@@ -245,7 +249,10 @@ impl SessionKind {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct SessionInfo {
-    pub agent_id: String,
+    // Persisted Agent identity when explicitly requested; omitted for legacy-compatible reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub agent_id: Option<String>,
     #[serde(rename = "nodeId")]
     #[ts(rename = "nodeId")]
     pub node_id: String,
@@ -277,11 +284,15 @@ pub struct SessionInfo {
     pub pinned: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(rename_all = "camelCase")]
 pub struct SessionGetRequest {
     pub session_id: String,
+    // Opt in to the persisted Agent identity in this response.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub include_agent_identity: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema, TS)]
@@ -664,3 +675,7 @@ pub enum SessionTreeIdentity {
         path: crate::AgentPath,
     },
 }
+
+#[cfg(test)]
+#[path = "session_compatibility_tests.rs"]
+mod compatibility_tests;

@@ -332,9 +332,27 @@ impl TalosService {
     }
 
     pub async fn get_session(&self, actor: &Actor, session_id: &str) -> ServiceResult<SessionInfo> {
-        let record = self.access.load_session(actor, session_id).await?;
-        self.session_for_client(actor, self.sessions.session_info(&record).await?)
-            .await
+        self.get_session_with_options(
+            actor,
+            talos_types::SessionGetRequest {
+                session_id: session_id.to_owned(),
+                include_agent_identity: false,
+            },
+        )
+        .await
+    }
+
+    pub async fn get_session_with_options(
+        &self,
+        actor: &Actor,
+        request: talos_types::SessionGetRequest,
+    ) -> ServiceResult<SessionInfo> {
+        let record = self.access.load_session(actor, &request.session_id).await?;
+        let mut info = self.sessions.session_info(&record).await?;
+        if request.include_agent_identity {
+            info.agent_id = Some(record.agent_id);
+        }
+        self.session_for_client(actor, info).await
     }
 
     pub async fn get_session_history(

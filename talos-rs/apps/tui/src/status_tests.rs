@@ -12,7 +12,7 @@ use crate::TuiApp;
 
 fn session_info() -> SessionInfo {
     SessionInfo {
-        agent_id: "default".into(),
+        agent_id: None,
         session_kind: talos_types::SessionKind::Standard,
         node_id: "embedded".into(),
         id: "sess-status".to_string(),

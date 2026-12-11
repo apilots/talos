@@ -14,6 +14,9 @@ use talos_storage::{Row, SqliteStorage, Storage};
 use talos_types::talos::{SessionSourceProvider, SessionSourceType, TokenUsage};
 use talos_types::{ModelRef, ModelSelection, SessionConf, DEFAULT_SESSION_TITLE};
 
+#[path = "personal_agent_compatibility_tests.rs"]
+mod personal_agent_compatibility_tests;
+
 fn record(
     id: &str,
     user_id: &str,

@@ -437,10 +437,10 @@ export class AppServerClient {
   });
   agents = {
     list: (request: AppProtocol.AgentListRequest = {}): Promise<AppProtocol.AgentListResponse> => this.transport.request("agent/list",request),
-    read: (request: AppProtocol.AgentReadRequest): Promise<AppProtocol.PersonalAgentInfo> => this.transport.request("agent/read",request, { computerId: request.agentRef.nodeId }),
-    create: (request: AppProtocol.AgentCreateRequest): Promise<AppProtocol.PersonalAgentInfo> => this.transport.request("agent/create",request, { computerId: request.agentRef.nodeId }),
-    update: (request: AppProtocol.AgentUpdateRequest): Promise<AppProtocol.PersonalAgentInfo> => this.transport.request("agent/update",request, { computerId: request.agentRef.nodeId }),
-    delete: (request: AppProtocol.AgentDeleteRequest): Promise<AppProtocol.AgentDeleteResponse> => this.transport.request("agent/delete",request, { computerId: request.agentRef.nodeId }),
+    read: (request: AppProtocol.AgentReadRequest): Promise<AppProtocol.PersonalAgentInfo> => this.transport.request("agent/read",request),
+    create: (request: AppProtocol.AgentCreateRequest): Promise<AppProtocol.PersonalAgentInfo> => this.transport.request("agent/create",request),
+    update: (request: AppProtocol.AgentUpdateRequest): Promise<AppProtocol.PersonalAgentInfo> => this.transport.request("agent/update",request),
+    delete: (request: AppProtocol.AgentDeleteRequest): Promise<AppProtocol.AgentDeleteResponse> => this.transport.request("agent/delete",request),
   };
 
   computers = {

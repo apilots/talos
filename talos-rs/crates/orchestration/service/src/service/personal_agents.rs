@@ -105,9 +105,35 @@ impl TalosService {
         let (_admission, _inventory, environment) = self
             .active_agent_environment(actor, &request.agent_ref.node_id, &local.node_id)
             .await?;
-        self.check_agent_metadata_revision(actor, &local, /*expected_metadata_revision*/ None)
-            .await?;
         let catalog = self.agent_metadata_store()?;
+        if let Some(record) = catalog.read(&actor.user_id, &local).await? {
+            let definition = environment
+                .read_agent_definition(
+                    crate::access::worker_environment_context(actor),
+                    AgentDefinitionReadParams {
+                        agent_id: local.agent_id.clone(),
+                    },
+                )
+                .await?;
+            if definition.name == request.name.trim()
+                && definition.enabled == request.enabled
+                && definition.description == request.description
+                && definition.instructions == request.instructions
+                && definition.provider_kind == request.provider_kind
+                && record.metadata.avatar == request.avatar
+                && record.metadata.model_selection == request.model_selection
+            {
+                return Ok(agent_info(
+                    request.agent_ref,
+                    definition,
+                    Some(record.metadata),
+                ));
+            }
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Agent already exists with different settings.",
+            ));
+        }
         let claim = catalog.reserve_name(&local, &request.name).await?;
         let result = environment
             .create_agent_definition(

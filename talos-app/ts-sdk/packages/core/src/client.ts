@@ -405,9 +405,12 @@ export class TalosClient {
 
   sessions = {
     list: (query?: SessionListRequest): Promise<SessionListResponse> =>
-      this.http.request<SessionListResponse>(this.urlWithQuery("/v1/sessions", query)),
+      this.http.request<SessionListResponse>(this.urlWithQuery("/v1/sessions", query && {
+        ...query, includeAgentIdentity: query.includeAgentIdentity || undefined,
+      })),
     get: (request: SessionGetRequest): Promise<SessionGetResponse> =>
-      this.http.request<SessionGetResponse>(this.url(`/v1/sessions/${request.sessionId}`)),
+      this.http.request<SessionGetResponse>(this.urlWithQuery(`/v1/sessions/${request.sessionId}`,
+        request.includeAgentIdentity ? { includeAgentIdentity: true } : undefined)),
     getById: (sessionId: string): Promise<SessionGetResponse> =>
       this.sessions.get({ sessionId }),
     patch: (request: SessionPatchRequest): Promise<SessionUpdateResponse> =>
@@ -529,20 +532,20 @@ export class TalosClient {
       return root.http.request(url, signal ? { signal } : undefined);
     },
     read: (request: TrajectoryAPI.AgentReadRequest): Promise<TrajectoryAPI.PersonalAgentInfo> => {
-      const scoped = this.forComputer(request.agentRef.nodeId);
-      return scoped.http.request(scoped.url(`/v1/agents/${encodeURIComponent(request.agentRef.agentId)}?nodeId=${encodeURIComponent(request.agentRef.nodeId)}`));
+      const root = this.routeRoot ?? this;
+      return root.http.request(root.url(`/v1/agents/${encodeURIComponent(request.agentRef.agentId)}?nodeId=${encodeURIComponent(request.agentRef.nodeId)}`));
     },
     create: (request: TrajectoryAPI.AgentCreateRequest): Promise<TrajectoryAPI.PersonalAgentInfo> => {
-      const scoped = this.forComputer(request.agentRef.nodeId);
-      return scoped.http.request(scoped.url(`/v1/agents`), { method: "POST", body: JSON.stringify(request) });
+      const root = this.routeRoot ?? this;
+      return root.http.request(root.url(`/v1/agents`), { method: "POST", body: JSON.stringify(request) });
     },
     update: (request: TrajectoryAPI.AgentUpdateRequest): Promise<TrajectoryAPI.PersonalAgentInfo> => {
-      const scoped = this.forComputer(request.agentRef.nodeId);
-      return scoped.http.request(scoped.url(`/v1/agents/${encodeURIComponent(request.agentRef.agentId)}`), { method: "PUT", body: JSON.stringify(request) });
+      const root = this.routeRoot ?? this;
+      return root.http.request(root.url(`/v1/agents/${encodeURIComponent(request.agentRef.agentId)}`), { method: "PUT", body: JSON.stringify(request) });
     },
     delete: (request: TrajectoryAPI.AgentDeleteRequest): Promise<TrajectoryAPI.AgentDeleteResponse> => {
-      const scoped = this.forComputer(request.agentRef.nodeId);
-      return scoped.http.request(scoped.url(`/v1/agents/${encodeURIComponent(request.agentRef.agentId)}`), { method: "DELETE", body: JSON.stringify(request) });
+      const root = this.routeRoot ?? this;
+      return root.http.request(root.url(`/v1/agents/${encodeURIComponent(request.agentRef.agentId)}`), { method: "DELETE", body: JSON.stringify(request) });
     },
   };
 

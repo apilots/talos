@@ -848,6 +848,7 @@ async fn retained_metadata_and_identity_do_not_wait_for_registration_retirement(
             .list_sessions(
                 &actor,
                 talos_types::SessionListRequest {
+                    include_agent_identity: false,
                     agent_id: None,
                     node_id: Some("embedded".into()),
                     limit: None,

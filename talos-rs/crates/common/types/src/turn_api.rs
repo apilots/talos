@@ -45,7 +45,7 @@ pub enum GitPlacement {
 #[ts(rename_all = "camelCase")]
 pub struct StartTurnRequest {
     /// Explicit Agent on the selected Worker when creating a Session; immutable thereafter.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]
     pub agent_id: Option<String>,
     /// Omitted or null preserves the existing target selection.

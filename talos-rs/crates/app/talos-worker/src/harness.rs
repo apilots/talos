@@ -97,7 +97,50 @@ impl WorkerHarness {
     }
 
     async fn resolve_context(&self, context: &mut AgentContext) -> talos_error::TalosResult<()> {
-        context.session = self.resolve_session(context.session.clone()).await?;
+        let personal_agent = self
+            .definition
+            .read()
+            .expect("Worker definition lock")
+            .conversation_session_id
+            .is_some();
+        context.session = match &context.tree_identity {
+            talos_types::SessionTreeIdentity::Subagent {
+                parent,
+                tree_root_session_id,
+                ..
+            } if personal_agent => {
+                // Service owns tree identity; children inherit the admitted parent's binding.
+                if context.session.session_id == *tree_root_session_id
+                    || context.session.session_id == parent.session_id
+                {
+                    return Err(talos_error::TalosError::authorization_denied());
+                }
+                let scope = if let Some(saved) = self.saved_session(&context.session).await? {
+                    saved
+                } else {
+                    let parent_scope = AgentSessionContext {
+                        session_id: parent.session_id.clone(),
+                        ..context.session.clone()
+                    };
+                    self.saved_session(&parent_scope)
+                        .await?
+                        .ok_or_else(talos_error::TalosError::authorization_denied)?
+                };
+                if scope
+                    .definition
+                    .as_ref()
+                    .and_then(|definition| definition.conversation_session_id.as_ref())
+                    != Some(tree_root_session_id)
+                {
+                    return Err(talos_error::TalosError::authorization_denied());
+                }
+                AgentSessionContext {
+                    session_id: context.session.session_id.clone(),
+                    ..scope
+                }
+            }
+            _ => self.resolve_session(context.session.clone()).await?,
+        };
         if context
             .session
             .definition
@@ -136,6 +179,17 @@ impl AgentHarness for WorkerHarness {
         session: AgentSessionContext,
     ) -> AgentFuture<'_, AgentResult<Option<SessionExecutionState>>> {
         Box::pin(async move {
+            let unadmitted_personal_child = self
+                .definition
+                .read()
+                .expect("Worker definition lock")
+                .conversation_session_id
+                .as_deref()
+                .is_some_and(|root| root != session.session_id);
+            if unadmitted_personal_child && self.saved_session(&session).await?.is_none() {
+                // This read-only port has no tree identity. Absence does not authorize admission.
+                return Ok(None);
+            }
             let session = self.resolve_session(session).await?;
             self.execution.read_session_execution_state(session).await
         })

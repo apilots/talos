@@ -62,8 +62,9 @@ export async function listSessions(nodeId?: string) {
   return response.sessions;
 }
 
-export async function getSession(sessionId: string, computerId?: string) {
-  return (await getTalosClient(computerId ? { nodeId: computerId, readOnly: true } : { sessionId, readOnly: true })).sessions.get({ sessionId });
+export async function getSession(sessionId: string, computerId?: string, options: Pick<AppProtocol.SessionGetRequest, "includeAgentIdentity"> = {}) {
+  return (await getTalosClient(computerId ? { nodeId: computerId, readOnly: true } : { sessionId, readOnly: true }))
+    .sessions.get({ sessionId, ...(options.includeAgentIdentity ? { includeAgentIdentity: true } : {}) });
 }
 
 export function generateSessionId() {

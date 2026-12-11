@@ -122,7 +122,7 @@ impl SessionService {
             .user_permission_mode
             .unwrap_or(configured_default_mode);
         Ok(SessionInfo {
-            agent_id: record.agent_id.clone(),
+            agent_id: None,
             session_kind: record.session_kind,
             node_id: record.execution_node_id.clone(),
             id: record.id.clone(),
@@ -325,12 +325,20 @@ impl SessionService {
         self.session_store.active_session_ids(session_ids).await
     }
 
-    pub(crate) async fn list_sessions(&self, query: SessionQuery) -> TalosResult<Vec<SessionInfo>> {
+    pub(crate) async fn list_sessions(
+        &self,
+        query: SessionQuery,
+        include_agent_identity: bool,
+    ) -> TalosResult<Vec<SessionInfo>> {
         let records = self.session_store.list_session_records(&query).await?;
         let mut sessions = Vec::with_capacity(records.len());
         for record in &records {
             self.validate_persisted_model_selection(record).await?;
-            sessions.push(self.session_info(record).await?);
+            let mut info = self.session_info(record).await?;
+            if include_agent_identity {
+                info.agent_id = Some(record.agent_id.clone());
+            }
+            sessions.push(info);
         }
         Ok(sessions)
     }
@@ -571,6 +579,16 @@ impl SessionService {
     ) -> TalosResult<SessionPatch> {
         if let Some(OptionalCurrentDirectoryPatch::Set { path }) = patch.current_directory.as_ref()
         {
+            if self
+                .session_store
+                .is_personal_agent_conversation(record)
+                .await?
+            {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Personal Agent conversations do not bind a project directory.",
+                ));
+            }
             patch.current_directory = self
                 .normalize_current_directory(
                     &record.execution_node_id,
