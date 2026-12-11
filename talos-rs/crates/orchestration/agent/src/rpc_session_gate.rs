@@ -159,6 +159,43 @@ impl SessionGate {
         Ok(marker.cleanup_confirmed && !state.reservations.contains_key(&identity.session_id))
     }
 
+    /// The caller has the OS Session lock. Reserve the exact stale marker so
+    /// another operation in this process cannot admit or resume it during repair.
+    pub(super) fn reserve_orphan(
+        &self,
+        context: &AgentSessionContext,
+        observed: &SessionExecutionState,
+        identity: &AgentTurnRef,
+        owner: &crate::SessionOwner,
+    ) -> TalosResult<Option<Reservation>> {
+        let mut state = self.state.lock().expect("Worker Session gate lock");
+        if state.configuration_reserved
+            || state.reservations.contains_key(&context.session_id)
+            || owner.holds_turn(identity)
+        {
+            return Ok(None);
+        }
+        let Some(marker) = self.load(&state, &context.session_id)? else {
+            return Ok(None);
+        };
+        binding(&marker, context)?;
+        if marker.active.as_ref() != Some(identity)
+            || observed.coordinator_id.as_deref() != Some(&marker.coordinator_id)
+            || observed.history_cursor != marker.history_cursor
+        {
+            return Ok(None);
+        }
+        state
+            .reservations
+            .insert(context.session_id.clone(), marker);
+        Ok(Some(Reservation {
+            gate: self.clone(),
+            session_id: Some(context.session_id.clone()),
+            consumed: true,
+            previous_marker: None,
+        }))
+    }
+
     /// The caller holds the Worker session lease. Reconcile only the marker
     /// authorized for this coordinator and exact Turn.
     pub(super) fn confirm_orphan_cleanup(
@@ -398,24 +435,54 @@ impl SessionGate {
         self.save(&context.session_id, &marker)
     }
 
-    pub(super) fn sync_idle_snapshot(
+    /// The caller holds the cross-process lease. A second operation on this
+    /// runtime can still race the journal read: only update the observed marker.
+    pub(super) fn reconcile_idle_journal(
         &self,
         context: &AgentSessionContext,
-        history_cursor: SessionHistoryCursor,
+        observed: &SessionExecutionState,
+        cursor: &SessionHistoryCursor,
+        owner: &crate::SessionOwner,
     ) -> TalosResult<()> {
         let state = self.state.lock().expect("Worker Session gate lock");
         if state.reservations.contains_key(&context.session_id) {
-            return Err(busy());
+            return Ok(());
         }
         let Some(mut marker) = self.load(&state, &context.session_id)? else {
             return Ok(());
         };
         binding(&marker, context)?;
-        if marker.active.is_some() || !marker.cleanup_confirmed {
-            return Err(conflict());
+        if marker.active != observed.active_turn
+            || marker.history_cursor != observed.history_cursor
+            || Some(marker.coordinator_id.as_str()) != observed.coordinator_id.as_deref()
+        {
+            return Ok(());
         }
-        marker.history_cursor = history_cursor;
-        self.save(&context.session_id, &marker)
+        if let Some(identity) = &marker.active {
+            // A terminal journal event alone cannot confirm local Provider cleanup.
+            if !marker.cleanup_confirmed && owner.holds_turn(identity) {
+                return Ok(());
+            }
+            if cursor.completed_turn_id.as_deref() == Some(&identity.turn_id) {
+                if cursor.history_generation != marker.history_cursor.history_generation
+                    || cursor.completed_event_sequence == 0
+                {
+                    return Err(conflict());
+                }
+            } else if *cursor != marker.history_cursor || owner.holds_turn(identity) {
+                return Ok(());
+            }
+        } else if !marker.cleanup_confirmed || marker.history_cursor == *cursor {
+            return Ok(());
+        }
+        let previous = marker.active.take();
+        marker.cleanup_confirmed = true;
+        marker.history_cursor = cursor.clone();
+        self.save(&context.session_id, &marker)?;
+        if let Some(identity) = previous {
+            owner.release_turn(&identity);
+        }
+        Ok(())
     }
 
     pub(super) fn reset_cursor(

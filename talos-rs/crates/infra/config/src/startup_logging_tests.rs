@@ -8,7 +8,7 @@ fn startup_logging_keeps_early_settings_and_the_stable_default_file() {
     fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
     fs::write(
         &paths.config_file,
-        "logging:\n  level: debug\n  format: json\n  stdout: true\n",
+        "logging:\n  level: debug\n  format: json\n  stdout: true\n  upstream_request_id: false\n",
     )
     .unwrap();
     let (config, timezone, warning) = startup_logging_config(
@@ -22,6 +22,7 @@ fn startup_logging_keeps_early_settings_and_the_stable_default_file() {
     assert_eq!(config.format, "json");
     assert_eq!(config.file.as_deref(), paths.log_file.to_str());
     assert!(config.stdout);
+    assert!(!config.upstream_request_id);
 }
 
 #[test]
@@ -84,6 +85,7 @@ fn startup_and_full_loader_share_dotenv_and_process_placeholder_resolution() {
         serde_yaml::from_str(&fs::read_to_string(&template).unwrap()).unwrap();
     value["timezone"] = "${TALOS_FIX55_STARTUP_TIMEZONE}".into();
     value["logging"]["level"] = "${TALOS_FIX55_STARTUP_LEVEL}".into();
+    value["logging"]["upstream_request_id"] = false.into();
     fs::write(&paths.config_file, serde_yaml::to_string(&value).unwrap()).unwrap();
     let (logging, timezone, warning) = startup_logging_config(
         &paths,
@@ -95,6 +97,11 @@ fn startup_and_full_loader_share_dotenv_and_process_placeholder_resolution() {
     assert_eq!(timezone, full.timezone);
     assert_eq!(timezone, "America/New_York");
     assert_eq!(logging.level, full.logging.level);
+    assert_eq!(
+        logging.upstream_request_id,
+        full.logging.upstream_request_id
+    );
+    assert!(!full.logging.upstream_request_id);
     assert_eq!(logging.level, "debug");
     let process_env = RuntimeEnv::load_from_iter(
         &paths.env_file,

@@ -383,7 +383,7 @@ print(json.dumps({'commit':source['commit'],'lockSha256':metadata['lockSha256'],
     require(result['commit']==expected['commit'],'Worker did not use the pinned official source')
     return result
 
-def run(plugin_packages_only=False):
+def run(plugin_packages_only=False, desktop_failure=False):
     import yaml
     mock = ThreadingHTTPServer(('0.0.0.0', 0), Fixture)
     print('FIXTURE_PORT', mock.server_port, flush=True)
@@ -451,6 +451,10 @@ HTTPServer(('127.0.0.1',18080),H).serve_forever()
             'python3 /home/talos/.talos/conf/website.py & exec /opt/talos/bin/talos-worker']
         subprocess.run(worker_command,check=True,capture_output=True)
         wait(lambda: data(http(url + '/v1/computers/' + node)).get('available'), 'Outbound Worker registration')
+        if desktop_failure:
+            from desktop_without_chromium import desktop_without_chromium
+            desktop_without_chromium(url, node, name, http, data, wait, REPORT)
+            return
         if plugin_packages_only:
             from plugin_cli import remote_packages
             remote_packages(node, name, remote_cli_environment(document, node, name), REPORT)
@@ -641,4 +645,5 @@ def stop(process):
 
 
 if __name__ == '__main__':
-    run(plugin_packages_only=sys.argv[1:] == ['--plugin-packages-only'])
+    run(plugin_packages_only=sys.argv[1:] == ['--plugin-packages-only'],
+        desktop_failure=sys.argv[1:] == ['--desktop-without-chromium'])

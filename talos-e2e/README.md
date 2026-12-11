@@ -94,6 +94,21 @@ python3 -m unittest discover -s talos-e2e/tests -p '*_test.py' -v
 
 Python3.9+ is required for discovery. `--help` requires only Bash.
 
+## Local-only Docker Worker lifecycle check
+
+On Linux, use a disposable Docker daemon and a locally installed Talos Worker
+fixture image. Do not run this against a shared or production daemon: it creates
+and removes test containers and volumes.
+
+```bash
+TALO_TEST_DOCKER_SOCKET=/path/to/disposable/docker.sock \
+TALO_TEST_WORKER_IMAGE=talos-worker-fixture:local \
+  just test -p talos-worker-runtime --test docker_lifecycle --run-ignored only \
+    -E 'test(managed_lifecycle_preserves_home_and_rejects_conflicts)'
+```
+
+This case remains opt-in and is not part of default PR CI.
+
 ## Scenario ownership
 
 | Groups | Scope |

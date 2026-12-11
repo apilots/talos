@@ -287,7 +287,7 @@ async fn checkout_notices_do_not_claim_to_create_a_branch() {
 #[tokio::test]
 async fn snapshot_and_list_reads_do_not_wait_for_the_mutation_guard() {
     let f = Fixture::new().await;
-    let _guard = f.owner.execution_guard().await;
+    let _guard = f.owner.execution_guard().await.unwrap();
     for command in [WorktreeCommand::Read, WorktreeCommand::List] {
         tokio::time::timeout(
             std::time::Duration::from_secs(1),
@@ -312,7 +312,7 @@ async fn snapshots_do_not_revalidate_git_registration_but_open_boundaries_do() {
     )
     .await
     .unwrap();
-    let _guard = f.owner.execution_guard().await;
+    let _guard = f.owner.execution_guard().await.unwrap();
     let (snapshot, _) = execute(&f.owner, f.request("first", WorktreeCommand::Read))
         .await
         .unwrap();
@@ -326,4 +326,116 @@ async fn snapshots_do_not_revalidate_git_registration_but_open_boundaries_do() {
             .await
             .is_err()
     );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn peer_cannot_claim_checkout_between_removal_check_and_git_remove() {
+    use std::{os::unix::fs::PermissionsExt, time::Duration};
+    const PEER_ROOT: &str = "TALOS_TEST_WORKTREE_REMOVAL_ROOT";
+    if let Some(root) = std::env::var_os(PEER_ROOT).map(PathBuf::from) {
+        let store = WorkerExecutionStore::open_current(&root.join("worker.sqlite"))
+            .await
+            .unwrap();
+        let owner = WorkerWorktreeService::new(Arc::new(store), root.join(".talos"));
+        execute(
+            &owner,
+            WorktreeRequest {
+                session_id: "remover".into(),
+                operation_id: "remove".into(),
+                directory: Some(root.join("repo")),
+                caller: None,
+                command: WorktreeCommand::Remove {
+                    checkout: root.join("checkout"),
+                    delete_branch: false,
+                },
+            },
+        )
+        .await
+        .unwrap();
+        return;
+    }
+
+    let f = Fixture::new().await;
+    let root = f.repository.parent().unwrap();
+    let checkout = root.join("checkout");
+    git(
+        &f.repository,
+        &["worktree", "add", "--detach", checkout.to_str().unwrap()],
+    )
+    .await
+    .unwrap();
+    // Stop only the other process's final Git command, after Talos checked ownership.
+    let shim = root.join("git");
+    std::fs::write(
+        &shim,
+        r#"#!/bin/sh
+case " $* " in *" worktree remove "*)
+    touch "$TALOS_TEST_WORKTREE_REMOVAL_ROOT/checked"
+    remaining=500
+    while [ ! -f "$TALOS_TEST_WORKTREE_REMOVAL_ROOT/release" ]; do
+        [ "$remaining" -gt 0 ] || exit 1
+        sleep 0.02
+        remaining=$((remaining - 1))
+    done ;;
+esac
+PATH="$ORIGINAL_GIT_PATH" exec git "$@"
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let mut remover = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            std::thread::current().name().unwrap(),
+            "--nocapture",
+        ])
+        .env(PEER_ROOT, root)
+        .env("ORIGINAL_GIT_PATH", &path)
+        .env(
+            "PATH",
+            std::env::join_paths(
+                std::iter::once(root.to_owned()).chain(std::env::split_paths(&path)),
+            )
+            .unwrap(),
+        )
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while !root.join("checked").exists() {
+            assert!(
+                remover.try_wait().unwrap().is_none(),
+                "peer exited before Git remove"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let bind = execute(
+        &f.owner,
+        f.request(
+            "adopter",
+            WorktreeCommand::Place {
+                placement: GitPlacement::BindWorktree {
+                    checkout: checkout.clone(),
+                },
+            },
+        ),
+    );
+    tokio::pin!(bind);
+    // Give the contender an opportunity to finish inside the old check/use gap.
+    let early = tokio::time::timeout(Duration::from_secs(1), &mut bind).await;
+    std::fs::write(root.join("release"), b"").unwrap();
+    assert!(remover.wait().await.unwrap().success());
+    let result = match early {
+        Ok(result) => result,
+        Err(_) => bind.await,
+    };
+    assert!(!checkout.exists());
+    assert!(result
+        .expect_err("a peer successfully claimed the checkout that Git removed")
+        .is_code(ErrorCode::ResourceNotFound));
 }

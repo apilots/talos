@@ -20,6 +20,13 @@ pub struct RuntimeResourcesReport {
 }
 
 pub(crate) fn prepare_before_config_load() -> TalosResult<BeforeConfigLoadReport> {
+    use talos_fs::FileSystem;
+    // This also covers standalone Worker startup, which prepares the same template.
+    let _guard = talos_fs::std_fs().with_file_lock(
+        &talos_config::TalosPaths::resolve()
+            .conf_dir
+            .join("config-preparation.lock"),
+    )?;
     prepare_before_config_load_with_explicit_config(std::env::var_os(TALOS_CONFIG_ENV).is_some())
 }
 

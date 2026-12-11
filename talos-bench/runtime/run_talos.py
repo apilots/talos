@@ -140,7 +140,37 @@ def capture_answer(destination, logs):
     destination.write_bytes(stdout)
 
 
+def scrub_durable_request_ids(logs):
+    """Strip legacy request IDs from the shareable native log copy."""
+    for path in (logs / "provider-logs").glob("talos*.log*"):
+        if not path.is_file() or path.is_symlink():
+            continue
+        lines = path.read_text(errors="replace").splitlines(keepends=True)
+        clean = []
+        for line in lines:
+            if "upstream_request_id" not in line:
+                clean.append(line)
+                continue
+            try:
+                event = json.loads(line)
+            except ValueError:
+                # A forced stop can leave a partial record; don't export a partial ID.
+                continue
+            fields = event.get("fields") if isinstance(event, dict) else None
+            if isinstance(fields, dict):
+                fields.pop("upstream_request_id", None)
+                if isinstance(fields.get("context"), str):
+                    fields["context"] = re.sub(r"\bupstream_request_id=[A-Za-z0-9_.-]+",
+                                               "upstream_request_id=[omitted]", fields["context"])
+            clean.append(json.dumps(event) + "\n")
+        if clean != lines:
+            temporary = path.with_name("." + path.name + ".redacted")
+            temporary.write_text("".join(clean))
+            temporary.replace(path)
+
+
 def capture_provider_http_failures(home, logs):
+    scrub_durable_request_ids(logs)
     failures = []
     failure_phases = {"transport_failure": "send",
                       "response_body_failure": "body", "stream_failure": "stream"}
@@ -194,7 +224,7 @@ def capture_provider_http_failures(home, logs):
                 status, will_retry = fields.get("http_status"), fields.get("will_retry")
                 if type(status) is not int or not 100 <= status <= 599 or type(will_retry) is not bool:
                     continue
-                if will_retry and (attempt >= maximum or status not in (502, 503, 504)):
+                if will_retry and (attempt >= maximum or status not in (429, 500, 502, 503, 504, 529)):
                     continue
                 record.update(http_status=status, will_retry=will_retry)
             elif event_type in failure_phases:
@@ -213,9 +243,6 @@ def capture_provider_http_failures(home, logs):
                     record[name] = fields[name]
             if type(fields.get("is_connect")) is bool:
                 record["is_connect"] = fields["is_connect"]
-            request_id = fields.get("upstream_request_id")
-            if isinstance(request_id, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", request_id):
-                record["upstream_request_id"] = request_id
             failures.append((recorded_at, record))
     failures = [record for _, record in sorted(failures, key=lambda item: item[0])]
     (logs / "provider-http-failures.json").write_text(json.dumps(failures, indent=2) + "\n")
@@ -289,7 +316,10 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
                     },
                 },
                 "llm": llm,
-                "logging": {"level": "warn", "format": "json", "stdout": False},
+                "logging": {
+                    "level": "warn", "format": "json", "stdout": False,
+                    "upstream_request_id": False,
+                },
             }))
         environment = dict(os.environ, TALOS_HOME=home, TALOS_CONFIG=str(config),
                            TALOS_TUI_NO_BROWSER="1")

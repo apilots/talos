@@ -28,14 +28,18 @@ impl WorkerExecutionStore {
         };
         let mut reducer = if let (Some(offset), Some(bytes)) = (offset, bytes) {
             let id = identity.session_id.clone();
-            let log = self.turn_log.clone();
-            let mut baseline = tokio::task::spawn_blocking(move || {
-                log.read::<AgentRunCheckpoint>(&id, generation, &[RecordRange { offset, bytes }])
-            })
-            .await
-            .map_err(|error| {
-                TalosError::internal_with_source("Read Worker checkpoint baseline.", error)
-            })??;
+            let mut baseline = self
+                .spawn_log_task(move |log| {
+                    log.read::<AgentRunCheckpoint>(
+                        &id,
+                        generation,
+                        &[RecordRange { offset, bytes }],
+                    )
+                })
+                .await
+                .map_err(|error| {
+                    TalosError::internal_with_source("Read Worker checkpoint baseline.", error)
+                })??;
             AgentEventReducer::from_checkpoint(
                 identity.clone(),
                 baseline.pop().ok_or_else(missing_record)?,

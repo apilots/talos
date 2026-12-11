@@ -348,6 +348,7 @@ fn managed_profiles_preserve_complete_valid_operator_config() {
             let template_path = repo_root.join("conf").join(profile);
             let mut config: Config =
                 serde_yaml::from_value(read_yaml_file(&template_path).unwrap()).unwrap();
+            config.logging.upstream_request_id = false;
             config.workspaces = crate::WorkspaceConfig {
                 default_workspace_id: "research".into(),
                 definitions: vec![crate::WorkspaceDefinition::new(
@@ -1055,4 +1056,40 @@ fn managed_profiles_preserve_valid_operator_owned_deepseek_aliases() {
             validate_config_value(&actual, &RuntimeEnv::default()).unwrap();
         }
     }
+}
+
+#[test]
+fn upgrade_defaults_and_preserves_provider_tls_policy() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = TalosPaths::from_home(dir.path().join("home"));
+    let template = write_template(dir.path());
+    let mut saved = template_yaml();
+    remove_path_for_test(&mut saved, &["llm", "openai", "tls_insecure_skip_verify"]);
+    set_path_for_test(
+        &mut saved,
+        &["llm", "anthropic", "tls_insecure_skip_verify"],
+        YamlValue::Bool(true),
+    );
+    let custom = serde_yaml::from_str("gateway:\n  name: Gateway\n  protocol: chat\n  base_url: https://example.com/v1\n  tls_insecure_skip_verify: true\n  models: [{id: model}]\nlegacy:\n  name: Legacy\n  protocol: chat\n  base_url: https://example.com/v1\n  models: [{id: model}]\n").unwrap();
+    set_path_for_test(&mut saved, &["llm", "custom_providers"], custom);
+    write_existing(&paths, &saved);
+    upgrade_default_config_from_template(&paths, &template).unwrap();
+    let upgraded = read_yaml_file(&paths.config_file).unwrap();
+    assert_eq!(
+        get_path_for_test(&upgraded, &["llm", "openai", "tls_insecure_skip_verify"]),
+        Some(&YamlValue::Bool(false))
+    );
+    let config: Config = serde_yaml::from_value(upgraded).unwrap();
+    assert!(!config.llm.openai.tls_insecure_skip_verify);
+    assert!(config.llm.anthropic.tls_insecure_skip_verify);
+    assert!(
+        config.llm.custom_providers["gateway"]
+            .config
+            .tls_insecure_skip_verify
+    );
+    assert!(
+        !config.llm.custom_providers["legacy"]
+            .config
+            .tls_insecure_skip_verify
+    );
 }

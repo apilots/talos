@@ -1,4 +1,70 @@
 use super::*;
+use talos_agent::{SessionOwner, SessionScanScope};
+use talos_error::SessionOwnerKind;
+
+#[tokio::test]
+async fn dropped_compaction_request_holds_session_until_background_work_settles() {
+    let reached = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let (service, store) = test_application(
+        Arc::new(TestAgentExecution {
+            mode: TestAgentExecutionMode::AdmissionBlocked {
+                reached: reached.clone(),
+                release: release.clone(),
+            },
+        }),
+        configured_test_config(),
+    )
+    .await;
+    let actor = Actor::regular("member-user");
+    let session_id = "dropped-compaction";
+    service
+        .create_session(
+            &actor,
+            create_session_params(session_id, request_source(), None),
+        )
+        .await
+        .unwrap();
+    let locks = tempfile::tempdir().unwrap();
+    service.set_session_owner(SessionOwner::new(
+        locks.path(),
+        SessionOwnerKind::Server,
+        SessionScanScope::All,
+    ));
+    let peer = SessionOwner::new(
+        locks.path(),
+        SessionOwnerKind::Tui,
+        SessionScanScope::Selected,
+    );
+
+    // Selecting the notification drops the request future, not its background task.
+    tokio::select! {
+        result = service.compact_session(&actor, session_id) => panic!("compaction returned before release: {result:?}"),
+        reached = tokio::time::timeout(Duration::from_secs(5), reached.notified()) => {
+            reached.expect("background compaction must reach the coordinator");
+        }
+    }
+    assert!(peer
+        .pin(session_id)
+        .err()
+        .unwrap()
+        .is_code(talos_error::ErrorCode::SessionHeld));
+
+    release.notify_one();
+    tokio::time::timeout(Duration::from_secs(5), service.drain_execution_delivery())
+        .await
+        .expect("background compaction must settle");
+    peer.pin(session_id).expect("drain releases the lease");
+    let terminal = store
+        .get_latest_agent_terminal_event(session_id)
+        .await
+        .unwrap()
+        .expect("compaction must have committed a terminal event");
+    assert!(matches!(
+        terminal.payload,
+        CanonicalAgentEventPayload::TurnCompleted(_)
+    ));
+}
 
 #[tokio::test]
 async fn explicit_compaction_returns_original_failure_after_durable_settlement() {
@@ -13,7 +79,7 @@ async fn explicit_compaction_returns_original_failure_after_durable_settlement()
         compaction_usage: TokenUsage::default(),
         compaction_error: Some(original.clone()),
     });
-    let (service, _) = test_application_with_coordinator(
+    let (service, store) = test_application_with_coordinator(
         Arc::new(TestAgentExecution {
             mode: TestAgentExecutionMode::StartFailed,
         }),
@@ -33,6 +99,11 @@ async fn explicit_compaction_returns_original_failure_after_durable_settlement()
         .compact_session(&actor, "compact-failed")
         .await
         .expect_err("return failure");
+    assert!(store
+        .pending_worker_settlements("compact-failed")
+        .await
+        .unwrap()
+        .is_empty());
     assert_eq!(error.error_code(), original.error_code());
     assert!(std::ptr::eq(error.backtrace(), original.backtrace()));
     assert!(std::error::Error::source(&error)

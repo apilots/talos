@@ -3,7 +3,9 @@
 use async_trait::async_trait;
 use reqwest::{header, Client};
 use talos_error::{TalosError, TalosResult};
-use talos_llm_provider::http::{ModelHttpContext, ModelHttpResponse, ProviderHttpClients};
+use talos_llm_provider::http::{
+    ModelHttpContext, ModelHttpResponse, ProviderHttpClients, TlsVerification,
+};
 use talos_llm_provider::{
     protocols::chat as chat_protocol, ChatRequest, ChatResponse, ChatStream, LlmProtocol,
     LlmProvider, ModelBlockStream, ProviderHttpTimeouts, ReasoningEffort,
@@ -15,6 +17,7 @@ pub struct OllamaConfig {
     pub api_key: Option<String>,
     pub base_url: String,
     pub http_timeouts: Option<ProviderHttpTimeouts>,
+    pub tls_insecure_skip_verify: bool,
     pub default_model: String,
 }
 
@@ -24,6 +27,7 @@ impl OllamaConfig {
             api_key: None,
             base_url: base_url.into(),
             http_timeouts: None,
+            tls_insecure_skip_verify: false,
             default_model: default_model.into(),
         }
     }
@@ -36,6 +40,11 @@ impl OllamaConfig {
     /// Use the shared HTTP policy when no explicit deadlines are supplied.
     pub fn with_http_timeouts(mut self, timeouts: Option<ProviderHttpTimeouts>) -> Self {
         self.http_timeouts = timeouts;
+        self
+    }
+
+    pub fn with_tls_insecure_skip_verify(mut self, skip: bool) -> Self {
+        self.tls_insecure_skip_verify = skip;
         self
     }
 
@@ -56,9 +65,18 @@ pub struct OllamaProvider {
 }
 
 impl OllamaProvider {
+    pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
+        self.clients = self.clients.with_upstream_request_id_logging(enabled);
+        self
+    }
+
     pub fn new(config: OllamaConfig) -> Self {
-        let clients = ProviderHttpClients::new(Client::builder, config.http_timeouts.as_ref())
-            .expect("Failed to build model HTTP clients");
+        let clients = ProviderHttpClients::new(
+            Client::builder,
+            config.http_timeouts.as_ref(),
+            TlsVerification::for_provider("ollama", config.tls_insecure_skip_verify),
+        )
+        .expect("Failed to build model HTTP clients");
         Self { config, clients }
     }
 
@@ -132,22 +150,15 @@ impl OllamaProvider {
             protocol: LlmProtocol::Chat,
             stream,
         };
-        let response = self
-            .clients
+        self.clients
             .post_json(
                 self.endpoint_url(),
                 self.build_headers()?,
                 &talos_llm_provider::serialize_with_parameters(&body, &request_parameters)?,
                 context,
             )
-            .send()
+            .send_accepted("Ollama")
             .await
-            .map_err(|error| talos_llm_provider::transport_error("Ollama Chat request", error))?;
-        let status = response.status();
-        if status.is_success() {
-            return Ok(response);
-        }
-        Err(response.rejection_error("Ollama").await)
     }
 }
 

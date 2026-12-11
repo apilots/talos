@@ -38,13 +38,15 @@ impl TalosService {
             close_on_terminal: request.close_on_terminal.unwrap_or(false),
         };
         let subscription = if request.turn_id.is_none() {
+            let automation = self.turns.installed_automation();
             self.events
                 .subscribe_with_changes(
                     command,
                     self.message_queue.subscribe_changed(),
-                    self.turns
-                        .installed_automation()
-                        .map(|automation| automation.subscribe_changed()),
+                    automation
+                        .as_ref()
+                        .map(|service| service.subscribe_changed()),
+                    automation,
                 )
                 .await?
         } else {
@@ -57,7 +59,28 @@ impl TalosService {
         &self,
         session: &talos_store::session::SessionRecord,
     ) -> ServiceResult<()> {
-        self.turns.claim_session_open(&session.id)?;
+        let personal = self.node_type == talos_types::NodeType::Personal
+            && session.execution_node_id == "embedded";
+        let _refresh_lease = if let Some(owner) = self.turns.session_owner() {
+            owner.select_for_scan(&session.id);
+            // Ordinary personal views read the shared projection directly.
+            if personal
+                && self
+                    .turns
+                    .canonical_active_turn(&session.id)
+                    .await?
+                    .is_none()
+            {
+                return Ok(());
+            }
+            match owner.pin(&session.id) {
+                Ok(lease) => Some(lease),
+                Err(error) if error.is_code(talos_error::ErrorCode::SessionHeld) => return Ok(()),
+                Err(error) => return Err(error),
+            }
+        } else {
+            None
+        };
         if self
             .sessions
             .execution_node_permanently_removed(session)
@@ -65,20 +88,27 @@ impl TalosService {
         {
             return Ok(());
         }
-        if let Err(error) = self.turns.refresh_worker_state(session).await {
-            if error.is_code(talos_error::ErrorCode::ServiceUnavailable)
-                || error.is_code(talos_error::ErrorCode::Timeout)
+        let state = match self.turns.refresh_worker_state(session).await {
+            Ok(state) => state,
+            Err(error)
+                if error.is_code(talos_error::ErrorCode::ServiceUnavailable)
+                    || error.is_code(talos_error::ErrorCode::Timeout) =>
             {
-                // An offline execution source does not invalidate its materialized history.
                 talos_logging::report_error(&error);
                 return Ok(());
             }
-            return Err(error);
-        }
+            Err(error) => return Err(error),
+        };
         if let Some(active) = self.turns.canonical_active_turn(&session.id).await? {
-            if !self.turns.is_turn_execution_active(&active.identity) {
+            if state.as_ref().and_then(|s| s.active_turn.as_ref()) != Some(&active.identity)
+                && !self.turns.is_turn_execution_active(&active.identity)
+            {
+                // The Worker and its projection may have advanced between reads.
                 self.turns.observe_active_turn(session).await?;
             }
+        }
+        if personal {
+            return Ok(());
         }
         if let Err(error) = self.reconcile_session_goal(&session.id).await {
             talos_logging::report_error(&error);
@@ -118,35 +148,4 @@ fn parse_timeline_event_id(value: Option<String>) -> ServiceResult<Option<Timeli
             Ok(event_id)
         })
         .transpose()
-}
-
-impl TalosService {
-    /// Materialize locally owned Worker facts and finish idempotent product effects.
-    /// Hosts invoke this from their existing maintenance tick after startup/reconnect.
-    /// Unavailable Workers retain the last cursor; no execution is cancelled here.
-    pub async fn reconcile_worker_events(&self) -> ServiceResult<()> {
-        let mut offset = 0;
-        loop {
-            let sessions = self
-                .sessions
-                .list_sessions(talos_store::session::SessionQuery {
-                    limit: Some(256),
-                    offset: Some(offset),
-                    ..Default::default()
-                })
-                .await?;
-            let count = sessions.len();
-            for session in sessions {
-                if let Err(error) = self.turns.reconcile_worker_events(&session.id).await {
-                    if !error.is_code(talos_error::ErrorCode::InvalidRequest) {
-                        talos_logging::report_error(&error);
-                    }
-                }
-            }
-            if count < 256 {
-                return Ok(());
-            }
-            offset += count;
-        }
-    }
 }

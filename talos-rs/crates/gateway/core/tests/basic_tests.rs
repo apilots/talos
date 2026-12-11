@@ -306,6 +306,7 @@ async fn test_gateway_with_coordinator(
                 Operator::new(Memory::default()).unwrap().finish(),
             )]),
             talos_config::FileStorageConfig::default(),
+            std::env::temp_dir().join("talos-test-uploads"),
         )
         .unwrap(),
     );

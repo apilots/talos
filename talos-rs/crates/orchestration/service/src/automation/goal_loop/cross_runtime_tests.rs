@@ -101,9 +101,9 @@ async fn a_process_that_holds_the_session_claims_its_due_loop() {
     let owner = talos_agent::SessionOwner::new(
         locks.path(),
         talos_error::SessionOwnerKind::Cli,
-        talos_agent::SessionHold::Process,
+        talos_agent::SessionScanScope::Selected,
     );
-    owner.claim_open("alice").unwrap();
+    owner.select_for_scan("alice");
     service.set_session_owner(owner);
     service.scan_session_loops(now).await.unwrap();
     assert_eq!(
@@ -131,13 +131,13 @@ async fn a_turn_scan_skips_a_due_loop_held_by_another_process() {
     let holder = talos_agent::SessionOwner::new(
         locks.path(),
         talos_error::SessionOwnerKind::Exec,
-        talos_agent::SessionHold::Process,
+        talos_agent::SessionScanScope::Disabled,
     );
-    holder.claim_open("alice").unwrap();
+    let _turn = holder.pin("alice").unwrap();
     service.set_session_owner(talos_agent::SessionOwner::new(
         locks.path(),
         talos_error::SessionOwnerKind::Server,
-        talos_agent::SessionHold::Turn,
+        talos_agent::SessionScanScope::All,
     ));
     service.scan_session_loops(now).await.unwrap();
     assert_eq!(
@@ -164,7 +164,7 @@ async fn a_held_stuck_loop_is_rescheduled_without_replaying() {
     let owner = talos_agent::SessionOwner::new(
         locks.path(),
         talos_error::SessionOwnerKind::Server,
-        talos_agent::SessionHold::Turn,
+        talos_agent::SessionScanScope::All,
     );
     service.set_session_owner(owner);
     service.scan_session_loops(now).await.unwrap();

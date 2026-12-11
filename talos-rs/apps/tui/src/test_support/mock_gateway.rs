@@ -34,8 +34,9 @@ pub(crate) struct MockGatewayState {
     pub(crate) list_models_failures_remaining: u8,
     pub(crate) connect_delay_ms: u64,
     pub(crate) stream_failures_remaining: u8,
+    pub(crate) next_start_error: Option<TalosError>,
     pub(crate) close_session_delay_ms: u64,
-    pub(crate) close_session_failures_remaining: u8,
+    pub(crate) close_session_error: Option<TalosError>,
     pub(crate) shutdown_calls: usize,
     pub(crate) cancelled_sessions: Vec<String>,
     pub(crate) last_cancelled_turn_id: Option<String>,
@@ -61,6 +62,7 @@ pub(crate) struct MockGatewayState {
     pub(crate) upload_gate: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
     pub(crate) message_queue: MessageQueue,
     pub(crate) session_history_turns: Vec<SessionHistoryTurn>,
+    pub(crate) next_queue_list_error: Option<TalosError>,
     pub(crate) next_queued_message_id: u64,
     pub(crate) message_queue_subscribers: Vec<mpsc::Sender<crate::client::SessionEvent>>,
 }

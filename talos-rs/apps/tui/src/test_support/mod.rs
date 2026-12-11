@@ -54,8 +54,9 @@ impl MockGatewayClient {
                 list_models_failures_remaining: 0,
                 connect_delay_ms: 0,
                 stream_failures_remaining: 0,
+                next_start_error: None,
                 close_session_delay_ms: 0,
-                close_session_failures_remaining: 0,
+                close_session_error: None,
                 shutdown_calls: 0,
                 cancelled_sessions: Vec::new(),
                 last_cancelled_turn_id: None,
@@ -85,6 +86,7 @@ impl MockGatewayClient {
                     messages: Vec::new(),
                 },
                 session_history_turns: Vec::new(),
+                next_queue_list_error: None,
                 next_queued_message_id: 0,
                 message_queue_subscribers: Vec::new(),
             })),
@@ -286,23 +288,17 @@ impl GatewayClient for MockGatewayClient {
     }
 
     async fn close_session(&self, _session_id: &str) -> TalosResult<()> {
-        let (delay, should_fail) = {
+        let (delay, error) = {
             let mut state = self.state.lock().unwrap();
-            let should_fail = if state.close_session_failures_remaining > 0 {
-                state.close_session_failures_remaining -= 1;
-                true
-            } else {
-                false
-            };
-            (state.close_session_delay_ms, should_fail)
+            (
+                state.close_session_delay_ms,
+                state.close_session_error.take(),
+            )
         };
         if delay > 0 {
             tokio::time::sleep(Duration::from_millis(delay)).await;
         }
-        if should_fail {
-            return Err(TalosError::internal("mock close session failure"));
-        }
-        Ok(())
+        error.map_or(Ok(()), Err)
     }
 
     async fn cancel_active_turn(&self, session_id: &str, turn_id: &str) -> TalosResult<()> {
@@ -339,7 +335,11 @@ impl GatewayClient for MockGatewayClient {
         &self,
         _request: talos_sdk::MessageQueueListRequest,
     ) -> TalosResult<MessageQueue> {
-        Ok(self.state.lock().unwrap().message_queue.clone())
+        let mut state = self.state.lock().unwrap();
+        if let Some(error) = state.next_queue_list_error.take() {
+            return Err(error);
+        }
+        Ok(state.message_queue.clone())
     }
 
     async fn update_queued_message(
@@ -566,6 +566,9 @@ impl GatewayClient for MockGatewayClient {
         let (delay, should_fail, gate) = {
             let mut state = self.state.lock().unwrap();
             state.sent_requests.push(request.clone());
+            if let Some(error) = state.next_start_error.take() {
+                return Err(error);
+            }
             let should_fail = if state.stream_failures_remaining > 0 {
                 state.stream_failures_remaining -= 1;
                 true

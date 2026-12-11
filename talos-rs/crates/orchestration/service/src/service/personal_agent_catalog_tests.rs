@@ -96,6 +96,7 @@ async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_rout
                         token: registration.lease_token,
                     },
                     Arc::new(|| Box::pin(async {})),
+                    Arc::new(|_| Box::pin(async { Ok(()) })),
                 )
                 .await
                 .unwrap();

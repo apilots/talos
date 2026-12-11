@@ -648,7 +648,7 @@ async fn explicit_automation_without_registration_keeps_completion_and_publishes
 }
 
 #[tokio::test]
-async fn product_transaction_failure_retains_original_worker_receipt_until_cursor_replay() {
+async fn failed_projection_and_settlement_retry_without_another_submission() {
     // Failed transactions close their connection; keep the durable database alive.
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("projection.sqlite");
@@ -711,12 +711,36 @@ async fn product_transaction_failure_retains_original_worker_receipt_until_curso
         .await
         .is_err());
     assert_eq!(execution.stream_requests.lock().unwrap().len(), 1);
+    sqlx::query("CREATE TRIGGER reject_usage BEFORE INSERT ON profile_turn_usage BEGIN SELECT RAISE(FAIL,'usage-unavailable'); END")
+        .execute(storage.pool()).await.unwrap();
     sqlx::query("DROP TRIGGER reject_projection")
         .execute(storage.pool())
         .await
         .unwrap();
-    service.reconcile_worker_events("s1").await.unwrap();
     wait_for_stream_requests(execution.as_ref(), 2).await;
+    wait_for_canonical_terminal(store.as_ref()).await;
+    sqlx::query("DROP TRIGGER reject_usage")
+        .execute(storage.pool())
+        .await
+        .unwrap();
+    // Both the original projection and its usage recover without a new request.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let recorded = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM profile_turn_usage WHERE session_id='s1' AND turn_id=?)",
+            )
+            .bind(&first.turn_id)
+            .fetch_one(storage.pool())
+            .await
+            .unwrap();
+            if recorded {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("failed usage settlement should retry");
     let replay = submit_test_start(&service, test_session(), request, Some("durable-original"))
         .await
         .unwrap();

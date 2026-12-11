@@ -107,8 +107,13 @@ async fn deleting_root_retires_parent_child_and_grandchild_payloads_and_checkpoi
         .await
         .unwrap());
     assert_tree_removed(&fixture, &sources).await;
-    fixture.service.reconcile_worker_events().await.unwrap();
     for source in &sources {
+        fixture
+            .service
+            .turns
+            .reconcile_worker_events(&source.identity.session_id)
+            .await
+            .unwrap();
         assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
     }
 }
@@ -237,7 +242,12 @@ async fn clear_retries_failed_product_transaction_after_source_clear_without_reb
             .history_generation,
         1
     );
-    fixture.service.reconcile_worker_events().await.unwrap();
+    fixture
+        .service
+        .turns
+        .reconcile_worker_events(&source.identity.session_id)
+        .await
+        .unwrap();
     assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
 }
 
@@ -293,6 +303,11 @@ async fn failed_clear_then_failed_delete_can_retry_without_exhausting_source_gen
         .await
         .unwrap()
         .is_none());
-    fixture.service.reconcile_worker_events().await.unwrap();
+    fixture
+        .service
+        .turns
+        .reconcile_worker_events(&source.identity.session_id)
+        .await
+        .unwrap();
     assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
 }

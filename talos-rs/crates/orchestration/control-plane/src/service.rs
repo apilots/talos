@@ -213,12 +213,13 @@ impl AgentNodeService {
             .ok_or_else(unauthenticated)
     }
 
-    /// Marks the current lease executable only after the Coordinator has
-    /// installed every advertised remote Harness client.
+    /// Publish the live route and its deletion-admission hook together after
+    /// the Coordinator has installed every advertised remote Harness client.
     pub async fn mark_registration_published(
         &self,
         auth: &NodeAuth,
         revoke: AgentNodeRevocationHook,
+        prepare_deletion: crate::AgentNodeDeletionHook,
     ) -> TalosResult<()> {
         self.authenticate_lease(auth).await?;
         let actual = hash_token(&auth.token);
@@ -231,6 +232,7 @@ impl AgentNodeService {
             registration.cancellation = tokio_util::sync::CancellationToken::new();
         }
         registration.revoke = Some(revoke);
+        registration.prepare_deletion = Some(prepare_deletion);
         Ok(())
     }
 
@@ -307,6 +309,7 @@ impl AgentNodeService {
             return Err(unauthenticated());
         }
         registration.cancellation.cancel();
+        registration.prepare_deletion = None;
         let revoke = registration.revoke.take();
         drop(current);
         if let Some(revoke) = revoke {
@@ -326,6 +329,7 @@ impl AgentNodeService {
                     .is_some_and(|revoke| Arc::ptr_eq(revoke, expected))
             {
                 registration.cancellation.cancel();
+                registration.prepare_deletion = None;
                 registration.revoke.take()
             } else {
                 None

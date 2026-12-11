@@ -523,6 +523,7 @@ async fn automation_invalidation_is_session_scoped_and_does_not_consume_an_event
             },
             queue_tx.subscribe(),
             Some(automation_tx.subscribe()),
+            None,
         )
         .await
         .unwrap();

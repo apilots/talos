@@ -272,15 +272,10 @@ async fn held_http_deletion_isolates_other_computer_reads_and_lifecycle() {
                 )
                 .await
                 .unwrap();
-            let lease = NodeAuth {
+            NodeAuth {
                 node_id: credential.node_id,
                 token: registered.lease_token,
-            };
-            nodes
-                .mark_registration_published(&lease, Arc::new(|| Box::pin(async {})))
-                .await
-                .unwrap();
-            lease
+            }
         }
     };
     let first_auth = NodeAuth {
@@ -295,6 +290,14 @@ async fn held_http_deletion_isolates_other_computer_reads_and_lifecycle() {
     })
     .await;
     let second_principal = nodes.authenticate_lease(&second_lease).await.unwrap();
+    nodes
+        .mark_registration_published(
+            &second_lease,
+            Arc::new(|| Box::pin(async {})),
+            Arc::new(|_| Box::pin(async { Ok(()) })),
+        )
+        .await
+        .unwrap();
     let healthy = || HeartbeatParams {
         health: NodeHealth::Healthy,
     };
@@ -305,8 +308,9 @@ async fn held_http_deletion_isolates_other_computer_reads_and_lifecycle() {
     let hook_entered = entered.clone();
     let hook_release = release.clone();
     nodes
-        .set_registration_deletion_hook(
+        .mark_registration_published(
             &first_lease,
+            Arc::new(|| Box::pin(async {})),
             Arc::new(move |admission| {
                 let entered = hook_entered.clone();
                 let release = hook_release.clone();

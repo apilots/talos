@@ -402,12 +402,10 @@ pub fn stream(response: ModelHttpResponse, provider_name: impl Into<String>) -> 
                                 return;
                             }
                         };
-                        if let Some(error) = event.get("error") {
-                            let _ = tx
-                                .send(Err(crate::error::stream_response_error(
-                                    error.get("code").and_then(Value::as_str),
-                                )))
-                                .await;
+                        if let Some(error) =
+                            crate::error::stream_event_error(&event, &request_context)
+                        {
+                            let _ = tx.send(Err(error)).await;
                             return;
                         }
                         let choice = first_choice(&event);
@@ -520,12 +518,10 @@ pub fn model_blocks_with_usage<U: DeserializeOwned + 'static>(
                             }
                         };
 
-                        if let Some(error) = event.get("error") {
-                            let _ = tx
-                                .send(Err(crate::error::stream_response_error(
-                                    error.get("code").and_then(Value::as_str),
-                                )))
-                                .await;
+                        if let Some(error) =
+                            crate::error::stream_event_error(&event, &request_context)
+                        {
+                            let _ = tx.send(Err(error)).await;
                             return;
                         }
                         let mapped_usage = event

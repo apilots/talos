@@ -67,7 +67,8 @@ impl TuiApp {
                 }
             };
             if self.pasted_image_attachments.is_empty() {
-                self.submit_composed_message(user_input, Vec::new()).await
+                self.submit_composed_message(user_input, self.selected_skills.clone(), Vec::new())
+                    .await
             } else {
                 if let Err(error) = self
                     .start_image_upload(crate::attachments::ImageSubmission::Message(user_input))
@@ -90,27 +91,44 @@ impl TuiApp {
     pub(crate) async fn submit_composed_message(
         &mut self,
         user_input: String,
+        skills: Vec<SkillSuggestion>,
         file_ids: Vec<String>,
     ) -> TalosResult<bool> {
-        let original_input = self.input_buffer.clone();
-        let original_pasted_blocks = self.pasted_blocks.clone();
-        let original_pasted_images = self.pasted_image_attachments.clone();
-        let original_pasted_image_sequence = self.pasted_image_sequence;
-        let original_selected_skills = self.selected_skills.clone();
-        self.reset_input();
-        if !self
-            .send_user_message_with_skills(user_input, original_selected_skills.clone(), file_ids)
+        let draft = self.composer_draft();
+        if self.pending_stream_connect.is_some() && self.submitted_draft.as_ref() == Some(&draft) {
+            return Ok(false);
+        }
+        let direct = !self.in_flight && self.message_queue.messages.is_empty();
+        if self
+            .send_user_message_with_skills(user_input, skills, file_ids)
             .await?
         {
-            self.input_buffer = original_input;
-            self.cursor_index = self.input_buffer.chars().count();
-            self.pasted_blocks = original_pasted_blocks;
-            self.selected_pasted_block = self.pasted_blocks.len().checked_sub(1);
-            self.pasted_image_attachments = original_pasted_images;
-            self.pasted_image_sequence = original_pasted_image_sequence;
-            self.selected_skills = original_selected_skills;
+            if direct {
+                self.submitted_draft = Some(draft);
+            } else {
+                self.reset_input();
+            }
         }
         Ok(false)
+    }
+
+    pub(crate) fn clear_submitted_draft(&mut self) {
+        if self
+            .submitted_draft
+            .take()
+            .is_some_and(|sent| sent == self.composer_draft())
+        {
+            self.reset_input();
+        }
+    }
+
+    fn composer_draft(&self) -> crate::types::ComposerDraft {
+        crate::types::ComposerDraft {
+            text: self.input_buffer.clone(),
+            blocks: self.pasted_blocks.clone(),
+            images: self.pasted_image_attachments.clone(),
+            skills: self.selected_skills.clone(),
+        }
     }
 
     pub(crate) fn report_input_failure(&mut self, error: TalosError) {
@@ -592,7 +610,6 @@ impl TuiApp {
             self.pending_user_action = None;
         }
         self.session_id = Some(session_id.clone());
-        self.session_read_only = false;
         self.set_current_model_selection(&session.model_selection);
         self.session_usage = session.usage.tokens.clone();
         self.session_context_usage = session.usage.context.clone();

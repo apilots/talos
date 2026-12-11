@@ -32,9 +32,13 @@ futures-util = "0.3"
 tracing.workspace = true
 
 # Utilities
+httpdate = "1"
 thiserror = { workspace = true }
 
 [dev-dependencies]
+rcgen = "0.14"
+rustls = { workspace = true }
+tokio-rustls = "0.26"
 http = "1"
 tracing-subscriber = { workspace = true }
 

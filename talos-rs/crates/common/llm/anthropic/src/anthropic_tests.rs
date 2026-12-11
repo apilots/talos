@@ -14,6 +14,14 @@ async fn spawn_sse_server(body: String) -> String {
 }
 
 async fn spawn_sse_server_chunks(chunks: Vec<String>) -> String {
+    spawn_response("200 OK", "text/event-stream", chunks).await
+}
+
+async fn spawn_response(
+    status: &'static str,
+    content_type: &'static str,
+    chunks: Vec<String>,
+) -> String {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("test server should bind");
@@ -25,8 +33,13 @@ async fn spawn_sse_server_chunks(chunks: Vec<String>) -> String {
         let mut buf = vec![0; 4096];
         let _ = socket.read(&mut buf).await.expect("request should read");
         let content_length: usize = chunks.iter().map(|chunk| chunk.len()).sum();
+        let retry_after = if status.starts_with("429") {
+            "retry-after: 0\r\n"
+        } else {
+            ""
+        };
         let response = format!(
-            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            "HTTP/1.1 {status}\r\ncontent-type: {content_type}\r\n{retry_after}content-length: {}\r\nconnection: close\r\n\r\n",
             content_length
         );
         socket
@@ -41,6 +54,29 @@ async fn spawn_sse_server_chunks(chunks: Vec<String>) -> String {
         }
     });
     format!("http://{addr}")
+}
+
+#[tokio::test]
+async fn anthropic_spend_cap_is_not_replayed_as_a_rate_limit() {
+    let url = spawn_response(
+        "429 Too Many Requests",
+        "application/json",
+        vec![r#"{"type":"error","error":{"type":"rate_limit_error","message":"Account spend cap reached.","details":{"error_code":"enforced_spend_limit_reached"}}}"#.into()],
+    ).await;
+    let provider = AnthropicProvider::new(AnthropicConfig::new("fixture").with_base_url(url));
+    let error = provider
+        .chat(ChatRequest::new_user("task", "claude-sonnet-4-6"))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.error_code(),
+        talos_error::ErrorCode::UsageLimitExceeded
+    );
+    let public = error.to_api_error().message;
+    assert!(
+        public.contains("quota or credits") && public.contains("Account spend cap reached."),
+        "{public}"
+    );
 }
 
 async fn collect_model_events(mut stream: ModelBlockStream) -> Vec<ModelBlockStreamEvent> {

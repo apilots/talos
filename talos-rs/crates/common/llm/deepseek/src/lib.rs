@@ -4,7 +4,9 @@ use async_trait::async_trait;
 use reqwest::{header, Client};
 use serde_json::Value;
 use talos_error::{TalosError, TalosResult};
-use talos_llm_provider::http::{ModelHttpContext, ModelHttpResponse, ProviderHttpClients};
+use talos_llm_provider::http::{
+    ModelHttpContext, ModelHttpResponse, ProviderHttpClients, TlsVerification,
+};
 use talos_llm_provider::{
     protocols::{chat as chat_protocol, messages as messages_protocol},
     validate_inline_attachments, Attachment, AttachmentKind, AttachmentUsage, ChatMessage,
@@ -39,6 +41,7 @@ pub struct DeepSeekConfig {
     pub api_key: String,
     pub base_url: String,
     pub http_timeouts: Option<ProviderHttpTimeouts>,
+    pub tls_insecure_skip_verify: bool,
     pub default_model: String,
     pub protocol: DeepSeekProtocol,
 }
@@ -49,6 +52,7 @@ impl DeepSeekConfig {
             api_key: api_key.into(),
             base_url: "https://api.deepseek.com".to_string(),
             http_timeouts: None,
+            tls_insecure_skip_verify: false,
             default_model: "deepseek-chat".to_string(),
             protocol: DeepSeekProtocol::Chat,
         }
@@ -62,6 +66,11 @@ impl DeepSeekConfig {
     /// Use the shared HTTP policy when no explicit deadlines are supplied.
     pub fn with_http_timeouts(mut self, timeouts: Option<ProviderHttpTimeouts>) -> Self {
         self.http_timeouts = timeouts;
+        self
+    }
+
+    pub fn with_tls_insecure_skip_verify(mut self, skip: bool) -> Self {
+        self.tls_insecure_skip_verify = skip;
         self
     }
 
@@ -92,9 +101,18 @@ pub struct DeepSeekProvider {
 }
 
 impl DeepSeekProvider {
+    pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
+        self.clients = self.clients.with_upstream_request_id_logging(enabled);
+        self
+    }
+
     pub fn new(config: DeepSeekConfig) -> Self {
-        let clients = ProviderHttpClients::new(Client::builder, config.http_timeouts.as_ref())
-            .expect("Failed to build model HTTP clients");
+        let clients = ProviderHttpClients::new(
+            Client::builder,
+            config.http_timeouts.as_ref(),
+            TlsVerification::for_provider("deepseek", config.tls_insecure_skip_verify),
+        )
+        .expect("Failed to build model HTTP clients");
         Self { config, clients }
     }
 
@@ -295,25 +313,16 @@ impl DeepSeekProvider {
             protocol,
             stream,
         };
-        let response = self
-            .clients
+        self.clients
             .post_json(
                 self.endpoint_url(endpoint),
                 self.build_headers()?,
                 &body,
                 context,
             )
-            .send()
+            .send_accepted("DeepSeek")
             .await
-            .map_err(|error| {
-                let diagnostic = format!("DeepSeek {endpoint} request failed");
-                talos_llm_provider::transport_error("DeepSeek request", error).context(diagnostic)
-            })?;
-        let status = response.status();
-        if status.is_success() {
-            return Ok(response);
-        }
-        Err(response.rejection_error("DeepSeek").await)
+            .map_err(|error| error.context(format!("DeepSeek {endpoint} request failed")))
     }
 
     async fn send_chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {

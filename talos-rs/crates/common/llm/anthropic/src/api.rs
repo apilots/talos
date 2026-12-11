@@ -3,7 +3,9 @@
 use async_trait::async_trait;
 use reqwest::{header, Client};
 use talos_error::{TalosError, TalosResult};
-use talos_llm_provider::http::{ModelHttpContext, ModelHttpResponse, ProviderHttpClients};
+use talos_llm_provider::http::{
+    ModelHttpContext, ModelHttpResponse, ProviderHttpClients, TlsVerification,
+};
 use talos_llm_provider::{
     protocols::messages as messages_protocol, validate_inline_attachments, Attachment,
     AttachmentKind, AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProtocol,
@@ -17,6 +19,7 @@ pub struct AnthropicConfig {
     pub api_key: String,
     pub base_url: String,
     pub http_timeouts: Option<ProviderHttpTimeouts>,
+    pub tls_insecure_skip_verify: bool,
     pub default_model: Option<String>,
 }
 
@@ -26,6 +29,7 @@ impl AnthropicConfig {
             api_key: api_key.into(),
             base_url: "https://api.anthropic.com/v1".to_string(),
             http_timeouts: None,
+            tls_insecure_skip_verify: false,
             default_model: None,
         }
     }
@@ -38,6 +42,11 @@ impl AnthropicConfig {
     /// Use the shared HTTP policy when no explicit deadlines are supplied.
     pub fn with_http_timeouts(mut self, timeouts: Option<ProviderHttpTimeouts>) -> Self {
         self.http_timeouts = timeouts;
+        self
+    }
+
+    pub fn with_tls_insecure_skip_verify(mut self, skip: bool) -> Self {
+        self.tls_insecure_skip_verify = skip;
         self
     }
 
@@ -69,10 +78,16 @@ pub struct AnthropicProvider {
 }
 
 impl AnthropicProvider {
+    pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
+        self.clients = self.clients.with_upstream_request_id_logging(enabled);
+        self
+    }
+
     pub fn new(config: AnthropicConfig) -> Self {
         let clients = ProviderHttpClients::new(
             || Client::builder().referer(false),
             config.http_timeouts.as_ref(),
+            TlsVerification::for_provider("anthropic", config.tls_insecure_skip_verify),
         )
         .expect("Failed to build model HTTP clients");
         Self { config, clients }
@@ -231,21 +246,18 @@ impl AnthropicProvider {
             protocol: LlmProtocol::Messages,
             stream,
         };
-        let response = self
-            .clients
+        self.clients
             .post_json(
                 format!("{}/messages", self.config.base_url),
                 self.build_headers(),
                 &body,
                 context,
             )
-            .send()
+            .with_quota_check(|body| {
+                body["error"]["details"]["error_code"] == "enforced_spend_limit_reached"
+            })
+            .send_accepted("Anthropic")
             .await
-            .map_err(|e| talos_llm_provider::transport_error("Anthropic HTTP request", e))?;
-        if !response.status().is_success() {
-            return Err(response.rejection_error("Anthropic").await);
-        }
-        Ok(response)
     }
 }
 

@@ -123,6 +123,7 @@ impl Lease {
 pub struct AgentHarnessRpcAdapter {
     node_id: String,
     session_gate: session_gate::SessionGate,
+    execution_store: Option<Arc<talos_store::execution::WorkerExecutionStore>>,
     resource_binder: Option<AgentInvocationResourceBinder>,
     environment: Option<Arc<dyn agent_protocol::WorkerEnvironment>>,
     registration_revoked: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -178,9 +179,10 @@ impl AgentHarnessRpcAdapter {
             session_owner: crate::SessionOwner::new(
                 data_dir.join("worker/session-locks"),
                 talos_error::SessionOwnerKind::Server,
-                crate::SessionHold::Turn,
+                crate::SessionScanScope::All,
             ),
             node_id,
+            execution_store: None,
             environment: None,
             resource_binder: None,
             registration_revoked: None,
@@ -195,16 +197,26 @@ impl AgentHarnessRpcAdapter {
         }
     }
 
-    /// Selects who is named in a refusal and how long a successful claim is held.
+    /// The host supplies its journal for per-Session crash recovery.
+    #[must_use]
+    pub fn with_execution_store(
+        mut self,
+        store: Arc<talos_store::execution::WorkerExecutionStore>,
+    ) -> Self {
+        self.execution_store = Some(store);
+        self
+    }
+
+    /// Selects the name reported in a refusal and the Sessions eligible for background scans.
     /// Call this before the adapter admits any session.
     #[must_use]
     pub fn with_session_policy(
         mut self,
         kind: talos_error::SessionOwnerKind,
-        hold: crate::SessionHold,
+        scan_scope: crate::SessionScanScope,
     ) -> Self {
         let root = self.session_owner.root().to_path_buf();
-        self.session_owner = crate::SessionOwner::new(root, kind, hold);
+        self.session_owner = crate::SessionOwner::new(root, kind, scan_scope);
         self
     }
 

@@ -1,7 +1,7 @@
 //! HTTP transport for explicitly configured wire protocols, without vendor routing.
 use std::collections::BTreeMap;
 
-use crate::http::{ModelHttpContext, ModelHttpResponse, ProviderHttpClients};
+use crate::http::{ModelHttpContext, ModelHttpResponse, ProviderHttpClients, TlsVerification};
 use async_trait::async_trait;
 use reqwest::{header, Client};
 use serde_json::Value;
@@ -29,6 +29,11 @@ pub struct ProtocolProvider {
 }
 
 impl ProtocolProvider {
+    pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
+        self.clients = self.clients.with_upstream_request_id_logging(enabled);
+        self
+    }
+
     pub fn new(
         name: &str,
         protocol: LlmProtocol,
@@ -41,7 +46,11 @@ impl ProtocolProvider {
                 "Custom provider Base URL is required",
             )
         })?;
-        let clients = ProviderHttpClients::new(Client::builder, config.http_timeouts.as_ref())?;
+        let clients = ProviderHttpClients::new(
+            Client::builder,
+            config.http_timeouts.as_ref(),
+            TlsVerification::for_provider(name, config.tls_insecure_skip_verify),
+        )?;
         Ok(Self {
             name: name.to_owned(),
             protocol,
@@ -220,28 +229,16 @@ impl ProtocolProvider {
             protocol: self.protocol,
             stream,
         };
-        let response = self
-            .clients
+        self.clients
             .post_json(
                 format!("{}/{}", self.base_url.trim_end_matches('/'), endpoint),
                 self.headers()?,
                 &body,
                 context,
             )
-            .send()
+            .send_accepted("Model protocol")
             .await
-            .map_err(|error| {
-                crate::error::transport_error("Model protocol request", error)
-                    .context(format!("provider={} model={model}", self.name))
-            })?;
-        if response.status().is_success() {
-            Ok(response)
-        } else {
-            Err(response
-                .rejection_error("Model protocol")
-                .await
-                .context(format!("provider={} model={model}", self.name)))
-        }
+            .map_err(|error| error.context(format!("provider={} model={model}", self.name)))
     }
 }
 
@@ -320,11 +317,13 @@ impl LlmProvider for ProtocolProvider {
                     .json::<messages::MessagesResponse>("Messages protocol response decoding")
                     .await?,
             ),
-            LlmProtocol::Responses => Ok(responses::chat_response(
-                response
-                    .json::<responses::ResponsesResponse>("Responses protocol response decoding")
-                    .await?,
-            )),
+            LlmProtocol::Responses => {
+                let context = response.request_context();
+                let response = response
+                    .json("Responses protocol response decoding")
+                    .await?;
+                responses::chat_response(response).map_err(|error| error.context(context))
+            }
         }
     }
 

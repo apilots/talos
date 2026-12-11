@@ -18,7 +18,7 @@ impl WorktreeControl for WorkerWorktreeToolControl {
 /// Fence UI Git mutation against the gap between paused and durable admission.
 pub(crate) fn guard_admission(
     mut execution: agent_protocol::AgentRunExecution,
-    guard: tokio::sync::OwnedMutexGuard<()>,
+    guard: talos_fs::FileLock,
 ) -> agent_protocol::AgentRunExecution {
     let agent_protocol::AgentAdmission { events, permit } = execution.admission;
     execution.admission = agent_protocol::AgentAdmission {

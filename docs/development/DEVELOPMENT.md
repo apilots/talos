@@ -116,7 +116,8 @@ Preserve the original in-process result alongside the published terminal fact. S
 
 Project failures through [ApiError](../../talos-rs/crates/infra/error/src/api_error.rs).
 Use a specific, reviewed English reason. Keep credentials, server paths, SQL,
-remote bodies and diagnostic display text private. User-requested resource
+remote bodies and diagnostic display text private, except for the model provider
+error details described under Model connection acceptance. User-requested resource
 names can be included. Treat message wording as display text.
 
 - HTTP and JSON-RPC application failures use `ApiResponse`. JSON-RPC framing
@@ -177,7 +178,13 @@ available usage and leaving unreported usage unknown.
 
 ## Model connection acceptance
 
-Configure provider deadlines with `http_timeouts`. The [network configuration](../../talos-rs/crates/infra/config/src/domains/network.rs) defines defaults and the [retry tests](../../talos-rs/crates/common/llm/openai/src/request_retry_tests.rs) cover gateway rejection boundaries.
+Each built-in or custom LLM provider accepts `tls_insecure_skip_verify: true` to
+skip HTTPS certificate and hostname verification for that provider. Verification
+is enabled by default. Use this only for a trusted endpoint; it permits an
+attacker on the network to impersonate the service and intercept requests.
+The setting applies to both streamed and non-streamed model requests.
+
+Configure provider deadlines with `http_timeouts`. The [network configuration](../../talos-rs/crates/infra/config/src/domains/network.rs) defines defaults and the [retry tests](../../talos-rs/crates/common/llm/openai/src/request_retry_tests.rs) cover rejection boundaries. Model HTTP providers retry replayable requests up to five times for HTTP 500, 502, 503, 504 and 529 without waiting for the rejection body. HTTP 429 is retried only when a complete error envelope identifies a transient rate limit; a numeric status alone is not enough. Known quota or billing rejections (including HTTP 402) are not retried. The default wait is five seconds; invalid `Retry-After` or values over 60 seconds stop retries. Send failures and failures after response acceptance are not replayed. Explicit provider error fields may be shown to the requesting client and recorded in failure logs, with control characters replaced and detail bounded to 2048 characters. These fields may contain sensitive provider text. Validated original upstream request IDs are available in private diagnostics. Bench runs disable the IDs at the source with `logging.upstream_request_id: false`, and the collector strips legacy IDs from copied provider logs and omits them from the evidence summary.
 
 Select reasoning replay per model using its configured wire contract. A private
 Chat endpoint requiring `reasoning_content` must opt in; do not change replay

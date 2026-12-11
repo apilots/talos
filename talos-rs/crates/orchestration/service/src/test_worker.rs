@@ -88,6 +88,10 @@ pub(crate) enum AdmissionFault {
     BeforeCommit,
     AfterCommit,
     TitleDeliveryBusy(talos_error::ErrorCode),
+    OnStateRead {
+        session_id: String,
+        effect: AgentFuture<'static, ()>,
+    },
 }
 
 struct DurableCoordinator {
@@ -131,6 +135,18 @@ impl AgentCoordinator for DurableCoordinator {
         &self,
         params: AgentSessionContext,
     ) -> TalosResult<Option<SessionExecutionState>> {
+        let effect = {
+            let mut fault = self.admission_fault.lock().unwrap();
+            if matches!(&*fault, AdmissionFault::OnStateRead { session_id, .. } if *session_id == params.session_id)
+            {
+                Some(std::mem::take(&mut *fault))
+            } else {
+                None
+            }
+        };
+        if let Some(AdmissionFault::OnStateRead { effect, .. }) = effect {
+            effect.await;
+        }
         self.harness.read_session_execution_state(params).await
     }
     async fn start(&self, params: AgentRunParams) -> TalosResult<AgentRunExecution> {
@@ -138,8 +154,8 @@ impl AgentCoordinator for DurableCoordinator {
         let fault = std::mem::take(&mut *self.admission_fault.lock().unwrap());
         match fault {
             AdmissionFault::None => {}
-            AdmissionFault::TitleDeliveryBusy(code) => {
-                *self.admission_fault.lock().unwrap() = AdmissionFault::TitleDeliveryBusy(code);
+            fault @ (AdmissionFault::TitleDeliveryBusy(_) | AdmissionFault::OnStateRead { .. }) => {
+                *self.admission_fault.lock().unwrap() = fault;
             }
             AdmissionFault::BeforeCommit => {
                 execution.admission.permit = AgentAdmissionPermit::new(async {

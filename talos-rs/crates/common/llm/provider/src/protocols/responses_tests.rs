@@ -156,7 +156,7 @@ fn responses_chat_response_reads_output_items() {
     }))
     .expect("response should parse");
 
-    let mapped = chat_response(response);
+    let mapped = chat_response(response).unwrap();
 
     assert_eq!(mapped.content, "hello");
     assert_eq!(mapped.reasoning.display_text, vec!["thinking".to_string()]);
@@ -191,7 +191,7 @@ fn responses_chat_response_does_not_duplicate_output_text() {
     }))
     .expect("response should parse");
 
-    let mapped = chat_response(response);
+    let mapped = chat_response(response).unwrap();
 
     assert_eq!(mapped.content, "hello");
 }
@@ -266,7 +266,7 @@ fn encrypted_reasoning_round_trips_with_an_empty_summary() {
         "status": "completed", "output": [item]
     }))
     .unwrap();
-    let mapped = chat_response(response);
+    let mapped = chat_response(response).unwrap();
     assert!(mapped.reasoning.display_text.is_empty());
     let messages = vec![ChatMessage::assistant("")
         .with_reasoning_continuation(mapped.reasoning.continuation.unwrap())];
@@ -288,7 +288,7 @@ fn responses_json_reports_terminal_outcomes_and_preserves_refusal_text() {
     .unwrap();
     let error = official_chat_response(failed).unwrap_err().to_api_error();
     assert_eq!(error.code, talos_error::ErrorCode::UsageLimitExceeded);
-    assert!(!error.message.contains("private"));
+    assert!(error.message.contains("private"));
 
     let refused = serde_json::from_value(serde_json::json!({
         "status": "completed",
@@ -364,6 +364,95 @@ async fn responses_streams_deliver_refusals_and_output_limit() {
 }
 
 #[tokio::test]
+async fn responses_stream_prioritizes_quota_and_preserves_the_provider_message() {
+    use talos_error::ErrorCode;
+    for sse in [
+        r#"data: {"type":"error","error":{"code":"unknown_code","type":"insufficient_quota","message":"Add credits."}}"#,
+        r#"data: {"type":"response.failed","code":"server_overloaded","response":{"error":{"type":"insufficient_quota","message":"Add credits."}}}"#,
+    ] {
+        let sse = format!("{sse}\n\n");
+        for contract in [ResponsesContract::Official, ResponsesContract::Compatible] {
+            let mut blocks = model_blocks_with_contract(
+                crate::http::ModelHttpResponse::test_response(http::Response::new(sse.clone())),
+                ResponsesModelBlocks::openai(),
+                contract,
+            );
+            let error = blocks.next().await.unwrap().unwrap_err();
+            let message = error.to_api_error().message;
+            assert_eq!(error.error_code(), ErrorCode::UsageLimitExceeded);
+            assert!(
+                message.contains("Type: insufficient_quota")
+                    && message.contains("Message: Add credits."),
+                "{message}"
+            );
+            let diagnostic = error.diagnostic_message();
+            assert!(
+                diagnostic.contains("upstream_code=insufficient_quota"),
+                "{diagnostic}"
+            );
+            assert_eq!(diagnostic.matches("upstream_code=").count(), 1);
+        }
+    }
+}
+
+#[tokio::test]
+async fn responses_stream_failure_retains_safe_diagnostics() {
+    let sse = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"server_error\",\"message\":\"private message\"}}}\n\n";
+    let response = http::Response::builder()
+        .header("x-request-id", "req-123")
+        .body(sse)
+        .unwrap();
+    let mut blocks = model_blocks_with_contract(
+        crate::http::ModelHttpResponse::test_response(response),
+        ResponsesModelBlocks::openai(),
+        ResponsesContract::Official,
+    );
+    let error = blocks.next().await.unwrap().unwrap_err();
+    let diagnostic = error.diagnostic_message();
+    for expected in [
+        "upstream_request_id=req-123",
+        "upstream_event=response.failed",
+        "upstream_code=server_error",
+    ] {
+        assert!(
+            diagnostic.contains(expected),
+            "missing {expected}: {diagnostic}"
+        );
+    }
+    assert_eq!(diagnostic.matches("upstream_code=").count(), 1);
+    assert!(!diagnostic.contains("private message"));
+    assert!(error.to_api_error().message.contains("server_error"));
+}
+
+#[tokio::test]
+async fn responses_stream_diagnostics_reject_untrusted_fields() {
+    let sse = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"secret-code\",\"message\":\"private message\"}}}\n\n";
+    for contract in [ResponsesContract::Official, ResponsesContract::Compatible] {
+        let response = http::Response::builder()
+            .header("x-request-id", "https://private.invalid/secret")
+            .body(sse)
+            .unwrap();
+        let mut blocks = model_blocks_with_contract(
+            crate::http::ModelHttpResponse::test_response(response),
+            ResponsesModelBlocks::openai(),
+            contract,
+        );
+        let error = blocks.next().await.unwrap().unwrap_err();
+        let diagnostic = error.diagnostic_message();
+        assert!(diagnostic.contains("upstream_event=response.failed"));
+        assert!(diagnostic.contains("upstream_code=unrecognized"));
+        for secret in ["secret-code", "private message", "private.invalid"] {
+            assert!(!diagnostic.contains(secret));
+        }
+        assert!(error
+            .to_api_error()
+            .message
+            .contains("Code: secret-code; Message: private message"));
+        assert!(!error.to_api_error().message.contains("private.invalid"));
+    }
+}
+
+#[tokio::test]
 async fn responses_streams_preserve_typed_errors_and_reject_early_eof() {
     use talos_error::ErrorCode;
 
@@ -400,7 +489,7 @@ async fn responses_streams_preserve_typed_errors_and_reject_early_eof() {
         ] {
             let api_error = error.to_api_error();
             assert_eq!(api_error.code, code);
-            assert!(!api_error.message.contains("private"));
+            if termination.is_none() { assert!(api_error.message.contains("private")); }
             if let Some(termination) = termination {
                 assert!(
                     error.diagnostic_message().contains(termination),
@@ -472,7 +561,7 @@ fn compatible_responses_keep_existing_json_status_and_ignore_unknown_terminal_me
         "incomplete_details":{"reason":"max_output_tokens"},
     }))
     .unwrap();
-    let mapped = chat_response(response);
+    let mapped = chat_response(response).unwrap();
     assert_eq!(mapped.content, "Partial text");
     assert_eq!(mapped.finish_reason.as_deref(), Some("incomplete"));
 }
@@ -670,7 +759,9 @@ async fn compatible_responses_preserve_typed_provider_errors_and_cancellation() 
         let mut blocks = model_blocks(response, ResponsesModelBlocks::openrouter());
         let error = blocks.next().await.unwrap().unwrap_err().to_api_error();
         assert_eq!(error.code, expected);
-        assert!(!error.message.contains("private"));
+        if expected == ErrorCode::UsageLimitExceeded {
+            assert!(error.message.contains("private"));
+        }
         assert!(blocks.next().await.is_none());
     }
 }

@@ -36,6 +36,7 @@ from fixture import model_config, tool_responses
 def respond(request):
     if NATIVE:
         assert request.get("thinking") == {"type": "enabled"}
+    assert request.get("max_tokens") == 131072, "Benchmark output limit did not reach the provider"
     assert request.get("reasoning_effort") == EFFORT, "Reasoning effort did not reach the provider"
     if results := tool_responses(request):
         assert "ARENA_SMOKE_TOOL_OK" in results[-1]["content"]
@@ -72,7 +73,7 @@ async def smoke(output, provider=None, product=None, baseten_model="zai-org/GLM-
         directory = Path(temporary)
         shutil.copyfile(dockerfile, directory / "Dockerfile")
         server = directory / "model_server.py"
-        effort = "high" if provider is None else "max"
+        effort = "max"
         server.write_text(
             f"MODEL_ID = {model_id!r}\nNATIVE = {provider is None!r}\nEFFORT = {effort!r}\n"
             f"REPLAY_FIELD = {replay_field!r}\nTOOL_REASONING = {reasoning_chunks!r}\n" + MODEL_SERVER)
@@ -147,7 +148,7 @@ async def smoke(output, provider=None, product=None, baseten_model="zai-org/GLM-
                 result = await environment.exec(
                     "cd /installed-agent/talos && test ! -e model.json && test ! -e model.env && sha256sum arena-talos.yaml")
                 assert result.return_code == 0 and result.stdout.split()[0] == provenance["config_sha256"], result
-                assert provenance["config_sha256"] == sha256((ROOT / "conf/talos-dev.yaml").read_bytes()).hexdigest()
+                assert provenance["config_sha256"] == sha256((ROOT / "conf/talos-bench.yaml").read_bytes()).hexdigest()
                 summary = {"status": "passed", "controlled_model": True, "release": version, "evidence_dir": str(output),
                            "reasoning_effort": effort, "steps": len(trace["steps"]),
                            "context": context.model_dump(), "provenance": provenance}

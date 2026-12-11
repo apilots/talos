@@ -69,6 +69,27 @@ async fn admit(store: &WorkerExecutionStore) {
 }
 
 #[tokio::test]
+async fn interrupted_turn_uses_the_worker_binding_for_a_remote_history_request() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        .await
+        .unwrap();
+    admit(&store).await;
+    let mut request = session();
+    request.workspace.root.clear();
+    let turn = AgentTurnRef::new("session", "turn");
+    assert!(store
+        .recover_interrupted_turn(&request, &turn, 0)
+        .await
+        .unwrap());
+    let state = store.execution_state(&session()).await.unwrap().unwrap();
+    assert_eq!(
+        state.history_cursor.completed_turn_id.as_deref(),
+        Some("turn")
+    );
+}
+
+#[tokio::test]
 async fn execution_replays_durable_records_after_restart() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("execution.sqlite");
@@ -764,6 +785,9 @@ async fn waiting_private_reference_requires_its_exact_committed_fact_and_survive
         .is_code(ErrorCode::Conflict));
 }
 
+#[path = "open_current_tests.rs"]
+mod open_current;
+
 #[path = "history_window_tests.rs"]
 mod history_window;
 
@@ -775,6 +799,9 @@ mod session_title;
 
 #[path = "capture_capacity_tests.rs"]
 mod capture_capacity_tests;
+
+#[path = "runtime_lease_tests.rs"]
+mod runtime_lease;
 
 #[path = "fork_tests.rs"]
 mod fork;

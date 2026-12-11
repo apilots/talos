@@ -121,13 +121,6 @@ impl TurnService {
             .clone()
     }
 
-    pub(crate) fn claim_session_open(&self, session_id: &str) -> TalosResult<()> {
-        if let Some(owner) = self.session_owner() {
-            owner.claim_open(session_id)?;
-        }
-        Ok(())
-    }
-
     pub(crate) fn pin_session(
         &self,
         session_id: &str,
@@ -145,14 +138,13 @@ impl TurnService {
     pub(crate) async fn compact_session(
         &self,
         session: SessionRecord,
-        request_id: String,
+        ownership: Option<talos_agent::SessionLease>,
         identity: AgentTurnRef,
     ) -> TalosResult<SessionInfo> {
         let service = self.clone();
         await_admission(self.execution.track_admission()?, async move {
-            service
-                .compact_session_owned(session, request_id, identity)
-                .await
+            let _ownership = ownership;
+            service.compact_session_owned(session, identity).await
         })
         .await
     }
@@ -160,7 +152,6 @@ impl TurnService {
     async fn compact_session_owned(
         &self,
         session: SessionRecord,
-        request_id: String,
         identity: AgentTurnRef,
     ) -> TalosResult<SessionInfo> {
         let _admission_guard = self
@@ -174,9 +165,15 @@ impl TurnService {
             .build_agent_context(&session, identity)
             .await?;
         let session_id = session.id.clone();
-        let _request_id = request_id;
-        self.execution.compact(context).await?;
-        self.recover_worker_settlements(&session_id, false).await?;
+        let outcome = self.execution.compact(context).await?;
+        let settlement = self.recover_worker_settlements(&session_id, false).await;
+        if let Err(error) = outcome {
+            if let Err(settlement_error) = settlement {
+                talos_logging::report_error(&settlement_error);
+            }
+            return Err(error);
+        }
+        settlement?;
         let record = self
             .execution
             .sessions
@@ -459,7 +456,7 @@ impl TurnService {
         }
         let validation = match submission.retry_of_message_id.as_deref() {
             Some(retry_of_message_id) => {
-                self.validate_retry_attempt(&session_id, retry_of_message_id)
+                self.validate_retry_attempt(&session, retry_of_message_id)
                     .await
             }
             None => self.reject_active_turn(&session_id).await,
@@ -605,7 +602,8 @@ impl TurnService {
                     StartTurnReservation::Completed(response) => return Ok(response),
                 };
                 let readiness = async {
-                    self.validate_retry_attempt(&session.id, &request.retry_of_message_id)
+                    let _ownership = self.pin_session(&session.id)?;
+                    self.validate_retry_attempt(&session, &request.retry_of_message_id)
                         .await?;
                     nodes
                         .acquire_managed_worker(actor, &session.execution_node_id)
@@ -638,9 +636,11 @@ impl TurnService {
 
     async fn validate_retry_attempt(
         &self,
-        session_id: &str,
+        session: &SessionRecord,
         retry_of_message_id: &str,
     ) -> TalosResult<()> {
+        let session_id = &session.id;
+        self.preflight_projected_turn(session).await?;
         if self.canonical_active_turn(session_id).await?.is_some() {
             return Err(TalosError::new(talos_error::ErrorCode::ActiveTurnRunning,
                 "The original turn is still active; reconnect to the existing event stream instead."
@@ -684,6 +684,27 @@ impl TurnService {
             if !self.is_turn_execution_active(&active.identity) {
                 user_action_resume::recover_erased(self.clone(), session.clone(), active).await?;
             }
+        }
+        Ok(())
+    }
+
+    /// The caller holds the product Session lease. Only consult the Worker when a
+    /// projected turn, not a live local execution, would otherwise block the command.
+    pub(crate) async fn preflight_projected_turn(
+        &self,
+        session: &SessionRecord,
+    ) -> TalosResult<()> {
+        if self.session_owner().is_some()
+            && self
+                .canonical_active_turn(&session.id)
+                .await?
+                .is_some_and(|active| !self.is_turn_execution_active(&active.identity))
+        {
+            self.execution
+                .sessions
+                .ensure_execution_product_binding(session)
+                .await?;
+            self.observe_active_turn(session).await?;
         }
         Ok(())
     }

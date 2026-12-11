@@ -317,6 +317,115 @@ async fn worker_reconnect_scenario(transport: talos_config::AgentNodeTransport) 
     ingress.close().await;
 }
 
+async fn healthy_registration(fixture: &Fixture) -> NodeAuth {
+    let token = registered(
+        fixture
+            .control
+            .register(fixture.registration(&["talos"]))
+            .await
+            .unwrap()
+            .into_inner(),
+    );
+    fixture.heartbeat(token.clone()).await;
+    NodeAuth {
+        node_id: fixture.credential.node_id.clone(),
+        token,
+    }
+}
+
+async fn available(nodes: &AgentNodeService, auth: &NodeAuth) -> bool {
+    nodes
+        .get_node(
+            &Actor::regular("user-1"),
+            agent_protocol::GetNodeRequest {
+                node_id: auth.node_id.clone(),
+            },
+        )
+        .await
+        .unwrap()
+        .available
+}
+
+#[tokio::test]
+async fn connect_reports_available_only_after_publication_completes() {
+    let fixture = Fixture::new(None).await;
+    let auth = healthy_registration(&fixture).await;
+    let nodes = &fixture.control.nodes;
+    let _lifecycle = nodes.lock_lifecycle(&auth.node_id).await;
+    let deployments = nodes.outbound_deployments(&auth).await.unwrap();
+    let (connection, _output) =
+        AgentExecutionConnection::accept(auth.clone(), futures_util::stream::pending());
+    let publisher = &fixture.publisher;
+    let environment = publisher
+        .install_routes(&auth, deployments, &connection, false)
+        .await
+        .unwrap();
+
+    assert!(publisher
+        .coordinator
+        .worker_environment(&auth.node_id, "user-1")
+        .await
+        .is_ok());
+    assert!(!available(nodes, &auth).await);
+
+    let revoke = publisher
+        .commit_publication(nodes, &auth, environment)
+        .await
+        .unwrap();
+    assert!(available(nodes, &auth).await);
+    nodes.withdraw_publication(&auth, &revoke).await;
+}
+
+#[tokio::test]
+async fn publication_rejection_removes_installed_routes_and_closes_transport() {
+    let fixture = Fixture::new(None).await;
+    let auth = healthy_registration(&fixture).await;
+    let nodes = &fixture.control.nodes;
+    let _lifecycle = nodes.lock_lifecycle(&auth.node_id).await;
+    let deployments = nodes.outbound_deployments(&auth).await.unwrap();
+    let (connection, _output) =
+        AgentExecutionConnection::accept(auth.clone(), futures_util::stream::pending());
+    let publisher = &fixture.publisher;
+    let environment = publisher
+        .install_routes(&auth, deployments, &connection, false)
+        .await
+        .unwrap();
+    assert!(publisher
+        .coordinator
+        .worker_environment(&auth.node_id, "user-1")
+        .await
+        .is_ok());
+
+    assert!(publisher
+        .coordinator
+        .select_execution_node("talos", "user-1", None)
+        .await
+        .is_ok());
+
+    // Keep the durable lease valid so the route lookup checks the registry,
+    // but reject the final commit with no matching in-memory registration.
+    let restarted = AgentNodeService::new(fixture.store.clone());
+    let Err(error) = publisher
+        .commit_publication(&restarted, &auth, environment)
+        .await
+    else {
+        panic!("publication accepted a stale lease");
+    };
+    assert!(error.is_code(ErrorCode::Unauthenticated));
+    assert!(!available(nodes, &auth).await);
+    assert!(publisher
+        .coordinator
+        .worker_environment(&auth.node_id, "user-1")
+        .await
+        .is_err());
+    assert!(publisher
+        .coordinator
+        .select_execution_node("talos", "user-1", None)
+        .await
+        .is_err());
+    assert!(connection.is_closed());
+}
+
 #[tokio::test]
 async fn connect_replaces_only_the_live_stream_and_disable_revokes_it() {
     let fixture = Fixture::new(/* endpoint */ None).await;

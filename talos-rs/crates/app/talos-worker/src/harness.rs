@@ -205,7 +205,7 @@ impl AgentHarness for WorkerHarness {
                     "This Personal Agent is disabled.",
                 ));
             }
-            let checkout_guard = self.worktrees.execution_guard().await;
+            let checkout_guard = self.worktrees.execution_guard().await?;
             let mut params = params;
             self.resolve_context(&mut params.context).await?;
             self.worktrees.prepare_admission(&params.context).await?;
@@ -261,7 +261,7 @@ impl AgentHarness for WorkerHarness {
         expected_history_cursor: talos_types::SessionHistoryCursor,
     ) -> AgentFuture<'_, AgentResult<()>> {
         Box::pin(async move {
-            let _checkout_guard = self.worktrees.execution_guard().await;
+            let _checkout_guard = self.worktrees.execution_guard().await?;
             let context = self.maintenance_scope(context).await?;
             self.execution
                 .retire_session(context, expected_history_cursor)

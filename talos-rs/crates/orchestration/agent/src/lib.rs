@@ -40,7 +40,7 @@ pub use provider::{
     SessionTurnResult,
 };
 pub use rpc::{AgentHarnessRpcAdapter, AgentInvocationResourceBinder};
-pub use session_owner::{SessionHold, SessionLease, SessionOwner};
+pub use session_owner::{SessionLease, SessionOwner, SessionScanScope};
 
 /// Compose one provider-neutral Agent Harness around a concrete Provider.
 ///

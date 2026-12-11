@@ -12,6 +12,8 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 mod dream;
 mod history;
 mod read;
+mod recovery;
+mod schema;
 mod session_title;
 pub(crate) mod supplement_merge;
 mod turn;
@@ -25,63 +27,43 @@ pub const TURN_LOG_SCHEMA_VERSION: i64 = 8;
 
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./src/execution/migrations/sqlite");
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpenMode {
+    ExclusiveInitializer,
+    SharedJoin,
+}
+
 /// One Worker's durable facts, shared by all of that Worker's ingress adapters.
 /// Opening this Store never opens or initializes the product Session database.
 #[derive(Clone)]
 pub struct WorkerExecutionStore {
+    open_mode: OpenMode,
     pool: SqlitePool,
     turn_log: turn::TurnLog,
+    worktree_lock: std::path::PathBuf,
     session_gates: turn::events::SessionGates,
+    runtime_lease: Option<std::sync::Arc<dyn Send + Sync>>,
 }
 
 impl WorkerExecutionStore {
-    pub async fn open(path: &Path) -> TalosResult<Self> {
-        if let Some(parent) = path.parent() {
-            tokio::fs::create_dir_all(parent).await.map_err(|error| {
-                TalosError::internal_with_source("Create Worker execution directory.", error)
-            })?;
-        }
-        let pool = SqlitePoolOptions::new()
-            .max_connections(4)
-            .connect_with(
-                SqliteConnectOptions::new()
-                    .filename(path)
-                    .create_if_missing(true)
-                    .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-                    .foreign_keys(true)
-                    .busy_timeout(std::time::Duration::from_secs(10)),
-            )
-            .await
-            .map_err(database_error)?;
-        let has_ledger: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='_sqlx_migrations')",
-        )
-        .fetch_one(&pool)
-        .await
-        .map_err(database_error)?;
-        if has_ledger {
-            let published: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM _sqlx_migrations WHERE version >= ? AND success)",
-            )
-            .bind(TURN_LOG_SCHEMA_VERSION)
-            .fetch_one(&pool)
-            .await
-            .map_err(database_error)?;
-            if !published {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "Run Worker Upgrade before opening this execution database.",
-                ));
-            }
-        }
-        MIGRATOR.run(&pool).await.map_err(|error| {
-            TalosError::internal_with_source("Initialize Worker execution storage.", error)
-        })?;
-        Ok(Self {
+    /// Retain the runtime's namespace locks across store clones and detached Turn tasks.
+    pub fn with_runtime_lease(mut self, lease: std::sync::Arc<dyn Send + Sync>) -> Self {
+        // Once published, even the original initializer is a runtime writer;
+        // another process can now join it. Whole-store repair is no longer safe.
+        self.open_mode = OpenMode::SharedJoin;
+        self.runtime_lease = Some(lease);
+        self
+    }
+
+    fn from_pool(path: &Path, pool: SqlitePool, open_mode: OpenMode) -> Self {
+        Self {
+            open_mode,
             pool,
             turn_log: turn::TurnLog::new(path),
+            worktree_lock: path.with_added_extension("worktrees.lock"),
             session_gates: Default::default(),
-        })
+            runtime_lease: None,
+        }
     }
 
     async fn binding(
@@ -119,6 +101,21 @@ fn decode<T: DeserializeOwned>(value: &str) -> TalosResult<T> {
     serde_json::from_str(value)
         .map_err(|error| TalosError::internal_with_source("Decode Worker execution state.", error))
 }
+fn connection_options(path: &Path) -> SqliteConnectOptions {
+    SqliteConnectOptions::new()
+        .filename(path)
+        .foreign_keys(true)
+        .busy_timeout(std::time::Duration::from_secs(10))
+}
+
+async fn connect(options: SqliteConnectOptions) -> TalosResult<SqlitePool> {
+    SqlitePoolOptions::new()
+        .max_connections(4)
+        .connect_with(options)
+        .await
+        .map_err(database_error)
+}
+
 fn database_error(error: sqlx::Error) -> TalosError {
     TalosError::internal_with_source("Access Worker execution storage.", error)
 }

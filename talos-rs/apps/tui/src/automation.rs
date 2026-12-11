@@ -170,12 +170,8 @@ impl TuiApp {
                 skills.retain(|entry| !matches!(entry.name.as_str(), "goal" | "loop"));
                 skills.push(skill);
                 if self.pasted_image_attachments.is_empty() {
-                    if self
-                        .send_user_message_with_skills(prompt, skills, Vec::new())
-                        .await?
-                    {
-                        self.reset_input();
-                    }
+                    self.submit_composed_message(prompt, skills, Vec::new())
+                        .await?;
                 } else {
                     self.start_image_upload(crate::attachments::ImageSubmission::Automation {
                         prompt,

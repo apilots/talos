@@ -264,6 +264,8 @@ impl TalosService {
     /// Product assembly fixes execution ownership and browser callback policy.
     pub fn with_node_type(mut self, owner: talos_types::NodeType) -> Self {
         self.node_type = owner;
+        self.events
+            .set_shared_home(owner == talos_types::NodeType::Personal);
         self.access.set_node_type(owner);
         self.sessions.set_node_type(owner);
         self
@@ -288,6 +290,7 @@ impl TalosService {
             .for_node(&session.execution_node_id)
             .write_owned()
             .await;
+        self.turns.preflight_projected_turn(&session).await?;
         let updated = self.access.patch_session(session, patch).await?;
         self.session_for_client(actor, self.sessions.session_info(&updated).await?)
             .await
@@ -397,13 +400,6 @@ impl TalosService {
             Err(error) => return Err(error),
         };
         let _ownership = self.turns.pin_session(&session_id)?;
-        if self
-            .turns
-            .session_owner()
-            .is_some_and(|owner| owner.hold() == talos_agent::SessionHold::Process)
-        {
-            self.turns.claim_session_open(&session_id)?;
-        }
         let computer = existing_session
             .as_ref()
             .map(|(_, session)| session.execution_node_id.as_str())
@@ -424,6 +420,12 @@ impl TalosService {
             StartTurnReservation::Completed(response) => {
                 if existing_session.is_none() {
                     self.access.load_session(actor, &session_id).await?;
+                }
+                if self.node_type == talos_types::NodeType::Personal && computer == "embedded" {
+                    // The admission receipt can outlive the process projecting its result.
+                    self.turns.reconcile_worker_events(&session_id).await?;
+                } else {
+                    self.turns.settle_pending_if_idle(&session_id).await?;
                 }
                 return Ok(response);
             }
@@ -514,6 +516,7 @@ impl TalosService {
         session: SessionRecord,
         patch: SessionPatch,
     ) -> ServiceResult<SessionRecord> {
+        self.turns.settle_pending_if_idle(&session.id).await?;
         if patch.conf.is_none() && patch.current_directory.is_none() && patch.pinned.is_none() {
             return Ok(session);
         }
@@ -681,13 +684,13 @@ impl TalosService {
         session_id: &str,
     ) -> ServiceResult<SessionInfo> {
         let session = self.access.load_session(actor, session_id).await?;
-        let _ownership = self.turns.pin_session(session_id)?;
-        self.ensure_session_write_allowed(session_id).await?;
+        let ownership = self.turns.pin_session(session_id)?;
+        self.ensure_session_write_allowed(&session).await?;
         let operation_id = uuid::Uuid::new_v4().simple().to_string();
         self.turns
             .compact_session(
                 session,
-                format!("req_{operation_id}"),
+                ownership,
                 talos_agent_api::AgentTurnRef::new(session_id, format!("turn_{operation_id}")),
             )
             .await
@@ -705,7 +708,7 @@ impl TalosService {
             .for_node(&session.execution_node_id)
             .write_owned()
             .await;
-        self.ensure_session_write_allowed(session_id).await?;
+        self.ensure_session_write_allowed(&session).await?;
         self.turns.prepare_session_destruction(&session).await?;
         self.access.clear_session(session).await
     }
@@ -718,11 +721,13 @@ impl TalosService {
             .for_node(&session.execution_node_id)
             .write_owned()
             .await;
-        self.ensure_session_write_allowed(session_id).await?;
+        self.ensure_session_write_allowed(&session).await?;
         self.access.close_session(session).await
     }
 
-    async fn ensure_session_write_allowed(&self, session_id: &str) -> ServiceResult<()> {
+    async fn ensure_session_write_allowed(&self, session: &SessionRecord) -> ServiceResult<()> {
+        self.turns.preflight_projected_turn(session).await?;
+        let session_id = &session.id;
         if self
             .turns
             .canonical_active_turn(session_id)

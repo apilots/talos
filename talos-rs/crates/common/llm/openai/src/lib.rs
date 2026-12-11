@@ -2,10 +2,9 @@
 
 use async_trait::async_trait;
 use reqwest::{header, Client};
-use std::time::Duration;
 use talos_error::TalosResult;
 use talos_llm_provider::http::{
-    ModelHttpContext, ModelHttpRequest, ModelHttpResponse, ProviderHttpClients,
+    ModelHttpContext, ModelHttpResponse, ProviderHttpClients, TlsVerification,
 };
 use talos_llm_provider::{
     protocols::responses as responses_protocol, validate_inline_attachments, Attachment,
@@ -14,15 +13,13 @@ use talos_llm_provider::{
 };
 use tracing::info;
 
-const GATEWAY_RETRY_COUNT: u32 = 5;
-const GATEWAY_RETRY_DELAY: Duration = Duration::from_secs(5);
-
 /// OpenAI API configuration.
 #[derive(Debug, Clone)]
 pub struct OpenAIConfig {
     pub api_key: String,
     pub base_url: String,
     pub http_timeouts: Option<ProviderHttpTimeouts>,
+    pub tls_insecure_skip_verify: bool,
     pub default_model: String,
 }
 
@@ -32,6 +29,7 @@ impl OpenAIConfig {
             api_key: api_key.into(),
             base_url: "https://api.openai.com/v1".to_string(),
             http_timeouts: None,
+            tls_insecure_skip_verify: false,
             default_model: "gpt-5.5".to_string(),
         }
     }
@@ -44,6 +42,11 @@ impl OpenAIConfig {
     /// Use the shared HTTP policy when no explicit deadlines are supplied.
     pub fn with_http_timeouts(mut self, timeouts: Option<ProviderHttpTimeouts>) -> Self {
         self.http_timeouts = timeouts;
+        self
+    }
+
+    pub fn with_tls_insecure_skip_verify(mut self, skip: bool) -> Self {
+        self.tls_insecure_skip_verify = skip;
         self
     }
 
@@ -69,9 +72,18 @@ pub struct OpenAIProvider {
 }
 
 impl OpenAIProvider {
+    pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
+        self.clients = self.clients.with_upstream_request_id_logging(enabled);
+        self
+    }
+
     pub fn new(config: OpenAIConfig) -> Self {
-        let clients = ProviderHttpClients::new(Client::builder, config.http_timeouts.as_ref())
-            .expect("Failed to build model HTTP clients");
+        let clients = ProviderHttpClients::new(
+            Client::builder,
+            config.http_timeouts.as_ref(),
+            TlsVerification::for_provider("openai", config.tls_insecure_skip_verify),
+        )
+        .expect("Failed to build model HTTP clients");
         Self { config, clients }
     }
 
@@ -174,42 +186,11 @@ impl OpenAIProvider {
             })
     }
 
-    /// Retry rejected gateway requests before any response can reach the caller.
-    /// Accepted responses, transport failures and stream decoding retain their
-    /// original error behavior; retries never replay emitted model/tool blocks.
-    async fn send_request(
-        &self,
-        mut request: ModelHttpRequest<'_>,
-    ) -> TalosResult<ModelHttpResponse> {
-        let max_attempts = GATEWAY_RETRY_COUNT + 1;
-        let mut attempt = 1;
-        loop {
-            let next = request.try_clone();
-            let (response, will_retry) = request
-                .send_attempt(
-                    attempt,
-                    max_attempts,
-                    |status| next.is_some() && matches!(status.as_u16(), 502..=504),
-                    "OpenAI HTTP request",
-                )
-                .await?;
-            if response.status().is_success() {
-                return Ok(response);
-            }
-            let Some(next) = next.filter(|_| will_retry) else {
-                return Err(response.rejection_error("OpenAI").await);
-            };
-            drop(response);
-            tokio::time::sleep(GATEWAY_RETRY_DELAY).await;
-            request = next;
-            attempt += 1;
-        }
-    }
-
     async fn send_responses(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
         let response = self.send_model_request(request, /*stream*/ false).await?;
+        let context = response.request_context();
         let response = response.json("OpenAI response decoding").await?;
-        responses_protocol::official_chat_response(response)
+        responses_protocol::official_chat_response(response).map_err(|error| error.context(context))
     }
 
     async fn send_model_request(
@@ -232,7 +213,7 @@ impl OpenAIProvider {
             &talos_llm_provider::serialize_with_parameters(&body, &request_parameters)?,
             context,
         );
-        self.send_request(request).await
+        request.send_accepted("OpenAI").await
     }
 }
 

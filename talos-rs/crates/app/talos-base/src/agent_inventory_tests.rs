@@ -35,7 +35,7 @@ async fn delayed_notifications_and_reconnect_keep_the_latest_worker_definitions(
     let (rpc, _) = worker
         .start_local(
             talos_error::SessionOwnerKind::Server,
-            talos_agent::SessionHold::Turn,
+            talos_agent::SessionScanScope::All,
         )
         .await
         .unwrap();

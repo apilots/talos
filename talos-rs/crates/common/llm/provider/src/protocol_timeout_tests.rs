@@ -7,7 +7,7 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
-async fn read_request(socket: &mut TcpStream) {
+async fn read_request(socket: &mut TcpStream) -> Vec<u8> {
     let mut request = Vec::new();
     loop {
         let mut bytes = [0; 4096];
@@ -25,7 +25,7 @@ async fn read_request(socket: &mut TcpStream) {
                 })
                 .unwrap();
             if request.len() >= start + 4 + length {
-                break;
+                return request;
             }
         }
     }
@@ -181,6 +181,7 @@ async fn omitted_policy_uses_shared_deadlines_for_both_response_modes() {
     let clients = ProviderHttpClients::new(
         || reqwest::Client::builder().timeout(Duration::from_millis(1)),
         None,
+        crate::http::TlsVerification::Verify,
     )
     .unwrap();
     for stream in [false, true] {
@@ -201,7 +202,7 @@ async fn omitted_policy_uses_shared_deadlines_for_both_response_modes() {
                     stream,
                 },
             )
-            .send()
+            .send_accepted("mock")
             .await
             .unwrap()
             .json::<String>("HTTP fixture")
@@ -333,11 +334,12 @@ async fn response_body_timeout_remains_typed_and_malformed_sse_is_distinct() {
 }
 
 #[tokio::test]
-async fn http_rejections_classify_codes_without_retaining_remote_messages() {
-    for (body, code) in [
-        (json!({"error":{"code":"context_length_exceeded","message":"secret-body","param":"messages"}}).to_string(), ErrorCode::ContextWindowExceeded),
-        (json!({"error":{"type":"invalid_request_error","param":"reasoning_effort","message":"secret-body"}}).to_string(), ErrorCode::InternalError),
-        ("secret-body".repeat(1000), ErrorCode::InternalError),
+async fn http_rejections_classify_codes_and_show_bounded_remote_messages() {
+    for (body, code, exposed) in [
+        (json!({"error":{"code":"context_length_exceeded","message":"secret-body","param":"messages"}}).to_string(), ErrorCode::ContextWindowExceeded, true),
+        (json!({"error":{"type":"invalid_request_error","param":"reasoning_effort","message":"secret-body"}}).to_string(), ErrorCode::InternalError, true),
+        (json!({"error": null, "message": "secret-body"}).to_string(), ErrorCode::InternalError, true),
+        ("<html>secret-body</html>".repeat(400), ErrorCode::InternalError, false),
     ] {
         let (url, task) = server("400 Bad Request", vec![(Duration::ZERO, body)]).await;
         let error = connection(&url, short_timeouts()).chat(ChatRequest::new_user("hello", "opaque")).await.unwrap_err();
@@ -345,7 +347,9 @@ async fn http_rejections_classify_codes_without_retaining_remote_messages() {
         assert!(error.to_api_error().message.contains("HTTP 400"));
         assert!(!error.to_api_error().message.contains("stream"));
         let diagnostic = format!("{error:?}");
-        assert!(!diagnostic.contains("secret-body"));
+        assert_eq!(error.to_api_error().message.contains("secret-body"), exposed);
+        assert!(error.diagnostic_message().matches("upstream_type=").count() <= 1);
+        assert!(error.to_api_error().message.chars().count() < 2200);
         assert!(!diagnostic.contains(&url));
         task.await.unwrap();
     }
@@ -380,6 +384,31 @@ async fn dropping_the_consumer_closes_an_idle_upstream_without_waiting_for_timeo
 }
 
 #[tokio::test]
+async fn configured_chat_recovers_after_gateway_rejection() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let gateway = tokio::spawn(async move {
+        let (mut first, _) = listener.accept().await.unwrap();
+        let rejected = read_request(&mut first).await;
+        first
+            .write_all(
+                b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        let (mut second, _) = listener.accept().await.unwrap();
+        assert_eq!(read_request(&mut second).await, rejected);
+        second.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{\"model\":\"opaque\",\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"recovered\"}}]}").await.unwrap();
+    });
+    let reply = connection(&url, short_timeouts())
+        .chat(ChatRequest::new_user("hello", "opaque"))
+        .await
+        .unwrap();
+    assert_eq!(reply.content, "recovered");
+    gateway.await.unwrap();
+}
+
+#[tokio::test]
 async fn waiting_for_response_headers_is_bounded_and_classified() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -400,12 +429,10 @@ async fn waiting_for_response_headers_is_bounded_and_classified() {
 #[tokio::test(flavor = "current_thread")]
 async fn model_http_classifies_connection_and_status_without_logging_json_decode() {
     let (log, _guard) = capture_logs();
-    // Reserve a loopback port without listening so connect is refused without a port-reuse race.
-    let socket = tokio::net::TcpSocket::new_v4().unwrap();
-    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-    let url = format!("http://{}", socket.local_addr().unwrap());
+    // Port zero cannot be a listening TCP endpoint.
+    let url = "http://127.0.0.1:0";
     let request = || ChatRequest::new_user("fixture-private-prompt", "opaque");
-    let error = connection(&url, short_timeouts())
+    let error = connection(url, short_timeouts())
         .chat(request())
         .await
         .unwrap_err();
@@ -413,10 +440,14 @@ async fn model_http_classifies_connection_and_status_without_logging_json_decode
 
     for (status, expected) in [
         ("429 Too Many Requests", ErrorCode::UsageLimitExceeded),
-        ("503 Service Unavailable", ErrorCode::ProviderUnavailable),
+        ("403 Forbidden", ErrorCode::ProviderUnavailable),
         ("200 OK", ErrorCode::InternalError),
     ] {
-        let body = r#"{"choices":"fixture-private-body"}"#;
+        let body = if status.starts_with("429") {
+            r#"{"error":{"code":"insufficient_quota","message":"fixture-private-body"}}"#
+        } else {
+            r#"{"choices":"fixture-private-body"}"#
+        };
         let (url, task) = server(status, vec![(Duration::ZERO, body.into())]).await;
         let error = connection(&url, short_timeouts())
             .chat(request())
@@ -449,11 +480,95 @@ async fn model_http_classifies_connection_and_status_without_logging_json_decode
     assert_eq!(fields[0]["phase"], "send");
     assert_eq!(fields[0]["failure"], "connection");
     assert!(fields[0]["upstream_request_id"].is_null());
-    for (record, status) in fields[1..].iter().zip([429, 503]) {
+    for (record, status) in fields[1..].iter().zip([429, 403]) {
         assert_eq!(record["event"], "http_rejection");
         assert_eq!(record["http_status"], status);
         assert_eq!(record["upstream_request_id"], "test-123");
         assert_eq!(record["will_retry"], false);
     }
     assert!(!raw.contains("127.0.0.1") && !raw.contains("fixture-private-"));
+}
+
+#[test]
+fn disabling_tls_verification_emits_provider_warning() {
+    let (log, _guard) = capture_logs();
+    ProviderHttpClients::new(
+        reqwest::Client::builder,
+        None,
+        crate::http::TlsVerification::Verify,
+    )
+    .unwrap();
+    assert!(log.0.lock().unwrap().is_empty());
+    ProviderHttpClients::new(
+        reqwest::Client::builder,
+        None,
+        crate::http::TlsVerification::Insecure {
+            provider: "test-connection",
+        },
+    )
+    .unwrap();
+    let output = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert!(
+        output.contains("TLS certificate and hostname verification disabled"),
+        "{output}"
+    );
+    assert!(output.contains("test-connection"), "{output}");
+}
+
+#[tokio::test]
+async fn exhausted_quota_is_not_retried_and_keeps_safe_error_details() {
+    let (url, task) = server(
+        "429 Too Many Requests",
+        vec![(
+            Duration::ZERO,
+            r#"{"error":{"code":"unknown_code","type":"insufficient_quota","message":"secret response"}}"#.into(),
+        )],
+    )
+    .await;
+    let error = tokio::time::timeout(
+        Duration::from_secs(2),
+        connection(&url, short_timeouts()).chat(ChatRequest::new_user("hello", "opaque")),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert_eq!(error.error_code(), ErrorCode::UsageLimitExceeded);
+    assert!(error
+        .diagnostic_message()
+        .contains("upstream_type=insufficient_quota"));
+    assert!(error.to_api_error().message.contains("quota or credits"));
+    assert!(!error.diagnostic_message().contains("secret response"));
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn accepted_json_error_reaches_the_client() {
+    let body = r#"{"error":{"type":"insufficient_quota","message":"Add credits to continue."}}"#;
+    for protocol in [
+        LlmProtocol::Chat,
+        LlmProtocol::Messages,
+        LlmProtocol::Responses,
+    ] {
+        let (url, task) = server("200 OK", vec![(Duration::ZERO, body.into())]).await;
+        let config = serde_json::from_value(
+            json!({"base_url": url, "http_timeouts": short_timeouts(), "models": [{"id":"opaque"}]}),
+        )
+        .unwrap();
+        let provider =
+            ProtocolProvider::new("test-connection", protocol, &config, "opaque").unwrap();
+        let error = provider
+            .chat(ChatRequest::new_user("hello", "opaque"))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.error_code(),
+            ErrorCode::UsageLimitExceeded,
+            "{protocol:?}"
+        );
+        assert!(error
+            .to_api_error()
+            .message
+            .contains("Add credits to continue."));
+        task.await.unwrap();
+    }
 }

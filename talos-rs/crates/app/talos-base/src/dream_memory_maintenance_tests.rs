@@ -203,6 +203,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
             project_store.clone(),
             BTreeMap::from([("local".to_string(), file_operator)]),
             config.storage.files.clone(),
+            std::env::temp_dir().join("talos-test-uploads"),
         )
         .expect("file service"),
     );
@@ -285,7 +286,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     let (worker_api, worker_auth) = worker
         .start_local(
             talos_error::SessionOwnerKind::Server,
-            talos_agent::SessionHold::Turn,
+            talos_agent::SessionScanScope::All,
         )
         .await
         .unwrap();

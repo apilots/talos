@@ -16,7 +16,7 @@ afterEach(cleanup);
 
 it.each([{ custom: false, protocol: "chat" }, { custom: true, protocol: "messages" }, { custom: true, protocol: "responses" }] as const)("hides replay overrides for custom=$custom / $protocol and blocks carrying a hidden nondefault override", ({ custom, protocol }) => {
   const onChange = vi.fn();
-  const config = { protocol, models: [{ ...formToModel({ ...emptyModelForm, id: "model" }), reasoning_replay: "omit" as const }] };
+  const config = { tls_insecure_skip_verify: false, protocol, models: [{ ...formToModel({ ...emptyModelForm, id: "model" }), reasoning_replay: "omit" as const }] };
   render(<SettingsProviderModels config={config} custom={custom} capabilities={{ default_protocol: protocol, protocols: [protocol] }} keyConfigured={false} onChange={onChange} />);
   fireEvent.click(screen.getByRole("button", { name: "Edit Model" }));
   fireEvent.click(screen.getByText("Advanced"));
@@ -30,7 +30,7 @@ it("saves a custom Chat replay override as a typed model field and keeps cost an
   const original = { ...formToModel({ ...emptyModelForm, id: "model" }), cost: { input: 2, output: 4, cache_read: 1, cache_write: 3 }, request_parameters: { chat_template_kwargs: { enable_thinking: false } } };
   const changed = vi.fn();
   function Harness() {
-    const [config, setConfig] = useState<ProviderConfig>({ protocol: "chat", models: [original] });
+    const [config, setConfig] = useState<ProviderConfig>({ tls_insecure_skip_verify: false, protocol: "chat", models: [original] });
     return <SettingsProviderModels config={config} custom capabilities={{ default_protocol: "chat", protocols: ["chat", "messages", "responses"] as LlmProtocol[] }} keyConfigured={false} onChange={(patch) => { changed(patch); setConfig({ ...config, ...patch }); }} />;
   }
   render(<Harness />);

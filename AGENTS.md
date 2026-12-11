@@ -1,5 +1,7 @@
 # Talos repository guidance
 
+Read [lessons from merged work](LESSONS.md) before starting a change.
+
 - Ask the maintainer when product intent, security boundaries or acceptance criteria are ambiguous.
 - Obtain explicit authorization before merging, publishing, deploying or using external credentials.
 - Keep tests, lint and Git hooks enabled throughout validation.
@@ -11,3 +13,9 @@
 - [Rust conventions](docs/development/RUST.md) and [API conventions](docs/development/API.md) cover implementation and wire contracts.
 - [Architecture index](docs/README.md) covers runtime, clients and ownership boundaries.
 - [Spec registry](spec/REGISTRY.md) covers change designs and ID allocation.
+
+## Rules and enforcement
+
+| Rule | Enforced by |
+| --- | --- |
+| Model provider adapters send through `ModelHttpRequest::send_accepted`; retries, transport errors and HTTP rejections are owned by `talos_llm_provider::http`. | `send` and `ModelHttpResponse::status` are private, so adapters cannot call the raw send method or inspect the raw response status. |

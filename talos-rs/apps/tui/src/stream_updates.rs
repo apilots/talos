@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use talos_error::{ErrorCode, TalosError};
+use talos_error::TalosError;
 use tokio::sync::{mpsc, mpsc::error::TryRecvError};
 use tracing::error;
 
@@ -335,18 +335,10 @@ impl TuiApp {
                                 ));
                             }
                             Err(err) => {
-                                if err.is_code(ErrorCode::SessionHeld) {
-                                    self.session_read_only = true;
-                                    self.push_system_notice(format!(
-                                        "Read-only. {}",
-                                        err.to_api_error().message
-                                    ));
-                                } else {
-                                    self.push_system_notice(format!(
-                                        "Failed to recover active turn: {}",
-                                        err.to_api_error().message
-                                    ));
-                                }
+                                self.push_system_notice(format!(
+                                    "Failed to recover active turn: {}",
+                                    err.to_api_error().message
+                                ));
                                 self.push_right_event("live recovery failed".to_string());
                             }
                         }
@@ -395,32 +387,37 @@ impl TuiApp {
         };
         self.client_shutdown_completed = update.client_shutdown_completed;
 
+        self.close_in_progress = false;
+        self.close_started_at = None;
+        self.close_slow_notice_reported = false;
+        self.closing_session_id = None;
         match update.result {
             Ok(session_id) => {
-                self.close_in_progress = false;
-                self.close_started_at = None;
-                self.close_slow_notice_reported = false;
-                self.closing_session_id = None;
-                self.connection_status = "closed".to_string();
-                self.push_right_event(format!("session close completed: {}", session_id));
+                self.push_right_event(format!("session close completed: {session_id}"));
                 self.push_system_notice(format!(
-                    "Shutting down TUI. Closed session `{}`.",
-                    session_id
+                    "Shutting down TUI. Closed session `{session_id}`."
                 ));
-                self.should_exit = true;
             }
-            Err(err) => {
-                self.close_in_progress = false;
-                self.close_started_at = None;
-                self.close_slow_notice_reported = false;
-                self.closing_session_id = None;
+            Err(error)
+                if update.client_shutdown_completed
+                    && error.is_code(talos_error::ErrorCode::SessionHeld) =>
+            {
+                self.push_system_notice(
+                    "Shutting down TUI. The other process is still running this session."
+                        .to_owned(),
+                );
+            }
+            Err(error) => {
                 self.push_system_notice(format!(
                     "Failed to close session: {}",
-                    err.to_api_error().message
+                    error.to_api_error().message
                 ));
                 self.push_right_event("session close failed".to_string());
+                return;
             }
         }
+        self.connection_status = "closed".to_string();
+        self.should_exit = true;
     }
 
     pub(crate) fn poll_close_progress(&mut self) {

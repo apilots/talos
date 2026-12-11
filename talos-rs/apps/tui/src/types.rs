@@ -138,6 +138,14 @@ pub(crate) struct ChatRenderCacheKey {
     pub(crate) spinner_index: Option<usize>,
 }
 
+#[derive(PartialEq)]
+pub(crate) struct ComposerDraft {
+    pub(crate) text: String,
+    pub(crate) blocks: Vec<PastedTextBlock>,
+    pub(crate) images: Vec<PastedImageAttachment>,
+    pub(crate) skills: Vec<talos_sdk::SkillSuggestion>,
+}
+
 // ── Input types ──────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

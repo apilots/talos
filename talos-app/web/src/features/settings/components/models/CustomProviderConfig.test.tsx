@@ -40,7 +40,7 @@ describe("custom provider configuration", () => {
     fireEvent.change(screen.getByLabelText("Display name"), { target: { value: "LLM Gateway" } });
     fireEvent.change(screen.getByLabelText("Base URL"), { target: { value: "http://localhost:8000/v1" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(onSave).toHaveBeenCalledWith({ name: "LLM Gateway", protocol: "chat", base_url: "http://localhost:8000/v1", api_key: "", models: [] });
+    expect(onSave).toHaveBeenCalledWith({ name: "LLM Gateway", protocol: "chat", base_url: "http://localhost:8000/v1", api_key: "", models: [], tls_insecure_skip_verify: false });
   });
 
   it.each(["chat", "messages", "responses"] as const)("submits only the selected %s protocol without brand adapters", async (protocol) => {
@@ -52,13 +52,13 @@ describe("custom provider configuration", () => {
     fireEvent.change(screen.getByLabelText("Display name"), { target: { value: "Local Inference" } });
     fireEvent.change(screen.getByLabelText("Base URL"), { target: { value: "http://localhost:8000/v1" } });
     fireEvent.submit(screen.getByRole("button", { name: "Save" }).closest("form")!);
-    expect(onSave).toHaveBeenCalledWith({ name: "Local Inference", protocol, base_url: "http://localhost:8000/v1", api_key: "", models: [] });
+    expect(onSave).toHaveBeenCalledWith({ name: "Local Inference", protocol, base_url: "http://localhost:8000/v1", api_key: "", models: [], tls_insecure_skip_verify: false });
   });
 
   it("blocks a protocol edit that would strand a custom Chat reasoning history override", async () => {
     const onSave = vi.fn();
     const model = { ...formToModel({ ...emptyModelForm, id: "model", name: "Local model" }), reasoning_replay: "reasoning_content" as const };
-    render(<CustomProviderModal initial={{ name: "LLM Gateway", protocol: "chat", base_url: "http://localhost:8000/v1", api_key: "", models: [model] }} onSave={onSave} onClose={() => {}} />);
+    render(<CustomProviderModal initial={{ name: "LLM Gateway", protocol: "chat", base_url: "http://localhost:8000/v1", api_key: "", models: [model], tls_insecure_skip_verify: false }} onSave={onSave} onClose={() => {}} />);
     await selectOption(screen.getByLabelText("API format"), "Messages");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(screen.getByRole("alert")).toHaveTextContent(/Local model.*Protocol default/);
@@ -119,10 +119,10 @@ describe("custom provider configuration", () => {
 it("preserves HTTP deadlines when editing a connection and explicit efforts when editing a model", () => {
   const onSave = vi.fn();
   const http_timeouts = { connect_secs: 5, response_secs: 120, stream_idle_secs: 60, stream_total_secs: 600 };
-  render(<CustomProviderModal initial={{ name: "Local", protocol: "chat", base_url: "http://localhost:8000/v1", models: [], http_timeouts }} onSave={onSave} onClose={() => {}} />);
+  render(<CustomProviderModal initial={{ name: "Local", protocol: "chat", base_url: "http://localhost:8000/v1", models: [], http_timeouts, tls_insecure_skip_verify: true }} onSave={onSave} onClose={() => {}} />);
   fireEvent.change(screen.getByLabelText("Display name"), { target: { value: "Edited" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ name: "Edited", http_timeouts }));
+  expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ name: "Edited", http_timeouts, tls_insecure_skip_verify: true }));
   const original = { ...formToModel({ ...emptyModelForm, id: "opaque", reasoning: true }), reasoning_efforts: ["light", "medium", "xhigh"] as const };
   const model = { ...original, reasoning_efforts: [...original.reasoning_efforts] };
   expect(formToModel(modelToForm(model), model).reasoning_efforts).toEqual(["light", "medium", "xhigh"]);

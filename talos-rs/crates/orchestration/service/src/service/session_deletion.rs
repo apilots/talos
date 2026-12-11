@@ -12,14 +12,16 @@ impl TalosService {
     /// permits the original Store deletion and transactional Sync capture.
     pub async fn delete_session(&self, actor: &Actor, session_id: &str) -> ServiceResult<bool> {
         let session = self.access.load_session(actor, session_id).await?;
-        self.ensure_deletion_idle(session_id).await?;
-        let (session, _guard) = tokio::time::timeout(DELETION_PREFLIGHT_TIMEOUT, async {
+        let ownership = self.turns.pin_session(session_id)?;
+        if ownership.is_none() {
+            self.ensure_deletion_idle(session_id).await?;
+        }
+        let (session, _guards) = tokio::time::timeout(DELETION_PREFLIGHT_TIMEOUT, async {
             let guard = self
                 .execution_gate
                 .for_node(&session.execution_node_id)
                 .write_owned()
                 .await;
-            self.ensure_deletion_idle(session_id).await?;
             self.sessions.ensure_execution_supported(session_id).await?;
             let mut tree = self
                 .sessions
@@ -33,12 +35,22 @@ impl TalosService {
                     }
                 })
             });
+            let mut leases = Vec::new();
+            for child in &tree {
+                leases.extend(self.turns.pin_session(&child.id)?);
+            }
             tree.push(session.clone());
-            if self
+            let removed = self
                 .sessions
                 .execution_node_permanently_removed(&session)
-                .await?
-            {
+                .await?;
+            if !removed && ownership.is_some() {
+                for record in &tree {
+                    self.turns.preflight_projected_turn(record).await?;
+                }
+            }
+            self.ensure_deletion_idle(session_id).await?;
+            if removed {
                 // Permanent CP revocation fences all future access to this deleted node.
                 // Only its idle product projection is removed; ordinary offline nodes still
                 // require the Worker retirement preflight below.
@@ -47,7 +59,7 @@ impl TalosService {
                         .settle_product_before_destruction(&record.id)
                         .await?;
                 }
-                return Ok((session, guard));
+                return Ok((session, (guard, leases)));
             }
             self.connect_selected_computer(actor, &session.execution_node_id)
                 .await?;
@@ -60,7 +72,7 @@ impl TalosService {
             for record in tree {
                 self.access.prepare_session_deletion(record).await?;
             }
-            Ok::<_, TalosError>((session, guard))
+            Ok::<_, TalosError>((session, (guard, leases)))
         })
         .await
         .map_err(|_| TalosError::new(ErrorCode::ServiceUnavailable, UNCONFIRMED_DELETION_MESSAGE))?
