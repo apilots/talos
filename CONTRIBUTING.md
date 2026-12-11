@@ -22,6 +22,14 @@ from repository conventions.
 
 [Development workflow](docs/development/DEVELOPMENT.md) · [Pull request template](.github/PULL_REQUEST_TEMPLATE.md)
 
+## After merge
+
+Confirm the PR is merged, then remove its local worktree, including ignored plans,
+reports, screenshots, test data and build output. Delete its local and remote topic
+branches and prune stale worktree registrations. Do not retain backup branches,
+stashes, copied worktrees or local archives for the completed PR. Preserve unrelated
+or unmerged work. Verify cleanup before reporting the task complete.
+
 ## CI and external contributions
 
 - Fork pull request workflows require maintainer approval before they run. In
