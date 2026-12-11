@@ -129,7 +129,7 @@ pub struct AgentHarnessRpcAdapter {
     registration_revoked: Option<Arc<dyn Fn() + Send + Sync>>,
     managed_desktop_admission: Option<ManagedDesktopAdmission>,
     config: Arc<std::sync::RwLock<Config>>,
-    harnesses: Arc<Mutex<HashMap<String, Arc<dyn AgentHarness>>>>,
+    router: crate::AgentRouter,
     lease: Arc<Mutex<Option<Lease>>>,
     blocked_registration: Arc<Mutex<Option<[u8; 32]>>>,
     local_auth: Arc<Mutex<Option<Lease>>>,
@@ -188,7 +188,7 @@ impl AgentHarnessRpcAdapter {
             registration_revoked: None,
             managed_desktop_admission: None,
             config,
-            harnesses: Arc::new(Mutex::new(harnesses.into_iter().collect())),
+            router: crate::AgentRouter::new(harnesses),
             lease: Arc::new(Mutex::new(None)),
             blocked_registration: Default::default(),
             local_auth: Arc::new(Mutex::new(None)),
@@ -283,24 +283,15 @@ impl AgentHarnessRpcAdapter {
         Ok(lease)
     }
 
-    /// Publish callable routes without replacing the current lease or active executions.
-    pub fn replace_harnesses(&self, harnesses: Vec<(String, Arc<dyn AgentHarness>)>) {
-        *self.harnesses.lock().expect("Agent harness lock poisoned") =
-            harnesses.into_iter().collect();
+    /// Share the Worker-owned route publication with every ingress.
+    #[must_use]
+    pub fn with_router(mut self, router: crate::AgentRouter) -> Self {
+        self.router = router;
+        self
     }
 
     fn harness(&self, agent_id: &str) -> TalosResult<Arc<dyn AgentHarness>> {
-        self.harnesses
-            .lock()
-            .expect("Agent harness lock poisoned")
-            .get(agent_id)
-            .cloned()
-            .ok_or_else(|| {
-                TalosError::new(
-                    ErrorCode::ResourceNotFound,
-                    "Agent Harness is not registered",
-                )
-            })
+        self.router.harness(agent_id)
     }
 
     async fn prepare_maintenance(
@@ -410,13 +401,7 @@ impl AgentHarnessRpcAdapter {
     ) -> TalosResult<()> {
         let result = harness.shutdown(timeout).await;
         if result.is_ok() {
-            let mut harnesses = self.harnesses.lock().expect("Agent harness lock poisoned");
-            if harnesses
-                .get(agent_id)
-                .is_some_and(|current| Arc::ptr_eq(current, &harness))
-            {
-                harnesses.remove(agent_id);
-            }
+            self.router.remove_if_same(agent_id, &harness);
         }
         result
     }

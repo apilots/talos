@@ -46,7 +46,7 @@ async fn fixture() -> (
         config.clone(),
         crate::test_support::with_worker_environment(
             coordinator.clone(),
-            Arc::new(crate::WorkerEnvironmentService::new(
+            Arc::new(talos_worker::manager::Manager::new(
                 Arc::new(std::sync::RwLock::new(config)),
                 Some(home.path().into()),
             )),

@@ -1,85 +1,11 @@
 //! Test composition reuses the production Worker journal instead of a product-side writer.
 use agent_protocol::*;
 use async_trait::async_trait;
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
-};
+use std::sync::{Arc, Mutex};
 use talos_coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_error::TalosResult;
 use talos_store::session::{AgentExecutionStore, SessionStore};
 
-struct CoordinatorHarness(
-    Arc<dyn AgentCoordinator>,
-    Arc<talos_store::execution::WorkerExecutionStore>,
-    Arc<Mutex<AdmissionFault>>,
-);
-impl AgentHarness for CoordinatorHarness {
-    fn generate_session_title(
-        &self,
-        params: AgentSessionTitleParams,
-    ) -> AgentFuture<'_, AgentResult<Option<AgentSessionTitleResult>>> {
-        Box::pin(async move {
-            let title_error = {
-                let mut fault = self.2.lock().unwrap();
-                match &*fault {
-                    AdmissionFault::TitleDeliveryBusy(code) => {
-                        let code = *code;
-                        *fault = AdmissionFault::None;
-                        Some(code)
-                    }
-                    _ => None,
-                }
-            };
-            if let Some(code) = title_error {
-                return Err(talos_error::TalosError::new(
-                    code,
-                    "Worker Session maintenance is busy.",
-                ));
-            }
-            self.1.read_session_title(&params).await
-        })
-    }
-
-    fn start(&self, params: AgentRunParams) -> AgentFuture<'_, AgentResult<AgentRunExecution>> {
-        Box::pin(self.0.start(params))
-    }
-    fn submit_input(
-        &self,
-        params: AgentInputParams,
-    ) -> AgentFuture<'_, AgentResult<AgentAdmission>> {
-        Box::pin(self.0.submit_input(params))
-    }
-    fn interrupt(
-        &self,
-        params: AgentInterruptParams,
-    ) -> AgentFuture<'_, AgentResult<talos_agent_api::AgentInterruptOutcome>> {
-        Box::pin(self.0.interrupt(params))
-    }
-    fn compact_session(
-        &self,
-        context: AgentContext,
-    ) -> AgentFuture<'_, AgentResult<AgentRunExecution>> {
-        Box::pin(self.0.compact_session(context))
-    }
-    fn clear_session(
-        &self,
-        context: AgentSessionContext,
-        expected: talos_types::SessionHistoryCursor,
-    ) -> AgentFuture<'_, AgentResult<()>> {
-        Box::pin(self.0.clear_session(context, expected))
-    }
-    fn close_session(
-        &self,
-        context: AgentSessionContext,
-        expected: talos_types::SessionHistoryCursor,
-    ) -> AgentFuture<'_, AgentResult<()>> {
-        Box::pin(self.0.close_session(context, expected))
-    }
-    fn shutdown(&self, _timeout: Duration) -> AgentFuture<'_, AgentResult<()>> {
-        Box::pin(async { Ok(()) })
-    }
-}
 /// Select one admission or title-delivery fault; consuming it restores healthy delivery.
 #[derive(Default)]
 pub(crate) enum AdmissionFault {
@@ -94,14 +20,61 @@ pub(crate) enum AdmissionFault {
     },
 }
 
-struct DurableCoordinator {
+struct DurableCoordinator<P: talos_agent::AgentProvider> {
     delegate: Arc<dyn AgentCoordinator>,
-    harness: Arc<dyn AgentHarness>,
+    harnesses: Mutex<std::collections::HashMap<String, Arc<dyn AgentHarness>>>,
+    provider: P,
+    store: Arc<talos_store::execution::WorkerExecutionStore>,
     _directory: tempfile::TempDir,
     admission_fault: Arc<Mutex<AdmissionFault>>,
 }
+impl<P: talos_agent::AgentProvider> DurableCoordinator<P> {
+    fn harness(&self, agent_id: &str) -> Arc<dyn AgentHarness> {
+        self.harnesses
+            .lock()
+            .unwrap()
+            .entry(agent_id.to_owned())
+            .or_insert_with(|| {
+                let fault = self.admission_fault.clone();
+                let store = self.store.clone();
+                talos_agent::create_agent_harness(
+                    agent_id.to_owned(),
+                    self.provider.clone(),
+                    self.store.clone(),
+                    talos_agent::AgentHarnessServices {
+                        generate_title: Some(Arc::new(move |params| {
+                            let fault = fault.clone();
+                            let store = store.clone();
+                            Box::pin(async move {
+                                let title_error = {
+                                    let mut fault = fault.lock().unwrap();
+                                    match &*fault {
+                                        AdmissionFault::TitleDeliveryBusy(code) => {
+                                            let code = *code;
+                                            *fault = AdmissionFault::None;
+                                            Some(code)
+                                        }
+                                        _ => None,
+                                    }
+                                };
+                                if let Some(code) = title_error {
+                                    return Err(talos_error::TalosError::new(
+                                        code,
+                                        "Worker Session maintenance is busy.",
+                                    ));
+                                }
+                                store.read_session_title(&params).await
+                            })
+                        })),
+                        ..Default::default()
+                    },
+                )
+            })
+            .clone()
+    }
+}
 #[async_trait]
-impl AgentCoordinator for DurableCoordinator {
+impl<P: talos_agent::AgentProvider> AgentCoordinator for DurableCoordinator<P> {
     async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String> {
         self.delegate.resolve_agent(params).await
     }
@@ -122,14 +95,19 @@ impl AgentCoordinator for DurableCoordinator {
     ) -> TalosResult<Arc<dyn WorkerEnvironment>> {
         self.delegate.worker_environment(node_id, user_id).await
     }
-    async fn session_harness(&self, _: &AgentSessionContext) -> TalosResult<Arc<dyn AgentHarness>> {
-        Ok(self.harness.clone())
+    async fn session_harness(
+        &self,
+        session: &AgentSessionContext,
+    ) -> TalosResult<Arc<dyn AgentHarness>> {
+        Ok(self.harness(&session.agent_id))
     }
     async fn read_session_events(
         &self,
         params: AgentSessionEventsParams,
     ) -> TalosResult<AgentSessionEventsResult> {
-        self.harness.read_session_events(params).await
+        self.harness(&params.session.agent_id)
+            .read_session_events(params)
+            .await
     }
     async fn read_session_execution_state(
         &self,
@@ -147,10 +125,15 @@ impl AgentCoordinator for DurableCoordinator {
         if let Some(AdmissionFault::OnStateRead { effect, .. }) = effect {
             effect.await;
         }
-        self.harness.read_session_execution_state(params).await
+        self.harness(&params.agent_id)
+            .read_session_execution_state(params)
+            .await
     }
     async fn start(&self, params: AgentRunParams) -> TalosResult<AgentRunExecution> {
-        let mut execution = self.harness.start(params).await?;
+        let mut execution = self
+            .harness(&params.context.session.agent_id)
+            .start(params)
+            .await?;
         let fault = std::mem::take(&mut *self.admission_fault.lock().unwrap());
         match fault {
             AdmissionFault::None => {}
@@ -186,50 +169,60 @@ impl AgentCoordinator for DurableCoordinator {
         Ok(execution)
     }
     async fn submit_input(&self, params: AgentInputParams) -> TalosResult<AgentAdmission> {
-        self.harness.submit_input(params).await
+        self.harness(&params.agent_id).submit_input(params).await
     }
     async fn interrupt(
         &self,
         params: AgentInterruptParams,
     ) -> TalosResult<talos_agent_api::AgentInterruptOutcome> {
-        self.harness.interrupt(params).await
+        self.harness(&params.agent_id).interrupt(params).await
     }
     async fn compact_session(&self, params: AgentContext) -> TalosResult<AgentRunExecution> {
-        self.harness.compact_session(params).await
+        self.harness(&params.session.agent_id)
+            .compact_session(params)
+            .await
     }
     async fn clear_session(
         &self,
         params: AgentSessionContext,
         expected: talos_types::SessionHistoryCursor,
     ) -> TalosResult<()> {
-        self.harness.clear_session(params, expected).await
+        self.harness(&params.agent_id)
+            .clear_session(params, expected)
+            .await
     }
     async fn retire_session(
         &self,
         params: AgentSessionContext,
         expected: talos_types::SessionHistoryCursor,
     ) -> TalosResult<()> {
-        self.harness.retire_session(params, expected).await
+        self.harness(&params.agent_id)
+            .retire_session(params, expected)
+            .await
     }
     async fn close_session(
         &self,
         params: AgentSessionContext,
         expected: talos_types::SessionHistoryCursor,
     ) -> TalosResult<()> {
-        self.harness.close_session(params, expected).await
+        self.harness(&params.agent_id)
+            .close_session(params, expected)
+            .await
     }
 }
-pub(crate) async fn durable_with_store(
+pub(crate) async fn durable_with_provider<P: talos_agent::AgentProvider>(
     coordinator: Arc<dyn AgentCoordinator>,
+    provider: P,
 ) -> (
     Arc<dyn AgentCoordinator>,
     Arc<talos_store::execution::WorkerExecutionStore>,
 ) {
-    durable_with_store_and_fault(coordinator, Arc::default()).await
+    durable_with_provider_and_fault(coordinator, provider, Arc::default()).await
 }
 
-pub(crate) async fn durable_with_store_and_fault(
+pub(crate) async fn durable_with_provider_and_fault<P: talos_agent::AgentProvider>(
     coordinator: Arc<dyn AgentCoordinator>,
+    provider: P,
     admission_fault: Arc<Mutex<AdmissionFault>>,
 ) -> (
     Arc<dyn AgentCoordinator>,
@@ -244,14 +237,9 @@ pub(crate) async fn durable_with_store_and_fault(
     (
         Arc::new(DurableCoordinator {
             delegate: coordinator.clone(),
-            harness: Arc::new(talos_agent::LocalExecutionHarness::new(
-                Arc::new(CoordinatorHarness(
-                    coordinator,
-                    store.clone(),
-                    admission_fault.clone(),
-                )),
-                store.clone(),
-            )),
+            harnesses: Default::default(),
+            provider,
+            store: store.clone(),
             _directory: directory,
             admission_fault,
         }),

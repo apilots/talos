@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use talos_config::{AgentConfig, AgentDefinitionConfig, AgentProviderConfig};
 use talos_error::{TalosError, TalosResult};
+use talos_types::AgentDefinitionInfo;
 
 /// Resolved Agent definition used to build an AgentHarness.
 ///
@@ -127,3 +128,23 @@ fn non_empty_or(value: &str, fallback: &str) -> String {
 #[cfg(test)]
 #[path = "definition_tests.rs"]
 mod tests;
+
+impl AgentDefinition {
+    pub fn info(&self) -> AgentDefinitionInfo {
+        AgentDefinitionInfo {
+            system: matches!(self.id.as_str(), "default" | "system"),
+            agent_id: self.id.clone(),
+            conversation_session_id: self.conversation_session_id.clone(),
+            name: self.name.clone(),
+            enabled: self.enabled,
+            description: self.description.clone(),
+            instructions: self.instructions.clone(),
+            provider_kind: match self.provider {
+                talos_config::AgentProviderConfig::Kernel { .. } => {
+                    talos_types::AgentProviderKind::Kernel
+                }
+            },
+            definition_revision: self.revision,
+        }
+    }
+}

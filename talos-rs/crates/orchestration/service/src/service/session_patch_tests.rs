@@ -7,12 +7,7 @@ async fn personal_conversation_rejects_directory_writes_before_persistence() {
         Arc::new(TestAgentExecution {
             mode: TestAgentExecutionMode::Accepted,
         }),
-        Arc::new(TestAgentCoordinator {
-            cancel_mode: TestCancelMode::Cancelled,
-            cancelled_turn_ids: Arc::new(Mutex::new(Vec::new())),
-            compaction_usage: TokenUsage::default(),
-            compaction_error: None,
-        }),
+        Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
         None,
         storage.clone(),
@@ -122,7 +117,7 @@ async fn personal_conversation_rejects_directory_writes_before_persistence() {
 async fn patch_session_updates_permission_mode_when_idle() {
     let (service, _store) = test_application(
         Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::StartFailed,
+            mode: TestAgentExecutionMode::ExecutionFailed,
         }),
         configured_test_config(),
     )
@@ -169,7 +164,7 @@ async fn patch_session_updates_permission_mode_when_idle() {
 async fn patch_session_rejects_running_active_turn() {
     let (service, store) = test_application(
         Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::StartFailed,
+            mode: TestAgentExecutionMode::ExecutionFailed,
         }),
         configured_test_config(),
     )
@@ -205,7 +200,7 @@ async fn patch_session_toggles_pinned_while_active_turn_is_running_without_updat
 {
     let (service, store) = test_application(
         Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::StartFailed,
+            mode: TestAgentExecutionMode::ExecutionFailed,
         }),
         configured_test_config(),
     )

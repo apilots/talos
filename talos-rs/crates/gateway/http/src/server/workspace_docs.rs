@@ -5,7 +5,7 @@ use axum::extract::{Path, State};
 use axum::response::Json;
 
 use talos_auth::RequestIdentity;
-use talos_service::WorkspaceDocService;
+use talos_types::WorkspaceDocKind;
 use talos_types::{
     DocUpdateRequest, ExpectedFileVersion, WorkspaceDocListRequest, WorkspaceDocListResponse,
     WorkspaceDocReadRequest, WorkspaceDocReadResponse, WorkspaceDocWriteRequest,
@@ -51,7 +51,7 @@ pub(super) async fn get_workspace_doc_handler(
     Path(kind): Path<String>,
 ) -> Result<JsonResponse<WorkspaceDocReadResponse>, ApiError> {
     let actor = shared_actor(&auth.0);
-    let kind = WorkspaceDocService::parse_kind(&kind).map_err(ApiError::from_talos_error)?;
+    let kind = WorkspaceDocKind::parse(&kind).map_err(ApiError::from_talos_error)?;
     let detail = state
         .gateway
         .read_workspace_doc(
@@ -74,7 +74,7 @@ pub(super) async fn put_workspace_doc_handler(
     Json(request): Json<DocUpdateRequest>,
 ) -> Result<JsonResponse<WorkspaceDocWriteResponse>, ApiError> {
     let actor = shared_actor(&auth.0);
-    let kind = WorkspaceDocService::parse_kind(&kind).map_err(ApiError::from_talos_error)?;
+    let kind = WorkspaceDocKind::parse(&kind).map_err(ApiError::from_talos_error)?;
     let detail = state
         .gateway
         .write_workspace_doc(

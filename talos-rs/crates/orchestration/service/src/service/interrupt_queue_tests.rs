@@ -2,17 +2,11 @@ use super::*;
 
 #[tokio::test]
 async fn interrupt_requires_the_current_turn_and_pauses_until_explicit_queue_start() {
-    let cancelled_turn_ids = Arc::new(Mutex::new(Vec::new()));
-    let (service, store, journal) = test_application_with_worker(
+    let (service, store, _journal) = test_application_with_worker(
         Arc::new(TestAgentExecution {
             mode: TestAgentExecutionMode::Accepted,
         }),
-        Arc::new(TestAgentCoordinator {
-            cancel_mode: TestCancelMode::Cancelled,
-            cancelled_turn_ids: cancelled_turn_ids.clone(),
-            compaction_usage: TokenUsage::default(),
-            compaction_error: None,
-        }),
+        Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )
     .await;
@@ -24,22 +18,16 @@ async fn interrupt_requires_the_current_turn_and_pauses_until_explicit_queue_sta
         )
         .await
         .expect("session should be created");
-    let identity = talos_agent_api::AgentTurnRef::new("session-interrupt-queue", "turn-current");
-    let message = crate::turn::completed_agent_user_input(
-        &identity.turn_id,
-        "msg-current",
-        crate::test_support::test_user_input("running"),
-        1,
-    )
-    .expect("canonical User message should be valid");
-    crate::test_worker::seed_running_worker(
-        service.sessions.as_ref(),
-        store.as_ref(),
-        journal.as_ref(),
-        identity.clone(),
-        message,
-    )
-    .await;
+    let started = service
+        .start_turn(
+            &actor,
+            request_source(),
+            start_turn_request("session-interrupt-queue", "running"),
+            None,
+        )
+        .await
+        .expect("Harness admits a live Turn");
+    let identity = AgentTurnRef::new("session-interrupt-queue", started.turn_id);
 
     let stale_error = service
         .interrupt_turn(
@@ -51,21 +39,16 @@ async fn interrupt_requires_the_current_turn_and_pauses_until_explicit_queue_sta
         .await
         .expect_err("stale interrupt must not cancel the current turn");
     assert!(stale_error.is_code(talos_error::ErrorCode::ResourceNotFound));
-    assert!(cancelled_turn_ids.lock().unwrap().is_empty());
 
     service
         .interrupt_turn(
             &actor,
             talos_agent_api::InterruptTurnRequest {
-                identity: talos_types::AgentTurnRef::new("session-interrupt-queue", "turn-current"),
+                identity: identity.clone(),
             },
         )
         .await
         .expect("current turn interrupt should be accepted");
-    assert_eq!(
-        *cancelled_turn_ids.lock().unwrap(),
-        vec!["turn-current".to_string()]
-    );
     assert!(store
         .get_agent_active_turn("session-interrupt-queue")
         .await
@@ -105,203 +88,16 @@ async fn interrupt_requires_the_current_turn_and_pauses_until_explicit_queue_sta
 }
 
 #[tokio::test]
-async fn interrupt_restores_active_turn_when_harness_rejects_interruption() {
-    let (service, store, journal) = test_application_with_worker(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::StartFailed,
-        }),
-        Arc::new(TestAgentCoordinator {
-            cancel_mode: TestCancelMode::Rejected,
-            cancelled_turn_ids: Arc::new(Mutex::new(Vec::new())),
-            compaction_usage: TokenUsage::default(),
-            compaction_error: None,
-        }),
-        configured_test_config(),
-    )
-    .await;
-    let actor = Actor::regular("member-user");
-    service
-        .create_session(
-            &actor,
-            create_session_params("session-interrupt-rejected", request_source(), None),
-        )
-        .await
-        .expect("session should be created");
-    seed_worker_fixture(
-        &service,
-        store.as_ref(),
-        journal.as_ref(),
-        running_turn_events(
-            "session-interrupt-rejected",
-            "turn-existing",
-            "msg-existing",
-        ),
-        None,
-    )
-    .await;
-
-    let error = service
-        .interrupt_turn(
-            &actor,
-            talos_agent_api::InterruptTurnRequest {
-                identity: talos_types::AgentTurnRef::new(
-                    "session-interrupt-rejected",
-                    "turn-existing",
-                ),
-            },
-        )
-        .await
-        .expect_err("Harness rejection should be returned");
-
-    assert!(error
-        .diagnostic_message()
-        .contains("Harness rejected interruption"));
-    let active_turn = store
-        .get_agent_active_turn("session-interrupt-rejected")
-        .await
-        .expect("active turn should load")
-        .expect("active turn should remain available");
-    assert_eq!(active_turn.state, talos_agent_api::ActiveTurnState::Running);
-}
-
-#[tokio::test]
-async fn unconfirmed_cleanup_survives_interrupt_and_timeline_reconnection() {
-    let (service, store, journal) = test_application_with_worker(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::StartFailed,
-        }),
-        Arc::new(TestAgentCoordinator {
-            cancel_mode: TestCancelMode::CleanupUnconfirmed,
-            cancelled_turn_ids: Arc::new(Mutex::new(Vec::new())),
-            compaction_usage: TokenUsage::default(),
-            compaction_error: None,
-        }),
-        configured_test_config(),
-    )
-    .await;
-    let actor = Actor::regular("member-user");
-    service
-        .create_session(
-            &actor,
-            create_session_params("session-cleanup-unconfirmed", request_source(), None),
-        )
-        .await
-        .unwrap();
-    seed_worker_fixture(
-        &service,
-        store.as_ref(),
-        journal.as_ref(),
-        running_turn_events(
-            "session-cleanup-unconfirmed",
-            "turn-existing",
-            "msg-existing",
-        ),
-        None,
-    )
-    .await;
-
-    let response = service
-        .interrupt_turn(
-            &actor,
-            talos_agent_api::InterruptTurnRequest {
-                identity: talos_types::AgentTurnRef::new(
-                    "session-cleanup-unconfirmed",
-                    "turn-existing",
-                ),
-            },
-        )
-        .await
-        .expect("unconfirmed cleanup should be returned as a structured outcome");
-
-    assert_eq!(
-        response.outcome,
-        talos_agent_api::AgentInterruptOutcome::CleanupUnconfirmed { task_count: 1 }
-    );
-    let identity = talos_types::AgentTurnRef::new("session-cleanup-unconfirmed", "turn-existing");
-    let before = store.list_agent_turn_events(&identity, 32).await.unwrap();
-    let recovered = service
-        .recover_timeline(
-            &actor,
-            talos_types::RecoverTimelineRequest {
-                session_id: identity.session_id.clone(),
-                after_event_id: None,
-                replay_limit: Some(32),
-            },
-        )
-        .await
-        .unwrap();
-    let active = recovered.active_turn.unwrap();
-    assert_eq!(active.state, talos_agent_api::ActiveTurnState::Running);
-    assert!(active.cancellation_requested);
-    let subscription = service
-        .open_timeline_subscription(
-            &actor,
-            talos_types::SubscribeTimelineRequest {
-                session_id: identity.session_id.clone(),
-                turn_id: Some(identity.turn_id.clone()),
-                since_event_id: None,
-                replay_limit: Some(32),
-                close_when_idle: Some(true),
-                close_on_terminal: Some(true),
-            },
-        )
-        .await;
-    assert!(subscription.is_ok());
-    let retry = service
-        .interrupt_turn(
-            &actor,
-            talos_agent_api::InterruptTurnRequest {
-                identity: identity.clone(),
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        retry.outcome,
-        AgentInterruptOutcome::CleanupUnconfirmed { task_count: 1 }
-    );
-    assert!(service
-        .start_turn(
-            &actor,
-            request_source(),
-            start_turn_request(&identity.session_id, "blocked"),
-            None
-        )
-        .await
-        .err()
-        .unwrap()
-        .is_code(talos_error::ErrorCode::ActiveTurnRunning));
-    assert_eq!(
-        store.list_agent_turn_events(&identity, 32).await.unwrap(),
-        before
-    );
-    assert!(
-        store
-            .get_agent_active_turn("session-cleanup-unconfirmed")
-            .await
-            .unwrap()
-            .unwrap()
-            .cancellation_requested
-    );
-}
-
-#[tokio::test]
 async fn interrupting_a_waiting_action_commits_one_canonical_terminal_fact() {
     use talos_types::{
         DynamicToolResultParams, PendingUserAction, UserActionParams, UserActionState,
     };
 
-    let cancelled_turn_ids = Arc::new(Mutex::new(Vec::new()));
     let (service, store, journal) = test_application_with_worker(
         Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::StartFailed,
+            mode: TestAgentExecutionMode::ExecutionFailed,
         }),
-        Arc::new(TestAgentCoordinator {
-            cancel_mode: TestCancelMode::MissingLiveTurn,
-            cancelled_turn_ids: cancelled_turn_ids.clone(),
-            compaction_usage: TokenUsage::default(),
-            compaction_error: None,
-        }),
+        Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )
     .await;
@@ -399,7 +195,6 @@ async fn interrupting_a_waiting_action_commits_one_canonical_terminal_fact() {
         .unwrap();
 
     // The persisted waiting settlement proves there is no live Provider to cancel.
-    assert!(cancelled_turn_ids.lock().unwrap().is_empty());
     assert!(store
         .get_agent_active_turn("session-waiting-cancel")
         .await

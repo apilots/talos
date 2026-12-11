@@ -613,7 +613,7 @@ pub(crate) async fn build_product_runtime(
         stores.session_store_impl.clone(),
         stores.node_store,
     ));
-    let environment = Arc::new(talos_service::WorkerEnvironmentService::new(
+    let environment = Arc::new(talos_worker::manager::Manager::new(
         Arc::new(std::sync::RwLock::new(config.clone())),
         std::env::var_os("HOME").map(std::path::PathBuf::from),
     ));

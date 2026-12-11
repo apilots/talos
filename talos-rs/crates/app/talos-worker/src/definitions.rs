@@ -1,4 +1,5 @@
 //! Durable personal Agent definitions and publication through existing Worker owners.
+use crate::config::ConfigReloadPlan;
 use agent_protocol::*;
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
@@ -7,57 +8,49 @@ use talos_config::{
     AgentDefinitionConfig, AgentProviderConfig, AgentWorkspaceScope, YamlConfigStore,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_service::ConfigReloadPlan;
 use talos_types::{AgentDefinitionInfo, AgentProviderKind};
 
+type ProviderConfigPrepare =
+    dyn Fn(&talos_config::Config, &AgentDefinition) -> TalosResult<ConfigReloadPlan> + Send + Sync;
+
 #[derive(Clone)]
-struct DefinitionRuntime {
-    agent_id: String,
-    harness: Arc<crate::harness::WorkerHarness>,
+pub(crate) struct AgentRuntime {
+    pub(crate) agent_id: String,
+    pub(crate) harness: Arc<dyn AgentHarness>,
+    pub(crate) definition: Arc<RwLock<AgentDefinition>>,
+    pub(crate) admission_gate: Arc<tokio::sync::RwLock<bool>>,
+    pub(crate) prepare_config: Arc<ProviderConfigPrepare>,
 }
 
 #[derive(Clone)]
-pub(crate) struct WorkerDefinitions {
+pub struct AgentDefinitions {
     factory: crate::definition_factory::DefinitionFactory,
-    definitions: Arc<RwLock<Vec<DefinitionRuntime>>>,
-    execution_boundary: std::sync::Weak<std::sync::Mutex<Option<crate::rpc_host::WorkerBoundary>>>,
+    definitions: Arc<RwLock<Vec<AgentRuntime>>>,
+    router: talos_agent::AgentRouter,
     deployment_changes: tokio::sync::watch::Sender<()>,
 }
 
-impl crate::TalosWorker {
-    pub(crate) fn agent_definitions(&self) -> WorkerDefinitions {
-        self.agents.clone()
-    }
-    pub fn deployment_updates(&self) -> tokio::sync::watch::Receiver<()> {
-        self.agents.updates()
-    }
-}
-
-impl WorkerDefinitions {
+impl AgentDefinitions {
     pub(crate) fn new(
         factory: crate::definition_factory::DefinitionFactory,
-        boundary: std::sync::Weak<std::sync::Mutex<Option<crate::rpc_host::WorkerBoundary>>>,
+        router: talos_agent::AgentRouter,
     ) -> TalosResult<Self> {
         let config = factory.config.read().expect("Worker config lock").clone();
         let definitions = AgentDefinitionLoader::load(&config.agent)?
             .into_iter()
-            .map(|definition| {
-                Ok(DefinitionRuntime {
-                    agent_id: definition.id.clone(),
-                    harness: factory.prepare(definition, &config)?,
-                })
-            })
+            .map(|definition| factory.prepare(definition, &config))
             .collect::<TalosResult<Vec<_>>>()?;
+        router.replace(routes(&definitions));
         let (deployment_changes, _) = tokio::sync::watch::channel(());
         Ok(Self {
             factory,
             definitions: Arc::new(RwLock::new(definitions)),
-            execution_boundary: boundary,
+            router,
             deployment_changes,
         })
     }
 
-    fn updates(&self) -> tokio::sync::watch::Receiver<()> {
+    pub(crate) fn updates(&self) -> tokio::sync::watch::Receiver<()> {
         self.deployment_changes.subscribe()
     }
 
@@ -71,11 +64,7 @@ impl WorkerDefinitions {
             .expect("Worker definitions lock")
             .iter()
             .map(|runtime| {
-                let definition = runtime
-                    .harness
-                    .definition
-                    .read()
-                    .expect("Worker definition lock");
+                let definition = runtime.definition.read().expect("Worker definition lock");
                 AgentDefinitionObservation {
                     system: is_system_agent(&definition.id),
                     agent_id: definition.id.clone(),
@@ -94,18 +83,23 @@ impl WorkerDefinitions {
         YamlConfigStore::with_env_path(config.source_path(), config.talos_paths().env_file)
     }
 
-    fn harness(&self, id: &str) -> Option<Arc<crate::harness::WorkerHarness>> {
+    fn runtime(&self, id: &str) -> Option<AgentRuntime> {
         self.definitions
             .read()
             .expect("Worker definitions lock")
             .iter()
             .find(|runtime| runtime.agent_id == id)
-            .map(|runtime| runtime.harness.clone())
+            .cloned()
+    }
+
+    #[cfg(test)]
+    fn harness(&self, id: &str) -> Option<Arc<dyn AgentHarness>> {
+        self.runtime(id).map(|runtime| runtime.harness)
     }
 
     fn read_definition(&self, id: &str) -> TalosResult<AgentDefinitionInfo> {
-        let harness = self.harness(id).ok_or_else(not_found)?;
-        let definition = harness.definition.read().expect("Worker definition lock");
+        let runtime = self.runtime(id).ok_or_else(not_found)?;
+        let definition = runtime.definition.read().expect("Worker definition lock");
         Ok(info(&definition))
     }
 
@@ -159,12 +153,6 @@ impl WorkerDefinitions {
         candidate: talos_config::Config,
     ) -> TalosResult<ConfigReloadPlan> {
         let config = self.factory.config.clone();
-        let boundary = self.execution_boundary.upgrade().ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "Worker definition owner is no longer available.",
-            )
-        })?;
         let definitions = AgentDefinitionLoader::load(&candidate.agent)?;
         let mut current = self
             .definitions
@@ -174,19 +162,16 @@ impl WorkerDefinitions {
             .map(|runtime| (runtime.agent_id.clone(), runtime.clone()))
             .collect::<HashMap<_, _>>();
         let mut prepared = Vec::with_capacity(definitions.len());
-        let mut kernel_updates = Vec::new();
+        let mut provider_updates = Vec::new();
         for definition in definitions {
             // Disabled definitions retain exact Session routes, including after restart.
             let runtime = match current.remove(&definition.id) {
                 Some(runtime) => {
-                    let kernel = crate::definition_factory::kernel_config(&candidate, &definition)?;
-                    kernel_updates.push((runtime.harness.clone(), kernel, definition));
+                    let update = (runtime.prepare_config)(&candidate, &definition)?;
+                    provider_updates.push((runtime.definition.clone(), update, definition));
                     runtime
                 }
-                None => DefinitionRuntime {
-                    agent_id: definition.id.clone(),
-                    harness: self.factory.prepare(definition, &candidate)?,
-                },
+                None => self.factory.prepare(definition, &candidate)?,
             };
             prepared.push(runtime);
         }
@@ -195,24 +180,22 @@ impl WorkerDefinitions {
             let harnesses = {
                 let mut config = config.write().expect("Worker config lock");
                 let mut runtimes = worker.definitions.write().expect("Worker definitions lock");
-                for (harness, kernel, definition) in kernel_updates {
-                    harness.kernel.reload_kernel_config(kernel);
-                    *harness.definition.write().expect("Worker definition lock") = definition;
+                for (binding, update, definition) in provider_updates {
+                    update.publish();
+                    *binding.write().expect("Worker definition lock") = definition;
                 }
                 *config = candidate;
                 *runtimes = prepared;
                 routes(&runtimes)
             };
-            if let Some(boundary) = boundary.lock().expect("Worker boundary lock").as_ref() {
-                boundary.host.adapter().replace_harnesses(harnesses);
-            }
+            worker.router.replace(harnesses);
             worker.deployment_changes.send_replace(());
         }))
     }
 }
 
-impl WorkerAgentDefinitions for WorkerDefinitions {
-    fn list(
+impl AgentDefinitions {
+    pub fn list(
         &self,
         _context: WorkerEnvironmentContext,
         _params: AgentDefinitionListParams,
@@ -224,7 +207,7 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
             })
         })
     }
-    fn read(
+    pub fn read(
         &self,
         _context: WorkerEnvironmentContext,
         params: AgentDefinitionReadParams,
@@ -234,7 +217,7 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
             self.read_definition(&params.agent_id)
         })
     }
-    fn create(
+    pub fn create(
         &self,
         _context: WorkerEnvironmentContext,
         params: AgentDefinitionCreateParams,
@@ -285,7 +268,7 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
             self.read_definition(&params.agent_id)
         })
     }
-    fn update(
+    pub fn update(
         &self,
         _context: WorkerEnvironmentContext,
         params: AgentDefinitionUpdateParams,
@@ -334,14 +317,14 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
             self.read_definition(&params.agent_id)
         })
     }
-    fn delete(
+    pub fn delete(
         &self,
         _context: WorkerEnvironmentContext,
         params: AgentDefinitionDeleteParams,
     ) -> AgentFuture<'_, TalosResult<()>> {
         Box::pin(async move {
             let publication = self.factory.plugin_manager.begin_publication().await;
-            let Some(removed) = self.harness(&params.agent_id) else {
+            let Some(removed) = self.runtime(&params.agent_id) else {
                 let raw = self.definition_store().load_agent_definitions_raw()?;
                 if self
                     .resolve_definitions(&raw)?
@@ -395,18 +378,20 @@ impl WorkerAgentDefinitions for WorkerDefinitions {
             drop(admission);
             drop(publication);
             // Provider resources close after the durable removal. Canonical history and files stay intact.
-            removed.shutdown(std::time::Duration::from_secs(5)).await?;
+            removed
+                .harness
+                .shutdown(std::time::Duration::from_secs(5))
+                .await?;
             Ok(())
         })
     }
 }
 
-fn routes(runtimes: &[DefinitionRuntime]) -> Vec<(String, Arc<dyn AgentHarness>)> {
+fn routes(runtimes: &[AgentRuntime]) -> Vec<(String, Arc<dyn AgentHarness>)> {
     let mut routes = runtimes
         .iter()
         .map(|runtime| {
             let disabled = !runtime
-                .harness
                 .definition
                 .read()
                 .expect("Worker definition lock")
@@ -425,17 +410,7 @@ fn routes(runtimes: &[DefinitionRuntime]) -> Vec<(String, Arc<dyn AgentHarness>)
 }
 
 pub(crate) fn info(definition: &AgentDefinition) -> AgentDefinitionInfo {
-    AgentDefinitionInfo {
-        system: is_system_agent(&definition.id),
-        agent_id: definition.id.clone(),
-        conversation_session_id: definition.conversation_session_id.clone(),
-        name: definition.name.clone(),
-        enabled: definition.enabled,
-        description: definition.description.clone(),
-        instructions: definition.instructions.clone(),
-        provider_kind: provider_kind(definition),
-        definition_revision: definition.revision,
-    }
+    definition.info()
 }
 fn provider_kind(definition: &AgentDefinition) -> AgentProviderKind {
     match definition.provider {

@@ -254,12 +254,7 @@ async fn worker_receipt_recovers_a_missing_product_result_notice() {
             Arc::new(TestAgentExecution {
                 mode: TestAgentExecutionMode::Accepted,
             }),
-            Arc::new(TestAgentCoordinator {
-                cancel_mode: TestCancelMode::Cancelled,
-                cancelled_turn_ids: Arc::new(Mutex::new(Vec::new())),
-                compaction_usage: TokenUsage::default(),
-                compaction_error: None,
-            }),
+            Arc::new(TestAgentCoordinator {}),
             config,
             None,
             storage.clone(),
@@ -334,7 +329,7 @@ async fn worker_receipt_recovers_a_missing_product_result_notice() {
 }
 
 #[tokio::test]
-async fn failed_agent_admission_retries_the_committed_worktree_without_allocating_another() {
+async fn failed_execution_replays_the_committed_worktree_without_allocating_another() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
     let repository = root.join("repository");
@@ -343,7 +338,7 @@ async fn failed_agent_admission_retries_the_committed_worktree_without_allocatin
         .with_runtime_paths(talos_config::TalosPaths::from_home(root.join(".talos")));
     let (service, _) = test_application(
         Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::StartFailed,
+            mode: TestAgentExecutionMode::ExecutionFailed,
         }),
         config,
     )
@@ -362,7 +357,8 @@ async fn failed_agent_admission_retries_the_committed_worktree_without_allocatin
                 Some("placement-retry".into()),
             )
             .await
-            .unwrap_err();
+            .unwrap();
+        service.drain_execution_delivery().await;
         let checkout = service
             .read_git_checkout(
                 &actor,

@@ -187,13 +187,13 @@ impl Connected {
     }
     async fn with_harnesses(
         harnesses: Vec<(String, Arc<dyn AgentHarness>)>,
-        execution_store: Arc<talos_store::execution::WorkerExecutionStore>,
+        _execution_store: Arc<talos_store::execution::WorkerExecutionStore>,
     ) -> Self {
-        Self::connect(harnesses, execution_store).await
+        Self::connect(harnesses, _execution_store).await
     }
     async fn connect(
         harnesses: Vec<(String, Arc<dyn AgentHarness>)>,
-        execution_store: Arc<talos_store::execution::WorkerExecutionStore>,
+        _execution_store: Arc<talos_store::execution::WorkerExecutionStore>,
     ) -> Self {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let certificate = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
@@ -217,18 +217,6 @@ impl Connected {
                 .unwrap();
         });
         let home = tempfile::tempdir().unwrap();
-        let harnesses = harnesses
-            .into_iter()
-            .map(|(id, harness)| {
-                (
-                    id,
-                    Arc::new(crate::LocalExecutionHarness::new(
-                        harness,
-                        execution_store.clone(),
-                    )) as Arc<dyn AgentHarness>,
-                )
-            })
-            .collect();
         let adapter = AgentHarnessRpcAdapter::new(
             "node-1".into(),
             Arc::new(std::sync::RwLock::new(

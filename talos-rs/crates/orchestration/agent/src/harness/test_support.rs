@@ -22,6 +22,7 @@ pub(super) enum FakeMode {
     ProgressThenRelease,
     FloodProgress,
     BurstProgress,
+    BackpressuredProgress,
     LargeHistory,
     Input,
     PendingInput,
@@ -194,8 +195,14 @@ impl AgentSession for FakeSession {
                     () = turn.control.cancellation().requested() => interrupted(),
                 }
             }
-            FakeMode::FloodProgress | FakeMode::BurstProgress => {
-                for count in 1..=128 {
+            FakeMode::FloodProgress | FakeMode::BurstProgress | FakeMode::BackpressuredProgress => {
+                let count = if matches!(self.provider.mode, FakeMode::BackpressuredProgress) {
+                    turn.events.start_message(AgentMessageRole::Agent).await?;
+                    crate::event_sink::AGENT_PROGRESS_EVENT_CAPACITY as u32 + 1
+                } else {
+                    128
+                };
+                for count in 1..=count {
                     tokio::select! {
                         () = turn.control.cancellation().requested() => return interrupted(),
                         result = turn.events.update_metrics(talos_agent_api::AgentRunMetrics {
@@ -205,7 +212,7 @@ impl AgentSession for FakeSession {
                     }
                 }
                 match self.provider.mode {
-                    FakeMode::FloodProgress => {
+                    FakeMode::FloodProgress | FakeMode::BackpressuredProgress => {
                         turn.control.cancellation().requested().await;
                         interrupted()
                     }

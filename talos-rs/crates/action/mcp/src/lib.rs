@@ -41,3 +41,29 @@ pub enum McpConnectionCredentials {
     Token(talos_types::McpCredentialValues),
     OAuth(OAuthCredentialSource),
 }
+
+/// Builds the trusted fixed callback route from the configured product control-plane origin.
+pub fn mcp_relay_callback_uri(control_plane: &str) -> talos_error::TalosResult<String> {
+    let value = format!(
+        "{}/v1/mcp/oauth/callback",
+        control_plane.trim_end_matches('/')
+    );
+    let uri = url::Url::parse(&value).map_err(|_| {
+        talos_error::TalosError::new(
+            talos_error::ErrorCode::InvalidRequest,
+            "The MCP authorization callback is invalid.",
+        )
+    })?;
+    if uri.scheme() != "https"
+        || !uri.username().is_empty()
+        || uri.password().is_some()
+        || uri.query().is_some()
+        || uri.fragment().is_some()
+    {
+        return Err(talos_error::TalosError::new(
+            talos_error::ErrorCode::InvalidRequest,
+            "The MCP authorization callback is invalid.",
+        ));
+    }
+    Ok(uri.into())
+}

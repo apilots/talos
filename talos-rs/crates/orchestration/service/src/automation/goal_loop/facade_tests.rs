@@ -30,12 +30,7 @@ async fn fixture_with_worker() -> (
         Arc::new(TestAgentExecution {
             mode: TestAgentExecutionMode::Accepted,
         }),
-        Arc::new(TestAgentCoordinator {
-            cancel_mode: TestCancelMode::Cancelled,
-            cancelled_turn_ids: Arc::new(Mutex::new(Vec::new())),
-            compaction_usage: TokenUsage::default(),
-            compaction_error: None,
-        }),
+        Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )
     .await;

@@ -86,6 +86,7 @@ pub struct KernelAgentProvider {
     resource_resolver: Option<KernelResourceResolver>,
     pub(crate) tool_executor: Arc<dyn ToolExecutorPort>,
     capabilities: AgentCapabilities,
+    pub(crate) memory_model: Option<crate::dream_memory::MemoryModel>,
 }
 
 impl KernelAgentProvider {
@@ -122,6 +123,7 @@ impl KernelAgentProvider {
             user_workspace_memory_reader: params.user_workspace_memory_reader,
             attachment_reader: params.attachment_reader,
             capabilities,
+            memory_model: None,
         })
     }
 
@@ -151,6 +153,13 @@ impl KernelAgentProvider {
             provider.tool_executor = resources.tool_executor;
         }
         Ok(provider)
+    }
+
+    /// Bind the Worker's configured auxiliary model without exposing it to Harness.
+    #[must_use]
+    pub fn with_memory_model(mut self, model: crate::dream_memory::MemoryModel) -> Self {
+        self.memory_model = Some(model);
+        self
     }
 
     /// Publishes a validated node-local configuration between invocations.
@@ -293,6 +302,28 @@ impl AgentProvider for KernelAgentProvider {
         _control: AgentOperationControl,
     ) -> AgentResult<Self::Session> {
         self.build_session(context)
+    }
+
+    async fn form_dream_memory(
+        &self,
+        session: AgentSessionContext,
+        observe: talos_agent::MemoryUsageObserver,
+        _control: AgentOperationControl,
+    ) -> AgentResult<Option<u64>> {
+        let model = self.memory_model.clone().ok_or_else(|| {
+            TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Dream Memory model is not configured for this Provider.",
+            )
+        })?;
+        let result = self
+            .form_session_dream_memory(session, move |messages| async move {
+                let (response, usage) = model(messages).await?;
+                observe(usage).await?;
+                Ok(response)
+            })
+            .await?;
+        Ok(result.covers_until_seq)
     }
 
     async fn shutdown(&self, _control: AgentOperationControl) -> AgentResult<()> {

@@ -39,6 +39,7 @@ async fn message_queue_handlers_return_shared_queue_and_typed_full_error() {
             lifecycle: Arc::new(ServerLifecycle::new()),
             config_store: None,
             worker_fixture: None,
+            held_turn: None,
         },
         store,
     )

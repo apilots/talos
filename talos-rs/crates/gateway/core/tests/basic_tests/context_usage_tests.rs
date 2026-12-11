@@ -256,7 +256,8 @@ fn build_agent(
     let provider_router: Arc<dyn LlmProviderRouter> = Arc::new(StaticProviderRouter {
         provider: Arc::new(TwoRoundProvider::default()),
     });
-    let user_workspace_memory = Arc::new(talos_service::UserWorkspaceMemoryService::new());
+    let user_workspace_memory =
+        Arc::new(talos_worker::workspace::UserWorkspaceMemoryService::new());
     let history = Arc::new(FreshWorkerHistory(journal.clone()));
     let provider = KernelAgentProvider::new(KernelAgentProviderParams {
         agent_id: AGENT_ID.to_string(),
@@ -275,7 +276,7 @@ fn build_agent(
         rich_input: vec![AgentUserContentKind::File],
     })
     .expect("integration Provider should build");
-    create_agent_harness(AGENT_ID.to_string(), provider, journal)
+    create_agent_harness(AGENT_ID.to_string(), provider, journal, Default::default())
 }
 
 #[tokio::test]

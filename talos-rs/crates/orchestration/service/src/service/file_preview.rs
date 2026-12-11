@@ -65,7 +65,7 @@ impl TalosService {
                     mime_type: file.mime_type,
                     size_bytes: file.size_bytes,
                 };
-                let conversion = if crate::file::preview::needs_document(&metadata)
+                let conversion = if talos_file_preview::needs_document(&metadata)
                     && metadata.size_bytes <= self.files.limits().max_upload_bytes
                 {
                     let (admission, environment) = self
@@ -209,7 +209,7 @@ impl TalosService {
             source,
             worker,
         };
-        if crate::file::preview::needs_document(&descriptor.metadata) {
+        if talos_file_preview::needs_document(&descriptor.metadata) {
             let limit = self.files.limits().max_upload_bytes;
             let document = if descriptor.metadata.size_bytes > limit {
                 FilePreviewDocument::Unavailable {

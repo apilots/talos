@@ -15,7 +15,7 @@ async fn send_message_dispatches_to_the_exact_running_child_turn() {
         })
         .await
         .unwrap();
-    let inputs = services.executor.inputs.lock().unwrap();
+    let inputs = services.executor.recorded_inputs(1).await;
 
     assert!(result.accepted);
     assert_eq!(result.subagent, child);
@@ -61,7 +61,7 @@ async fn send_message_rejects_a_non_running_child() {
 }
 
 #[tokio::test]
-async fn send_message_propagates_a_closed_harness_input() {
+async fn send_message_admits_input_then_settles_a_provider_rejection() {
     let services = test_services().await;
     let parent = create_parent(&services).await;
     let (child, _turn_id) = create_live_running_child(&services, parent.clone()).await;
@@ -70,7 +70,7 @@ async fn send_message_propagates_a_closed_harness_input() {
         "message input closed".to_string(),
     ));
 
-    let error = services
+    let result = services
         .subagents
         .send_message(SendSubagentMessageRequest {
             caller: parent,
@@ -78,8 +78,19 @@ async fn send_message_propagates_a_closed_harness_input() {
             message: "Too late".to_string(),
         })
         .await
-        .unwrap_err();
+        .unwrap();
 
-    assert!(error.is_code(talos_error::ErrorCode::ResourceNotFound));
-    assert_eq!(error.diagnostic_message(), "message input closed");
+    assert!(result.accepted);
+    services.subagents.turns.drain_execution_delivery().await;
+    let terminal = services
+        .store
+        .get_latest_agent_terminal_event(&child.session_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let CanonicalAgentEventPayload::TurnFailed(failure) = terminal.payload else {
+        panic!("Provider input rejection must fail the admitted Turn");
+    };
+    assert_eq!(failure.error.code, talos_error::ErrorCode::ResourceNotFound);
+    assert_eq!(failure.error.message, "message input closed");
 }

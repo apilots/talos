@@ -6247,6 +6247,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "talos-file-preview"
+version = "0.1.21-SNAPSHOT"
+dependencies = [
+ "bytes",
+ "infer",
+ "mime_guess",
+ "process-wrap",
+ "talos-types",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "talos-fs"
 version = "0.1.21-SNAPSHOT"
 dependencies = [
@@ -6288,6 +6302,7 @@ dependencies = [
  "talos-tools",
  "talos-tools-policy",
  "talos-types",
+ "talos-worker",
  "tempfile",
  "tokio",
  "tracing",
@@ -6328,6 +6343,7 @@ dependencies = [
  "talos-storage",
  "talos-store",
  "talos-types",
+ "talos-worker",
  "tempfile",
  "tokio",
  "tokio-stream",
@@ -6693,11 +6709,8 @@ dependencies = [
  "csv",
  "flate2",
  "futures-util",
- "http 1.4.0",
  "infer",
- "mime_guess",
  "opendal",
- "process-wrap",
  "rustls",
  "serde",
  "serde_json",
@@ -6711,16 +6724,15 @@ dependencies = [
  "talos-control-plane",
  "talos-coordinator",
  "talos-error",
+ "talos-file-preview",
  "talos-fs",
- "talos-knowledge-format",
  "talos-logging",
  "talos-mcp",
- "talos-memory",
  "talos-plugin",
- "talos-skills",
  "talos-storage",
  "talos-store",
  "talos-types",
+ "talos-worker",
  "talos-worker-runtime",
  "tempfile",
  "tokio",
@@ -6942,19 +6954,29 @@ dependencies = [
  "agent-pb",
  "agent-protocol",
  "async-trait",
+ "bytes",
+ "chrono",
+ "flate2",
+ "futures-util",
+ "http 1.4.0",
  "rcgen",
  "rustls",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
  "talos-agent",
  "talos-agent-api",
  "talos-agent-kernel",
  "talos-agent-provider-kernel",
+ "talos-auth",
  "talos-browser",
  "talos-config",
  "talos-error",
+ "talos-file-preview",
  "talos-fs",
  "talos-guard-task",
+ "talos-knowledge-format",
  "talos-llm-anthropic",
  "talos-llm-bailian",
  "talos-llm-deepseek",
@@ -6966,7 +6988,6 @@ dependencies = [
  "talos-mcp",
  "talos-memory",
  "talos-plugin",
- "talos-service",
  "talos-skills",
  "talos-store",
  "talos-system-info",
@@ -6980,6 +7001,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "url",
  "uuid",
 ]
 

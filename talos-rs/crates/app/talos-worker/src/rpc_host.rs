@@ -64,7 +64,7 @@ impl crate::TalosWorker {
         scan_scope: talos_agent::SessionScanScope,
     ) -> TalosResult<(Arc<WorkerRpcHost>, NodeAuth)> {
         self.execution_host("embedded", session_kind, scan_scope, || {
-            AgentHarnessRpcAdapter::new("embedded".into(), self.config(), self.harnesses().to_vec())
+            AgentHarnessRpcAdapter::new("embedded".into(), self.config(), vec![])
                 .with_environment(self.environment())
                 .with_resource_binder(self.resource_binder())
                 .with_session_policy(session_kind, scan_scope)
@@ -104,7 +104,9 @@ impl crate::TalosWorker {
             }
             return Ok((existing.host.clone(), existing.auth.clone()));
         }
-        let adapter = build().with_execution_store(self.execution_store());
+        let adapter = build()
+            .with_router(self.router.clone())
+            .with_execution_store(self.execution_store());
         let auth = NodeAuth {
             node_id: node_id.into(),
             token: format!(
@@ -166,27 +168,6 @@ impl crate::TalosWorker {
             ));
         }
         Ok(())
-    }
-
-    pub fn local_harness(
-        &self,
-        host: &WorkerRpcHost,
-        agent_id: &str,
-        auth: &NodeAuth,
-        coordinator_id: &str,
-    ) -> TalosResult<Arc<dyn agent_protocol::AgentHarness>> {
-        self.ensure_execution_host(host)?;
-        host.adapter
-            .local_harness(agent_id.to_owned(), auth.clone(), coordinator_id.to_owned())
-    }
-
-    pub fn local_environment(
-        &self,
-        host: &WorkerRpcHost,
-        auth: NodeAuth,
-    ) -> TalosResult<Arc<dyn agent_protocol::WorkerEnvironment>> {
-        self.ensure_execution_host(host)?;
-        host.adapter.local_environment(auth)
     }
 }
 

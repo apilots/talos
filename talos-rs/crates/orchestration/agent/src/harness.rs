@@ -9,10 +9,13 @@ use talos_error::TalosError;
 use talos_run_control::{ActiveRunControl, CancellationPolicy, Settlement};
 use tokio::sync::{watch, Notify};
 
+mod context;
+mod dream;
 mod execution;
 mod input;
 mod maintenance;
 mod port;
+mod recording;
 mod session_cache;
 mod settlement;
 
@@ -91,6 +94,8 @@ struct HarnessInner<P: AgentProvider> {
     provider: P,
     execution_store: Arc<talos_store::execution::WorkerExecutionStore>,
     accepting: AtomicBool,
+    admission_gate: tokio::sync::Mutex<()>,
+    services: crate::AgentHarnessServices,
     active: DashMap<String, ActiveOperation>,
     active_changed: Notify,
     sessions: DashMap<String, CachedSession<P::Session>>,
@@ -98,9 +103,8 @@ struct HarnessInner<P: AgentProvider> {
 
 /// Provider-neutral Harness host composed with one concrete Agent Provider.
 ///
-/// This host owns live admission, event settlement, input delivery, and exact
-/// Turn cancellation. It must not acquire product queues, stores, or complete
-/// Session aggregates.
+/// This host owns admission, durable events and recovery, input delivery, and
+/// exact Turn cancellation, sharing one lifecycle and canonical event reducer.
 #[derive(Clone)]
 pub(crate) struct Harness<P: AgentProvider> {
     inner: Arc<HarnessInner<P>>,
@@ -124,11 +128,20 @@ where
                 provider,
                 execution_store,
                 accepting: AtomicBool::new(true),
+                admission_gate: tokio::sync::Mutex::new(()),
+                services: Default::default(),
                 active: DashMap::new(),
                 active_changed: Notify::new(),
                 sessions: DashMap::new(),
             }),
         }
+    }
+
+    pub(crate) fn with_services(mut self, services: crate::AgentHarnessServices) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("Harness is not shared during assembly")
+            .services = services;
+        self
     }
 
     fn validate_agent_id(&self, agent_id: &str) -> AgentResult<()> {
@@ -259,5 +272,9 @@ mod rpc_tests;
 mod rpc_connect_tests;
 
 #[cfg(test)]
-#[path = "local_execution_tests.rs"]
-mod local_execution_tests;
+#[path = "harness_recording_tests.rs"]
+mod recording_tests;
+
+#[cfg(test)]
+#[path = "harness_dream_tests.rs"]
+mod dream_tests;

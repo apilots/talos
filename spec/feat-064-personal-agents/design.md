@@ -23,6 +23,9 @@ workspace binding and existing conversation features. ACP implementation,
 provider-specific controls, login and new Kernel execution capabilities are outside
 this requirement. It does not require ACP binaries or an ACP protocol migration.
 
+Worker module ownership and the single execution Harness follow
+[Worker business modules](../refactor-049-worker-business-modules/design.md).
+
 ## Layers and modules
 
 | Module / layer | Owns | Standard boundary |
@@ -61,7 +64,7 @@ an abandoned claim after the previous connection drains. Execution uses the
 immutable Agent reference.
 
 The Server serializes management writes and inventory publication per Computer.
-WorkerDefinitions serializes local reads and changes with the Worker publication
+AgentDefinitions serializes local reads and changes with the Worker publication
 lock. The transport multiplexes calls independently of the definition API.
 
 Agent ID is generated once on creation. AgentRef contains Computer ID and Agent

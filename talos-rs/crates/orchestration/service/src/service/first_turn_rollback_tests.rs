@@ -1,58 +1,10 @@
 use super::*;
 
 #[tokio::test]
-async fn first_turn_start_timeout_does_not_leave_session_record() {
-    let (service, store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::StartTimeout,
-        }),
-        configured_test_config(),
-    )
-    .await;
-
-    let result = service
-        .start_turn(
-            &Actor::regular("member-user"),
-            request_source(),
-            start_turn_request("session-timeout", "hello"),
-            Some("timeout-key".to_string()),
-        )
-        .await;
-
-    assert!(result.is_err());
-    assert_session_creation_rolled_back(&service, &store, "session-timeout", Some("timeout-key"))
-        .await;
-}
-
-#[tokio::test]
-async fn first_turn_start_failure_does_not_leave_session_record() {
-    let (service, store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::StartFailed,
-        }),
-        configured_test_config(),
-    )
-    .await;
-
-    let result = service
-        .start_turn(
-            &Actor::regular("member-user"),
-            request_source(),
-            start_turn_request("session-closed", "hello"),
-            Some("closed-key".to_string()),
-        )
-        .await;
-
-    assert!(result.is_err());
-    assert_session_creation_rolled_back(&service, &store, "session-closed", Some("closed-key"))
-        .await;
-}
-
-#[tokio::test]
 async fn first_turn_idempotency_conflict_does_not_leave_session_record() {
     let (service, store) = test_application(
         Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::StartFailed,
+            mode: TestAgentExecutionMode::ExecutionFailed,
         }),
         configured_test_config(),
     )
@@ -81,29 +33,4 @@ async fn first_turn_idempotency_conflict_does_not_leave_session_record() {
         .is_err_and(|error| error.is_code(talos_error::ErrorCode::IdempotencyConflict)));
     assert_session_creation_rolled_back(&service, &store, "session-idempotency-conflict", None)
         .await;
-}
-
-#[tokio::test]
-async fn first_turn_active_turn_conflict_does_not_leave_session_record() {
-    let (service, store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::StartActiveTurn,
-        }),
-        configured_test_config(),
-    )
-    .await;
-    let error = service
-        .start_turn(
-            &Actor::regular("member-user"),
-            request_source(),
-            start_turn_request("session-active-conflict", "hello"),
-            None,
-        )
-        .await
-        .expect_err("the Worker admission port must reject an active Turn");
-    assert_eq!(
-        error.error_code(),
-        talos_error::ErrorCode::ActiveTurnRunning
-    );
-    assert_session_creation_rolled_back(&service, &store, "session-active-conflict", None).await;
 }

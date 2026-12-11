@@ -25,6 +25,26 @@ where
             ));
         }
         let invocation = self.running_invocation(&params.identity)?;
+        let session = self
+            .inner
+            .execution_store
+            .session_scope(&params.identity.session_id)
+            .await?
+            .ok_or_else(|| TalosError::internal("Agent input Session has no admission"))?;
+        let command = agent_protocol::AgentExecutionCommand::Input {
+            params: Box::new(params.clone()),
+        };
+        if let Some(events) = self
+            .inner
+            .execution_store
+            .admission(&session, &params.identity, &command)
+            .await?
+        {
+            return Ok(AgentAdmission {
+                events,
+                permit: AgentAdmissionPermit::new(async { Ok(()) }),
+            });
+        }
         let (events, reservation) = invocation
             .pipeline
             .reserve_user_message(params.input.clone())
@@ -33,7 +53,6 @@ where
         let input_sender = invocation.input;
         let input_failure = invocation.input_failure.clone();
         let (delivery_tx, delivery_rx) = tokio::sync::oneshot::channel();
-        let (delivery_result_tx, delivery_result_rx) = tokio::sync::oneshot::channel();
         invocation
             .control
             .tasks()
@@ -43,14 +62,17 @@ where
                     if let Err(error) = &result {
                         input_failure.send_replace(Some(error.clone()));
                     }
-                    let _ = delivery_result_tx.send(result);
                 }
                 RunTaskCompletion::Confirmed(())
             })
             .map_err(input_task_error)?;
         let permit_failure = invocation.input_failure;
+        let persisted_events = events.clone();
         let permit = AgentAdmissionPermit::new(async move {
-            if let Err(error) = reservation.commit().await {
+            if let Err(error) = reservation
+                .commit_admitted(&command, persisted_events)
+                .await
+            {
                 permit_failure.send_replace(Some(error.clone()));
                 return Err(error);
             }
@@ -62,14 +84,7 @@ where
                 permit_failure.send_replace(Some(error.clone()));
                 error
             })?;
-            delivery_result_rx.await.map_err(|_| {
-                let error = TalosError::new(
-                    talos_error::ErrorCode::ResourceNotFound,
-                    "Agent input delivery stopped before Provider acknowledgement",
-                );
-                permit_failure.send_replace(Some(error.clone()));
-                error
-            })?
+            Ok(())
         });
         Ok(AgentAdmission { events, permit })
     }

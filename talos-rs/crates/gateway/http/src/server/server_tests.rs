@@ -8,14 +8,12 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::Value;
 use talos_agent::{
-    AgentAdmission, AgentAdmissionPermit, AgentContext, AgentInputParams, AgentInterruptParams,
-    AgentProgressEventReceiver, AgentRunExecution, AgentRunParams, AgentRunSettlement,
-    AgentRunSettlementReceiver, AgentSessionContext,
+    AgentAdmission, AgentContext, AgentInputParams, AgentInterruptParams, AgentRunExecution,
+    AgentRunParams, AgentSessionContext,
 };
 use talos_agent_api::{
     ActiveTurnState, AgentEvent as CanonicalAgentEvent,
-    AgentEventPayload as CanonicalAgentEventPayload, AgentInterruptOutcome, AgentRunMetrics,
-    AgentTurnCompleted, AgentTurnRef, AgentTurnStarted,
+    AgentEventPayload as CanonicalAgentEventPayload, AgentInterruptOutcome, AgentTurnRef,
 };
 use talos_auth::{AuthService, RequestIdentity, UserDto, UserService};
 use talos_config::{ConfigStore, InMemoryLlmConfigStore};
@@ -251,6 +249,7 @@ async fn test_state_with_lifecycle(
         lifecycle,
         config_store: None,
         worker_fixture: None,
+        held_turn: None,
     })
     .await
 }
@@ -262,6 +261,7 @@ struct TestStateConfig {
     lifecycle: Arc<ServerLifecycle>,
     config_store: Option<Arc<dyn ConfigStore>>,
     worker_fixture: Option<WorkerFixture>,
+    held_turn: Option<Arc<tokio::sync::Notify>>,
 }
 
 async fn build_test_state(config: TestStateConfig) -> Arc<HttpApiState> {
@@ -299,7 +299,7 @@ async fn build_test_state_with_stores(
     let config_store = config
         .config_store
         .unwrap_or_else(|| Arc::new(InMemoryLlmConfigStore::new(config.base_config.llm.clone())));
-    let memory = talos_service::MemoryService::new(
+    let memory = talos_worker::workspace::MemoryService::new(
         config.base_config.clone(),
         Arc::new(talos_store::memory::MemoryStore::in_memory().await.unwrap()),
     )
@@ -335,12 +335,15 @@ async fn build_test_state_with_stores(
         None => seed_store,
     };
     let reload_hook = test_config_reload_hook(config.base_config.clone());
-    let plugins = talos_service::PluginManagerService::new(
+    let plugins = talos_worker::manager::plugins::PluginManagerService::new(
         config.base_config.agent.kernel.plugins.clone(),
         config.base_config.agent.kernel.skills.clone(),
     );
-    let config_service =
-        talos_service::ConfigService::new(config_store, plugins.execution_gate(), reload_hook);
+    let config_service = talos_worker::config::ConfigService::new(
+        config_store,
+        plugins.execution_gate(),
+        reload_hook,
+    );
     let execution_directory = tempfile::tempdir().unwrap();
     let worker_store = Arc::new(
         talos_store::execution::WorkerExecutionStore::open(
@@ -358,12 +361,9 @@ async fn build_test_state_with_stores(
         )
         .await;
     }
-    let harness = Arc::new(talos_agent::LocalExecutionHarness::new(
-        Arc::new(HttpFixtureHarness(worker_store.clone())),
-        worker_store.clone(),
-    ));
+    let harness = http_fixture_harness(worker_store.clone(), config.held_turn);
     let coordinator = Arc::new(TestAgentCoordinator {
-        worktrees: Arc::new(talos_service::WorkerWorktreeService::new(
+        worktrees: Arc::new(talos_worker::workspace::WorkerWorktreeService::new(
             worker_store.clone(),
             execution_directory.path().to_owned(),
         )),
@@ -411,6 +411,7 @@ async fn test_state_with_event_store_and_agent_execution_store(
             lifecycle: Arc::new(ServerLifecycle::new()),
             config_store: None,
             worker_fixture,
+            held_turn: None,
         },
         agent_execution_store.clone(),
         Arc::new(MockProjectStore::new()),
@@ -435,6 +436,7 @@ async fn test_state_with_config(
         lifecycle: Arc::new(ServerLifecycle::new()),
         config_store: None,
         worker_fixture: None,
+        held_turn: None,
     })
     .await
 }
@@ -468,21 +470,21 @@ async fn test_state_with_gateway_event_store_config(
 }
 
 struct TestAgentCoordinator {
-    worktrees: Arc<talos_service::WorkerWorktreeService>,
+    worktrees: Arc<talos_worker::workspace::WorkerWorktreeService>,
     config: talos_types::TalosConfig,
-    memory: talos_service::MemoryService,
-    plugins: talos_service::PluginManagerService,
-    configuration: talos_service::ConfigService,
-    harness: Arc<talos_agent::LocalExecutionHarness>,
+    memory: talos_worker::workspace::MemoryService,
+    plugins: talos_worker::manager::plugins::PluginManagerService,
+    configuration: talos_worker::config::ConfigService,
+    harness: Arc<dyn talos_agent::AgentHarness>,
     _execution_directory: tempfile::TempDir,
 }
 
 impl TestAgentCoordinator {
     async fn new(
         config: talos_types::TalosConfig,
-        memory: talos_service::MemoryService,
-        plugins: talos_service::PluginManagerService,
-        configuration: talos_service::ConfigService,
+        memory: talos_worker::workspace::MemoryService,
+        plugins: talos_worker::manager::plugins::PluginManagerService,
+        configuration: talos_worker::config::ConfigService,
     ) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let store = Arc::new(
@@ -493,7 +495,7 @@ impl TestAgentCoordinator {
             .unwrap(),
         );
         Self {
-            worktrees: Arc::new(talos_service::WorkerWorktreeService::new(
+            worktrees: Arc::new(talos_worker::workspace::WorkerWorktreeService::new(
                 store.clone(),
                 directory.path().to_owned(),
             )),
@@ -501,10 +503,7 @@ impl TestAgentCoordinator {
             memory,
             plugins,
             configuration,
-            harness: Arc::new(talos_agent::LocalExecutionHarness::new(
-                Arc::new(HttpFixtureHarness(store.clone())),
-                store,
-            )),
+            harness: http_fixture_harness(store, None),
             _execution_directory: directory,
         }
     }
@@ -518,7 +517,7 @@ impl AgentCoordinator for TestAgentCoordinator {
         _user_id: &str,
     ) -> TalosResult<Arc<dyn talos_coordinator::WorkerEnvironment>> {
         Ok(Arc::new(
-            talos_service::WorkerEnvironmentService::new(
+            talos_worker::manager::Manager::new(
                 Arc::new(std::sync::RwLock::new(self.config.clone())),
                 Some(std::env::temp_dir()),
             )
@@ -610,6 +609,7 @@ async fn test_state_with_gateway_event_store_config_and_lifecycle(
         lifecycle,
         config_store: Some(config_store),
         worker_fixture: None,
+        held_turn: None,
     })
     .await
 }
@@ -711,92 +711,80 @@ mod automation;
 #[path = "tests/product_routing.rs"]
 mod product_routing_tests;
 
-struct HttpFixtureHarness(Arc<talos_store::execution::WorkerExecutionStore>);
-impl talos_agent::AgentHarness for HttpFixtureHarness {
-    fn start(
-        &self,
-        params: AgentRunParams,
-    ) -> talos_agent::AgentFuture<'_, TalosResult<AgentRunExecution>> {
-        Box::pin(mock_agent_execution(params, self.0.clone()))
+#[derive(Clone)]
+struct HttpFixtureProvider {
+    held_turn: Option<Arc<tokio::sync::Notify>>,
+    store: Arc<talos_store::execution::WorkerExecutionStore>,
+    capabilities: agent_protocol::AgentCapabilities,
+}
+
+fn http_fixture_harness(
+    store: Arc<talos_store::execution::WorkerExecutionStore>,
+    held_turn: Option<Arc<tokio::sync::Notify>>,
+) -> Arc<dyn talos_agent::AgentHarness> {
+    talos_agent::create_agent_harness(
+        "default".into(),
+        HttpFixtureProvider {
+            held_turn,
+            store: store.clone(),
+            capabilities: agent_protocol::AgentCapabilities {
+                context_compaction: true,
+                durable_continuation: true,
+                user_actions: vec![
+                    agent_protocol::AgentUserActionKind::Question,
+                    agent_protocol::AgentUserActionKind::DynamicToolResult,
+                ],
+                ..Default::default()
+            },
+        },
+        store,
+        Default::default(),
+    )
+}
+impl talos_agent::AgentProvider for HttpFixtureProvider {
+    type Session = Self;
+    fn capabilities(&self) -> &agent_protocol::AgentCapabilities {
+        &self.capabilities
     }
-    fn submit_input(
+    async fn session(
         &self,
-        _params: AgentInputParams,
-    ) -> talos_agent::AgentFuture<'_, TalosResult<AgentAdmission>> {
-        Box::pin(async { unreachable!("Fixture has no live input") })
+        _: AgentSessionContext,
+        _: talos_agent::AgentOperationControl,
+    ) -> TalosResult<Self> {
+        Ok(self.clone())
     }
-    fn interrupt(
-        &self,
-        _params: AgentInterruptParams,
-    ) -> talos_agent::AgentFuture<'_, TalosResult<AgentInterruptOutcome>> {
-        Box::pin(async { Ok(AgentInterruptOutcome::Cancelled) })
+    async fn shutdown(&self, _: talos_agent::AgentOperationControl) -> TalosResult<()> {
+        Ok(())
     }
-    fn compact_session(
+}
+impl talos_agent::AgentSession for HttpFixtureProvider {
+    async fn turn(
         &self,
-        params: AgentContext,
-    ) -> talos_agent::AgentFuture<'_, TalosResult<AgentRunExecution>> {
-        Box::pin(async move {
-            let identity = params.identity();
-            let started = CanonicalAgentEvent {
-                identity: identity.clone(),
-                sequence: 1,
-                occurred_at: 1,
-                payload: CanonicalAgentEventPayload::TurnStarted(AgentTurnStarted {}),
-            };
-            let terminal = CanonicalAgentEvent {
-                identity,
-                sequence: 2,
-                occurred_at: 2,
-                payload: CanonicalAgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                    stop_reason: talos_agent_api::AgentStopReason::EndTurn,
-                }),
-            };
-            let (progress_tx, progress_rx) = tokio::sync::mpsc::channel(1);
-            drop(progress_tx);
-            let (settlement_tx, settlement_rx) = tokio::sync::oneshot::channel();
-            Ok(AgentRunExecution {
-                admission: AgentAdmission {
-                    events: vec![started],
-                    permit: AgentAdmissionPermit::new(async move {
-                        settlement_tx
-                            .send(Ok(AgentRunSettlement::Finished {
-                                result: Ok(()),
-                                event: terminal,
-                                metrics: AgentRunMetrics::default(),
-                            }))
-                            .map_err(|_| {
-                                talos_error::TalosError::new(
-                                    talos_error::ErrorCode::InternalError,
-                                    "test receiver",
-                                )
-                            })?;
-                        Ok(())
-                    }),
-                },
-                events: AgentProgressEventReceiver::new(progress_rx),
-                settlement: AgentRunSettlementReceiver::new(settlement_rx),
-            })
+        turn: talos_agent::SessionTurnParams,
+    ) -> TalosResult<talos_agent::SessionTurnResult> {
+        if let Some(started) = &self.held_turn {
+            started.notify_one();
+            turn.control.cancellation().requested().await;
+            return Err(TalosError::new(
+                talos_error::ErrorCode::Cancelled,
+                "HTTP fixture Turn cancelled.",
+            ));
+        }
+        mock_provider_turn(turn, self.store.clone()).await
+    }
+    async fn compact(
+        &self,
+        _: talos_agent::SessionCompactionParams,
+    ) -> TalosResult<talos_agent::SessionCompactionResult> {
+        Ok(talos_agent::SessionCompactionResult {
+            usage: Default::default(),
         })
     }
-    fn clear_session(
-        &self,
-        _params: AgentSessionContext,
-        _expected: talos_types::SessionHistoryCursor,
-    ) -> talos_agent::AgentFuture<'_, TalosResult<()>> {
-        Box::pin(async { Ok(()) })
+    async fn clear(&self, _: talos_agent::AgentOperationControl) -> TalosResult<()> {
+        Ok(())
     }
-    fn close_session(
-        &self,
-        _params: AgentSessionContext,
-        _expected: talos_types::SessionHistoryCursor,
-    ) -> talos_agent::AgentFuture<'_, TalosResult<()>> {
-        Box::pin(async { Ok(()) })
-    }
-    fn shutdown(
-        &self,
-        _timeout: std::time::Duration,
-    ) -> talos_agent::AgentFuture<'_, TalosResult<()>> {
-        Box::pin(async { Ok(()) })
+    async fn close(&self, _: talos_agent::AgentOperationControl) -> TalosResult<()> {
+        Ok(())
     }
 }
 

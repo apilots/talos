@@ -312,7 +312,7 @@ async fn oauth_browser_grant_refresh_disconnect_and_reauthorize_use_the_installe
         PluginDefinition::McpServer(plugin) => plugin.server,
         _ => panic!("MCP definition"),
     };
-    let store = talos_service::McpCredentialStore::new(
+    let store = talos_worker::manager::plugins::McpCredentialStore::new(
         config.talos_paths().talos_home.join("mcp-credentials"),
     );
     let source = match store.resolve(&owner, &current).unwrap().unwrap() {

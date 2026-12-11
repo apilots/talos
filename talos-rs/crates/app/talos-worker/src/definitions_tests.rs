@@ -516,3 +516,67 @@ async fn disabled_definition_cannot_admit_a_new_session() {
     assert!(matches!(result,Err(error) if error.is_code(ErrorCode::Conflict)));
     worker.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn definition_publication_updates_an_existing_execution_entry() {
+    let home = tempfile::tempdir().unwrap();
+    let worker = build_worker(home.path()).await;
+    let (host, auth) = worker
+        .start_local(
+            talos_error::SessionOwnerKind::Server,
+            talos_agent::SessionScanScope::All,
+        )
+        .await
+        .unwrap();
+    let coordinator = uuid::Uuid::new_v4().to_string();
+    assert!(worker
+        .local_harness(&host, "agent-id", &auth, &coordinator)
+        .err()
+        .unwrap()
+        .is_code(ErrorCode::ResourceNotFound));
+    let definitions = worker.agent_definitions();
+    let created = definitions.create(context(), create()).await.unwrap();
+    assert!(worker
+        .local_harness(&host, &created.agent_id, &auth, &coordinator)
+        .is_ok());
+    definitions
+        .delete(
+            context(),
+            AgentDefinitionDeleteParams {
+                agent_id: created.agent_id.clone(),
+                expected_definition_revision: created.definition_revision,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(worker
+        .local_harness(&host, &created.agent_id, &auth, &coordinator)
+        .err()
+        .unwrap()
+        .is_code(ErrorCode::ResourceNotFound));
+    worker.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn old_harness_cleanup_preserves_a_published_replacement() {
+    let home = tempfile::tempdir().unwrap();
+    let worker = build_worker(home.path()).await;
+    worker
+        .agent_definitions()
+        .create(context(), create())
+        .await
+        .unwrap();
+    let original = worker.router.harness("default").unwrap();
+    let replacement = worker.router.harness("agent-id").unwrap();
+    let routes = crate::agent::AgentRouter::new(vec![("route".into(), original.clone())]);
+    routes.replace(vec![("route".into(), replacement.clone())]);
+    routes.remove_if_same("route", &original);
+    assert!(Arc::ptr_eq(&routes.harness("route").unwrap(), &replacement));
+    routes.remove_if_same("route", &replacement);
+    assert!(routes
+        .harness("route")
+        .err()
+        .unwrap()
+        .is_code(ErrorCode::ResourceNotFound));
+    worker.shutdown().await.unwrap();
+}

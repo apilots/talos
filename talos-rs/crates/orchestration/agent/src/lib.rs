@@ -12,6 +12,7 @@ mod event_sink;
 mod harness;
 mod history;
 mod provider;
+mod router;
 mod rpc;
 mod session_owner;
 
@@ -35,30 +36,26 @@ pub use history::{
     SessionHistoryReadParams, SessionHistoryReadTurn, SessionHistoryReader, SessionHistoryWindow,
 };
 pub use provider::{
-    AgentOperationControl, AgentProvider, AgentSession, SessionCompactionParams,
-    SessionCompactionResult, SessionTurnInputDelivery, SessionTurnInputReceiver, SessionTurnParams,
-    SessionTurnResult,
+    AgentOperationControl, AgentProvider, AgentSession, MemoryUsageObserver,
+    SessionCompactionParams, SessionCompactionResult, SessionTurnInputDelivery,
+    SessionTurnInputReceiver, SessionTurnParams, SessionTurnResult,
 };
+pub use router::AgentRouter;
 pub use rpc::{AgentHarnessRpcAdapter, AgentInvocationResourceBinder};
 pub use session_owner::{SessionLease, SessionOwner, SessionScanScope};
 
-/// Compose one provider-neutral Agent Harness around a concrete Provider.
-///
-/// Callers receive only the stable `AgentHarness` contract; the generic host
-/// remains private to this crate and must not leak Provider implementation
-/// details into Coordinator or application assembly. The Worker must pass its same
-/// journal to this core and `LocalExecutionHarness`: only that journal supplies
-/// waiting checkpoints and Provider continuation state.
+/// Compose one execution instance with its Provider, journal and host collaborators.
 pub fn create_agent_harness<P>(
     agent_id: String,
     provider: P,
     execution_store: Arc<talos_store::execution::WorkerExecutionStore>,
+    services: AgentHarnessServices,
 ) -> Arc<dyn AgentHarness>
 where
     P: AgentProvider,
 {
-    Arc::new(Harness::new(agent_id, provider, execution_store))
+    Arc::new(Harness::new(agent_id, provider, execution_store).with_services(services))
 }
 
-mod local_execution;
-pub use local_execution::{LocalExecutionHarness, LocalTerminalObserver};
+mod services;
+pub use services::{AgentHarnessBinding, AgentHarnessServices, LocalTerminalObserver};

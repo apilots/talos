@@ -515,7 +515,7 @@ async fn runtime_config_reload_changes_new_session_default_model() {
     let worker_config = Arc::new(std::sync::RwLock::new(base_config.clone()));
     let coordinator = crate::test_support::with_worker_environment(
         Arc::new(crate::test_support::NoopAgentCoordinator),
-        Arc::new(crate::WorkerEnvironmentService::new(
+        Arc::new(talos_worker::manager::Manager::new(
             worker_config.clone(),
             Some(std::env::temp_dir()),
         )),
@@ -562,7 +562,7 @@ async fn requested_session_model_wins_when_provider_is_unchanged() {
     let worker_config = Arc::new(std::sync::RwLock::new(base_config.clone()));
     let coordinator = crate::test_support::with_worker_environment(
         Arc::new(crate::test_support::NoopAgentCoordinator),
-        Arc::new(crate::WorkerEnvironmentService::new(
+        Arc::new(talos_worker::manager::Manager::new(
             worker_config.clone(),
             Some(std::env::temp_dir()),
         )),

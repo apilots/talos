@@ -63,12 +63,12 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
         path: skill_root.display().to_string(),
         read_only: true,
     }];
-    let memory = talos_service::MemoryService::new(
+    let memory = talos_worker::workspace::MemoryService::new(
         config.clone(),
         Arc::new(talos_store::memory::MemoryStore::in_memory().await.unwrap()),
     )
     .unwrap();
-    let plugins = talos_service::PluginManagerService::with_manager(
+    let plugins = talos_worker::manager::plugins::PluginManagerService::with_manager(
         talos_plugin::PluginManager::with_state_store(
             config.agent.kernel.plugins.clone(),
             talos_plugin::PluginStateStore::new(home.path().join("plugins")),
@@ -80,14 +80,16 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
             .unwrap(),
     );
     let environment: Arc<dyn WorkerEnvironment> = Arc::new(
-        talos_service::WorkerEnvironmentService::new(
+        talos_worker::manager::Manager::new(
             Arc::new(std::sync::RwLock::new(config.clone())),
             Some(home.path().into()),
         )
-        .with_worktrees(Arc::new(talos_service::WorkerWorktreeService::new(
-            execution_store,
-            config.talos_paths().talos_home.clone(),
-        )))
+        .with_worktrees(Arc::new(
+            talos_worker::workspace::WorkerWorktreeService::new(
+                execution_store,
+                config.talos_paths().talos_home.clone(),
+            ),
+        ))
         .with_memory_service(memory)
         .with_plugin_manager(plugins),
     );

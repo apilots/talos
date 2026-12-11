@@ -1,6 +1,6 @@
 //! Bind the deferred tool directly to its Worker-local operation owner.
+use crate::workspace::WorkerWorktreeService;
 use std::sync::Arc;
-use talos_service::WorkerWorktreeService;
 use talos_tools::{CheckoutFuture, WorktreeControl, WorktreeUpdateStream};
 use talos_types::WorktreeRequest;
 
@@ -13,23 +13,6 @@ impl WorktreeControl for WorkerWorktreeToolControl {
     fn current_checkout<'a>(&'a self, user_id: &'a str, session_id: &'a str) -> CheckoutFuture<'a> {
         Box::pin(self.0.current_checkout(user_id, session_id))
     }
-}
-
-/// Fence UI Git mutation against the gap between paused and durable admission.
-pub(crate) fn guard_admission(
-    mut execution: agent_protocol::AgentRunExecution,
-    guard: talos_fs::FileLock,
-) -> agent_protocol::AgentRunExecution {
-    let agent_protocol::AgentAdmission { events, permit } = execution.admission;
-    execution.admission = agent_protocol::AgentAdmission {
-        events,
-        permit: agent_protocol::AgentAdmissionPermit::new(async move {
-            let result = permit.consume().await;
-            drop(guard);
-            result
-        }),
-    };
-    execution
 }
 
 #[cfg(test)]

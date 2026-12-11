@@ -36,16 +36,30 @@ where
     P: AgentProvider,
 {
     /// Admit one logical Turn and return its paused execution delivery.
-    pub async fn start(&self, params: AgentRunParams) -> AgentResult<AgentRunExecution> {
+    pub async fn start(&self, mut params: AgentRunParams) -> AgentResult<AgentRunExecution> {
         params.validate()?;
         self.validate_agent_id(&params.context.session.agent_id)?;
+        if let Some(events) = self.admitted_run(&params).await? {
+            return self.replay(params.context.session, events).await;
+        }
+        let command = agent_protocol::AgentExecutionCommand::Run {
+            params: Box::new(params.clone()),
+        };
+        params.context.history_cursor = Some(
+            self.inner
+                .execution_store
+                .execution_state(&params.context.session)
+                .await?
+                .map(|state| state.history_cursor)
+                .unwrap_or_default(),
+        );
         if params.intent == agent_protocol::AgentRunIntent::RespondUserAction {
             self.validate_continuation_input_capabilities(&params.input)?;
         } else {
             self.validate_fresh_input_capabilities(&params.input)?;
         }
         let restored =
-            crate::local_execution::waiting_run_state(&self.inner.execution_store, &params).await?;
+            super::recording::waiting_run_state(&self.inner.execution_store, &params).await?;
         let (checkpoint, continuation) = match restored {
             Some(state) => (Some(state.checkpoint), Some(state.continuation)),
             None => (None, None),
@@ -88,7 +102,22 @@ where
         }
 
         let (start_tx, start_rx) = oneshot::channel();
+        let admission_harness = self.clone();
+        let admission_pipeline = pipeline.clone();
+        let admission_control = control.clone();
+        let admission_context = params.context.clone();
+        let persisted_events = admission_events.clone();
         let permit = AgentAdmissionPermit::new(async move {
+            admission_harness
+                .admit_execution(
+                    &admission_pipeline,
+                    &admission_control,
+                    Some(admission_context.clone()),
+                    &admission_context.session,
+                    &command,
+                    persisted_events,
+                )
+                .await?;
             start_tx.send(()).map_err(|_| {
                 TalosError::new(
                     talos_error::ErrorCode::ResourceNotFound,
@@ -128,8 +157,50 @@ where
         &self,
         params: AgentInterruptParams,
     ) -> AgentResult<AgentInterruptOutcome> {
+        let _admission = self.inner.admission_gate.lock().await;
         self.validate_agent_id(&params.agent_id)?;
         let identity = params.identity;
+        if !self.inner.active.contains_key(&identity.session_id) {
+            if let Some(session) = self
+                .inner
+                .execution_store
+                .session_scope(&identity.session_id)
+                .await?
+            {
+                self.validate_agent_id(&session.agent_id)?;
+                if matches!(
+                    self.inner.execution_store.settlement(&identity).await?,
+                    Some((
+                        _,
+                        agent_protocol::AgentExecutionSettlement::WaitingForInput { .. }
+                    ))
+                ) {
+                    let checkpoint = self
+                        .inner
+                        .execution_store
+                        .checkpoint(&identity)
+                        .await?
+                        .ok_or_else(|| {
+                            TalosError::internal("Agent waiting checkpoint is missing")
+                        })?;
+                    let (pipeline, _, _) =
+                        AgentEventPipeline::resumed(identity.clone(), checkpoint)?;
+                    pipeline
+                        .restore_journal(self.inner.execution_store.clone(), session)
+                        .await;
+                    // Waiting is a settled Provider invocation; cancel its continuation locally.
+                    settle_failure(
+                        &pipeline,
+                        TalosError::new(
+                            talos_error::ErrorCode::Cancelled,
+                            "Agent Turn was cancelled.",
+                        ),
+                    )
+                    .await?;
+                    return Ok(AgentInterruptOutcome::Cancelled);
+                }
+            }
+        }
         let operation = self.inner.active.get(&identity.session_id).ok_or_else(|| {
             TalosError::new(
                 talos_error::ErrorCode::ResourceNotFound,

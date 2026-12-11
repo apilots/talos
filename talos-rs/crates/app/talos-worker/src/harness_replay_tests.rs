@@ -1,5 +1,6 @@
-use super::*;
 use crate::{TalosWorker, TalosWorkerResources};
+use agent_protocol::*;
+use std::sync::Arc;
 use talos_agent_api::{
     AgentEvent, AgentEventPayload, AgentMessage, AgentMessageRole, AgentMessageStatus,
     AgentTurnStarted,

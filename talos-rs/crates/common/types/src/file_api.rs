@@ -231,6 +231,20 @@ pub enum WorkspaceDocKind {
 }
 
 impl WorkspaceDocKind {
+    pub fn parse(raw: &str) -> talos_error::TalosResult<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "soul" => Ok(Self::Soul),
+            "identity" => Ok(Self::Identity),
+            "user" => Ok(Self::User),
+            "heartbeat" => Ok(Self::Heartbeat),
+            "memory" => Ok(Self::Memory),
+            _ => Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "unsupported workspace doc kind",
+            )),
+        }
+    }
+
     pub fn file_name(self) -> &'static str {
         match self {
             Self::Soul => "SOUL.md",

@@ -47,6 +47,17 @@ where
                 ),
             ));
         }
+        let command = agent_protocol::AgentExecutionCommand::Compaction {
+            context: Box::new(context.clone()),
+        };
+        if let Some(events) = self
+            .inner
+            .execution_store
+            .admission(&context.session, &context.identity(), &command)
+            .await?
+        {
+            return self.replay(context.session, events).await;
+        }
         let identity = context.identity();
         let control = Arc::new(ActiveRunControl::new(RunControlScope::SessionOperation {
             session_id: identity.session_id.clone(),
@@ -65,7 +76,22 @@ where
             }
         };
         let (start_tx, start_rx) = oneshot::channel();
+        let admission_harness = self.clone();
+        let admission_pipeline = pipeline.clone();
+        let admission_control = control.clone();
+        let admission_session = context.session.clone();
+        let admission_event = started.clone();
         let permit = AgentAdmissionPermit::new(async move {
+            admission_harness
+                .admit_execution(
+                    &admission_pipeline,
+                    &admission_control,
+                    None,
+                    &admission_session,
+                    &command,
+                    vec![admission_event],
+                )
+                .await?;
             start_tx.send(()).map_err(|_| {
                 TalosError::new(
                     talos_error::ErrorCode::ResourceNotFound,
@@ -113,9 +139,12 @@ where
 
     /// Stop admission and settle active operations without closing Provider resources.
     pub async fn stop_execution(&self, timeout: Duration) -> AgentResult<()> {
-        self.inner
-            .accepting
-            .store(false, std::sync::atomic::Ordering::Release);
+        {
+            let _gate = self.inner.admission_gate.lock().await;
+            self.inner
+                .accepting
+                .store(false, std::sync::atomic::Ordering::Release);
+        }
         let deadline = tokio::time::Instant::now() + timeout;
         let active = self
             .inner
@@ -409,7 +438,7 @@ where
         result
     }
 
-    fn reserve_session_operation(
+    pub(super) fn reserve_session_operation(
         &self,
         session_id: &str,
         kind: SessionOperationKind,
@@ -474,7 +503,7 @@ where
         Ok(reservation)
     }
 
-    fn remove_session_operation(&self, session_id: &str, operation_id: &str) {
+    pub(super) fn remove_session_operation(&self, session_id: &str, operation_id: &str) {
         if self.inner.active.get(session_id).is_some_and(|active| {
             matches!(
                 active.value(),
@@ -489,7 +518,7 @@ where
         }
     }
 
-    fn keep_session_cleanup_pending(
+    pub(super) fn keep_session_cleanup_pending(
         &self,
         session_id: &str,
         operation_id: &str,

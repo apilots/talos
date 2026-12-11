@@ -4,7 +4,7 @@ use super::*;
 async fn interrupt_finalizes_the_canonical_child_turn() {
     let services = test_services().await;
     let parent = create_parent(&services).await;
-    let (child, turn_id) = create_running_child(&services, parent.clone()).await;
+    let (child, turn_id) = create_live_running_child(&services, parent.clone()).await;
 
     let result = services
         .subagents
@@ -21,15 +21,12 @@ async fn interrupt_finalizes_the_canonical_child_turn() {
             turn_id: turn_id.clone(),
         }
     );
-    assert_eq!(
-        services
-            .coordinator
-            .cancellations
-            .lock()
-            .unwrap()
-            .as_slice(),
-        &[(child.session_id, turn_id, Some("reviewer".to_string()))]
-    );
+    assert!(services
+        .store
+        .get_agent_active_turn(&child.session_id)
+        .await
+        .unwrap()
+        .is_none());
 }
 
 #[tokio::test]
@@ -82,67 +79,6 @@ async fn interrupt_waiting_child_clears_its_durable_continuation() {
 }
 
 #[tokio::test]
-async fn interrupt_retries_until_child_cleanup_is_confirmed() {
-    let mut config = test_config();
-    config.agent.subagent_admission.max_active_turns = std::num::NonZeroU32::MIN;
-    let services = test_services_with_config(config).await;
-    let parent = create_parent(&services).await;
-    let (child, turn_id) = create_running_child(&services, parent.clone()).await;
-    services
-        .coordinator
-        .interrupt_outcome
-        .lock()
-        .unwrap()
-        .replace(AgentInterruptOutcome::CleanupUnconfirmed { task_count: 1 });
-    let error = services
-        .subagents
-        .interrupt(InterruptSubagentRequest {
-            caller: parent.clone(),
-            target: target(&child),
-        })
-        .await
-        .unwrap_err();
-    assert!(error.is_code(talos_error::ErrorCode::RunCleanupUnconfirmed));
-    assert!(
-        services
-            .store
-            .get_agent_active_turn(&child.session_id)
-            .await
-            .unwrap()
-            .unwrap()
-            .cancellation_requested
-    );
-    let spawn = || {
-        services.subagents.spawn(SpawnSubagentRequest {
-            caller: parent.clone(),
-            task_name: "next".to_string(),
-            prompt: "Continue".to_string(),
-        })
-    };
-    assert!(spawn()
-        .await
-        .unwrap_err()
-        .is_code(talos_error::ErrorCode::SessionBudgetExceeded));
-    services
-        .coordinator
-        .interrupt_outcome
-        .lock()
-        .unwrap()
-        .replace(AgentInterruptOutcome::Cancelled);
-    let result = services
-        .subagents
-        .interrupt(InterruptSubagentRequest {
-            caller: parent.clone(),
-            target: target(&child),
-        })
-        .await
-        .unwrap();
-    assert_eq!(result.outcome, SubagentOutcome::Interrupted { turn_id });
-    assert_eq!(services.coordinator.cancellations.lock().unwrap().len(), 2);
-    spawn().await.unwrap();
-}
-
-#[tokio::test]
 async fn interrupt_is_idempotent_for_a_terminal_child() {
     let services = test_services().await;
     let parent = create_parent(&services).await;
@@ -174,9 +110,9 @@ async fn interrupt_is_idempotent_for_a_terminal_child() {
 
     assert!(matches!(result.outcome, SubagentOutcome::Completed { .. }));
     assert!(services
-        .coordinator
-        .cancellations
-        .lock()
+        .store
+        .get_agent_active_turn(&child.session_id)
+        .await
         .unwrap()
-        .is_empty());
+        .is_none());
 }
