@@ -9,7 +9,7 @@ export function ComputerItem({ node, local = false, localRuntime, selected = fal
   node: AppProtocol.NodeInfo; local?: boolean; localRuntime?: TalosRuntimeState; selected?: boolean; compact?: boolean; onSelect: () => void;
 }) {
   const { t } = useTranslation("computers");
-  const Icon = local ? Laptop : Monitor;
+  const Icon = local && !compact ? Laptop : Monitor;
   const status = computerStatus(node, local, localRuntime);
   const statusLabel = `${t(status.label)}${status.remoteDisabled ? ` · ${t("remoteDisabled")}` : ""}`;
   const label = `${node.displayName}${local ? ` · ${t("local")}` : ""} · ${statusLabel}`;

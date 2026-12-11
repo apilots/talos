@@ -1,0 +1,683 @@
+use super::*;
+use crate::rpc_host::tests::UnusedFiles;
+use talos_config::{Config, TalosPaths};
+
+#[path = "harness_personal_session_tests.rs"]
+mod personal_sessions;
+
+fn context() -> WorkerEnvironmentContext {
+    WorkerEnvironmentContext {
+        user_id: "owner".into(),
+        username: None,
+        workspace_id: None,
+    }
+}
+async fn build_worker(home: &std::path::Path) -> crate::TalosWorker {
+    let mut config = Config::default().with_runtime_paths(TalosPaths::from_home(home.to_owned()));
+    config.apply_derived_paths();
+    // An unconfigured model produces a local setup error, never a supplier request.
+    config.llm.anthropic.api_key = None;
+    config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
+        id: config.llm.model.clone(),
+        name: config.llm.model.clone(),
+        context_window: 32768,
+        reasoning: false,
+        reasoning_effort: Default::default(),
+        reasoning_efforts: None,
+        reasoning_replay: Default::default(),
+        request_parameters: Default::default(),
+        speed: Default::default(),
+        input: vec![],
+        cost: Default::default(),
+    }];
+    let config = if config.source_path().exists() {
+        config.reload().unwrap()
+    } else {
+        std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
+        let mut value = serde_json::to_value(&config).unwrap();
+        value["logging"].as_object_mut().unwrap().remove("file");
+        value["storage"]
+            .as_object_mut()
+            .unwrap()
+            .remove("connection_string");
+        std::fs::write(config.source_path(), serde_json::to_string(&value).unwrap()).unwrap();
+        config
+    };
+    crate::TalosWorker::build(
+        config,
+        crate::TalosWorkerResources {
+            attachment_reader: Arc::new(UnusedFiles),
+            tool_image_store: Arc::new(UnusedFiles),
+            agent_control: None,
+            automation_control: None,
+        },
+    )
+    .await
+    .unwrap()
+}
+fn create() -> AgentDefinitionCreateParams {
+    AgentDefinitionCreateParams {
+        agent_id: "agent-id".into(),
+        name: "Reviewer".into(),
+        enabled: true,
+        description: "Review code".into(),
+        provider_kind: AgentProviderKind::Kernel,
+    }
+}
+
+#[tokio::test]
+async fn definition_reads_wait_for_an_admitted_publication() {
+    use std::future::poll_fn;
+    use std::task::Poll;
+
+    let home = tempfile::tempdir().unwrap();
+    let worker = build_worker(home.path()).await;
+    let definitions = worker.agent_definitions();
+    let params = create();
+    let publication = definitions.factory.plugin_manager.begin_publication().await;
+    let mut create = definitions.create(context(), params.clone());
+    let mut list = definitions.list(context(), AgentDefinitionListParams {});
+    let mut read = definitions.read(
+        context(),
+        AgentDefinitionReadParams {
+            agent_id: params.agent_id,
+        },
+    );
+    poll_fn(|cx| {
+        assert!(create.as_mut().poll(cx).is_pending());
+        assert!(list.as_mut().poll(cx).is_pending());
+        assert!(read.as_mut().poll(cx).is_pending());
+        Poll::Ready(())
+    })
+    .await;
+    drop(publication);
+
+    let created = create.await.unwrap();
+    let snapshot = list.await.unwrap();
+    let observed = snapshot
+        .data
+        .iter()
+        .find(|definition| definition.agent_id == created.agent_id)
+        .unwrap();
+    assert_eq!(observed.definition_revision, created.definition_revision);
+    assert_eq!(read.await.unwrap(), created);
+    worker.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn definition_edits_are_retryable_and_reject_external_revision_changes() {
+    let home = tempfile::tempdir().unwrap();
+    let worker = build_worker(home.path()).await;
+    let definitions = worker.agent_definitions();
+    let mut params = create();
+    params.description.clear();
+    let first = definitions.create(context(), params.clone()).await.unwrap();
+    let store = definitions.definition_store();
+    let stored = store.load_agent_definitions_raw().unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].id, first.agent_id);
+    assert!(stored[0].provider.is_none());
+    assert!(stored[0].description.is_none());
+    assert!(first.description.is_empty());
+    assert_eq!(definitions.create(context(), params).await.unwrap(), first);
+
+    let mut edit = AgentDefinitionUpdateParams {
+        agent_id: first.agent_id.clone(),
+        expected_definition_revision: first.definition_revision,
+        name: "Updated".into(),
+        enabled: true,
+        description: "Changed".into(),
+    };
+    let changed = definitions.update(context(), edit.clone()).await.unwrap();
+    assert_ne!(changed.definition_revision, first.definition_revision);
+    assert_eq!(
+        definitions.update(context(), edit.clone()).await.unwrap(),
+        changed
+    );
+
+    let previous = store.load_agent_definitions_raw().unwrap();
+    let mut next = previous.clone();
+    next[0].name = "Edited on disk".into();
+    store
+        .save_agent_definition(&previous, 0, next.first())
+        .unwrap();
+    let updated_revision = next[0].content_revision().unwrap();
+    let additional = AgentDefinitionConfig {
+        id: "yaml-agent".into(),
+        name: "From YAML".into(),
+        ..Default::default()
+    };
+    store
+        .save_agent_definition(&next, 1, Some(&additional))
+        .unwrap();
+    edit.expected_definition_revision = changed.definition_revision;
+    edit.name = "Must not overwrite disk edit".into();
+    assert!(definitions
+        .update(context(), edit)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+    assert!(definitions
+        .delete(
+            context(),
+            AgentDefinitionDeleteParams {
+                agent_id: first.agent_id.clone(),
+                expected_definition_revision: changed.definition_revision,
+            },
+        )
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Conflict));
+
+    let updates = worker.deployment_updates();
+    worker
+        .manager()
+        .config()
+        .unwrap()
+        .reload_config(Default::default())
+        .await
+        .unwrap();
+    assert!(updates.has_changed().unwrap());
+    let reloaded = definitions.read_definition(&first.agent_id).unwrap();
+    assert_eq!(reloaded.name, "Edited on disk");
+    assert_eq!(reloaded.definition_revision, updated_revision);
+    assert!(worker.harnesses().iter().any(|(id, _)| id == "yaml-agent"));
+    let manual = definitions.read_definition("yaml-agent").unwrap();
+    assert!(manual.description.is_empty());
+    let renamed = definitions
+        .update(
+            context(),
+            AgentDefinitionUpdateParams {
+                agent_id: manual.agent_id,
+                expected_definition_revision: manual.definition_revision,
+                name: "Renamed in UI".into(),
+                enabled: manual.enabled,
+                description: manual.description,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(renamed.description.is_empty());
+    assert!(store.load_agent_definitions_raw().unwrap()[1]
+        .description
+        .is_none());
+    worker.shutdown().await.unwrap();
+}
+
+fn run(worker: &crate::TalosWorker, agent_id: &str, session_id: &str) -> AgentRunParams {
+    use talos_agent_api::*;
+    let config = worker.config();
+    let config = config.read().unwrap();
+    let definition = worker
+        .agent_definitions()
+        .read_definition(agent_id)
+        .unwrap();
+    let session_id = definition
+        .conversation_session_id
+        .as_deref()
+        .unwrap_or(session_id);
+    let personal = definition.conversation_session_id.is_some();
+    let model_selection = talos_types::resolve_default_model_selection(&config.llm).unwrap();
+    let model = talos_types::resolve_model_catalog(&config.llm)
+        .into_iter()
+        .find(|model| {
+            model.provider == model_selection.model_ref.provider
+                && model.model.id == model_selection.model_ref.id
+        })
+        .unwrap();
+    AgentRunParams {
+        subagent_limit: None,
+        command: None,
+        automation_origin: None,
+        context: AgentContext {
+            tree_identity: talos_types::SessionTreeIdentity::Primary,
+            history_cursor: None,
+            session: AgentSessionContext {
+                agent_id: agent_id.into(),
+                session_id: session_id.into(),
+                definition: None,
+                workspace: config.resolve_workspace("default", "owner").unwrap(),
+            },
+            turn_id: "turn-1".into(),
+            project_id: None,
+            working_directory: if personal {
+                None
+            } else {
+                Some(config.talos_paths().talos_home.join("project"))
+            },
+            environment: None,
+            model,
+            model_selection,
+            permission_mode: Default::default(),
+        },
+        input: AgentMessage {
+            message_id: "message-1".into(),
+            turn_id: "turn-1".into(),
+            role: AgentMessageRole::User,
+            status: AgentMessageStatus::Completed,
+            blocks: vec![AgentMessageBlock {
+                block_id: "text-1".into(),
+                status: AgentMessageBlockStatus::Completed,
+                content: AgentMessageBlockContent::UserContent(
+                    talos_types::AgentUserContent::Text {
+                        text: "Check the workspace".into(),
+                    },
+                ),
+                started_at: 1,
+                completed_at: Some(1),
+            }],
+            created_at: 1,
+            completed_at: Some(1),
+        },
+        intent: AgentRunIntent::Start,
+    }
+}
+
+#[tokio::test]
+async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal() {
+    let home = tempfile::tempdir().unwrap();
+    let worker = build_worker(home.path()).await;
+    std::fs::write(
+        home.path().join(".env"),
+        "PERSONAL_AGENT_TEST_VALUE=expanded\n",
+    )
+    .unwrap();
+    let first = worker
+        .agent_definitions()
+        .create(context(), create())
+        .await
+        .unwrap();
+    let (_, harness) = worker
+        .harnesses()
+        .into_iter()
+        .find(|(id, _)| id == &first.agent_id)
+        .unwrap();
+    let session_id = first.conversation_session_id.clone().unwrap();
+    let params = run(&worker, &first.agent_id, &session_id);
+    let execution = harness.start(params.clone()).await.unwrap();
+    execution.admission.permit.consume().await.unwrap();
+    // This verifies durable admission even when the user's model is not configured.
+    let _outcome = execution.settlement.recv().await.unwrap();
+    let saved = worker
+        .execution_store()
+        .session_scope(&session_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.definition.as_ref().unwrap().name, first.name);
+    assert!(saved
+        .workspace
+        .root
+        .ends_with("workspace-talos/owner/agents/agent-id"));
+    let changed = worker
+        .agent_definitions()
+        .update(
+            context(),
+            AgentDefinitionUpdateParams {
+                agent_id: first.agent_id.clone(),
+                expected_definition_revision: first.definition_revision,
+                name: "${PERSONAL_AGENT_TEST_VALUE}".into(),
+                enabled: true,
+                description: "Changed".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(harness
+        .read_session_execution_state(params.context.session.clone())
+        .await
+        .unwrap()
+        .is_some());
+    drop(harness);
+    worker.shutdown().await.unwrap();
+    drop(worker);
+    let worker = build_worker(home.path()).await;
+    assert_eq!(
+        worker
+            .agent_definitions()
+            .read_definition(&first.agent_id)
+            .unwrap(),
+        changed
+    );
+    let (_, harness) = worker
+        .harnesses()
+        .into_iter()
+        .find(|(id, _)| id == &first.agent_id)
+        .unwrap();
+    assert!(harness
+        .replay_admitted_run(params.clone())
+        .await
+        .unwrap()
+        .is_some());
+    assert_eq!(
+        worker
+            .execution_store()
+            .session_scope(&session_id)
+            .await
+            .unwrap(),
+        Some(saved)
+    );
+    drop(harness);
+    worker
+        .agent_definitions()
+        .delete(
+            context(),
+            AgentDefinitionDeleteParams {
+                agent_id: first.agent_id.clone(),
+                expected_definition_revision: changed.definition_revision,
+            },
+        )
+        .await
+        .unwrap();
+    worker.shutdown().await.unwrap();
+    drop(worker);
+    let worker = build_worker(home.path()).await;
+    let environment = worker.environment();
+    let page = environment
+        .read_session_events(AgentSessionEventsParams {
+            session: params.context.session.clone(),
+            after_cursor: None,
+            limit: 20,
+        })
+        .await
+        .unwrap();
+    assert!(!page.events.is_empty());
+    assert!(!worker
+        .harnesses()
+        .iter()
+        .any(|(id, _)| id == &first.agent_id));
+    let mut other = params.context.session;
+    other.workspace.user_id = "other-user".into();
+    assert!(environment
+        .read_session_events(AgentSessionEventsParams {
+            session: other,
+            after_cursor: None,
+            limit: 20
+        })
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    worker.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn session_maintenance_uses_the_worker_binding_and_preserves_identity_checks() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir(home.path().join("project")).unwrap();
+    let worker = build_worker(home.path()).await;
+    // A managed Agent is present while an ordinary TUI Session uses the default route.
+    worker
+        .agent_definitions()
+        .create(context(), create())
+        .await
+        .unwrap();
+    let harness = worker.agent_definitions().harness("default").unwrap();
+    let params = run(&worker, "default", "maintenance");
+    let session = params.context.session.clone();
+    let mut unstarted = session.clone();
+    unstarted.session_id = "unstarted".into();
+    harness
+        .close_session(unstarted.clone(), Default::default())
+        .await
+        .unwrap();
+    assert!(worker
+        .execution_store()
+        .session_scope(&unstarted.session_id)
+        .await
+        .unwrap()
+        .is_none());
+
+    let execution = harness.start(params).await.unwrap();
+    execution.admission.permit.consume().await.unwrap();
+    execution.settlement.recv().await.unwrap();
+    let state = harness
+        .read_session_execution_state(session.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut other_user = session.clone();
+    other_user.workspace.user_id = "other-user".into();
+    assert!(harness
+        .close_session(other_user.clone(), state.history_cursor.clone())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    assert!(harness
+        .clear_session(other_user.clone(), state.history_cursor.clone())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+    assert!(harness
+        .retire_session(other_user, state.history_cursor.clone())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::PermissionDenied));
+
+    harness
+        .close_session(session.clone(), state.history_cursor.clone())
+        .await
+        .unwrap();
+    harness
+        .clear_session(session.clone(), state.history_cursor.clone())
+        .await
+        .unwrap();
+    harness
+        .clear_session(session.clone(), state.history_cursor)
+        .await
+        .unwrap();
+    let cleared = harness
+        .read_session_execution_state(session.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(cleared.history_cursor.history_generation, 1);
+    harness
+        .retire_session(session.clone(), cleared.history_cursor.clone())
+        .await
+        .unwrap();
+    harness
+        .retire_session(session.clone(), cleared.history_cursor)
+        .await
+        .unwrap();
+    assert!(worker
+        .execution_store()
+        .is_retired(&session.session_id)
+        .await
+        .unwrap());
+    worker.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn disabled_definition_cannot_admit_a_new_session() {
+    let home = tempfile::tempdir().unwrap();
+    let worker = build_worker(home.path()).await;
+    let mut definition = create();
+    definition.enabled = false;
+    worker
+        .agent_definitions()
+        .create(context(), definition)
+        .await
+        .unwrap();
+    let (_, harness) = worker
+        .harnesses()
+        .into_iter()
+        .find(|(id, _)| id == "agent-id")
+        .unwrap();
+    let result = harness
+        .start(run(&worker, "agent-id", "new-disabled-session"))
+        .await;
+    assert!(matches!(result,Err(error) if error.is_code(ErrorCode::Conflict)));
+    worker.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn definition_publication_updates_an_existing_execution_entry() {
+    let home = tempfile::tempdir().unwrap();
+    let worker = build_worker(home.path()).await;
+    let (host, auth) = worker
+        .start_local(
+            talos_error::SessionOwnerKind::Server,
+            talos_agent::SessionScanScope::All,
+        )
+        .await
+        .unwrap();
+    let coordinator = uuid::Uuid::new_v4().to_string();
+    assert!(worker
+        .local_harness(&host, "agent-id", &auth, &coordinator)
+        .err()
+        .unwrap()
+        .is_code(ErrorCode::ResourceNotFound));
+    let definitions = worker.agent_definitions();
+    let created = definitions.create(context(), create()).await.unwrap();
+    assert!(worker
+        .local_harness(&host, &created.agent_id, &auth, &coordinator)
+        .is_ok());
+    definitions
+        .delete(
+            context(),
+            AgentDefinitionDeleteParams {
+                agent_id: created.agent_id.clone(),
+                expected_definition_revision: created.definition_revision,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(worker
+        .local_harness(&host, &created.agent_id, &auth, &coordinator)
+        .err()
+        .unwrap()
+        .is_code(ErrorCode::ResourceNotFound));
+    worker.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn old_harness_cleanup_preserves_a_published_replacement() {
+    let home = tempfile::tempdir().unwrap();
+    let worker = build_worker(home.path()).await;
+    worker
+        .agent_definitions()
+        .create(context(), create())
+        .await
+        .unwrap();
+    let original = worker.router.harness("default").unwrap();
+    let replacement = worker.router.harness("agent-id").unwrap();
+    let routes = crate::agent::AgentRouter::new(vec![("route".into(), original.clone())]);
+    routes.replace(vec![("route".into(), replacement.clone())]);
+    routes.remove_if_same("route", &original);
+    assert!(Arc::ptr_eq(&routes.harness("route").unwrap(), &replacement));
+    routes.remove_if_same("route", &replacement);
+    assert!(routes
+        .harness("route")
+        .err()
+        .unwrap()
+        .is_code(ErrorCode::ResourceNotFound));
+    worker.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn workspace_documents_share_io_with_isolated_agent_roots() {
+    let home = tempfile::tempdir().unwrap();
+    let worker = build_worker(home.path()).await;
+    let agent = worker
+        .agent_definitions()
+        .create(context(), create())
+        .await
+        .unwrap();
+    let manager = worker.manager();
+    let mut agent_version = None;
+    for target in [None, Some(agent.agent_id.clone())] {
+        let content = if target.is_some() {
+            "# Reviewer\nUse evidence."
+        } else {
+            "# Talo\nUser identity."
+        };
+        let doc = manager
+            .write_workspace_doc(
+                context(),
+                talos_types::WorkspaceDocWriteRequest {
+                    node_id: None,
+                    agent_id: target.clone(),
+                    kind: talos_types::WorkspaceDocKind::Identity,
+                    content: content.into(),
+                    expected_version: None,
+                },
+            )
+            .await
+            .unwrap()
+            .doc;
+        if target.is_some() {
+            agent_version = doc.version_token;
+        }
+        let loaded = manager
+            .read_workspace_doc(
+                context(),
+                talos_types::WorkspaceDocReadRequest {
+                    node_id: None,
+                    agent_id: target,
+                    kind: talos_types::WorkspaceDocKind::Identity,
+                },
+            )
+            .await
+            .unwrap()
+            .doc;
+        assert_eq!(loaded.content, content);
+    }
+    manager
+        .write_workspace_doc(
+            context(),
+            talos_types::WorkspaceDocWriteRequest {
+                node_id: None,
+                agent_id: Some(agent.agent_id.clone()),
+                kind: talos_types::WorkspaceDocKind::Identity,
+                content: "# Reviewer\nUpdated identity.".into(),
+                expected_version: agent_version,
+            },
+        )
+        .await
+        .unwrap();
+    let root = home.path().join("workspace-talos/owner");
+    assert_eq!(
+        std::fs::read_to_string(root.join("IDENTITY.md")).unwrap(),
+        "# Talo\nUser identity."
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("agents/agent-id/IDENTITY.md")).unwrap(),
+        "# Reviewer\nUpdated identity."
+    );
+    let memory = talos_memory::UserWorkspaceMemoryDocument::template(
+        talos_memory::UserWorkspaceMemoryProducer::new(
+            talos_memory::MemoryAgentId::parse(&agent.agent_id).unwrap(),
+            1_784_251_800,
+        ),
+    )
+    .unwrap()
+    .render()
+    .unwrap();
+    manager
+        .write_workspace_doc(
+            context(),
+            talos_types::WorkspaceDocWriteRequest {
+                node_id: None,
+                agent_id: Some(agent.agent_id.clone()),
+                kind: talos_types::WorkspaceDocKind::Memory,
+                content: memory.clone(),
+                expected_version: None,
+            },
+        )
+        .await
+        .unwrap();
+    let loaded = manager
+        .read_workspace_doc(
+            context(),
+            talos_types::WorkspaceDocReadRequest {
+                node_id: None,
+                agent_id: Some(agent.agent_id),
+                kind: talos_types::WorkspaceDocKind::Memory,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(loaded.doc.content, memory);
+    assert!(!root.join("MEMORY.md").exists());
+    worker.shutdown().await.unwrap();
+}

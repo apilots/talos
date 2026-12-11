@@ -16,6 +16,7 @@ import { ComputerDirectoryError } from "../ComputerDirectoryError";
 import { ComputerDetails } from "../ComputerDetails";
 import { ComputerDesktopButton, inspectorActionButtonClassName } from "../ComputerDesktop";
 import { ComputerRegistrationActions } from "./ComputerRegistrationActions";
+import { ComputerAgentProviders } from "@/features/agents/ComputerAgentProviders";
 
 interface Props {
   nodeId: string;
@@ -114,6 +115,7 @@ export function ComputerInspector({
         </Button>
         <ComputerDesktopButton nodeId={node.nodeId} online={node.available} />
       </div>
+      <ComputerAgentProviders online={node.available} />
       <ComputerDetails node={node} controlPlane={controlPlane} />
       {personal ? (
         <div className="mt-5 space-y-3">

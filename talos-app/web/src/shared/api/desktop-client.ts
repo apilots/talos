@@ -68,6 +68,7 @@ export function createDesktopTalosClient(
   };
 
   return {
+    agents: client.agents,
     capabilities: { read: async () => (await getDesktopServerInfo(bridge)).capabilities },
     trajectory: client.trajectory,
     automation: client.automation,
@@ -100,6 +101,7 @@ export function createDesktopTalosClient(
           projectId: query?.projectId ?? null,
           limit: query?.limit ?? null,
           offset: query?.offset ?? null,
+          ...(query?.includeAgentIdentity ? { includeAgentIdentity: true } : {}),
         }),
       get: (request: Parameters<TalosWebClient["sessions"]["get"]>[0]) =>
         client.getSession(request),

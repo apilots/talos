@@ -26,7 +26,10 @@ impl ServiceGateway {
         actor: &Actor,
         request: SessionGetRequest,
     ) -> TalosResult<SessionGetResponse> {
-        let session = self.service.get_session(actor, &request.session_id).await?;
+        let session = self
+            .service
+            .get_session_with_options(actor, request)
+            .await?;
         Ok(SessionGetResponse { session })
     }
 

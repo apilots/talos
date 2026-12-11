@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use async_trait::async_trait;
 use talos_agent::{
     AgentAdmission, AgentContext, AgentInputParams, AgentInterruptParams, AgentRunExecution,
@@ -20,9 +18,6 @@ pub trait AgentCoordinator: Send + Sync {
     /// Resolve the Agent selected for new Session creation.
     async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String>;
 
-    /// Validate that one Agent binding is registered.
-    async fn ensure_agent(&self, agent_id: &str) -> TalosResult<()>;
-
     /// Bind a new Session, or validate its parent's pinned execution node.
     async fn select_execution_node(
         &self,
@@ -42,6 +37,20 @@ pub trait AgentCoordinator: Send + Sync {
         Err(talos_error::TalosError::new(
             talos_error::ErrorCode::ServiceUnavailable,
             "Worker environment is unavailable",
+        ))
+    }
+
+    /// Refresh routing hints and return the current observations from an already
+    /// authorized Worker registration. The inventory owner holds the lifecycle
+    /// guard. Initial publication can precede the Worker's first heartbeat.
+    async fn refresh_worker_inventory(
+        &self,
+        _node_id: &str,
+        _context: agent_protocol::WorkerEnvironmentContext,
+    ) -> TalosResult<Vec<agent_protocol::AgentDefinitionObservation>> {
+        Err(talos_error::TalosError::new(
+            talos_error::ErrorCode::ServiceUnavailable,
+            "Worker inventory is unavailable.",
         ))
     }
 
@@ -120,7 +129,4 @@ pub trait AgentCoordinator: Send + Sync {
         params: AgentSessionContext,
         expected_history_cursor: talos_types::SessionHistoryCursor,
     ) -> TalosResult<()>;
-
-    /// Release the Harness resources owned by this process. Independent nodes keep running.
-    async fn shutdown(&self, timeout: Duration) -> TalosResult<()>;
 }

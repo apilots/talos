@@ -119,7 +119,8 @@ impl RegisteredWorker {
         )
         .with_node_type(node_type)
         .with_system_info(worker.system_info().clone())
-        .with_lease_observer(observer);
+        .with_lease_observer(observer)
+        .with_agent_inventory(worker.deployment_updates());
         Ok(Self::spawn(None, adapter, node, lease_updates, on_failure))
     }
 
@@ -268,46 +269,42 @@ pub(crate) async fn prepare_registered_worker(
         .set_desktop_connector(worker.registered_desktop_connector())?;
     let authorization_owner = worker.plugin_manager();
     let browser_owner = worker.browser();
-    let adapter = AgentHarnessRpcAdapter::new(
-        runner.node_id.clone(),
-        worker.config(),
-        worker.harnesses().to_vec(),
-    )
-    .with_environment(worker.environment())
-    .with_resource_binder(worker.resource_binder())
-    .with_managed_desktop_admission({
-        let browser = worker.browser();
-        Arc::new(move |admission, registration| {
-            let browser = browser.clone();
-            Box::pin(async move {
-                use agent_protocol::RegistrationAdmission;
-                use talos_browser::ManagedDesktopFence;
-                match admission {
-                    RegistrationAdmission::StopManaged => {
-                        browser
-                            .fence_managed_desktop(ManagedDesktopFence::Stop, registration)
-                            .await
+    let adapter = AgentHarnessRpcAdapter::new(runner.node_id.clone(), worker.config(), vec![])
+        .with_environment(worker.environment())
+        .with_resource_binder(worker.resource_binder())
+        .with_managed_desktop_admission({
+            let browser = worker.browser();
+            Arc::new(move |admission, registration| {
+                let browser = browser.clone();
+                Box::pin(async move {
+                    use agent_protocol::RegistrationAdmission;
+                    use talos_browser::ManagedDesktopFence;
+                    match admission {
+                        RegistrationAdmission::StopManaged => {
+                            browser
+                                .fence_managed_desktop(ManagedDesktopFence::Stop, registration)
+                                .await
+                        }
+                        RegistrationAdmission::SleepManaged { idle_before } => {
+                            browser
+                                .fence_managed_desktop(
+                                    ManagedDesktopFence::Sleep { idle_before },
+                                    registration,
+                                )
+                                .await
+                        }
+                        RegistrationAdmission::Unblock => browser.clear_managed_desktop_fence(),
+                        RegistrationAdmission::Block => Ok(()),
                     }
-                    RegistrationAdmission::SleepManaged { idle_before } => {
-                        browser
-                            .fence_managed_desktop(
-                                ManagedDesktopFence::Sleep { idle_before },
-                                registration,
-                            )
-                            .await
-                    }
-                    RegistrationAdmission::Unblock => browser.clear_managed_desktop_fence(),
-                    RegistrationAdmission::Block => Ok(()),
-                }
+                })
             })
         })
-    })
-    .with_registration_revocation_hook(Arc::new(move || {
-        authorization_owner.cancel_remote_mcp_authorizations();
-        if let Err(error) = browser_owner.registration_revoked() {
-            talos_logging::report_error(&error);
-        }
-    }));
+        .with_registration_revocation_hook(Arc::new(move || {
+            authorization_owner.cancel_remote_mcp_authorizations();
+            if let Err(error) = browser_owner.registration_revoked() {
+                talos_logging::report_error(&error);
+            }
+        }));
     let (host, _) = worker.execution_host(
         &runner.node_id,
         talos_error::SessionOwnerKind::Server,
@@ -329,7 +326,8 @@ pub(crate) async fn prepare_registered_worker(
     )
     .with_node_type(talos_types::NodeType::Managed)
     .with_system_info(worker.system_info().clone())
-    .with_lease_observer(observer);
+    .with_lease_observer(observer)
+    .with_agent_inventory(worker.deployment_updates());
     Ok((worker, adapter, node, lease_updates))
 }
 

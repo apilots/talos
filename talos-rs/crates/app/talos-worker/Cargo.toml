@@ -6,7 +6,20 @@ authors.workspace = true
 license.workspace = true
 description = "Talos Agent execution runtime for embedded and standalone hosts"
 
+[features]
+# Runtime inspection used by cross-crate integration tests only.
+test-support = []
+
 [dependencies]
+http = "1"
+talos-file-preview.workspace = true
+talos-auth.workspace = true
+talos-knowledge-format.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+sha2.workspace = true
+url = "2"
 talos-fs.workspace = true
 talos-browser.workspace = true
 talos-system-info = { workspace = true }
@@ -34,7 +47,6 @@ talos-llm-provider = { workspace = true }
 talos-logging = { workspace = true }
 talos-mcp = { workspace = true }
 talos-plugin = { workspace = true }
-talos-service = { workspace = true }
 talos-skills = { workspace = true }
 talos-store = { workspace = true }
 talos-tools = { workspace = true }
@@ -46,6 +58,8 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+flate2 = "1"
+sqlx.workspace = true
 rcgen = "0.14"
 rustls = { workspace = true }
 tokio-rustls = "0.26"

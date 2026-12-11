@@ -42,7 +42,7 @@ pub(crate) struct UserWorkspaceMemoryReflection {
     pub config: Arc<std::sync::RwLock<talos_config::Config>>,
     pub provider: Arc<dyn talos_llm_provider::LlmProviderRouter>,
     pub history: Arc<talos_store::execution::WorkerExecutionStore>,
-    pub memory: Arc<talos_service::UserWorkspaceMemoryService>,
+    pub memory: Arc<crate::workspace::UserWorkspaceMemoryService>,
 }
 
 impl UserWorkspaceMemoryReflection {

@@ -405,9 +405,12 @@ export class TalosClient {
 
   sessions = {
     list: (query?: SessionListRequest): Promise<SessionListResponse> =>
-      this.http.request<SessionListResponse>(this.urlWithQuery("/v1/sessions", query)),
+      this.http.request<SessionListResponse>(this.urlWithQuery("/v1/sessions", query && {
+        ...query, includeAgentIdentity: query.includeAgentIdentity || undefined,
+      })),
     get: (request: SessionGetRequest): Promise<SessionGetResponse> =>
-      this.http.request<SessionGetResponse>(this.url(`/v1/sessions/${request.sessionId}`)),
+      this.http.request<SessionGetResponse>(this.urlWithQuery(`/v1/sessions/${request.sessionId}`,
+        request.includeAgentIdentity ? { includeAgentIdentity: true } : undefined)),
     getById: (sessionId: string): Promise<SessionGetResponse> =>
       this.sessions.get({ sessionId }),
     patch: (request: SessionPatchRequest): Promise<SessionUpdateResponse> =>
@@ -516,6 +519,36 @@ export class TalosClient {
     ).then(decodeManagedWorkerResponse);
   }
 
+  agents = {
+    list: (request: TrajectoryAPI.AgentListRequest = {}, signal?: AbortSignal): Promise<TrajectoryAPI.AgentListResponse> => {
+      const query = new URLSearchParams();
+      if (request.nodeId != null) query.set("nodeId", request.nodeId);
+      if (request.agentId != null) query.set("agentId", request.agentId);
+      if (request.query != null) query.set("query", request.query);
+      if (request.cursor != null) query.set("cursor", request.cursor);
+      if (request.limit != null) query.set("limit", String(request.limit));
+      const root = this.routeRoot ?? this;
+      const url = root.url(`/v1/agents${query.size ? `?${query.toString()}` : ""}`);
+      return root.http.request(url, signal ? { signal } : undefined);
+    },
+    read: (request: TrajectoryAPI.AgentReadRequest): Promise<TrajectoryAPI.PersonalAgentInfo> => {
+      const root = this.routeRoot ?? this;
+      return root.http.request(root.url(`/v1/agents/${encodeURIComponent(request.agentRef.agentId)}?nodeId=${encodeURIComponent(request.agentRef.nodeId)}`));
+    },
+    create: (request: TrajectoryAPI.AgentCreateRequest): Promise<TrajectoryAPI.PersonalAgentInfo> => {
+      const root = this.routeRoot ?? this;
+      return root.http.request(root.url(`/v1/agents`), { method: "POST", body: JSON.stringify(request) });
+    },
+    update: (request: TrajectoryAPI.AgentUpdateRequest): Promise<TrajectoryAPI.PersonalAgentInfo> => {
+      const root = this.routeRoot ?? this;
+      return root.http.request(root.url(`/v1/agents/${encodeURIComponent(request.agentRef.agentId)}`), { method: "PUT", body: JSON.stringify(request) });
+    },
+    delete: (request: TrajectoryAPI.AgentDeleteRequest): Promise<TrajectoryAPI.AgentDeleteResponse> => {
+      const root = this.routeRoot ?? this;
+      return root.http.request(root.url(`/v1/agents/${encodeURIComponent(request.agentRef.agentId)}`), { method: "DELETE", body: JSON.stringify(request) });
+    },
+  };
+
   computers = {
     local: (): Promise<LocalComputerResponse> => this.http.request(this.url("/v1/computers/local")),
     readManagedWorker: (signal?: AbortSignal): Promise<ManagedWorkerResponse> =>
@@ -623,6 +656,7 @@ export class TalosClient {
     },
     list: (request: FileListRequest = {}): Promise<FileListResponse> => {
       const query = new URLSearchParams();
+      if (request.sessionId !== undefined) query.set("sessionId", request.sessionId);
       if (request.cursor !== undefined) {
         query.set("cursor", request.cursor);
       }
@@ -720,11 +754,11 @@ export class TalosClient {
   workspaceDocs = {
     info: (request: WorkspaceInfoRequest = {}): Promise<WorkspaceInfoResponse> =>
       this.http.request<WorkspaceInfoResponse>(this.urlWithQuery("/v1/workspace/info", request)),
-    list: (request: WorkspaceInfoRequest = {}): Promise<WorkspaceDocListResponse> =>
+    list: (request: AutomationProtocol.WorkspaceDocListRequest = {}): Promise<WorkspaceDocListResponse> =>
       this.http.request<WorkspaceDocListResponse>(this.urlWithQuery("/v1/workspace/docs", request)),
-    get: (kind: WorkspaceDocKind, target: WorkspaceInfoRequest = {}) =>
+    get: (kind: WorkspaceDocKind, target: AutomationProtocol.WorkspaceDocListRequest = {}) =>
       this.http.request<WorkspaceDocReadResponse>(this.urlWithQuery(`/v1/workspace/docs/${kind}`, target)),
-    put: (kind: WorkspaceDocKind, request: DocUpdateRequest, target: WorkspaceInfoRequest = {}) =>
+    put: (kind: WorkspaceDocKind, request: DocUpdateRequest, target: AutomationProtocol.WorkspaceDocListRequest = {}) =>
       this.http.request<WorkspaceDocWriteResponse>(this.urlWithQuery(`/v1/workspace/docs/${kind}`, target), {
         method: "PUT",
         body: JSON.stringify(request),

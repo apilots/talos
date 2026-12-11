@@ -99,6 +99,9 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
     owner_config.agent_node.control_plane = Some(control_config.clone());
     owner_config.agent_node.embedded_worker = false;
     owner_config.agent.agents = vec![talos_config::AgentDefinitionConfig {
+        conversation_session_id: None,
+        revision: 1,
+        workspace_scope: Default::default(),
         id: "default".into(),
         name: "Routing identity".into(),
         enabled: false,
@@ -121,7 +124,7 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
         &control_config,
         runtime.node_service.clone().expect("Server authority"),
         Arc::new(TestAuth),
-        runtime.coordinator.clone(),
+        runtime.remote_publisher.clone(),
         NodeResourceServices {
             session_data: NodeSessionDataRpc::new(
                 runtime.node_service.clone().expect("Server authority"),
@@ -235,6 +238,7 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
             &actor,
             talos_types::talos::SessionSource::http(),
             StartTurnRequest {
+                agent_id: None,
                 git_placement: None,
                 node_id: Some(node_id.clone()),
                 session_id: session.clone(),

@@ -24,12 +24,7 @@ struct Source {
 }
 
 fn coordinator() -> Arc<TestAgentCoordinator> {
-    Arc::new(TestAgentCoordinator {
-        cancel_mode: TestCancelMode::Cancelled,
-        cancelled_turn_ids: Arc::new(Mutex::new(Vec::new())),
-        compaction_usage: TokenUsage::default(),
-        compaction_error: None,
-    })
+    Arc::new(TestAgentCoordinator {})
 }
 
 impl Fixture {
@@ -42,10 +37,16 @@ impl Fixture {
         coordinator: Arc<dyn AgentCoordinator>,
         storage: Arc<SqliteStorage>,
     ) -> Self {
+        Self::with_storage_and_mode(coordinator, storage, TestAgentExecutionMode::Accepted).await
+    }
+
+    async fn with_storage_and_mode(
+        coordinator: Arc<dyn AgentCoordinator>,
+        storage: Arc<SqliteStorage>,
+        mode: TestAgentExecutionMode,
+    ) -> Self {
         let (service, product, journal) = test_application_with_worker_storage(
-            Arc::new(TestAgentExecution {
-                mode: TestAgentExecutionMode::Accepted,
-            }),
+            Arc::new(TestAgentExecution { mode }),
             coordinator,
             configured_test_config(),
             None,

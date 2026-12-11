@@ -160,15 +160,33 @@ impl WorkspaceDefinition {
     }
 }
 
-/// Authorized runtime workspace for one logical workspace and trusted user.
+/// Authorized effective workspace for one logical Workspace, user and Agent binding.
 ///
-/// Runtime layers must pass this object through unchanged instead of deriving a
-/// path from Agent configuration or accepting a client-provided path.
+/// The owning Worker resolves the root or restores its saved Session binding.
+/// Consumers keep its logical identity and root unchanged; clients cannot supply paths.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EffectiveWorkspace {
     pub workspace_id: String,
     pub user_id: String,
     pub root: PathBuf,
+}
+
+impl crate::Config {
+    /// Resolve workspace layout for a validated Agent definition.
+    pub fn resolve_scoped_agent_workspace(
+        &self,
+        workspace_id: &str,
+        user_id: &str,
+        agent_id: &str,
+        scope: crate::AgentWorkspaceScope,
+    ) -> TalosResult<EffectiveWorkspace> {
+        let mut workspace = self.resolve_workspace(workspace_id, user_id)?;
+        if scope == crate::AgentWorkspaceScope::Agent {
+            crate::validate_agent_id(agent_id)?;
+            workspace.root = workspace.root.join("agents").join(agent_id);
+        }
+        Ok(workspace)
+    }
 }
 
 fn validate_workspace_id(workspace_id: &str) -> TalosResult<()> {

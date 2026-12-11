@@ -42,8 +42,8 @@ fn test_source() -> SessionSource {
     }
 }
 
-fn test_router(policy_target: Option<&str>) -> (AgentRouter, AgentRegistry) {
-    let registry = AgentRegistry::new();
+fn test_router(policy_target: Option<&str>) -> (AgentRouter, WorkerRegistry) {
+    let registry = WorkerRegistry::new();
     let router = AgentRouter::new(
         Arc::new(StaticPolicyRouter {
             target_agent_id: policy_target.map(str::to_string),
@@ -53,11 +53,18 @@ fn test_router(policy_target: Option<&str>) -> (AgentRouter, AgentRegistry) {
     (router, registry)
 }
 
-async fn register_agent(registry: &AgentRegistry, id: &str) {
+async fn register_agent(registry: &WorkerRegistry, id: &str) {
     registry
-        .register("embedded".into(), id.to_string(), Arc::new(TestHarness))
+        .register_worker(
+            "embedded".into(),
+            crate::test_support::harness_factory(Arc::new(TestHarness)),
+            None,
+            vec![agent_protocol::Deployment {
+                agent_id: id.to_string(),
+            }],
+        )
         .await
-        .expect("agent should register");
+        .expect("Worker should register");
 }
 
 #[tokio::test]

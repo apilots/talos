@@ -7,7 +7,7 @@ pub fn prepare(
     runtime: &TalosMcpRuntime,
     config: &AgentKernelConfig,
     plugins: Vec<McpServerRuntimeDescriptor>,
-    credentials: &talos_service::McpCredentialStore,
+    credentials: &crate::manager::plugins::McpCredentialStore,
 ) -> TalosResult<PreparedMcpUpdate> {
     let inputs = plugins
         .into_iter()

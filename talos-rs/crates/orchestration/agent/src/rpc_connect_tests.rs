@@ -140,6 +140,12 @@ impl pb::agent_node_control_server::AgentNodeControl for Control {
         self.0.send(connection).await.unwrap();
         Ok(Response::new(Box::pin(ReceiverStream::new(output).map(Ok))))
     }
+    async fn publish_agent_definitions(
+        &self,
+        _: Request<pb::PublishAgentDefinitionsRequest>,
+    ) -> Result<Response<pb::PublishAgentDefinitionsResponse>, Status> {
+        Err(Status::unimplemented("definition publication is unused"))
+    }
     async fn register(
         &self,
         _: Request<pb::RegisterRequest>,
@@ -181,13 +187,13 @@ impl Connected {
     }
     async fn with_harnesses(
         harnesses: Vec<(String, Arc<dyn AgentHarness>)>,
-        execution_store: Arc<talos_store::execution::WorkerExecutionStore>,
+        _execution_store: Arc<talos_store::execution::WorkerExecutionStore>,
     ) -> Self {
-        Self::connect(harnesses, execution_store).await
+        Self::connect(harnesses, _execution_store).await
     }
     async fn connect(
         harnesses: Vec<(String, Arc<dyn AgentHarness>)>,
-        execution_store: Arc<talos_store::execution::WorkerExecutionStore>,
+        _execution_store: Arc<talos_store::execution::WorkerExecutionStore>,
     ) -> Self {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let certificate = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
@@ -211,18 +217,6 @@ impl Connected {
                 .unwrap();
         });
         let home = tempfile::tempdir().unwrap();
-        let harnesses = harnesses
-            .into_iter()
-            .map(|(id, harness)| {
-                (
-                    id,
-                    Arc::new(crate::LocalExecutionHarness::new(
-                        harness,
-                        execution_store.clone(),
-                    )) as Arc<dyn AgentHarness>,
-                )
-            })
-            .collect();
         let adapter = AgentHarnessRpcAdapter::new(
             "node-1".into(),
             Arc::new(std::sync::RwLock::new(
@@ -264,7 +258,7 @@ impl Connected {
         let worker_stop = stop.child_token();
         let worker = tokio::spawn(async move {
             let _home = worker_home;
-            node.run_execution_connection(worker_auth, worker_adapter, worker_stop)
+            node.run_execution_connection(worker_auth, worker_adapter, worker_stop, None)
                 .await
         });
         let connection = tokio::time::timeout(Duration::from_secs(5), ready.recv())

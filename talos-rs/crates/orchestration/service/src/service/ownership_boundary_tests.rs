@@ -229,12 +229,7 @@ async fn newly_created_session_keeps_accepted_worker_after_lost_confirmation() {
         Arc::new(TestAgentExecution {
             mode: TestAgentExecutionMode::LostAcceptedConfirmation,
         }),
-        Arc::new(TestAgentCoordinator {
-            cancel_mode: TestCancelMode::Cancelled,
-            cancelled_turn_ids: Arc::new(Mutex::new(Vec::new())),
-            compaction_usage: Default::default(),
-            compaction_error: None,
-        }),
+        Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )
     .await;

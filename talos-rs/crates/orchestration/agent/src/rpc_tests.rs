@@ -45,9 +45,7 @@ async fn server_with_binder(
     tokio::task::JoinHandle<()>,
 ) {
     let home = tempfile::tempdir().unwrap();
-    let journal = harness.inner.execution_store.clone();
-    let harness: Arc<dyn AgentHarness> =
-        Arc::new(crate::LocalExecutionHarness::new(harness, journal));
+    let harness: Arc<dyn AgentHarness> = harness;
     let certificate = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_string()]).unwrap();
     let pem = certificate.cert.pem().into_bytes();
     let identity = Identity::from_pem(&pem, certificate.signing_key.serialize_pem());
@@ -175,11 +173,29 @@ async fn rpc_delivers_terminal_settlement_after_large_progress_history() {
 async fn direct_and_tls_rpc_use_the_same_paused_harness_execution() {
     let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::Release);
-    let harness = Arc::new(Harness::new(
-        TEST_AGENT_ID.into(),
-        provider.clone(),
-        journal.clone(),
-    ));
+    let harness = Arc::new(
+        Harness::new(TEST_AGENT_ID.into(), provider.clone(), journal.clone()).with_services(
+            crate::AgentHarnessServices {
+                generate_title: Some(Arc::new(|params| {
+                    Box::pin(async move {
+                        assert_eq!(params.session, session_params());
+                        assert_eq!(params.identity, AgentTurnRef::new("session-1", "turn-1"));
+                        Ok(Some(agent_protocol::AgentSessionTitleResult {
+                            outcome: agent_protocol::AgentSessionTitleOutcome::Failed {
+                                error: talos_error::TalosError::new(
+                                    ErrorCode::ServiceUnavailable,
+                                    "Session title generation is unavailable on this Worker.",
+                                )
+                                .to_api_error(),
+                            },
+                            model_usage: None,
+                        }))
+                    })
+                })),
+                ..Default::default()
+            },
+        ),
+    );
     let identity = AgentTurnRef::new("session-1", "turn-1");
     let direct = harness
         .start(run_params(identity.clone(), "message-1"))
@@ -777,13 +793,10 @@ async fn library_client_in(
             .await
             .unwrap(),
     );
-    let durable: Arc<dyn AgentHarness> = Arc::new(crate::LocalExecutionHarness::new(
-        Arc::new(Harness::new(
-            TEST_AGENT_ID.into(),
-            provider.clone(),
-            journal.clone(),
-        )),
-        journal,
+    let durable: Arc<dyn AgentHarness> = Arc::new(Harness::new(
+        TEST_AGENT_ID.into(),
+        provider.clone(),
+        journal.clone(),
     ));
     let adapter = AgentHarnessRpcAdapter::new(
         "embedded".into(),
@@ -915,12 +928,12 @@ async fn library_live_input_stays_paused_until_its_permit_is_consumed() {
         .unwrap();
     assert!(!provider.input_received.load(Ordering::Acquire));
     input.permit.consume().await.unwrap();
-    assert!(provider.input_received.load(Ordering::Acquire));
     while execution.events.recv().await.is_some() {}
     assert!(matches!(
         execution.settlement.recv().await.unwrap(),
         AgentRunSettlement::Finished { result: Ok(()), .. }
     ));
+    assert!(provider.input_received.load(Ordering::Acquire));
     client.shutdown(Duration::from_secs(2)).await.unwrap();
 }
 

@@ -79,6 +79,9 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     let mut agent_kernel = config.agent.kernel.clone();
     agent_kernel.timezone = "Pacific/Kiritimati".to_string();
     config.agent.agents = vec![talos_config::AgentDefinitionConfig {
+        conversation_session_id: None,
+        revision: 1,
+        workspace_scope: Default::default(),
         id: "dream-agent".to_string(),
         name: "Dream Agent".to_string(),
         enabled: true,
@@ -286,27 +289,25 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         )
         .await
         .unwrap();
+    let environment = worker
+        .local_environment(&worker_api, worker_auth.clone())
+        .unwrap();
+    let factory_worker = worker.clone();
+    let factory_host = worker_api.clone();
+    let factory_auth = worker_auth.clone();
+    let coordinator_id = "11111111-1111-4111-8111-111111111111".to_owned();
+    let harness_factory: talos_coordinator::WorkerHarnessFactory = Arc::new(move |agent_id| {
+        factory_worker.local_harness(&factory_host, agent_id, &factory_auth, &coordinator_id)
+    });
     coordinator
-        .register_environment(
+        .register_worker(
             "embedded".into(),
-            worker
-                .local_environment(&worker_api, worker_auth.clone())
-                .unwrap(),
+            harness_factory,
+            environment,
+            worker.deployments(),
         )
-        .await;
-    for (id, harness) in worker
-        .local_harnesses(
-            &worker_api,
-            &worker_auth,
-            "11111111-1111-4111-8111-111111111111",
-        )
-        .unwrap()
-    {
-        coordinator
-            .register_agent("embedded".into(), id, harness)
-            .await
-            .unwrap();
-    }
+        .await
+        .unwrap();
     let auth = Arc::new(TestAuthService);
     let service = Arc::new(talos_service::TalosService::new(
         coordinator.clone(),
@@ -520,6 +521,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     );
     // Reuse the same real Worker/model fixture for the migrated title path.
     let context = agent_protocol::AgentSessionContext {
+        definition: None,
         agent_id: "dream-agent".into(),
         session_id: "s1".into(),
         workspace: worker_config
@@ -729,6 +731,7 @@ async fn seed_worker_turn(
         })
         .unwrap();
     let context = agent_protocol::AgentSessionContext {
+        definition: None,
         agent_id: "dream-agent".into(),
         session_id: session_id.into(),
         workspace: config

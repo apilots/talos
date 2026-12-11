@@ -12,3 +12,4 @@ Service 校验 Session 和目标 Computer 的访问权限。Coordinator 选择�
 - [结算和恢复](RUNTIME_ARCHITECTURE.md#settlement-state-and-recovery)
 - [工具能力](RUNTIME_ARCHITECTURE.md#tool-capability-flow) · [MCP](RUNTIME_ARCHITECTURE.md#mcp-implementation-rules)
 - [上下文](RUNTIME_ARCHITECTURE.md#context-rules) · [持久状态](RUNTIME_ARCHITECTURE.md#state-rules)
+- [Personal Agents](../../spec/feat-064-personal-agents/design.md)

@@ -9,6 +9,7 @@ import { createDefaultProjects } from "@/shared/types/domain";
 import { createBrowserTalosClient } from "@talos/sdk-browser";
 import { setTalosClientFactory, type TalosWebClient } from "@/shared/api/client";
 import { render, composer, startTurn, computer, setActiveProjectIdMock } from "./ChatHomePage.test-support";
+import { AgentChatHome } from "./AgentChatHome";
 import { ChatHomePage } from "./ChatHomePage";
 
 function LocationStateProbe() {
@@ -302,4 +303,16 @@ describe("ChatHomePage", () => {
     expect(useAppStore.getState().composerDrafts[key]).toBeUndefined();
   });
 
+});
+
+it("uses a bot's persisted model and fixed conversation without a project or computer switch", async () => {
+  const onStarted = vi.fn();
+  render(<MemoryRouter initialEntries={[{ pathname: "/agents/build-worker/reviewer", state: { initialDraft: "Review this change" } }]}><AgentChatHome executionAvailable agent={{ activity: null, agentRef: { nodeId: "build-worker", agentId: "reviewer" }, conversationSessionId: "bot-session", name: "Reviewer", enabled: true, available: true, system: false, providerKind: "kernel", definitionRevision: 1, metadata: { agentRef: { nodeId: "build-worker", agentId: "reviewer" }, avatar: { type: "preset", shape: "orbit", color: "ink" }, modelSelection: { modelRef: { provider: "ollama", id: "llama-3.3" }, reasoningEffort: "high" }, metadataRevision: 1, createdAt: 1, updatedAt: 1 } }} onStarted={onStarted} /></MemoryRouter>);
+  expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+  expect(screen.getByTestId("composer-model")).toHaveTextContent("ollama:llama-3.3");
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({ nodeId: "build-worker", agentId: "reviewer", sessionId: "bot-session", modelSelection: { modelRef: { provider: "ollama", id: "llama-3.3" }, reasoningEffort: "high" } })));
+  expect(startTurn.mock.calls[0]?.[0]).not.toHaveProperty("projectId");
+  expect(startTurn.mock.calls[0]?.[0]).not.toHaveProperty("currentDirectory");
+  expect(onStarted).toHaveBeenCalledWith("bot-session");
 });

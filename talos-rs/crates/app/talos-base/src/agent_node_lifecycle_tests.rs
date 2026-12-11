@@ -1,6 +1,5 @@
 use super::*;
 use agent_protocol::NodeAuth;
-use talos_coordinator::AgentCoordinator;
 
 #[path = "agent_node_connect_tests.rs"]
 mod connect;
@@ -12,6 +11,7 @@ struct Fixture {
     control: NodeControlRpc,
     publisher: RemoteNodePublisher,
     credential: pb::NodeCredential,
+    catalog: Arc<talos_store::personal_agent::StorageAgentMetadataStore>,
     store: Arc<DatabaseAgentNodeStore>,
     endpoint: Option<String>,
 }
@@ -31,14 +31,17 @@ impl Fixture {
         .await
         .unwrap();
         let store = Arc::new(DatabaseAgentNodeStore::new(&storage));
-        let nodes = AgentNodeService::new(store.clone());
+        let catalog = Arc::new(talos_store::personal_agent::StorageAgentMetadataStore::new(
+            storage.clone(),
+        ));
+        let nodes = AgentNodeService::new(store.clone()).with_agent_catalog_store(catalog.clone());
         let sessions = Arc::new(DatabaseSessionStore::new(storage).await.unwrap());
         let publisher = RemoteNodePublisher {
             coordinator_id: uuid::Uuid::new_v4().to_string(),
             connections: Arc::default(),
             coordinator: Arc::new(CoordinatorImpl::new(
                 Arc::new(talos_router::RouterImpl::new()),
-                sessions,
+                sessions.clone(),
                 store.clone(),
             )),
         };
@@ -66,6 +69,7 @@ impl Fixture {
             publisher,
             credential: created.credential.unwrap(),
             store,
+            catalog,
             endpoint,
         }
     }
@@ -194,7 +198,7 @@ async fn outbound_registration_renews_without_publishing_and_preserves_uuid_on_r
     assert!(fixture
         .publisher
         .coordinator
-        .ensure_agent("talos")
+        .select_execution_node("talos", "user-1", None)
         .await
         .is_err());
     let renewal = fixture
@@ -307,7 +311,7 @@ async fn rename_before_first_heartbeat_keeps_identity_and_executable_registratio
     fixture
         .publisher
         .coordinator
-        .ensure_agent("talos")
+        .select_execution_node("talos", "user-1", None)
         .await
         .unwrap();
     assert!(
@@ -349,7 +353,7 @@ async fn rename_before_first_heartbeat_keeps_identity_and_executable_registratio
     assert!(fixture
         .publisher
         .coordinator
-        .ensure_agent("talos")
+        .select_execution_node("talos", "user-1", None)
         .await
         .is_err());
     let lease = registered(
@@ -365,7 +369,7 @@ async fn rename_before_first_heartbeat_keeps_identity_and_executable_registratio
     fixture
         .publisher
         .coordinator
-        .ensure_agent("talos")
+        .select_execution_node("talos", "user-1", None)
         .await
         .unwrap();
 }
@@ -388,7 +392,7 @@ async fn product_status_and_rename_share_registration_revocation_without_replaci
     fixture
         .publisher
         .coordinator
-        .ensure_agent("talos")
+        .select_execution_node("talos", "user-1", None)
         .await
         .unwrap();
     let (renamed, disabled) = tokio::join!(
@@ -428,7 +432,7 @@ async fn product_status_and_rename_share_registration_revocation_without_replaci
     assert!(fixture
         .publisher
         .coordinator
-        .ensure_agent("talos")
+        .select_execution_node("talos", "user-1", None)
         .await
         .is_err());
     assert!(fixture
@@ -506,7 +510,7 @@ async fn overlapping_unregister_and_register_keep_the_new_registration() {
     fixture
         .publisher
         .coordinator
-        .ensure_agent("talos")
+        .select_execution_node("talos", "user-1", None)
         .await
         .unwrap();
 }

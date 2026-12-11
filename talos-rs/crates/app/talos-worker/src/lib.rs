@@ -3,13 +3,15 @@
 //! Control-plane, Desktop and standalone hosts compose this same runtime.
 //! Network hosts expose the same Harnesses through the authenticated registered transport.
 
+pub mod agent;
 mod browser_host;
 mod builtin_model;
-mod config;
+pub mod config;
 mod execution_history;
-mod harness;
+pub mod manager;
 mod mcp;
 mod memory_reflection;
+pub mod metrics;
 mod output_logs;
 mod provider;
 mod registration;
@@ -17,12 +19,15 @@ mod resource_binding;
 mod resource_tools;
 mod rpc_host;
 mod runtime;
+mod session_title;
 mod standalone;
 mod startup;
+pub mod workspace;
 use startup::WorkerStartup;
 
+#[cfg(feature = "test-support")]
 pub use mcp::prepare as prepare_mcp;
-pub use provider::create_llm_provider;
+pub(crate) use provider::create_llm_provider;
 pub use registration::RegisteredWorker;
 pub use rpc_host::WorkerRpcHost;
 pub use runtime::{TalosWorker, TalosWorkerResources};
@@ -33,3 +38,10 @@ pub use talos_browser::run_stdio as run_browser_mcp;
 mod configured_provider;
 
 mod worktree;
+
+mod definition_factory;
+mod definitions;
+
+#[cfg(test)]
+#[path = "harness_replay_tests.rs"]
+mod harness_replay_tests;

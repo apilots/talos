@@ -335,7 +335,15 @@ impl super::ProductHttpTransport {
             ),
         };
         let url = self.origin.join(path).map_err(http_error)?;
-        let mut outgoing = self.authorized(self.client.post(url));
+        let mut outgoing = if matches!(
+            method,
+            "agent/list" | "agent/read" | "agent/create" | "agent/update" | "agent/delete"
+        ) {
+            // AgentRef names a Worker managed by the Server, not a product relay scope.
+            self.client.post(url).bearer_auth(&self.access_token)
+        } else {
+            self.authorized(self.client.post(url))
+        };
         if request.params.is_file_transfer() {
             outgoing = outgoing.header("x-talos-file-transfer", "true");
         }

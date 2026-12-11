@@ -18,6 +18,9 @@ use talos_types::{
 
 use super::CreateSessionParams;
 
+#[path = "session_compatibility_tests.rs"]
+mod compatibility_tests;
+
 fn project_record(project_id: &str, user_id: &str) -> ProjectRecord {
     ProjectRecord {
         execution_node_id: "embedded".into(),
@@ -353,6 +356,7 @@ async fn agent_context_is_built_once_from_session_authorities() {
         tree_identity: talos_types::SessionTreeIdentity::Primary,
         history_cursor: None,
         session: AgentSessionContext {
+            definition: None,
             agent_id: "agent-1".to_string(),
             session_id: identity.session_id.clone(),
             workspace: expected_workspace.clone(),
@@ -379,6 +383,7 @@ async fn agent_context_is_built_once_from_session_authorities() {
     assert_eq!(
         service.build_agent_session_context(&session).await.unwrap(),
         AgentSessionContext {
+            definition: None,
             agent_id: session.agent_id.clone(),
             session_id: session.id.clone(),
             workspace: expected_workspace,
@@ -510,7 +515,7 @@ async fn runtime_config_reload_changes_new_session_default_model() {
     let worker_config = Arc::new(std::sync::RwLock::new(base_config.clone()));
     let coordinator = crate::test_support::with_worker_environment(
         Arc::new(crate::test_support::NoopAgentCoordinator),
-        Arc::new(crate::WorkerEnvironmentService::new(
+        Arc::new(talos_worker::manager::Manager::new(
             worker_config.clone(),
             Some(std::env::temp_dir()),
         )),
@@ -557,7 +562,7 @@ async fn requested_session_model_wins_when_provider_is_unchanged() {
     let worker_config = Arc::new(std::sync::RwLock::new(base_config.clone()));
     let coordinator = crate::test_support::with_worker_environment(
         Arc::new(crate::test_support::NoopAgentCoordinator),
-        Arc::new(crate::WorkerEnvironmentService::new(
+        Arc::new(talos_worker::manager::Manager::new(
             worker_config.clone(),
             Some(std::env::temp_dir()),
         )),
@@ -700,7 +705,7 @@ async fn session_without_explicit_model_selection_is_rejected_without_writing() 
     }
 
     let error = service
-        .list_sessions(SessionQuery::default())
+        .list_sessions(SessionQuery::default(), false)
         .await
         .expect_err("persisted session without model selection must fail");
 

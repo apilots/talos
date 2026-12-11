@@ -185,3 +185,32 @@ async fn test_dynamic_user_workspace_memory_is_required_bounded_and_does_not_cha
         second.cache_state.static_prefix_fingerprint
     );
 }
+
+#[tokio::test]
+async fn identity_uses_the_injected_workspace_and_is_reread_after_edit() {
+    let home = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    let user = home.join("owner");
+    let agent = user.join("agents/reviewer");
+    std::fs::create_dir_all(&agent).unwrap();
+    std::fs::write(user.join("IDENTITY.md"), "User identity only").unwrap();
+    for content in ["Reviewer identity", "Updated reviewer identity"] {
+        std::fs::write(agent.join("IDENTITY.md"), content).unwrap();
+        let assembly = PromptBuilder::new()
+            .config(PromptBuildConfig {
+                workspace_dir: agent.to_string_lossy().into_owned(),
+                ..Default::default()
+            })
+            .user_input("review")
+            .assemble()
+            .await
+            .unwrap();
+        let text = render_prompt_blocks(&assembly)
+            .into_iter()
+            .map(|block| block.text)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains(content));
+        assert!(!text.contains("User identity only"));
+    }
+    std::fs::remove_dir_all(home).unwrap();
+}

@@ -11,8 +11,8 @@ product = ["dep:talos-coordinator"]
 control-plane = ["product", "dep:talos-control-plane", "dep:talos-worker-runtime"]
 
 [dependencies]
+talos-file-preview.workspace = true
 talos-browser.workspace = true
-http = "1"
 talos-logging = { workspace = true }
 async-trait = { workspace = true }
 base64 = { workspace = true }
@@ -22,10 +22,8 @@ chrono = { workspace = true }
 csv = { workspace = true }
 futures-util = { workspace = true }
 infer = { workspace = true }
-mime_guess = "2"
 zip = { version = "8.6", default-features = false, features = ["deflate"] }
 tempfile = "3"
-process-wrap = { version = "9.1.0", default-features = false, features = ["tokio1", "process-group", "job-object", "kill-on-drop"] }
 opendal = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
@@ -41,11 +39,8 @@ talos-coordinator = { path = "../coordinator", optional = true }
 talos-control-plane = { workspace = true, optional = true }
 talos-error = { workspace = true }
 talos-fs = { workspace = true }
-talos-knowledge-format = { workspace = true }
-talos-memory = { workspace = true }
 talos-mcp = { workspace = true }
 talos-plugin = { workspace = true }
-talos-skills = { workspace = true }
 talos-store = { workspace = true }
 talos-types = { workspace = true }
 talos-worker-runtime = { workspace = true, optional = true }
@@ -56,6 +51,7 @@ url = "2"
 uuid = { workspace = true, features = ["v4", "v7"] }
 
 [dev-dependencies]
+talos-worker.workspace = true
 flate2 = "1"
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber = { workspace = true }

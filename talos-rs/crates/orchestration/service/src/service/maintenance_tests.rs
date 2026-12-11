@@ -4,7 +4,7 @@ use super::*;
 async fn session_maintenance_excludes_turn_admission_until_it_finishes() {
     let (service, _store) = test_application(
         Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::StartFailed,
+            mode: TestAgentExecutionMode::Accepted,
         }),
         configured_test_config(),
     )
@@ -57,7 +57,7 @@ async fn session_maintenance_excludes_turn_admission_until_it_finishes() {
             .expect("maintenance"),
         Some(())
     );
-    let error = service
+    service
         .start_turn(
             &actor,
             request_source(),
@@ -68,6 +68,5 @@ async fn session_maintenance_excludes_turn_admission_until_it_finishes() {
             None,
         )
         .await
-        .expect_err("scenario Coordinator should now receive the Turn");
-    assert!(error.is_code(talos_error::ErrorCode::InternalError));
+        .expect("Harness admits the Turn after maintenance");
 }

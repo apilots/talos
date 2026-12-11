@@ -27,6 +27,27 @@ impl CloudCall {
         request: &ClientRequest,
         host: &ApplicationHost,
     ) -> TalosResult<Option<Self>> {
+        // Agent definitions and metadata are coordinated by the Server even for
+        // the attached local Worker. Their AgentRef must keep its public identity.
+        if matches!(
+            request.params,
+            talos_app_protocol::requests::ClientRequestParams::AgentList(_)
+                | talos_app_protocol::requests::ClientRequestParams::AgentRead(_)
+                | talos_app_protocol::requests::ClientRequestParams::AgentCreate(_)
+                | talos_app_protocol::requests::ClientRequestParams::AgentUpdate(_)
+                | talos_app_protocol::requests::ClientRequestParams::AgentDelete(_)
+        ) {
+            if actor.auth_disabled {
+                return Ok(None);
+            }
+            return Ok(Some(Self {
+                method: Method::POST,
+                path: "/v1/app/request",
+                body: Some(value(&request.params)?),
+                computer_id: None,
+                file_transfer: false,
+            }));
+        }
         let Some(computer) = request
             .computer_id
             .as_deref()

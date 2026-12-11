@@ -1043,6 +1043,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
+name = "countme"
+version = "3.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7704b5fdd17b18ae31c4c1da5a2e0305a2bf17b5249300a9ee9ed7b72114c636"
+
+[[package]]
 name = "cpufeatures"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4702,6 +4708,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rowan"
+version = "0.16.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "417a3a9f582e349834051b8a10c8d71ca88da4211e4093528e36b9845f6b5f21"
+dependencies = [
+ "countme",
+ "hashbrown 0.14.5",
+ "rustc-hash 1.1.0",
+ "text-size",
+]
+
+[[package]]
 name = "rsa"
 version = "0.9.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6160,6 +6178,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
+ "sha2 0.10.9",
  "talos-error",
  "talos-fs",
  "talos-logging",
@@ -6167,6 +6186,7 @@ dependencies = [
  "ts-rs",
  "url",
  "uuid",
+ "yaml-edit",
 ]
 
 [[package]]
@@ -6184,6 +6204,7 @@ dependencies = [
  "subtle",
  "talos-auth",
  "talos-config",
+ "talos-coordinator",
  "talos-error",
  "talos-logging",
  "talos-storage",
@@ -6226,6 +6247,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "talos-file-preview"
+version = "0.1.21-SNAPSHOT"
+dependencies = [
+ "bytes",
+ "infer",
+ "mime_guess",
+ "process-wrap",
+ "talos-types",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "talos-fs"
 version = "0.1.21-SNAPSHOT"
 dependencies = [
@@ -6244,6 +6279,7 @@ dependencies = [
 name = "talos-gateway"
 version = "0.1.21-SNAPSHOT"
 dependencies = [
+ "agent-protocol",
  "async-trait",
  "base64 0.22.1",
  "mockall",
@@ -6266,6 +6302,7 @@ dependencies = [
  "talos-tools",
  "talos-tools-policy",
  "talos-types",
+ "talos-worker",
  "tempfile",
  "tokio",
  "tracing",
@@ -6306,6 +6343,7 @@ dependencies = [
  "talos-storage",
  "talos-store",
  "talos-types",
+ "talos-worker",
  "tempfile",
  "tokio",
  "tokio-stream",
@@ -6671,11 +6709,8 @@ dependencies = [
  "csv",
  "flate2",
  "futures-util",
- "http 1.4.0",
  "infer",
- "mime_guess",
  "opendal",
- "process-wrap",
  "rustls",
  "serde",
  "serde_json",
@@ -6689,16 +6724,15 @@ dependencies = [
  "talos-control-plane",
  "talos-coordinator",
  "talos-error",
+ "talos-file-preview",
  "talos-fs",
- "talos-knowledge-format",
  "talos-logging",
  "talos-mcp",
- "talos-memory",
  "talos-plugin",
- "talos-skills",
  "talos-storage",
  "talos-store",
  "talos-types",
+ "talos-worker",
  "talos-worker-runtime",
  "tempfile",
  "tokio",
@@ -6920,19 +6954,29 @@ dependencies = [
  "agent-pb",
  "agent-protocol",
  "async-trait",
+ "bytes",
+ "chrono",
+ "flate2",
+ "futures-util",
+ "http 1.4.0",
  "rcgen",
  "rustls",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
  "talos-agent",
  "talos-agent-api",
  "talos-agent-kernel",
  "talos-agent-provider-kernel",
+ "talos-auth",
  "talos-browser",
  "talos-config",
  "talos-error",
+ "talos-file-preview",
  "talos-fs",
  "talos-guard-task",
+ "talos-knowledge-format",
  "talos-llm-anthropic",
  "talos-llm-bailian",
  "talos-llm-deepseek",
@@ -6944,7 +6988,6 @@ dependencies = [
  "talos-mcp",
  "talos-memory",
  "talos-plugin",
- "talos-service",
  "talos-skills",
  "talos-store",
  "talos-system-info",
@@ -6958,6 +7001,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "url",
  "uuid",
 ]
 
@@ -7116,6 +7160,12 @@ name = "termtree"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f50febec83f5ee1df3015341d8bd429f2d1cc62bcba7ea2076759d315084683"
+
+[[package]]
+name = "text-size"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f18aa187839b2bdb1ad2fa35ead8c4c2976b64e4363c386d45ac0f7ee85c9233"
 
 [[package]]
 name = "thiserror"
@@ -8746,6 +8796,15 @@ checksum = "32e45ad4206f6d2479085147f02bc2ef834ac85886624a23575ae137c8aa8156"
 dependencies = [
  "libc",
  "rustix 1.1.4",
+]
+
+[[package]]
+name = "yaml-edit"
+version = "0.3.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5df55a38673279c691015377f55503186026bc41d448892b01886cb7475cd121"
+dependencies = [
+ "rowan",
 ]
 
 [[package]]

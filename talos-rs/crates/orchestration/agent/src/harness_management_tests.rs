@@ -1,4 +1,3 @@
-use agent_protocol::AgentHarness;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -40,11 +39,11 @@ async fn input_admission_blocks_delivery_until_permit() {
     );
 
     input.permit.consume().await.expect("deliver input");
-    assert!(provider.input_received.load(Ordering::Acquire));
     assert!(matches!(
         settlement.recv().await.expect("settle run"),
         AgentRunSettlement::Finished { .. }
     ));
+    assert!(provider.input_received.load(Ordering::Acquire));
 }
 
 #[tokio::test]
@@ -55,7 +54,7 @@ async fn rejected_input_keeps_its_cause_after_provider_cleanup() {
     let identity = AgentTurnRef::new("session-1", "turn-1");
     let settlement = start_execution(&harness, &provider, identity.clone()).await;
 
-    let delivery_error = harness
+    harness
         .submit_input(AgentInputParams {
             command: None,
             agent_id: TEST_AGENT_ID.to_string(),
@@ -67,11 +66,7 @@ async fn rejected_input_keeps_its_cause_after_provider_cleanup() {
         .permit
         .consume()
         .await
-        .expect_err("Provider rejection should be reported to the delivery owner");
-    assert_eq!(
-        delivery_error.error_code(),
-        talos_error::ErrorCode::InvalidRequest
-    );
+        .expect("commit input admission");
 
     assert!(matches!(
         settlement.recv().await.expect("settle rejected input"),
@@ -127,7 +122,7 @@ async fn waiting_settlement_returns_usage_and_releases_live_slot() {
     let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::Waiting);
     let core = Harness::new(TEST_AGENT_ID.to_string(), provider, journal.clone());
-    let harness = crate::LocalExecutionHarness::new(Arc::new(core.clone()), journal.clone());
+    let harness = Arc::new(core.clone());
     let identity = AgentTurnRef::new("session-1", "turn-1");
     let execution = harness
         .start(run_params(identity.clone(), "message-1"))
@@ -310,7 +305,7 @@ async fn shutdown_closes_admission_before_provider_shutdown() {
     let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::Waiting);
     let core = Harness::new(TEST_AGENT_ID.to_string(), provider.clone(), journal.clone());
-    let harness = crate::LocalExecutionHarness::new(Arc::new(core.clone()), journal.clone());
+    let harness = Arc::new(core.clone());
     let execution = harness
         .start(run_params(
             AgentTurnRef::new("session-1", "turn-1"),
@@ -388,7 +383,7 @@ async fn shutdown_retains_cached_session_when_close_fails() {
     let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::Waiting).with_close_failure();
     let core = Harness::new(TEST_AGENT_ID.to_string(), provider.clone(), journal.clone());
-    let harness = crate::LocalExecutionHarness::new(Arc::new(core.clone()), journal.clone());
+    let harness = Arc::new(core.clone());
     let execution = harness
         .start(run_params(
             AgentTurnRef::new("session-1", "turn-1"),

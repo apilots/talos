@@ -156,7 +156,7 @@ def run(cluster):
         page.screenshot(path=str(REPORT / 'computers-actions-zh.png'), full_page=True)
         viewport = page.viewport_size
         page.set_viewport_size({**viewport, 'height': 1560})
-        inspector.get_by_role('heading').scroll_into_view_if_needed()
+        inspector.get_by_role('heading', name='旧测试工作站', level=2, exact=True).scroll_into_view_if_needed()
         page.locator('.cmp-inspector').screenshot(path=str(REPORT / 'computer-details-zh.png'))
         page.set_viewport_size(viewport)
         previously_reported = data(public(cluster, path))

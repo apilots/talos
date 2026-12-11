@@ -33,9 +33,11 @@ import { taloHasConversation, useComputers, useManagedWorkerStatus, useProductSc
 import { useAppStore } from "@/shared/store/app-store";
 import { resolveProjectView, UNBOUND_PROJECT_ID } from "@/shared/types/domain";
 import type {
+  AgentRef,
   AutomationMode,
   FileInfo,
   ModelRef,
+  ModelSelection,
   StartTurnRequest,
   UserPermissionMode,
 } from "@talos/sdk-browser";
@@ -68,7 +70,10 @@ export function ChatHomePage() {
     onGitDraftChange={(draft) => setGitDrafts((current) => ({ ...current, [draftKey]: draft }))} />;
 }
 
-interface HomeFormProps {
+interface HomeFormProps extends Pick<ChatComposerProps, "placeholder"> {
+  initialModelSelection?: ModelSelection;
+  agentRef?: AgentRef;
+  onStarted?: (sessionId: string) => void;
   canSend: boolean;
   cloudAvailable: boolean;
   draftKey: string;
@@ -79,6 +84,7 @@ interface HomeFormProps {
 
 type HomeDestination =
   | { kind: "cloudTalo"; sessionId?: string }
+  | { kind: "agent"; sessionId?: string }
   | {
     kind: "local";
     restored?: StartTurnRequest;
@@ -93,7 +99,7 @@ function LocalChatHomeForm({ gitDraft, onGitDraftChange, ...form }: HomeFormProp
 }) {
   const { canSend, draftKey, nodeId, scope } = form;
   const { projects, activeProjectId, setActiveProjectId } = useProjectsView(nodeId);
-  const createProject = useCreateProjectMutation();
+  const createProject = useCreateProjectMutation(nodeId);
   const [restored] = useState(() => {
     const pending = useAppStore.getState().composerRequests[draftKey];
     return pending ? restoreComposerRequest(pending.body) : undefined;
@@ -110,13 +116,14 @@ function LocalChatHomeForm({ gitDraft, onGitDraftChange, ...form }: HomeFormProp
     },
   });
   useEffect(() => {
-    if (projectOverride === undefined && activeProject && activeProject.id !== activeProjectId) {
+    if (!form.agentRef && projectOverride === undefined && activeProject && activeProject.id !== activeProjectId) {
       setActiveProjectId(activeProject.id);
     }
-  }, [activeProject, activeProjectId, projectOverride, setActiveProjectId]);
+  }, [activeProject, activeProjectId, projectOverride, setActiveProjectId, form.agentRef]);
   function changeProject(id: string) {
     if (id === selectedProject) return;
     onGitDraftChange();
+    if (form.agentRef) { setProjectOverride(id); return; }
     setProjectOverride(undefined);
     setActiveProjectId(id);
   }
@@ -132,15 +139,16 @@ function LocalChatHomeForm({ gitDraft, onGitDraftChange, ...form }: HomeFormProp
         ...options, project: activeProject, gitPlacement: git.requestPlacement(),
       }),
       ...(projectOverride !== undefined ? { projectId: projectOverride } : {}),
+      ...(form.agentRef ? { agentId: form.agentRef.agentId } : {}),
     }),
   }} />;
 }
 
-function ChatHomeForm({
-  canSend, cloudAvailable, destination, draftKey, nodeId, onTargetChange, scope,
+export function ChatHomeForm({
+  canSend, cloudAvailable, destination, draftKey, nodeId, onTargetChange, scope, agentRef, onStarted, initialModelSelection, placeholder,
 }: HomeFormProps & { destination: HomeDestination }) {
   const local = destination.kind === "local" ? destination : undefined;
-  const cloudSessionId = destination.kind === "cloudTalo" ? destination.sessionId : undefined;
+  const cloudSessionId = destination.kind !== "local" ? destination.sessionId : undefined;
   const createRequest = local?.createRequest ?? createTaloConversationTurnRequest;
   const readPending = () => {
     const pending = useAppStore.getState().composerRequests[draftKey];
@@ -172,8 +180,8 @@ function ChatHomeForm({
   const saveDraft = useAppStore((state) => state.saveComposerDraft);
   const draft = locationState?.initialDraft ?? savedDraft;
   const setDraft = (text: string) => { edits.current += 1; saveDraft(draftKey, text); };
-  const [selectedModel, setSelectedModel] = useState<ModelRef | undefined>(restored?.modelSelection?.modelRef);
-  const [selectedReasoningLevel, setSelectedReasoningLevel] = useState<ReasoningLevel>(reasoningLevelForEffort(restored?.modelSelection?.reasoningEffort ?? null));
+  const [selectedModel, setSelectedModel] = useState<ModelRef | undefined>(restored?.modelSelection?.modelRef ?? initialModelSelection?.modelRef);
+  const [selectedReasoningLevel, setSelectedReasoningLevel] = useState<ReasoningLevel>(reasoningLevelForEffort(restored?.modelSelection?.reasoningEffort ?? initialModelSelection?.reasoningEffort ?? null));
   const [permissionMode, setPermissionMode] = useState<UserPermissionMode>(restored?.userPermissionMode ?? "fullAccess");
   const selectedModelInfo = modelInfoForRef(models, selectedModel);
 
@@ -215,6 +223,7 @@ function ChatHomeForm({
         userPermissionMode: permissionMode,
       });
     }
+    if (agentRef) request.agentId = agentRef.agentId;
     const submission = pending ?? { sessionId, body: JSON.stringify(request), requestId: generateSessionId() };
     if (edits.current === revision) useAppStore.getState().saveComposerRequest(admission.draftKey, submission);
     request.clientRequestId = submission.requestId;
@@ -226,7 +235,10 @@ function ChatHomeForm({
       if (current.composerDrafts[admission.draftKey] === initialPrompt) saveDraft(admission.draftKey, "");
       if (edits.current === revision) local?.git.clearSubmitted();
     }
-    if (ownerRef.current === admission) void navigate(local ? sessionPath(sessionId, request.nodeId) : "/talo");
+    if (ownerRef.current === admission) {
+      if (onStarted) onStarted(sessionId);
+      else void navigate(local ? sessionPath(sessionId, request.nodeId) : "/talo");
+    }
   }
 
   function handlePermissionModeChange(mode: UserPermissionMode) {
@@ -242,18 +254,18 @@ function ChatHomeForm({
   }
 
   return (
-    <div className="flex h-full flex-col items-center justify-center px-8">
-      <div className="w-full max-w-[660px]">
-        <h1 className="mb-8 text-center text-[26px] font-semibold tracking-tight text-ink">
+    <div className={agentRef ? "agent-chat-empty" : "flex h-full flex-col items-center justify-center px-8"}>
+      <div className={agentRef ? "agent-composer-slot" : "w-full max-w-[660px]"}>
+        {!agentRef && <h1 className="mb-8 text-center text-[26px] font-semibold tracking-tight text-ink">
           {t("chat:startPromptTitle")}
-        </h1>
-        <ChatComposer
+        </h1>}
+        <ChatComposer placeholder={placeholder}
           key={draftKey}
           initialFileIds={restoredFileIds}
           initialMode={restoredMode === "goal" || restoredMode === "loop" ? restoredMode : undefined}
           onInputChange={editSubmission}
           nodeId={nodeId}
-          computerPicker={{ target: destination.kind, cloudAvailable, onChange: onTargetChange }}
+          computerPicker={agentRef ? undefined : { target: destination.kind === "cloudTalo" ? "cloudTalo" : "local", cloudAvailable, onChange: onTargetChange }}
           gitReadError={local?.git.errorMessage}
           gitSettings={local?.git.settings ? {
             ...local.git.settings,

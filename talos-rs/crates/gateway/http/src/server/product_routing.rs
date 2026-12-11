@@ -141,6 +141,8 @@ fn central_route(path: &str) -> bool {
     path == "/health"
         || path == "/v1/user"
         || path.starts_with("/v1/auth/")
+        || path == "/v1/agents"
+        || path.starts_with("/v1/agents/")
         || path.starts_with("/v1/computers")
         || path.starts_with("/v1/worker-runtime")
         || path.starts_with("/v1/desktop/")

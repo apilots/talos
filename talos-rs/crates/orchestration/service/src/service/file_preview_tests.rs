@@ -218,25 +218,22 @@ async fn open_test_application(database: &std::path::Path) -> TalosService {
     );
     let config = configured_test_config();
     let environment = Arc::new(
-        crate::WorkerEnvironmentService::new(
+        talos_worker::manager::Manager::new(
             Arc::new(std::sync::RwLock::new(config.clone())),
             Some(std::env::temp_dir()),
         )
-        .with_worktrees(Arc::new(crate::WorkerWorktreeService::new(
-            worker,
-            config.talos_paths().talos_home.clone(),
-        ))),
+        .with_worktrees(Arc::new(
+            talos_worker::workspace::WorkerWorktreeService::new(
+                worker,
+                config.talos_paths().talos_home.clone(),
+            ),
+        )),
     );
     let (service, _) = test_application_with_storage(
         Arc::new(TestAgentExecution {
             mode: TestAgentExecutionMode::Accepted,
         }),
-        Arc::new(TestAgentCoordinator {
-            cancel_mode: TestCancelMode::Cancelled,
-            cancelled_turn_ids: Arc::new(Mutex::new(Vec::new())),
-            compaction_usage: TokenUsage::default(),
-            compaction_error: None,
-        }),
+        Arc::new(TestAgentCoordinator {}),
         config,
         Some(environment),
         storage,
@@ -302,6 +299,7 @@ async fn worker_worktree_binding_survives_reopen_and_scopes_preview() {
             &actor,
             request_source(),
             StartTurnRequest {
+                agent_id: None,
                 git_placement: Some(GitPlacement::BindWorktree {
                     checkout: unrelated_worktree.clone(),
                 }),
@@ -325,6 +323,7 @@ async fn worker_worktree_binding_survives_reopen_and_scopes_preview() {
             &actor,
             request_source(),
             StartTurnRequest {
+                agent_id: None,
                 git_placement: Some(GitPlacement::BindWorktree {
                     checkout: checkout.clone(),
                 }),

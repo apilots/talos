@@ -96,7 +96,7 @@ fn unreadable_credentials_publish_a_failed_server_status() {
         },
     };
     let runtime = talos_mcp::TalosMcpRuntime::new();
-    let credentials = talos_service::McpCredentialStore::new(credentials_root);
+    let credentials = talos_worker::manager::plugins::McpCredentialStore::new(credentials_root);
 
     talos_worker::prepare_mcp(&runtime, &config, vec![descriptor], &credentials)
         .unwrap()
@@ -234,7 +234,9 @@ async fn application_plugin_changes_and_config_reload_publish_after_commit() {
         .worker
         .as_ref()
         .unwrap()
-        .config_service()
+        .manager()
+        .config()
+        .unwrap()
         .reload_config(ConfigReloadRequest { node_id: None })
         .await
         .unwrap();

@@ -3,25 +3,15 @@ use opendal::{services::Memory, Operator};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
-use talos_agent::{
-    AgentAdmission, AgentAdmissionPermit, AgentContext, AgentEventPipeline, AgentFuture,
-    AgentHarness, AgentInputParams, AgentInterruptParams, AgentProgressEventReceiver,
-    AgentRunExecution, AgentRunParams, AgentRunSettlement, AgentRunSettlementReceiver,
-    AgentSessionContext,
-};
-use talos_agent_api::{
-    AgentEventPayload, AgentInterruptOutcome, AgentRunMetrics, AgentTurnCompleted, AgentTurnStarted,
-};
+use talos_agent::{AgentHarness, AgentSessionContext};
+use talos_agent_api::{AgentEventPayload, AgentTurnCompleted};
 use talos_auth::{AuthService, RequestIdentity, UserDto, UserRole, UserService};
 use talos_config::{InMemoryLlmConfigStore, ProviderModelConfig};
-use talos_coordinator::{AgentCoordinator, CoordinatorImpl};
-use talos_error::TalosResult;
+use talos_coordinator::{AgentCoordinator, CoordinatorImpl, WorkerHarnessFactory};
+use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_gateway::{Gateway, ServiceGateway};
 use talos_service::TimelineEventService;
-use talos_service::{
-    Actor, ConfigReloadHook, ConfigReloadPlan, ConfigReloadTrigger, FileService, TalosService,
-};
+use talos_service::{Actor, FileService, TalosService};
 use talos_storage::SqliteStorage;
 use talos_store::file::DatabaseFileStore;
 use talos_store::migration::run_migrations;
@@ -34,9 +24,12 @@ use talos_types::{
     ConfigGetRequest, ConfigPath, ConfigResponse, ConfigUpdateRequest, ConfigValue,
     SessionPatchRequest, StartTurnRequest, TalosConfig, TurnCommandStatus,
 };
+use talos_worker::config::{ConfigReloadHook, ConfigReloadPlan, ConfigReloadTrigger};
 
-struct RecordingHandler {
-    _journal_home: tempfile::TempDir,
+#[derive(Clone)]
+struct RecordingProvider {
+    _journal_home: Arc<tempfile::TempDir>,
+    capabilities: agent_protocol::AgentCapabilities,
 }
 struct TestAuthService;
 
@@ -63,81 +56,44 @@ fn test_config_reload_hook(config: TalosConfig) -> ConfigReloadHook {
     })
 }
 
-impl AgentHarness for RecordingHandler {
-    fn start(&self, params: AgentRunParams) -> AgentFuture<'_, TalosResult<AgentRunExecution>> {
-        Box::pin(async move {
-            let identity = params.context.identity();
-            let (pipeline, _sink, progress_rx) = AgentEventPipeline::fresh(identity);
-            let mut admission_events = vec![
-                pipeline
-                    .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
-                    .await?,
-            ];
-            admission_events.extend(pipeline.record_user_message(params.input).await?);
-            let terminal = pipeline
-                .record(AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                    stop_reason: talos_agent_api::AgentStopReason::EndTurn,
-                }))
-                .await?;
-            let (settlement_tx, settlement_rx) = tokio::sync::oneshot::channel();
-            Ok(AgentRunExecution {
-                admission: AgentAdmission {
-                    events: admission_events,
-                    permit: AgentAdmissionPermit::new(async move {
-                        settlement_tx
-                            .send(Ok(AgentRunSettlement::Finished {
-                                result: Ok(()),
-                                event: terminal,
-                                metrics: AgentRunMetrics::default(),
-                            }))
-                            .map_err(|_| {
-                                talos_error::TalosError::new(
-                                    talos_error::ErrorCode::InternalError,
-                                    "test receiver",
-                                )
-                            })?;
-                        Ok(())
-                    }),
-                },
-                events: AgentProgressEventReceiver::new(progress_rx),
-                settlement: AgentRunSettlementReceiver::new(settlement_rx),
-            })
+impl talos_agent::AgentProvider for RecordingProvider {
+    type Session = Self;
+    fn capabilities(&self) -> &agent_protocol::AgentCapabilities {
+        &self.capabilities
+    }
+    async fn session(
+        &self,
+        _: AgentSessionContext,
+        _: talos_agent::AgentOperationControl,
+    ) -> TalosResult<Self> {
+        Ok(self.clone())
+    }
+    async fn shutdown(&self, _: talos_agent::AgentOperationControl) -> TalosResult<()> {
+        Ok(())
+    }
+}
+impl talos_agent::AgentSession for RecordingProvider {
+    async fn turn(
+        &self,
+        _: talos_agent::SessionTurnParams,
+    ) -> TalosResult<talos_agent::SessionTurnResult> {
+        Ok(talos_agent::SessionTurnResult::Completed {
+            stop_reason: talos_agent_api::AgentStopReason::EndTurn,
         })
     }
-    fn submit_input(
+    async fn compact(
         &self,
-        _params: AgentInputParams,
-    ) -> AgentFuture<'_, TalosResult<AgentAdmission>> {
-        Box::pin(async { unreachable!("gateway test does not submit live input") })
+        _: talos_agent::SessionCompactionParams,
+    ) -> TalosResult<talos_agent::SessionCompactionResult> {
+        Ok(talos_agent::SessionCompactionResult {
+            usage: Default::default(),
+        })
     }
-    fn interrupt(
-        &self,
-        _params: AgentInterruptParams,
-    ) -> AgentFuture<'_, TalosResult<AgentInterruptOutcome>> {
-        Box::pin(async { Ok(AgentInterruptOutcome::Cancelled) })
+    async fn clear(&self, _: talos_agent::AgentOperationControl) -> TalosResult<()> {
+        Ok(())
     }
-    fn compact_session(
-        &self,
-        _params: AgentContext,
-    ) -> AgentFuture<'_, TalosResult<AgentRunExecution>> {
-        Box::pin(async { unreachable!("gateway test does not compact Sessions") })
-    }
-    fn clear_session(
-        &self,
-        _params: AgentSessionContext,
-        _expected: talos_types::SessionHistoryCursor,
-    ) -> AgentFuture<'_, TalosResult<()>> {
-        Box::pin(async { Ok(()) })
-    }
-    fn close_session(
-        &self,
-        _params: AgentSessionContext,
-        _expected: talos_types::SessionHistoryCursor,
-    ) -> AgentFuture<'_, TalosResult<()>> {
-        Box::pin(async { Ok(()) })
-    }
-    fn shutdown(&self, _timeout: Duration) -> AgentFuture<'_, TalosResult<()>> {
-        Box::pin(async { Ok(()) })
+    async fn close(&self, _: talos_agent::AgentOperationControl) -> TalosResult<()> {
+        Ok(())
     }
 }
 
@@ -167,32 +123,45 @@ async fn test_worker_coordinator(
     .await
     .unwrap();
     let coordinator = Arc::new(CoordinatorImpl::new(Arc::new(router), store, nodes));
-    let settings = talos_service::ConfigService::new(
+    let settings = talos_worker::config::ConfigService::new(
         Arc::new(InMemoryLlmConfigStore::new(config.llm.clone())),
         Arc::new(tokio::sync::RwLock::new(())),
         test_config_reload_hook(config.clone()),
     );
-    coordinator
-        .register_environment(
-            "embedded".into(),
-            Arc::new(
-                talos_service::WorkerEnvironmentService::new(
-                    Arc::new(std::sync::RwLock::new(config.clone())),
-                    Some(std::env::temp_dir()),
-                )
-                .with_worktrees(Arc::new(talos_service::WorkerWorktreeService::new(
-                    journal.clone(),
-                    config.talos_paths().talos_home.clone(),
-                )))
-                .with_config_service(settings),
-            ),
+    let environment = Arc::new(
+        talos_worker::manager::Manager::new(
+            Arc::new(std::sync::RwLock::new(config.clone())),
+            Some(std::env::temp_dir()),
         )
-        .await;
+        .with_worktrees(Arc::new(
+            talos_worker::workspace::WorkerWorktreeService::new(
+                journal.clone(),
+                config.talos_paths().talos_home.clone(),
+            ),
+        ))
+        .with_execution_history(journal.clone())
+        .with_config_service(settings),
+    );
+    let local_harness = harness;
+    let registered_agent = agent_id.to_owned();
+    let harness_factory: WorkerHarnessFactory = Arc::new(move |requested_agent| {
+        if requested_agent == registered_agent {
+            Ok(local_harness.clone())
+        } else {
+            Err(TalosError::new(
+                ErrorCode::ResourceNotFound,
+                "Agent is not registered on this Worker",
+            ))
+        }
+    });
     coordinator
-        .register_agent(
+        .register_worker(
             "embedded".into(),
-            agent_id.into(),
-            Arc::new(talos_agent::LocalExecutionHarness::new(harness, journal)),
+            harness_factory,
+            environment,
+            vec![agent_protocol::Deployment {
+                agent_id: agent_id.into(),
+            }],
         )
         .await
         .unwrap();
@@ -245,9 +214,15 @@ async fn test_gateway() -> ServiceGateway {
             .await
             .unwrap(),
     );
-    let harness = Arc::new(RecordingHandler {
-        _journal_home: directory,
-    });
+    let harness = talos_agent::create_agent_harness(
+        "default".into(),
+        RecordingProvider {
+            _journal_home: Arc::new(directory),
+            capabilities: Default::default(),
+        },
+        journal.clone(),
+        talos_agent::AgentHarnessServices::default(),
+    );
     let coordinator = test_worker_coordinator(
         &config,
         &storage,
@@ -353,6 +328,7 @@ async fn gateway_start_turn_delegates_to_service() {
             &Actor::regular("user-1"),
             request_source(),
             StartTurnRequest {
+                agent_id: None,
                 git_placement: None,
                 node_id: None,
                 session_id: "session-1".to_string(),
@@ -384,6 +360,7 @@ async fn gateway_start_turn_rejects_invalid_request() {
             &Actor::regular("user-1"),
             request_source(),
             StartTurnRequest {
+                agent_id: None,
                 git_placement: None,
                 node_id: None,
                 session_id: "session-1".to_string(),

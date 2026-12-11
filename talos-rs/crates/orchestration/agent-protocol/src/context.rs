@@ -15,6 +15,9 @@ pub struct AgentSessionContext {
     pub agent_id: String,
     pub session_id: String,
     pub workspace: EffectiveWorkspace,
+    /// Worker-bound execution definition, persisted with the first admitted Session.
+    /// Missing values preserve existing default Kernel Session semantics.
+    pub definition: Option<talos_types::AgentDefinitionInfo>,
 }
 
 /// Immutable execution context prepared by Service for one logical Agent Turn.

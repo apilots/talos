@@ -36,7 +36,7 @@ impl AgentHarnessRpcAdapter {
         &self,
         request: pb::ReadSessionExecutionStateRequest,
     ) -> TalosResult<agent_protocol::SessionExecutionState> {
-        let session = self.state_context(request.auth, request.params)?;
+        let session = self.history_context(request.auth, request.params)?;
         self.coordinator_id(request.caller.as_ref(), &session)?;
         self.durable_state(&session).await
     }
@@ -44,12 +44,8 @@ impl AgentHarnessRpcAdapter {
         &self,
         session: &agent_protocol::AgentSessionContext,
     ) -> TalosResult<agent_protocol::SessionExecutionState> {
-        let harness = self.harness(&session.agent_id)?;
         let mut marker = self.session_gate.read(session)?;
-        let Some(mut state) = harness
-            .read_session_execution_state(session.clone())
-            .await?
-        else {
+        let Some(mut state) = self.history_state(session.clone()).await? else {
             return Ok(marker);
         };
         if let Some(identity) = &state.active_turn {
@@ -57,8 +53,8 @@ impl AgentHarnessRpcAdapter {
                 .recover_interrupted_turn(session, &marker, identity)
                 .await?
             {
-                state = harness
-                    .read_session_execution_state(session.clone())
+                state = self
+                    .history_state(session.clone())
                     .await?
                     .unwrap_or(marker.clone());
             }
@@ -72,10 +68,7 @@ impl AgentHarnessRpcAdapter {
             match self.session_owner.pin(&session.session_id) {
                 Ok(_lease) => {
                     marker = self.session_gate.read(session)?;
-                    let Some(current) = harness
-                        .read_session_execution_state(session.clone())
-                        .await?
-                    else {
+                    let Some(current) = self.history_state(session.clone()).await? else {
                         return Ok(marker);
                     };
                     state = current;

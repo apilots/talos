@@ -10,6 +10,7 @@ members = [
     "crates/common/llm/ollama",
     "crates/common/llm/openai",
     "crates/common/fs",
+    "crates/common/file-preview",
     "crates/common/guard-task",
     "crates/common/knowledge-format",
     "crates/common/prompt",
@@ -83,6 +84,7 @@ repository = "https://github.com/xiliu/talos"
 description = "Talos - AI Agent Framework"
 
 [workspace.dependencies]
+talos-file-preview = { path = "crates/common/file-preview" }
 # Async
 wgpu = { version = "30.0.1", default-features = false, features = ["std", "metal", "vulkan"] }
 sysinfo = { version = "0.39.6", default-features = false, features = ["system", "network"] }

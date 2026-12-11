@@ -22,6 +22,9 @@ mod shutdown_tests;
 #[path = "desktop_cloud_grant_tests.rs"]
 mod cloud_grant_tests;
 
+#[path = "personal_agent_retry_tests.rs"]
+mod personal_agent_retry_tests;
+
 static TEMP_DIR_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 fn test_migrations_dir() -> PathBuf {
@@ -241,6 +244,9 @@ async fn application_runtime_registers_configured_default_agent() {
     config.llm.model = "global-model".to_string();
     config.llm.anthropic.models = vec![provider_model("global-model")];
     config.agent.agents = vec![AgentDefinitionConfig {
+        conversation_session_id: None,
+        revision: 1,
+        workspace_scope: Default::default(),
         id: "reviewer".to_string(),
         name: "Reviewer".to_string(),
         enabled: true,
@@ -256,7 +262,7 @@ async fn application_runtime_registers_configured_default_agent() {
 
     runtime
         .coordinator
-        .ensure_agent("reviewer")
+        .select_execution_node("reviewer", "user", None)
         .await
         .expect("configured agent should register");
     runtime.shutdown().await.unwrap();
@@ -264,7 +270,7 @@ async fn application_runtime_registers_configured_default_agent() {
 }
 
 #[tokio::test]
-async fn application_runtime_skips_disabled_agent_definitions() {
+async fn application_runtime_routes_new_sessions_to_enabled_agent_and_keeps_disabled_route() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "runtime-disabled-agent");
     config.gateway.auth = false;
@@ -273,6 +279,9 @@ async fn application_runtime_skips_disabled_agent_definitions() {
     config.llm.anthropic.models = vec![provider_model("global-model")];
     config.agent.agents = vec![
         AgentDefinitionConfig {
+            conversation_session_id: None,
+            revision: 1,
+            workspace_scope: Default::default(),
             id: "disabled".to_string(),
             name: "Disabled".to_string(),
             enabled: false,
@@ -280,6 +289,9 @@ async fn application_runtime_skips_disabled_agent_definitions() {
             provider: None,
         },
         AgentDefinitionConfig {
+            conversation_session_id: None,
+            revision: 1,
+            workspace_scope: Default::default(),
             id: "enabled".to_string(),
             name: "Enabled".to_string(),
             enabled: true,
@@ -294,8 +306,19 @@ async fn application_runtime_skips_disabled_agent_definitions() {
         .await
         .expect("runtime should build with enabled agent");
 
-    assert!(runtime.coordinator.ensure_agent("disabled").await.is_err());
-    assert!(runtime.coordinator.ensure_agent("enabled").await.is_ok());
+    let selection = talos_coordinator::AgentSelectionParams::for_session_source(
+        talos_types::talos::SessionSource::sdk(),
+        "user".into(),
+    );
+    assert_eq!(
+        runtime.coordinator.resolve_agent(selection).await.unwrap(),
+        "enabled"
+    );
+    runtime
+        .coordinator
+        .select_execution_node("disabled", "user", None)
+        .await
+        .expect("pinned Sessions retain their route");
     runtime.shutdown().await.unwrap();
     let _ = fs::remove_dir_all(workspace);
 }

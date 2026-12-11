@@ -8,6 +8,7 @@ async fn fork_reads_its_own_committed_prefix_after_the_parent_is_retired() {
         .unwrap();
     let source = session();
     let target = AgentSessionContext {
+        definition: None,
         session_id: "child".into(),
         ..source.clone()
     };

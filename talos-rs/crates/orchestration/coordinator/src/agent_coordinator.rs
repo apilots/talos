@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use agent_protocol::{NodeHealth, NodeMode, NodeStatus};
 use async_trait::async_trait;
@@ -14,14 +13,16 @@ use talos_store::node::AgentNodeStore;
 use talos_store::session::SessionStore;
 
 use crate::registry::EMBEDDED_NODE_ID;
-use crate::{AgentCoordinator, AgentRegistry, AgentRouter, AgentSelectionParams};
+use crate::{
+    AgentCoordinator, AgentRouter, AgentSelectionParams, WorkerHarnessFactory, WorkerRegistry,
+};
 
 #[cfg(test)]
 const HEARTBEAT_TIMEOUT_SECONDS: i64 = 30;
 
 /// Default Coordinator that routes stable Agent bindings to registered Harnesses.
 pub struct CoordinatorImpl {
-    registry: AgentRegistry,
+    registry: WorkerRegistry,
     agent_router: AgentRouter,
     session_store: Arc<dyn SessionStore>,
     node_store: Arc<dyn AgentNodeStore>,
@@ -34,7 +35,7 @@ impl CoordinatorImpl {
         session_store: Arc<dyn SessionStore>,
         node_store: Arc<dyn AgentNodeStore>,
     ) -> Self {
-        let registry = AgentRegistry::new();
+        let registry = WorkerRegistry::new();
         let agent_router = AgentRouter::new(router, registry.clone());
         Self {
             registry,
@@ -44,50 +45,16 @@ impl CoordinatorImpl {
         }
     }
 
-    /// Register one already-constructed Harness at application composition.
-    pub async fn register_agent(
+    /// Register one Worker endpoint and its lightweight Agent deployment hints.
+    pub async fn register_worker(
         &self,
         node_id: String,
-        agent_id: String,
-        harness: Arc<dyn AgentHarness>,
-    ) -> TalosResult<()> {
-        self.registry.register(node_id, agent_id, harness).await
-    }
-
-    /// Publish a fresh remote lease for one deployment. Re-registration
-    /// replaces only the same node/deployment key.
-    pub async fn replace_remote_agent(
-        &self,
-        node_id: String,
-        agent_id: String,
-        harness: Arc<dyn AgentHarness>,
-    ) -> TalosResult<()> {
-        self.registry.replace(node_id, agent_id, harness).await
-    }
-
-    /// Publish the environment alongside this node's existing deployment handles.
-    pub async fn register_environment(
-        &self,
-        node_id: String,
+        harness_factory: WorkerHarnessFactory,
         environment: Arc<dyn agent_protocol::WorkerEnvironment>,
-    ) {
-        self.registry
-            .register_environment(node_id, environment)
-            .await;
-    }
-
-    /// Replace one remote Computer's complete deployment and environment publication.
-    /// Supply the complete deployment snapshot. Repeated deployment ids use the last
-    /// harness, matching consecutive `replace_remote_agent` calls. Both indexes change
-    /// after their local locks are acquired; no I/O is performed.
-    pub async fn replace_remote_node(
-        &self,
-        node_id: String,
-        agents: Vec<(String, Arc<dyn AgentHarness>)>,
-        environment: Arc<dyn agent_protocol::WorkerEnvironment>,
+        deployments: Vec<agent_protocol::Deployment>,
     ) -> TalosResult<()> {
         self.registry
-            .replace_node(node_id, agents, environment)
+            .register_worker(node_id, harness_factory, Some(environment), deployments)
             .await
     }
 
@@ -97,12 +64,12 @@ impl CoordinatorImpl {
         }
     }
 
-    async fn harness(
+    async fn session_node(
         &self,
         agent_id: &str,
         session_id: &str,
         user_id: Option<&str>,
-    ) -> TalosResult<Arc<dyn AgentHarness>> {
+    ) -> TalosResult<String> {
         if agent_id.trim().is_empty() {
             return Err(TalosError::internal("Agent binding cannot be empty"));
         }
@@ -144,16 +111,40 @@ impl CoordinatorImpl {
                 return Err(remote_unavailable());
             }
         }
-        match self.registry.get(&record.execution_node_id, agent_id).await {
+        Ok(record.execution_node_id)
+    }
+
+    async fn harness(
+        &self,
+        agent_id: &str,
+        session_id: &str,
+        user_id: Option<&str>,
+    ) -> TalosResult<Arc<dyn AgentHarness>> {
+        let node_id = self.session_node(agent_id, session_id, user_id).await?;
+        match self.registry.get(&node_id, agent_id).await {
             Ok(harness) => Ok(harness),
             Err(error)
-                if record.execution_node_id != EMBEDDED_NODE_ID
+                if node_id != EMBEDDED_NODE_ID
                     && error.is_code(talos_error::ErrorCode::ResourceNotFound) =>
             {
                 Err(remote_unavailable())
             }
             Err(error) => Err(error),
         }
+    }
+
+    async fn session_environment(
+        &self,
+        context: &AgentSessionContext,
+    ) -> TalosResult<Arc<dyn agent_protocol::WorkerEnvironment>> {
+        let node_id = self
+            .session_node(
+                &context.agent_id,
+                &context.session_id,
+                Some(&context.workspace.user_id),
+            )
+            .await?;
+        self.registry.environment(&node_id).await
     }
 
     async fn validate_environment_node(&self, node_id: &str, user_id: &str) -> TalosResult<()> {
@@ -203,19 +194,32 @@ fn remote_unavailable() -> TalosError {
 
 #[async_trait]
 impl AgentCoordinator for CoordinatorImpl {
+    async fn read_execution_payload(
+        &self,
+        params: agent_protocol::AgentExecutionPayloadParams,
+    ) -> TalosResult<agent_protocol::AgentExecutionPayloadResult> {
+        self.session_environment(&params.session)
+            .await?
+            .read_execution_payload(params)
+            .await
+    }
     async fn read_session_events(
         &self,
         params: agent_protocol::AgentSessionEventsParams,
     ) -> TalosResult<agent_protocol::AgentSessionEventsResult> {
-        let harness = self.session_harness(&params.session).await?;
-        harness.read_session_events(params).await
+        self.session_environment(&params.session)
+            .await?
+            .read_session_events(params)
+            .await
     }
     async fn read_session_execution_state(
         &self,
         session: AgentSessionContext,
     ) -> TalosResult<Option<agent_protocol::SessionExecutionState>> {
-        let harness = self.session_harness(&session).await?;
-        harness.read_session_execution_state(session).await
+        self.session_environment(&session)
+            .await?
+            .read_session_execution_state(session)
+            .await
     }
 
     async fn worker_environment(
@@ -225,6 +229,30 @@ impl AgentCoordinator for CoordinatorImpl {
     ) -> TalosResult<Arc<dyn agent_protocol::WorkerEnvironment>> {
         self.validate_environment_node(node_id, user_id).await?;
         self.registry.environment(node_id).await
+    }
+
+    async fn refresh_worker_inventory(
+        &self,
+        node_id: &str,
+        context: agent_protocol::WorkerEnvironmentContext,
+    ) -> TalosResult<Vec<agent_protocol::AgentDefinitionObservation>> {
+        let environment = self.registry.environment(node_id).await?;
+        let inventory = environment
+            .list_agent_definitions(context, agent_protocol::AgentDefinitionListParams {})
+            .await?
+            .data;
+        self.registry
+            .update_deployments(
+                node_id,
+                inventory
+                    .iter()
+                    .map(|definition| agent_protocol::Deployment {
+                        agent_id: definition.agent_id.clone(),
+                    })
+                    .collect(),
+            )
+            .await?;
+        Ok(inventory)
     }
 
     async fn session_harness(
@@ -243,17 +271,6 @@ impl AgentCoordinator for CoordinatorImpl {
         self.agent_router.resolve_agent(params).await
     }
 
-    async fn ensure_agent(&self, agent_id: &str) -> TalosResult<()> {
-        if self.registry.contains_agent(agent_id).await {
-            Ok(())
-        } else {
-            Err(TalosError::new(
-                talos_error::ErrorCode::ResourceNotFound,
-                agent_id.to_string(),
-            ))
-        }
-    }
-
     async fn select_execution_node(
         &self,
         agent_id: &str,
@@ -262,30 +279,12 @@ impl AgentCoordinator for CoordinatorImpl {
     ) -> TalosResult<String> {
         if let Some(node_id) = preferred_node_id {
             self.validate_environment_node(node_id, user_id).await?;
-            self.registry
-                .get(node_id, agent_id)
-                .await
-                .map_err(|error| {
-                    if error.is_code(talos_error::ErrorCode::ResourceNotFound) {
-                        TalosError::new(
-                            talos_error::ErrorCode::InvalidRequest,
-                            "Selected Agent is not deployed on the requested Worker",
-                        )
-                    } else {
-                        error
-                    }
-                })?;
             return Ok(node_id.to_owned());
         }
         let mut nodes = self.registry.nodes_for_agent(agent_id).await;
-        if preferred_node_id.is_none() {
-            nodes.sort_by_key(|node_id| node_id == EMBEDDED_NODE_ID);
-        }
+        nodes.sort_by_key(|node_id| node_id == EMBEDDED_NODE_ID);
         let now = chrono::Utc::now().timestamp();
         for node_id in nodes {
-            if preferred_node_id.is_some_and(|preferred| preferred != node_id) {
-                continue;
-            }
             let Some(node) = self.node_store.get(&node_id).await? else {
                 continue;
             };
@@ -380,22 +379,6 @@ impl AgentCoordinator for CoordinatorImpl {
             .await?;
         harness.close_session(params, expected_history_cursor).await
     }
-
-    async fn shutdown(&self, timeout: Duration) -> TalosResult<()> {
-        let deadline = Instant::now() + timeout;
-        for harness in self.registry.owned_harnesses().await {
-            let remaining = deadline
-                .checked_duration_since(Instant::now())
-                .ok_or_else(|| {
-                    TalosError::new(
-                        talos_error::ErrorCode::Timeout,
-                        "Agent Coordinator shutdown timed out",
-                    )
-                })?;
-            harness.shutdown(remaining).await?;
-        }
-        Ok(())
-    }
 }
 
 fn node_has_recent_heartbeat(node: &talos_store::node::NodeRecord, now: i64) -> bool {
@@ -415,7 +398,7 @@ mod affinity_tests {
     use talos_store::session::{DatabaseSessionStore, MockSessionStore};
 
     use super::*;
-    use crate::test_support::TestHarness;
+    use crate::test_support::{harness_factory, TestHarness};
 
     #[tokio::test]
     async fn pinned_session_does_not_fall_back_when_its_remote_node_disappears() {
@@ -486,11 +469,27 @@ mod affinity_tests {
         let embedded: Arc<dyn AgentHarness> = Arc::new(TestHarness);
         let remote: Arc<dyn AgentHarness> = Arc::new(TestHarness);
         coordinator
-            .register_agent("embedded".into(), "default".into(), embedded)
+            .registry
+            .register_worker(
+                "embedded".into(),
+                harness_factory(embedded.clone()),
+                None,
+                vec![agent_protocol::Deployment {
+                    agent_id: "default".into(),
+                }],
+            )
             .await
             .unwrap();
         coordinator
-            .register_agent("z-laptop".into(), "default".into(), remote.clone())
+            .registry
+            .register_worker(
+                "z-laptop".into(),
+                harness_factory(remote.clone()),
+                None,
+                vec![agent_protocol::Deployment {
+                    agent_id: "default".into(),
+                }],
+            )
             .await
             .unwrap();
         assert_eq!(
@@ -512,18 +511,46 @@ mod affinity_tests {
             .await
             .is_err());
         coordinator
-            .register_agent(
-                "embedded".into(),
-                "only-embedded".into(),
-                Arc::new(TestHarness),
+            .registry
+            .update_deployments(
+                "embedded",
+                vec![
+                    agent_protocol::Deployment {
+                        agent_id: "default".into(),
+                    },
+                    agent_protocol::Deployment {
+                        agent_id: "only-embedded".into(),
+                    },
+                ],
             )
             .await
             .unwrap();
-        assert!(coordinator
-            .select_execution_node("only-embedded", "user-1", Some("z-laptop"))
+        assert_eq!(
+            coordinator
+                .select_execution_node("only-embedded", "user-1", Some("z-laptop"))
+                .await
+                .unwrap(),
+            "z-laptop"
+        );
+        assert!(Arc::ptr_eq(
+            &coordinator
+                .harness("default", "session-1", Some("user-1"))
+                .await
+                .unwrap(),
+            &remote
+        ));
+        coordinator
+            .registry
+            .update_deployments("z-laptop", Vec::new())
             .await
-            .unwrap_err()
-            .is_code(talos_error::ErrorCode::InvalidRequest));
+            .unwrap();
+        assert_eq!(
+            coordinator
+                .select_execution_node("default", "user-1", Some("z-laptop"))
+                .await
+                .unwrap(),
+            "z-laptop"
+        );
         assert!(Arc::ptr_eq(
             &coordinator
                 .harness("default", "session-1", Some("user-1"))

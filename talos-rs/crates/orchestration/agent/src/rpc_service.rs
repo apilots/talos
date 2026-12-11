@@ -37,18 +37,17 @@ impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
         let request = request.into_inner();
         let result = async {
             let params = request.params.ok_or_else(invalid_request)?;
-            let session = self.state_context(request.auth, params.session)?;
+            let session = self.history_context(request.auth, params.session)?;
             self.coordinator_id(request.caller.as_ref(), &session)?;
             let identity = harness_pb::decode_turn_ref(params.identity)?;
-            self.harness(&session.agent_id)?
-                .read_execution_payload(agent_protocol::AgentExecutionPayloadParams {
-                    session,
-                    identity,
-                    payload_id: params.payload_id,
-                    offset: params.offset,
-                    limit: params.limit as usize,
-                })
-                .await
+            self.history_payload(agent_protocol::AgentExecutionPayloadParams {
+                session,
+                identity,
+                payload_id: params.payload_id,
+                offset: params.offset,
+                limit: params.limit as usize,
+            })
+            .await
         }
         .await;
         Ok(Response::new(pb::ReadExecutionPayloadResponse {
@@ -70,19 +69,18 @@ impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
     ) -> Result<Response<pb::ReadSessionEventsResponse>, Status> {
         let request = request.into_inner();
         let result = async {
-            let session = self.state_context(request.auth, request.params)?;
+            let session = self.history_context(request.auth, request.params)?;
             self.coordinator_id(request.caller.as_ref(), &session)?;
-            self.harness(&session.agent_id)?
-                .read_session_events(agent_protocol::AgentSessionEventsParams {
-                    session,
-                    after_cursor: request
-                        .after_cursor
-                        .map(agent_protocol::execution_events_pb::decode_cursor)
-                        .transpose()?,
-                    limit: request.limit as usize,
-                })
-                .await
-                .and_then(agent_protocol::execution_events_pb::encode_page)
+            self.history_events(agent_protocol::AgentSessionEventsParams {
+                session,
+                after_cursor: request
+                    .after_cursor
+                    .map(agent_protocol::execution_events_pb::decode_cursor)
+                    .transpose()?,
+                limit: request.limit as usize,
+            })
+            .await
+            .and_then(agent_protocol::execution_events_pb::encode_page)
         }
         .await;
         Ok(Response::new(pb::ReadSessionEventsResponse {

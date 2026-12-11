@@ -80,9 +80,9 @@ describe("Computer routing through both client transports", () => {
     await client.memory.get({ date: "2026-10-11", ...target });
     await client.memory.getEntry({ memoryId: "memory-1", ...target });
     await client.skills.refresh(target);
-    await client.workspaceDocs.list(target);
-    await client.workspaceDocs.get("soul", target);
-    await client.workspaceDocs.put("soul", { content: "worker document", base_version: { mode: "must_not_exist" } }, target);
+    await client.workspaceDocs.list({ ...target, agentId: "reviewer" });
+    await client.workspaceDocs.get("soul", { ...target, agentId: "reviewer" });
+    await client.workspaceDocs.put("soul", { content: "worker document", base_version: { mode: "must_not_exist" } }, { ...target, agentId: "reviewer" });
     expect(request.mock.calls.map(([url]) => url)).toEqual([
       "http://localhost:8080/v1/config/llm?nodeId=worker-b",
       "http://localhost:8080/v1/config/reload?nodeId=worker-b",
@@ -90,9 +90,9 @@ describe("Computer routing through both client transports", () => {
       "http://localhost:8080/v1/memory/files/2026-10-11?nodeId=worker-b",
       "http://localhost:8080/v1/memory/entries/memory-1?nodeId=worker-b",
       "http://localhost:8080/v1/skills/refresh?nodeId=worker-b",
-      "http://localhost:8080/v1/workspace/docs?nodeId=worker-b",
-      "http://localhost:8080/v1/workspace/docs/soul?nodeId=worker-b",
-      "http://localhost:8080/v1/workspace/docs/soul?nodeId=worker-b",
+      "http://localhost:8080/v1/workspace/docs?nodeId=worker-b&agentId=reviewer",
+      "http://localhost:8080/v1/workspace/docs/soul?nodeId=worker-b&agentId=reviewer",
+      "http://localhost:8080/v1/workspace/docs/soul?nodeId=worker-b&agentId=reviewer",
     ]);
   });
 
@@ -145,7 +145,7 @@ describe("Computer routing through both client transports", () => {
   it("passes Computer routing through document JSON-RPC without changing content/version", async () => {
     const transport = new RecordingTransport();
     const client = new AppServerClient(transport);
-    const target = { nodeId: "worker-b" };
+    const target = { nodeId: "worker-b", agentId: "reviewer" };
     await client.configGet("llm", target);
     await client.configReload(target);
     await client.readMemoryFile({ date: "2026-10-11", ...target });

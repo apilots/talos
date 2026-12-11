@@ -5,11 +5,12 @@ use agent_protocol::{
     NodeHealth, NodeMode, NodeStatus, WorkerEnvironment, WorkerEnvironmentContext,
 };
 use talos_config::Config;
-use talos_service::{automation::goal_loop::AutomationSkillResolver, PluginManagerService};
+use talos_service::automation::goal_loop::AutomationSkillResolver;
 use talos_store::node::{
     CreateNodeParams, HeartbeatNodeParams, LeaseCheck, RegisterNodeParams, SetNodeStatusParams,
 };
 use talos_types::{AutomationMode, SkillScope, SkillSelector, SkillsListRequest};
+use talos_worker::manager::plugins::PluginManagerService;
 
 struct ResolverFixture {
     _home: tempfile::TempDir,
@@ -17,7 +18,7 @@ struct ResolverFixture {
     sessions: Arc<DatabaseSessionStore>,
     storage: Arc<SqliteStorage>,
     coordinator: Arc<CoordinatorImpl>,
-    environment: Arc<talos_service::WorkerEnvironmentService>,
+    environment: Arc<talos_worker::manager::Manager>,
     resolver: ApplicationAutomationSkillResolver,
     session: SessionRecord,
 }
@@ -110,7 +111,7 @@ impl ResolverFixture {
             ));
         assert!(config.gateway.auth);
         let environment = Arc::new(
-            talos_service::WorkerEnvironmentService::new(
+            talos_worker::manager::Manager::new(
                 Arc::new(std::sync::RwLock::new(config)),
                 Some(home.path().into()),
             )
@@ -121,14 +122,27 @@ impl ResolverFixture {
             sessions.clone(),
             nodes.clone(),
         ));
+        let unavailable: talos_coordinator::WorkerHarnessFactory = Arc::new(|_| {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Test Worker has no execution Harness.",
+            ))
+        });
         // An available local environment is an explicit no-fallback decoy.
         coordinator
-            .register_environment("embedded".into(), environment.clone())
-            .await;
+            .register_worker(
+                "embedded".into(),
+                unavailable.clone(),
+                environment.clone(),
+                vec![],
+            )
+            .await
+            .unwrap();
         if publish_remote {
             coordinator
-                .register_environment("laptop-1".into(), environment.clone())
-                .await;
+                .register_worker("laptop-1".into(), unavailable, environment.clone(), vec![])
+                .await
+                .unwrap();
         }
         let mut session = session_record();
         session.workspace_id = "saved".into();

@@ -40,6 +40,46 @@ fn resolves_anonymous_as_a_regular_persistent_user_scope() {
 }
 
 #[test]
+fn personal_agent_binds_complete_workspace_below_the_user_container() {
+    let config = crate::Config::default().with_runtime_paths(paths());
+
+    assert_eq!(
+        config
+            .resolve_scoped_agent_workspace(
+                DEFAULT_WORKSPACE_ID,
+                "alice",
+                "reviewer",
+                crate::AgentWorkspaceScope::Agent,
+            )
+            .unwrap(),
+        EffectiveWorkspace {
+            workspace_id: DEFAULT_WORKSPACE_ID.into(),
+            user_id: "alice".into(),
+            root: PathBuf::from("/tmp/talos-home/workspace-talos/alice/agents/reviewer"),
+        }
+    );
+}
+
+#[test]
+fn existing_default_agent_retains_the_user_workspace_binding() {
+    let config = crate::Config::default().with_runtime_paths(paths());
+
+    assert_eq!(
+        config
+            .resolve_scoped_agent_workspace(
+                DEFAULT_WORKSPACE_ID,
+                "alice",
+                "default",
+                crate::AgentWorkspaceScope::User,
+            )
+            .unwrap(),
+        config
+            .resolve_workspace(DEFAULT_WORKSPACE_ID, "alice")
+            .unwrap()
+    );
+}
+
+#[test]
 fn resolves_non_default_configured_workspace() {
     let config = WorkspaceConfig {
         default_workspace_id: "team".to_string(),

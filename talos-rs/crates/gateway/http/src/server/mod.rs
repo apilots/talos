@@ -6,6 +6,7 @@ mod automation;
 mod computers;
 mod errors;
 
+mod agents;
 mod desktop;
 #[cfg(test)]
 #[path = "error_contract_tests.rs"]
@@ -236,6 +237,7 @@ impl HttpServer {
             )
             .route("/v1/git/checkout/read", post(fs::read_git_checkout_handler))
             .merge(computers::routes())
+            .merge(agents::routes())
             .merge(worker_runtime::routes())
             .route(
                 "/v1/trajectory/capabilities",

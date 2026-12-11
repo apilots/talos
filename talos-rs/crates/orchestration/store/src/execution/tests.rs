@@ -10,6 +10,7 @@ use talos_agent_api::{
 
 fn session() -> AgentSessionContext {
     AgentSessionContext {
+        definition: None,
         agent_id: "agent".into(),
         session_id: "session".into(),
         workspace: talos_config::EffectiveWorkspace {
@@ -65,6 +66,27 @@ async fn admit(store: &WorkerExecutionStore) {
         )
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn interrupted_turn_uses_the_worker_binding_for_a_remote_history_request() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        .await
+        .unwrap();
+    admit(&store).await;
+    let mut request = session();
+    request.workspace.root.clear();
+    let turn = AgentTurnRef::new("session", "turn");
+    assert!(store
+        .recover_interrupted_turn(&request, &turn, 0)
+        .await
+        .unwrap());
+    let state = store.execution_state(&session()).await.unwrap().unwrap();
+    assert_eq!(
+        state.history_cursor.completed_turn_id.as_deref(),
+        Some("turn")
+    );
 }
 
 #[tokio::test]

@@ -3,15 +3,17 @@ import { useEffect, useState } from "react";
 import { Save } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { formatWorkspaceDocDate, useWorkspaceDocsPage } from "@/features/workspace-docs";
+
 import { Button } from "@/shared/ui/Button";
 import { Textarea } from "@/shared/ui/Input";
 import { Panel } from "@/shared/ui/Panel";
 import {
+  formatWorkspaceDocDate,
+  useWorkspaceDocsPage,
   EditorModeSwitch,
   MarkdownPreview,
   type EditorMode,
-} from "../AgentWorkspaceEditorPrimitives";
+} from "@/features/workspace-docs";
 
 interface AgentWorkspaceInstructionsPanelProps {
   canEdit: boolean;
@@ -50,7 +52,6 @@ export function AgentWorkspaceInstructionsPanel({
               type="button"
             >
               <div className="font-medium">{workspaceDocs.docLabels[kind]}</div>
-              <div className="mt-1 text-xs text-muted">{kind}</div>
             </button>
           ))}
         </div>
@@ -101,7 +102,7 @@ export function AgentWorkspaceInstructionsPanel({
             value={workspaceDocs.docDraft}
           />
         ) : (
-          <MarkdownPreview emptyText={t("workspaceDocs:emptyPreview")} text={workspaceDocs.selectedDetail.content} />
+          <MarkdownPreview emptyText={t("workspaceDocs:emptyPreview")} text={workspaceDocs.docDraft} />
         )}
         {workspaceDocs.saveError ? (
           <div className="mt-3 rounded-[var(--radius-control)] border border-danger/20 bg-danger/5 px-3 py-2 text-sm text-danger">

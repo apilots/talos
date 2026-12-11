@@ -36,6 +36,7 @@ export interface MessageQueueController {
 }
 
 export interface ChatComposerProps {
+  placeholder?: string;
   nodeId?: string;
   draft: string;
   initialFileIds?: string[];

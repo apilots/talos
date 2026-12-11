@@ -18,7 +18,7 @@ mod transcript;
 
 pub use artifacts::FileKernelSessionArtifactStore;
 pub use config::normalize_kernel_config;
-pub use dream_memory::{KernelDreamMemoryParams, KernelDreamMemoryResult};
+pub use dream_memory::{KernelDreamMemoryResult, MemoryModel};
 pub use history::KernelSessionPromptContextSource;
 pub use provider::{
     KernelAgentProvider, KernelAgentProviderParams, KernelAgentSession, KernelExecutionResources,

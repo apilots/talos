@@ -8,8 +8,10 @@ export const productQueries = new QueryClient({
 });
 
 export const managedWorkerKey = (scope: string) => ["talos", scope, "managed-worker"] as const;
-export const sessionDetailKey = (scope: string, id: string, computerId = sessionRouteComputer(id)) =>
-  computerId ? ["talos", scope, "session", id, computerId] as const : ["talos", scope, "session", id] as const;
+export const sessionDetailKey = (scope: string, id: string, computerId = sessionRouteComputer(id), includeAgentIdentity = false) => {
+  const key = computerId ? ["talos", scope, "session", id, computerId] as const : ["talos", scope, "session", id] as const;
+  return includeAgentIdentity ? [...key, { includeAgentIdentity: true }] as const : key;
+};
 
 export const sessionCheckoutKey = (scope: string, sessionId?: string) =>
   ["talos", scope, "git-checkout", "session", sessionId] as const;

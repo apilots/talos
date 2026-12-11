@@ -256,7 +256,8 @@ fn build_agent(
     let provider_router: Arc<dyn LlmProviderRouter> = Arc::new(StaticProviderRouter {
         provider: Arc::new(TwoRoundProvider::default()),
     });
-    let user_workspace_memory = Arc::new(talos_service::UserWorkspaceMemoryService::new());
+    let user_workspace_memory =
+        Arc::new(talos_worker::workspace::UserWorkspaceMemoryService::new());
     let history = Arc::new(FreshWorkerHistory(journal.clone()));
     let provider = KernelAgentProvider::new(KernelAgentProviderParams {
         agent_id: AGENT_ID.to_string(),
@@ -275,7 +276,7 @@ fn build_agent(
         rich_input: vec![AgentUserContentKind::File],
     })
     .expect("integration Provider should build");
-    create_agent_harness(AGENT_ID.to_string(), provider, journal)
+    create_agent_harness(AGENT_ID.to_string(), provider, journal, Default::default())
 }
 
 #[tokio::test]
@@ -319,6 +320,7 @@ async fn multi_round_usage_persists_the_last_request_context_through_session_get
             &actor,
             super::request_source(),
             StartTurnRequest {
+                agent_id: None,
                 git_placement: None,
                 node_id: None,
                 session_id: SESSION_ID.to_string(),
@@ -425,11 +427,27 @@ async fn multi_round_usage_persists_the_last_request_context_through_session_get
             &actor,
             SessionGetRequest {
                 session_id: SESSION_ID.to_string(),
+                include_agent_identity: false,
             },
         )
         .await
         .expect("completed session should be readable")
         .session;
+    assert_eq!(session.agent_id, None);
+    let with_identity = gateway
+        .get_session(
+            &actor,
+            SessionGetRequest {
+                session_id: SESSION_ID.to_string(),
+                include_agent_identity: true,
+            },
+        )
+        .await
+        .unwrap()
+        .session;
+    let mut expected_with_identity = session.clone();
+    expected_with_identity.agent_id = Some(AGENT_ID.into());
+    assert_eq!(with_identity, expected_with_identity);
     assert_eq!(session.usage.tokens.total_tokens, 180);
     let context = session
         .usage

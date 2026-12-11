@@ -38,17 +38,19 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
     let coordinator = with_worker_environment(
         Arc::new(NoopAgentCoordinator),
         Arc::new(
-            crate::WorkerEnvironmentService::new(config.clone(), Some(home.path().into()))
-                .with_worktrees(Arc::new(crate::WorkerWorktreeService::new(
-                    Arc::new(
-                        talos_store::execution::WorkerExecutionStore::open(
-                            &home.path().join("worker.sqlite"),
-                        )
-                        .await
-                        .unwrap(),
+            talos_worker::manager::Manager::new(config.clone(), Some(home.path().into()))
+                .with_worktrees(Arc::new(
+                    talos_worker::workspace::WorkerWorktreeService::new(
+                        Arc::new(
+                            talos_store::execution::WorkerExecutionStore::open(
+                                &home.path().join("worker.sqlite"),
+                            )
+                            .await
+                            .unwrap(),
+                        ),
+                        home.path().into(),
                     ),
-                    home.path().into(),
-                ))),
+                )),
         ),
     );
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());

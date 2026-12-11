@@ -8,6 +8,7 @@ description = "Talos built-in Agent Provider adapter for Agent Kernel"
 repository.workspace = true
 
 [dependencies]
+agent-protocol = { workspace = true }
 talos-logging = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }
@@ -29,7 +30,6 @@ tokio = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
-agent-protocol = { workspace = true }
 talos-store = { workspace = true }
 tempfile = "3.8"
 

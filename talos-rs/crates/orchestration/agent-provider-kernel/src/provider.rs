@@ -86,6 +86,7 @@ pub struct KernelAgentProvider {
     resource_resolver: Option<KernelResourceResolver>,
     pub(crate) tool_executor: Arc<dyn ToolExecutorPort>,
     capabilities: AgentCapabilities,
+    pub(crate) memory_model: Option<crate::dream_memory::MemoryModel>,
 }
 
 impl KernelAgentProvider {
@@ -122,6 +123,7 @@ impl KernelAgentProvider {
             user_workspace_memory_reader: params.user_workspace_memory_reader,
             attachment_reader: params.attachment_reader,
             capabilities,
+            memory_model: None,
         })
     }
 
@@ -153,6 +155,13 @@ impl KernelAgentProvider {
         Ok(provider)
     }
 
+    /// Bind the Worker's configured auxiliary model without exposing it to Harness.
+    #[must_use]
+    pub fn with_memory_model(mut self, model: crate::dream_memory::MemoryModel) -> Self {
+        self.memory_model = Some(model);
+        self
+    }
+
     /// Publishes a validated node-local configuration between invocations.
     /// The Worker must hold its execution write gate across preparation and publication.
     /// Existing Session handles share this configuration; no Session history is replaced.
@@ -175,9 +184,29 @@ impl KernelAgentProvider {
             context.workspace.root.clone(),
             context.session_id.clone(),
         ));
+        let (mut name, description) = context
+            .definition
+            .as_ref()
+            .map(|definition| (definition.name.clone(), definition.description.clone()))
+            .unwrap_or_else(|| (self.name.clone(), self.description.clone()));
+        if context
+            .definition
+            .as_ref()
+            .is_some_and(|definition| definition.conversation_session_id.is_some())
+        {
+            if let Some(current_name) = &self
+                .base_kernel_config
+                .read()
+                .expect("Kernel config lock")
+                .prompt
+                .agent_name
+            {
+                name = current_name.clone();
+            }
+        }
         let kernel = AgentKernel::new(AgentKernelDependencies {
-            agent_name: self.name.clone(),
-            agent_description: self.description.clone(),
+            agent_name: name,
+            agent_description: description,
             llm_provider_router: self.llm_provider_router.clone(),
             tool_definition_provider: self.tool_registry.clone(),
             tool_executor: self.tool_executor.clone(),
@@ -211,6 +240,9 @@ impl KernelAgentProvider {
             .read()
             .expect("Kernel config lock poisoned")
             .clone();
+        if let Some(definition) = &context.session.definition {
+            if definition.conversation_session_id.is_none() {}
+        }
         config.workspace_dir = context
             .session
             .workspace
@@ -268,6 +300,28 @@ impl AgentProvider for KernelAgentProvider {
         _control: AgentOperationControl,
     ) -> AgentResult<Self::Session> {
         self.build_session(context)
+    }
+
+    async fn form_dream_memory(
+        &self,
+        session: AgentSessionContext,
+        observe: talos_agent::MemoryUsageObserver,
+        _control: AgentOperationControl,
+    ) -> AgentResult<Option<u64>> {
+        let model = self.memory_model.clone().ok_or_else(|| {
+            TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Dream Memory model is not configured for this Provider.",
+            )
+        })?;
+        let result = self
+            .form_session_dream_memory(session, move |messages| async move {
+                let (response, usage) = model(messages).await?;
+                observe(usage).await?;
+                Ok(response)
+            })
+            .await?;
+        Ok(result.covers_until_seq)
     }
 
     async fn shutdown(&self, _control: AgentOperationControl) -> AgentResult<()> {

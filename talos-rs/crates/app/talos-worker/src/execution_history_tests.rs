@@ -158,6 +158,7 @@ pub(crate) async fn admit_turn(
 }
 pub(crate) fn scope() -> AgentSessionContext {
     AgentSessionContext {
+        definition: None,
         agent_id: "agent-1".into(),
         session_id: "session-1".into(),
         workspace: talos_config::EffectiveWorkspace {

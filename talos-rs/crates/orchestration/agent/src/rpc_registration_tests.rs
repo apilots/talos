@@ -68,6 +68,7 @@ async fn waiting_turn_marker_prevents_registration_deletion_after_worker_restart
     let home = tempfile::tempdir().unwrap();
     let adapter = adapter(home.path());
     let context = agent_protocol::AgentSessionContext {
+        definition: None,
         agent_id: "default".into(),
         session_id: "waiting".into(),
         workspace: talos_config::EffectiveWorkspace {

@@ -61,7 +61,7 @@ async fn waiting_turn_rejects_new_work_and_allows_a_peer_to_resume() {
             FakeProvider::new(FakeMode::Waiting),
             store.clone(),
         ));
-        let harness = Arc::new(crate::LocalExecutionHarness::new(inner, store.clone()));
+        let harness = inner;
         let adapter = AgentHarnessRpcAdapter::new(
             "embedded".into(),
             config.clone(),

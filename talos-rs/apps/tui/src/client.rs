@@ -344,6 +344,7 @@ impl<C: SdkRequestSource> GatewayClient for C {
             client.client(),
             SessionGetRequest {
                 session_id: session_id.to_string(),
+                include_agent_identity: false,
             },
         )
         .await

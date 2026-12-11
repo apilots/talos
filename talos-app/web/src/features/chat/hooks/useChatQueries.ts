@@ -90,12 +90,12 @@ export function useProjectsView(nodeId?: string) {
   };
 }
 
-export function useSessionQuery(sessionId: string, enabled = true) {
+export function useSessionQuery(sessionId: string, enabled = true, { includeAgentIdentity }: { includeAgentIdentity?: boolean } = {}) {
   const connectionKey = useConnectionKey();
   const computerId = sessionRouteComputer(sessionId);
   return useQuery({
-    queryKey: chatKeys.session(connectionKey, sessionId, computerId),
-    queryFn: () => getSession(sessionId, computerId),
+    queryKey: chatKeys.session(connectionKey, sessionId, computerId, includeAgentIdentity),
+    queryFn: () => getSession(sessionId, computerId, { includeAgentIdentity }),
     select: detail => detail.session,
     enabled: Boolean(sessionId) && enabled,
   });
@@ -114,17 +114,18 @@ export function useActiveTurnQuery(sessionId: string, enabled = true) {
   });
 }
 
-export function useCreateProjectMutation() {
-  const connectionKey = useEnvironmentKey();
+export function useCreateProjectMutation(computerId?: string) {
   const scope = useProductScope();
-  const nodeId = useSelectedComputerId();
+  const selectedNodeId = useSelectedComputerId();
+  const nodeId = computerId ?? selectedNodeId;
+  const connectionKey = JSON.stringify([scope, nodeId]);
   const queryClient = useQueryClient();
   const setActiveProjectId = useAppStore((state) => state.setActiveProjectId);
   return useMutation({
-    mutationFn: createProject,
+    mutationFn: (input: Parameters<typeof createProject>[0]) => createProject(input, nodeId),
     onSuccess: async (project) => {
       const state = useAppStore.getState();
-      if (connectionScope(state.connection) === scope && state.selectedComputers[scope] === nodeId && state.activeProjectId === normalizeProjects()[0].id) setActiveProjectId(project.id);
+      if (computerId === undefined && connectionScope(state.connection) === scope && state.selectedComputers[scope] === nodeId && state.activeProjectId === normalizeProjects()[0].id) setActiveProjectId(project.id);
       queryClient.setQueryData<ProjectView[]>(chatKeys.projects(connectionKey), (current) =>
         normalizeProjects([...(current ?? []), project]),
       );

@@ -82,13 +82,18 @@ impl WorkerExecutionStore {
         .await
         .map_err(database_error)?;
         if let Some((binding, _)) = row {
-            if decode::<AgentSessionContext>(&binding)? != *context
+            // History requests carry identity. The Worker owns the root and definition.
+            let saved: AgentSessionContext = decode(&binding)?;
+            if saved.session_id != context.session_id
                 || context.session_id != identity.session_id
+                || saved.agent_id != context.agent_id
+                || saved.workspace.user_id != context.workspace.user_id
+                || saved.workspace.workspace_id != context.workspace.workspace_id
             {
                 return Err(conflict());
             }
             let checkpoint = self.checkpoint(identity).await?.ok_or_else(conflict)?;
-            self.fail_interrupted(context, identity.clone(), checkpoint)
+            self.fail_interrupted(&saved, identity.clone(), checkpoint)
                 .await?;
             return Ok(true);
         }

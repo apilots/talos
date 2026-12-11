@@ -149,7 +149,7 @@ impl LlmProvider for TextProvider {
                 .await
                 .unwrap();
             let (chunk, chunk_count) = if stream_call == 0 {
-                ("x", 1_024)
+                ("x", 300)
             } else {
                 ("provider answer", 1)
             };
@@ -271,7 +271,8 @@ async fn kernel_provider_keeps_streaming_while_live_input_waits_for_a_safe_bound
         .await
         .unwrap(),
     );
-    let harness = create_agent_harness("agent-1".to_string(), provider, journal);
+    let harness =
+        create_agent_harness("agent-1".to_string(), provider, journal, Default::default());
     let context = context(identity, temp_dir.path());
     let execution = harness
         .start(AgentRunParams {
@@ -411,10 +412,12 @@ async fn kernel_provider_clear_session_deletes_only_private_artifacts() {
             .await
             .unwrap(),
         ),
+        Default::default(),
     );
     harness
         .clear_session(
             AgentSessionContext {
+                definition: None,
                 agent_id: "agent-1".to_string(),
                 session_id: "session-1".to_string(),
                 workspace: workspace(temp_dir.path()),
@@ -526,6 +529,7 @@ fn context(identity: AgentTurnRef, workspace_root: &Path) -> AgentContext {
         tree_identity: talos_types::SessionTreeIdentity::Primary,
         history_cursor: None,
         session: AgentSessionContext {
+            definition: None,
             agent_id: "agent-1".to_string(),
             session_id: identity.session_id,
             workspace: workspace(workspace_root),

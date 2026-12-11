@@ -34,10 +34,12 @@ pub(super) async fn settle_provider_completion(
                     &continuation,
                 )
                 .await?;
-            Ok(AgentRunSettlement::WaitingForInput {
+            let result = AgentRunSettlement::WaitingForInput {
                 event,
                 metrics: pipeline.metrics().await,
-            })
+            };
+            pipeline.persist_settlement(&result).await?;
+            Ok(result)
         }
     }
 }
@@ -91,11 +93,13 @@ async fn finished_settlement(
     event: AgentEvent,
     result: talos_error::TalosResult<()>,
 ) -> AgentResult<AgentRunSettlement> {
-    Ok(AgentRunSettlement::Finished {
+    let result = AgentRunSettlement::Finished {
         event,
         metrics: pipeline.metrics().await,
         result,
-    })
+    };
+    pipeline.persist_settlement(&result).await?;
+    Ok(result)
 }
 
 pub(super) fn cleanup_confirmed(settlement: &Settlement) -> bool {

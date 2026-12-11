@@ -1,4 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useWorkspaceDoc } from "./useWorkspaceDoc";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import type { WorkspaceDocInfo, WorkspaceDocKind } from "@talos/sdk-browser";
 
@@ -39,14 +40,7 @@ export function useWorkspaceDocsPage() {
   const [selectedDocKind, setSelectedDocKind] = useState<WorkspaceDocKind>("memory");
   const [docDraft, setDocDraft] = useState("");
 
-  const docDetailQuery = useQuery({
-    queryKey: ["talos", connectionKey, "workspace-doc", selectedDocKind],
-    queryFn: async () => {
-      const response = await getTalosClient().workspaceDocs.get(selectedDocKind);
-      return response.doc;
-    },
-    refetchOnWindowFocus: false,
-  });
+  const docDetailQuery = useWorkspaceDoc(selectedDocKind);
 
   useEffect(() => {
     setDocDraft(docDetailQuery.data?.content ?? "");
@@ -65,17 +59,17 @@ export function useWorkspaceDocsPage() {
       return response.doc;
     },
     onSuccess: (detail) => {
-      queryClient.setQueryData(["talos", connectionKey, "workspace-doc", detail.kind], detail);
+      queryClient.setQueryData(["talos", connectionKey, "workspace-doc", {}, detail.kind], detail);
     },
   });
 
   const docLabels = useMemo<Record<WorkspaceDocKind, string>>(
     () => ({
-      soul: "SOUL.md",
-      identity: "IDENTITY.md",
-      user: "USER.md",
-      heartbeat: "HEARTBEAT.md",
-      memory: "MEMORY.md",
+      soul: "Soul",
+      identity: "Identity",
+      user: "User",
+      heartbeat: "Heartbeat",
+      memory: "Memory",
     }),
     [],
   );

@@ -1,32 +1,76 @@
 use std::sync::Arc;
 
-use super::AgentRegistry;
-use crate::test_support::TestHarness;
+use talos_agent::AgentHarness;
+
+use super::WorkerRegistry;
+use crate::test_support::{harness_factory, TestHarness};
 
 #[tokio::test]
-async fn registry_rejects_empty_agent_id() {
-    let registry = AgentRegistry::new();
+async fn registry_rejects_empty_worker_id() {
+    let registry = WorkerRegistry::new();
 
     let error = registry
-        .register("embedded".into(), String::new(), Arc::new(TestHarness))
+        .register_worker(
+            String::new(),
+            harness_factory(Arc::new(TestHarness)),
+            None,
+            Vec::new(),
+        )
         .await
-        .expect_err("empty id should fail");
+        .expect_err("empty Worker id should fail");
 
-    assert!(error.to_string().contains("agent_id"));
+    assert!(error.to_string().contains("node_id"));
 }
 
 #[tokio::test]
-async fn registry_rejects_duplicate_agent_id() {
-    let registry = AgentRegistry::new();
-    registry
-        .register("embedded".into(), "mock".to_string(), Arc::new(TestHarness))
-        .await
-        .expect("first registration should succeed");
+async fn registry_rejects_empty_deployment_agent_id() {
+    let registry = WorkerRegistry::new();
 
     let error = registry
-        .register("embedded".into(), "mock".to_string(), Arc::new(TestHarness))
+        .register_worker(
+            "embedded".into(),
+            harness_factory(Arc::new(TestHarness)),
+            None,
+            vec![agent_protocol::Deployment {
+                agent_id: String::new(),
+            }],
+        )
         .await
-        .expect_err("duplicate registration should fail");
+        .expect_err("empty deployment id should fail");
 
-    assert!(error.to_string().contains("already registered"));
+    assert!(error.to_string().contains("deployment agent ids"));
+}
+
+#[tokio::test]
+async fn deployment_refresh_keeps_the_registered_worker_endpoint() {
+    let registry = WorkerRegistry::new();
+    let harness: Arc<dyn AgentHarness> = Arc::new(TestHarness);
+    registry
+        .register_worker(
+            "embedded".into(),
+            harness_factory(harness.clone()),
+            None,
+            vec![agent_protocol::Deployment {
+                agent_id: "default".into(),
+            }],
+        )
+        .await
+        .unwrap();
+
+    registry
+        .update_deployments(
+            "embedded",
+            vec![agent_protocol::Deployment {
+                agent_id: "reviewer".into(),
+            }],
+        )
+        .await
+        .unwrap();
+
+    assert!(!registry.contains_agent("default").await);
+    assert!(registry.contains_agent("reviewer").await);
+    assert!(Arc::ptr_eq(
+        &registry.get("embedded", "unadvertised").await.unwrap(),
+        &harness
+    ));
 }

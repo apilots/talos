@@ -44,7 +44,7 @@ mod application_native_jobs;
 mod desktop_relay;
 #[cfg(feature = "server")]
 pub use agent_node_rpc::{
-    NodeResourceServices, NodeRpcServer, NodeSessionDataRpc, NodeToolImageRpc,
+    NodeResourceServices, NodeRpcServer, NodeSessionDataRpc, NodeToolImageRpc, RemoteNodePublisher,
 };
 mod application_account_refresh;
 mod application_automation;
@@ -129,6 +129,8 @@ pub struct EmbeddedProductServer {
 
 #[derive(Clone)]
 pub struct TalosApplicationRuntime {
+    #[cfg(feature = "server")]
+    pub(crate) remote_publisher: agent_node_rpc::RemoteNodePublisher,
     pub(crate) host: Arc<application_host::ApplicationHost>,
     pub(crate) host_id: String,
     pub(crate) worker: Option<talos_worker::TalosWorker>,

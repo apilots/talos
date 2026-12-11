@@ -96,6 +96,7 @@ impl FileService {
         let records = self
             .store
             .list_files_for_owner(FileListQuery {
+                session_id: request.session_id,
                 owner_user_id: actor.user_id.clone(),
                 scope: request.scope,
                 tags,

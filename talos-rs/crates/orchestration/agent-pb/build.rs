@@ -7,6 +7,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "node.proto",
         "connection.proto",
         "environment.proto",
+        "environment_agents.proto",
         "environment_browser.proto",
         "environment_skills.proto",
         "environment_memory.proto",

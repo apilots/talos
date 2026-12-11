@@ -54,7 +54,7 @@ impl NodeRpcServer {
         config: &AgentNodeControlConfig,
         nodes: AgentNodeService,
         auth_service: Arc<dyn AuthService>,
-        coordinator: Arc<CoordinatorImpl>,
+        remote_publisher: RemoteNodePublisher,
         resources: NodeResourceServices,
     ) -> TalosResult<Self> {
         let NodeResourceServices {
@@ -82,11 +82,6 @@ impl NodeRpcServer {
                 error,
             )
         })?;
-        let remote_publisher = RemoteNodePublisher {
-            coordinator_id: uuid::Uuid::new_v4().to_string(),
-            coordinator,
-            connections: Arc::default(),
-        };
         let subagent_control = NodeSubagentControlRpc::new(session_data.clone(), agent_control);
         let automation_control =
             NodeAutomationControlRpc::new(session_data.clone(), automation_control);
@@ -258,6 +253,22 @@ pub struct RemoteNodePublisher {
 }
 
 impl RemoteNodePublisher {
+    /// Create the publication owner used by a node control listener.
+    pub fn new(coordinator: Arc<CoordinatorImpl>, coordinator_id: String) -> TalosResult<Self> {
+        uuid::Uuid::parse_str(&coordinator_id).map_err(|error| {
+            TalosError::from_source(
+                ErrorCode::InvalidRequest,
+                "Coordinator identity is invalid.",
+                error,
+            )
+        })?;
+        Ok(Self {
+            coordinator,
+            coordinator_id,
+            connections: Arc::default(),
+        })
+    }
+
     /// The caller holds the node lifecycle lock through publication.
     async fn publish(
         &self,
@@ -285,18 +296,18 @@ impl RemoteNodePublisher {
             connection.clone(),
             auth.clone(),
         ));
-        let mut agents: Vec<(String, Arc<dyn agent_protocol::AgentHarness>)> =
-            Vec::with_capacity(deployments.len());
-        for deployment in deployments {
+        let factory_connection = connection.clone();
+        let factory_auth = auth.clone();
+        let coordinator_id = self.coordinator_id.clone();
+        let harness_factory: talos_coordinator::WorkerHarnessFactory = Arc::new(move |agent_id| {
             let client = RemoteAgentClient::from_connection(
-                connection.clone(),
-                deployment.agent_id.clone(),
-                auth.clone(),
+                factory_connection.clone(),
+                agent_id.to_owned(),
+                factory_auth.clone(),
             )
-            .with_coordinator_id(self.coordinator_id.clone())?;
-            agents.push((deployment.agent_id, Arc::new(client)));
-        }
-
+            .with_coordinator_id(coordinator_id.clone())?;
+            Ok(Arc::new(client) as Arc<dyn agent_protocol::AgentHarness>)
+        });
         // Queue Connected before the Coordinator can dispatch the first Call.
         if stream_heartbeat {
             connection.ready_with_heartbeat()?;
@@ -305,7 +316,12 @@ impl RemoteNodePublisher {
         }
         let mut connections = self.connections.lock().await;
         self.coordinator
-            .replace_remote_node(auth.node_id.clone(), agents, environment.clone())
+            .register_worker(
+                auth.node_id.clone(),
+                harness_factory,
+                environment.clone(),
+                deployments,
+            )
             .await?;
         connections.insert(auth.node_id.clone(), environment.clone());
         Ok(environment)
@@ -368,10 +384,43 @@ impl NodeControlRpc {
             shutdown,
         }
     }
+
+    async fn refresh_agent_inventory_request(
+        &self,
+        request: pb::PublishAgentDefinitionsRequest,
+    ) -> TalosResult<()> {
+        let auth = node_pb::decode_auth(request.auth)?;
+        node_pb::require_empty(request.params)?;
+        let _lifecycle = self.nodes.lock_lifecycle(&auth.node_id).await;
+        self.nodes.authenticate_lease(&auth).await?;
+        self.nodes
+            .refresh_agent_inventory_locked(
+                self.remote_publisher.coordinator.as_ref(),
+                &auth.node_id,
+            )
+            .await
+    }
 }
 
 #[tonic::async_trait]
 impl pb::agent_node_control_server::AgentNodeControl for NodeControlRpc {
+    async fn publish_agent_definitions(
+        &self,
+        request: Request<pb::PublishAgentDefinitionsRequest>,
+    ) -> Result<Response<pb::PublishAgentDefinitionsResponse>, Status> {
+        let result = self
+            .refresh_agent_inventory_request(request.into_inner())
+            .await;
+        Ok(Response::new(pb::PublishAgentDefinitionsResponse {
+            result: Some(match result {
+                Ok(()) => pb::publish_agent_definitions_response::Result::Completed(pb::Empty {}),
+                Err(error) => {
+                    pb::publish_agent_definitions_response::Result::Failure(failure(error))
+                }
+            }),
+        }))
+    }
+
     type ConnectStream = std::pin::Pin<
         Box<dyn tokio_stream::Stream<Item = Result<pb::ControlToNodeFrame, Status>> + Send>,
     >;

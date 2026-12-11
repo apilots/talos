@@ -32,7 +32,7 @@ fn canonical_memory(body: &str) -> String {
 
 async fn test_state_with_config_and_plugin_manager(
     config: talos_types::TalosConfig,
-    plugin_manager: talos_service::PluginManagerService,
+    plugin_manager: talos_worker::manager::plugins::PluginManagerService,
     auth_disabled: bool,
 ) -> Arc<HttpApiState> {
     let (auth_service, user_service) = test_auth_services();
@@ -41,7 +41,7 @@ async fn test_state_with_config_and_plugin_manager(
     let config_store: Arc<dyn ConfigStore> =
         Arc::new(InMemoryLlmConfigStore::new(config.llm.clone()));
     let (session_store, nodes) = test_session_store().await;
-    let memory = talos_service::MemoryService::new(
+    let memory = talos_worker::workspace::MemoryService::new(
         config.clone(),
         Arc::new(talos_store::memory::MemoryStore::in_memory().await.unwrap()),
     )
@@ -49,7 +49,7 @@ async fn test_state_with_config_and_plugin_manager(
     let project_store = Arc::new(talos_store::project::MockProjectStore::new());
     let files = test_file_service(project_store.clone(), config.storage.files.clone()).await;
     let reload_hook = test_config_reload_hook(config.clone());
-    let config_service = talos_service::ConfigService::new(
+    let config_service = talos_worker::config::ConfigService::new(
         config_store,
         plugin_manager.execution_gate(),
         reload_hook,
@@ -286,6 +286,7 @@ async fn test_get_session_handler_returns_not_found_for_unknown_session() {
             &crate::server::access::shared_actor(&test_auth()),
             talos_types::SessionGetRequest {
                 session_id: "unknown-session".to_string(),
+                include_agent_identity: false,
             },
         )
         .await
@@ -296,6 +297,7 @@ async fn test_get_session_handler_returns_not_found_for_unknown_session() {
         State(state),
         axum::extract::Extension(test_auth()),
         Path("unknown-session".to_string()),
+        Query(crate::server::sessions::SessionGetQuery::default()),
     )
     .await
     .expect_err("unknown session should return error");
@@ -319,6 +321,7 @@ async fn test_get_session_handler_returns_session_usage() {
         State(state),
         axum::extract::Extension(test_auth()),
         Path("mock-session".to_string()),
+        Query(crate::server::sessions::SessionGetQuery::default()),
     )
     .await
     .expect("known session should be returned");
@@ -585,6 +588,7 @@ async fn test_http_and_app_server_adapters_share_service_contract() {
                 method: ClientMethod::WorkspaceDocRead,
                 params: ClientRequestParams::WorkspaceDocRead(WorkspaceDocReadRequest {
                     node_id: None,
+                    agent_id: None,
                     kind: WorkspaceDocKind::Soul,
                 }),
             },
@@ -638,11 +642,11 @@ async fn test_plugin_http_and_app_server_adapters_share_service_contract() {
     use talos_app_server::{AppServerApplication, TalosApplicationAdapter};
     use talos_config::PluginsRuntimeConfig;
     use talos_plugin::{PluginManager, PluginStateStore};
-    use talos_service::PluginManagerService;
     use talos_types::{
         MarketplaceSourceInput, PluginKind, PluginSearchRefreshPolicy, PluginSearchRequest,
         PluginSearchStatusFilter, PluginSourceAddRequest,
     };
+    use talos_worker::manager::plugins::PluginManagerService;
 
     let temp = tempfile::tempdir().expect("temp dir should exist");
     let repo = temp.path().join("repo");
@@ -676,7 +680,7 @@ Use this skill for protocol contract verification.
             let prepared = owner.prepare(servers.into_iter().map(Into::into).collect())?;
             Ok(Box::new(move || prepared.publish()))
         }),
-        talos_service::McpCredentialStore::new(temp.path().join("credentials")),
+        talos_worker::manager::plugins::McpCredentialStore::new(temp.path().join("credentials")),
     );
     let state = test_state_with_config_and_plugin_manager(config, plugin_manager, false).await;
 
@@ -975,6 +979,7 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
             lifecycle: Arc::new(ServerLifecycle::new()),
             config_store: None,
             worker_fixture: None,
+            held_turn: None,
         },
         store,
         Arc::new(projects),

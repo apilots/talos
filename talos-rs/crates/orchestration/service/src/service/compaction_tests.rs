@@ -73,15 +73,13 @@ async fn explicit_compaction_returns_original_failure_after_durable_settlement()
         "Compaction provider disconnected",
         std::io::Error::other("original transport failure"),
     );
-    let coordinator = Arc::new(TestAgentCoordinator {
-        cancel_mode: TestCancelMode::Cancelled,
-        cancelled_turn_ids: Arc::new(Mutex::new(Vec::new())),
-        compaction_usage: TokenUsage::default(),
-        compaction_error: Some(original.clone()),
-    });
+    let coordinator = Arc::new(TestAgentCoordinator {});
     let (service, store) = test_application_with_coordinator(
         Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::StartFailed,
+            mode: TestAgentExecutionMode::Compaction {
+                usage: TokenUsage::default(),
+                error: Some(original.clone()),
+            },
         }),
         coordinator,
         configured_test_config(),
@@ -137,15 +135,13 @@ async fn explicit_compaction_records_maintenance_usage_and_preserves_measured_co
         total_tokens: 5,
         ..TokenUsage::default()
     };
-    let coordinator = Arc::new(TestAgentCoordinator {
-        cancel_mode: TestCancelMode::Cancelled,
-        cancelled_turn_ids: Arc::new(Mutex::new(Vec::new())),
-        compaction_usage: compaction_usage.clone(),
-        compaction_error: None,
-    });
+    let coordinator = Arc::new(TestAgentCoordinator {});
     let (service, store) = test_application_with_coordinator(
         Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::StartFailed,
+            mode: TestAgentExecutionMode::Compaction {
+                usage: compaction_usage.clone(),
+                error: None,
+            },
         }),
         coordinator,
         configured_test_config(),
@@ -208,7 +204,7 @@ async fn explicit_compaction_records_maintenance_usage_and_preserves_measured_co
 async fn explicit_compaction_persists_one_canonical_lifecycle() {
     let (service, _store) = test_application(
         Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::StartFailed,
+            mode: TestAgentExecutionMode::ExecutionFailed,
         }),
         configured_test_config(),
     )
@@ -234,7 +230,7 @@ async fn explicit_compaction_persists_one_canonical_lifecycle() {
         .await
         .expect("compaction timeline should be recoverable");
     let events = recovery.replay.events;
-    assert_eq!(events.len(), 7);
+    assert_eq!(events.len(), 8);
     assert!(matches!(
         events[0].event.agent_event().unwrap().payload,
         CanonicalAgentEventPayload::TurnStarted(_)
@@ -261,6 +257,10 @@ async fn explicit_compaction_persists_one_canonical_lifecycle() {
     ));
     assert!(matches!(
         events[6].event.agent_event().unwrap().payload,
+        CanonicalAgentEventPayload::MetricsUpdated(_)
+    ));
+    assert!(matches!(
+        events[7].event.agent_event().unwrap().payload,
         CanonicalAgentEventPayload::TurnCompleted(_)
     ));
     let identity = &events[0].event.agent_event().unwrap().identity;

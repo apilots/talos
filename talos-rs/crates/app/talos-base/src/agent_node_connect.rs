@@ -50,6 +50,11 @@ impl NodeControlRpc {
         }
         unary!("/talos/worker/register", pb::RegisterRequest, register);
         unary!(
+            "/talos/worker/publish_agents",
+            pb::PublishAgentDefinitionsRequest,
+            publish_agent_definitions
+        );
+        unary!(
             "/talos/worker/renew_lease",
             pb::RenewLeaseRequest,
             renew_lease

@@ -38,12 +38,15 @@ export function ComputerTopologyList({
               <tr
                 key={node.nodeId}
                 className={selectedId === node.nodeId ? "is-selected" : ""}
+                tabIndex={0}
+                onClick={() => onInspect(node.nodeId)}
+                onKeyDown={event => { if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); onInspect(node.nodeId); } }}
               >
                 <td>
                   <button
                     type="button"
                     className="cmp-name-button"
-                    onClick={() => onInspect(node.nodeId)}
+                    onClick={event => { event.stopPropagation(); onInspect(node.nodeId); }}
                     aria-pressed={selectedId === node.nodeId}
                   >
                     {node.displayName}

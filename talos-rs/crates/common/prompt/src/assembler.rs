@@ -24,13 +24,6 @@ fn section(kind: PromptSectionKind, payload: impl Into<String>) -> PromptSection
     }
 }
 
-fn build_identity_core_payload(builder: &PromptBuilder<'_>) -> String {
-    format!(
-        "- agent_name: {}\n- agent_role: {}\n- mission: operate as a long-running intelligent steward\n- evidence_discipline: prefer verified facts over confident guesses\n- completion_rule: finish with a concrete result or clearly state the blocker",
-        builder.agent_name, builder.agent_description
-    )
-}
-
 fn build_evidence_tooling_policy_payload() -> String {
     [
         "- evidence_order: code -> files -> tool output -> summaries",
@@ -516,10 +509,7 @@ fn build_static_prefix_sections(
     bootstrap_files: &[WorkspaceBootstrapFile],
 ) -> TalosResult<(Vec<PromptSection>, Vec<BootstrapFileDiagnostic>)> {
     let mut sections = vec![
-        section(
-            PromptSectionKind::IdentityCore,
-            build_identity_core_payload(builder),
-        ),
+        section(PromptSectionKind::IdentityCore, builder.identity_payload()),
         section(
             PromptSectionKind::EvidenceToolingPolicy,
             build_evidence_tooling_policy_payload(),

@@ -18,6 +18,13 @@ type StoredExecutionEvent = (
 );
 
 impl WorkerExecutionStore {
+    /// Includes waiting Turns: removing their definition would strand a live interaction.
+    pub async fn has_unfinished_agent_turns(&self, agent_id: &str) -> TalosResult<bool> {
+        let exists: i64 = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sessions WHERE active_turn_id IS NOT NULL AND json_extract(binding_json, '$.agent_id') = ?)")
+            .bind(agent_id).fetch_one(&self.pool).await.map_err(database_error)?;
+        Ok(exists != 0)
+    }
+
     pub async fn execution_state(
         &self,
         session: &AgentSessionContext,

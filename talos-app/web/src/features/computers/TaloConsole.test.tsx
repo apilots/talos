@@ -130,7 +130,7 @@ it("shows hover tips on action rows, configured idle sleep badge, automation cou
   expect(await within(panel).findByRole("button", { name: "page-1.txt" })).toBeVisible();
   fireEvent.click(within(panel).getByRole("button", { name: "Load more files" }));
   expect(await within(panel).findByRole("button", { name: "page-2.txt" })).toBeVisible();
-  expect(listFiles).toHaveBeenNthCalledWith(2, { cursor: "cursor-2", limit: 50 });
+  expect(listFiles).toHaveBeenNthCalledWith(2, { cursor: "cursor-2", limit: 50, sessionId: "sess_talo" });
   view.unmount();
 });
 
