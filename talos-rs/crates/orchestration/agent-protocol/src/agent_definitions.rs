@@ -20,7 +20,6 @@ pub struct AgentDefinitionCreateParams {
     pub name: String,
     pub enabled: bool,
     pub description: String,
-    pub instructions: String,
     pub provider_kind: AgentProviderKind,
 }
 
@@ -31,7 +30,6 @@ pub struct AgentDefinitionUpdateParams {
     pub name: String,
     pub enabled: bool,
     pub description: String,
-    pub instructions: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

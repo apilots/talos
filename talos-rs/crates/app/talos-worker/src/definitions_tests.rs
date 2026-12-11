@@ -61,7 +61,6 @@ fn create() -> AgentDefinitionCreateParams {
         name: "Reviewer".into(),
         enabled: true,
         description: "Review code".into(),
-        instructions: "Use evidence".into(),
         provider_kind: AgentProviderKind::Kernel,
     }
 }
@@ -111,14 +110,12 @@ async fn definition_edits_are_retryable_and_reject_external_revision_changes() {
     let worker = build_worker(home.path()).await;
     let definitions = worker.agent_definitions();
     let mut params = create();
-    params.instructions = "Use ${PERSONAL_AGENT_TEST_VALUE}\n  Preserve indentation".into();
     params.description.clear();
     let first = definitions.create(context(), params.clone()).await.unwrap();
     let store = definitions.definition_store();
     let stored = store.load_agent_definitions_raw().unwrap();
     assert_eq!(stored.len(), 1);
     assert_eq!(stored[0].id, first.agent_id);
-    assert_eq!(stored[0].instructions, params.instructions);
     assert!(stored[0].provider.is_none());
     assert!(stored[0].description.is_none());
     assert!(first.description.is_empty());
@@ -130,7 +127,6 @@ async fn definition_edits_are_retryable_and_reject_external_revision_changes() {
         name: "Updated".into(),
         enabled: true,
         description: "Changed".into(),
-        instructions: "New instructions".into(),
     };
     let changed = definitions.update(context(), edit.clone()).await.unwrap();
     assert_ne!(changed.definition_revision, first.definition_revision);
@@ -197,7 +193,6 @@ async fn definition_edits_are_retryable_and_reject_external_revision_changes() {
                 name: "Renamed in UI".into(),
                 enabled: manual.enabled,
                 description: manual.description,
-                instructions: manual.instructions,
             },
         )
         .await
@@ -309,10 +304,7 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(
-        saved.definition.as_ref().unwrap().instructions,
-        "Use evidence"
-    );
+    assert_eq!(saved.definition.as_ref().unwrap().name, first.name);
     assert!(saved
         .workspace
         .root
@@ -327,7 +319,6 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
                 name: "${PERSONAL_AGENT_TEST_VALUE}".into(),
                 enabled: true,
                 description: "Changed".into(),
-                instructions: "New instructions\n  Keep ${PERSONAL_AGENT_TEST_VALUE}".into(),
             },
         )
         .await
@@ -580,5 +571,113 @@ async fn old_harness_cleanup_preserves_a_published_replacement() {
         .err()
         .unwrap()
         .is_code(ErrorCode::ResourceNotFound));
+    worker.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn workspace_documents_share_io_with_isolated_agent_roots() {
+    let home = tempfile::tempdir().unwrap();
+    let worker = build_worker(home.path()).await;
+    let agent = worker
+        .agent_definitions()
+        .create(context(), create())
+        .await
+        .unwrap();
+    let manager = worker.manager();
+    let mut agent_version = None;
+    for target in [None, Some(agent.agent_id.clone())] {
+        let content = if target.is_some() {
+            "# Reviewer\nUse evidence."
+        } else {
+            "# Talo\nUser identity."
+        };
+        let doc = manager
+            .write_workspace_doc(
+                context(),
+                talos_types::WorkspaceDocWriteRequest {
+                    node_id: None,
+                    agent_id: target.clone(),
+                    kind: talos_types::WorkspaceDocKind::Identity,
+                    content: content.into(),
+                    expected_version: None,
+                },
+            )
+            .await
+            .unwrap()
+            .doc;
+        if target.is_some() {
+            agent_version = doc.version_token;
+        }
+        let loaded = manager
+            .read_workspace_doc(
+                context(),
+                talos_types::WorkspaceDocReadRequest {
+                    node_id: None,
+                    agent_id: target,
+                    kind: talos_types::WorkspaceDocKind::Identity,
+                },
+            )
+            .await
+            .unwrap()
+            .doc;
+        assert_eq!(loaded.content, content);
+    }
+    manager
+        .write_workspace_doc(
+            context(),
+            talos_types::WorkspaceDocWriteRequest {
+                node_id: None,
+                agent_id: Some(agent.agent_id.clone()),
+                kind: talos_types::WorkspaceDocKind::Identity,
+                content: "# Reviewer\nUpdated identity.".into(),
+                expected_version: agent_version,
+            },
+        )
+        .await
+        .unwrap();
+    let root = home.path().join("workspace-talos/owner");
+    assert_eq!(
+        std::fs::read_to_string(root.join("IDENTITY.md")).unwrap(),
+        "# Talo\nUser identity."
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("agents/agent-id/IDENTITY.md")).unwrap(),
+        "# Reviewer\nUpdated identity."
+    );
+    let memory = talos_memory::UserWorkspaceMemoryDocument::template(
+        talos_memory::UserWorkspaceMemoryProducer::new(
+            talos_memory::MemoryAgentId::parse(&agent.agent_id).unwrap(),
+            1_784_251_800,
+        ),
+    )
+    .unwrap()
+    .render()
+    .unwrap();
+    manager
+        .write_workspace_doc(
+            context(),
+            talos_types::WorkspaceDocWriteRequest {
+                node_id: None,
+                agent_id: Some(agent.agent_id.clone()),
+                kind: talos_types::WorkspaceDocKind::Memory,
+                content: memory.clone(),
+                expected_version: None,
+            },
+        )
+        .await
+        .unwrap();
+    let loaded = manager
+        .read_workspace_doc(
+            context(),
+            talos_types::WorkspaceDocReadRequest {
+                node_id: None,
+                agent_id: Some(agent.agent_id),
+                kind: talos_types::WorkspaceDocKind::Memory,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(loaded.doc.content, memory);
+    assert!(!root.join("MEMORY.md").exists());
     worker.shutdown().await.unwrap();
 }

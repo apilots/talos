@@ -23,7 +23,6 @@ fn loader_resolves_explicit_agent_definition() {
     let config = AgentConfig {
         kernel: kernel.clone(),
         agents: vec![AgentDefinitionConfig {
-            instructions: String::new(),
             revision: 1,
             workspace_scope: Default::default(),
             conversation_session_id: None,
@@ -50,7 +49,6 @@ fn loader_rejects_duplicate_agent_ids() {
     let config = AgentConfig {
         agents: vec![
             AgentDefinitionConfig {
-                instructions: String::new(),
                 revision: 1,
                 workspace_scope: Default::default(),
                 conversation_session_id: None,
@@ -61,7 +59,6 @@ fn loader_rejects_duplicate_agent_ids() {
                 provider: None,
             },
             AgentDefinitionConfig {
-                instructions: String::new(),
                 revision: 1,
                 workspace_scope: Default::default(),
                 conversation_session_id: None,

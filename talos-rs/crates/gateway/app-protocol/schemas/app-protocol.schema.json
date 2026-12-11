@@ -355,9 +355,6 @@
         "enabled": {
           "type": "boolean"
         },
-        "instructions": {
-          "type": "string"
-        },
         "modelSelection": {
           "anyOf": [
             {
@@ -381,7 +378,6 @@
         "avatar",
         "description",
         "enabled",
-        "instructions",
         "name",
         "providerKind"
       ],
@@ -410,9 +406,6 @@
         "enabled": {
           "type": "boolean"
         },
-        "instructions": {
-          "type": "string"
-        },
         "name": {
           "type": "string"
         },
@@ -428,7 +421,6 @@
         "definitionRevision",
         "description",
         "enabled",
-        "instructions",
         "name",
         "providerKind",
         "system"
@@ -1893,9 +1885,6 @@
             "null"
           ]
         },
-        "instructions": {
-          "type": "string"
-        },
         "modelSelection": {
           "anyOf": [
             {
@@ -1917,7 +1906,6 @@
         "description",
         "enabled",
         "expectedDefinitionRevision",
-        "instructions",
         "name"
       ],
       "type": "object"
@@ -17620,6 +17608,12 @@
     },
     "WorkspaceDocListRequest": {
       "properties": {
+        "agentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "nodeId": {
           "default": null,
           "description": "Omitted or null selects the embedded Worker.",
@@ -17633,6 +17627,12 @@
     },
     "WorkspaceDocReadRequest": {
       "properties": {
+        "agentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "kind": {
           "$ref": "#/definitions/WorkspaceDocKind"
         },
@@ -17652,6 +17652,12 @@
     },
     "WorkspaceDocWriteRequest": {
       "properties": {
+        "agentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "content": {
           "type": "string"
         },

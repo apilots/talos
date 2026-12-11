@@ -97,6 +97,29 @@ impl AgentDefinitions {
         self.runtime(id).map(|runtime| runtime.harness)
     }
 
+    pub(crate) fn workspace(
+        &self,
+        context: &WorkerEnvironmentContext,
+        agent_id: &str,
+    ) -> TalosResult<talos_config::EffectiveWorkspace> {
+        let runtime = self.runtime(agent_id).ok_or_else(not_found)?;
+        let scope = runtime
+            .definition
+            .read()
+            .expect("Worker definition lock")
+            .workspace_scope;
+        let config = self.factory.config.read().expect("Worker config lock");
+        config.resolve_scoped_agent_workspace(
+            context
+                .workspace_id
+                .as_deref()
+                .unwrap_or(config.default_workspace_id()),
+            &context.user_id,
+            agent_id,
+            scope,
+        )
+    }
+
     fn read_definition(&self, id: &str) -> TalosResult<AgentDefinitionInfo> {
         let runtime = self.runtime(id).ok_or_else(not_found)?;
         let definition = runtime.definition.read().expect("Worker definition lock");
@@ -115,7 +138,6 @@ impl AgentDefinitions {
         if existing.name == params.name
             && existing.enabled == params.enabled
             && existing.description == params.description
-            && existing.instructions == params.instructions
             && existing.provider_kind == params.provider_kind
         {
             return Ok(Some(existing));
@@ -232,7 +254,7 @@ impl AgentDefinitions {
                     "System Agent identities are reserved.",
                 ));
             }
-            validate_fields(&params.name, &params.instructions)?;
+            validate_fields(&params.name)?;
             let _publication = self.factory.plugin_manager.begin_publication().await;
             let store = self.definition_store();
             let previous = store.load_agent_definitions_raw()?;
@@ -253,7 +275,6 @@ impl AgentDefinitions {
                 name: params.name,
                 enabled: params.enabled,
                 description: nonempty_description(params.description),
-                instructions: params.instructions,
                 revision: 0,
                 workspace_scope: AgentWorkspaceScope::Agent,
                 conversation_session_id: Some(uuid::Uuid::new_v4().to_string()),
@@ -276,7 +297,7 @@ impl AgentDefinitions {
         Box::pin(async move {
             let mut params = params;
             params.name = params.name.trim().to_owned();
-            validate_fields(&params.name, &params.instructions)?;
+            validate_fields(&params.name)?;
             let _publication = self.factory.plugin_manager.begin_publication().await;
             let existing = self.read_definition(&params.agent_id)?;
             if existing.system {
@@ -294,7 +315,6 @@ impl AgentDefinitions {
             if existing.name == params.name
                 && existing.enabled == params.enabled
                 && existing.description == params.description
-                && existing.instructions == params.instructions
             {
                 return Ok(existing);
             }
@@ -308,9 +328,6 @@ impl AgentDefinitions {
             }
             definition.enabled = params.enabled;
             definition.description = nonempty_description(params.description);
-            if existing.instructions != params.instructions {
-                definition.instructions = params.instructions;
-            }
             let plan = self.prepare_definitions(&next)?;
             store.save_agent_definition(&previous, index, next.get(index))?;
             plan.publish();
@@ -420,11 +437,11 @@ fn provider_kind(definition: &AgentDefinition) -> AgentProviderKind {
 fn is_system_agent(id: &str) -> bool {
     matches!(id, "default" | "system")
 }
-fn validate_fields(name: &str, instructions: &str) -> TalosResult<()> {
-    if name.trim().is_empty() || name.chars().count() > 256 || instructions.len() > 1_048_576 {
+fn validate_fields(name: &str) -> TalosResult<()> {
+    if name.trim().is_empty() || name.chars().count() > 256 {
         return Err(TalosError::new(
             ErrorCode::InvalidRequest,
-            "Agent name must contain 1-256 characters and instructions must fit within 1 MiB.",
+            "Agent name must contain 1-256 characters.",
         ));
     }
     Ok(())

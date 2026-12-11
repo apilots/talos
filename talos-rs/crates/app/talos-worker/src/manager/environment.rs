@@ -351,21 +351,39 @@ impl WorkerEnvironment for Manager {
         context: WorkerEnvironmentContext,
         params: WorkspaceDocListRequest,
     ) -> AgentFuture<'_, TalosResult<WorkspaceDocListResponse>> {
-        self.workspace.list_workspace_docs(context, params)
+        Box::pin(async move {
+            self.workspace_docs(&context, params.agent_id.as_deref())?
+                .list_docs_with_request(&actor(&context)?, params)
+                .await
+        })
     }
     fn read_workspace_doc(
         &self,
         context: WorkerEnvironmentContext,
         params: WorkspaceDocReadRequest,
     ) -> AgentFuture<'_, TalosResult<WorkspaceDocReadResponse>> {
-        self.workspace.read_workspace_doc(context, params)
+        Box::pin(async move {
+            Ok(WorkspaceDocReadResponse {
+                doc: self
+                    .workspace_docs(&context, params.agent_id.as_deref())?
+                    .read_doc_with_request(&actor(&context)?, params)
+                    .await?,
+            })
+        })
     }
     fn write_workspace_doc(
         &self,
         context: WorkerEnvironmentContext,
         params: WorkspaceDocWriteRequest,
     ) -> AgentFuture<'_, TalosResult<WorkspaceDocWriteResponse>> {
-        self.workspace.write_workspace_doc(context, params)
+        Box::pin(async move {
+            Ok(WorkspaceDocWriteResponse {
+                doc: self
+                    .workspace_docs(&context, params.agent_id.as_deref())?
+                    .write_doc_with_request(&actor(&context)?, params)
+                    .await?,
+            })
+        })
     }
 
     fn workspace_info(

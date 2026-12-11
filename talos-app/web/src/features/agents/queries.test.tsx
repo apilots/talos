@@ -16,7 +16,7 @@ it("recovers the selected definition after its Worker reconnects without remount
   const ref = { nodeId: "worker-b", agentId: "reviewer" };
   const agent: AppProtocol.PersonalAgentInfo = {
     summary: { agentRef: ref, activity: null, conversationSessionId: "fixed-session", name: "Reviewer", enabled: true, providerKind: "kernel", definitionRevision: 1, system: false, metadata: null, available: true },
-    definition: { agentId: ref.agentId, conversationSessionId: "fixed-session", name: "Reviewer", enabled: true, description: "", instructions: "Review code.", providerKind: "kernel", definitionRevision: 1, system: false },
+    definition: { agentId: ref.agentId, conversationSessionId: "fixed-session", name: "Reviewer", enabled: true, description: "", providerKind: "kernel", definitionRevision: 1, system: false },
   };
   mocks.read.mockRejectedValueOnce(new TalosApiError({ code: AppProtocol.ErrorCode.ServiceUnavailable, message: "Worker is reconnecting", localization: null })).mockResolvedValue(agent);
   const cache = new QueryClient();

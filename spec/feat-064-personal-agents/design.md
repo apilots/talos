@@ -49,7 +49,8 @@ not enter public product contracts.
 
 | Data | Authority | Persistence |
 | --- | --- | --- |
-| Agent ID, name, instructions, Kernel execution settings | Worker configuration owner | Worker YAML `agent.agents[]` |
+| Agent ID, name, Kernel execution settings | Worker configuration owner | Worker YAML `agent.agents[]` |
+| Identity Markdown | Existing Worker Workspace document owner | Effective workspace `IDENTITY.md` |
 | Avatar, initial model preference, management revision and timestamps | Product management owner | SQLite `agents`, keyed by user, Computer and Agent |
 | Worker assignment and definition summaries | Worker facts, projected once per Computer and Agent | SQLite `agent_definition_observations` through Worker inventory synchronization |
 | Execution status, Sessions, history, approvals and output references | Worker execution owners | Existing canonical Talos storage |
@@ -87,8 +88,12 @@ own settings. Activity cancellation targets the Session and Turn shown in the ro
 
 New Agent private roots are
 `$TALOS_HOME/workspace-talos/<userId>/agents/<agentId>/`.
-They contain SOUL.md, USER.md, memory and Session data using existing owners and
-lazy initialization conventions. The bot conversation executes in its private Agent
+They contain IDENTITY.md, SOUL.md, USER.md, memory and Session data using existing owners and
+lazy initialization conventions. Identity is created and edited through the existing Workspace Docs API,
+with an optional agentId resolved to an effective Workspace by the Worker. Ordinary user
+and Agent documents share the same reader, writer, optimistic file version and prompt loader.
+There is no YAML instructions field or separate Kernel instruction injection.
+Agent details offer a read-only MEMORY.md Markdown preview; no editing or save control is shown. The bot conversation executes in its private Agent
 workspace without a project binding. Configuration/path owners derive the binding;
 Harness passes it through Provider to Kernel. Ordinary Talos conversations still
 keep their user-selected project cwd separate from their user workspace.
@@ -114,7 +119,7 @@ The Worker commits the definition to YAML and returns its identity and revision.
 The edit preserves the surrounding configuration and comments. The definition
 revision is an opaque token derived from the effective definition content. Its
 value survives a restart, and clients compare it for equality. Agent names,
-descriptions and instructions are literal text. Environment interpolation
+descriptions are literal text; identity content is a literal Workspace document. Environment interpolation
 remains available in executable configuration such as explicit Provider settings.
 The management service writes that single observation and the caller's metadata in
 one local transaction. Other Agents on the Computer keep their current entries.
@@ -155,8 +160,8 @@ canonical historical records. Deletion is not workspace or history erasure.
 Existing Kernel model selection and receipts remain authoritative. This feature
 does not replace ModelRef with serialized JSON identifiers, generic selector arrays,
 or a new compatibility codec. Existing Kernel title and memory behavior stays with
-its current owner. Empty instructions follow configuration semantics, rather than
-becoming an artificial UI requirement.
+its current owner. Empty identity content is allowed. Definition revisions cover YAML; document versions
+cover IDENTITY.md independently, using the existing Workspace document contract.
 
 Errors use TalosError / ApiError with typed codes for authorization, unavailable
 Worker, revision conflict, missing definition and incomplete coordinated writes.

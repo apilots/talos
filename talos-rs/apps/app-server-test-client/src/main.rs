@@ -268,7 +268,14 @@ async fn write_memory_file(
 async fn list_workspace_docs(
     client: &mut AppServerClient,
 ) -> talos_sdk::TalosResult<talos_sdk::WorkspaceDocListResponse> {
-    GatewayClient::list_workspace_docs(client, WorkspaceDocListRequest { node_id: None }).await
+    GatewayClient::list_workspace_docs(
+        client,
+        WorkspaceDocListRequest {
+            node_id: None,
+            agent_id: None,
+        },
+    )
+    .await
 }
 
 async fn read_workspace_doc(
@@ -279,6 +286,7 @@ async fn read_workspace_doc(
         client,
         WorkspaceDocReadRequest {
             node_id: None,
+            agent_id: None,
             kind,
         },
     )
@@ -295,6 +303,7 @@ async fn write_workspace_doc(
         client,
         WorkspaceDocWriteRequest {
             node_id: None,
+            agent_id: None,
             kind,
             content,
             expected_version: expected_file_version_token(expected_version),

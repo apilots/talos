@@ -189,45 +189,6 @@ impl Workspace {
     ) -> AgentFuture<'_, TalosResult<SkillsResolveResponse>> {
         Box::pin(async move { self.skills(&context)?.resolve_with_request(params) })
     }
-    pub fn list_workspace_docs(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: WorkspaceDocListRequest,
-    ) -> AgentFuture<'_, TalosResult<WorkspaceDocListResponse>> {
-        Box::pin(async move {
-            self.docs(&context)?
-                .list_docs_with_request(&crate::manager::actor(&context)?, params)
-                .await
-        })
-    }
-    pub fn read_workspace_doc(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: WorkspaceDocReadRequest,
-    ) -> AgentFuture<'_, TalosResult<WorkspaceDocReadResponse>> {
-        Box::pin(async move {
-            Ok(WorkspaceDocReadResponse {
-                doc: self
-                    .docs(&context)?
-                    .read_doc_with_request(&crate::manager::actor(&context)?, params)
-                    .await?,
-            })
-        })
-    }
-    pub fn write_workspace_doc(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: WorkspaceDocWriteRequest,
-    ) -> AgentFuture<'_, TalosResult<WorkspaceDocWriteResponse>> {
-        Box::pin(async move {
-            Ok(WorkspaceDocWriteResponse {
-                doc: self
-                    .docs(&context)?
-                    .write_doc_with_request(&crate::manager::actor(&context)?, params)
-                    .await?,
-            })
-        })
-    }
     pub fn workspace_info(
         &self,
         context: WorkerEnvironmentContext,

@@ -40,7 +40,6 @@ async fn personal_subagents_inherit_the_admitted_parent_scope_and_resume() {
                 name: "Updated".into(),
                 enabled: true,
                 description: String::new(),
-                instructions: "New instructions".into(),
             },
         )
         .await

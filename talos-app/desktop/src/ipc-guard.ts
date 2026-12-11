@@ -126,7 +126,7 @@ const agentAvatar = (value: unknown) => isRecord(value) && (
 );
 const agentReadParams = (params: unknown) => isRecord(params) && agentRefParams(params.agentRef);
 const agentDefinitionParams = (params: unknown) => agentReadParams(params) && isRecord(params) &&
-  hasString(params, "name") && typeof params.enabled === "boolean" && hasString(params, "description") && hasString(params, "instructions") &&
+  hasString(params, "name") && typeof params.enabled === "boolean" && hasString(params, "description") &&
   agentAvatar(params.avatar) && (params.modelSelection === null || isRecord(params.modelSelection));
 const agentCreateParams = (params: unknown) => agentDefinitionParams(params) && isRecord(params) && params.providerKind === "kernel";
 const agentUpdateParams = (params: unknown) => agentDefinitionParams(params) && isRecord(params) &&

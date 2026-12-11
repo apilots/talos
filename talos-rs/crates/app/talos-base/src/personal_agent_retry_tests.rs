@@ -27,7 +27,6 @@ async fn create_retry_confirms_both_commits_without_changing_the_agent() {
         name: " Reviewer ".into(),
         enabled: true,
         description: String::new(),
-        instructions: "Review changes.".into(),
         provider_kind: AgentProviderKind::Kernel,
         avatar: AgentAvatar::Preset {
             shape: AgentAvatarShape::Orbit,
@@ -47,7 +46,7 @@ async fn create_retry_confirms_both_commits_without_changing_the_agent() {
         .unwrap();
     assert_eq!(first, replay);
     let mut changed = request;
-    changed.instructions = "Different instructions.".into();
+    changed.description = "Different description.".into();
     assert!(runtime
         .service
         .create_agent(&actor, changed)

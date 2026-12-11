@@ -7,7 +7,6 @@ fn complete_definition_round_trip_preserves_setup_and_revision() {
         name: "Code reviewer".into(),
         enabled: true,
         description: "Reviews code".into(),
-        instructions: "Check correctness".into(),
         provider_kind: AgentProviderKind::Kernel,
         definition_revision: 42,
         system: false,

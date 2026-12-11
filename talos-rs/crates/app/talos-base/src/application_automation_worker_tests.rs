@@ -100,7 +100,6 @@ async fn run(transport: AgentNodeTransport, finish: Finish) {
     owner_config.agent_node.embedded_worker = false;
     owner_config.agent.agents = vec![talos_config::AgentDefinitionConfig {
         conversation_session_id: None,
-        instructions: String::new(),
         revision: 1,
         workspace_scope: Default::default(),
         id: "default".into(),

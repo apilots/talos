@@ -13,7 +13,6 @@ fn durable_definition_edits_preserve_comments_and_reject_stale_writers() {
     let definition = AgentDefinitionConfig {
         id: "personal-id".into(),
         name: "Reviewer".into(),
-        instructions: "Review changes\n  Preserve spaces\n".into(),
         workspace_scope: AgentWorkspaceScope::Agent,
         ..Default::default()
     };
@@ -37,7 +36,7 @@ fn durable_definition_edits_preserve_comments_and_reject_stale_writers() {
     std::fs::write(&path, &created).unwrap();
     let mut updated = definition;
     updated.name = "New name".into();
-    updated.instructions = "Edited: instructions\n  Across lines\n".into();
+    updated.description = Some("Edited: description\n  Across lines\n".into());
     store
         .save_agent_definition(&reloaded, 0, Some(&updated))
         .unwrap();
@@ -64,7 +63,7 @@ fn durable_definition_edits_preserve_comments_and_reject_stale_writers() {
 fn edit_preserves_handwritten_agent_and_unmodified_fields_byte_for_byte() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("talos.yaml");
-    let initial = "# Worker config\nagent:\n  agents:\n    - id: manual\n      name: 'My agent' # My name\n      instructions: |- # My detailed instructions\n        Original\n        With lines\n    - id: second\n      name: \"Another agent\" # Second name\n";
+    let initial = "# Worker config\nagent:\n  agents:\n    - id: manual\n      name: 'My agent' # My name\n      description: |- # My detailed instructions\n        Original\n        With lines\n    - id: second\n      name: \"Another agent\" # Second name\n";
     std::fs::write(&path, initial).unwrap();
     let store = YamlConfigStore::new(path.clone());
     let previous = store.load_agent_definitions_raw().unwrap();
@@ -87,7 +86,6 @@ fn create_in_development_template_changes_only_the_empty_agent_list() {
     let definition = AgentDefinitionConfig {
         id: "personal-id".into(),
         name: "Reviewer".into(),
-        instructions: "Review changes\n  Preserve spaces\n".into(),
         workspace_scope: AgentWorkspaceScope::Agent,
         ..Default::default()
     };
@@ -104,16 +102,16 @@ fn create_in_development_template_changes_only_the_empty_agent_list() {
 #[test]
 fn content_revision_ignores_yaml_format_and_explicit_defaults() {
     let compact: AgentDefinitionConfig = serde_yaml::from_str(
-        "id: reviewer\nconversation_session_id: session\ninstructions: Review\n",
+        "id: reviewer\nconversation_session_id: session\ndescription: Review\n",
     )
     .unwrap();
     let handwritten: AgentDefinitionConfig = serde_yaml::from_str(
-        "id: 'reviewer' # Existing hand-written entry\nconversation_session_id: \"session\"\nenabled: true\ndescription: ''\nprovider: null\nrevision: 92\ninstructions: 'Review'\n",
+        "id: 'reviewer' # Existing hand-written entry\nconversation_session_id: \"session\"\nenabled: true\nprovider: null\nrevision: 92\ndescription: 'Review'\n",
     ).unwrap();
     let revision = compact.content_revision().unwrap();
     assert!((1..=(1 << 53) - 1).contains(&revision));
     assert_eq!(handwritten.content_revision().unwrap(), revision);
     let mut edited = handwritten;
-    edited.instructions = "Inspect".into();
+    edited.description = Some("Inspect".into());
     assert_ne!(edited.content_revision().unwrap(), revision);
 }

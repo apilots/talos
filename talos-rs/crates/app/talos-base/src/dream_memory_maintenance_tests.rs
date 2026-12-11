@@ -80,7 +80,6 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     agent_kernel.timezone = "Pacific/Kiritimati".to_string();
     config.agent.agents = vec![talos_config::AgentDefinitionConfig {
         conversation_session_id: None,
-        instructions: String::new(),
         revision: 1,
         workspace_scope: Default::default(),
         id: "dream-agent".to_string(),

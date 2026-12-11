@@ -45,7 +45,7 @@ pub(super) async fn list_workspace_docs_handler(
 }
 
 pub(super) async fn get_workspace_doc_handler(
-    ProductQuery(target): ProductQuery<talos_types::WorkspaceInfoRequest>,
+    ProductQuery(target): ProductQuery<WorkspaceDocListRequest>,
     State(state): State<Arc<HttpApiState>>,
     auth: axum::extract::Extension<RequestIdentity>,
     Path(kind): Path<String>,
@@ -58,6 +58,7 @@ pub(super) async fn get_workspace_doc_handler(
             &actor,
             WorkspaceDocReadRequest {
                 node_id: target.node_id,
+                agent_id: target.agent_id,
                 kind,
             },
         )
@@ -67,7 +68,7 @@ pub(super) async fn get_workspace_doc_handler(
 }
 
 pub(super) async fn put_workspace_doc_handler(
-    ProductQuery(target): ProductQuery<talos_types::WorkspaceInfoRequest>,
+    ProductQuery(target): ProductQuery<WorkspaceDocListRequest>,
     State(state): State<Arc<HttpApiState>>,
     auth: axum::extract::Extension<RequestIdentity>,
     Path(kind): Path<String>,
@@ -81,6 +82,7 @@ pub(super) async fn put_workspace_doc_handler(
             &actor,
             WorkspaceDocWriteRequest {
                 node_id: target.node_id,
+                agent_id: target.agent_id,
                 kind,
                 content: request.content,
                 expected_version: expected_file_version_token(request.base_version),

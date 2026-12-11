@@ -241,9 +241,7 @@ impl KernelAgentProvider {
             .expect("Kernel config lock poisoned")
             .clone();
         if let Some(definition) = &context.session.definition {
-            if definition.conversation_session_id.is_none() {
-                config.prompt.agent_instructions = definition.instructions.clone();
-            }
+            if definition.conversation_session_id.is_none() {}
         }
         config.workspace_dir = context
             .session

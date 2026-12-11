@@ -245,7 +245,6 @@ async fn application_runtime_registers_configured_default_agent() {
     config.llm.anthropic.models = vec![provider_model("global-model")];
     config.agent.agents = vec![AgentDefinitionConfig {
         conversation_session_id: None,
-        instructions: String::new(),
         revision: 1,
         workspace_scope: Default::default(),
         id: "reviewer".to_string(),
@@ -281,7 +280,6 @@ async fn application_runtime_routes_new_sessions_to_enabled_agent_and_keeps_disa
     config.agent.agents = vec![
         AgentDefinitionConfig {
             conversation_session_id: None,
-            instructions: String::new(),
             revision: 1,
             workspace_scope: Default::default(),
             id: "disabled".to_string(),
@@ -292,7 +290,6 @@ async fn application_runtime_routes_new_sessions_to_enabled_agent_and_keeps_disa
         },
         AgentDefinitionConfig {
             conversation_session_id: None,
-            instructions: String::new(),
             revision: 1,
             workspace_scope: Default::default(),
             id: "enabled".to_string(),

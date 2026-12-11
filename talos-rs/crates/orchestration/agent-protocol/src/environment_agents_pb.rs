@@ -27,7 +27,6 @@ pub(crate) fn definition_info_pb(value: AgentDefinitionInfo) -> pb::AgentDefinit
         name: value.name,
         enabled: value.enabled,
         description: value.description,
-        instructions: value.instructions,
         provider_kind: encode_agent_provider(value.provider_kind),
         definition_revision: value.definition_revision,
         system: value.system,
@@ -42,7 +41,6 @@ pub fn decode_agent_definition_info(
         name: value.name,
         enabled: value.enabled,
         description: value.description,
-        instructions: value.instructions,
         provider_kind: decode_agent_provider(value.provider_kind)?,
         definition_revision: value.definition_revision,
         system: value.system,
@@ -124,7 +122,6 @@ pub fn encode_create_agent_definition_params(
         name: value.name,
         enabled: value.enabled,
         description: value.description,
-        instructions: value.instructions,
         provider_kind: encode_agent_provider(value.provider_kind),
     })
 }
@@ -137,7 +134,6 @@ pub fn decode_create_agent_definition_params(
         name: value.name,
         enabled: value.enabled,
         description: value.description,
-        instructions: value.instructions,
         provider_kind: decode_agent_provider(value.provider_kind)?,
     })
 }
@@ -152,7 +148,6 @@ pub fn encode_update_agent_definition_params(
         name: value.name,
         enabled: value.enabled,
         description: value.description,
-        instructions: value.instructions,
     })
 }
 pub fn decode_update_agent_definition_params(
@@ -165,7 +160,6 @@ pub fn decode_update_agent_definition_params(
         name: value.name,
         enabled: value.enabled,
         description: value.description,
-        instructions: value.instructions,
     })
 }
 pub use decode_agent_definition_info as decode_update_agent_definition_result;

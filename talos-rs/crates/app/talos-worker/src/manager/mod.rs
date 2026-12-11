@@ -111,6 +111,18 @@ impl Manager {
         &self.workspace
     }
 
+    fn workspace_docs(
+        &self,
+        context: &WorkerEnvironmentContext,
+        agent_id: Option<&str>,
+    ) -> TalosResult<crate::workspace::WorkspaceDocService> {
+        let service = self.workspace.docs(context)?;
+        match agent_id {
+            Some(id) => Ok(service.with_workspace(self.agents()?.workspace(context, id)?)),
+            None => Ok(service),
+        }
+    }
+
     /// Starts authorization only for this Worker's configured callback authority.
     pub async fn start_mcp_authentication(
         &self,

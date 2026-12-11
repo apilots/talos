@@ -175,7 +175,6 @@ fn kernel_config(
     let AgentProviderConfig::Kernel { mut kernel } = definition.provider.clone();
     if definition.conversation_session_id.is_some() {
         kernel.prompt.agent_name = Some(definition.name.clone());
-        kernel.prompt.agent_instructions = definition.instructions.clone();
     }
     crate::output_logs::validate_policy(config, &kernel)?;
     Ok(kernel)

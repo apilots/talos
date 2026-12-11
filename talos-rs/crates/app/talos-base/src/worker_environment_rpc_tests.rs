@@ -225,6 +225,7 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
                 context.clone(),
                 talos_types::WorkspaceDocWriteRequest {
                     node_id: None,
+                    agent_id: None,
                     kind,
                     content,
                     expected_version: None,
@@ -234,6 +235,7 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
             .unwrap();
         let read = talos_types::WorkspaceDocReadRequest {
             node_id: None,
+            agent_id: None,
             kind,
         };
         assert_eq!(
@@ -257,6 +259,7 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
                 context.clone(),
                 talos_types::WorkspaceDocWriteRequest {
                     node_id: None,
+                    agent_id: None,
                     kind,
                     content: "stale overwrite".into(),
                     expected_version: Some("stale".into()),

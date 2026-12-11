@@ -9,11 +9,20 @@ use talos_auth::Actor;
 #[derive(Clone)]
 pub struct EffectiveWorkspaceResolver {
     base_config: TalosConfig,
+    workspace: Option<talos_config::EffectiveWorkspace>,
 }
 
 impl EffectiveWorkspaceResolver {
     pub fn new(base_config: TalosConfig) -> Self {
-        Self { base_config }
+        Self {
+            base_config,
+            workspace: None,
+        }
+    }
+
+    pub fn with_workspace(mut self, workspace: talos_config::EffectiveWorkspace) -> Self {
+        self.workspace = Some(workspace);
+        self
     }
 
     pub fn resolve_for_actor(&self, actor: &Actor) -> TalosResult<EffectiveUserWorkspace> {
@@ -55,15 +64,26 @@ impl EffectiveWorkspaceResolver {
         username: Option<String>,
         workspace_id: &str,
     ) -> TalosResult<EffectiveUserWorkspace> {
-        let resolved = self.base_config.resolve_workspace(workspace_id, user_id)?;
+        let resolved = match &self.workspace {
+            Some(workspace) => {
+                if workspace.user_id != user_id {
+                    return Err(TalosError::authorization_denied());
+                }
+                workspace.clone()
+            }
+            None => self.base_config.resolve_workspace(workspace_id, user_id)?,
+        };
         let mut config = self.base_config.clone();
         config.agent.kernel.workspace_dir = resolved.root.to_string_lossy().into_owned();
 
+        let base_workspace_dir = self
+            .base_config
+            .workspace_root_prefix(&resolved.workspace_id)?;
         Ok(EffectiveUserWorkspace {
             workspace_id: resolved.workspace_id,
             user_id: resolved.user_id,
             username,
-            base_workspace_dir: self.base_config.workspace_root_prefix(workspace_id)?,
+            base_workspace_dir,
             user_workspace_dir: resolved.root,
             config,
         })

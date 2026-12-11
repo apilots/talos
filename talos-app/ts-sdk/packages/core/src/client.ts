@@ -754,11 +754,11 @@ export class TalosClient {
   workspaceDocs = {
     info: (request: WorkspaceInfoRequest = {}): Promise<WorkspaceInfoResponse> =>
       this.http.request<WorkspaceInfoResponse>(this.urlWithQuery("/v1/workspace/info", request)),
-    list: (request: WorkspaceInfoRequest = {}): Promise<WorkspaceDocListResponse> =>
+    list: (request: AutomationProtocol.WorkspaceDocListRequest = {}): Promise<WorkspaceDocListResponse> =>
       this.http.request<WorkspaceDocListResponse>(this.urlWithQuery("/v1/workspace/docs", request)),
-    get: (kind: WorkspaceDocKind, target: WorkspaceInfoRequest = {}) =>
+    get: (kind: WorkspaceDocKind, target: AutomationProtocol.WorkspaceDocListRequest = {}) =>
       this.http.request<WorkspaceDocReadResponse>(this.urlWithQuery(`/v1/workspace/docs/${kind}`, target)),
-    put: (kind: WorkspaceDocKind, request: DocUpdateRequest, target: WorkspaceInfoRequest = {}) =>
+    put: (kind: WorkspaceDocKind, request: DocUpdateRequest, target: AutomationProtocol.WorkspaceDocListRequest = {}) =>
       this.http.request<WorkspaceDocWriteResponse>(this.urlWithQuery(`/v1/workspace/docs/${kind}`, target), {
         method: "PUT",
         body: JSON.stringify(request),

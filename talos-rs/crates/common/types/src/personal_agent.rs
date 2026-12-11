@@ -82,7 +82,6 @@ pub struct AgentDefinitionInfo {
     pub name: String,
     pub enabled: bool,
     pub description: String,
-    pub instructions: String,
     pub provider_kind: AgentProviderKind,
     #[ts(type = "number")]
     pub definition_revision: u64,
@@ -179,7 +178,6 @@ pub struct AgentCreateRequest {
     pub name: String,
     pub enabled: bool,
     pub description: String,
-    pub instructions: String,
     pub provider_kind: AgentProviderKind,
     pub avatar: AgentAvatar,
     #[serde(default)]
@@ -196,7 +194,6 @@ pub struct AgentUpdateRequest {
     pub name: String,
     pub enabled: bool,
     pub description: String,
-    pub instructions: String,
     pub avatar: AgentAvatar,
     #[serde(default)]
     pub model_selection: Option<crate::ModelSelection>,

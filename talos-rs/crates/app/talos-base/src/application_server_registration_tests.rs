@@ -359,7 +359,6 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
     config.agent_node.embedded_worker = false;
     config.agent.agents = vec![talos_config::AgentDefinitionConfig {
         conversation_session_id: None,
-        instructions: String::new(),
         revision: 1,
         workspace_scope: Default::default(),
         id: "default".into(),

@@ -118,7 +118,6 @@ impl TalosService {
             if definition.name == request.name.trim()
                 && definition.enabled == request.enabled
                 && definition.description == request.description
-                && definition.instructions == request.instructions
                 && definition.provider_kind == request.provider_kind
                 && record.metadata.avatar == request.avatar
                 && record.metadata.model_selection == request.model_selection
@@ -143,7 +142,6 @@ impl TalosService {
                     name: request.name.clone(),
                     enabled: request.enabled,
                     description: request.description,
-                    instructions: request.instructions,
                     provider_kind: request.provider_kind,
                 },
             )
@@ -189,7 +187,6 @@ impl TalosService {
                     name: request.name.clone(),
                     enabled: request.enabled,
                     description: request.description,
-                    instructions: request.instructions,
                 },
             )
             .await;

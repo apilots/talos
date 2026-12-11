@@ -588,6 +588,7 @@ async fn test_http_and_app_server_adapters_share_service_contract() {
                 method: ClientMethod::WorkspaceDocRead,
                 params: ClientRequestParams::WorkspaceDocRead(WorkspaceDocReadRequest {
                     node_id: None,
+                    agent_id: None,
                     kind: WorkspaceDocKind::Soul,
                 }),
             },

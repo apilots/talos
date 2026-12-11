@@ -161,10 +161,6 @@ pub struct AgentDefinitionConfig {
     #[serde(default, skip_serializing_if = "is_empty_description")]
     pub description: Option<String>,
 
-    /// Trusted instructions snapshotted for newly opened Sessions.
-    #[serde(default)]
-    pub instructions: String,
-
     /// Fixed personal conversation; absent for the ordinary system route.
     #[serde(default)]
     pub conversation_session_id: Option<String>,
@@ -203,7 +199,6 @@ impl Default for AgentDefinitionConfig {
             name: default_agent_name(),
             enabled: true,
             description: None,
-            instructions: String::new(),
             conversation_session_id: None,
             revision: 0,
             workspace_scope: AgentWorkspaceScope::User,

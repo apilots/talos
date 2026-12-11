@@ -113,9 +113,6 @@ fn edit_definition(
     if previous.enabled != replacement.enabled {
         entry.set("enabled", replacement.enabled);
     }
-    if previous.instructions != replacement.instructions {
-        entry.set("instructions", replacement.instructions.as_str());
-    }
     if let Some(description) = replacement
         .description
         .as_deref()

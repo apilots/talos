@@ -237,12 +237,13 @@ enum WorkspaceDocumentKind {
   WORKSPACE_DOCUMENT_KIND_HEARTBEAT = 4;
   WORKSPACE_DOCUMENT_KIND_MEMORY = 5;
 }
-message WorkspaceDocListParams {}
-message WorkspaceDocReadParams { WorkspaceDocumentKind kind = 1; }
+message WorkspaceDocListParams { optional string agent_id = 1; }
+message WorkspaceDocReadParams { WorkspaceDocumentKind kind = 1; optional string agent_id = 2; }
 message WorkspaceDocWriteParams {
   WorkspaceDocumentKind kind = 1;
   string content = 2;
   optional string expected_version = 3;
+  optional string agent_id = 4;
 }
 message WorkspaceDocumentSummary {
   WorkspaceDocumentKind kind = 1;

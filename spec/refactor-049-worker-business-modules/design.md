@@ -190,3 +190,14 @@ The Desktop resource-preview acceptance run exposed a concurrent SQLite lock
 upgrade during Worktree completion. The existing transaction now writes its
 receipt before reading retirement and publishing the binding. All three changes
 still commit or roll back together; no retry layer or extra state is introduced.
+
+## Workspace identity and memory
+
+User and Agent workspaces share the same document and memory mechanisms. Manager
+resolves the optional Agent target through AgentDefinitions and binds the existing
+effective Workspace to the shared document service. No caller supplies disk paths.
+The only distinction is the trusted workspace root. IDENTITY.md owns identity text;
+YAML definitions and Session snapshots no longer duplicate it. Kernel uses its
+existing bootstrap loader on every Turn. The Agents editor uses the existing
+Workspace Docs API for creation, editing and copying identity content. MEMORY.md
+is previewed in Agent details without an editing control.

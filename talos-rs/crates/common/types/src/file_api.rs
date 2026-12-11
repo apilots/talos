@@ -283,6 +283,10 @@ pub struct WorkspaceDocListRequest {
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
     pub node_id: Option<String>,
+    // Optional Agent scope is resolved by the Worker; callers never supply a path.
+    #[serde(default, rename = "agentId", skip_serializing_if = "Option::is_none")]
+    #[ts(rename = "agentId", optional)]
+    pub agent_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
@@ -296,6 +300,10 @@ pub struct WorkspaceDocReadRequest {
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
     pub node_id: Option<String>,
+    // Optional Agent scope is resolved by the Worker; callers never supply a path.
+    #[serde(default, rename = "agentId", skip_serializing_if = "Option::is_none")]
+    #[ts(rename = "agentId", optional)]
+    pub agent_id: Option<String>,
 
     pub kind: WorkspaceDocKind,
 }
@@ -311,6 +319,10 @@ pub struct WorkspaceDocWriteRequest {
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
     pub node_id: Option<String>,
+    // Optional Agent scope is resolved by the Worker; callers never supply a path.
+    #[serde(default, rename = "agentId", skip_serializing_if = "Option::is_none")]
+    #[ts(rename = "agentId", optional)]
+    pub agent_id: Option<String>,
 
     pub kind: WorkspaceDocKind,
     pub content: String,

@@ -47,7 +47,6 @@ async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_rout
             name: "Reviewer".into(),
             enabled: true,
             description: String::new(),
-            instructions: String::new(),
             provider_kind: AgentProviderKind::Kernel,
             definition_revision: 1,
             system: false,

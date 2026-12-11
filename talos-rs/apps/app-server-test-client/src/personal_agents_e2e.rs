@@ -33,8 +33,19 @@ pub(crate) async fn run(binary: &str) -> Result<()> {
         "agent/create",
         json!({
             "agentRef":target, "name":"Review bot", "enabled":true, "description":"",
-            "instructions":"Review code and tests.", "providerKind":"kernel",
+            "providerKind":"kernel",
             "avatar":{"type":"preset", "shape":"orbit", "color":"ink"}, "modelSelection":null
+        }),
+    )
+    .await?;
+    let identity = request(
+        &mut input,
+        &mut output,
+        9,
+        "workspace/doc/write",
+        json!({
+            "nodeId":"embedded", "agentId":target["agentId"], "kind":"identity",
+            "content":"# Identity\nReview code and tests.", "expected_version":null
         }),
     )
     .await?;
@@ -45,13 +56,45 @@ pub(crate) async fn run(binary: &str) -> Result<()> {
     let mut edit = json!({
         "agentRef":target, "expectedDefinitionRevision":created["definition"]["definitionRevision"],
         "expectedMetadataRevision":created["summary"]["metadata"]["metadataRevision"],
-        "name":"Updated bot", "enabled":true, "description":"", "instructions":"Use evidence.",
+        "name":"Updated bot", "enabled":true, "description":"",
         "avatar":{"type":"preset", "shape":"clover", "color":"blue"}, "modelSelection":null
     });
     let updated = request(&mut input, &mut output, 3, "agent/update", edit.clone()).await?;
+    request(&mut input, &mut output, 10, "workspace/doc/write", json!({
+        "nodeId":"embedded", "agentId":target["agentId"], "kind":"identity",
+        "content":"# Identity\nUse evidence.", "expected_version":identity["doc"]["version_token"]
+    })).await?;
+    let identity = request(
+        &mut input,
+        &mut output,
+        11,
+        "workspace/doc/read",
+        json!({
+            "nodeId":"embedded", "agentId":target["agentId"], "kind":"identity"
+        }),
+    )
+    .await?;
+    ensure!(
+        identity["doc"]["content"] == "# Identity\nUse evidence.",
+        "Agent identity did not round trip"
+    );
+    let memory = request(
+        &mut input,
+        &mut output,
+        12,
+        "workspace/doc/read",
+        json!({
+            "nodeId":"embedded", "agentId":target["agentId"], "kind":"memory"
+        }),
+    )
+    .await?;
+    ensure!(
+        memory["doc"]["exists"] == false,
+        "a new Agent must not inherit another workspace's memory"
+    );
     // A second editor knows the current Worker revision but has stale presentation metadata.
     edit["expectedDefinitionRevision"] = updated["definition"]["definitionRevision"].clone();
-    edit["instructions"] = json!("Stale edit");
+    edit["description"] = json!("Stale edit");
     let error = request(&mut input, &mut output, 8, "agent/update", edit)
         .await
         .expect_err("a stale metadata revision must reject the entire edit");

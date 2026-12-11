@@ -79,7 +79,7 @@ function AgentsWorkspace() {
     setDetailsOpen(false);
     if (detailsPanel.current?.contains(document.activeElement)) detailsTrigger.current?.focus();
   }
-  const detailContent = agent ? <AgentDetails active={detailsOpen} agent={agent} definition={detail.data?.definition} key={JSON.stringify(agent.agentRef)} /> : null;
+  const detailContent = agent ? <AgentDetails active={detailsOpen} agent={agent} key={JSON.stringify(agent.agentRef)} /> : null;
   const panelActions = <div className="flex items-center justify-between"><button aria-label={t("edit")} className="agent-control" disabled={!detail.data || Boolean(detail.error)} onClick={() => setEditor("edit")} type="button"><Pencil aria-hidden size={17} /></button><button aria-label={t("close")} className="agent-control" onClick={closeDetails} type="button"><X aria-hidden size={17} /></button></div>;
   return <div className="agents-layout" data-selected={Boolean(agentId)}>
     <AgentSidebar agents={agents} computers={computers} filter={filter} setFilter={setFilter} query={query} setQuery={setQuery} createRef={createTrigger} onCreate={() => setEditor("create")} onSelect={select} selected={ref} />

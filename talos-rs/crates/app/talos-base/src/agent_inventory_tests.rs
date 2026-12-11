@@ -162,7 +162,6 @@ async fn create(worker: &talos_worker::TalosWorker, id: &str) -> talos_types::Ag
                 name: id.into(),
                 enabled: true,
                 description: String::new(),
-                instructions: String::new(),
                 provider_kind: talos_types::AgentProviderKind::Kernel,
             },
         )

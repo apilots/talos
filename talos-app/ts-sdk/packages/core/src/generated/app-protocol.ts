@@ -118,7 +118,7 @@ export type AgentAvatarColor = "ink" | "sand" | "orange" | "coral" | "red" | "pi
 
 export type AgentAvatar = { "type": "preset", shape: AgentAvatarShape, color: AgentAvatarColor, } | { "type": "image", fileId: string, };
 
-export type AgentDefinitionInfo = { conversationSessionId: string | null, agentId: string, name: string, enabled: boolean, description: string, instructions: string, providerKind: AgentProviderKind, definitionRevision: number, system: boolean, };
+export type AgentDefinitionInfo = { conversationSessionId: string | null, agentId: string, name: string, enabled: boolean, description: string, providerKind: AgentProviderKind, definitionRevision: number, system: boolean, };
 
 export type AgentMetadata = { agentRef: AgentRef, avatar: AgentAvatar, modelSelection: ModelSelection | null, metadataRevision: number, createdAt: number, updatedAt: number, };
 
@@ -138,9 +138,9 @@ export type AgentListResponse = { data: Array<AgentSummary>, nextCursor: string 
 
 export type AgentReadRequest = { agentRef: AgentRef, };
 
-export type AgentCreateRequest = { agentRef: AgentRef, name: string, enabled: boolean, description: string, instructions: string, providerKind: AgentProviderKind, avatar: AgentAvatar, modelSelection: ModelSelection | null, };
+export type AgentCreateRequest = { agentRef: AgentRef, name: string, enabled: boolean, description: string, providerKind: AgentProviderKind, avatar: AgentAvatar, modelSelection: ModelSelection | null, };
 
-export type AgentUpdateRequest = { agentRef: AgentRef, expectedDefinitionRevision: number, name: string, enabled: boolean, description: string, instructions: string, avatar: AgentAvatar, modelSelection: ModelSelection | null, expectedMetadataRevision?: number | null, };
+export type AgentUpdateRequest = { agentRef: AgentRef, expectedDefinitionRevision: number, name: string, enabled: boolean, description: string, avatar: AgentAvatar, modelSelection: ModelSelection | null, expectedMetadataRevision?: number | null, };
 
 export type AgentDeleteRequest = { agentRef: AgentRef, expectedDefinitionRevision: number, };
 
@@ -908,7 +908,7 @@ export type WorkspaceDocListRequest = {
 /**
  * Omitted or null selects the embedded Worker.
  */
-nodeId?: string, };
+nodeId?: string, agentId?: string, };
 
 export type WorkspaceDocListResponse = { data: Array<WorkspaceDocSummary>, };
 
@@ -916,7 +916,7 @@ export type WorkspaceDocReadRequest = {
 /**
  * Omitted or null selects the embedded Worker.
  */
-nodeId?: string, kind: WorkspaceDocKind, };
+nodeId?: string, agentId?: string, kind: WorkspaceDocKind, };
 
 export type WorkspaceDocReadResponse = { doc: WorkspaceDocInfo, };
 
@@ -924,7 +924,7 @@ export type WorkspaceDocWriteRequest = {
 /**
  * Omitted or null selects the embedded Worker.
  */
-nodeId?: string, kind: WorkspaceDocKind, content: string, expected_version?: string, };
+nodeId?: string, agentId?: string, kind: WorkspaceDocKind, content: string, expected_version?: string, };
 
 export type WorkspaceDocWriteResponse = { doc: WorkspaceDocInfo, };
 

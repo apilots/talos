@@ -30,6 +30,12 @@ impl WorkspaceDocService {
         }
     }
 
+    /// Bind a trusted effective Workspace; document behavior is identical for every scope.
+    pub fn with_workspace(mut self, workspace: talos_config::EffectiveWorkspace) -> Self {
+        self.resolver = self.resolver.with_workspace(workspace);
+        self
+    }
+
     /// Reuses the application-owned User Workspace Memory service.
     #[must_use]
     pub fn with_user_workspace_memory(mut self, memory: Arc<UserWorkspaceMemoryService>) -> Self {

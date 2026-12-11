@@ -8,7 +8,7 @@ import { RecordingTransport } from "./app-server.fixture";
 it("keeps Agent CRUD on Server and preserves the public Computer identity in both transports", async () => {
   const agentRef = { nodeId: "personal/computer", agentId: "reviewer/one" };
   const create: AgentCreateRequest = {
-    agentRef, name: "Reviewer", enabled: true, description: "Review", instructions: "Be precise",
+    agentRef, name: "Reviewer", enabled: true, description: "Review",
     providerKind: "kernel", avatar: { type: "preset", shape: "orbit", color: "blue" }, modelSelection: null,
   };
   const update: AgentUpdateRequest = { ...create, expectedDefinitionRevision: 2, expectedMetadataRevision: 3 };

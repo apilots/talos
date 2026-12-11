@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
     activeTurn: vi.fn(),
     cancel: vi.fn(),
   },
+  workspaceDocs: { get: vi.fn((kind: string) => Promise.resolve({ doc: { kind, content: kind === "memory" ? "# Memory\nRemembered preference" : "# Identity", exists: true } })), put: vi.fn() },
   computers: { read: () => ({ displayName: "Local" }) },
 }));
 vi.mock("@/shared/api/client", () => ({ getTalosClient: () => api }));
@@ -34,4 +35,26 @@ it("stops the displayed turn even when its successor is already running", async 
     view.unmount();
     cache.clear();
   }
+});
+
+it("previews the selected Agent memory without editing controls", async () => {
+  api.sessions.activeTurn.mockResolvedValue({ activeTurn: null });
+  const cache = new QueryClient();
+  const agentRef = { nodeId: "worker-b", agentId: "reviewer" };
+  const view = render(<QueryClientProvider client={cache}>
+    <AgentDetails active agent={{
+      agentRef, conversationSessionId: "s1", name: "Reviewer", providerKind: "kernel",
+      enabled: true, available: true, definitionRevision: 1, system: false, activity: null, metadata: null,
+    }} />
+  </QueryClientProvider>);
+  try {
+    const toggle = screen.getByText("MEMORY.md").closest("details")!;
+    toggle.open = true;
+    fireEvent(toggle, new Event("toggle"));
+    await screen.findByText("Remembered preference");
+    expect(api.workspaceDocs.get).toHaveBeenCalledWith("memory", agentRef);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: /edit|save/i })).toBeNull();
+    expect(api.workspaceDocs.put).not.toHaveBeenCalled();
+  } finally { view.unmount(); cache.clear(); }
 });

@@ -613,7 +613,7 @@ export class AppServerClient {
     return this.transport.request<WorkspaceDocListResponse>("workspace/doc/list", params);
   }
 
-  readWorkspaceDoc(kind: WorkspaceDocKind, target: AppProtocol.WorkspaceInfoRequest = {}): Promise<WorkspaceDocReadResponse> {
+  readWorkspaceDoc(kind: WorkspaceDocKind, target: AppProtocol.WorkspaceDocListRequest = {}): Promise<WorkspaceDocReadResponse> {
     return this.transport.request("workspace/doc/read", { kind, ...target });
   }
 
@@ -621,7 +621,7 @@ export class AppServerClient {
     kind: WorkspaceDocKind,
     content: string,
     expectedVersion: string | null,
-    target: AppProtocol.WorkspaceInfoRequest = {},
+    target: AppProtocol.WorkspaceDocListRequest = {},
   ): Promise<WorkspaceDocWriteResponse> {
     return this.transport.request("workspace/doc/write", {
       kind,

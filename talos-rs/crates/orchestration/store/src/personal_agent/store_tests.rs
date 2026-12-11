@@ -32,7 +32,6 @@ fn definition() -> AgentDefinitionInfo {
         name: "Reviewer".into(),
         enabled: true,
         description: "Review code".into(),
-        instructions: "Private trusted instructions".into(),
         provider_kind: AgentProviderKind::Kernel,
         definition_revision: 1,
         system: false,
