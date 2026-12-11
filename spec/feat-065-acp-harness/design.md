@@ -46,8 +46,8 @@ Use the maintained ACP Rust library through its V2 API. Pin a compatible SDK/sch
 and required SDK features together when implementation starts. The SDK version and
 peer wire version are not Talos product concepts.
 
-Do not build a second protocol layer, handwrite version negotiation, or add a Talos
-V1 fallback adapter. Consume the SDK's supported connection and Session behavior.
+Consume the SDK's typed connection and Session behavior. Transport negotiation and
+compatibility belong to the SDK, without a Talos-owned protocol implementation.
 If it cannot establish a usable connection or perform an operation, propagate the
 SDK result through the existing typed error contract. Do not infer integration
 success or failure solely from a command name or an advertised version number.
@@ -114,20 +114,17 @@ account health, subscription balance, model access or quota from unrelated data.
 Account information is exposed only through supported SDK/peer data. Login automation
 is excluded. Model discovery must not secretly start a conversation or send a prompt.
 
-## Delivery and acceptance
+## Verification contract
 
-1. Reconcile the current SPI and capability inventory against main and the maintained
-   SDK. Treat historical adapters/prototypes as source references, not delivered code.
-2. Integrate the shared SDK connection and Provider/Session path. Verify one complete
-   production Worker/Harness Turn using a simulated process and existing persistence.
-3. Add the three launch profiles and remaining management/interaction mappings through
-   their owning APIs. Leave no required operation silently omitted.
-4. Verify independent Sessions, restart/resume, background work, precise cancellation,
-   approvals, terminal/resource updates and cleanup with simulated processes.
-5. In the separately approved vendor integration phase, verify each configured entry
-   with minimal prompts and low-cost models. Report actual SDK/peer limitations.
+Exercise the production Worker API, Router, Harness and Provider path with simulated
+processes, rather than substituting a separate test execution engine. Cover complete
+Turns, ordered output, input/approval, independent Sessions, restart/resume,
+background lifetime, exact cancellation, resource/terminal updates and shutdown.
+Protocol conformance owned by the SDK does not require duplicate wire-parser tests.
 
-Keep verification deterministic and focused on observable behavior. Preserve Kernel
-and Personal Agent regressions. Do not test obsolete wrappers or add exhaustive
-field-copy/rename tests. No vendor launch, model call or implementation change is
-part of the current planning-only work.
+Verify both library and RPC paths, existing Kernel behavior, Agent workspace/user
+isolation, canonical persistence/replay, and shared history/Library consumers.
+Each required business operation has supported behavior with evidence or an explicit
+unsupported result. An unverified vendor feature is not marked supported or
+unsupported from a version string alone. Vendor acceptance reports actual SDK/peer
+behavior, separate from simulated-process evidence.
