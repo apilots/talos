@@ -27,10 +27,13 @@ use tokio::sync::{Mutex, MutexGuard};
 pub struct SessionSubscription {
     receiver: mpsc::Receiver<SessionEvent>,
     forward_task: Option<tokio::task::JoinHandle<()>>,
+    pub(crate) rendered_event_seq: i64,
+    pub(crate) turn_change_seq: i64,
 }
 
 /// Session-scoped UI signals; canonical Turn execution keeps its existing owner.
 pub(crate) enum SessionEvent {
+    TurnChanged(i64),
     QueueChanged(MessageQueueChangedNotification),
     AutomationChanged(talos_sdk::AutomationChangedNotification),
     Notice {
@@ -47,6 +50,8 @@ impl SessionSubscription {
         Self {
             receiver,
             forward_task,
+            rendered_event_seq: 0,
+            turn_change_seq: 0,
         }
     }
 
@@ -339,6 +344,7 @@ impl<C: SdkRequestSource> GatewayClient for C {
             client.client(),
             SessionGetRequest {
                 session_id: session_id.to_string(),
+                include_agent_identity: false,
             },
         )
         .await
@@ -450,9 +456,14 @@ impl<C: SdkRequestSource> GatewayClient for C {
                 tokio::select! {
                     event = timeline.recv() => {
                         let Some(event) = event else { return; };
-                        if let talos_sdk::TimelineEventPayload::SystemNotice(notice) = event.event {
-                            if sender.send(SessionEvent::Notice { event_seq: event.event_seq, notice }).await.is_err() { return; }
-                        }
+                        let signal = match event.event {
+                            talos_sdk::TimelineEventPayload::SystemNotice(notice) => SessionEvent::Notice { event_seq: event.event_seq, notice },
+                            talos_sdk::TimelineEventPayload::Agent(agent)
+                                if matches!(agent.payload, talos_sdk::AgentEventPayload::TurnStarted(_)) || agent.payload.is_terminal() =>
+                                    SessionEvent::TurnChanged(event.event_seq),
+                            _ => continue,
+                        };
+                        if sender.send(signal).await.is_err() { return; }
                     }
                     change = automation.recv() => {
                         let Some(change) = change else { return; };

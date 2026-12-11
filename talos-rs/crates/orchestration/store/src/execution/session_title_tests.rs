@@ -50,7 +50,6 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
             )],
             &checkpoint(3),
             Some(AgentExecutionSettlement::Finished {
-                execution_model: None,
                 memory_usage: vec![],
                 metrics: Default::default(),
             }),
@@ -145,7 +144,6 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
             vec![completed],
             &checkpoint(2),
             Some(AgentExecutionSettlement::Finished {
-                execution_model: None,
                 memory_usage: vec![],
                 metrics: Default::default(),
             }),

@@ -41,12 +41,7 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
             Arc::new(TestAgentExecution {
                 mode: TestAgentExecutionMode::Accepted,
             }),
-            Arc::new(TestAgentCoordinator {
-                cancel_mode: TestCancelMode::Cancelled,
-                cancelled_turn_ids: Arc::default(),
-                compaction_usage: Default::default(),
-                compaction_error: None,
-            }),
+            Arc::new(TestAgentCoordinator {}),
             configured_test_config(),
             None,
             Arc::new(SqliteStorage::new(":memory:").await.unwrap()),

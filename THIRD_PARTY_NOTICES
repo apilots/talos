@@ -3,7 +3,7 @@ Third-party components distributed with Talos
 
 Talos binaries and containers include or may include the following Rust
 dependencies. Talos does not modify these components. Their licenses remain
-separate from the Apache License 2.0 that applies to Talos's own code.
+separate from the MIT License that applies to Talos's own code.
 
 Mozilla Public License 2.0
 --------------------------

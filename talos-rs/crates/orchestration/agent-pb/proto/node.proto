@@ -1,10 +1,12 @@
 syntax = "proto3";
 package talos.agent.v1;
 import "types.proto";
+import "environment_agents.proto";
 import "auth.proto";
 import "connection.proto";
 
 service AgentNodeControl {
+  rpc PublishAgentDefinitions(PublishAgentDefinitionsRequest) returns (PublishAgentDefinitionsResponse);
   rpc Register(RegisterRequest) returns (RegisterResponse);
   rpc RenewLease(RenewLeaseRequest) returns (RenewLeaseResponse);
   rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
@@ -121,3 +123,6 @@ message NodeSystemInfo {
 }
 
 message DeleteComputerResponse { oneof result { string node_id = 1; Failure failure = 2; } }
+
+message PublishAgentDefinitionsRequest { NodeAuth auth = 1; Empty params = 2; }
+message PublishAgentDefinitionsResponse { oneof result { Empty completed = 1; Failure failure = 2; } }

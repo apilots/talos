@@ -40,7 +40,10 @@ export function ChatSessionPage() {
   return <ChatSessionContent key={JSON.stringify([sessionId, search.get("computerId")])} sessionId={sessionId} />;
 }
 
-export function ChatSessionContent({ sessionId, talo }: {
+export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailable = true, composerPlaceholder }: {
+  agentRef?: AppProtocol.AgentRef;
+  composerPlaceholder?: string;
+  executionAvailable?: boolean;
   sessionId: string;
   talo?: AppProtocol.ManagedWorkerInfo;
 }) {
@@ -78,13 +81,13 @@ export function ChatSessionContent({ sessionId, talo }: {
   const workerPhase = isLocal ? undefined : reservedTalo?.phase ?? computer?.managedWorkerPhase ?? (instance?.nodeId === nodeId ? instance?.phase : undefined);
   // The cloud directory describes remote availability, not the current Desktop process.
   const ready = isLocal ? local.runtime?.kind === "ready" : workerPhase == null ? computer?.available : workerPhase === "ready";
-  const canSend = Boolean((ready || workerPhase === "sleeping") &&
+  const canSend = executionAvailable && Boolean((ready || workerPhase === "sleeping") &&
     ((session && !sessionQuery.error) || firstTaloTurn));
   const isTaloSession = Boolean(talo || reservedTalo || workerPhase != null || session?.sessionKind === "talo");
   useEffect(() => {
-    if (isTaloSession) return;
+    if (isTaloSession || agentRef) return;
     if (session?.nodeId) selectComputer(scope, session.nodeId);
-  }, [isTaloSession, session?.nodeId, sessionId, scope, selectComputer]);
+  }, [isTaloSession, session?.nodeId, sessionId, scope, selectComputer, agentRef]);
   const { data: modelCatalog } = useModelsQuery(nodeId);
   const computerOffline = computer?.status !== "disabled" &&
     (computerError ? isServiceUnavailable(computerError) : computer?.available === false);
@@ -158,7 +161,7 @@ export function ChatSessionContent({ sessionId, talo }: {
           )}
         </p>
       ) : null}
-      {talo ? null : <TraceTabs
+      {talo || agentRef ? null : <TraceTabs
         className="session-view-tabs"
         label={tracingText("title")}
         value={view}
@@ -172,8 +175,8 @@ export function ChatSessionContent({ sessionId, talo }: {
       />}
       <div
         id="session-panel-conversation"
-        role={talo ? undefined : "tabpanel"}
-        aria-labelledby={talo ? undefined : "session-view-conversation"}
+        role={talo || agentRef ? undefined : "tabpanel"}
+        aria-labelledby={talo || agentRef ? undefined : "session-view-conversation"}
         className={
           view === "conversation" ? "relative flex min-h-0 flex-1 flex-col pl-5 sm:px-5" : "hidden"
         }
@@ -191,7 +194,7 @@ export function ChatSessionContent({ sessionId, talo }: {
             autoScroll.preserveHistoryPosition();
             void sessionHistoryQuery.fetchNextPage();
           }}
-          renderTurnActions={session?.sessionKind === "standard"
+          renderTurnActions={!agentRef && session?.sessionKind === "standard"
             ? (turnId) => <ForkTurnAction key={turnId} sessionId={sessionId} turnId={turnId} computerId={nodeId} />
             : undefined}
           canRetryResponse={canRetryResponse}
@@ -258,10 +261,11 @@ export function ChatSessionContent({ sessionId, talo }: {
         ) : null}
       </div> : null}
       <div className={view === "conversation" ? "mt-4 shrink-0" : "hidden"}>
-        <div className="mx-auto w-full max-w-[920px] px-7 pb-5">
+        <div className={agentRef ? "agent-composer-slot" : "mx-auto w-full max-w-[920px] px-7 pb-5"}>
           <ChatComposer
             key={JSON.stringify([scope, sessionId])}
             {...sessionComposer.props}
+            placeholder={composerPlaceholder}
           />
         </div>
       </div>

@@ -196,37 +196,12 @@ fn waiting_and_failed_settlements_keep_business_result_and_user_action() {
         }),
     };
     let waiting = AgentRunSettlement::WaitingForInput {
-        execution_model: Some(talos_types::ModelRef {
-            provider: "local".into(),
-            id: "actual".into(),
-        }),
         event: waiting_event.clone(),
         metrics: AgentRunMetrics::default(),
     };
-    let mut malformed = encode_settlement(waiting.clone()).unwrap();
-    let agent_pb::settlement::Result::Waiting(receipt) = malformed.result.as_mut().unwrap() else {
-        panic!("expected the waiting receipt");
-    };
-    receipt.execution_model.as_mut().unwrap().provider.clear();
-    assert!(decode_settlement(malformed)
-        .unwrap_err()
-        .is_code(ErrorCode::InvalidRequest));
     match decode_settlement(encode_settlement(waiting).unwrap()).unwrap() {
-        AgentRunSettlement::WaitingForInput {
-            event,
-            execution_model,
-            ..
-        } => {
-            assert_eq!(
-                (event, execution_model),
-                (
-                    waiting_event,
-                    Some(talos_types::ModelRef {
-                        provider: "local".into(),
-                        id: "actual".into()
-                    })
-                )
-            );
+        AgentRunSettlement::WaitingForInput { event, .. } => {
+            assert_eq!(event, waiting_event);
         }
         _ => panic!("waiting settlement changed variant"),
     }
@@ -242,31 +217,13 @@ fn waiting_and_failed_settlements_keep_business_result_and_user_action() {
         }),
     };
     let finished = AgentRunSettlement::Finished {
-        execution_model: Some(talos_types::ModelRef {
-            provider: "local".into(),
-            id: "actual".into(),
-        }),
         event: failed_event.clone(),
         metrics: AgentRunMetrics::default(),
         result: Err(failure),
     };
     match decode_settlement(encode_settlement(finished).unwrap()).unwrap() {
-        AgentRunSettlement::Finished {
-            event,
-            result,
-            execution_model,
-            ..
-        } => {
-            assert_eq!(
-                (event, execution_model),
-                (
-                    failed_event,
-                    Some(talos_types::ModelRef {
-                        provider: "local".into(),
-                        id: "actual".into()
-                    })
-                )
-            );
+        AgentRunSettlement::Finished { event, result, .. } => {
+            assert_eq!(event, failed_event);
             assert!(result.unwrap_err().is_code(ErrorCode::ToolExecutionFailed));
         }
         _ => panic!("finished settlement changed variant"),

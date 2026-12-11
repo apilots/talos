@@ -79,12 +79,8 @@ impl TalosService {
         // be used from another CLI while the original owner finishes its turn.
         let _ownership = if start_goal || created_loop {
             let ownership = self.turns.pin_session(&session.id)?;
-            if self
-                .turns
-                .session_owner()
-                .is_some_and(|owner| owner.hold() == talos_agent::SessionHold::Process)
-            {
-                self.turns.claim_session_open(&session.id)?;
+            if let Some(owner) = self.turns.session_owner() {
+                owner.select_for_scan(&session.id);
             }
             ownership
         } else {

@@ -1,0 +1,106 @@
+use super::*;
+
+#[tokio::test]
+async fn management_retries_confirm_commits_without_overwriting_stale_changes() {
+    use talos_types::*;
+    let mut config = Config::default();
+    let workspace = isolate_runtime_workspace(&mut config, "agent-create-retry");
+    config.gateway.auth = false;
+    config.storage.connection_string = ":memory:".into();
+    std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
+    let mut value = serde_json::to_value(&config).unwrap();
+    value["logging"].as_object_mut().unwrap().remove("file");
+    value["storage"]
+        .as_object_mut()
+        .unwrap()
+        .remove("connection_string");
+    std::fs::write(config.source_path(), serde_json::to_vec(&value).unwrap()).unwrap();
+    let runtime = build_application_runtime_with_migration_dir(config, &test_migrations_dir())
+        .await
+        .unwrap();
+    let actor = talos_service::Actor::auth_disabled();
+    let request = AgentCreateRequest {
+        agent_ref: AgentRef {
+            node_id: "embedded".into(),
+            agent_id: "reviewer".into(),
+        },
+        name: " Reviewer ".into(),
+        enabled: true,
+        description: String::new(),
+        provider_kind: AgentProviderKind::Kernel,
+        avatar: AgentAvatar::Preset {
+            shape: AgentAvatarShape::Orbit,
+            color: AgentAvatarColor::Ink,
+        },
+        model_selection: None,
+    };
+    let first = runtime
+        .service
+        .create_agent(&actor, request.clone())
+        .await
+        .unwrap();
+    let replay = runtime
+        .service
+        .create_agent(&actor, request.clone())
+        .await
+        .unwrap();
+    assert_eq!(first, replay);
+    let mut changed = request;
+    changed.description = "Different description.".into();
+    assert!(runtime
+        .service
+        .create_agent(&actor, changed)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::Conflict));
+    let update = AgentUpdateRequest {
+        agent_ref: first.summary.agent_ref.clone(),
+        expected_definition_revision: first.definition.definition_revision,
+        expected_metadata_revision: first
+            .summary
+            .metadata
+            .as_ref()
+            .map(|metadata| metadata.metadata_revision),
+        name: "Updated reviewer".into(),
+        enabled: true,
+        description: "Updated role".into(),
+        avatar: first.summary.metadata.as_ref().unwrap().avatar.clone(),
+        model_selection: None,
+    };
+    let updated = runtime
+        .service
+        .update_agent(&actor, update.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        runtime
+            .service
+            .update_agent(&actor, update.clone())
+            .await
+            .unwrap(),
+        updated
+    );
+    let mut stale = update;
+    stale.description = "A different stale change".into();
+    assert!(runtime
+        .service
+        .update_agent(&actor, stale)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::Conflict));
+    assert_eq!(
+        runtime
+            .service
+            .read_agent(
+                &actor,
+                AgentReadRequest {
+                    agent_ref: first.summary.agent_ref
+                }
+            )
+            .await
+            .unwrap(),
+        updated
+    );
+    runtime.shutdown().await.unwrap();
+    std::fs::remove_dir_all(workspace).unwrap();
+}

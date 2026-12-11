@@ -15,9 +15,9 @@ Coordinator
     +-- resolves Routed or Exact Agent bindings
     |
     v
-AgentRegistry
+Worker connection selected by the authorized Session binding
     |
-    +-- returns a registered AgentHarness
+    +-- forwards the Agent ID to the Worker
     |
     v
 AgentHarness
@@ -67,7 +67,7 @@ AgentDefinitionLoader
 Composition Root selects a ready AgentProvider from typed config
     |
     v
-AgentRegistry stores multiple AgentHarness registrations by Agent id
+Worker owns the local Agent definitions and Harnesses
     |
     v
 Router / Coordinator resolves the initial Session binding
@@ -89,21 +89,6 @@ stay behind `KernelAgentProvider`. Current composition registers only the typed
 Kernel Provider. Codex, Claude Code, and Pi are not exposed as selectable kinds
 until their Provider implementations, typed configs, capabilities, and
 composition-root branches exist; there is no fallback to Kernel.
-
-The Worker resolves Workspace ownership independently of Provider kind. Kernel
-model metadata and reasoning validation run inside `KernelAgentProvider`, using
-an invocation-time resolver for the Worker's live catalog. Direct Provider users
-may supply resolved metadata in `AgentContext`. Model rejection follows the
-normal Provider failure and canonical Turn settlement path; committed execution
-replay does not require a fresh Kernel model lookup.
-
-Kernel-only Dream formation is composed behind the existing Harness maintenance
-entry point. `WorkerHarness` holds that handler rather than a concrete Kernel
-Provider; unsupported Providers must report the capability as unavailable.
-Title generation and User Workspace Memory reflection remain Worker services.
-All tool borrowers reuse `talos_tools::build_tool_execution_context` for identity,
-checkout, sandbox roots and memory scope. Browser cleanup stays tied to the shared
-Worker invocation settlement, independently of Provider kind.
 
 Host shutdown first stops product scheduling and new admission. The owning
 Worker stops its local Harness execution and joins its execution recorders while
@@ -261,7 +246,7 @@ failure boundaries. Notices can therefore precede or follow the terminal fact.
 Interactive clients retain Session subscriptions; Turn-limited subscriptions
 end at the terminal fact. Durable publication resolves order across writers.
 If notice persistence fails, report that failure separately without inventing a
-replay cursor. See [Error contract](ERROR_MODEL.md) for report ownership and
+replay cursor. See [Error handling](../development/DEVELOPMENT.md#error-handling) for report ownership and
 [Client architecture](CLIENT_ARCHITECTURE.md) for replay/presentation rules.
 
 ## Subagent execution
@@ -384,6 +369,6 @@ These constraints govern context injected by Talos runtime code, not the develop
 - [Admission driver](../../talos-rs/crates/orchestration/service/src/turn/agent_execution.rs)
 - [Commit writer](../../talos-rs/crates/orchestration/service/src/turn/agent_execution/timeline_writer.rs)
 - [Execution Store](../../talos-rs/crates/orchestration/store/src/session/agent_execution.rs)
-- [Protocol and data upgrade boundaries](ERROR_MODEL.md#upgrade-and-rollback):
+- [Protocol and data upgrade boundaries](../../deploy/README.md#data-upgrades):
   coordinated protocol 0.4 consumers, transactional migrations and backup restore.
   Archived legacy Timeline data is not automatically exposed as current History.

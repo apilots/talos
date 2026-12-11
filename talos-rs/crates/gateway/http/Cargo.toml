@@ -38,6 +38,7 @@ async-trait = "0.1"
 bytes = { workspace = true }
 
 [dev-dependencies]
+talos-worker.workspace = true
 talos-service = { workspace = true, features = ["product", "control-plane"] }
 talos-mcp = { workspace = true }
 talos-agent = { workspace = true }

@@ -1,0 +1,40 @@
+import { useWorkspaceDoc } from "@/features/workspace-docs";
+import { MarkdownRenderer } from "@/widgets/message-list/MarkdownRenderer";
+import { useState } from "react";
+import { Monitor } from "lucide-react";
+import type { AppProtocol } from "@talos/sdk-core";
+import { useTranslation } from "react-i18next";
+import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
+import { FileLibrary } from "@/features/files/FileLibrary";
+import { AgentAvatar } from "./AgentAvatar";
+import { AgentProviderLogo, agentProviderName } from "./AgentProviderLogo";
+import { defaultAgentAvatar } from "./avatar-options";
+import { useSessionActions, useSessionQuery } from "@/features/chat";
+import { useActiveTurnQuery } from "@/features/chat/hooks/useChatQueries";
+
+export function AgentDetails({ agent, active, computer }: { active: boolean; agent: AppProtocol.AgentSummary; computer?: Pick<AppProtocol.NodeInfo, "displayName" | "available"> }) {
+  const { t } = useTranslation("agents");
+  const [tab, setTab] = useState<"activity" | "library">("activity");
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const reachable = Boolean(computer?.available);
+  const identity = useWorkspaceDoc("identity", agent.agentRef, active && reachable);
+  const memory = useWorkspaceDoc("memory", agent.agentRef, active && reachable && memoryOpen);
+  const session = useSessionQuery(agent.conversationSessionId ?? "", active && Boolean(agent.conversationSessionId));
+  const activeTurn = useActiveTurnQuery(agent.conversationSessionId ?? "", active && Boolean(session.data));
+  const running = activeTurn.data?.activeTurn;
+  const input = running?.messages.find(message => message.messageId === running.initialMessageId);
+  const task = input?.blocks.flatMap(({ content }) => content.type === "userContent" && content.data.type === "text" ? [content.data.text] : []).join(" ");
+  const { cancelTurn: stop } = useSessionActions(running?.identity.sessionId ?? "");
+  return <>
+    <div className="flex flex-col items-center gap-4 pb-6 pt-5"><AgentAvatar avatar={agent.metadata?.avatar ?? defaultAgentAvatar} className="!size-16" nodeId={agent.agentRef.nodeId} /><h2 className="max-w-full truncate text-sm font-medium">{agent.name}</h2></div>
+    <div className="agent-detail-tabs" role="tablist" aria-label={t("details")}>{(["activity", "library"] as const).map(item => <button aria-controls={`agent-panel-${item}`} aria-selected={tab === item} id={`agent-tab-${item}`} key={item} onClick={() => setTab(item)} role="tab" tabIndex={tab === item ? 0 : -1} type="button" onKeyDown={event => { if (event.key === "ArrowLeft" || event.key === "ArrowRight") { const next = tab === "activity" ? "library" : "activity"; setTab(next); document.getElementById(`agent-tab-${next}`)?.focus(); } }}>{t(item)}</button>)}</div>
+    {tab === "activity" ? <section aria-labelledby="agent-tab-activity" id="agent-panel-activity" role="tabpanel" className="space-y-6">
+      <div>{running && session.data ? <div className="flex items-center gap-3 border-b border-divider py-3"><span className="size-1.5 shrink-0 rounded-full bg-success" /><span className="min-w-0 flex-1 truncate text-xs">{task || session.data.title}</span><button className="rounded-lg border border-border px-2 py-1 text-[11px] hover:bg-hover disabled:opacity-40" disabled={stop.isPending || !agent.available} onClick={() => stop.mutate(running.identity.turnId)} type="button">{t("stop")}</button></div> : <p className="py-4 text-center text-xs text-muted">{t("noActivity")}</p>}{stop.error ? <p role="alert" className="py-2 text-xs text-danger">{userVisibleErrorMessage(stop.error, t("stopFailed"))}</p> : null}</div>
+      <div><p className="mb-2 text-[11px] text-muted">{t("computer")}</p><div className="flex items-center gap-3 rounded-xl border border-border p-3 text-xs"><Monitor aria-hidden className="text-muted" size={15} /><span className="min-w-0 flex-1"><span className="block truncate">{computer?.displayName ?? agent.agentRef.nodeId}</span><span className="mt-1 block text-[10px] text-muted">{t(reachable ? "available" : "offline")}</span></span></div></div>
+      <div><p className="mb-2 text-[11px] text-muted">{t("provider")}</p><div className="flex items-center gap-3 rounded-xl border border-border p-3 text-xs"><AgentProviderLogo provider={agent.providerKind} /><span className="flex-1"><span className="block">{agentProviderName(agent.providerKind)}</span><span className="mt-1 block text-[10px] text-muted">{t(!reachable ? "offline" : agent.enabled ? "available" : "disabled")}</span></span></div></div>
+      <details className="border-t border-divider pt-4 text-xs"><summary className="cursor-pointer text-muted">{t("identity")}</summary>{identity.error ? <p role="alert" className="mt-3 text-danger">{userVisibleErrorMessage(identity.error, t("loadFailed"))}</p> : <div className="mt-3"><MarkdownRenderer hideMetadata text={identity.data?.content ?? ""} className="markdown-body prose prose-sm max-w-none break-words text-xs [&_h1]:text-sm [&_h2]:text-xs [&_h3]:text-xs" /></div>}</details>
+      <details open={memoryOpen} className="border-t border-divider pt-4 text-xs" onToggle={event => setMemoryOpen(event.currentTarget.open)}><summary className="cursor-pointer text-muted">{t("memory")}</summary><div className="mt-3 max-h-80 overflow-y-auto">{memory.error ? <p role="alert" className="text-danger">{userVisibleErrorMessage(memory.error, t("loadFailed"))}</p> : memory.isLoading ? <p className="text-muted">{t("loading")}</p> : memory.data?.content ? <MarkdownRenderer hideMetadata text={memory.data.content} className="markdown-body prose prose-sm max-w-none break-words text-xs [&_h1]:text-sm [&_h2]:text-xs [&_h3]:text-xs" /> : <p className="text-muted">{t("noMemory")}</p>}</div></details>
+
+    </section> : <section aria-labelledby="agent-tab-library" id="agent-panel-library" role="tabpanel"><FileLibrary active={active} nodeId={agent.agentRef.nodeId} sessionId={agent.conversationSessionId ?? ""} available={reachable} unavailableLabel={t("offline")} /></section>}
+  </>;
+}

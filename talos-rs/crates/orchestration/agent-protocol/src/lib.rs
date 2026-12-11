@@ -103,3 +103,10 @@ pub enum ManagedDispatch {
 pub mod environment_worktree_operation_pb;
 
 pub use environment::WorktreeUpdateStream;
+
+mod agent_definitions;
+pub use agent_definitions::*;
+mod agent_publication;
+pub use agent_publication::*;
+
+mod environment_agents_pb;

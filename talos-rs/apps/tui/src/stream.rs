@@ -67,9 +67,14 @@ impl TuiApp {
 
         match connect_result {
             Some(Ok(receiver)) => {
+                self.clear_submitted_draft();
                 self.pending_stream = Some(receiver);
                 self.last_stream_event_at = Some(Instant::now());
                 self.push_right_event("stream channel connected".to_string());
+            }
+            Some(Err(error)) if error.is_code(ErrorCode::SessionHeld) => {
+                self.finish_active_stream("turn admission refused", false, false);
+                self.push_system_notice(error.to_api_error().message);
             }
             Some(Err(error)) if interrupted_start => {
                 self.finish_active_stream("interrupted stream start failed", true, false);

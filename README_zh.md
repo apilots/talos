@@ -1,6 +1,6 @@
 # Talos
 
-**用 Rust 编写的开源 AI Agent 运行时。** 持久、可回放的会话，支持任意 LLM、记忆、Skills、MCP、沙箱，以及本地 + 云端 Worker。一个运行时同时支撑 TUI、Web、Desktop 和 SDK。
+**用 Rust 编写的开源 AI Agent 运行时。** 持久、可回放的会话，支持多种模型提供商、记忆、Skills、MCP、沙箱，以及本地 + 云端 Worker。一个运行时同时支撑 TUI、Web、Desktop 和 SDK。
 
 [![License](https://img.shields.io/github/license/apilots/talos)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/apilots/talos)](https://github.com/apilots/talos/releases)
@@ -8,14 +8,6 @@
 [![X](https://img.shields.io/badge/X-@__talosai-black?logo=x)](https://x.com/_talosai)
 
 [官网](https://talos.love) · [下载](https://github.com/apilots/talos/releases) · [English](README.md)
-
-> Historical translation. The [English document](README.md) owns the current
-> 2026-09-07 contracts, diagrams, deployment rules and verification guidance.
-
-Talos 是一个 AI Agent 平台，在终端、Web、Desktop、HTTP 和嵌入式客户端之间
-提供一致的运行时语义。Rust workspace 负责 Agent Runtime、Session/Turn 生命周期、
-模型接入、记忆、工具、Skills、MCP 和沙箱；TypeScript workspace 提供 Web UI、
-Desktop shell 和客户端 SDK。
 
 ## 产品入口
 
@@ -37,50 +29,11 @@ Desktop shell 和客户端 SDK。
 - Web、Desktop、TUI 和 Gateway 通过 SDK-first 入口共享领域语义
 - TypeScript、Rust 和 embedded SDK 演进以能力对齐为强制契约
 
-## 架构演进方向
+## 架构与工程结构
 
-Talos 既是承载第一方产品的 Agent 平台，也是供上层应用复用的底层框架。它通过稳定、
-语言无关的产品契约，能力对齐的 SDK，清晰的 Runtime 分层和可组合的能力域持续演进。
-
-```text
-+----------------------------------------------------------------------------+
-| Talos products and higher-level applications                               |
-+----------------------------------------------------------------------------+
-| Talos framework                                                            |
-| Language-neutral contracts | Client SDKs | Embedded SDK | Gateways         |
-+------------------------+------------------------+--------------------------+
-| Perception             | Cognition              | Action                   |
-| Inputs | Channels      | Memory | Reasoning     | Tools | Skills | MCP     |
-+------------------------+------------------------+--------------------------+
-| Agent orchestration and runtime                                            |
-| Agent routing | Session / Turn | Multiple runtimes | Subagent collaboration|
-+----------------------------------------------------------------------------+
-| Infrastructure                                                             |
-| Store | Storage | Config | Auth | Automation | Logging | Observability     |
-+----------------------------------------------------------------------------+
-| Metacognition [cross-cutting evolution]                                    |
-| Evaluation | Self-monitoring | Learning | Identity and personality         |
-+----------------------------------------------------------------------------+
-```
-
-这是长期分层方向，不是执行时序。同一组层次会在[系统架构](docs/architecture/ARCHITECTURE_zh.md)
-中展开，并精确标注当前实现与规划状态。
-
-## 仓库结构
-
-```text
-talos/
-|-- talos-rs/       Rust runtime, gateways, SDKs, TUI, and server binaries
-|-- talos-app/      Web, Desktop, and TypeScript SDK workspace
-|-- talos-e2e/      Cross-component integration and release scenarios
-|-- talos-bench/    Local Agent benchmarks with Harbor and Pier
-|-- deploy/         Server deployment and TUI installation assets
-|-- conf/           Repository-managed configuration and migrations
-|-- docs/           Current architecture, reference, and development docs
-|-- spec/           Active and archived change specifications
-|-- build/          Product packaging and branding resources
-`-- scripts/        Repository automation
-```
+Rust 运行时负责会话、模型执行和工具权限。各客户端通过共同的 SDK 契约使用可回放的 Timeline。
+Computer 的所有权决定执行和环境配置的权限。详见[系统架构](docs/architecture/ARCHITECTURE_zh.md)
+和[工程结构](docs/reference/PROJECT_STRUCTURE.md)。
 
 ## 安装
 
@@ -97,8 +50,8 @@ curl --proto '=https' --tlsv1.2 -fsSL https://github.com/apilots/talos/releases/
 
 ## 快速开始
 
-前置依赖为 Rust 和 Cargo、Node.js 24、pnpm 9.14.4 以及 `just`。初始化仓库工具和
-前端依赖：
+准备 Rust、Cargo、`protoc`、Python 3.11+、Node.js 24 及 [package.json](talos-app/package.json)
+中固定的 pnpm 版本，然后安装开发工具与前端依赖。
 
 ```bash
 cargo install --locked just
@@ -107,11 +60,15 @@ just setup-git-hooks
 pnpm --dir talos-app install
 ```
 
-默认模型使用 DeepSeek。导出 API key 后，在两个终端分别启动 Web UI 和服务端：
+使用内置 DeepSeek 配置时，在服务端环境设置 `TALOS_LLM_DEEPSEEK_API_KEY`。
+在两个终端分别启动服务端和 Web UI。
 
 ```bash
 export TALOS_LLM_DEEPSEEK_API_KEY="your-api-key"
 just dev-server
+```
+
+```bash
 just dev-web
 ```
 
@@ -121,37 +78,13 @@ just dev-web
 cargo run --manifest-path talos-rs/Cargo.toml -p talos-tui --bin talos
 ```
 
-## 常用开发命令
-
-```bash
-just fmt-check
-just check -p talos-service
-just test -p talos-service
-just e2e-group 01_models
-```
-
-日常开发优先运行 package 范围内的检查。完整流程参见
-[开发指南](docs/development/DEVELOPMENT_zh.md)。
-
 ## 文档
 
-- [文档索引](docs/README_zh.md)
-- [系统架构](docs/architecture/ARCHITECTURE_zh.md)
-- [运行时架构](docs/architecture/RUNTIME_ARCHITECTURE_zh.md)
-- [客户端架构](docs/architecture/CLIENT_ARCHITECTURE_zh.md)
-- [错误模型](docs/architecture/ERROR_MODEL_zh.md)
-- [工程结构](docs/reference/PROJECT_STRUCTURE_zh.md)
-- [Rust workspace 模块](docs/reference/RUST_MODULES_zh.md)
-- [Rust workspace](talos-rs/README_zh.md)
-- [Web、Desktop 和 TypeScript SDK](talos-app/README_zh.md)
-- [端到端测试](talos-e2e/README_zh.md)
-- [本地 Agent 评测](docs/reference/BENCHMARKS.md)
-- [部署](deploy/README_zh.md)
-
-具体变更设计位于 [`spec/`](spec/)，其中
-[`spec/REGISTRY.md`](spec/REGISTRY.md) 是活跃和归档规格的权威索引。
+- [文档索引](docs/README_zh.md)和[开发指南](docs/development/DEVELOPMENT_zh.md)
+- [部署](deploy/README_zh.md)和[发布流程](docs/development/RELEASE_zh.md)
+- [贡献指南](CONTRIBUTING_zh.md)和[变更规格](spec/REGISTRY.md)
 
 ## 许可证
 
-Talos 使用 [Apache License 2.0](LICENSE)。Talos 代码归属声明见 [NOTICE](NOTICE)，
+Talos 原创代码使用 [MIT 许可证](LICENSE)。Talos 代码归属声明见 [NOTICE](NOTICE)，
 依赖许可和源码信息见 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。

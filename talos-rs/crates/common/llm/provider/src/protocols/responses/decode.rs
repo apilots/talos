@@ -3,6 +3,7 @@ use super::{
     terminal::{compatible_finish_reason, official_finish_reason},
     OfficialResponsesResponse, ResponsesResponse, ResponsesUsage,
 };
+use crate::error::UpstreamError;
 use crate::{
     ChatResponse, FunctionCall, ReasoningBlock, ReasoningContinuation, ReasoningEncryptedBlock,
     ReasoningOutput, ReasoningSummaryBlock, ReasoningTextBlock, Usage,
@@ -29,19 +30,30 @@ pub fn usage(usage: Option<ResponsesUsage>) -> Usage {
     }
 }
 
-pub fn chat_response(response: ResponsesResponse) -> ChatResponse {
+pub fn chat_response(response: ResponsesResponse) -> TalosResult<ChatResponse> {
+    if let Some(error) = response
+        .error
+        .as_ref()
+        .filter(|_| matches!(response.status.as_deref(), None | Some("failed")))
+    {
+        return Err(UpstreamError::parse(error).response_failure());
+    }
     let finish_reason = compatible_finish_reason(response.status.as_deref());
-    build_chat_response(response, finish_reason)
+    Ok(build_chat_response(response, finish_reason))
 }
 
 /// Maps the official API's explicit terminal states before returning the reply.
 pub fn official_chat_response(response: OfficialResponsesResponse) -> TalosResult<ChatResponse> {
+    let upstream = response.response.error.as_ref().map(UpstreamError::parse);
+    if let Some(error) = upstream
+        .as_ref()
+        .filter(|_| response.response.status.is_none())
+    {
+        return Err(error.response_failure());
+    }
     let finish_reason = official_finish_reason(
         response.response.status.as_deref(),
-        response
-            .error
-            .as_ref()
-            .and_then(|error| error.code.as_deref()),
+        &upstream.unwrap_or_default(),
         response
             .incomplete_details
             .as_ref()
@@ -51,7 +63,18 @@ pub fn official_chat_response(response: OfficialResponsesResponse) -> TalosResul
             .output
             .iter()
             .any(|item| item_type(item) == "function_call"),
-    )?;
+    )
+    .map_err(|error| {
+        error.context(format_args!(
+            "upstream_status={}",
+            match response.response.status.as_deref() {
+                Some("failed") => "failed",
+                Some("incomplete") => "incomplete",
+                Some("cancelled") => "cancelled",
+                _ => "unrecognized",
+            }
+        ))
+    })?;
     Ok(build_chat_response(response.response, finish_reason))
 }
 

@@ -140,7 +140,6 @@ async fn active_payload_point_reads_preserve_visibility_and_missing_payload_erro
         }),
     );
     waiting.settlement = Some(AgentExecutionSettlement::WaitingForInput {
-        execution_model: None,
         metrics: AgentRunMetrics::default(),
     });
     events.push(waiting);

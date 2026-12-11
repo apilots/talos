@@ -8,6 +8,7 @@ async fn fork_reads_its_own_committed_prefix_after_the_parent_is_retired() {
         .unwrap();
     let source = session();
     let target = AgentSessionContext {
+        definition: None,
         session_id: "child".into(),
         ..source.clone()
     };
@@ -24,7 +25,6 @@ async fn fork_reads_its_own_committed_prefix_after_the_parent_is_retired() {
             vec![terminal],
             &checkpoint(2),
             Some(AgentExecutionSettlement::Finished {
-                execution_model: None,
                 memory_usage: vec![],
                 metrics: Default::default(),
             }),
@@ -54,7 +54,6 @@ async fn fork_reads_its_own_committed_prefix_after_the_parent_is_retired() {
             vec![started],
             &checkpoint(2),
             Some(AgentExecutionSettlement::Finished {
-                execution_model: None,
                 memory_usage: vec![],
                 metrics: Default::default(),
             }),

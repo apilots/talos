@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use talos_config::{AgentConfig, AgentDefinitionConfig, AgentProviderConfig};
 use talos_error::{TalosError, TalosResult};
+use talos_types::AgentDefinitionInfo;
 
 /// Resolved Agent definition used to build an AgentHarness.
 ///
@@ -13,10 +14,15 @@ pub struct AgentDefinition {
     pub id: String,
     /// Human-readable display name.
     pub name: String,
-    /// Whether this definition should be instantiated.
+    /// Whether new Sessions may select this definition.
     pub enabled: bool,
     /// Human-readable description for management surfaces.
     pub description: String,
+    pub conversation_session_id: Option<String>,
+    /// Durable definition revision.
+    pub revision: u64,
+    /// Complete workspace layout selected at definition creation.
+    pub workspace_scope: talos_config::AgentWorkspaceScope,
     /// Typed Provider configuration selected for this Agent.
     pub provider: AgentProviderConfig,
 }
@@ -30,12 +36,8 @@ pub struct AgentDefinitionLoader;
 impl AgentDefinitionLoader {
     /// Load explicit definitions or synthesize the default Kernel Agent.
     pub fn load(config: &AgentConfig) -> TalosResult<Vec<AgentDefinition>> {
-        if config.agents.is_empty() {
-            return Ok(vec![synthesized_default_definition(config)]);
-        }
-
         let mut seen_ids = HashSet::new();
-        config
+        let mut definitions = config
             .agents
             .iter()
             .map(|definition| {
@@ -48,7 +50,17 @@ impl AgentDefinitionLoader {
                 }
                 Ok(definition)
             })
-            .collect()
+            .collect::<TalosResult<Vec<_>>>()?;
+        // Managed bots coexist with the ordinary route. Static lists own their routes.
+        if !seen_ids.contains("default")
+            && definitions.iter().all(|definition| {
+                definition.workspace_scope == talos_config::AgentWorkspaceScope::Agent
+                    && definition.conversation_session_id.is_some()
+            })
+        {
+            definitions.insert(0, synthesized_default_definition(config));
+        }
+        Ok(definitions)
     }
 }
 
@@ -58,6 +70,9 @@ fn synthesized_default_definition(config: &AgentConfig) -> AgentDefinition {
         name: config.name.clone(),
         enabled: true,
         description: "Default AI assistant".to_string(),
+        conversation_session_id: None,
+        revision: 1,
+        workspace_scope: talos_config::AgentWorkspaceScope::User,
         provider: AgentProviderConfig::Kernel {
             kernel: config.kernel.clone(),
         },
@@ -75,6 +90,9 @@ fn definition_from_config(
             "agent definition id cannot be empty".to_string(),
         ));
     }
+    if definition.workspace_scope == talos_config::AgentWorkspaceScope::Agent {
+        talos_config::validate_agent_id(&definition.id)?;
+    }
     let provider = definition
         .provider
         .clone()
@@ -86,11 +104,11 @@ fn definition_from_config(
         id: id.to_string(),
         name: non_empty_or(&definition.name, id),
         enabled: definition.enabled,
-        description: definition
-            .description
-            .clone()
-            .unwrap_or_else(|| format!("{} agent", non_empty_or(&definition.name, id))),
+        description: definition.description.clone().unwrap_or_default(),
         provider,
+        conversation_session_id: definition.conversation_session_id.clone(),
+        revision: definition.content_revision()?,
+        workspace_scope: definition.workspace_scope,
     })
 }
 
@@ -106,3 +124,22 @@ fn non_empty_or(value: &str, fallback: &str) -> String {
 #[cfg(test)]
 #[path = "definition_tests.rs"]
 mod tests;
+
+impl AgentDefinition {
+    pub fn info(&self) -> AgentDefinitionInfo {
+        AgentDefinitionInfo {
+            system: matches!(self.id.as_str(), "default" | "system"),
+            agent_id: self.id.clone(),
+            conversation_session_id: self.conversation_session_id.clone(),
+            name: self.name.clone(),
+            enabled: self.enabled,
+            description: self.description.clone(),
+            provider_kind: match self.provider {
+                talos_config::AgentProviderConfig::Kernel { .. } => {
+                    talos_types::AgentProviderKind::Kernel
+                }
+            },
+            definition_revision: self.revision,
+        }
+    }
+}

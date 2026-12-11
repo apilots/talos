@@ -1,6 +1,6 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
-use crate::TimelineEventService;
+use crate::{automation::goal_loop::SessionAutomationService, TimelineEventService};
 use talos_agent_api::TimelineEvent;
 use talos_error::TalosResult;
 use talos_types::{AutomationChangedNotification, MessageQueueChangedNotification};
@@ -15,18 +15,26 @@ use super::TimelineEventId;
 #[derive(Clone)]
 pub struct TimelineSubscriptionService {
     inner: Arc<TimelineEventService>,
+    shared_home: bool,
 }
 
 impl TimelineSubscriptionService {
     pub fn new(inner: Arc<TimelineEventService>) -> Self {
-        Self { inner }
+        Self {
+            inner,
+            shared_home: false,
+        }
+    }
+
+    pub(crate) fn set_shared_home(&mut self, shared_home: bool) {
+        self.shared_home = shared_home;
     }
 
     pub async fn subscribe(
         &self,
         params: TimelineSubscribeCommand,
     ) -> TalosResult<TimelineSubscription> {
-        self.subscribe_inner(params, None, None).await
+        self.subscribe_inner(params, None, None, None).await
     }
 
     /// Merge metadata invalidations into the existing authorized Session stream.
@@ -36,8 +44,9 @@ impl TimelineSubscriptionService {
         params: TimelineSubscribeCommand,
         queue_changes: broadcast::Receiver<MessageQueueChangedNotification>,
         automation_changes: Option<broadcast::Receiver<AutomationChangedNotification>>,
+        automation: Option<Arc<SessionAutomationService>>,
     ) -> TalosResult<TimelineSubscription> {
-        self.subscribe_inner(params, Some(queue_changes), automation_changes)
+        self.subscribe_inner(params, Some(queue_changes), automation_changes, automation)
             .await
     }
 
@@ -46,6 +55,7 @@ impl TimelineSubscriptionService {
         params: TimelineSubscribeCommand,
         queue_changes: Option<broadcast::Receiver<MessageQueueChangedNotification>>,
         automation_changes: Option<broadcast::Receiver<AutomationChangedNotification>>,
+        automation: Option<Arc<SessionAutomationService>>,
     ) -> TalosResult<TimelineSubscription> {
         let live_events = self.subscribe_live_events();
         let active_changes = self.inner.active_tx.subscribe();
@@ -71,6 +81,11 @@ impl TimelineSubscriptionService {
                 .events
                 .retain(|record| record.event.identity().turn_id == turn_id);
         }
+        let automation = automation.filter(|_| self.shared_home);
+        let automation_snapshot = match &automation {
+            Some(service) => Some(service.snapshot(&params.session_id).await?),
+            None => None,
+        };
         let events = spawn_subscription_stream(SubscriptionStreamParams {
             subscriptions: self.clone(),
             session_id: params.session_id.clone(),
@@ -87,6 +102,8 @@ impl TimelineSubscriptionService {
             close_on_terminal: params.close_on_terminal,
             queue_changes,
             automation_changes,
+            automation,
+            automation_snapshot,
         });
         Ok(TimelineSubscription {
             subscription_id: format!("sub_{}", uuid::Uuid::new_v4().simple()),
@@ -131,6 +148,8 @@ struct SubscriptionStreamParams {
     close_on_terminal: bool,
     queue_changes: Option<broadcast::Receiver<MessageQueueChangedNotification>>,
     automation_changes: Option<broadcast::Receiver<AutomationChangedNotification>>,
+    automation: Option<Arc<SessionAutomationService>>,
+    automation_snapshot: Option<talos_types::SessionAutomationSnapshot>,
 }
 
 fn spawn_subscription_stream(
@@ -154,6 +173,8 @@ fn spawn_subscription_stream(
             close_on_terminal,
             mut queue_changes,
             mut automation_changes,
+            automation,
+            mut automation_snapshot,
         } = params;
         let mut last_sent_seq = last_consumed_seq;
         let mut replay_events = replay_events;
@@ -217,9 +238,53 @@ fn spawn_subscription_stream(
             return;
         }
 
+        // Personal app-servers commit to the same Timeline but broadcast within one process.
+        // Read ahead of this subscriber's cursor even if the local broadcaster is silent.
+        let mut peer_commits = tokio::time::interval(Duration::from_secs(1));
+        peer_commits.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        peer_commits.reset();
         loop {
             tokio::select! {
             _ = tx.closed() => return,
+            _ = peer_commits.tick(), if subscriptions.shared_home => {
+                if let Some(service) = &automation {
+                    match service.snapshot(&session_id).await {
+                        Ok(snapshot) if Some(&snapshot) != automation_snapshot.as_ref() => {
+                            automation_snapshot = Some(snapshot);
+                            let change = AutomationChangedNotification { session_id: session_id.clone() };
+                            if tx.send(TimelineSubscriptionMessage::AutomationChanged(change)).await.is_err() { return; }
+                        }
+                        Ok(_) => {}
+                        Err(error) => talos_logging::report_error(&error),
+                    }
+                }
+                const PAGE: usize = 128;
+                let records = match subscriptions.inner.committed_events_after(&session_id, last_sent_seq, PAGE).await {
+                    Ok(records) if records.is_empty() => continue,
+                    Ok(records) => records,
+                    Err(error) => {
+                        talos_logging::report_error(&error);
+                        let _ = send_subscription_closed(&tx, TimelineSubscriptionCloseReason::ServerShutdown, "event subscription replay failed").await;
+                        return;
+                    }
+                };
+                if records.len() == PAGE {
+                    peer_commits.reset_immediately();
+                }
+                for record in records {
+                    if send_record(&tx, record, turn_id.as_deref(), close_on_terminal, &mut last_sent_seq).await.is_break() { return; }
+                }
+                match subscriptions.inner.active_turn_change(&session_id).await {
+                    Ok(change) => {
+                        if tx.send(TimelineSubscriptionMessage::ActiveTurnChanged(Box::new(change))).await.is_err() { return; }
+                    }
+                    Err(error) => {
+                        talos_logging::report_error(&error);
+                        let _ = send_subscription_closed(&tx, TimelineSubscriptionCloseReason::Lagged, "active Turn display requires recovery").await;
+                        return;
+                    }
+                }
+            },
             change = active_changes.recv() => {
                 match change {
                     Ok(change) if change.session_id == session_id => {

@@ -83,10 +83,20 @@ impl TimelineEventService {
             }
             None => None,
         };
+        self.committed_events_after(session_id, after_event_seq.unwrap_or_default(), limit)
+            .await
+    }
+
+    pub(super) async fn committed_events_after(
+        &self,
+        session_id: &str,
+        consumed: i64,
+        limit: usize,
+    ) -> TalosResult<Vec<TimelineEvent>> {
         self.execution_store
             .list_timeline_events_after(
                 session_id,
-                after_event_seq.unwrap_or_default(),
+                consumed,
                 limit.clamp(1, MAX_TIMELINE_READ_LIMIT),
             )
             .await
@@ -225,6 +235,16 @@ impl TimelineEventService {
     }
 
     pub(crate) async fn publish_active_turn(&self, session_id: &str) -> TalosResult<()> {
+        let _ = self
+            .active_tx
+            .send(self.active_turn_change(session_id).await?);
+        Ok(())
+    }
+
+    pub(super) async fn active_turn_change(
+        &self,
+        session_id: &str,
+    ) -> TalosResult<talos_agent_api::SessionActiveTurnChangedNotification> {
         let state = talos_agent_api::SessionActiveTurnStatus {
             active_turn: self.display_active_turn(session_id).await?,
             latest_event_id: self
@@ -232,13 +252,10 @@ impl TimelineEventService {
                 .await?
                 .map(|id| id.to_string()),
         };
-        let _ = self
-            .active_tx
-            .send(talos_agent_api::SessionActiveTurnChangedNotification {
-                session_id: session_id.into(),
-                state,
-            });
-        Ok(())
+        Ok(talos_agent_api::SessionActiveTurnChangedNotification {
+            session_id: session_id.into(),
+            state,
+        })
     }
 
     /// Commit a product notice before publishing it on the existing Session stream.

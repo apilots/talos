@@ -8,7 +8,7 @@ use talos_agent_api::{
     AgentEventPayload, AgentRunFailure, AgentRunOutput, AgentRunResult, SessionHistoryTurn,
 };
 use talos_agent_provider_kernel::KernelMemoryProgressStore;
-use talos_error::{ErrorCode, TalosError};
+use talos_error::TalosError;
 use talos_store::execution::WorkerExecutionStore;
 
 // Local context loading is independent of the RPC page budget. The Kernel
@@ -140,57 +140,6 @@ impl KernelMemoryProgressStore for WorkerExecutionHistory {
         self.0
             .advance_memory_progress(session_id, expected_until_seq, next_until_seq)
             .await
-    }
-}
-
-/// Recover only executions from a previous process after the host proved sole
-/// namespace ownership. No input is reissued and paused continuations stay intact.
-pub(crate) async fn recover_interrupted(store: &WorkerExecutionStore) -> AgentResult<()> {
-    loop {
-        let interrupted = store.interrupted_executions().await?;
-        if interrupted.is_empty() {
-            return Ok(());
-        }
-        for (session, identity, checkpoint) in interrupted {
-            let mut reducer =
-                talos_agent::AgentEventReducer::from_checkpoint(identity.clone(), checkpoint)?;
-            let at = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("system clock follows epoch")
-                .as_secs() as i64;
-            let mut events = reducer.close_open_lifecycle(
-                talos_agent_api::AgentMessageStatus::Cancelled,
-                talos_agent_api::AgentMessageBlockStatus::Cancelled,
-                at,
-            )?;
-            let failure = TalosError::new(
-                ErrorCode::Cancelled,
-                "Worker stopped before this Turn completed.",
-            );
-            let event = talos_agent_api::AgentEvent {
-                identity,
-                sequence: reducer.next_sequence(),
-                occurred_at: at,
-                payload: AgentEventPayload::TurnFailed(talos_agent_api::AgentTurnFailed {
-                    error: failure.to_api_error(),
-                    retryable: true,
-                }),
-            };
-            reducer.apply(event.clone())?;
-            events.push(event);
-            store
-                .append(
-                    &session,
-                    events,
-                    &reducer.checkpoint(),
-                    Some(agent_protocol::AgentExecutionSettlement::Finished {
-                        execution_model: None,
-                        memory_usage: Vec::new(),
-                        metrics: reducer.checkpoint().metrics.clone(),
-                    }),
-                )
-                .await?;
-        }
     }
 }
 

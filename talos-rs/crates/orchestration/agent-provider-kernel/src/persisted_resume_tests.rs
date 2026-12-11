@@ -1,7 +1,7 @@
 use super::*;
 use crate::continuation::KernelProviderContinuation;
 use std::sync::atomic::AtomicBool;
-use talos_agent::{AgentEventPipeline, AgentEventReducer, AgentHarness, AgentRunCheckpoint};
+use talos_agent::{AgentEventPipeline, AgentEventReducer, AgentRunCheckpoint};
 use talos_agent_api::{AgentPendingInput, AgentToolCall, AgentToolCallArguments, AgentTurnStarted};
 use talos_agent_kernel::{KernelTranscriptUserActionRequestPayload, UserInput};
 use talos_config::ModelInputKind;
@@ -145,9 +145,11 @@ async fn resume(
                 option_id: "review".into(),
             }),
         });
-    let harness = talos_agent::LocalExecutionHarness::new(
-        create_agent_harness("agent-1".into(), provider.clone(), journal.clone()),
+    let harness = create_agent_harness(
+        "agent-1".into(),
+        provider.clone(),
         journal,
+        Default::default(),
     );
     let mut execution = harness
         .start(AgentRunParams {
@@ -330,7 +332,6 @@ async fn persist_first_question(
             progress,
             &checkpoint,
             Some(agent_protocol::AgentExecutionSettlement::WaitingForInput {
-                execution_model: None,
                 metrics: checkpoint.metrics.clone(),
             }),
         )

@@ -1,68 +1,5 @@
 //! Tree deletion retires every source, including safe retry after partial cleanup.
 use super::*;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-
-struct RetirementFault {
-    delegate: Arc<TestAgentCoordinator>,
-    enabled: Arc<AtomicBool>,
-    calls: AtomicUsize,
-}
-
-#[async_trait]
-impl AgentCoordinator for RetirementFault {
-    async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String> {
-        self.delegate.resolve_agent(params).await
-    }
-    async fn ensure_agent(&self, agent_id: &str) -> TalosResult<()> {
-        self.delegate.ensure_agent(agent_id).await
-    }
-    async fn select_execution_node(
-        &self,
-        agent_id: &str,
-        user_id: &str,
-        preferred: Option<&str>,
-    ) -> TalosResult<String> {
-        self.delegate
-            .select_execution_node(agent_id, user_id, preferred)
-            .await
-    }
-    async fn start(&self, params: AgentRunParams) -> TalosResult<AgentRunExecution> {
-        self.delegate.start(params).await
-    }
-    async fn submit_input(&self, params: AgentInputParams) -> TalosResult<AgentAdmission> {
-        self.delegate.submit_input(params).await
-    }
-    async fn interrupt(&self, params: AgentInterruptParams) -> TalosResult<AgentInterruptOutcome> {
-        self.delegate.interrupt(params).await
-    }
-    async fn compact_session(&self, context: AgentContext) -> TalosResult<AgentRunExecution> {
-        self.delegate.compact_session(context).await
-    }
-    async fn clear_session(
-        &self,
-        scope: AgentSessionContext,
-        expected: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        if self.enabled.load(Ordering::SeqCst) && self.calls.fetch_add(1, Ordering::SeqCst) == 1 {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::ServiceUnavailable,
-                "injected child retirement failure",
-            ));
-        }
-        self.delegate.clear_session(scope, expected).await
-    }
-    async fn close_session(
-        &self,
-        scope: AgentSessionContext,
-        expected: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        self.delegate.close_session(scope, expected).await
-    }
-    async fn shutdown(&self, timeout: Duration) -> TalosResult<()> {
-        self.delegate.shutdown(timeout).await
-    }
-}
-
 async fn tree(fixture: &Fixture) -> Vec<Source> {
     let root = fixture.finished_source("tree-root").await;
     let mut child = fixture
@@ -113,20 +50,25 @@ async fn deleting_root_retires_parent_child_and_grandchild_payloads_and_checkpoi
         .await
         .unwrap());
     assert_tree_removed(&fixture, &sources).await;
-    fixture.service.reconcile_worker_events().await.unwrap();
     for source in &sources {
+        fixture
+            .service
+            .turns
+            .reconcile_worker_events(&source.identity.session_id)
+            .await
+            .unwrap();
         assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
     }
 }
 
 #[tokio::test]
 async fn partial_retirement_keeps_product_tree_and_retries_already_retired_sibling() {
-    let enabled = Arc::new(AtomicBool::new(true));
-    let fixture = Fixture::new(Arc::new(RetirementFault {
-        delegate: coordinator(),
-        enabled: enabled.clone(),
-        calls: AtomicUsize::new(0),
-    }))
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let fixture = Fixture::with_storage_and_mode(
+        coordinator(),
+        Arc::new(SqliteStorage::new(":memory:").await.unwrap()),
+        TestAgentExecutionMode::ClearFailsOnSecondCall(calls.clone()),
+    )
     .await;
     let sources = tree(&fixture).await;
     for source in &sources {
@@ -136,16 +78,15 @@ async fn partial_retirement_keeps_product_tree_and_retries_already_retired_sibli
         .service
         .delete_session(&fixture.actor, "tree-root")
         .await
-        .expect_err("partial cleanup must retain product tree");
+        .expect_err("partial Worker retirement must retain the product tree");
     let mut retired = 0;
     for source in &sources {
-        retired += usize::from(
-            fixture
-                .journal
-                .is_retired(&source.identity.session_id)
-                .await
-                .unwrap(),
-        );
+        let is_retired = fixture
+            .journal
+            .is_retired(&source.identity.session_id)
+            .await
+            .unwrap();
+        retired += usize::from(is_retired);
         assert!(fixture
             .product
             .get_session_record(&source.identity.session_id)
@@ -158,26 +99,22 @@ async fn partial_retirement_keeps_product_tree_and_retries_already_retired_sibli
             .await
             .unwrap()
             .is_empty());
-        if fixture
-            .journal
-            .is_retired(&source.identity.session_id)
-            .await
-            .unwrap()
-        {
+        if is_retired {
             assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
         }
     }
-    assert_eq!(
-        retired, 1,
-        "the first source must be retired before the next cleanup fails"
-    );
-    enabled.store(false, Ordering::SeqCst);
+    assert_eq!(retired, 1);
     assert!(fixture
         .service
         .delete_session(&fixture.actor, "tree-root")
         .await
         .unwrap());
     assert_tree_removed(&fixture, &sources).await;
+    assert_eq!(
+        calls.load(std::sync::atomic::Ordering::SeqCst),
+        4,
+        "retry must skip Provider clear for the already retired Session"
+    );
 }
 
 #[tokio::test]
@@ -243,7 +180,12 @@ async fn clear_retries_failed_product_transaction_after_source_clear_without_reb
             .history_generation,
         1
     );
-    fixture.service.reconcile_worker_events().await.unwrap();
+    fixture
+        .service
+        .turns
+        .reconcile_worker_events(&source.identity.session_id)
+        .await
+        .unwrap();
     assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
 }
 
@@ -299,6 +241,11 @@ async fn failed_clear_then_failed_delete_can_retry_without_exhausting_source_gen
         .await
         .unwrap()
         .is_none());
-    fixture.service.reconcile_worker_events().await.unwrap();
+    fixture
+        .service
+        .turns
+        .reconcile_worker_events(&source.identity.session_id)
+        .await
+        .unwrap();
     assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
 }

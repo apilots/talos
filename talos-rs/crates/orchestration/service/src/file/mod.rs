@@ -1,12 +1,11 @@
 mod cursor;
 mod peer;
-pub(crate) mod preview;
+
 mod reader;
 pub use peer::FilePeerAccess;
 mod service;
 mod upload;
 mod validation;
-pub(crate) use validation::is_utf8_text;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::pin::Pin;
@@ -33,6 +32,7 @@ pub struct FileContent {
 /// Gateways pass shared request objects and byte streams to this service. The
 /// service does not expose database records, OpenDAL operators, or object keys.
 pub struct FileService {
+    upload_dir: std::path::PathBuf,
     pub(super) peer_access: std::sync::RwLock<Option<Arc<dyn FilePeerAccess>>>,
     pub(super) store: Arc<dyn FileStore>,
     pub(super) projects: Arc<dyn ProjectStore>,

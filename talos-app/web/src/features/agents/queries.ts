@@ -1,0 +1,46 @@
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { AppProtocol, TalosApiError } from "@talos/sdk-core";
+import { useProductScope } from "../computers/hooks";
+import { getTalosClient } from "@/shared/api/client";
+
+export function agentPath(ref: AppProtocol.AgentRef) {
+  return `/agents/${encodeURIComponent(ref.nodeId)}/${encodeURIComponent(ref.agentId)}`;
+}
+
+export function useAgents(nodeId?: string, query = "", enabled = true) {
+  const scope = useProductScope();
+  return useInfiniteQuery({
+    queryKey: ["talos", scope, "agents", nodeId, query],
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam }) => (await getTalosClient({ service: "server" })).agents.list({ nodeId, query: query || undefined, cursor: pageParam, limit: 50 }),
+    getNextPageParam: page => page.nextCursor ?? undefined,
+    retry: false,
+    refetchOnWindowFocus: true,
+    enabled,
+  });
+}
+
+export function useAgent(ref?: AppProtocol.AgentRef, enabled = true) {
+  const scope = useProductScope();
+  return useQuery({
+    queryKey: ["talos", scope, "agent", ref],
+    queryFn: async () => (await getTalosClient({ service: "server" })).agents.read({ agentRef: ref! }),
+    enabled: Boolean(ref) && enabled,
+    refetchInterval: query => query.state.error instanceof TalosApiError && query.state.error.code === AppProtocol.ErrorCode.ServiceUnavailable ? 5_000 : false,
+    retry: false,
+  });
+}
+
+export function useAgentSummary(ref?: AppProtocol.AgentRef) {
+  const scope = useProductScope();
+  return useQuery({
+    queryKey: ["talos", scope, "agent-summary", ref],
+    queryFn: async () => {
+      const page = await (await getTalosClient({ service: "server" })).agents.list({ nodeId: ref!.nodeId, agentId: ref!.agentId, limit: 1 });
+      return page.data[0] ?? null;
+    },
+    enabled: Boolean(ref),
+    refetchOnWindowFocus: true,
+    retry: false,
+  });
+}

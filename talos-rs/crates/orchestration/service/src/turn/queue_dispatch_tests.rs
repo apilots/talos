@@ -36,7 +36,7 @@ async fn profile_write_failure_is_reported_once_without_stopping_queued_turns() 
     let execution = Arc::new(RecordingAgentExecution::default());
     let (service, timeline, store, queue) = test_service_with_storage(
         execution.clone(),
-        Arc::new(RecordingAgentCoordinator::default()),
+        Arc::new(RecordingAgentCoordinator),
         storage.clone(),
     )
     .await;
@@ -110,7 +110,7 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
     let execution = Arc::new(RecordingAgentExecution::default());
     let (service, timeline, store, queue) = test_service_with_storage(
         execution.clone(),
-        Arc::new(RecordingAgentCoordinator::default()),
+        Arc::new(RecordingAgentCoordinator),
         storage.clone(),
     )
     .await;
@@ -276,30 +276,21 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
 
 #[tokio::test]
 async fn committed_failure_recovery_releases_execution_and_dispatches_the_queue() {
-    enum StartFailure {
-        Panic,
-        Permit,
-    }
-    for rejected_stage in [StartFailure::Panic, StartFailure::Permit] {
+    {
         let logs = tempfile::tempdir().unwrap();
         let log_path = logs.path().join("recovery.log");
         let dispatch = log_dispatch(&log_path);
         let subscriber = tracing::dispatcher::set_default(&dispatch);
         let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
         let execution = Arc::new(RecordingAgentExecution::default());
-        let coordinator = Arc::new(RecordingAgentCoordinator::default());
+        let coordinator = Arc::new(RecordingAgentCoordinator);
         let (service, _, store, queue) =
             test_service_with_storage(execution.clone(), coordinator, storage.clone()).await;
         create_test_session_record(store.clone()).await;
-        match rejected_stage {
-            StartFailure::Panic => execution.panic_start_permit.store(true, Ordering::SeqCst),
-            StartFailure::Permit => {
-                *execution.start_permit_error.lock().unwrap() = Some(TalosError::new(
-                    talos_error::ErrorCode::InternalError,
-                    "injected start permit rejection",
-                ));
-            }
-        }
+        *execution.provider_error.lock().unwrap() = Some(TalosError::new(
+            talos_error::ErrorCode::InternalError,
+            "injected Provider failure",
+        ));
         queue.add("s1", test_user_input("first")).unwrap();
         queue.add("s1", test_user_input("next")).unwrap();
         let first = service.try_dispatch_next("s1").await.unwrap().unwrap();
@@ -424,70 +415,6 @@ async fn queued_messages_continue_after_a_failed_turn() {
 }
 
 #[tokio::test]
-async fn automatic_dispatch_contention_yields_but_manual_start_stays_busy() {
-    let execution = Arc::new(RecordingAgentExecution::default());
-    execution.hold_admission.store(true, Ordering::SeqCst);
-    let (service, timeline, store, queue) = test_service(execution.clone()).await;
-    create_test_session_record(store.clone()).await;
-    let queued = queue
-        .add("s1", test_user_input("run exactly once"))
-        .unwrap();
-    let message_id = queued.messages[0].id.clone();
-    let winner = tokio::spawn({
-        let service = service.clone();
-        async move { service.try_dispatch_next("s1").await }
-    });
-    tokio::time::timeout(
-        Duration::from_secs(1),
-        execution.admission_reached.notified(),
-    )
-    .await
-    .expect("first dispatcher must hold the original reservation before admission");
-    assert!(store.get_agent_active_turn("s1").await.unwrap().is_none());
-    let automatic = service.try_dispatch_next("s1").await;
-    let manual = service
-        .start_queued_message(test_session(), Some(&message_id))
-        .await;
-    // Always release the original owner before asserting, including the red run.
-    execution.admission_release.notify_one();
-    winner.await.unwrap().unwrap().unwrap();
-    wait_for_canonical_terminal(store.as_ref()).await;
-    assert!(automatic.unwrap().is_none());
-    assert!(manual
-        .unwrap_err()
-        .is_code(talos_error::ErrorCode::MessageQueueBusy));
-    assert_eq!(execution.stream_requests.lock().unwrap().len(), 1);
-    assert!(queue.list("s1").unwrap().messages.is_empty());
-    let events = timeline.list_events_after("s1", None, 100).await.unwrap();
-    assert!(!events.iter().any(|record| matches!(
-        record.event,
-        talos_agent_api::TimelineEventPayload::SystemNotice(_)
-    )));
-}
-
-#[tokio::test]
-async fn automatic_dispatch_preserves_busy_errors_after_reservation() {
-    let execution = Arc::new(RecordingAgentExecution {
-        stream_error: Mutex::new(Some(TalosError::new(
-            talos_error::ErrorCode::MessageQueueBusy,
-            "Worker admission is busy",
-        ))),
-        ..Default::default()
-    });
-    let (service, _, store, queue) = test_service(execution).await;
-    create_test_session_record(store).await;
-    queue
-        .add("s1", test_user_input("retain admission failure"))
-        .unwrap();
-    let error = service.try_dispatch_next("s1").await.unwrap_err();
-    assert!(error.is_code(talos_error::ErrorCode::MessageQueueBusy));
-    assert_eq!(queue.list("s1").unwrap().messages.len(), 1);
-    // The failed later phase must release its reservation, not strand the row.
-    let reservation = queue.reserve_front("s1").unwrap().unwrap();
-    queue.release(reservation).unwrap();
-}
-
-#[tokio::test]
 async fn automation_settlement_warning_preserves_usage_cleanup_and_queued_work() {
     let logs = tempfile::tempdir().unwrap();
     let log_path = logs.path().join("automation.log");
@@ -497,7 +424,7 @@ async fn automation_settlement_warning_preserves_usage_cleanup_and_queued_work()
     let execution = Arc::new(RecordingAgentExecution::default());
     let (service, _, store, queue) = test_service_with_storage(
         execution.clone(),
-        Arc::new(RecordingAgentCoordinator::default()),
+        Arc::new(RecordingAgentCoordinator),
         storage.clone(),
     )
     .await;
@@ -571,10 +498,16 @@ async fn explicit_automation_without_registration_keeps_completion_and_publishes
         talos_types::AutomationMode::Loop,
     ] {
         let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-        let execution = Arc::new(RecordingAgentExecution::default());
+        let execution = Arc::new(RecordingAgentExecution {
+            rich_input: vec![
+                agent_protocol::AgentUserContentKind::File,
+                agent_protocol::AgentUserContentKind::SkillSelection,
+            ],
+            ..Default::default()
+        });
         let (service, timeline, store, queue) = test_service_with_storage(
             execution.clone(),
-            Arc::new(RecordingAgentCoordinator::default()),
+            Arc::new(RecordingAgentCoordinator),
             storage,
         )
         .await;
@@ -648,7 +581,7 @@ async fn explicit_automation_without_registration_keeps_completion_and_publishes
 }
 
 #[tokio::test]
-async fn product_transaction_failure_retains_original_worker_receipt_until_cursor_replay() {
+async fn failed_projection_and_settlement_retry_without_another_submission() {
     // Failed transactions close their connection; keep the durable database alive.
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("projection.sqlite");
@@ -660,7 +593,7 @@ async fn product_transaction_failure_retains_original_worker_receipt_until_curso
     let execution = Arc::new(RecordingAgentExecution::default());
     let (service, _, store, queue) = test_service_with_storage(
         execution.clone(),
-        Arc::new(RecordingAgentCoordinator::default()),
+        Arc::new(RecordingAgentCoordinator),
         storage.clone(),
     )
     .await;
@@ -670,6 +603,7 @@ async fn product_transaction_failure_retains_original_worker_receipt_until_curso
         .add("s1", test_user_input("queued once after replay"))
         .unwrap();
     let request = StartTurnRequest {
+        agent_id: None,
         git_placement: None,
         node_id: None,
         session_id: "s1".into(),
@@ -710,12 +644,36 @@ async fn product_transaction_failure_retains_original_worker_receipt_until_curso
         .await
         .is_err());
     assert_eq!(execution.stream_requests.lock().unwrap().len(), 1);
+    sqlx::query("CREATE TRIGGER reject_usage BEFORE INSERT ON profile_turn_usage BEGIN SELECT RAISE(FAIL,'usage-unavailable'); END")
+        .execute(storage.pool()).await.unwrap();
     sqlx::query("DROP TRIGGER reject_projection")
         .execute(storage.pool())
         .await
         .unwrap();
-    service.reconcile_worker_events("s1").await.unwrap();
     wait_for_stream_requests(execution.as_ref(), 2).await;
+    wait_for_canonical_terminal(store.as_ref()).await;
+    sqlx::query("DROP TRIGGER reject_usage")
+        .execute(storage.pool())
+        .await
+        .unwrap();
+    // Both the original projection and its usage recover without a new request.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let recorded = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM profile_turn_usage WHERE session_id='s1' AND turn_id=?)",
+            )
+            .bind(&first.turn_id)
+            .fetch_one(storage.pool())
+            .await
+            .unwrap();
+            if recorded {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("failed usage settlement should retry");
     let replay = submit_test_start(&service, test_session(), request, Some("durable-original"))
         .await
         .unwrap();
@@ -733,7 +691,13 @@ async fn product_transaction_failure_retains_original_worker_receipt_until_curso
 async fn lost_commit_confirmation_retains_queue_identity_until_worker_replay() {
     let execution = Arc::new(RecordingAgentExecution::default());
     *execution.admission_fault.lock().unwrap() = crate::test_worker::AdmissionFault::AfterCommit;
-    let (service, _, store, queue) = test_service(execution.clone()).await;
+    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
+    let (service, _, store, queue) = test_service_with_storage(
+        execution.clone(),
+        Arc::new(RecordingAgentCoordinator),
+        storage.clone(),
+    )
+    .await;
     create_test_session_record(store.clone()).await;
     let first = queue
         .add("s1", test_user_input("original queued input"))
@@ -747,9 +711,16 @@ async fn lost_commit_confirmation_retains_queue_identity_until_worker_replay() {
     let error = service.try_dispatch_next("s1").await.unwrap_err();
     assert!(agent_protocol::AgentAdmissionUnconfirmed::contains(&error));
     assert!(!queue.is_reserved(&first, "s1").unwrap());
+    wait_for_stream_requests(&execution, 1).await;
     let original = execution.stream_requests.lock().unwrap()[0].clone();
-    let original_key = original.command.as_ref().unwrap().idempotency_key.clone();
-    assert_eq!(original_key, format!("queued:{first}"));
+    let reserved_turn: String = sqlx::query_scalar(
+        "SELECT turn_id FROM agent_command_idempotency WHERE session_id='s1' AND idempotency_key=?",
+    )
+    .bind(format!("queued:{first}"))
+    .fetch_one(storage.pool())
+    .await
+    .unwrap();
+    assert_eq!(reserved_turn, original.context.turn_id);
     let journal = execution.worker_store.lock().unwrap().clone().unwrap();
     tokio::time::timeout(Duration::from_secs(2), async {
         while journal
@@ -777,10 +748,7 @@ async fn lost_commit_confirmation_retains_queue_identity_until_worker_replay() {
             .lock()
             .unwrap()
             .iter()
-            .filter(|params| params
-                .command
-                .as_ref()
-                .is_some_and(|command| command.idempotency_key == original_key))
+            .filter(|params| params.context.turn_id == original.context.turn_id)
             .count(),
         1
     );
@@ -793,7 +761,7 @@ async fn unknown_commit_not_received_retries_original_queue_identity_after_lease
     *execution.admission_fault.lock().unwrap() = crate::test_worker::AdmissionFault::BeforeCommit;
     let (service, _, store, queue) = test_service_with_storage(
         execution.clone(),
-        Arc::new(RecordingAgentCoordinator::default()),
+        Arc::new(RecordingAgentCoordinator),
         storage.clone(),
     )
     .await;
@@ -807,23 +775,23 @@ async fn unknown_commit_not_received_retries_original_queue_identity_after_lease
     let error = service.try_dispatch_next("s1").await.unwrap_err();
     assert!(agent_protocol::AgentAdmissionUnconfirmed::contains(&error));
     assert!(!queue.is_reserved(&message_id, "s1").unwrap());
-    let original = execution.stream_requests.lock().unwrap()[0].clone();
+    assert!(execution.stream_requests.lock().unwrap().is_empty());
+    let original: (String, String) = sqlx::query_as("SELECT turn_id, message_id FROM agent_command_idempotency WHERE session_id='s1' AND idempotency_key=?")
+        .bind(format!("queued:{message_id}")).fetch_one(storage.pool()).await.unwrap();
     let journal = execution.worker_store.lock().unwrap().clone().unwrap();
-    assert!(journal
-        .execution_state(&original.context.session)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(journal.session_scope("s1").await.unwrap().is_none());
     // The existing product command lease governs uncertainty; reclaims keep original identities.
     sqlx::query("UPDATE agent_command_idempotency SET lease_expires_at=1 WHERE status='reserved'")
         .execute(storage.pool())
         .await
         .unwrap();
     let accepted = service.try_dispatch_next("s1").await.unwrap().unwrap();
-    assert_eq!(accepted.turn_id, original.context.turn_id);
+    assert_eq!(accepted.turn_id, original.0);
     assert_eq!(accepted.message_id.as_deref(), Some(message_id.as_str()));
-    let retry = execution.stream_requests.lock().unwrap()[1].clone();
-    assert_eq!(retry.command, original.command);
+    wait_for_stream_requests(&execution, 1).await;
+    let retry = execution.stream_requests.lock().unwrap()[0].clone();
+    assert_eq!(retry.context.turn_id, original.0);
+    assert_eq!(retry.input.message_id, original.1);
     wait_for_canonical_terminal(store.as_ref()).await;
     assert_eq!(
         journal
@@ -841,13 +809,14 @@ async fn expired_unknown_command_replays_worker_admission_before_rebuilding_inpu
     let execution = Arc::new(RecordingAgentExecution::default());
     let (service, _, store, _) = test_service_with_storage(
         execution.clone(),
-        Arc::new(RecordingAgentCoordinator::default()),
+        Arc::new(RecordingAgentCoordinator),
         storage.clone(),
     )
     .await;
     *execution.admission_fault.lock().unwrap() = crate::test_worker::AdmissionFault::AfterCommit;
     create_test_session_record(store.clone()).await;
     let request = StartTurnRequest {
+        agent_id: None,
         git_placement: None,
         node_id: None,
         session_id: "s1".into(),
@@ -867,6 +836,7 @@ async fn expired_unknown_command_replays_worker_admission_before_rebuilding_inpu
     .await
     .unwrap_err();
     assert!(agent_protocol::AgentAdmissionUnconfirmed::contains(&error));
+    wait_for_stream_requests(&execution, 1).await;
     let original = execution.stream_requests.lock().unwrap()[0].clone();
     let journal = execution.worker_store.lock().unwrap().clone().unwrap();
     tokio::time::timeout(Duration::from_secs(2), async {

@@ -4,7 +4,7 @@ Status: archived
 负责人：agent
 创建日期：2026-08-15
 更新日期：2026-08-19
-相关方案：`feat-033-user-file-storage-model-input`、`feat-037-tool-permission-user-interaction`、`ERROR_DESIGN.md`
+相关方案：`feat-033-user-file-storage-model-input`、`feat-037-tool-permission-user-interaction`、[错误处理](../../../../docs/development/DEVELOPMENT.md#error-handling)
 
 ## 1. 决策摘要
 

@@ -834,7 +834,6 @@ async fn missing_session_rolls_back_the_terminal_fact_and_nonterminal_deletion()
                     cursor,
                     event: fact_event,
                     settlement: Some(agent_protocol::AgentExecutionSettlement::Finished {
-                        execution_model: None,
                         metrics: AgentRunMetrics::default(),
                         memory_usage: vec![],
                     }),

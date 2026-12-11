@@ -32,10 +32,6 @@ impl TuiApp {
         file_ids: Vec<String>,
         reset_retry_state: bool,
     ) -> TalosResult<()> {
-        if self.session_read_only {
-            self.push_system_notice("This session is read-only while another owner holds it.");
-            return Ok(());
-        }
         let Some(client) = self.gateway_client.clone() else {
             self.push_system_notice("Gateway client unavailable.");
             return Ok(());
@@ -71,6 +67,7 @@ impl TuiApp {
         self.received_output_delta = false;
         self.active_message = Some(active_summary);
         if reset_retry_state {
+            self.submitted_draft = None;
             self.active_retry_count = 0;
             self.active_message_raw = Some(user_message.clone());
             self.active_message_skills = skills.clone();
@@ -138,6 +135,7 @@ impl TuiApp {
         self.last_stream_event_at = None;
         self.active_message = None;
         if !keep_active_payload {
+            self.submitted_draft = None;
             self.active_message_raw = None;
             self.active_message_skills.clear();
             self.active_message_file_ids.clear();

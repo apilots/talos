@@ -24,29 +24,36 @@ fn decode_kind(kind: i32) -> TalosResult<WorkspaceDocKind> {
     })
 }
 pub fn encode_list_workspace_docs_params(
-    _: WorkspaceDocListRequest,
+    value: WorkspaceDocListRequest,
 ) -> TalosResult<pb::WorkspaceDocListParams> {
-    Ok(pb::WorkspaceDocListParams {})
+    Ok(pb::WorkspaceDocListParams {
+        agent_id: value.agent_id,
+    })
 }
 pub fn decode_list_workspace_docs_params(
     value: Option<pb::WorkspaceDocListParams>,
 ) -> TalosResult<WorkspaceDocListRequest> {
-    value.ok_or_else(invalid)?;
-    Ok(WorkspaceDocListRequest::default())
+    Ok(WorkspaceDocListRequest {
+        node_id: None,
+        agent_id: value.ok_or_else(invalid)?.agent_id,
+    })
 }
 pub fn encode_read_workspace_doc_params(
     value: WorkspaceDocReadRequest,
 ) -> TalosResult<pb::WorkspaceDocReadParams> {
     Ok(pb::WorkspaceDocReadParams {
         kind: encode_kind(value.kind),
+        agent_id: value.agent_id,
     })
 }
 pub fn decode_read_workspace_doc_params(
     value: Option<pb::WorkspaceDocReadParams>,
 ) -> TalosResult<WorkspaceDocReadRequest> {
+    let value = value.ok_or_else(invalid)?;
     Ok(WorkspaceDocReadRequest {
         node_id: None,
-        kind: decode_kind(value.ok_or_else(invalid)?.kind)?,
+        agent_id: value.agent_id,
+        kind: decode_kind(value.kind)?,
     })
 }
 pub fn encode_write_workspace_doc_params(
@@ -54,6 +61,7 @@ pub fn encode_write_workspace_doc_params(
 ) -> TalosResult<pb::WorkspaceDocWriteParams> {
     Ok(pb::WorkspaceDocWriteParams {
         kind: encode_kind(value.kind),
+        agent_id: value.agent_id,
         content: value.content,
         expected_version: value.expected_version,
     })
@@ -64,6 +72,7 @@ pub fn decode_write_workspace_doc_params(
     let value = value.ok_or_else(invalid)?;
     Ok(WorkspaceDocWriteRequest {
         node_id: None,
+        agent_id: value.agent_id,
         kind: decode_kind(value.kind)?,
         content: value.content,
         expected_version: value.expected_version,

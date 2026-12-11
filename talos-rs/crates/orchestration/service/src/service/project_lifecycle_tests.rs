@@ -4,7 +4,7 @@ use super::*;
 async fn project_delete_is_blocked_until_owned_files_are_removed() {
     let (service, _store) = test_application(
         Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::StartFailed,
+            mode: TestAgentExecutionMode::ExecutionFailed,
         }),
         configured_test_config(),
     )
@@ -67,7 +67,7 @@ async fn project_delete_is_blocked_until_owned_files_are_removed() {
 async fn retained_project_metadata_and_deletion_do_not_require_its_worker_or_directory() {
     let (service, _) = test_application(
         Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::StartFailed,
+            mode: TestAgentExecutionMode::ExecutionFailed,
         }),
         configured_test_config(),
     )
@@ -164,7 +164,7 @@ async fn retained_project_metadata_and_deletion_do_not_require_its_worker_or_dir
 async fn project_record_can_be_deleted_after_its_validated_directory_is_removed() {
     let (service, _) = test_application(
         Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::StartFailed,
+            mode: TestAgentExecutionMode::ExecutionFailed,
         }),
         configured_test_config(),
     )

@@ -89,6 +89,7 @@ pub struct FileIncompleteCursor {
 /// Store query for ready files visible to one owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileListQuery {
+    pub session_id: Option<String>,
     pub owner_user_id: String,
     pub scope: Option<FileScope>,
     pub tags: Vec<String>,

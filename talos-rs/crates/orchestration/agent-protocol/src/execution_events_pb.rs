@@ -55,25 +55,19 @@ pub fn encode_page(value: AgentSessionEventsResult) -> TalosResult<pb::AgentSess
                     .settlement
                     .map(|settlement| pb::AgentExecutionSettlement {
                         state: Some(match settlement {
-                            AgentExecutionSettlement::WaitingForInput {
-                                metrics,
-                                execution_model,
-                            } => pb::agent_execution_settlement::State::Waiting(Box::new(
-                                pb::WaitingSettlement {
-                                    event: None,
-                                    execution_model: execution_model
-                                        .map(harness_pb::encode_model_ref),
-                                    metrics: Some(harness_pb::encode_metrics(metrics)),
-                                },
-                            )),
+                            AgentExecutionSettlement::WaitingForInput { metrics } => {
+                                pb::agent_execution_settlement::State::Waiting(Box::new(
+                                    pb::WaitingSettlement {
+                                        event: None,
+                                        metrics: Some(harness_pb::encode_metrics(metrics)),
+                                    },
+                                ))
+                            }
                             AgentExecutionSettlement::Finished {
                                 metrics,
                                 memory_usage,
-                                execution_model,
                             } => pb::agent_execution_settlement::State::Finished(Box::new(
                                 pb::AgentFinishedSettlement {
-                                    execution_model: execution_model
-                                        .map(harness_pb::encode_model_ref),
                                     metrics: Some(harness_pb::encode_metrics(metrics)),
                                     memory_usage: memory_usage
                                         .into_iter()
@@ -117,19 +111,11 @@ pub fn decode_page(value: pb::AgentSessionEventsPage) -> TalosResult<AgentSessio
                     match settlement.state.ok_or_else(invalid)? {
                         pb::agent_execution_settlement::State::Waiting(waiting) => {
                             Ok(AgentExecutionSettlement::WaitingForInput {
-                                execution_model: waiting
-                                    .execution_model
-                                    .map(harness_pb::decode_model_ref)
-                                    .transpose()?,
                                 metrics: harness_pb::decode_metrics(waiting.metrics)?,
                             })
                         }
                         pb::agent_execution_settlement::State::Finished(finished) => {
                             Ok(AgentExecutionSettlement::Finished {
-                                execution_model: finished
-                                    .execution_model
-                                    .map(harness_pb::decode_model_ref)
-                                    .transpose()?,
                                 memory_usage: finished
                                     .memory_usage
                                     .into_iter()
@@ -359,7 +345,6 @@ mod tests {
             command: None,
             automation_input: None,
             settlement: Some(AgentExecutionSettlement::Finished {
-                execution_model: Some(model.clone()),
                 metrics: Default::default(),
                 memory_usage: vec![crate::AgentMemoryModelUsage {
                     request_id: "memory-request".into(),

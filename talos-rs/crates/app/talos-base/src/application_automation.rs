@@ -3,9 +3,6 @@ use std::time::Duration;
 
 use talos_automation::{Automation, AutomationJob, AutomationJobControl};
 use talos_config::{DreamMemoryMaintenanceConfig, ProfileUsageRetentionConfig, TalosTimezone};
-use talos_coordinator::AgentCoordinator;
-#[cfg(feature = "server")]
-use talos_coordinator::CoordinatorImpl;
 use talos_error::TalosResult;
 #[cfg(feature = "server")]
 use talos_gateway_http::{ServerLifecycle, ServerLifecycleState};
@@ -66,10 +63,14 @@ impl TalosApplicationRuntime {
             Some(worker) => worker.shutdown_background_tasks().await,
             None => Ok(()),
         };
-        let drain_result = self
-            .coordinator
-            .shutdown(BACKGROUND_TASK_DRAIN_TIMEOUT)
-            .await;
+        let drain_result = match &self.worker {
+            Some(worker) => {
+                worker
+                    .shutdown_harnesses(BACKGROUND_TASK_DRAIN_TIMEOUT)
+                    .await
+            }
+            None => Ok(()),
+        };
         let result = match (automation_result, drain_result) {
             (Ok(()), result) => result,
             (Err(error), Ok(())) => Err(error),
@@ -147,7 +148,6 @@ pub(super) async fn start_maintenance(
                 let service = service.clone();
                 async move {
                     if let Some(service) = service.upgrade() {
-                        service.reconcile_worker_events().await?;
                         service
                             .scan_session_loops(chrono::Utc::now().timestamp())
                             .await?;
@@ -191,7 +191,6 @@ pub(super) fn combine(
 #[cfg(feature = "server")]
 pub(super) async fn shutdown_server(
     worker: Option<&talos_worker::TalosWorker>,
-    coordinator: &Arc<CoordinatorImpl>,
     automation: &Automation,
     service: &talos_service::TalosService,
     lifecycle: &Arc<ServerLifecycle>,
@@ -221,8 +220,13 @@ pub(super) async fn shutdown_server(
         result,
         drain_product_delivery(service, BACKGROUND_TASK_DRAIN_TIMEOUT).await,
     );
-    if let Err(err) = coordinator.shutdown(BACKGROUND_TASK_DRAIN_TIMEOUT).await {
-        warn!(error = %err, "background task drain failed on shutdown");
+    if let Some(worker) = worker {
+        if let Err(err) = worker
+            .shutdown_harnesses(BACKGROUND_TASK_DRAIN_TIMEOUT)
+            .await
+        {
+            warn!(error = %err, "background task drain failed on shutdown");
+        }
     }
     let result = match worker {
         Some(worker) => combine(result, worker.plugin_manager().shutdown_mcp().await),

@@ -3,6 +3,9 @@ use super::*;
 use agent_protocol::{AgentExecutionCommand, AgentExecutionSettlement, AgentSessionEventsParams};
 use talos_store::{execution::WorkerExecutionStore, session::WorkerProjectionParams};
 
+#[path = "foreign_worker_ownership_tests.rs"]
+mod foreign_worker_ownership;
+
 #[path = "destruction_retirement_tests.rs"]
 mod retirement;
 
@@ -21,12 +24,7 @@ struct Source {
 }
 
 fn coordinator() -> Arc<TestAgentCoordinator> {
-    Arc::new(TestAgentCoordinator {
-        cancel_mode: TestCancelMode::Cancelled,
-        cancelled_turn_ids: Arc::new(Mutex::new(Vec::new())),
-        compaction_usage: TokenUsage::default(),
-        compaction_error: None,
-    })
+    Arc::new(TestAgentCoordinator {})
 }
 
 impl Fixture {
@@ -39,10 +37,16 @@ impl Fixture {
         coordinator: Arc<dyn AgentCoordinator>,
         storage: Arc<SqliteStorage>,
     ) -> Self {
+        Self::with_storage_and_mode(coordinator, storage, TestAgentExecutionMode::Accepted).await
+    }
+
+    async fn with_storage_and_mode(
+        coordinator: Arc<dyn AgentCoordinator>,
+        storage: Arc<SqliteStorage>,
+        mode: TestAgentExecutionMode,
+    ) -> Self {
         let (service, product, journal) = test_application_with_worker_storage(
-            Arc::new(TestAgentExecution {
-                mode: TestAgentExecutionMode::Accepted,
-            }),
+            Arc::new(TestAgentExecution { mode }),
             coordinator,
             configured_test_config(),
             None,
@@ -60,6 +64,15 @@ impl Fixture {
     }
 
     async fn finished_source(&self, session_id: &str) -> Source {
+        self.finished_turn(
+            session_id,
+            &format!("{session_id}-turn"),
+            &format!("{session_id}-input"),
+        )
+        .await
+    }
+
+    async fn finished_turn(&self, session_id: &str, turn_id: &str, input_id: &str) -> Source {
         if self
             .product
             .get_session_record(session_id)
@@ -81,7 +94,7 @@ impl Fixture {
             .await
             .unwrap()
             .unwrap();
-        let identity = AgentTurnRef::new(session_id, format!("{session_id}-turn"));
+        let identity = AgentTurnRef::new(session_id, turn_id);
         let context = self
             .service
             .sessions
@@ -91,7 +104,7 @@ impl Fixture {
         let scope = context.session.clone();
         let input = crate::turn::completed_agent_user_input(
             &identity.turn_id,
-            &format!("{session_id}-input"),
+            input_id,
             crate::test_support::test_user_input("committed work"),
             1_700_000_000,
         )
@@ -147,7 +160,6 @@ impl Fixture {
                 terminal,
                 &reducer.checkpoint(),
                 Some(AgentExecutionSettlement::Finished {
-                    execution_model: None,
                     metrics,
                     memory_usage: vec![],
                 }),
@@ -244,6 +256,52 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn owned_destruction_refreshes_a_stale_active_projection_before_rejecting() {
+    for delete in [false, true] {
+        let fixture = Fixture::new(coordinator()).await;
+        let id = "stale-active";
+        let source = fixture.finished_source(id).await;
+        let page = fixture
+            .journal
+            .read_events(AgentSessionEventsParams {
+                session: source.scope.clone(),
+                after_cursor: None,
+                limit: 1,
+            })
+            .await
+            .unwrap();
+        assert!(page.has_more);
+        fixture
+            .product
+            .project_worker_events(WorkerProjectionParams {
+                execution_node_id: "embedded".into(),
+                session_id: id.into(),
+                after_cursor: None,
+                page,
+            })
+            .await
+            .unwrap();
+        assert!(fixture
+            .product
+            .get_agent_active_turn(id)
+            .await
+            .unwrap()
+            .is_some());
+        let locks = tempfile::tempdir().unwrap();
+        fixture
+            .service
+            .set_session_owner(talos_agent::SessionOwner::new(
+                locks.path(),
+                talos_error::SessionOwnerKind::Server,
+                talos_agent::SessionScanScope::All,
+            ));
+        fixture.destroy(id, delete).await.unwrap();
+        fixture.assert_source_removed(&source, delete).await;
+        assert_eq!(fixture.usage(id).await, (1, 5));
+    }
+}
+
+#[tokio::test]
 async fn timeline_reads_do_not_wait_for_pending_settlement_writes() {
     for with_active_turn in [false, true] {
         let directory = tempfile::tempdir().unwrap();
@@ -335,7 +393,12 @@ async fn timeline_reads_do_not_wait_for_pending_settlement_writes() {
         )));
         assert_eq!(fixture.usage(&source.identity.session_id).await, (0, 0));
 
-        fixture.service.reconcile_worker_events().await.unwrap();
+        fixture
+            .service
+            .turns
+            .reconcile_worker_events(&source.identity.session_id)
+            .await
+            .unwrap();
         assert!(fixture
             .product
             .pending_worker_settlements(&source.identity.session_id)
@@ -343,7 +406,12 @@ async fn timeline_reads_do_not_wait_for_pending_settlement_writes() {
             .unwrap()
             .is_empty());
         assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
-        fixture.service.reconcile_worker_events().await.unwrap();
+        fixture
+            .service
+            .turns
+            .reconcile_worker_events(&source.identity.session_id)
+            .await
+            .unwrap();
         assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
     }
 }
@@ -433,7 +501,12 @@ async fn profile_failure_blocks_destruction(delete: bool) {
             .unwrap()
             .is_empty());
     }
-    fixture.service.reconcile_worker_events().await.unwrap();
+    fixture
+        .service
+        .turns
+        .reconcile_worker_events(&source.identity.session_id)
+        .await
+        .unwrap();
     assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
 }
 
@@ -464,7 +537,12 @@ async fn destruction_ingests_unseen_worker_terminal_before_clearing_or_deleting(
             .unwrap();
         assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
         fixture.assert_source_removed(&source, delete).await;
-        fixture.service.reconcile_worker_events().await.unwrap();
+        fixture
+            .service
+            .turns
+            .reconcile_worker_events(&source.identity.session_id)
+            .await
+            .unwrap();
         assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
     }
 }

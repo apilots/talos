@@ -23,6 +23,26 @@ async fn connected_app() -> (TuiApp, Arc<MockGatewayClient>) {
 }
 
 #[tokio::test]
+async fn session_held_during_queue_read_does_not_disable_the_next_turn() {
+    let (mut app, client) = app_with_client();
+    app.initialize_session().await;
+    app.session_id = Some("sess-test".into());
+    client.state.lock().unwrap().next_queue_list_error = Some(talos_error::TalosError::new(
+        talos_error::ErrorCode::SessionHeld,
+        "Session held",
+    ));
+    app.ensure_session_subscription().await;
+    assert!(app.session_subscription.is_none());
+    assert!(app.message_queue_retry_at.is_some());
+
+    app.message_queue_retry_at = Some(std::time::Instant::now());
+    app.ensure_session_subscription().await;
+    assert!(app.session_subscription.is_some());
+    assert!(app.send_user_message("next".into()).await.unwrap());
+    assert!(app.in_flight);
+}
+
+#[tokio::test]
 async fn queue_uses_server_capacity_and_preserves_fifo() {
     let mut app = create_app_server_app();
     app.initialize_session().await;
@@ -294,6 +314,35 @@ async fn auto_dispatched_queue_change_connects_the_new_turn_stream() {
             vec![None],
         )
     );
+}
+
+#[tokio::test]
+async fn idle_view_displays_a_peer_turn_that_already_finished() {
+    let (mut app, client) = connected_app().await;
+    {
+        let mut state = client.state.lock().unwrap();
+        state.session_history_turns = completed_history_response(
+            vec![completed_text_message(
+                "reply",
+                AgentMessageRole::Agent,
+                "answer from peer",
+            )],
+            None,
+        )
+        .data;
+        state.message_queue_subscribers[0]
+            .try_send(crate::client::SessionEvent::TurnChanged(12))
+            .unwrap();
+    }
+
+    app.poll_session_events().await;
+    assert!(app
+        .render_runtime
+        .store()
+        .pending_terminal_projection()
+        .iter()
+        .flat_map(|block| &block.lines)
+        .any(|line| line.plain_text().contains("answer from peer")));
 }
 
 #[tokio::test]

@@ -2,21 +2,8 @@
 
 ARG NODE_IMAGE=node:24.21.0-bookworm@sha256:3d27e5c11e5786e309ec3e03f93ae536eb36e6e5eb3714d5eb3300a36157add0
 ARG RUST_IMAGE=rust:bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6
-ARG RUNTIME_IMAGE=ubuntu:24.04@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac
-ARG BROWSER_SUPPLIER_IMAGE=node:24-bookworm-slim@sha256:a5f4366e834695d5f363b920c104953a535d3a9864d1bdf74566a0ebe01daee5
+ARG RUNTIME_IMAGE=ghcr.io/apilots/talos-sandbox-base:runtime-v0.1.2@sha256:5dce61d0e5bd6423d3cf67e1a8f1aa7eca0ec168e66d6d0886622f2951bc9db9
 ARG PRODUCT_STAGE=source
-
-FROM ${BROWSER_SUPPLIER_IMAGE} AS browser-supplier
-COPY talos/build/container/prepare-browser.sh /build/container/prepare-browser.sh
-RUN bash /build/container/prepare-browser.sh
-COPY talos/talos-app/shared/app-icons /talos-app/shared/app-icons
-COPY talos/talos-app/shared/browser-home /talos-app/shared/browser-home
-RUN node /talos-app/shared/app-icons/generate.mjs /opt/talos/browser/desktop
-
-FROM ${BROWSER_SUPPLIER_IMAGE} AS official-mcps
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
-COPY talos/build/plugins /build/plugins
-RUN node /build/plugins/snapshot.mjs /snapshot
 
 FROM ${NODE_IMAGE} AS web-builder
 WORKDIR /workspace/talos
@@ -66,31 +53,21 @@ ARG REVISION=unknown
 
 LABEL org.opencontainers.image.title="Talos Server" \
       org.opencontainers.image.description="Talos HTTP API and WebUI server" \
-      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.source="https://github.com/apilots/talos" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
 
-COPY --from=browser-supplier /opt/talos/browser /opt/talos/browser
-COPY --from=official-mcps /snapshot /opt/talos/plugins/apilots-mcps
-COPY talos/build/worker/browser /opt/talos/browser
-COPY talos/talos-rs/crates/action/browser/resources/browser_driver.py /opt/talos/browser/browser_driver.py
-COPY talos/build/container/install-runtime.sh /build/container/install-runtime.sh
-RUN bash /build/container/install-runtime.sh && rm -rf /build/container
 RUN install -d -o talos -g talos /opt/talos/webui
 
-COPY --from=product /artifacts/talos /opt/talos/bin/talos
-COPY --from=product /artifacts/talos-server /opt/talos/bin/talos-server
-COPY --from=product /artifacts/talos-worker /opt/talos/bin/talos-worker
-COPY --from=product /artifacts/talos-linux-sandbox-launcher /opt/talos/bin/talos-linux-sandbox-launcher
+COPY talos/talos-rs/crates/action/browser/resources/browser_driver.py /opt/talos/browser/browser_driver.py
+COPY --chmod=755 --from=product /artifacts/talos /artifacts/talos-server /artifacts/talos-worker /artifacts/talos-linux-sandbox-launcher /opt/talos/bin/
 COPY --from=product /artifacts/webui/ /opt/talos/webui/
 COPY talos/conf/talos-prod.yaml /opt/talos/conf/talos.yaml
 COPY talos/conf/migrations /opt/talos/conf/migrations
 COPY talos/LICENSE talos/NOTICE talos/THIRD_PARTY_NOTICES /usr/share/licenses/talos/
 
-RUN chmod 755 /opt/talos/bin/talos /opt/talos/bin/talos-server /opt/talos/bin/talos-worker /opt/talos/bin/talos-linux-sandbox-launcher \
-  && chown -R talos:talos /home/talos \
-  && test -s /usr/share/licenses/talos/LICENSE \
+RUN test -s /usr/share/licenses/talos/LICENSE \
   && test -s /usr/share/licenses/talos/NOTICE \
   && test -s /usr/share/licenses/talos/THIRD_PARTY_NOTICES \
   && /opt/talos/bin/talos-linux-sandbox-launcher --probe-seccomp \

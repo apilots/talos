@@ -35,7 +35,6 @@ async fn dream_usage_replays_after_restart_and_is_isolated_by_session_generation
             )],
             &checkpoint(2),
             Some(AgentExecutionSettlement::Finished {
-                execution_model: None,
                 memory_usage: vec![],
                 metrics: Default::default(),
             }),

@@ -67,11 +67,6 @@ pub type KernelResourceResolver = Arc<
     dyn Fn(&AgentSessionContext) -> AgentResult<Option<KernelExecutionResources>> + Send + Sync,
 >;
 
-/// Resolve the Worker's live model catalog without exposing host configuration.
-/// Direct Provider callers may continue supplying an already-resolved Context.
-pub type KernelModelResolver =
-    Arc<dyn Fn(&talos_types::ModelRef) -> AgentResult<talos_types::ModelInfo> + Send + Sync>;
-
 /// Built-in Provider adapter that exclusively owns Agent API/Kernel mapping.
 #[derive(Clone)]
 pub struct KernelAgentProvider {
@@ -89,9 +84,9 @@ pub struct KernelAgentProvider {
     pub(crate) user_workspace_memory_reader: Arc<dyn UserWorkspaceMemoryReader>,
     pub(crate) attachment_reader: Arc<dyn AttachmentReader>,
     resource_resolver: Option<KernelResourceResolver>,
-    model_resolver: Option<KernelModelResolver>,
     pub(crate) tool_executor: Arc<dyn ToolExecutorPort>,
     capabilities: AgentCapabilities,
+    pub(crate) memory_model: Option<crate::dream_memory::MemoryModel>,
 }
 
 impl KernelAgentProvider {
@@ -117,7 +112,6 @@ impl KernelAgentProvider {
             tool_executor: params.tool_registry.clone(),
             tool_registry: params.tool_registry,
             resource_resolver: None,
-            model_resolver: None,
             base_kernel_config: Arc::new(std::sync::RwLock::new(normalize_kernel_config(
                 params.kernel_config,
             ))),
@@ -129,6 +123,7 @@ impl KernelAgentProvider {
             user_workspace_memory_reader: params.user_workspace_memory_reader,
             attachment_reader: params.attachment_reader,
             capabilities,
+            memory_model: None,
         })
     }
 
@@ -138,21 +133,6 @@ impl KernelAgentProvider {
     pub fn with_resource_resolver(mut self, resolver: KernelResourceResolver) -> Self {
         self.resource_resolver = Some(resolver);
         self
-    }
-
-    /// Resolve selected models at each invocation so catalog reloads affect cached Sessions.
-    #[must_use]
-    pub fn with_model_resolver(mut self, resolver: KernelModelResolver) -> Self {
-        self.model_resolver = Some(resolver);
-        self
-    }
-
-    fn resolve_model(&self, context: &mut AgentContext) -> AgentResult<()> {
-        if let Some(resolve) = &self.model_resolver {
-            context.model = resolve(&context.model_selection.model_ref)?;
-        }
-        context.model_selection.resolve_reasoning(&context.model)?;
-        Ok(())
     }
 
     /// Snapshot the already-bound ports for this Session invocation. The Worker
@@ -173,6 +153,13 @@ impl KernelAgentProvider {
             provider.tool_executor = resources.tool_executor;
         }
         Ok(provider)
+    }
+
+    /// Bind the Worker's configured auxiliary model without exposing it to Harness.
+    #[must_use]
+    pub fn with_memory_model(mut self, model: crate::dream_memory::MemoryModel) -> Self {
+        self.memory_model = Some(model);
+        self
     }
 
     /// Publishes a validated node-local configuration between invocations.
@@ -197,9 +184,29 @@ impl KernelAgentProvider {
             context.workspace.root.clone(),
             context.session_id.clone(),
         ));
+        let (mut name, description) = context
+            .definition
+            .as_ref()
+            .map(|definition| (definition.name.clone(), definition.description.clone()))
+            .unwrap_or_else(|| (self.name.clone(), self.description.clone()));
+        if context
+            .definition
+            .as_ref()
+            .is_some_and(|definition| definition.conversation_session_id.is_some())
+        {
+            if let Some(current_name) = &self
+                .base_kernel_config
+                .read()
+                .expect("Kernel config lock")
+                .prompt
+                .agent_name
+            {
+                name = current_name.clone();
+            }
+        }
         let kernel = AgentKernel::new(AgentKernelDependencies {
-            agent_name: self.name.clone(),
-            agent_description: self.description.clone(),
+            agent_name: name,
+            agent_description: description,
             llm_provider_router: self.llm_provider_router.clone(),
             tool_definition_provider: self.tool_registry.clone(),
             tool_executor: self.tool_executor.clone(),
@@ -233,6 +240,9 @@ impl KernelAgentProvider {
             .read()
             .expect("Kernel config lock poisoned")
             .clone();
+        if let Some(definition) = &context.session.definition {
+            if definition.conversation_session_id.is_none() {}
+        }
         config.workspace_dir = context
             .session
             .workspace
@@ -292,18 +302,36 @@ impl AgentProvider for KernelAgentProvider {
         self.build_session(context)
     }
 
+    async fn form_dream_memory(
+        &self,
+        session: AgentSessionContext,
+        observe: talos_agent::MemoryUsageObserver,
+        _control: AgentOperationControl,
+    ) -> AgentResult<Option<u64>> {
+        let model = self.memory_model.clone().ok_or_else(|| {
+            TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Dream Memory model is not configured for this Provider.",
+            )
+        })?;
+        let result = self
+            .form_session_dream_memory(session, move |messages| async move {
+                let (response, usage) = model(messages).await?;
+                observe(usage).await?;
+                Ok(response)
+            })
+            .await?;
+        Ok(result.covers_until_seq)
+    }
+
     async fn shutdown(&self, _control: AgentOperationControl) -> AgentResult<()> {
         Ok(())
     }
 }
 
 impl AgentSession for KernelAgentSession {
-    async fn turn(&self, mut turn: SessionTurnParams) -> AgentResult<SessionTurnResult> {
+    async fn turn(&self, turn: SessionTurnParams) -> AgentResult<SessionTurnResult> {
         self.validate_context(&turn.context)?;
-        self.provider.resolve_model(&mut turn.context)?;
-        turn.events
-            .record_execution_model(turn.context.model_selection.model_ref.clone())
-            .await;
         let provider = self.provider.resources_for(&self.context)?;
         let session = provider.build_session(self.context.clone())?;
         crate::execution::execute(&session, turn).await
@@ -311,14 +339,9 @@ impl AgentSession for KernelAgentSession {
 
     async fn compact(
         &self,
-        mut params: SessionCompactionParams,
+        params: SessionCompactionParams,
     ) -> AgentResult<SessionCompactionResult> {
         self.validate_context(&params.context)?;
-        self.provider.resolve_model(&mut params.context)?;
-        params
-            .events
-            .record_execution_model(params.context.model_selection.model_ref.clone())
-            .await;
         let provider = self.provider.resources_for(&self.context)?;
         let session = provider.build_session(self.context.clone())?;
         crate::compaction::compact_session(&session, params).await

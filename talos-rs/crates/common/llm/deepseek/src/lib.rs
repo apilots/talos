@@ -1,16 +1,17 @@
 //! Talos LLM DeepSeek provider.
 
-use std::time::Instant;
-
 use async_trait::async_trait;
-use reqwest::{header, Client, Response};
+use reqwest::{header, Client};
 use serde_json::Value;
 use talos_error::{TalosError, TalosResult};
+use talos_llm_provider::http::{
+    ModelHttpContext, ModelHttpResponse, ProviderHttpClients, TlsVerification,
+};
 use talos_llm_provider::{
     protocols::{chat as chat_protocol, messages as messages_protocol},
     validate_inline_attachments, Attachment, AttachmentKind, AttachmentUsage, ChatMessage,
-    ChatRequest, ChatResponse, ChatStream, LlmProvider, MessageInputKind, MessageInputOrigin,
-    MessageInputSource, ModelBlockStream, ProviderHttpClients, ProviderHttpTimeouts,
+    ChatRequest, ChatResponse, ChatStream, LlmProtocol, LlmProvider, MessageInputKind,
+    MessageInputOrigin, MessageInputSource, ModelBlockStream, ProviderHttpTimeouts,
     ReasoningEffort, Role,
 };
 use tracing::info;
@@ -40,6 +41,7 @@ pub struct DeepSeekConfig {
     pub api_key: String,
     pub base_url: String,
     pub http_timeouts: Option<ProviderHttpTimeouts>,
+    pub tls_insecure_skip_verify: bool,
     pub default_model: String,
     pub protocol: DeepSeekProtocol,
 }
@@ -50,6 +52,7 @@ impl DeepSeekConfig {
             api_key: api_key.into(),
             base_url: "https://api.deepseek.com".to_string(),
             http_timeouts: None,
+            tls_insecure_skip_verify: false,
             default_model: "deepseek-chat".to_string(),
             protocol: DeepSeekProtocol::Chat,
         }
@@ -63,6 +66,11 @@ impl DeepSeekConfig {
     /// Use the shared HTTP policy when no explicit deadlines are supplied.
     pub fn with_http_timeouts(mut self, timeouts: Option<ProviderHttpTimeouts>) -> Self {
         self.http_timeouts = timeouts;
+        self
+    }
+
+    pub fn with_tls_insecure_skip_verify(mut self, skip: bool) -> Self {
+        self.tls_insecure_skip_verify = skip;
         self
     }
 
@@ -93,9 +101,18 @@ pub struct DeepSeekProvider {
 }
 
 impl DeepSeekProvider {
+    pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
+        self.clients = self.clients.with_upstream_request_id_logging(enabled);
+        self
+    }
+
     pub fn new(config: DeepSeekConfig) -> Self {
-        let clients = ProviderHttpClients::new(Client::builder, config.http_timeouts.as_ref())
-            .expect("Failed to build model HTTP clients");
+        let clients = ProviderHttpClients::new(
+            Client::builder,
+            config.http_timeouts.as_ref(),
+            TlsVerification::for_provider("deepseek", config.tls_insecure_skip_verify),
+        )
+        .expect("Failed to build model HTTP clients");
         Self { config, clients }
     }
 
@@ -279,72 +296,62 @@ impl DeepSeekProvider {
         Ok((endpoint, body))
     }
 
-    async fn post(&self, endpoint: &str, body: Value, stream: bool) -> TalosResult<Response> {
-        let response = self
-            .clients
-            .for_request(stream)
-            .post(self.endpoint_url(endpoint))
-            .headers(self.build_headers()?)
-            .json(&body)
-            .send()
+    async fn post(
+        &self,
+        endpoint: &str,
+        model: &str,
+        body: Value,
+        stream: bool,
+    ) -> TalosResult<ModelHttpResponse> {
+        let protocol = match self.config.protocol {
+            DeepSeekProtocol::Chat => LlmProtocol::Chat,
+            DeepSeekProtocol::Messages => LlmProtocol::Messages,
+        };
+        let context = ModelHttpContext {
+            provider: self.name(),
+            model,
+            protocol,
+            stream,
+        };
+        self.clients
+            .post_json(
+                self.endpoint_url(endpoint),
+                self.build_headers()?,
+                &body,
+                context,
+            )
+            .send_accepted("DeepSeek")
             .await
-            .map_err(|error| {
-                let diagnostic = format!("DeepSeek {endpoint} request failed");
-                talos_llm_provider::transport_error("DeepSeek request", error).context(diagnostic)
-            })?;
-        let status = response.status();
-        if status.is_success() {
-            return Ok(response);
-        }
-        Err(talos_llm_provider::http_rejection_error("DeepSeek", response).await)
+            .map_err(|error| error.context(format!("DeepSeek {endpoint} request failed")))
     }
 
     async fn send_chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
         let protocol = self.config.protocol;
+        let model = request.model.clone();
         let (endpoint, body) = self.request_body(request, false)?;
-        let response = self.post(endpoint, body, false).await?;
+        let response = self.post(endpoint, &model, body, false).await?;
         match protocol {
             DeepSeekProtocol::Chat => {
                 let response = response
-                    .json::<chat_protocol::ChatCompletionResponse>()
-                    .await
-                    .map_err(|error| {
-                        talos_llm_provider::transport_error("DeepSeek Chat response parsing", error)
-                    })?;
+                    .json::<chat_protocol::ChatCompletionResponse>("DeepSeek Chat response parsing")
+                    .await?;
                 chat_protocol::chat_response(response, "DeepSeek")
             }
             DeepSeekProtocol::Messages => {
                 let response = response
-                    .json::<messages_protocol::MessagesResponse>()
-                    .await
-                    .map_err(|error| {
-                        talos_llm_provider::transport_error(
-                            "DeepSeek Messages response parsing",
-                            error,
-                        )
-                    })?;
+                    .json::<messages_protocol::MessagesResponse>(
+                        "DeepSeek Messages response parsing",
+                    )
+                    .await?;
                 messages_protocol::chat_response(response)
             }
         }
     }
 
-    async fn send_stream(&self, request: ChatRequest) -> TalosResult<Response> {
+    async fn send_stream(&self, request: ChatRequest) -> TalosResult<ModelHttpResponse> {
         let model = request.model.clone();
         let (endpoint, body) = self.request_body(request, true)?;
-        let started = Instant::now();
-        let mut response = self.post(endpoint, body, true).await?;
-        let protocol = match self.config.protocol {
-            DeepSeekProtocol::Chat => "chat",
-            DeepSeekProtocol::Messages => "messages",
-        };
-        self.clients.attach_stream_diagnostics(
-            &mut response,
-            self.name(),
-            &model,
-            protocol,
-            started,
-        );
-        Ok(response)
+        self.post(endpoint, &model, body, true).await
     }
 }
 

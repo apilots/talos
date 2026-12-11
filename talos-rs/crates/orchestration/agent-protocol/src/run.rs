@@ -191,12 +191,10 @@ impl std::fmt::Debug for AgentProgressEventReceiver {
 pub enum AgentRunSettlement {
     WaitingForInput {
         event: AgentEvent,
-        execution_model: Option<talos_types::ModelRef>,
         metrics: AgentRunMetrics,
     },
     Finished {
         event: AgentEvent,
-        execution_model: Option<talos_types::ModelRef>,
         metrics: AgentRunMetrics,
         /// Original live outcome; never reconstruct diagnostics from the event.
         result: talos_error::TalosResult<()>,

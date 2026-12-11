@@ -16,13 +16,20 @@ use crate::{
     AgentEventReducer, AgentMessageBlockHandle, AgentMessageHandle, AgentResult, AgentRunCheckpoint,
 };
 
-const AGENT_PROGRESS_EVENT_CAPACITY: usize = 256;
+pub(crate) const AGENT_PROGRESS_EVENT_CAPACITY: usize = 256;
 
 struct AgentEventPipelineState {
     reducer: AgentEventReducer,
-    execution_model: Option<talos_types::ModelRef>,
     event_tx: mpsc::Sender<AgentEvent>,
     reservation: Option<AgentEventReservationState>,
+    journal: Option<ExecutionJournal>,
+}
+
+struct ExecutionJournal {
+    store: Arc<talos_store::execution::WorkerExecutionStore>,
+    session: crate::AgentSessionContext,
+    context: Option<crate::AgentContext>,
+    observer: Option<Arc<crate::LocalTerminalObserver>>,
 }
 
 struct AgentEventReservationState {
@@ -75,13 +82,90 @@ impl AgentEventPipeline {
         record_event(&self.inner, payload, EventDelivery::ReturnOnly).await
     }
 
+    /// Commit admission before releasing the existing Provider start/input permit.
+    pub(crate) async fn admit(
+        &self,
+        store: Arc<talos_store::execution::WorkerExecutionStore>,
+        session: crate::AgentSessionContext,
+        command: &agent_protocol::AgentExecutionCommand,
+        events: Vec<AgentEvent>,
+        context: Option<crate::AgentContext>,
+        observer: Option<Arc<crate::LocalTerminalObserver>>,
+    ) -> AgentResult<()> {
+        let mut state = self.inner.state.lock().await;
+        store
+            .admit(&session, command, events, &state.reducer.checkpoint())
+            .await?;
+        if state.journal.is_none() {
+            state.journal = Some(ExecutionJournal {
+                store,
+                session,
+                context,
+                observer,
+            });
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn restore_journal(
+        &self,
+        store: Arc<talos_store::execution::WorkerExecutionStore>,
+        session: crate::AgentSessionContext,
+    ) {
+        self.inner.state.lock().await.journal = Some(ExecutionJournal {
+            store,
+            session,
+            context: None,
+            observer: None,
+        });
+    }
+
+    /// Persist terminal facts after Provider continuation state has been recorded.
+    pub(crate) async fn persist_settlement(
+        &self,
+        result: &crate::AgentRunSettlement,
+    ) -> AgentResult<()> {
+        let state = self.inner.state.lock().await;
+        let Some(journal) = &state.journal else {
+            return Ok(());
+        };
+        let (event, settlement) = match result {
+            crate::AgentRunSettlement::WaitingForInput { event, metrics } => (
+                event,
+                agent_protocol::AgentExecutionSettlement::WaitingForInput {
+                    metrics: metrics.clone(),
+                },
+            ),
+            crate::AgentRunSettlement::Finished { event, metrics, .. } => {
+                let memory_usage = match (&journal.observer, &journal.context) {
+                    (Some(observer), Some(context)) => {
+                        observer(context.clone(), event.clone()).await
+                    }
+                    _ => Vec::new(),
+                };
+                (
+                    event,
+                    agent_protocol::AgentExecutionSettlement::Finished {
+                        metrics: metrics.clone(),
+                        memory_usage,
+                    },
+                )
+            }
+        };
+        journal
+            .store
+            .append(
+                &journal.session,
+                vec![event.clone()],
+                &state.reducer.checkpoint(),
+                Some(settlement),
+            )
+            .await
+    }
+
     /// Snapshot canonical reducer state after all recorded events.
     pub async fn checkpoint(&self) -> AgentRunCheckpoint {
         self.inner.state.lock().await.reducer.checkpoint()
-    }
-
-    pub(crate) async fn execution_model(&self) -> Option<talos_types::ModelRef> {
-        self.inner.state.lock().await.execution_model.clone()
     }
 
     pub(crate) async fn metrics(&self) -> AgentRunMetrics {
@@ -90,8 +174,8 @@ impl AgentEventPipeline {
 
     /// Close open message and block state after abnormal Provider cleanup.
     ///
-    /// Closure snapshots are delivered as progress so the Worker persists every
-    /// lower sequence before committing the terminal settlement.
+    /// Closure snapshots are persisted and delivered before committing the terminal
+    /// settlement through the same canonical reducer.
     pub(crate) async fn close_open_lifecycle(
         &self,
         message_status: AgentMessageStatus,
@@ -107,15 +191,36 @@ impl AgentEventPipeline {
             }
             let mut next_reducer = state.reducer.clone();
             let events = next_reducer.close_open_lifecycle(message_status, block_status, now())?;
-            for event in &events {
-                state.event_tx.send(event.clone()).await.map_err(|_| {
-                    TalosError::new(
-                        ErrorCode::InternalError,
-                        "Agent progress event receiver was closed",
-                    )
-                })?;
+            if !events.is_empty() {
+                if let Some(journal) = &state.journal {
+                    journal
+                        .store
+                        .append(
+                            &journal.session,
+                            events.clone(),
+                            &next_reducer.checkpoint(),
+                            None,
+                        )
+                        .await?;
+                }
             }
             state.reducer = next_reducer;
+            let sender = state.event_tx.clone();
+            let durable = state.journal.is_some();
+            drop(state);
+            for event in &events {
+                if durable {
+                    // A cancelled slow projection can recover closure facts from the journal.
+                    let _ = sender.try_send(event.clone());
+                } else {
+                    sender.send(event.clone()).await.map_err(|_| {
+                        TalosError::new(
+                            ErrorCode::InternalError,
+                            "Agent progress event receiver was closed",
+                        )
+                    })?;
+                }
+            }
             return Ok(events);
         }
     }
@@ -184,9 +289,9 @@ impl AgentEventPipeline {
             resume_checkpoint,
             state: Mutex::new(AgentEventPipelineState {
                 reducer,
-                execution_model: None,
                 event_tx,
                 reservation: None,
+                journal: None,
             }),
             reservation_changed: Notify::new(),
         });
@@ -207,7 +312,49 @@ pub(crate) struct AgentEventReservation {
 }
 
 impl AgentEventReservation {
-    /// Commit the prepared admission facts and unblock Provider progress.
+    /// Persist and release one input reservation in the same reducer critical section.
+    pub(crate) async fn commit_admitted(
+        mut self,
+        command: &agent_protocol::AgentExecutionCommand,
+        events: Vec<AgentEvent>,
+    ) -> AgentResult<()> {
+        let mut state = self.inner.state.lock().await;
+        let reservation_id = self
+            .reservation_id
+            .as_ref()
+            .expect("Agent reservation is consumed by value");
+        if state
+            .reservation
+            .as_ref()
+            .is_none_or(|reservation| &reservation.reservation_id != reservation_id)
+        {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Agent input reservation changed before admission",
+            ));
+        }
+        let journal = state
+            .journal
+            .as_ref()
+            .ok_or_else(|| TalosError::internal("Agent input has no durable admission"))?;
+        journal
+            .store
+            .admit(
+                &journal.session,
+                command,
+                events,
+                &state.reducer.checkpoint(),
+            )
+            .await?;
+        state.reservation.take();
+        self.reservation_id.take();
+        drop(state);
+        self.inner.reservation_changed.notify_waiters();
+        Ok(())
+    }
+
+    /// Commit an in-memory reservation in pipeline unit tests.
+    #[cfg(test)]
     pub(crate) async fn commit(mut self) -> AgentResult<()> {
         let reservation_id = self
             .reservation_id
@@ -237,7 +384,7 @@ impl Drop for AgentEventReservation {
     }
 }
 
-/// Provider-restricted message, metrics and execution-receipt capabilities.
+/// Provider-restricted typed capability for canonical message and metrics events.
 #[derive(Clone)]
 pub struct AgentEventSink {
     inner: Arc<AgentEventPipelineInner>,
@@ -467,12 +614,6 @@ impl AgentEventSink {
         Ok(())
     }
 
-    /// Retain a known configured LLM identity with this invocation's settlement.
-    /// Native model choice IDs are not configured ModelRefs and must not be passed here.
-    pub async fn record_execution_model(&self, model: talos_types::ModelRef) {
-        self.inner.state.lock().await.execution_model = Some(model);
-    }
-
     /// Publish a cumulative metrics snapshot.
     pub async fn update_metrics(&self, metrics: AgentRunMetrics) -> AgentResult<()> {
         self.emit(AgentEventPayload::MetricsUpdated(metrics))
@@ -517,6 +658,7 @@ enum EventDelivery {
 
 #[derive(Clone, Copy)]
 enum ReservationDisposition {
+    #[cfg(test)]
     Commit,
     Abort,
 }
@@ -543,14 +685,32 @@ async fn record_event(
         let mut next_reducer = state.reducer.clone();
         next_reducer.apply(event.clone())?;
         if matches!(delivery, EventDelivery::Progress) {
-            state.event_tx.send(event.clone()).await.map_err(|_| {
-                TalosError::new(
-                    ErrorCode::InternalError,
-                    "Agent progress event receiver was closed",
-                )
-            })?;
+            if let Some(journal) = &state.journal {
+                journal
+                    .store
+                    .append(
+                        &journal.session,
+                        vec![event.clone()],
+                        &next_reducer.checkpoint(),
+                        None,
+                    )
+                    .await?;
+            }
         }
+        // Once durable, this sequence must remain authoritative even if delivery is cancelled.
         state.reducer = next_reducer;
+        let sender = state.event_tx.clone();
+        let durable = state.journal.is_some();
+        drop(state);
+        if matches!(delivery, EventDelivery::Progress)
+            && sender.send(event.clone()).await.is_err()
+            && !durable
+        {
+            return Err(TalosError::new(
+                ErrorCode::InternalError,
+                "Agent progress event receiver was closed",
+            ));
+        }
         return Ok(event);
     }
 }

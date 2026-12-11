@@ -8,7 +8,7 @@ import {
   EditorModeSwitch,
   MarkdownPreview,
   type EditorMode,
-} from "../AgentWorkspaceEditorPrimitives";
+} from "@/features/workspace-docs";
 
 type MemoryPageState = ReturnType<typeof useMemoryPage>;
 

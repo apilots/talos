@@ -26,7 +26,7 @@ Automatic queue, Goal, Loop and subagent work must have a currently verified eli
 | --- | --- |
 | `ComputerHomePage` 在未选择 Computer 时呈现在右侧，已有设备时复用 `ComputerPicker`。中间侧栏原先提供「你的电脑」。HTTP、App Server 和 SDK 共用 Computer Service。 | 在现有主内容区和侧栏增加两个 Talo 入口，复用同一个初始化页面和状态。列表、Session 绑定、控制台和桌面继续使用既有 `node_id`。[电脑首页](../../talos-app/web/src/pages/home/ComputerHomePage.tsx) · [侧栏入口](../../talos-app/web/src/app/layouts/AppLayout.tsx) · [HTTP 路由](../../talos-rs/crates/gateway/http/src/server/computers.rs) |
 | 独立 Worker 使用已登记的 UUID、节点凭证和出站 Connect。Coordinator 检查归属、启用状态、租约、心跳与在线 Harness。 | 复用节点注册、凭证签发和 Coordinator 就绪判断；Runtime 启动与 Worker 注册就绪分别核验。[Worker 部署](../../deploy/docker/talos-worker/README.md) · [Coordinator](../../talos-rs/crates/orchestration/coordinator/src/agent_coordinator.rs) |
-| Computer 删除撤销登记、凭证和在线发布，现有 Session/Project 仍保留原引用。 | 托管删除复用登记清理内部路径，并负责运行时资源和 Home 清理。原普通删除接口拒绝托管节点，避免留下失管资源。[登记删除实现](../../talos-rs/crates/orchestration/service/src/agent_node/deletion.rs) · [删除 Spec](../feat-046-computer-registration-deletion/design.md) |
+| Computer 删除撤销登记、凭证和在线发布，现有 Session/Project 仍保留原引用。 | 托管删除复用登记清理内部路径，并负责运行时资源和 Home 清理。原普通删除接口拒绝托管节点，避免留下失管资源。[登记删除实现](../../talos-rs/crates/orchestration/service/src/agent_node/product_access.rs) · [删除 Spec](../feat-046-computer-registration-deletion/design.md) |
 | Server 负责 Session、Turn、消息队列和 Automation。独立 Worker 负责执行与资源操作；不持有管理 Session 数据库。 | 生命周期状态和唤醒决策由拥有节点和 Session 准入的管理 Server 持有。Worker 保持出站协议和既有执行职责。[Worker 镜像](../../build/worker/README.md) · [调度启动](../../talos-rs/crates/app/talos-base/src/application_automation.rs) |
 
 所有执行目标继续使用同一个 Computer/Worker 模型和 Coordinator。内嵌、手动注册、托管是部署与管理归属的差别。托管 Worker 走现有远端注册路径，管理层用同一个 `node_id` 关联托管记录。应用装配按 `talos.worker.runtime.kind` 构造独立 Runtime Library，再注入 Computer Service。Turn、Automation、Desktop 继续走现有入口。同一 Server 上，已就绪且配置等价的自建 Docker Worker 与托管 Talo 共用任务、浏览器、文件、桌面查看与控制能力。Talo 额外接受 Server 的生命周期管理。自建 Docker Worker 的容器启停、替换及卷销毁由部署者负责。电脑页面的「移除注册」只撤销 Computer 登记和凭证，重新接入时由部署者显式注册并更新凭证。
@@ -62,7 +62,7 @@ flowchart TB
 
 ### 3.1 共用 Worker 状态与管理归属
 
-`NodeInfo` 是现有 Computer 身份与状态合同，`mode` 表示 `embedded` 或 `remote`，`status` 表示节点启用状态，`health` 和 `available` 用于健康及在线判定。手动注册的独立 Worker 和 Talo 都是 `remote`，用同一套在线、忙碌、排队和错误语义。Talo 的托管身份来自 `node_id` 对应的 `managed_workers` 持久记录。`NodeInfo.managedWorkerPhase` 为客户端提供可空的托管状态投影。自建 Worker 的生命周期仍归其部署者，普通 Computer 删除只撤销登记和凭证。Docker 或 Kubernetes 是生命周期适配器的选择，不进入 `NodeMode`，也不改变 RPC 身份或执行语义。[NodeInfo](../../talos-rs/crates/common/types/src/node.rs) · [可用性投影](../../talos-rs/crates/orchestration/service/src/agent_node/service.rs)
+`NodeInfo` 是现有 Computer 身份与状态合同，`mode` 表示 `embedded` 或 `remote`，`status` 表示节点启用状态，`health` 和 `available` 用于健康及在线判定。手动注册的独立 Worker 和 Talo 都是 `remote`，用同一套在线、忙碌、排队和错误语义。Talo 的托管身份来自 `node_id` 对应的 `managed_workers` 持久记录。`NodeInfo.managedWorkerPhase` 为客户端提供可空的托管状态投影。自建 Worker 的生命周期仍归其部署者，普通 Computer 删除只撤销登记和凭证。Docker 或 Kubernetes 是生命周期适配器的选择，不进入 `NodeMode`，也不改变 RPC 身份或执行语义。[NodeInfo](../../talos-rs/crates/common/types/src/node.rs) · [可用性投影](../../talos-rs/crates/orchestration/service/src/agent_node/product_access.rs)
 
 只有受托管理计算资源的实例有明确的 Server 生命周期意图。托管的休眠和手动停机从该记录得出；手动注册的 Worker 失去连接时显示现有离线状态，Server 无法据此推断它的宿主机是关机还是网络中断。内嵌 Worker 的运行由 Server 进程持有，继续走现有本地路径。正常执行前按 §4.3 检查就绪，业务忙碌和调用失败沿同一条错误路径。
 
@@ -111,7 +111,7 @@ flowchart TB
 
 ### 4.1 复用现有 Worker RPC、身份和在线判定
 
-Talo 复用独立 Worker 的 `node_id`、持久 Home 内的注册凭证和出站 Connect。Worker 通过已有 Agent RPC 向 Server 注册，按现有机制发心跳、续租和重连。当前源码每 10 秒发送心跳，每 30 秒尝试续租，租约最长 90 秒且不超过注册凭证到期时间；最近一次心跳必须小于 30 秒。传输断开会撤下旧发布；Worker 优先用仍有效的 lease 重连，租约失效后用原注册凭证重新注册。Coordinator 沿现有归属、启用状态、有效租约、新鲜心跳和可调用发布校验执行目标。[Worker Runner](../../talos-rs/crates/orchestration/agent-client/src/runner.rs) · [心跳判定](../../talos-rs/crates/orchestration/agent-protocol/src/node.rs) · [节点服务](../../talos-rs/crates/orchestration/service/src/agent_node/service.rs) · [Connect 发布](../../talos-rs/crates/app/talos-base/src/agent_node_connect.rs)
+Talo 复用独立 Worker 的 `node_id`、持久 Home 内的注册凭证和出站 Connect。Worker 通过已有 Agent RPC 向 Server 注册，按现有机制发心跳、续租和重连。当前源码每 10 秒发送心跳，每 30 秒尝试续租，租约最长 90 秒且不超过注册凭证到期时间；最近一次心跳必须小于 30 秒。传输断开会撤下旧发布；Worker 优先用仍有效的 lease 重连，租约失效后用原注册凭证重新注册。Coordinator 沿现有归属、启用状态、有效租约、新鲜心跳和可调用发布校验执行目标。[Worker Runner](../../talos-rs/crates/orchestration/agent-client/src/runner.rs) · [心跳判定](../../talos-rs/crates/orchestration/agent-protocol/src/node.rs) · [节点服务](../../talos-rs/crates/orchestration/service/src/agent_node/product_access.rs) · [Connect 发布](../../talos-rs/crates/app/talos-base/src/agent_node_connect.rs)
 
 续租与注册凭证到期是两个层次。Reset 复用原 UUID 和 Home 中有效的凭证；现有续租不会延长该注册凭证的到期时间。注册凭证到期时，由拥有者显式启动触发原节点凭证的内部轮换。Server 撤销旧发布、确认旧 Worker 退出，再替换原 Home 中的凭证文件并恢复启动。该路径保留同一节点 ID 和 Worker 配置。自动 Wake 和心跳沿用现有租约机制。Talo 的 RPC 身份沿用当前节点和有效租约。计算修订由 Runtime 核验，RPC 发布由节点服务按节点凭证核验。Stop/Reset/删除先关闭节点准入、撤销旧发布和旧租约，再执行 Runtime 动作。替换时确认旧 Worker 已经退出，启动前恢复该节点的注册资格，再等待新的有效租约和发布。此处使用现有注册与状态机制。
 
@@ -278,7 +278,7 @@ flowchart TD
 
 - 在现有 Gateway/SDK Computer 命名空间增加 `computer/readManagedWorker`、`computer/createManagedWorker`、`computer/startManagedWorker`、`computer/stopManagedWorker`、`computer/resetManagedWorker`、`computer/deleteManagedWorker`。HTTP 对应 `GET/POST /v1/computers/managed-worker` 与 `POST /v1/computers/managed-worker/{instanceId}/{start|stop|reset|delete}`，固定子路径需覆盖现有 `:node_id` 路由匹配的测试。读取与变更统一返回 `ManagedWorkerResponse { enabled, instance }`。实例尚未创建或已删除时，读取返回 `instance: null`。Create 无客户提供的 owner、镜像或容量参数；动作包含 `expectedGeneration`，Delete 额外要求 `confirmDataLoss: true`。成功响应给出已提交的操作和状态，UI 用同一 Read 有界轮询，终态后刷新现有 Computer 列表。调用人始终由服务器认证身份确定。
 - `ManagedWorkerInfo` 返回 `instanceId`、`nodeId`、`conversationSessionId`、`generation`、`phase`、`operation`、CPU 与内存规格、`diskQuota` 及可展示的 `error`。磁盘配额状态由生效的 Runtime 和已验证的存储能力决定；就绪界面的提示按该字段显示，见 §7.2。Computer 列表项新增兼容的托管标记或窄状态投影以区分睡眠、启动和离线，桌面和模型状态保持各自原契约。HTTP、JSON-RPC、Rust SDK/embedded 与 Web/Desktop SDK 共用 DTO。维护当前协议 schema 和生成产物。客户端根据类型化状态与 `ApiError` 渲染；忙碌复用 `ActiveTurnRunning` 或 `Conflict`，关闭功能和不可用沿 `ServiceUnavailable`，非 owner 返回资源不可见，超时使用 `Timeout`。普通删除、状态变更、凭证导出/轮换在节点服务的权威入口拒绝托管资源，覆盖 HTTP、App Server 和 Node Management RPC。托管生命周期使用同一节点服务的受控内部调用。所有注册和资源入口继续核对实际 owner。
-- Web/Desktop 复用现有电脑首页、电脑选取组件和工作区导航，按 §7.2 接入同一个 Talo 页面。用户从当前实例状态看到创建、显式启动、停止、重置和删除。Computer 列表继续提供同一节点选择；休眠可选，手动停机沿用离线限制。过渡状态由现有请求层有界轮询，面板打开时按 Computer 列表相同的五秒间隔刷新稳定状态。被动刷新可显示离线、休眠和重新就绪，读取本身不唤醒 Worker。复用现有 Tab 键盘规则和窄屏侧栏。SDK、协议与 UI 规则分别沿用仓库契约。[API](../../docs/development/API.md) · [错误](../../docs/architecture/ERROR_MODEL.md) · [UI](../../docs/architecture/CLIENT_ARCHITECTURE.md#ui-implementation)
+- Web/Desktop 复用现有电脑首页、电脑选取组件和工作区导航，按 §7.2 接入同一个 Talo 页面。用户从当前实例状态看到创建、显式启动、停止、重置和删除。Computer 列表继续提供同一节点选择；休眠可选，手动停机沿用离线限制。过渡状态由现有请求层有界轮询，面板打开时按 Computer 列表相同的五秒间隔刷新稳定状态。被动刷新可显示离线、休眠和重新就绪，读取本身不唤醒 Worker。复用现有 Tab 键盘规则和窄屏侧栏。SDK、协议与 UI 规则分别沿用仓库契约。[API](../../docs/development/API.md) · [错误](../../docs/development/DEVELOPMENT.md#error-handling) · [UI](../../docs/architecture/CLIENT_ARCHITECTURE.md#ui-implementation)
 
 ### 7.1 Runtime 配置
 

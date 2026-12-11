@@ -1,121 +1,133 @@
-# Third-party Agent Harnesses through ACP
+# Third-party Agent Providers through ACP
 
-Status: proposed; pending human review. Requirement 2 is independently deliverable.
+Status: proposed; pending maintainer review.
 
-## Outcome and scope
+## Outcome
 
-Worker can route Agent execution to Antigravity, Codex and Pi through ACP V2,
-alongside the built-in Kernel route. A definition is a persistent identity and route,
-not a promise of one resident process. User accounts are already authenticated.
-This requirement owns execution adaptation, not Personal Agent management UI or a
-second definition store. It can be exercised through existing configuration and
-Worker Session APIs independently of requirement 1.
+Run Codex, Antigravity and Pi behind the existing Agent Provider boundary. Personal
+Agent definitions, immutable Provider binding, fixed Sessions, model selection,
+Workspace documents and Library continue to use the management and execution APIs
+already delivered on main. This requirement adds executable Providers, not another
+Agent product, definition store or execution framework. Accounts are pre-authenticated.
 
-## Layers and modules
+## Ownership
 
-| Module / layer | Owns | Boundary |
-| --- | --- | --- |
-| Product / Server | Ordinary Agent selection, authorization and routing | Existing management / Session SDK and Worker transport |
-| Worker composition | Resolve definition, effective workspace and project cwd | Existing typed configuration and execution context |
-| Harness | Admission, scheduling, Session ownership, controls and canonical commits | Existing Provider SPI and Session handles |
-| ACP Provider base | Protocol mapping, private native bindings and process ownership | Typed Provider operations; official ACP SDK |
-| Provider presets | Command and genuinely provider-specific configuration | Base configuration and narrowly scoped mapping |
-| External ACP Agent | Native execution and protocol responses | Negotiated ACP V2 |
+```mermaid
+flowchart LR
+    Client[Existing clients] --> Server[Server: authorization and Worker routing]
+    Server --> API[Worker Agent API]
+    API --> Router[AgentRouter]
+    Router --> Harness[AgentHarness]
+    Harness --> Provider[AgentProvider]
+    Provider --> Kernel[Built-in Kernel]
+    Provider --> ACP[Shared ACP Provider]
+    ACP --> SDK[ACP V2 Rust SDK]
+    SDK --> Vendors[Codex / Antigravity / Pi]
+```
 
-ACP Provider is a peer of Kernel Provider. Protocol DTOs, vendor IDs and process
-handles remain private to the adapter. Neither Harness nor Server branches on
-vendor names. The shared base is not another manager, journal or protocol stack.
-Presets do not duplicate common ACP lifecycle and mapping logic.
-
-## Standard contracts
-
-Reuse the existing Provider, Session, errors, event and resource contracts. Extend
-an owning API only for a concrete missing operation, together with its real caller.
-No catch-all JSON options, JSON-encoded ModelRef IDs, separate native Service APIs
-or provider-specific frontend RPCs are introduced.
-
-| Public capability | Provider responsibility |
+| Owner | Responsibility |
 | --- | --- |
-| Catalog, model and configuration selection | Typed choices and applied values; map exact native identifiers privately |
-| Session create/resume/fork and history | Negotiate support, preserve exact bindings and expose explicit native-history operations |
-| Prompt and output | Map acceptance, foreground completion, ordered content updates and registered resources |
-| Approvals and permissions | Map request identity, choices and cancellation; preserve explicit user intent |
-| Background work and terminal | Report supported tracking, terminal output and exact work controls |
-| Cancel, status and usage | Keep foreground, work-item and Session scopes distinct; report only observed facts |
+| Server | Management metadata, ownership, names, coordination and routing to the owning Worker |
+| Worker Manager | AgentDefinitions, configuration and Workspace management; construct and publish instances |
+| AgentRouter | The existing single Agent ID to execution-instance index |
+| AgentHarness | Admission, trusted context, input, cancellation, lifecycle and canonical persistence/replay |
+| AgentProvider / AgentSession | Concrete execution and native Session, configuration and resource differences |
+| Shared ACP Provider | Map Talos operations and facts to/from the SDK; retain private native bindings |
+| Vendor Provider | Launch configuration and demonstrated vendor-specific differences |
+| ACP SDK | Protocol negotiation, supported compatibility behavior, wire transport and process communication |
 
-The upper product exposes one selection interaction. Kernel keeps its established
-model semantics. Native catalog/config differences are normalized at Provider
-through the smallest typed extension justified by negotiated capabilities; they do
-not force replacement of every Kernel client or published receipt contract.
-Model changes and dependent configuration are acknowledged by the provider before
-execution. A local draft is not a peer acknowledgement; capability discovery must
-not create Sessions or send prompts as a hidden preview operation.
+RPC and library ingress share the Worker business implementation. Server does not
+call vendor processes or own native Sessions. Worker operations do not reach into
+Kernel objects. Existing Kernel LLM selection and validation remain intact.
 
-Title generation and memory remain existing Talos capabilities unless a concrete
-Provider operation is required. Kernel ChatMessage callbacks and LLM internals do
-not become a generic ACP contract merely to unify implementations.
+## SDK integration
 
-## Lifecycle and communication
+Use the maintained ACP Rust library through its V2 API. Pin a compatible SDK/schema
+and required SDK features together when implementation starts. The SDK version and
+peer wire version are not Talos product concepts.
 
-Worker supplies authenticated identity, AgentRef, effective Agent workspace,
-project cwd and configured permission intent. Provider adapts these inputs to ACP;
-it does not derive another workspace scheme or query upper-layer services.
+Do not build a second protocol layer, handwrite version negotiation, or add a Talos
+V1 fallback adapter. Consume the SDK's supported connection and Session behavior.
+If it cannot establish a usable connection or perform an operation, propagate the
+SDK result through the existing typed error contract. Do not infer integration
+success or failure solely from a command name or an advertised version number.
 
-A lazy connection may serve multiple native Sessions for one definition. Sharing
-is an internal strategy, not a public lifecycle guarantee. Provider owns the SDK
-connection/process; existing Harness Session ownership protects work that remains
-active after a foreground Turn. A Session close must not terminate another Session.
-Use existing cancellation/task ownership and SDK cleanup, without a second registry.
+The three presets share one SDK-backed implementation. Vendor-specific code is
+limited to actual launch/setup or capability differences. Do not restore earlier
+wide protocol expansions before a concrete production caller needs them.
 
-Native setup drains ordered updates and permission requests without blocking the
-protocol dispatcher on another peer response. Prompt acknowledgement means
-acceptance; observed activity/idle determines completion. An earlier idle event
-cannot complete a newly admitted Turn. Foreground cancellation does not cancel
-unrelated approvals or background tasks. Exact work-item cancellation is available
-only when the protocol/provider supports that scope.
+## Execution and lifecycle
 
-## Storage and canonical history
+Worker assembles the definition's Provider once at creation/update. Running a Turn
+looks up the assembled instance; it does not reread YAML or select another Provider.
+Harness supplies the existing trusted context, initial input, event sink and scoped
+control to AgentSession. Provider acquires or resumes its native Session through
+the SDK and maps observed output and outcomes back to Harness.
 
-Talos path/configuration owners supply the Agent root and independent project cwd.
-All observed execution progress, outcomes, approvals, usage and registered output
-references flow through Harness to existing canonical Talos persistence, including
-updates after foreground completion. Product history reads those records.
+An Agent definition is a persistent route, not a permanently running process.
+Provider owns process/connection lifetime and may share a connection across native
+Sessions where supported. Reuse existing task and Session ownership. Closing one
+Session must not terminate another. Foreground completion does not imply background
+completion. Use the SDK's acknowledgement/completion semantics and cancellation
+mechanisms; do not introduce a competing execution state machine or process manager.
 
-Native Session IDs and recovery bindings are private, durable, permission-scoped
-adapter state using existing storage facilities. Resume failure is explicit; it
-never silently creates a new Session. Native history/replay is a separate supported
-operation, not automatic import into Talos history or fabricated Turn provenance.
-Workspace changes do not migrate user project files.
+## Workspace and persistence
 
-## Capability and error policy
+The existing Worker path owner supplies
+`$TALOS_HOME/workspace-talos/<userId>/agents/<agentId>/` and a separate optional
+project cwd. Do not introduce a vendor-specific Agent workspace hierarchy.
 
-Protocol support and vendor implementation support are negotiated separately.
-Unknown, unsupported and unavailable have distinct typed meanings. Unsupported
-operations fail at Provider with a typed capability error; no successful empty
-result, guessed permission or fallback to Kernel. Unset permission intent is distinct
-from an explicit policy that cannot be honored.
+Reuse the existing document reader, context loader, Memory and resource owners.
+IDENTITY.md is the editable Agent identity; MEMORY.md remains Talos-owned Memory.
+Map the trusted context through supported SDK inputs. Do not copy identities into
+another definition field or mirror vendor configuration into Talos-owned documents.
 
-The capability inventory covers all existing Kernel-facing operations: text and
-rich output snapshots, resources, configuration, model selection, Sessions,
-resume/fork, native history, approvals, work tracking, terminal, scoped cancellation,
-status and usage. Rich snapshot replacement must remove obsolete content through
-a canonical operation, rather than retaining stale attachments.
+Observed execution content, approvals, usage, outcomes and registered artifacts go
+through Harness into the existing Worker journal/projections. Ordinary history and
+Library read those records. Native IDs/bindings are private, durable recovery data;
+they do not replace Talos Agent, Session or Turn IDs. A failed resume is explicit and
+must not silently start a replacement Session. Native history is an explicit
+Provider capability, not automatic import with fabricated Talos provenance.
 
-Subscription, account validity, quota and model availability are exposed only when
-reported by the peer. A listed model does not prove remaining quota or account
-health. Login automation and invented subscription inference are excluded.
-Errors retain the unified TalosError / ApiError contract and single reporting owner.
+## Capability coverage
 
-## Delivery and verification boundary
+Map each existing upper-level operation through its current owning API. Add a
+small typed extension only together with a real caller; reuse existing domain
+objects across layers. Do not add independent native RPCs, opaque JSON selectors,
+JSON-encoded model IDs, or unused capability interfaces.
 
-Use the official Rust SDK with a pinned protocol-V2 feature/schema combination;
-SDK major version is not ACP protocol version. Recheck the supported pin during
-implementation. Do not handwrite an alternative wire protocol or assume a vendor
-supports V2 because its command contains ACP.
+| Area | Required mapping |
+| --- | --- |
+| Model and configuration | One client selection interaction; native discovery/applied values are normalized inside Provider |
+| Session lifecycle | Create, resume, close, clear and Fork with the supported SDK semantics and existing Talos ownership |
+| History and artifacts | Canonical Talos history, explicit native history, authorized resource registration and shared Library |
+| Inputs and output | Supported rich input/output, ordered updates and authoritative replacements without stale content |
+| Approval and input | Existing structured interaction IDs, choices, input and cancellation |
+| Work and terminals | Observed status/output, background lifetime and precise item cancellation when supported |
+| Usage and account data | Preserve reported facts and provenance; distinguish unknown from unsupported |
+| Auxiliary operations | Audit title generation, compaction, Dream/Memory and other Kernel-facing operations individually |
 
-First verify the production Worker/Provider path against simulated ACP processes:
-setup, output, approvals, independent Sessions, background work, exact cancellation,
-terminal and cleanup. Then verify each preset through low-cost integration checks.
-Every capability must end as supported with evidence or explicitly unsupported by
-protocol/vendor, with no silent omission. Real vendor prompts require the separately
-scheduled integration phase and minimal model/token use.
+The implementation inventory records supported, unsupported and not-yet-verified
+operations separately for each Provider. Missing functionality returns the existing
+explicit typed unsupported result. Do not substitute Kernel execution or infer
+account health, subscription balance, model access or quota from unrelated data.
+Account information is exposed only through supported SDK/peer data. Login automation
+is excluded. Model discovery must not secretly start a conversation or send a prompt.
+
+## Delivery and acceptance
+
+1. Reconcile the current SPI and capability inventory against main and the maintained
+   SDK. Treat historical adapters/prototypes as source references, not delivered code.
+2. Integrate the shared SDK connection and Provider/Session path. Verify one complete
+   production Worker/Harness Turn using a simulated process and existing persistence.
+3. Add the three launch profiles and remaining management/interaction mappings through
+   their owning APIs. Leave no required operation silently omitted.
+4. Verify independent Sessions, restart/resume, background work, precise cancellation,
+   approvals, terminal/resource updates and cleanup with simulated processes.
+5. In the separately approved vendor integration phase, verify each configured entry
+   with minimal prompts and low-cost models. Report actual SDK/peer limitations.
+
+Keep verification deterministic and focused on observable behavior. Preserve Kernel
+and Personal Agent regressions. Do not test obsolete wrappers or add exhaustive
+field-copy/rename tests. No vendor launch, model call or implementation change is
+part of the current planning-only work.

@@ -199,6 +199,14 @@ pub enum SessionTurnResult {
 /// resources. Turn execution and Session state management belong to the
 /// associated `AgentSession`; product admission, history, persistence, routing,
 /// and terminal settlement remain in Talos.
+/// Records model usage before Provider commits a formed memory batch.
+pub type MemoryUsageObserver = Box<
+    dyn FnOnce(
+            agent_protocol::AgentMemoryModelUsage,
+        ) -> crate::AgentFuture<'static, AgentResult<()>>
+        + Send,
+>;
+
 pub trait AgentProvider: Clone + Send + Sync + 'static {
     /// In-process Session handle created by this Provider.
     type Session: AgentSession;
@@ -215,6 +223,21 @@ pub trait AgentProvider: Clone + Send + Sync + 'static {
         context: AgentSessionContext,
         control: AgentOperationControl,
     ) -> impl Future<Output = AgentResult<Self::Session>> + Send;
+
+    /// Form long-term Session memory and report usage before committing its result.
+    fn form_dream_memory(
+        &self,
+        _session: AgentSessionContext,
+        _observe: MemoryUsageObserver,
+        _control: AgentOperationControl,
+    ) -> impl Future<Output = AgentResult<Option<u64>>> + Send {
+        async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "This Agent Provider does not support Dream Memory formation.",
+            ))
+        }
+    }
 
     /// Release all idle process-wide Provider resources during shutdown.
     fn shutdown(

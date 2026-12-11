@@ -39,6 +39,15 @@ fn memory_config_rejects_removed_root_memory_filename() {
 }
 
 #[test]
+fn memory_reflection_defaults_to_enabled_and_can_be_disabled() {
+    let default: crate::MemoryConfig = serde_yaml::from_str("{}\n").unwrap();
+    let disabled: crate::MemoryConfig =
+        serde_yaml::from_str("reflection_enabled: false\n").unwrap();
+    assert!(default.reflection_enabled);
+    assert!(!disabled.reflection_enabled);
+}
+
+#[test]
 fn message_queue_config_parses_custom_capacity() {
     let config: Config = serde_yaml::from_str(
         r#"
@@ -1113,4 +1122,12 @@ llm:
 
     let err = serde_yaml::from_str::<Config>(yaml).expect_err("legacy binding field must fail");
     assert!(err.to_string().contains("binding"));
+}
+
+#[test]
+fn omitted_tls_verification_override_serializes_as_false() {
+    let provider: ProviderConfig =
+        serde_json::from_value(serde_json::json!({"models":[]})).unwrap();
+    let serialized = serde_json::to_value(provider).unwrap();
+    assert_eq!(serialized["tls_insecure_skip_verify"], false);
 }

@@ -34,7 +34,7 @@ fn request_correlation_accepts_provider_trace_ids_without_relaxing_bounds() {
             builder = builder.header(name, value);
         }
         let response = reqwest::Response::from(builder.body("").unwrap());
-        assert_eq!(crate::http_request_id(&response), expected);
+        assert_eq!(crate::error::http_request_id(&response), expected);
     }
 }
 use bytes::Bytes;

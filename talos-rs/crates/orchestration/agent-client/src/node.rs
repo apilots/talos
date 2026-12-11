@@ -236,6 +236,28 @@ impl AgentNodeClient {
         }
     }
 
+    pub async fn publish_agent_definitions(&self, request: NodeRequest<()>) -> TalosResult<()> {
+        let request = pb::PublishAgentDefinitionsRequest {
+            auth: Some(node_pb::encode_auth(request.auth)),
+            params: Some(pb::Empty {}),
+        };
+        let response: pb::PublishAgentDefinitionsResponse = if self.uses_websocket() {
+            self.websocket_unary("publish_agents", request).await?
+        } else {
+            pb::agent_node_control_client::AgentNodeControlClient::new(self.channel.clone())
+                .publish_agent_definitions(node_request(request))
+                .await
+                .map_err(crate::decode_rpc_status)?
+                .into_inner()
+        };
+        match response.result.ok_or_else(invalid_response)? {
+            pb::publish_agent_definitions_response::Result::Completed(_) => Ok(()),
+            pb::publish_agent_definitions_response::Result::Failure(value) => {
+                Err(error_pb::decode_failure(value)?)
+            }
+        }
+    }
+
     pub async fn unregister(&self, request: NodeRequest<()>) -> TalosResult<()> {
         let request = pb::UnregisterRequest {
             auth: Some(node_pb::encode_auth(request.auth)),

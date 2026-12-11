@@ -231,6 +231,20 @@ pub enum WorkspaceDocKind {
 }
 
 impl WorkspaceDocKind {
+    pub fn parse(raw: &str) -> talos_error::TalosResult<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "soul" => Ok(Self::Soul),
+            "identity" => Ok(Self::Identity),
+            "user" => Ok(Self::User),
+            "heartbeat" => Ok(Self::Heartbeat),
+            "memory" => Ok(Self::Memory),
+            _ => Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "unsupported workspace doc kind",
+            )),
+        }
+    }
+
     pub fn file_name(self) -> &'static str {
         match self {
             Self::Soul => "SOUL.md",
@@ -269,6 +283,10 @@ pub struct WorkspaceDocListRequest {
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
     pub node_id: Option<String>,
+    // Optional Agent scope is resolved by the Worker; callers never supply a path.
+    #[serde(default, rename = "agentId", skip_serializing_if = "Option::is_none")]
+    #[ts(rename = "agentId", optional)]
+    pub agent_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
@@ -282,6 +300,10 @@ pub struct WorkspaceDocReadRequest {
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
     pub node_id: Option<String>,
+    // Optional Agent scope is resolved by the Worker; callers never supply a path.
+    #[serde(default, rename = "agentId", skip_serializing_if = "Option::is_none")]
+    #[ts(rename = "agentId", optional)]
+    pub agent_id: Option<String>,
 
     pub kind: WorkspaceDocKind,
 }
@@ -297,6 +319,10 @@ pub struct WorkspaceDocWriteRequest {
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
     pub node_id: Option<String>,
+    // Optional Agent scope is resolved by the Worker; callers never supply a path.
+    #[serde(default, rename = "agentId", skip_serializing_if = "Option::is_none")]
+    #[ts(rename = "agentId", optional)]
+    pub agent_id: Option<String>,
 
     pub kind: WorkspaceDocKind,
     pub content: String,
@@ -387,6 +413,10 @@ pub struct FileUploadResponse {
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct FileListRequest {
+    /// Limit files to canonical references in one authorized Session.
+    #[serde(default)]
+    #[ts(optional)]
+    pub session_id: Option<String>,
     #[serde(default)]
     #[ts(optional)]
     pub cursor: Option<String>,

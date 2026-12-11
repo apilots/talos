@@ -183,7 +183,7 @@ impl TalosWorker {
 
     pub(crate) fn resource_binder(&self) -> talos_agent::AgentInvocationResourceBinder {
         let resources = self.resource_bindings.clone();
-        let namespace = self._execution_namespace.clone();
+        let namespace = self.execution_namespace.clone();
         Arc::new(move |auth, session, caller| {
             let resources = resources.clone();
             let namespace = namespace.clone();

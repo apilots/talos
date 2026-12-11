@@ -111,7 +111,7 @@ Reuse the existing project picker UI and directory dialogs.
 | Git project, New worktree off | **Branch** opens searchable local branches and checks out the selected one in the current directory on send. The list footer offers **Create and checkout new branch…**. Enter a branch name and keep the selected branch as its base. Confirming the name stages the choice for the next send. The default remains the active checkout. |
 | Git project, New worktree on | On send, create a new named branch in a linked worktree under the execution Computer's `~/.talos/worktrees/<id>` and bind it to this Session before running the Turn. **Branch** chooses the base. It starts from the current checkout and lets the user choose a local or remote-tracking branch. The current commit is the default when HEAD is detached. |
 | Plain directory, no project, capability unknown | Hide Additional settings. When repository capability or ref verification fails, show the owning error and preserve the draft. |
-| Existing Git Session | Use the same worktree entry while idle, including when the Session is already on a branch or bound to a worktree. Show its bound Computer, project and checkout. Enabling **New worktree** creates a new checkout and replaces the active Session binding on the next send. The previous checkout remains available. |
+| Existing Git Session | Continue in the bound checkout. The composer only offers Git placement on the home page before the first Turn. |
 
 On a draft Computer change, open the target context's existing per-Computer
 draft and restore the source draft when returning. Project options are scoped
@@ -233,7 +233,7 @@ Omission of an explicit base uses the Session's active checkout HEAD, including
 when it is detached. The original branch, checkout and uncommitted edits stay
 intact. Previously saved worktree bindings continue to use their stored paths.
 
-Apply composer placement during idle Session admission before development
+Apply composer placement during initial Turn admission before development
 execution. Tool operations use the current trusted Turn at a serial tool
 boundary. Revalidate repository identity and checkout state on the Worker.
 Persist the selected binding and the successful operation receipt atomically.

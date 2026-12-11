@@ -2,6 +2,39 @@ use super::*;
 use crate::{Attachment, AttachmentKind};
 use bytes::Bytes;
 
+#[tokio::test]
+async fn messages_stream_error_has_safe_request_diagnostics() {
+    let body = "data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"secret body\"}}\n\n";
+    let response = || {
+        crate::http::ModelHttpResponse::test_response(
+            http::Response::builder()
+                .header("request-id", "sk-secret-value")
+                .body(body)
+                .unwrap(),
+        )
+    };
+    for error in [
+        stream(response(), "fixture")
+            .next()
+            .await
+            .unwrap()
+            .unwrap_err(),
+        model_blocks(response(), "fixture", "fixture")
+            .next()
+            .await
+            .unwrap()
+            .unwrap_err(),
+    ] {
+        let diagnostic = error.diagnostic_message();
+        assert!(error.to_api_error().message.contains("secret body"));
+        assert!(diagnostic.contains("upstream_event=error"));
+        assert!(diagnostic.contains("upstream_code=overloaded_error"));
+        assert!(!diagnostic.contains("upstream_request_id="));
+        assert!(!diagnostic.contains("sk-secret-value"));
+        assert!(!diagnostic.contains("secret body"));
+    }
+}
+
 #[test]
 fn request_encodes_ordered_text_image_and_document_blocks() {
     let message = ChatMessage::user_with_attachments(
@@ -208,7 +241,7 @@ async fn thinking_and_text_content_indices_do_not_create_gaps_in_tool_ordinals()
         .iter()
         .map(|event| format!("data: {event}\n\n"))
         .collect::<String>();
-    let response = reqwest::Response::from(http::Response::new(sse));
+    let response = crate::http::ModelHttpResponse::test_response(http::Response::new(sse));
     let mut stream = model_blocks(response, "fixture", "fixture");
     let mut calls = Vec::new();
     let mut arguments = Vec::new();

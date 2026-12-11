@@ -113,7 +113,7 @@ Network callbacks retain AgentSessionDataRpc/AgentSubagentControlRpc/AgentToolIm
 ## 3. 排他、完整历史与切换
 
 当前 Harness 已在 Start/Compact 等操作中预留 Session，并在控制面提交 admission 后 consume permit：
-[reservation](../../talos-rs/crates/orchestration/agent/src/harness.rs:137)、[Start](../../talos-rs/crates/orchestration/agent/src/harness/execution.rs:39)、[RPC commit](../../talos-rs/crates/orchestration/agent/src/rpc_streams.rs:57)。
+[reservation](../../talos-rs/crates/orchestration/agent/src/harness.rs)、[Start](../../talos-rs/crates/orchestration/agent/src/harness/execution.rs)、[RPC commit](../../talos-rs/crates/orchestration/agent/src/rpc_streams.rs)。
 复用这条链；加强 Worker 公共入口对 immutable binding 的校验，使同一 Session 不能绕到另一个 Harness 或 local 入口逃避排他。
 CRDT 收敛和各本地 DB 的 active 行均不能代替 Worker 排他。
 

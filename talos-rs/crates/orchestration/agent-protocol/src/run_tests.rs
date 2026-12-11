@@ -106,6 +106,7 @@ fn run_params() -> AgentRunParams {
             tree_identity: talos_types::SessionTreeIdentity::Primary,
             history_cursor: None,
             session: AgentSessionContext {
+                definition: None,
                 agent_id: "default".to_owned(),
                 session_id: "session-1".to_owned(),
                 workspace: EffectiveWorkspace {

@@ -22,6 +22,7 @@ mod automation_restart_e2e;
 mod mcp_e2e;
 mod memory_e2e;
 mod message_queue_e2e;
+mod personal_agents_e2e;
 mod plugin_lifecycle;
 mod request;
 mod resource_matrix;
@@ -55,6 +56,9 @@ async fn main() -> Result<()> {
         return automation_restart_e2e::run().await;
     }
 
+    if scenario == Scenario::PersonalAgentsE2e {
+        return personal_agents_e2e::run(&binary).await;
+    }
     if scenario == Scenario::Malformed {
         return malformed(&binary).await;
     }
@@ -74,6 +78,9 @@ async fn main() -> Result<()> {
     })
     .await?;
     match scenario {
+        Scenario::PersonalAgentsE2e => {
+            unreachable!("personal Agent scenario uses raw protocol harness")
+        }
         Scenario::Smoke => smoke(&mut client).await?,
         Scenario::Malformed => unreachable!("malformed scenario uses raw protocol harness"),
         Scenario::Replay => replay(&mut client).await?,
@@ -261,7 +268,14 @@ async fn write_memory_file(
 async fn list_workspace_docs(
     client: &mut AppServerClient,
 ) -> talos_sdk::TalosResult<talos_sdk::WorkspaceDocListResponse> {
-    GatewayClient::list_workspace_docs(client, WorkspaceDocListRequest { node_id: None }).await
+    GatewayClient::list_workspace_docs(
+        client,
+        WorkspaceDocListRequest {
+            node_id: None,
+            agent_id: None,
+        },
+    )
+    .await
 }
 
 async fn read_workspace_doc(
@@ -272,6 +286,7 @@ async fn read_workspace_doc(
         client,
         WorkspaceDocReadRequest {
             node_id: None,
+            agent_id: None,
             kind,
         },
     )
@@ -288,6 +303,7 @@ async fn write_workspace_doc(
         client,
         WorkspaceDocWriteRequest {
             node_id: None,
+            agent_id: None,
             kind,
             content,
             expected_version: expected_file_version_token(expected_version),
@@ -336,6 +352,7 @@ async fn get_session_by_id(
         client,
         SessionGetRequest {
             session_id: session_id.to_string(),
+            include_agent_identity: false,
         },
     )
     .await

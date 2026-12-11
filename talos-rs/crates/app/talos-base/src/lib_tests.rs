@@ -13,16 +13,33 @@ use talos_config::{
 use talos_coordinator::AgentCoordinator;
 use tokio::time::Duration;
 
+#[path = "upload_process_test.rs"]
+mod upload_process_test;
+
 #[path = "application_shutdown_tests.rs"]
 mod shutdown_tests;
 
 #[path = "desktop_cloud_grant_tests.rs"]
 mod cloud_grant_tests;
 
+#[path = "personal_agent_retry_tests.rs"]
+mod personal_agent_retry_tests;
+
 static TEMP_DIR_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 fn test_migrations_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite")
+}
+
+#[test]
+fn desktop_uses_turn_scoped_ownership() {
+    assert_eq!(
+        super::desktop_session_options().session_ownership,
+        Some(super::SessionOwnershipPolicy {
+            kind: talos_error::SessionOwnerKind::Desktop,
+            scan_scope: talos_agent::SessionScanScope::All,
+        }),
+    );
 }
 
 #[test]
@@ -227,6 +244,9 @@ async fn application_runtime_registers_configured_default_agent() {
     config.llm.model = "global-model".to_string();
     config.llm.anthropic.models = vec![provider_model("global-model")];
     config.agent.agents = vec![AgentDefinitionConfig {
+        conversation_session_id: None,
+        revision: 1,
+        workspace_scope: Default::default(),
         id: "reviewer".to_string(),
         name: "Reviewer".to_string(),
         enabled: true,
@@ -242,7 +262,7 @@ async fn application_runtime_registers_configured_default_agent() {
 
     runtime
         .coordinator
-        .ensure_agent("reviewer")
+        .select_execution_node("reviewer", "user", None)
         .await
         .expect("configured agent should register");
     runtime.shutdown().await.unwrap();
@@ -250,7 +270,7 @@ async fn application_runtime_registers_configured_default_agent() {
 }
 
 #[tokio::test]
-async fn application_runtime_skips_disabled_agent_definitions() {
+async fn application_runtime_routes_new_sessions_to_enabled_agent_and_keeps_disabled_route() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "runtime-disabled-agent");
     config.gateway.auth = false;
@@ -259,6 +279,9 @@ async fn application_runtime_skips_disabled_agent_definitions() {
     config.llm.anthropic.models = vec![provider_model("global-model")];
     config.agent.agents = vec![
         AgentDefinitionConfig {
+            conversation_session_id: None,
+            revision: 1,
+            workspace_scope: Default::default(),
             id: "disabled".to_string(),
             name: "Disabled".to_string(),
             enabled: false,
@@ -266,6 +289,9 @@ async fn application_runtime_skips_disabled_agent_definitions() {
             provider: None,
         },
         AgentDefinitionConfig {
+            conversation_session_id: None,
+            revision: 1,
+            workspace_scope: Default::default(),
             id: "enabled".to_string(),
             name: "Enabled".to_string(),
             enabled: true,
@@ -280,8 +306,19 @@ async fn application_runtime_skips_disabled_agent_definitions() {
         .await
         .expect("runtime should build with enabled agent");
 
-    assert!(runtime.coordinator.ensure_agent("disabled").await.is_err());
-    assert!(runtime.coordinator.ensure_agent("enabled").await.is_ok());
+    let selection = talos_coordinator::AgentSelectionParams::for_session_source(
+        talos_types::talos::SessionSource::sdk(),
+        "user".into(),
+    );
+    assert_eq!(
+        runtime.coordinator.resolve_agent(selection).await.unwrap(),
+        "enabled"
+    );
+    runtime
+        .coordinator
+        .select_execution_node("disabled", "user", None)
+        .await
+        .expect("pinned Sessions retain their route");
     runtime.shutdown().await.unwrap();
     let _ = fs::remove_dir_all(workspace);
 }
@@ -310,10 +347,12 @@ async fn product_management_assembly_does_not_open_the_live_worker_namespace() {
     let execution_dir = config.talos_paths().data_dir.join("worker");
     let lock = execution_dir.join("execution.lock");
     let executor_lock = talos_fs::std_fs().try_file_lock(&lock).unwrap().unwrap();
-    let runtime =
-        super::application_runtime::build_product_runtime(config.clone(), &test_migrations_dir())
-            .await
-            .unwrap();
+    let runtime = super::application_runtime::build_product_runtime(
+        config.clone(),
+        Some(&test_migrations_dir()),
+    )
+    .await
+    .unwrap();
     #[cfg(feature = "server")]
     assert!(runtime.service.nodes.server().is_err());
     assert!(!execution_dir.join("execution.sqlite").exists());
@@ -349,9 +388,10 @@ async fn product_management_assembly_does_not_open_the_live_worker_namespace() {
         })
         .await
         .unwrap();
-    let second = super::application_runtime::build_product_runtime(config, &test_migrations_dir())
-        .await
-        .unwrap();
+    let second =
+        super::application_runtime::build_product_runtime(config, Some(&test_migrations_dir()))
+            .await
+            .unwrap();
     let upload = files
         .get_file_for_owner(&talos_store::file::FileOwnerKey {
             file_id: "live-upload".into(),
@@ -381,7 +421,7 @@ async fn personal_product_assembly_has_no_registration_or_managed_worker_authori
     config.save(config.source_path().to_str().unwrap()).unwrap();
     let runtime = super::application_runtime::build_application_runtime_with_policy(
         config,
-        &test_migrations_dir(),
+        Some(&test_migrations_dir()),
         Default::default(),
         talos_types::NodeType::Personal,
     )
@@ -430,7 +470,7 @@ async fn server_product_assembly_shares_control_plane_admission_with_product_ope
     config.llm.anthropic.models = vec![provider_model(&config.llm.model)];
     let runtime = super::application_runtime::build_application_runtime_with_policy(
         config,
-        &test_migrations_dir(),
+        Some(&test_migrations_dir()),
         Default::default(),
         talos_types::NodeType::Managed,
     )
@@ -463,7 +503,7 @@ async fn personal_build_rejects_server_composition_before_opening_storage() {
     config.storage.connection_string = database.to_string_lossy().into();
     let error = super::application_runtime::build_application_runtime_with_policy(
         config,
-        &workspace.join("missing-migrations"),
+        Some(&workspace.join("missing-migrations")),
         Default::default(),
         talos_types::NodeType::Managed,
     )

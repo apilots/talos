@@ -11,11 +11,12 @@ pub struct TalosServerRuntime {
     auth_service: Arc<dyn AuthService>,
     service: Arc<TalosService>,
     pub(super) host: Arc<application_host::ApplicationHost>,
+    #[cfg(test)]
+    pub(super) coordinator: Arc<CoordinatorImpl>,
     http_server: HttpServer,
     channel_server: Option<ChannelServer>,
     node_rpc_server: Option<agent_node_rpc::NodeRpcServer>,
     managed_worker: Option<(AgentNodeService, talos_fs::FileLock)>,
-    pub(super) coordinator: Arc<CoordinatorImpl>,
     gateway_url: String,
     shutdown_token: CancellationToken,
     lifecycle: Arc<ServerLifecycle>,
@@ -36,7 +37,6 @@ pub async fn run_server() -> TalosResult<()> {
     async {
         let config = load_runtime_config()?;
         let config_source = resolve_config_source_path(&config);
-        let startup_report = startup::finish_startup(&config)?;
         let mut server_options = TalosServerOptions::default();
         log_config_source(config_source);
         server_options.webui_dir = resolve_packaged_webui_dir();
@@ -45,8 +45,7 @@ pub async fn run_server() -> TalosResult<()> {
             config.gateway.host, config.gateway.port
         );
 
-        let server =
-            start_server_after_startup(config, Some(server_options), &startup_report).await?;
+        let server = start_server_after_startup(config, Some(server_options), None).await?;
         server.run().await
     }
     .await
@@ -116,7 +115,6 @@ impl TalosServerRuntime {
             channel_server,
             node_rpc_server,
             managed_worker,
-            coordinator,
             gateway_url: _,
             shutdown_token,
             lifecycle,
@@ -126,6 +124,7 @@ impl TalosServerRuntime {
             _resource_stop_guard,
             worker_registration,
             _native_job_host,
+            ..
         } = self;
 
         let signal_shutdown = shutdown_token.clone();
@@ -189,7 +188,6 @@ impl TalosServerRuntime {
         };
         let shutdown_result = application_automation::shutdown_server(
             host.worker.as_ref(),
-            &coordinator,
             &automation,
             &service,
             &lifecycle,
@@ -224,13 +222,13 @@ impl TalosServerRuntime {
 pub(super) async fn start_server_after_startup(
     config: Config,
     options: Option<TalosServerOptions>,
-    startup_report: &startup::FinishStartupReport,
+    migration_dir: Option<&std::path::Path>,
 ) -> TalosResult<TalosServerRuntime> {
     let config = apply_runtime_options(config, options.as_ref());
     config.validate_runtime()?;
     let runtime = build_application_runtime_after_startup(
         config.clone(),
-        startup_report,
+        migration_dir,
         options.as_ref(),
         talos_types::NodeType::Managed,
     )
@@ -257,7 +255,7 @@ pub(super) async fn start_server_after_startup(
                 node_config,
                 nodes.clone(),
                 runtime.auth_service.clone(),
-                runtime.coordinator.clone(),
+                runtime.remote_publisher.clone(),
                 agent_node_rpc::NodeResourceServices {
                     session_data,
                     agent_control: runtime.agent_control.clone(),
@@ -328,6 +326,7 @@ pub(super) async fn start_server_after_startup(
         auth_service: runtime.auth_service,
         service: runtime.service,
         host: runtime.host,
+        #[cfg(test)]
         coordinator: runtime.coordinator,
         gateway_url: format!("http://{}:{}", config.gateway.host, config.gateway.port),
         shutdown_token,

@@ -1,7 +1,6 @@
 #[path = "../../store/src/test_support.rs"]
 mod worker_facts;
 use std::path::Path;
-use std::time::Duration;
 pub(crate) use worker_facts::{ProjectTestWorkerEvents, TestWorkerEvents, WorkerProjectionCommit};
 
 use async_trait::async_trait;
@@ -148,10 +147,6 @@ impl AgentCoordinator for NoopAgentCoordinator {
         Ok("default".to_string())
     }
 
-    async fn ensure_agent(&self, _agent_id: &str) -> TalosResult<()> {
-        Ok(())
-    }
-
     async fn select_execution_node(
         &self,
         _agent_id: &str,
@@ -192,10 +187,6 @@ impl AgentCoordinator for NoopAgentCoordinator {
     ) -> TalosResult<()> {
         Ok(())
     }
-
-    async fn shutdown(&self, _timeout: Duration) -> TalosResult<()> {
-        Ok(())
-    }
 }
 
 /// Reuse the actual environment owner with deterministic fixture config and host paths.
@@ -212,14 +203,16 @@ pub(crate) async fn with_environment(
     std::sync::Arc::new(EnvironmentCoordinator {
         delegate,
         environment: std::sync::Arc::new(
-            crate::WorkerEnvironmentService::new(
+            talos_worker::manager::Manager::new(
                 std::sync::Arc::new(std::sync::RwLock::new(config.clone())),
                 Some(std::env::temp_dir()),
             )
-            .with_worktrees(std::sync::Arc::new(crate::WorkerWorktreeService::new(
-                store,
-                config.talos_paths().talos_home.clone(),
-            ))),
+            .with_worktrees(std::sync::Arc::new(
+                talos_worker::workspace::WorkerWorktreeService::new(
+                    store,
+                    config.talos_paths().talos_home.clone(),
+                ),
+            )),
         ),
         _worktree_directory: Some(directory),
         _execution_owner: None,
@@ -260,9 +253,6 @@ impl AgentCoordinator for EnvironmentCoordinator {
     }
     async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String> {
         self.delegate.resolve_agent(params).await
-    }
-    async fn ensure_agent(&self, agent_id: &str) -> TalosResult<()> {
-        self.delegate.ensure_agent(agent_id).await
     }
     async fn select_execution_node(
         &self,
@@ -328,9 +318,6 @@ impl AgentCoordinator for EnvironmentCoordinator {
         self.delegate
             .close_session(context, expected_history_cursor)
             .await
-    }
-    async fn shutdown(&self, timeout: Duration) -> TalosResult<()> {
-        self.delegate.shutdown(timeout).await
     }
 }
 

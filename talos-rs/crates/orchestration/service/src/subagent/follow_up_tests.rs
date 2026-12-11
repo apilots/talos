@@ -31,7 +31,7 @@ async fn follow_up_reuses_the_child_agent_binding() {
         .await
         .unwrap();
 
-    let requests = services.executor.requests.lock().unwrap();
+    let requests = services.executor.recorded_turns(2).await;
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[1].context.session.agent_id, "default");
     assert_eq!(

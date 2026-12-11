@@ -140,8 +140,40 @@ def capture_answer(destination, logs):
     destination.write_bytes(stdout)
 
 
+def scrub_durable_request_ids(logs):
+    """Strip legacy request IDs from the shareable native log copy."""
+    for path in (logs / "provider-logs").glob("talos*.log*"):
+        if not path.is_file() or path.is_symlink():
+            continue
+        lines = path.read_text(errors="replace").splitlines(keepends=True)
+        clean = []
+        for line in lines:
+            if "upstream_request_id" not in line:
+                clean.append(line)
+                continue
+            try:
+                event = json.loads(line)
+            except ValueError:
+                # A forced stop can leave a partial record; don't export a partial ID.
+                continue
+            fields = event.get("fields") if isinstance(event, dict) else None
+            if isinstance(fields, dict):
+                fields.pop("upstream_request_id", None)
+                if isinstance(fields.get("context"), str):
+                    fields["context"] = re.sub(r"\bupstream_request_id=[A-Za-z0-9_.-]+",
+                                               "upstream_request_id=[omitted]", fields["context"])
+            clean.append(json.dumps(event) + "\n")
+        if clean != lines:
+            temporary = path.with_name("." + path.name + ".redacted")
+            temporary.write_text("".join(clean))
+            temporary.replace(path)
+
+
 def capture_provider_http_failures(home, logs):
+    scrub_durable_request_ids(logs)
     failures = []
+    failure_phases = {"transport_failure": "send",
+                      "response_body_failure": "body", "stream_failure": "stream"}
     paths = list((logs / "provider-logs").glob("talos*.log*"))
     if home is not None:
         paths.extend((home / "logs").glob("talos*.log*"))
@@ -185,35 +217,32 @@ def capture_provider_http_failures(home, logs):
                     record[name] = fields[name]
             if isinstance(fields.get("stream"), bool):
                 record["stream"] = fields["stream"]
-            if fields.get("event") == "http_rejection":
+            event_type = fields.get("event")
+            if not isinstance(event_type, str):
+                continue
+            if event_type == "http_rejection":
                 status, will_retry = fields.get("http_status"), fields.get("will_retry")
                 if type(status) is not int or not 100 <= status <= 599 or type(will_retry) is not bool:
                     continue
-                if will_retry and (attempt >= maximum or status not in (502, 503, 504)):
+                if will_retry and (attempt >= maximum or status not in (429, 500, 502, 503, 504, 529)):
                     continue
                 record.update(http_status=status, will_retry=will_retry)
-            elif fields.get("event") in ("transport_failure", "stream_failure"):
+            elif event_type in failure_phases:
                 failure = fields.get("failure")
                 if failure not in ("timeout", "connection", "transport"):
                     continue
-                record.update(failure=failure, will_retry=False)
-                if fields.get("event") == "stream_failure":
-                    record["phase"] = "stream"
+                record.update(failure=failure, will_retry=False, phase=failure_phases[event_type])
+                if event_type != "transport_failure":
                     if type(fields.get("http_status")) is int and 100 <= fields["http_status"] <= 599:
                         record["http_status"] = fields["http_status"]
             else:
                 continue
             for name in ("response_headers_ms", "first_byte_ms", "last_byte_ms", "idle_ms",
-                         "received_bytes", "connect_secs", "stream_idle_secs", "stream_total_secs"):
+                         "received_bytes", "connect_secs", "response_secs", "stream_idle_secs", "stream_total_secs"):
                 if type(fields.get(name)) is int and fields[name] >= 0:
                     record[name] = fields[name]
-            if fields.get("phase") in ("send", "stream"):
-                record["phase"] = fields["phase"]
             if type(fields.get("is_connect")) is bool:
                 record["is_connect"] = fields["is_connect"]
-            request_id = fields.get("upstream_request_id")
-            if isinstance(request_id, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", request_id):
-                record["upstream_request_id"] = request_id
             failures.append((recorded_at, record))
     failures = [record for _, record in sorted(failures, key=lambda item: item[0])]
     (logs / "provider-http-failures.json").write_text(json.dumps(failures, indent=2) + "\n")
@@ -247,6 +276,11 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
                            if llm is not None else None)
     if collaboration_tools not in {None, "0", "1"}:
         raise ValueError("TALOS_BENCH_COLLABORATION_TOOLS must be 0 or 1")
+    reflection = os.environ.get("TALOS_BENCH_MEMORY_REFLECTION", "1")
+    if reflection not in {"0", "1"}:
+        raise ValueError("TALOS_BENCH_MEMORY_REFLECTION must be 0 or 1")
+    if llm is None and "TALOS_BENCH_MEMORY_REFLECTION" in os.environ:
+        raise ValueError("TALOS_BENCH_MEMORY_REFLECTION requires a configured-model run")
     watch = os.environ.get("TALOS_BENCH_DELEGATION_WATCH") == "1" and collaboration_tools == "1"
     with tempfile.TemporaryDirectory(prefix="talos-bench-") as home:
         # Keep native warning records outside the disposable home for forced-stop collection.
@@ -262,6 +296,7 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
             config = Path(home) / "conf/talos.yaml"
             config.parent.mkdir()
             config.write_text(json.dumps({
+                "memory": {"reflection_enabled": reflection == "1"},
                 "gateway": {"host": "127.0.0.1", "port": 8080, "auth": False},
                 "workspaces": {"default_workspace_id": "default", "definitions": [
                     {"workspace_id": "default", "root_prefix": "workspace-talos"},
@@ -281,7 +316,10 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
                     },
                 },
                 "llm": llm,
-                "logging": {"level": "warn", "format": "json", "stdout": False},
+                "logging": {
+                    "level": "warn", "format": "json", "stdout": False,
+                    "upstream_request_id": False,
+                },
             }))
         environment = dict(os.environ, TALOS_HOME=home, TALOS_CONFIG=str(config),
                            TALOS_TUI_NO_BROWSER="1")
@@ -321,6 +359,7 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
             "model": model_key,
             "reasoning_effort": model_config.get("reasoning_effort"),
             "collaboration_tools": collaboration_tools == "1" if collaboration_tools is not None else None,
+            "memory_reflection": reflection == "1" if llm is not None else None,
             "prices_per_million": model_config.get("cost"),
             "elapsed_seconds": None,
             "exit_code": None,

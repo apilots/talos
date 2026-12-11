@@ -8,6 +8,7 @@ use talos_agent_api::{
     AgentMessageRole, AgentMessageStatus, AgentRunMetrics, AgentStopReason, AgentTurnCompleted,
     AgentTurnRef, AgentTurnStarted, AgentUserContent,
 };
+use talos_error::ErrorCode;
 
 fn completed_message_events(
     identity: &AgentTurnRef,
@@ -147,7 +148,6 @@ pub(crate) async fn admit_turn(
                 }],
                 &checkpoint,
                 Some(AgentExecutionSettlement::Finished {
-                    execution_model: None,
                     memory_usage: Vec::new(),
                     metrics: AgentRunMetrics::default(),
                 }),
@@ -158,6 +158,7 @@ pub(crate) async fn admit_turn(
 }
 pub(crate) fn scope() -> AgentSessionContext {
     AgentSessionContext {
+        definition: None,
         agent_id: "agent-1".into(),
         session_id: "session-1".into(),
         workspace: talos_config::EffectiveWorkspace {
@@ -285,7 +286,7 @@ async fn worker_restart_settles_only_its_own_unfinished_execution() {
         .await
         .unwrap();
     admit_turn(&store, &scope(), 0, 10, false).await;
-    recover_interrupted(&store).await.unwrap();
+    store.recover_interrupted().await.unwrap();
     let terminal = store.terminal_events("session-1", None, 256).await.unwrap();
     assert!(
         matches!(&terminal[0].1.payload,AgentEventPayload::TurnFailed(failed) if failed.error.code==ErrorCode::Cancelled)
@@ -340,7 +341,6 @@ async fn oversized_persisted_turn_remains_readable_in_local_windows() {
             events,
             &checkpoint,
             Some(AgentExecutionSettlement::Finished {
-                execution_model: None,
                 memory_usage: Vec::new(),
                 metrics: checkpoint.metrics.clone(),
             }),

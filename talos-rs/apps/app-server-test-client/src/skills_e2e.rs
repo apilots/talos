@@ -267,6 +267,7 @@ async fn run_selected_skill_turn(
     let session_id = super::new_session_id(client).await?;
     client
         .start_turn(StartTurnRequest {
+            agent_id: None,
             git_placement: None,
             node_id: None,
             session_id: session_id.clone(),

@@ -29,6 +29,12 @@ struct WorktreeOperationRow {
 }
 
 impl WorkerExecutionStore {
+    /// Lock checkout mutations across all Workers using this database.
+    pub fn lock_worktree_mutations(&self) -> TalosResult<talos_fs::FileLock> {
+        use talos_fs::FileSystem;
+        talos_fs::std_fs().with_file_lock(&self.worktree_lock)
+    }
+
     pub async fn worktree_binding(
         &self,
         user_id: &str,
@@ -147,6 +153,20 @@ impl WorkerExecutionStore {
         result: Option<&WorktreeResult>,
     ) -> TalosResult<()> {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
+        // Write the receipt before reading so concurrent journal writes cannot race a lock upgrade.
+        sqlx::query(
+            "UPDATE worktree_operations SET notice_json=?,result_json=?
+             WHERE session_id=? AND turn_id=? AND operation_id=? AND user_id=?",
+        )
+        .bind(encode(notice)?)
+        .bind(result.map(encode).transpose()?)
+        .bind(&request.session_id)
+        .bind(turn_id(request))
+        .bind(&request.operation_id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
         let retired: i64 = sqlx::query_scalar(
             "SELECT COALESCE((SELECT retired FROM sessions WHERE session_id=?),0)",
         )
@@ -163,19 +183,6 @@ impl WorkerExecutionStore {
         if let Some(binding) = result.and_then(|result| result.binding.as_ref()) {
             write_binding(&mut tx, user_id, &request.session_id, binding).await?;
         }
-        sqlx::query(
-            "UPDATE worktree_operations SET notice_json=?,result_json=?
-             WHERE session_id=? AND turn_id=? AND operation_id=? AND user_id=?",
-        )
-        .bind(encode(notice)?)
-        .bind(result.map(encode).transpose()?)
-        .bind(&request.session_id)
-        .bind(turn_id(request))
-        .bind(&request.operation_id)
-        .bind(user_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(database_error)?;
         tx.commit().await.map_err(database_error)
     }
 }

@@ -81,6 +81,20 @@ python3 -m unittest discover -s talos-e2e/tests -p '*_test.py' -v
 
 发现逻辑需要 Python3.9+；`--help` 只需要 Bash。
 
+## 仅本地运行的 Docker Worker 生命周期检查
+
+在 Linux 上准备一次性 Docker 守护进程和已安装的 Talos Worker 测试镜像。
+该测试会创建和删除测试容器及数据卷，请勿指向共享或生产 Docker。
+
+```bash
+TALO_TEST_DOCKER_SOCKET=/path/to/disposable/docker.sock \
+TALO_TEST_WORKER_IMAGE=talos-worker-fixture:local \
+  just test -p talos-worker-runtime --test docker_lifecycle --run-ignored only \
+    -E 'test(managed_lifecycle_preserves_home_and_rejects_conflicts)'
+```
+
+此测试仍需手动选择，不进入默认 PR CI。
+
 ## 场景职责
 
 | Groups | 范围 |
@@ -94,7 +108,6 @@ python3 -m unittest discover -s talos-e2e/tests -p '*_test.py' -v
 | `15` | Release bundle 安装和已安装 TUI 启动 |
 | `17` | 三个 Worker：公开接口注册、归属隔离、路由、续租、协同与 Workspace 归属 |
 | `18` | Computer workspace：真实 Desktop 登录、持久 UUID、出站注册续租及产品 UI |
-| `19` | 多管理端 Sync：原生 Mac Desktop、Mac/Docker Worker、真实认证、NAT 与模型任务 |
 | `20` | Browser MCP 与资源工作区：Web/Desktop Tabs、Markdown、原生浏览器与 Docker 桌面/媒体 |
 
 运行 `just e2e-group 17_multi_node` 会启动 Cloud Auth fixture、一个 Server 和三个 Worker，
@@ -142,8 +155,9 @@ Session 中执行 On→Off 的实际 Bash 工具闭环；Chat 额外覆盖四种
 
 维护者可从 `main` 手动运行provider集成工作流 `trusted-e2e.yml`，包含需要真实模型
 凭据的完整 `09_app_server` 执行、MCP、Memory和Skills场景。公开app-server smoke
-复用原客户端，实际验证模型列表、Session创建、配置及Workspace/Memory API读取，
-不执行模型。`11_auth`、`17_multi_node` 和 `18_computer_workspace` 使用配置好的 Cloud fixture
+复用原客户端，实际验证模型列表、Session 创建、配置、Workspace/Memory API 读取
+和个人 Agent 管理，且无需执行模型。Agent 场景验证创建和更新在 JSON-RPC 的
+`result.data` 中返回完整 Agent，以及读取能返回已保存的数据。`11_auth`、`17_multi_node` 和 `18_computer_workspace` 使用配置好的 Cloud fixture
 可执行文件启动本地隔离服务。上述排除项
 均明确记录，不得声称已在 GitHub CI 通过。
 

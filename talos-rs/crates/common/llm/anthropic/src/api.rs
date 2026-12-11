@@ -3,13 +3,15 @@
 use async_trait::async_trait;
 use reqwest::{header, Client};
 use talos_error::{TalosError, TalosResult};
+use talos_llm_provider::http::{
+    ModelHttpContext, ModelHttpResponse, ProviderHttpClients, TlsVerification,
+};
 use talos_llm_provider::{
     protocols::messages as messages_protocol, validate_inline_attachments, Attachment,
-    AttachmentKind, AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProvider,
-    ModelBlockStream, PromptCacheSupport, ProviderHttpClients, ProviderHttpTimeouts,
-    ReasoningEffort,
+    AttachmentKind, AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProtocol,
+    LlmProvider, ModelBlockStream, PromptCacheSupport, ProviderHttpTimeouts, ReasoningEffort,
 };
-use tracing::{debug, info};
+use tracing::info;
 
 /// Anthropic API configuration.
 #[derive(Debug, Clone)]
@@ -17,6 +19,7 @@ pub struct AnthropicConfig {
     pub api_key: String,
     pub base_url: String,
     pub http_timeouts: Option<ProviderHttpTimeouts>,
+    pub tls_insecure_skip_verify: bool,
     pub default_model: Option<String>,
 }
 
@@ -26,6 +29,7 @@ impl AnthropicConfig {
             api_key: api_key.into(),
             base_url: "https://api.anthropic.com/v1".to_string(),
             http_timeouts: None,
+            tls_insecure_skip_verify: false,
             default_model: None,
         }
     }
@@ -38,6 +42,11 @@ impl AnthropicConfig {
     /// Use the shared HTTP policy when no explicit deadlines are supplied.
     pub fn with_http_timeouts(mut self, timeouts: Option<ProviderHttpTimeouts>) -> Self {
         self.http_timeouts = timeouts;
+        self
+    }
+
+    pub fn with_tls_insecure_skip_verify(mut self, skip: bool) -> Self {
+        self.tls_insecure_skip_verify = skip;
         self
     }
 
@@ -69,10 +78,16 @@ pub struct AnthropicProvider {
 }
 
 impl AnthropicProvider {
+    pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
+        self.clients = self.clients.with_upstream_request_id_logging(enabled);
+        self
+    }
+
     pub fn new(config: AnthropicConfig) -> Self {
         let clients = ProviderHttpClients::new(
             || Client::builder().referer(false),
             config.http_timeouts.as_ref(),
+            TlsVerification::for_provider("anthropic", config.tls_insecure_skip_verify),
         )
         .expect("Failed to build model HTTP clients");
         Self { config, clients }
@@ -210,68 +225,39 @@ impl AnthropicProvider {
     }
 
     async fn send_chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
-        self.validate_request_attachments(&request)?;
-        let request_parameters = request.request_parameters.clone();
-        let anthropic_req = Self::build_request(request, None)?;
-        let url = format!("{}/messages", self.config.base_url);
-        let headers = self.build_headers();
-
-        debug!("Request URL: {}", url);
-        debug!("Request model: {}", anthropic_req.model);
-
-        let response = self
-            .clients
-            .for_request(false)
-            .post(&url)
-            .headers(headers)
-            .json(&talos_llm_provider::serialize_with_parameters(
-                &anthropic_req,
-                &request_parameters,
-            )?)
-            .send()
-            .await
-            .map_err(|e| talos_llm_provider::transport_error("Anthropic HTTP request", e))?;
-
-        let status = response.status();
-        if !status.is_success() {
-            return Err(talos_llm_provider::http_rejection_error("Anthropic", response).await);
-        }
-
-        let anthropic_resp: messages_protocol::MessagesResponse = response
-            .json()
-            .await
-            .map_err(|e| talos_llm_provider::transport_error("Anthropic response decoding", e))?;
-
+        let response = self.send_request(request, /*stream*/ false).await?;
+        let anthropic_resp = response.json("Anthropic response decoding").await?;
         messages_protocol::chat_response(anthropic_resp)
     }
 
-    async fn send_stream(&self, request: ChatRequest) -> TalosResult<reqwest::Response> {
+    async fn send_request(
+        &self,
+        request: ChatRequest,
+        stream: bool,
+    ) -> TalosResult<ModelHttpResponse> {
         self.validate_request_attachments(&request)?;
         let request_parameters = request.request_parameters.clone();
-        let anthropic_req = Self::build_request(request, Some(true))?;
-
-        let url = format!("{}/messages", self.config.base_url);
-        let headers = self.build_headers();
-
-        let response = self
-            .clients
-            .for_request(true)
-            .post(&url)
-            .headers(headers)
-            .json(&talos_llm_provider::serialize_with_parameters(
-                &anthropic_req,
-                &request_parameters,
-            )?)
-            .send()
+        let anthropic_req = Self::build_request(request, stream.then_some(true))?;
+        let body =
+            talos_llm_provider::serialize_with_parameters(&anthropic_req, &request_parameters)?;
+        let context = ModelHttpContext {
+            provider: self.name(),
+            model: &anthropic_req.model,
+            protocol: LlmProtocol::Messages,
+            stream,
+        };
+        self.clients
+            .post_json(
+                format!("{}/messages", self.config.base_url),
+                self.build_headers(),
+                &body,
+                context,
+            )
+            .with_quota_check(|body| {
+                body["error"]["details"]["error_code"] == "enforced_spend_limit_reached"
+            })
+            .send_accepted("Anthropic")
             .await
-            .map_err(|e| talos_llm_provider::transport_error("Anthropic HTTP request", e))?;
-
-        let status = response.status();
-        if !status.is_success() {
-            return Err(talos_llm_provider::http_rejection_error("Anthropic", response).await);
-        }
-
-        Ok(response)
     }
 }
 
@@ -319,12 +305,12 @@ impl LlmProvider for AnthropicProvider {
     }
 
     async fn stream(&self, request: ChatRequest) -> TalosResult<ChatStream> {
-        let response = self.send_stream(request).await?;
+        let response = self.send_request(request, /*stream*/ true).await?;
         Ok(messages_protocol::stream(response, "Anthropic"))
     }
 
     async fn stream_model_blocks(&self, request: ChatRequest) -> TalosResult<ModelBlockStream> {
-        let response = self.send_stream(request).await?;
+        let response = self.send_request(request, /*stream*/ true).await?;
         Ok(messages_protocol::model_blocks(
             response,
             "Anthropic",

@@ -227,13 +227,34 @@ async fn native_connections_allow_progress_beyond_nonstream_deadline() {
     }
 }
 
-#[tokio::test]
-async fn native_connections_keep_request_body_and_idle_timeouts_typed() {
-    for &(provider, protocol) in NATIVE_CONNECTIONS {
-        for (header_delay, stream) in [
-            (Duration::from_secs(2), false),
-            (Duration::ZERO, false),
-            (Duration::ZERO, true),
+fn capture_model_http_log() -> (tempfile::NamedTempFile, tracing::subscriber::DefaultGuard) {
+    let log = tempfile::NamedTempFile::new().unwrap();
+    let guard = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .json()
+            .with_writer(log.reopen().unwrap())
+            .finish(),
+    );
+    (log, guard)
+}
+
+fn model_http_events(raw: &str) -> Vec<serde_json::Value> {
+    raw.lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|record| record["target"] == "talos_llm_provider::http")
+        .map(|mut record| record["fields"].take())
+        .collect()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn native_connections_report_request_body_and_idle_timeouts() {
+    let (log, _guard) = capture_model_http_log();
+    let mut expected = Vec::new();
+    for &(provider_name, protocol) in NATIVE_CONNECTIONS {
+        for (event, header_delay, stream) in [
+            ("transport_failure", Duration::from_secs(2), false),
+            ("response_body_failure", Duration::ZERO, false),
+            ("stream_failure", Duration::ZERO, true),
         ] {
             let (url, task) = serve_response(
                 "200 OK",
@@ -242,9 +263,9 @@ async fn native_connections_keep_request_body_and_idle_timeouts_typed() {
                 vec![(Duration::from_secs(2), "{}")],
             )
             .await;
-            let config = native_config(provider, protocol, &url);
+            let config = native_config(provider_name, protocol, &url);
             let provider = crate::create_llm_provider(&config).unwrap();
-            let request = ChatRequest::new_user("hello", "model");
+            let request = ChatRequest::new_user("loopback-only-prompt", "model");
             let error = tokio::time::timeout(Duration::from_secs(3), async {
                 if stream {
                     provider
@@ -263,12 +284,41 @@ async fn native_connections_keep_request_body_and_idle_timeouts_typed() {
             .unwrap();
             assert_eq!(error.error_code(), talos_error::ErrorCode::Timeout);
             task.abort();
+            expected.push((provider_name, protocol, event, stream));
         }
     }
+    let raw = std::fs::read_to_string(log.path()).unwrap();
+    let events = model_http_events(&raw);
+    assert_eq!(events.len(), expected.len(), "{raw}");
+    for (fields, (provider, protocol, event, stream)) in events.iter().zip(expected) {
+        assert_eq!(fields["provider"], provider);
+        assert_eq!(fields["model"], "model");
+        assert_eq!(fields["protocol"], protocol);
+        assert_eq!(fields["event"], event);
+        assert_eq!(fields["stream"], stream);
+        assert_eq!(fields["failure"], "timeout");
+        assert_eq!(fields["will_retry"], false);
+        assert_eq!(fields["connect_secs"], 1);
+        assert_eq!(
+            fields["response_secs"].as_u64(),
+            if stream { None } else { Some(1) }
+        );
+        assert_eq!(
+            fields["stream_idle_secs"].as_u64(),
+            if stream { Some(1) } else { None }
+        );
+        assert_eq!(
+            fields["stream_total_secs"].as_u64(),
+            if stream { Some(3) } else { None }
+        );
+    }
+    assert!(!raw.contains("127.0.0.1"));
+    assert!(!raw.contains("loopback-only-key") && !raw.contains("loopback-only-prompt"));
 }
 
-#[tokio::test]
-async fn native_connections_classify_upstream_http_rejections() {
+#[tokio::test(flavor = "current_thread")]
+async fn native_connections_log_rejections_without_replacing_typed_errors() {
+    let (log, _guard) = capture_model_http_log();
     for &(provider, protocol) in NATIVE_CONNECTIONS {
         let (url, task) = serve_response("400 Bad Request", "application/json", Duration::ZERO, vec![
             (Duration::ZERO, r#"{"error":{"code":"context_length_exceeded","message":"private upstream detail"}}"#),
@@ -284,6 +334,141 @@ async fn native_connections_classify_upstream_http_rejections() {
             talos_error::ErrorCode::ContextWindowExceeded
         );
         task.await.unwrap();
+    }
+    let raw = std::fs::read_to_string(log.path()).unwrap();
+    assert!(!raw.contains("private upstream detail"));
+    let events = model_http_events(&raw);
+    assert_eq!(events.len(), NATIVE_CONNECTIONS.len(), "{raw}");
+    for (fields, &(provider, protocol)) in events.iter().zip(NATIVE_CONNECTIONS) {
+        assert_eq!(fields["event"], "http_rejection");
+        assert_eq!(fields["provider"], provider);
+        assert_eq!(fields["protocol"], protocol);
+        assert_eq!(fields["http_status"], 400);
+        assert_eq!(fields["will_retry"], false);
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn alternate_protocols_route_stream_diagnostics_with_wire_identity() {
+    let (log, _guard) = capture_model_http_log();
+    let cases = [
+        ("openrouter", "chat", "/v1/chat/completions"),
+        ("openrouter", "messages", "/v1/messages"),
+        ("custom-fixture", "responses", "/v1/responses"),
+        ("custom-fixture", "messages", "/v1/messages"),
+    ];
+    for (provider_name, protocol, path) in cases {
+        let (url, task) = serve_response(
+            "200 OK",
+            "text/event-stream",
+            Duration::ZERO,
+            vec![(Duration::from_secs(2), "{}")],
+        )
+        .await;
+        let config = if provider_name == "openrouter" {
+            native_config(provider_name, protocol, &url)
+        } else {
+            let mut config = Config::default();
+            config.llm = serde_json::from_value(serde_json::json!({
+                "provider": provider_name, "model": "model",
+                "custom_providers": {(provider_name): {"name": "Fixture", "base_url": url,
+                    "protocol": protocol, "models": [{"id": "model"}],
+                    "http_timeouts": {"connect_secs": 1, "response_secs": 1,
+                                      "stream_idle_secs": 1, "stream_total_secs": 3}}}
+            }))
+            .unwrap();
+            config
+        };
+        let provider = crate::create_llm_provider(&config).unwrap();
+        let mut stream = provider
+            .stream_model_blocks(ChatRequest::new_user("hello", "model"))
+            .await
+            .unwrap();
+        let error = stream.next().await.unwrap().unwrap_err();
+        assert_eq!(error.error_code(), talos_error::ErrorCode::Timeout);
+        assert!(error
+            .diagnostic_message()
+            .contains(&format!("provider={provider_name} model=model")));
+        // The request was sent through the selected wire protocol, not just labelled as such.
+        let (headers, body) = task.await.unwrap();
+        assert!(headers.starts_with(&format!("POST {path} ")));
+        assert_eq!(body["model"], "model");
+    }
+    let raw = std::fs::read_to_string(log.path()).unwrap();
+    let events = model_http_events(&raw);
+    assert_eq!(events.len(), cases.len(), "{raw}");
+    for (record, (provider, protocol, _)) in events.iter().zip(cases) {
+        assert_eq!(record["event"], "stream_failure");
+        assert_eq!(record["provider"], provider);
+        assert_eq!(record["protocol"], protocol);
+        assert_eq!(record["model"], "model");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn openai_keeps_retry_attempt_identity_when_the_accepted_stream_stalls() {
+    for log_request_id in [true, false] {
+        let (log, _guard) = capture_model_http_log();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        const PARTIAL: &str = "data: {";
+        let server = tokio::spawn(async move {
+            let retry_request = {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let request = read_request(&mut socket).await.1;
+                socket.write_all(b"HTTP/1.1 503 Service Unavailable\r\ncontent-length: 2\r\nx-request-id: retry-503\r\nretry-after: 0\r\nconnection: close\r\n\r\n{}").await.unwrap();
+                request
+            };
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let accepted_request = read_request(&mut socket).await.1;
+            assert_eq!(retry_request, accepted_request);
+            assert_eq!(accepted_request["model"], "wire-model");
+            socket.write_all(format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nrequest-id: accepted-200\r\nconnection: close\r\n\r\n{PARTIAL}").as_bytes()).await.unwrap();
+            let _ = socket.read(&mut [0]).await;
+        });
+        let mut config = native_config("openai", "responses", &url);
+        config.logging.upstream_request_id = log_request_id;
+        let provider = crate::create_llm_provider(&config).unwrap();
+        let mut stream = provider
+            .stream_model_blocks(ChatRequest::new_user("hello", "wire-model"))
+            .await
+            .unwrap();
+        assert_eq!(
+            stream.next().await.unwrap().unwrap_err().error_code(),
+            talos_error::ErrorCode::Timeout
+        );
+        assert!(stream.next().await.is_none());
+        tokio::time::timeout(Duration::from_secs(2), server)
+            .await
+            .unwrap()
+            .unwrap();
+        let raw = std::fs::read_to_string(log.path()).unwrap();
+        let events = model_http_events(&raw);
+        assert_eq!(events.len(), 2, "{raw}");
+        for (index, (event, id, status, will_retry)) in [
+            ("http_rejection", "retry-503", 503, true),
+            ("stream_failure", "accepted-200", 200, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let fields = &events[index];
+            assert_eq!(fields["provider"], "openai");
+            assert_eq!(fields["model"], "wire-model");
+            assert_eq!(fields["protocol"], "responses");
+            assert_eq!(fields["attempt"], index + 1);
+            assert_eq!(fields["max_attempts"], 6);
+            assert_eq!(fields["event"], event);
+            if log_request_id {
+                assert_eq!(fields["upstream_request_id"], id);
+            } else {
+                assert!(fields["upstream_request_id"].is_null(), "{fields}");
+                assert!(!raw.contains(id), "{raw}");
+            }
+            assert_eq!(fields["http_status"], status);
+            assert_eq!(fields["will_retry"], will_retry);
+        }
+        assert_eq!(events[1]["received_bytes"], PARTIAL.len());
     }
 }
 
@@ -449,4 +634,125 @@ async fn native_provider_defaults_preserve_identity_and_protocol() {
         let (headers, _) = server.await.unwrap();
         assert!(headers.starts_with(&format!("POST {path} ")));
     }
+}
+
+#[test]
+fn provider_tls_policy_is_verified_without_a_proxy() {
+    if std::env::var_os("TALOS_TEST_TLS_CHILD").is_some() {
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(exercise_provider_https_verification());
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "configured_provider::tests::provider_tls_policy_is_verified_without_a_proxy",
+            "--nocapture",
+        ])
+        .env("TALOS_TEST_TLS_CHILD", "1")
+        .env("NO_PROXY", "127.0.0.1,localhost")
+        .env("no_proxy", "127.0.0.1,localhost")
+        .env_remove("HTTP_PROXY")
+        .env_remove("HTTPS_PROXY")
+        .env_remove("ALL_PROXY")
+        .env_remove("http_proxy")
+        .env_remove("https_proxy")
+        .env_remove("all_proxy")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+async fn exercise_provider_https_verification() {
+    use std::sync::Arc;
+    use tokio_rustls::TlsAcceptor;
+
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let certificate = rcgen::generate_simple_self_signed(vec!["other.invalid".into()]).unwrap();
+    let tls = rustls::ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![certificate.cert.der().clone()],
+            certificate.signing_key.into(),
+        )
+        .unwrap();
+    let acceptor = TlsAcceptor::from(Arc::new(tls));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("https://{}/v1", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let mut accepted = 0;
+        for _ in 0..21 {
+            let (socket, _) = listener.accept().await.unwrap();
+            if let Ok(mut stream) = acceptor.accept(socket).await {
+                let mut request = [0; 4096];
+                assert_ne!(stream.read(&mut request).await.unwrap(), 0);
+                accepted += 1;
+                stream
+                    .write_all(
+                        b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .await
+                    .unwrap();
+            }
+        }
+        accepted
+    });
+    for provider in [
+        "anthropic",
+        "openai",
+        "bailian",
+        "deepseek",
+        "ollama",
+        "openrouter",
+        "local",
+    ] {
+        for skip in [None, Some(false), Some(true)] {
+            let mut connection =
+                serde_json::json!({"base_url":url,"api_key":"fixture", "models":[{"id":"model"}]});
+            if let Some(skip) = skip {
+                connection["tls_insecure_skip_verify"] = skip.into();
+            }
+            let mut llm = serde_json::json!({"provider":provider,"model":"model"});
+            if provider == "local" {
+                let mut custom = connection;
+                custom["name"] = "Local".into();
+                custom["protocol"] = "chat".into();
+                llm["custom_providers"] = serde_json::json!({"local":custom});
+            } else {
+                llm[provider] = connection;
+            }
+            let mut config = Config::default();
+            config.llm = serde_json::from_value(llm).unwrap();
+            let provider_name = provider;
+            let provider = crate::create_llm_provider(&config).unwrap();
+            let error = tokio::time::timeout(
+                Duration::from_secs(10),
+                provider.chat(ChatRequest::new_user("hello", "model")),
+            )
+            .await
+            .unwrap()
+            .unwrap_err();
+            assert_eq!(
+                error.error_code(),
+                if skip == Some(true) {
+                    talos_error::ErrorCode::ProviderUnavailable
+                } else {
+                    talos_error::ErrorCode::InternalError
+                },
+                "provider={provider_name} skip={skip:?}",
+            );
+        }
+    }
+    assert_eq!(server.await.unwrap(), 7);
 }

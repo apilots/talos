@@ -81,7 +81,10 @@ class Fixture(BaseHTTPRequestHandler):
         if case == "fail":
             self.reply({"error": {"message": "Controlled provider failure", "type": "invalid_request_error"}}, 400)
             return
-        if case in DEPTH_CASES:
+        if case == "projection-gap":
+            self.server.gap_model_calls += 1
+            chunks = chat_chunks(call, "off", True)
+        elif case in DEPTH_CASES:
             chunks = admission_chunks(case, history[user_index:])
         elif case == "delegate":
             chunks = self.delegate_chunks(call, history[user_index:])
@@ -135,6 +138,39 @@ class Fixture(BaseHTTPRequestHandler):
         self.wfile.write(json.dumps(payload).encode())
 
 
+def check_replay_after_worker_commit(server, environment, workspace, run):
+    session = str(uuid4())
+    worker_db = Path(environment["TALOS_HOME"]) / "data/worker/execution.sqlite"
+    with sqlite3.connect(server.database) as product:
+        # Keep the admission and Worker journal intact; fail only the product terminal write.
+        product.execute("""CREATE TRIGGER hold_terminal_projection BEFORE INSERT ON agent_events
+            WHEN json_extract(NEW.payload_json, '$.type') = 'turnCompleted'
+            BEGIN SELECT RAISE(FAIL, 'projection unavailable'); END""")
+        command = [environment["TALOS_E2E_CLI_BIN"], "exec", "--session", session,
+                   "--model", f"{PROVIDER}:{MODEL}", "--request-id", "gap-request", "projection-gap"]
+        owner = subprocess.Popen(command, env=environment, cwd=workspace,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            with sqlite3.connect(worker_db) as worker:
+                deadline = time.monotonic() + 30
+                while True:
+                    row = worker.execute("""SELECT turn_id FROM agent_events WHERE session_id=?
+                        AND json_extract(settlement_json, '$.type')='finished'""", (session,)).fetchone()
+                    if row:
+                        break
+                    assert time.monotonic() < deadline, "Worker did not commit the terminal result"
+                    time.sleep(.05)
+            assert not product.execute("""SELECT 1 FROM agent_events WHERE session_id=?
+                AND json_extract(payload_json, '$.type')='turnCompleted'""", (session,)).fetchone()
+        finally:
+            owner.kill()
+            owner.wait(timeout=10)
+            product.execute("DROP TRIGGER hold_terminal_projection")
+    replay = run("projection-gap", 0, session, "--request-id", "gap-request")
+    assert json.loads(replay.stdout.splitlines()[-1])["turnId"] == row[0]
+    assert server.gap_model_calls == 1, server.gap_model_calls
+
+
 def exercise(root, work, report):
     workspace = work / "workspace"
     workspace.mkdir()
@@ -142,6 +178,7 @@ def exercise(root, work, report):
     config = home / "conf/talos.yaml"
     config.parent.mkdir(parents=True)
     with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
+        server.gap_model_calls = 0
         server.workspace = workspace
         server.database = home / "data/talos.db"
         server.checkpoint_effects = []
@@ -242,6 +279,7 @@ def exercise(root, work, report):
                          evidence_name="seed-replay")
             assert json.loads(replay.stdout.splitlines()[-1]) == json.loads(
                 first.stdout.splitlines()[-1])
+            check_replay_after_worker_commit(server, environment, workspace, run)
             run("enable", 0, existing, "--dangerously-skip-permissions")
             run("saved", 0, existing)
             assert (workspace / "enable").read_text() == (workspace / "saved").read_text() == "tool-ran"
@@ -317,9 +355,10 @@ def exercise(root, work, report):
                     env=environment, cwd=workspace, capture_output=True, text=True, timeout=15)
                 (report / "running-turn-plugin.stdout.txt").write_text(install.stdout)
                 (report / "running-turn-plugin.stderr.txt").write_text(install.stderr)
-                # A separate local entry cannot create another Plugin runtime
-                # while the foreground Worker owns this namespace.
-                assert install.returncode == 4, install.stderr
+                # Publication uses the Plugin transaction while the Turn retains its Session.
+                assert install.returncode == 0, install.stderr
+                installed = json.loads(install.stdout)["install"]
+                assert installed["enabled"] and installed["name"] == "while-running", installed
                 time.sleep(2)
                 assert holder.poll() is None, "owner exited before two scan ticks"
                 with sqlite3.connect(database) as db:
@@ -334,13 +373,11 @@ def exercise(root, work, report):
                 (report / "killed-owner.stdout.txt").write_text(holder_stdout)
                 (report / "killed-owner.stderr.txt").write_text(holder_stderr)
             assert holder.returncode == -9, holder_stderr
-            install = subprocess.run(
-                [environment["TALOS_E2E_CLI_BIN"], "plugin", "mcp", "add", "--file", str(plugin)],
+            listed = subprocess.run(
+                [environment["TALOS_E2E_CLI_BIN"], "plugin", "mcp", "list"],
                 env=environment, cwd=workspace, capture_output=True, text=True, timeout=15)
-            (report / "released-owner-plugin.stdout.txt").write_text(install.stdout)
-            (report / "released-owner-plugin.stderr.txt").write_text(install.stderr)
-            assert install.returncode == 0, install.stderr
-            assert json.loads(install.stdout)["install"]["enabled"]
+            assert listed.returncode == 0, listed.stderr
+            assert any(p["id"] == installed["plugin_id"] for p in json.loads(listed.stdout)["plugins"])
             run("recovered", 0, crash_session)
             run("recovered-again", 0, crash_session)
             recovered_marker = json.loads(marker_path.read_text())
@@ -355,7 +392,7 @@ def exercise(root, work, report):
             recovered_failure = json.loads(failures[0][0])["data"]
             assert recovered_failure["error"]["code"] == "cancelled", recovered_failure
             assert recovered_failure["retryable"] is True, recovered_failure
-            print("CASE exec_unattended PASS waiting=3 failure=1 completion=0 usage=stderr permission=session-and-child held=4 request_id=replayed sigkill=recovered unrelated_loop=untouched plugin=owner_guarded_then_installed")
+            print("CASE exec_unattended PASS waiting=3 failure=1 completion=0 usage=stderr permission=session-and-child held=4 request_id=replayed sigkill=recovered unrelated_loop=untouched plugin=published_while_owner_active")
         finally:
             server.shutdown()
             server_thread.join()

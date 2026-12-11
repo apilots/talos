@@ -31,6 +31,8 @@ const LEASE_SECONDS: i64 = 90;
 pub type AgentNodeRevocationHook =
     Arc<dyn Fn() -> agent_protocol::AgentFuture<'static, ()> + Send + Sync>;
 
+#[path = "agent_inventory.rs"]
+mod agent_inventory;
 #[path = "computers.rs"]
 mod computers;
 #[path = "deletion.rs"]
@@ -47,6 +49,7 @@ mod management;
 /// state and Session/Turn persistence remain with the existing owners.
 #[derive(Clone)]
 pub struct AgentNodeService {
+    agent_catalog: Option<Arc<talos_store::personal_agent::StorageAgentMetadataStore>>,
     store: Arc<dyn AgentNodeStore>,
     directory_observer: Arc<std::sync::RwLock<Option<crate::NodeDirectoryObserver>>>,
     current: Arc<Mutex<HashMap<String, CurrentRegistration>>>,
@@ -66,9 +69,32 @@ struct CurrentRegistration {
 }
 
 impl AgentNodeService {
+    #[must_use]
+    pub fn with_agent_catalog_store(
+        mut self,
+        store: Arc<talos_store::personal_agent::StorageAgentMetadataStore>,
+    ) -> Self {
+        self.agent_catalog = Some(store);
+        self
+    }
+
+    /// Batch reachability observation; callers separately apply account authorization.
+    pub async fn available_node_ids(&self) -> HashSet<String> {
+        self.current
+            .lock()
+            .await
+            .iter()
+            .filter(|(_, registration)| {
+                registration.revoke.is_some() && !registration.cancellation.is_cancelled()
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     pub fn new(store: Arc<dyn AgentNodeStore>) -> Self {
         Self {
             store,
+            agent_catalog: None,
             directory_observer: Default::default(),
             current: Arc::new(Mutex::new(HashMap::new())),
             lifecycle: Default::default(),
@@ -187,12 +213,13 @@ impl AgentNodeService {
             .ok_or_else(unauthenticated)
     }
 
-    /// Marks the current lease executable only after the Coordinator has
-    /// installed every advertised remote Harness client.
+    /// Publish the live route and its deletion-admission hook together after
+    /// the Coordinator has installed every advertised remote Harness client.
     pub async fn mark_registration_published(
         &self,
         auth: &NodeAuth,
         revoke: AgentNodeRevocationHook,
+        prepare_deletion: crate::AgentNodeDeletionHook,
     ) -> TalosResult<()> {
         self.authenticate_lease(auth).await?;
         let actual = hash_token(&auth.token);
@@ -205,6 +232,7 @@ impl AgentNodeService {
             registration.cancellation = tokio_util::sync::CancellationToken::new();
         }
         registration.revoke = Some(revoke);
+        registration.prepare_deletion = Some(prepare_deletion);
         Ok(())
     }
 
@@ -281,6 +309,7 @@ impl AgentNodeService {
             return Err(unauthenticated());
         }
         registration.cancellation.cancel();
+        registration.prepare_deletion = None;
         let revoke = registration.revoke.take();
         drop(current);
         if let Some(revoke) = revoke {
@@ -300,6 +329,7 @@ impl AgentNodeService {
                     .is_some_and(|revoke| Arc::ptr_eq(revoke, expected))
             {
                 registration.cancellation.cancel();
+                registration.prepare_deletion = None;
                 registration.revoke.take()
             } else {
                 None

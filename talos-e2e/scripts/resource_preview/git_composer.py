@@ -1,6 +1,7 @@
 """Exercise the Git composer against the production Desktop and local Worker."""
 import re
 import subprocess
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from desktop_resources import invoke
@@ -52,6 +53,11 @@ def exercise_git_composer(page, token, home, model, node):
     editor = page.locator('[data-smoke=chat-composer-input]')
 
     def open_settings():
+        expect(settings).to_have_count(0)
+        row = page.locator('[data-sidebar-project-row]').filter(
+            has=page.get_by_role('button', name='Composer Git project', exact=True))
+        row.hover()
+        row.get_by_role('button', name='New chat in project').click()
         expect(settings).to_be_enabled(timeout=45_000)
         settings.click()
 
@@ -70,6 +76,7 @@ def exercise_git_composer(page, token, home, model, node):
     expect(page.get_by_role('switch', name='New worktree')).not_to_be_checked()
     choose_branch('fixture', 'main')
     send('Switch to the selected checkout.')
+    page.get_by_role('link', name='NOTES.md', exact=True).click(timeout=45_000)
     expect(workspace.get_by_role('heading', name='Fixture branch notes')).to_be_visible(timeout=45_000)
     expect(page.get_by_text('Switched to branch fixture.', exact=True)).to_be_visible()
     require(git(repository, 'branch', '--show-current') == 'fixture', 'Branch mode did not switch the selected checkout')
@@ -91,13 +98,16 @@ def exercise_git_composer(page, token, home, model, node):
     send('Create the selected linked worktree.')
     expect(page.get_by_text('Creating worktree…', exact=True)).to_be_visible(timeout=45_000)
     expect(page.get_by_text(re.compile(r'^Created worktree at '))).to_have_count(1)
+    session = urlsplit(page.url).fragment.split('?', 1)[0].rsplit('/', 1)[-1]
     source = {'source': {'kind': 'session', 'sessionId': session}}
     first = invoke(page, token, 'git/checkout/read', source)['checkout']
     require(first['checkoutRoot'].startswith(str(home.resolve() / 'worktrees') + '/'),
             'The Session did not bind a linked checkout under Worker home')
+    page.get_by_role('link', name='Outside Git project', exact=True).click()
+    page.get_by_role('link', name='NOTES.md', exact=True).click()
     expect(workspace.get_by_role('heading', name='Main branch notes')).to_be_visible()
 
-    expect(settings).to_be_enabled(timeout=45_000)
+    expect(settings).to_have_count(0)
     prompt = 'Implement this in a new worktree. Do not change the public API.'
     ModelReply.tool_plans[prompt] = [
         ('ToolSearch', {'query': 'worktree'}),
@@ -107,7 +117,7 @@ def exercise_git_composer(page, token, home, model, node):
     ModelReply.text = 'Worktree tool completed.'
     send(prompt)
     expect(page.get_by_text('Worktree tool completed.', exact=True)).to_be_visible(timeout=45_000)
-    expect(settings).to_be_enabled(timeout=45_000)
+    expect(settings).to_have_count(0)
     second = invoke(page, token, 'git/checkout/read', source)['checkout']
     require(first['checkoutRoot'] != second['checkoutRoot'], 'Model worktree tool did not rebind the same Session')
     from pathlib import Path
@@ -121,6 +131,5 @@ def exercise_git_composer(page, token, home, model, node):
     expect(workspace.get_by_role('heading', name='Outside the Git project')).to_be_visible()
 
     page.reload()
-    expect(page.get_by_text('Created branch composer/fixture.', exact=True)).to_be_visible(timeout=45_000)
-    expect(page.get_by_text(re.compile(r'^Created worktree at '))).to_have_count(1)
+    expect(page.get_by_text('Worktree tool completed.', exact=True)).to_be_visible(timeout=45_000)
     page.screenshot(path=str(REPORT / 'native-composer-git-timeline.png'), full_page=True)

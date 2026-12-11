@@ -2,22 +2,6 @@ use super::*;
 use talos_types::{DeleteComputerRequest, DeleteComputerResponse};
 
 impl AgentNodeService {
-    /// Attach the idle-revocation operation to the current live publication.
-    pub async fn set_registration_deletion_hook(
-        &self,
-        auth: &NodeAuth,
-        hook: crate::AgentNodeDeletionHook,
-    ) -> TalosResult<()> {
-        self.authenticate_lease(auth).await?;
-        let mut current = self.current.lock().await;
-        let registration = current.get_mut(&auth.node_id).ok_or_else(unauthenticated)?;
-        if registration.token_hash != hash_token(&auth.token) {
-            return Err(unauthenticated());
-        }
-        registration.prepare_deletion = Some(hook);
-        Ok(())
-    }
-
     /// Owner-only, retryable deletion. The node lifecycle guard prevents renewal
     /// and reinstallation while Worker admission is revoked and the Store commits.
     pub async fn delete_computer(

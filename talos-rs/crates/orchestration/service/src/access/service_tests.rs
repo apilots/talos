@@ -542,6 +542,7 @@ async fn creating_session_uses_actor_user_id() {
         .create_session(
             &Actor::regular("member-user"),
             CreateSessionRequest {
+                agent_id: None,
                 node_id: None,
                 session_id: "session-created".to_string(),
                 source,

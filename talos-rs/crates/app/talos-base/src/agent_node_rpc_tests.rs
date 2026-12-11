@@ -245,7 +245,10 @@ async fn rpc_adapter_enforces_user_owner_and_node_lease_boundaries() {
         pb::register_response::Result::Registered(registration) => registration.lease_token,
         _ => panic!("node registration failed"),
     };
-    assert!(coordinator.ensure_agent("talos").await.is_err());
+    assert!(coordinator
+        .select_execution_node("talos", "user-1", None)
+        .await
+        .is_err());
     let renewed = control
         .renew_lease(Request::new(pb::RenewLeaseRequest {
             auth: Some(pb::NodeAuth {
@@ -277,7 +280,10 @@ async fn rpc_adapter_enforces_user_owner_and_node_lease_boundaries() {
         rotated.result,
         Some(pb::credential_response::Result::Credential(_))
     ));
-    assert!(coordinator.ensure_agent("talos").await.is_err());
+    assert!(coordinator
+        .select_execution_node("talos", "user-1", None)
+        .await
+        .is_err());
     let stale = control
         .heartbeat(Request::new(pb::HeartbeatRequest {
             auth: Some(pb::NodeAuth {
@@ -357,7 +363,11 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
         },
         nodes.clone(),
         Arc::new(TestAuth),
-        coordinator.clone(),
+        crate::agent_node_rpc::RemoteNodePublisher::new(
+            coordinator.clone(),
+            uuid::Uuid::new_v4().to_string(),
+        )
+        .unwrap(),
         NodeResourceServices {
             session_data,
             agent_control: Arc::new(TestAgentControl),
@@ -439,7 +449,7 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
     let node_task = tokio::spawn(runner.run(stop_node.clone()));
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
-            if coordinator.ensure_agent("talos").await.is_ok() {
+            if lease_events.lock().unwrap().contains(&true) {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -447,7 +457,6 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
     })
     .await
     .unwrap();
-    coordinator.ensure_agent("talos").await.unwrap();
     let attachments = AttachmentReader::read(
         &resources,
         &TurnFileScope {
@@ -496,7 +505,10 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
         .unwrap()
         .lease_token_hash
         .is_none());
-    assert!(coordinator.ensure_agent("talos").await.is_err());
+    assert!(coordinator
+        .select_execution_node("talos", "user-1", None)
+        .await
+        .is_err());
     stop_server.cancel();
     server_task.await.unwrap().unwrap();
 }

@@ -12,12 +12,7 @@ async fn fixture() -> (
         Arc::new(TestAgentExecution {
             mode: TestAgentExecutionMode::Accepted,
         }),
-        Arc::new(TestAgentCoordinator {
-            cancel_mode: TestCancelMode::Cancelled,
-            cancelled_turn_ids: Arc::new(Mutex::new(Vec::new())),
-            compaction_usage: TokenUsage::default(),
-            compaction_error: None,
-        }),
+        Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )
     .await;
@@ -92,7 +87,6 @@ async fn finish(
             vec![event],
             &reducer.checkpoint(),
             Some(agent_protocol::AgentExecutionSettlement::Finished {
-                execution_model: None,
                 metrics: reducer.checkpoint().metrics.clone(),
                 memory_usage: vec![],
             }),
@@ -114,7 +108,11 @@ async fn tracing_reads_only_terminal_turns_and_preserves_old_null_and_original_a
         .unwrap_err()
         .is_code(talos_error::ErrorCode::ResourceNotFound));
     finish(&store, &id, journal.as_ref()).await;
-    service.reconcile_worker_events().await.unwrap();
+    service
+        .turns
+        .reconcile_worker_events(&id.session_id)
+        .await
+        .unwrap();
     let value = service
         .read_turn_trajectory(&actor, params.clone())
         .await
@@ -180,7 +178,11 @@ async fn terminal_pages_preserve_utf8_raw_arguments_scope_and_immutable_position
         .await
         .unwrap();
     finish(&store, &id, journal.as_ref()).await;
-    service.reconcile_worker_events().await.unwrap();
+    service
+        .turns
+        .reconcile_worker_events(&id.session_id)
+        .await
+        .unwrap();
     let mut cursor = None;
     let mut assembled = String::new();
     loop {

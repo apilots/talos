@@ -21,27 +21,6 @@ describe("desktop IPC guard", () => {
     expect(isDesktopRendererMethod("computer/readManagedWorker")).toBe(false);
     expect(isDesktopRendererMethod("computer/createManagedWorker")).toBe(false);
   });
-  it("allows typed file methods without duplicating file business validation", () => {
-    expect(() =>
-      assertDesktopRendererInvoke("file/upload", {
-        request: {
-          filename: "diagram.png",
-          scope: { type: "personal" },
-          tags: [],
-          metadata: {},
-        },
-        dataBase64: "iVBORw==",
-      }),
-    ).not.toThrow();
-    expect(() => assertDesktopRendererInvoke("file/list", {})).not.toThrow();
-    expect(() => assertDesktopRendererInvoke("file/read", { fileId: "file-1" })).not.toThrow();
-    expect(() => assertDesktopRendererInvoke("file/update", { fileId: "file-1", tags: [] })).not.toThrow();
-    expect(() => assertDesktopRendererInvoke("file/delete", { fileId: "file-1" })).not.toThrow();
-    expect(() => assertDesktopRendererInvoke("file/read", {})).toThrow(
-      "Invalid desktop renderer params for method: file/read",
-    );
-  });
-
   it("only accepts saved project or Session identities for Git checkout inspection", () => {
     expect(() => assertDesktopRendererInvoke("git/checkout/read", {
       source: { kind: "project", projectId: "project-1" },

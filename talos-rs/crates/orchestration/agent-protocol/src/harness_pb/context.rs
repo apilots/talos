@@ -34,6 +34,9 @@ pub fn encode_session_context(value: AgentSessionContext) -> pb::SessionContext 
         session_id: value.session_id,
         user_id: value.workspace.user_id,
         workspace_id: value.workspace.workspace_id,
+        definition: value
+            .definition
+            .map(crate::environment_agents_pb::definition_info_pb),
     }
 }
 
@@ -46,6 +49,10 @@ pub fn decode_session_context(
         return Err(invalid());
     }
     Ok(AgentSessionContext {
+        definition: value
+            .definition
+            .map(crate::environment_pb::decode_agent_definition_info)
+            .transpose()?,
         agent_id: value.agent_id,
         session_id: value.session_id,
         workspace: config.workspaces.resolve(
@@ -393,22 +400,6 @@ fn decode_permission(value: i32) -> TalosResult<UserPermissionMode> {
     }
 }
 
-pub(crate) fn encode_model_ref(value: talos_types::ModelRef) -> pb::ModelRef {
-    pb::ModelRef {
-        provider: value.provider,
-        model_id: value.id,
-    }
-}
-pub(crate) fn decode_model_ref(value: pb::ModelRef) -> TalosResult<talos_types::ModelRef> {
-    if value.provider.is_empty() || value.model_id.is_empty() {
-        return Err(invalid());
-    }
-    Ok(talos_types::ModelRef {
-        provider: value.provider,
-        id: value.model_id,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use talos_config::{EffectiveWorkspace, TalosPaths};
@@ -423,6 +414,7 @@ mod tests {
             tree_identity: talos_types::SessionTreeIdentity::Primary,
             history_cursor: None,
             session: AgentSessionContext {
+                definition: None,
                 agent_id: "talos".into(),
                 session_id: "session-1".into(),
                 workspace: EffectiveWorkspace {

@@ -79,6 +79,7 @@ async fn fixture(reply: pb::ExecuteAutomationResponse) -> Fixture {
     client.caller = Some(pb::CoordinatorCallContext {
         coordinator_id: "coordinator".into(),
         session: Some(pb::SessionContext {
+            definition: None,
             session_id: "session".into(),
             agent_id: "agent".into(),
             user_id: "workspace-user".into(),

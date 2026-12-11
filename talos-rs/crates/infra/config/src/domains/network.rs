@@ -462,6 +462,10 @@ impl ProviderHttpTimeouts {
 /// Provider config
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
 pub struct ProviderConfig {
+    /// Disable HTTPS certificate and hostname verification for this provider.
+    #[serde(default)]
+    pub tls_insecure_skip_verify: bool,
+
     /// Optional HTTP policy; native adapters retain their defaults when absent.
     #[serde(default)]
     #[ts(optional = nullable)]

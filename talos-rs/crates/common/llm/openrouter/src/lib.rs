@@ -1,16 +1,19 @@
 //! Talos LLM OpenRouter provider.
 
 use async_trait::async_trait;
-use reqwest::{header, Client, Response};
+use reqwest::{header, Client};
 use serde_json::Value;
 use talos_error::{TalosError, TalosResult};
+use talos_llm_provider::http::{
+    ModelHttpContext, ModelHttpResponse, ProviderHttpClients, TlsVerification,
+};
 use talos_llm_provider::{
     protocols::{
         chat as chat_protocol, messages as messages_protocol, responses as responses_protocol,
     },
     validate_inline_attachments, Attachment, AttachmentKind, AttachmentUsage, ChatRequest,
-    ChatResponse, ChatStream, LlmProvider, ModelBlockStream, ProviderHttpClients,
-    ProviderHttpTimeouts, ReasoningEffort,
+    ChatResponse, ChatStream, LlmProtocol, LlmProvider, ModelBlockStream, ProviderHttpTimeouts,
+    ReasoningEffort,
 };
 use tracing::info;
 
@@ -28,6 +31,7 @@ pub struct OpenRouterConfig {
     pub api_key: String,
     pub base_url: String,
     pub http_timeouts: Option<ProviderHttpTimeouts>,
+    pub tls_insecure_skip_verify: bool,
     pub default_model: String,
     pub protocol: OpenRouterProtocol,
 }
@@ -38,6 +42,7 @@ impl OpenRouterConfig {
             api_key: api_key.into(),
             base_url: "https://openrouter.ai/api/v1".to_string(),
             http_timeouts: None,
+            tls_insecure_skip_verify: false,
             default_model: "openrouter/auto".to_string(),
             protocol: OpenRouterProtocol::Chat,
         }
@@ -51,6 +56,11 @@ impl OpenRouterConfig {
     /// Use the shared HTTP policy when no explicit deadlines are supplied.
     pub fn with_http_timeouts(mut self, timeouts: Option<ProviderHttpTimeouts>) -> Self {
         self.http_timeouts = timeouts;
+        self
+    }
+
+    pub fn with_tls_insecure_skip_verify(mut self, skip: bool) -> Self {
+        self.tls_insecure_skip_verify = skip;
         self
     }
 
@@ -81,9 +91,18 @@ pub struct OpenRouterProvider {
 }
 
 impl OpenRouterProvider {
+    pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
+        self.clients = self.clients.with_upstream_request_id_logging(enabled);
+        self
+    }
+
     pub fn new(config: OpenRouterConfig) -> Self {
-        let clients = ProviderHttpClients::new(Client::builder, config.http_timeouts.as_ref())
-            .expect("Failed to build model HTTP clients");
+        let clients = ProviderHttpClients::new(
+            Client::builder,
+            config.http_timeouts.as_ref(),
+            TlsVerification::for_provider("openrouter", config.tls_insecure_skip_verify),
+        )
+        .expect("Failed to build model HTTP clients");
         Self { config, clients }
     }
 
@@ -224,73 +243,74 @@ impl OpenRouterProvider {
         Ok((endpoint, body))
     }
 
-    async fn post(&self, endpoint: &str, body: Value, stream: bool) -> TalosResult<Response> {
-        let response = self
-            .clients
-            .for_request(stream)
-            .post(self.endpoint_url(endpoint))
-            .headers(self.build_headers()?)
-            .json(&body)
-            .send()
+    async fn post(
+        &self,
+        endpoint: &str,
+        model: &str,
+        body: Value,
+        stream: bool,
+    ) -> TalosResult<ModelHttpResponse> {
+        let protocol = match self.config.protocol {
+            OpenRouterProtocol::Chat => LlmProtocol::Chat,
+            OpenRouterProtocol::Responses => LlmProtocol::Responses,
+            OpenRouterProtocol::Messages => LlmProtocol::Messages,
+        };
+        let context = ModelHttpContext {
+            provider: self.name(),
+            model,
+            protocol,
+            stream,
+        };
+        self.clients
+            .post_json(
+                self.endpoint_url(endpoint),
+                self.build_headers()?,
+                &body,
+                context,
+            )
+            .send_accepted("OpenRouter")
             .await
-            .map_err(|error| {
-                let diagnostic = format!("OpenRouter {endpoint} request failed");
-                talos_llm_provider::transport_error("OpenRouter request", error).context(diagnostic)
-            })?;
-        let status = response.status();
-        if status.is_success() {
-            return Ok(response);
-        }
-        Err(talos_llm_provider::http_rejection_error("OpenRouter", response).await)
+            .map_err(|error| error.context(format!("OpenRouter {endpoint} request failed")))
     }
 
     async fn send_chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
         let protocol = self.config.protocol;
+        let model = request.model.clone();
         let (endpoint, body) = self.request_body(request, false)?;
-        let response = self.post(endpoint, body, false).await?;
+        let response = self.post(endpoint, &model, body, false).await?;
         match protocol {
             OpenRouterProtocol::Chat => {
                 let response = response
-                    .json::<chat_protocol::ChatCompletionResponse>()
-                    .await
-                    .map_err(|error| {
-                        talos_llm_provider::transport_error(
-                            "OpenRouter Chat response parsing",
-                            error,
-                        )
-                    })?;
+                    .json::<chat_protocol::ChatCompletionResponse>(
+                        "OpenRouter Chat response parsing",
+                    )
+                    .await?;
                 chat_protocol::chat_response(response, "OpenRouter")
             }
             OpenRouterProtocol::Responses => {
+                let context = response.request_context();
                 let response = response
-                    .json::<responses_protocol::ResponsesResponse>()
-                    .await
-                    .map_err(|error| {
-                        talos_llm_provider::transport_error(
-                            "OpenRouter Responses response parsing",
-                            error,
-                        )
-                    })?;
-                Ok(responses_protocol::chat_response(response))
+                    .json::<responses_protocol::ResponsesResponse>(
+                        "OpenRouter Responses response parsing",
+                    )
+                    .await?;
+                responses_protocol::chat_response(response).map_err(|error| error.context(context))
             }
             OpenRouterProtocol::Messages => {
                 let response = response
-                    .json::<messages_protocol::MessagesResponse>()
-                    .await
-                    .map_err(|error| {
-                        talos_llm_provider::transport_error(
-                            "OpenRouter Messages response parsing",
-                            error,
-                        )
-                    })?;
+                    .json::<messages_protocol::MessagesResponse>(
+                        "OpenRouter Messages response parsing",
+                    )
+                    .await?;
                 messages_protocol::chat_response(response)
             }
         }
     }
 
-    async fn send_stream(&self, request: ChatRequest) -> TalosResult<Response> {
+    async fn send_stream(&self, request: ChatRequest) -> TalosResult<ModelHttpResponse> {
+        let model = request.model.clone();
         let (endpoint, body) = self.request_body(request, true)?;
-        self.post(endpoint, body, true).await
+        self.post(endpoint, &model, body, true).await
     }
 }
 

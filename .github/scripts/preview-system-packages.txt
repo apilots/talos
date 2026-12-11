@@ -1,0 +1,17 @@
+bubblewrap
+caddy
+curl
+libasound2t64
+libgbm1
+libgtk-3-0
+libnss3
+libssl-dev
+openbox
+openssl
+pkg-config
+protobuf-compiler
+ripgrep
+sqlite3
+tmux
+x11-utils
+xvfb

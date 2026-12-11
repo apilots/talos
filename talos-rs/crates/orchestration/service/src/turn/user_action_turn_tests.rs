@@ -46,7 +46,7 @@ async fn dynamic_tool_response_resumes_without_product_continuation_state() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, _event_service, store, _message_queue) = test_service_with_storage(
         agent_execution.clone(),
-        Arc::new(RecordingAgentCoordinator::default()),
+        Arc::new(RecordingAgentCoordinator),
         storage.clone(),
     )
     .await;
@@ -119,7 +119,7 @@ async fn dynamic_tool_response_resumes_without_product_continuation_state() {
 async fn sandbox_cancel_is_one_canonical_response_and_one_terminal_fact() {
     let agent_execution = Arc::new(RecordingAgentExecution::default());
     *agent_execution.turn_errors_remaining.lock().unwrap() = 1;
-    let coordinator = Arc::new(RecordingAgentCoordinator::default());
+    let coordinator = Arc::new(RecordingAgentCoordinator);
     let (service, _event_service, store, _message_queue) =
         test_service_with_coordinator(agent_execution.clone(), coordinator.clone()).await;
     create_test_session_record(store.clone()).await;
@@ -150,7 +150,6 @@ async fn sandbox_cancel_is_one_canonical_response_and_one_terminal_fact() {
         .await
         .expect("same canonical response should be idempotent");
     assert_eq!(replay, UserActionState::Cancelled);
-    assert!(coordinator.cancelled_turns.lock().unwrap().is_empty());
 
     let events = store
         .list_agent_turn_events(&AgentTurnRef::new("s1", "turn-original"), 64)

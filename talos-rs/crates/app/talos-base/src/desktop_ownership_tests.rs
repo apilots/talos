@@ -110,3 +110,55 @@ async fn stdio_reports_the_attached_runtime_managed_worker_capability() {
     fixture.stop.cancel();
     fixture.server.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn desktop_agent_management_uses_server_dispatch_without_local_alias_rebinding() {
+    use axum::{http::HeaderMap, routing::post, Json, Router};
+    use serde_json::json;
+    use talos_app_protocol::requests::ClientRequest;
+    use talos_app_server::AppServerApplication;
+
+    let router = Router::new().route(
+        "/v1/app/request",
+        post(
+            |headers: HeaderMap, Json(params): Json<serde_json::Value>| async move {
+                assert_eq!(headers["authorization"], "Bearer owner");
+                assert!(!headers.contains_key("x-talos-computer"));
+                Json(talos_types::ApiResponse::success(params))
+            },
+        ),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let fixture = DesktopFixture::new().await;
+    let mut host = fixture.host("Desktop");
+    host.config.cloud.agent_base_url = endpoint;
+    let actor = Actor::regular("owner").with_access_token("owner");
+    let agent_ref = json!({"nodeId":"personal-computer", "agentId":"reviewer"});
+    for (method, params) in [
+        ("agent/list", json!({"nodeId":"personal-computer"})),
+        ("agent/read", json!({"agentRef":agent_ref})),
+        (
+            "agent/create",
+            json!({"agentRef":agent_ref,"name":"Reviewer","enabled":true,"description":"","providerKind":"kernel","avatar":{"type":"preset","shape":"orbit","color":"blue"}}),
+        ),
+        (
+            "agent/update",
+            json!({"agentRef":agent_ref,"expectedDefinitionRevision":1,"name":"Renamed","enabled":true,"description":"","avatar":{"type":"preset","shape":"orbit","color":"blue"}}),
+        ),
+        (
+            "agent/delete",
+            json!({"agentRef":agent_ref,"expectedDefinitionRevision":2}),
+        ),
+    ] {
+        let mut request = ClientRequest::decode(method, Some(params)).unwrap();
+        // A selected execution product does not own Agent metadata or identity.
+        request.computer_id = Some("embedded".into());
+        let expected = serde_json::to_value(&request.params).unwrap();
+        assert_eq!(host.dispatch(&actor, request).await.unwrap().body, expected);
+    }
+    fixture.stop.cancel();
+    fixture.server.await.unwrap().unwrap();
+    server.abort();
+}

@@ -292,7 +292,6 @@ async fn waiting_view_rebuild_preserves_turn_action_and_cancellation_identity_be
             }),
         );
         waiting.settlement = Some(AgentExecutionSettlement::WaitingForInput {
-            execution_model: None,
             metrics: AgentRunMetrics::default(),
         });
         events.push(waiting);
@@ -506,7 +505,6 @@ async fn rebuild_rejects_missing_start_business_watermark_after_waiting_settleme
         }),
     );
     waiting.settlement = Some(AgentExecutionSettlement::WaitingForInput {
-        execution_model: None,
         metrics: AgentRunMetrics {
             usage: talos_types::TokenUsage {
                 input_tokens: 17,

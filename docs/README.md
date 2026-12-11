@@ -2,13 +2,8 @@
 
 [Chinese](README_zh.md)
 
-This directory contains current, cross-component documentation. Baseline: the
-Provider, unified error and deployment-mode changes merged by 2026-09-07.
-Change-specific designs remain under [`spec/`](../spec/) and are outside this hierarchy.
-
-Choose the topic relevant to the change. System and Domain provide orientation
-when ownership is unfamiliar; they are not prerequisites for every edit. Each
-topic owns its detailed contract.
+Use this index to find the contract for the area you are changing. The
+[spec registry](../spec/REGISTRY.md) indexes change-specific designs.
 
 ## Architecture
 
@@ -17,7 +12,7 @@ topic owns its detailed contract.
 - [Runtime architecture](architecture/RUNTIME_ARCHITECTURE.md): session, turn, agent, subagent, and tool execution
 - [Memory architecture](architecture/MEMORY_ARCHITECTURE.md): source documents, projections, reflection, and context limits
 - [Client architecture](architecture/CLIENT_ARCHITECTURE.md): Web, Desktop, TUI, SDK, and gateway boundaries
-- [Error model](architecture/ERROR_MODEL.md): internal errors and protocol-safe error projection
+- [Error handling](development/DEVELOPMENT.md#error-handling): public error projection and reporting ownership
 
 ## Reference
 
@@ -36,16 +31,8 @@ topic owns its detailed contract.
 
 ## Documentation rules
 
-- English files are canonical and use the normal `.md` name.
-- Chinese counterparts use the `_zh.md` suffix.
-- New and revised contracts are maintained in English. Older translations may
-  remain as historical reading aids with an explicit link to the current source;
-  reference-only entries such as `ERROR_MODEL_zh.md` do not define another contract.
-- Architecture diagrams use plain ASCII inside `text` code fences.
-- Preserve useful diagrams when editing. Label ownership maps versus execution
-  sequences, distinguish current/planned capabilities, and keep connectors aligned.
-- Current-state reference documents must be checked against source manifests.
-- Component details stay in the closest component README.
-- Historical and change-specific decisions stay in `spec/`; do not duplicate them here.
-- `IMPLEMENTATION_PLAN.md` is local and ignored. Keep durable design decisions and
-  verification references in tracked specs or PR evidence, not only in that file.
+Maintain contracts in English and use the `_zh.md` suffix for Chinese reading
+guides. Keep component instructions with the component. Verify current claims
+against the owning type, manifest or command. Label proposed capabilities in
+diagrams. See [Plans and durable evidence](development/DEVELOPMENT.md#plans-and-durable-evidence)
+for design records and local verification.

@@ -1,0 +1,20 @@
+[package]
+name = "talos-file-preview"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Shared bounded file preview conversion"
+
+[dependencies]
+bytes.workspace = true
+talos-types.workspace = true
+tokio.workspace = true
+mime_guess = "2"
+url = "2"
+infer.workspace = true
+tempfile = "3"
+process-wrap = { version = "9.1.0", default-features = false, features = ["tokio1", "process-group", "job-object", "kill-on-drop"] }
+
+[lints]
+workspace = true

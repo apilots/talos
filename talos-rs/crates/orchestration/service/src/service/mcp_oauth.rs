@@ -84,7 +84,7 @@ impl TalosService {
                 .await;
         }
         let uri =
-            crate::mcp_relay_callback_uri(callback_origin.unwrap_or(&self.oauth_relay_origin))?;
+            talos_mcp::mcp_relay_callback_uri(callback_origin.unwrap_or(&self.oauth_relay_origin))?;
         self.prune_mcp_callbacks();
         self.oauth_routes
             .lock()

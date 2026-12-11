@@ -42,7 +42,7 @@ pub(crate) struct UserWorkspaceMemoryReflection {
     pub config: Arc<std::sync::RwLock<talos_config::Config>>,
     pub provider: Arc<dyn talos_llm_provider::LlmProviderRouter>,
     pub history: Arc<talos_store::execution::WorkerExecutionStore>,
-    pub memory: Arc<talos_service::UserWorkspaceMemoryService>,
+    pub memory: Arc<crate::workspace::UserWorkspaceMemoryService>,
 }
 
 impl UserWorkspaceMemoryReflection {
@@ -67,6 +67,15 @@ impl UserWorkspaceMemoryReflection {
         if !matches!(context.tree_identity, SessionTreeIdentity::Primary)
             || !reflection_is_eligible(event)
         {
+            return Ok(());
+        }
+        let reflection_enabled = self
+            .config
+            .read()
+            .expect("Worker config lock poisoned")
+            .memory
+            .reflection_enabled;
+        if !reflection_enabled {
             return Ok(());
         }
         if self

@@ -1,4 +1,3 @@
-use async_trait::async_trait;
 use talos_agent_api::{
     InterruptTurnRequest, InterruptTurnResponse, RecoverTimelineResponse,
     SessionActiveTurnResponse, SessionHistoryResponse, SubmitTurnInputRequest,
@@ -13,9 +12,19 @@ use talos_service::{Actor, FileByteStream};
 use talos_types::{SessionForkRequest as ForkRequest, *};
 
 pub use crate::ServiceGateway;
+#[macro_use]
+#[path = "gateway_forward.rs"]
+mod forwarding;
 
-#[async_trait]
-impl crate::Gateway for ServiceGateway {
+gateway_implementation! {
+    list_agents(AgentListRequest) -> AgentListResponse;
+    read_agent(AgentReadRequest) -> PersonalAgentInfo;
+    create_agent(AgentCreateRequest) -> PersonalAgentInfo;
+    update_agent(AgentUpdateRequest) -> PersonalAgentInfo;
+    delete_agent(AgentDeleteRequest) -> AgentDeleteResponse;
+    list_computers(ComputerListRequest) -> ComputerListResponse;
+    read_computer(GetNodeRequest) -> NodeInfo;
+    ;
     async fn session_automation(
         &self,
         actor: &Actor,
@@ -66,16 +75,6 @@ impl crate::Gateway for ServiceGateway {
         ServiceGateway::control_builtin_job(self, actor, request).await
     }
 
-    async fn list_computers(
-        &self,
-        actor: &Actor,
-        request: ComputerListRequest,
-    ) -> TalosResult<ComputerListResponse> {
-        ServiceGateway::list_computers(self, actor, request).await
-    }
-    async fn read_computer(&self, actor: &Actor, request: GetNodeRequest) -> TalosResult<NodeInfo> {
-        ServiceGateway::read_computer(self, actor, request).await
-    }
     async fn create_computer(
         &self,
         actor: &Actor,

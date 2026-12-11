@@ -28,6 +28,7 @@ impl FileService {
         projects: Arc<dyn ProjectStore>,
         operators: BTreeMap<String, Operator>,
         config: FileStorageConfig,
+        upload_dir: std::path::PathBuf,
     ) -> TalosResult<Self> {
         let configured_ids = config.backends.keys().cloned().collect::<Vec<_>>();
         let operator_ids = operators.keys().cloned().collect::<Vec<_>>();
@@ -47,6 +48,7 @@ impl FileService {
             ));
         }
         Ok(Self {
+            upload_dir,
             peer_access: std::sync::RwLock::new(None),
             store,
             projects,
@@ -94,6 +96,7 @@ impl FileService {
         let records = self
             .store
             .list_files_for_owner(FileListQuery {
+                session_id: request.session_id,
                 owner_user_id: actor.user_id.clone(),
                 scope: request.scope,
                 tags,
@@ -219,7 +222,27 @@ impl FileService {
                 return Ok(());
             }
             for record in &records {
-                self.delete_object_and_record(record).await?;
+                if record.status == FileStatus::Uploading {
+                    let Some(_upload) = self.try_guard_upload(&record.file_id)? else {
+                        continue;
+                    };
+                    // The writer may have finished after the page was read.
+                    let key = FileOwnerKey {
+                        file_id: record.file_id.clone(),
+                        owner_user_id: record.owner_user_id.clone(),
+                    };
+                    if !self
+                        .store
+                        .get_file_for_owner(&key)
+                        .await?
+                        .is_some_and(|current| current.status == FileStatus::Uploading)
+                    {
+                        continue;
+                    }
+                    self.delete_object_and_record(record).await?;
+                } else {
+                    self.delete_object_and_record(record).await?;
+                }
             }
             cursor = records.last().map(|record| FileIncompleteCursor {
                 updated_at: record.updated_at,

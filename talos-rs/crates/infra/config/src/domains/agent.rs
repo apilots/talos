@@ -1,7 +1,8 @@
 use std::num::{NonZeroU32, NonZeroUsize};
 
 use serde::{Deserialize, Serialize};
-use talos_error::TalosResult;
+use sha2::{Digest, Sha256};
+use talos_error::{TalosError, TalosResult};
 
 use crate::{AgentKernelConfig, ModelRef};
 
@@ -11,6 +12,10 @@ fn default_agent_id() -> String {
 
 fn default_agent_enabled() -> bool {
     true
+}
+
+fn is_empty_description(description: &Option<String>) -> bool {
+    description.as_deref().is_none_or(str::is_empty)
 }
 
 fn default_max_messages_per_session() -> u32 {
@@ -106,6 +111,33 @@ impl Default for AgentProviderConfig {
     }
 }
 
+/// Durable root layout for an Agent's complete workspace.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentWorkspaceScope {
+    /// Existing Agents use the complete user workspace root.
+    #[default]
+    User,
+    /// Personal Agents use a dedicated immutable Agent-id child root.
+    Agent,
+}
+
+/// Validate an immutable Agent id used as one collision-free path segment.
+pub fn validate_agent_id(id: &str) -> TalosResult<()> {
+    if id.is_empty()
+        || id.len() > 128
+        || !id.bytes().all(|value| {
+            (value.is_ascii_lowercase() || value.is_ascii_digit()) || value == b'-' || value == b'_'
+        })
+    {
+        return Err(talos_error::TalosError::new(
+            talos_error::ErrorCode::InvalidRequest,
+            "Agent id must contain 1-128 lowercase ASCII letters, digits, hyphens or underscores.",
+        ));
+    }
+    Ok(())
+}
+
 /// Config-file representation of an Agent definition.
 ///
 /// The config layer owns parsing and schema shape. The Harness layer converts
@@ -121,17 +153,58 @@ pub struct AgentDefinitionConfig {
     #[serde(default = "default_agent_name")]
     pub name: String,
 
-    /// Whether this definition should be instantiated.
+    /// Whether new Sessions may select this definition.
     #[serde(default = "default_agent_enabled")]
     pub enabled: bool,
 
     /// Optional human-readable description.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_empty_description")]
     pub description: Option<String>,
 
-    /// Optional typed Provider configuration; omitted uses the default Kernel Provider.
+    /// Fixed personal conversation; absent for the ordinary system route.
     #[serde(default)]
+    pub conversation_session_id: Option<String>,
+
+    /// Read legacy configuration that carried an explicitly persisted revision.
+    #[serde(default, skip_serializing)]
+    pub revision: u64,
+
+    /// Durable workspace layout; independent of display name and Provider kind.
+    #[serde(default)]
+    pub workspace_scope: AgentWorkspaceScope,
+
+    /// Optional typed Provider configuration; omitted uses the default Kernel Provider.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<AgentProviderConfig>,
+}
+
+impl AgentDefinitionConfig {
+    /// Stable optimistic concurrency token for this definition's content.
+    /// The nonzero 53-bit range permits lossless transport to JavaScript clients.
+    pub fn content_revision(&self) -> TalosResult<u64> {
+        let mut content = serde_json::to_value(self).map_err(|error| {
+            TalosError::internal_with_source("Encode Agent definition revision.", error)
+        })?;
+        content.sort_all_objects();
+        let hash = Sha256::digest(content.to_string());
+        let bytes = std::array::from_fn(|index| hash[index]);
+        Ok(u64::from_be_bytes(bytes) % ((1 << 53) - 1) + 1)
+    }
+}
+
+impl Default for AgentDefinitionConfig {
+    fn default() -> Self {
+        Self {
+            id: default_agent_id(),
+            name: default_agent_name(),
+            enabled: true,
+            description: None,
+            conversation_session_id: None,
+            revision: 0,
+            workspace_scope: AgentWorkspaceScope::User,
+            provider: None,
+        }
+    }
 }
 
 /// Agent configuration

@@ -26,6 +26,7 @@ case_dir = Path(sys.argv[1])
 config = json.loads((case_dir / "initial.json").read_text())["config"]
 config["provider"] = "llm-gateway"
 config["model"] = "model"
+config["openai"]["tls_insecure_skip_verify"] = True
 config["openai"]["http_timeouts"] = {"connect_secs": 5, "response_secs": 10, "stream_idle_secs": 30, "stream_total_secs": 120}
 config["custom_providers"] = {}
 for provider_id, name, route, thinking in [
@@ -56,6 +57,7 @@ for provider_id, name, route, thinking in [
             },
         }],
     }
+config["custom_providers"]["llm-gateway"]["tls_insecure_skip_verify"] = True
 (case_dir / "update.json").write_text(json.dumps({"type": "llm", "value": config}))
 PY
 
@@ -78,6 +80,7 @@ import yaml
 case_dir = Path(sys.argv[1])
 read = lambda name: json.loads((case_dir / f"{name}.json").read_text())
 expected = read("update")["value"]
+expected["custom_providers"]["local-inference"]["tls_insecure_skip_verify"] = False
 assert read("reloaded")["success"] is True, "configuration reload failed"
 for stage in ["updated", "read"]:
     response = read(stage)
@@ -92,6 +95,7 @@ for stage in ["updated", "read"]:
 
 persisted = yaml.safe_load(Path(sys.argv[2]).read_text())["llm"]
 assert persisted["custom_providers"] == expected["custom_providers"], "persistence mismatch"
+assert persisted["openai"]["tls_insecure_skip_verify"] is True
 assert persisted["openai"]["http_timeouts"] == expected["openai"]["http_timeouts"], "built-in timeout persistence mismatch"
 model_response = read("models")
 catalog = model_response["models"]

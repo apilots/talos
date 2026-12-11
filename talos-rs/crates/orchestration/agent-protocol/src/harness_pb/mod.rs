@@ -48,5 +48,3 @@ pub use collaboration::{decode_collaboration, encode_collaboration};
 pub use compaction::{
     decode_compaction, decode_compaction_delta, encode_compaction, encode_compaction_delta,
 };
-
-pub(crate) use context::{decode_model_ref, encode_model_ref};

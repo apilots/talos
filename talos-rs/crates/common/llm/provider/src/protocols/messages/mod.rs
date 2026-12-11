@@ -1,3 +1,4 @@
+use crate::http::ModelHttpResponse;
 use crate::{
     ChatChunk, ChatMessage, ChatRequest, ChatStream, FunctionCall, ModelBlockCompleted,
     ModelBlockDelta, ModelBlockKind, ModelBlockStarted, ModelBlockStream, ModelBlockStreamEvent,
@@ -231,12 +232,12 @@ pub fn request(
 #[path = "messages_tests.rs"]
 mod tests;
 
-pub fn stream(response: reqwest::Response, provider_name: impl Into<String>) -> ChatStream {
+pub fn stream(response: ModelHttpResponse, provider_name: impl Into<String>) -> ChatStream {
     let (tx, rx) = mpsc::channel::<TalosResult<ChatChunk>>(100);
     let provider_name = provider_name.into();
 
     tokio::spawn(async move {
-        let request_context = crate::error::response_context(&response);
+        let request_context = response.request_context();
         let mut stream = crate::http::response_bytes_stream(response);
         let mut stop_reason: Option<String> = None;
         let mut decoder = SseLineDecoder::new();
@@ -275,13 +276,11 @@ pub fn stream(response: reqwest::Response, provider_name: impl Into<String>) -> 
                         let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
                         match event_type {
                             "error" => {
-                                let error = crate::error::stream_response_error(
-                                    event
-                                        .get("error")
-                                        .and_then(|error| error.get("type"))
-                                        .and_then(Value::as_str),
-                                );
-                                let _ = tx.send(Err(error.context(provider_name))).await;
+                                if let Some(error) =
+                                    crate::error::stream_event_error(&event, &request_context)
+                                {
+                                    let _ = tx.send(Err(error)).await;
+                                }
                                 return;
                             }
                             "content_block_delta" => {
@@ -338,7 +337,7 @@ pub fn stream(response: reqwest::Response, provider_name: impl Into<String>) -> 
 }
 
 pub fn model_blocks(
-    response: reqwest::Response,
+    response: ModelHttpResponse,
     provider_name: impl Into<String>,
     item_prefix: impl Into<String>,
 ) -> ModelBlockStream {
@@ -347,7 +346,7 @@ pub fn model_blocks(
     let item_prefix = item_prefix.into();
 
     tokio::spawn(async move {
-        let request_context = crate::error::response_context(&response);
+        let request_context = response.request_context();
         let mut stream = crate::http::response_bytes_stream(response);
         let mut active_blocks: HashMap<usize, ActiveMessagesBlock> = HashMap::new();
         let mut next_tool_index = 0;
@@ -392,13 +391,11 @@ pub fn model_blocks(
                         let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
                         match event_type {
                             "error" => {
-                                let error = crate::error::stream_response_error(
-                                    event
-                                        .get("error")
-                                        .and_then(|error| error.get("type"))
-                                        .and_then(Value::as_str),
-                                );
-                                let _ = tx.send(Err(error.context(provider_name))).await;
+                                if let Some(error) =
+                                    crate::error::stream_event_error(&event, &request_context)
+                                {
+                                    let _ = tx.send(Err(error)).await;
+                                }
                                 return;
                             }
                             "message_start" => match stream_input_usage(&event) {

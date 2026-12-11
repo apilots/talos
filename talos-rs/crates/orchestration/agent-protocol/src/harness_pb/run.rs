@@ -113,22 +113,17 @@ pub fn decode_admission_events(
 pub fn encode_settlement(value: AgentRunSettlement) -> TalosResult<pb::Settlement> {
     Ok(pb::Settlement {
         result: Some(match value {
-            AgentRunSettlement::WaitingForInput {
-                event,
-                metrics,
-                execution_model,
-            } => pb::settlement::Result::Waiting(pb::WaitingSettlement {
-                execution_model: execution_model.map(super::encode_model_ref),
-                event: Some(encode_event(event)?),
-                metrics: Some(encode_metrics(metrics)),
-            }),
+            AgentRunSettlement::WaitingForInput { event, metrics } => {
+                pb::settlement::Result::Waiting(pb::WaitingSettlement {
+                    event: Some(encode_event(event)?),
+                    metrics: Some(encode_metrics(metrics)),
+                })
+            }
             AgentRunSettlement::Finished {
                 event,
                 metrics,
                 result,
-                execution_model,
             } => pb::settlement::Result::Finished(pb::FinishedSettlement {
-                execution_model: execution_model.map(super::encode_model_ref),
                 event: Some(encode_event(event)?),
                 metrics: Some(encode_metrics(metrics)),
                 result: Some(match result {
@@ -145,10 +140,6 @@ pub fn encode_settlement(value: AgentRunSettlement) -> TalosResult<pb::Settlemen
 pub fn decode_settlement(value: pb::Settlement) -> TalosResult<AgentRunSettlement> {
     match value.result.ok_or_else(invalid)? {
         pb::settlement::Result::Waiting(value) => Ok(AgentRunSettlement::WaitingForInput {
-            execution_model: value
-                .execution_model
-                .map(super::decode_model_ref)
-                .transpose()?,
             event: decode_event(value.event.ok_or_else(invalid)?)?,
             metrics: decode_metrics(value.metrics)?,
         }),
@@ -160,10 +151,6 @@ pub fn decode_settlement(value: pb::Settlement) -> TalosResult<AgentRunSettlemen
                 }
             };
             Ok(AgentRunSettlement::Finished {
-                execution_model: value
-                    .execution_model
-                    .map(super::decode_model_ref)
-                    .transpose()?,
                 event: decode_event(value.event.ok_or_else(invalid)?)?,
                 metrics: decode_metrics(value.metrics)?,
                 result,

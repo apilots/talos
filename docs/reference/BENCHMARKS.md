@@ -52,13 +52,15 @@ Use `TALOS_BENCH_AGENT_ENV` with one `KEY=VALUE` per line for non-secret agent r
 
 Set `TALOS_BENCH_AGENT_ENV=TALOS_BENCH_COLLABORATION_TOOLS=0` for a local single-Agent diagnostic. The isolated Talos config disables collaboration tools and records that setting in `agent/talos-run.json` and the summary. Normal benchmark runs enable collaboration tools. Suite reports retain diagnostic scores in the attempt history. Compare runs using the same setting.
 
+For local configured-model runs, set `TALOS_BENCH_AGENT_ENV=TALOS_BENCH_MEMORY_REFLECTION=0` to disable the completed-Turn memory reflection model call. The selected value is recorded in `agent/talos-run.json`. Reflection is enabled by default. When combining this with other runtime options, provide each `KEY=VALUE` on a separate line.
+
 Set `TALOS_BENCH_DELEGATION_WATCH=1` through `TALOS_BENCH_AGENT_ENV` to sample delegation and workspace progress every 30 seconds. For tasks without a Git worktree, set watched paths to enable automatic stopping. It stops after 12 minutes without a changed submission, changed Git workspace, or completed child Turn when there are at least 12 child sessions, depth four, and three additional child sessions over the last three minutes. `TALOS_BENCH_WATCH_PATHS` accepts colon-separated submission files and directories. The Bench writes `agent/talos-delegation.jsonl` and publishes the latest `agent/talos-delegation-events.json` at each sample and on exit. The event file records lifecycle, typed warnings, active Turn state, and tool timings without tool bodies. Each snapshot retains the last durable metrics event per Turn, including its input and cache-read counters. These observations remain distinct from final CLI usage. At CLI exit, it also records observed child call usage and any finalized child Turn totals. These separate counters can be incomplete and do not define a workload-wide rate. An external stop can leave up to one sampling interval absent from the event file. The summary records the stop separately from a numeric verifier result. The upstream grader and deadlines remain those of the pinned task.
 
 Use the summary for score and job time, `agent/talos-run.json` for the launch profile and CLI duration, and `agent/usage.json` for cumulative input, output, cache-read, and cache-write tokens. The launch profile is saved before the CLI starts. It retains a null exit code and CLI duration if the runner terminates the process before exit is recorded. The summary records the runner's observed agent phase separately as `agentSeconds`. Per-request usage is in the Talos trajectory. Configured-model software benchmark runs retain the transcript with tool arguments and results for local attribution. The root Turn cost estimate requires complete request coverage, four token counters on every call, matching CLI totals, and catalog rates for uncached input, cache reads, cache writes and output. Unknown counters leave that estimate unavailable. The summary reports pass rate over scored attempts and uses the suite’s declared passing threshold, defaulting to reward 1.0. Aggregate cost is available once every requested attempt has priced usage.
 
 ATIF export retains recorded steps after a nonzero or interrupted CLI exit. A failed first request may contain only the original user step; the exporter never invents assistant content. Failed trajectories carry `talos_exit_code` and `talos_execution_status` in their `extra` metadata. The original launch profile, error and verifier reward remain independent evidence. Successful runs still require agent content.
 
-`agent/provider-logs/` retains the native warning logs outside the disposable Talos home. `agent/provider-http-failures.json` extracts allowlisted send and stream failures, including the protocol, model, HTTP status, valid upstream request ID and retry decision. Custom-protocol stream failures also record configured deadlines, bytes observed, and header/first-byte/last-byte timing. Byte times describe client observation, not remote server execution. These diagnostics do not change timeout or retry policy. Harbor rebuilds the summary from retained logs after interruption; missing raw evidence is not fabricated. The launch profile’s `gateway_retries` remains null when wrapper finalization did not complete.
+`agent/provider-logs/` retains the native warning logs outside the disposable Talos home. `agent/provider-http-failures.json` extracts allowlisted send, HTTP rejection, and response body failures, including the protocol, model, HTTP status, valid upstream request ID and retry decision. Stream transport failures from native and custom providers also record configured deadlines, bytes observed, and header/first-byte/last-byte timing. Byte times describe client observation, not remote server execution. These diagnostics do not change timeout or retry policy. Harbor rebuilds the summary from retained logs after interruption; missing raw evidence is not fabricated. The launch profile’s `gateway_retries` remains null when wrapper finalization did not complete.
 
 The current Harbor Bench adapter stops a canceled invocation and its tool descendants
 before shared verification. It tags each invocation separately and adopts orphaned
@@ -209,9 +211,10 @@ Use `CustomAgent` for the [official Arena workflow](https://arena.frontierharnes
 For checkpoint runs, see [Run FrontierHarness v1.1](#run-frontierharness-v11).
 
 Set `VERSION` in `talos-bench/runtime/arena_agent.py` to a published release
-with native model environment overrides. The current `v0.1.19` pin predates
-that support. Render from a published commit to pin the runtime and
-`conf/talos-dev.yaml` by SHA-256:
+with native model environment overrides. The current pin is `v0.1.20`.
+Render from a published commit to pin the runtime and
+`conf/talos-bench.yaml` by SHA-256. This profile disables memory reflection, sets
+the output limit to 131,072 tokens, and defaults DeepSeek Flash to max effort:
 
 ```bash
 mkdir -p output/arena-upload
@@ -222,7 +225,7 @@ python3 talos-bench/runtime/render_arena_agent.py --revision HEAD \
 | Arena setting | Talos behavior |
 | --- | --- |
 | `provider` | Defaults to native `deepseek`. Pass `provider=baseten` in Harbor or render with `--provider baseten` for an adapter link. A recognized provider prefix in the model name must match. |
-| Model | Use `deepseek-flash` or the exact Baseten slug from `conf/talos-dev.yaml`. If omitted, Talos uses the profile model or the first entry when switching providers. |
+| Model | Use `deepseek-flash` or the exact Baseten slug from `conf/talos-bench.yaml`. If omitted, Talos uses the profile model or the first entry when switching providers. |
 | Base URL and API key | Use the selected Chat Completions connection in Runta **Secrets**. A supplied URL overrides the profile. The key is loaded through the selected provider's private dotenv variable. |
 | Reasoning effort | A supplied value overrides the selected model's profile. Harbor `low` maps to Talos `light`. Confirm Muse Spark Open's effort before a full run. Baseten documents up to `xhigh`. |
 

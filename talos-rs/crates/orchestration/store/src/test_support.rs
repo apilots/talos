@@ -94,13 +94,9 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
                 let metrics = batch.metrics.clone().unwrap_or_default();
                 let settlement = match &event.payload {
                     AgentEventPayload::WaitingForInput(_) => {
-                        Some(AgentExecutionSettlement::WaitingForInput {
-                            execution_model: None,
-                            metrics,
-                        })
+                        Some(AgentExecutionSettlement::WaitingForInput { metrics })
                     }
                     payload if payload.is_terminal() => Some(AgentExecutionSettlement::Finished {
-                        execution_model: None,
                         metrics,
                         memory_usage: vec![],
                     }),

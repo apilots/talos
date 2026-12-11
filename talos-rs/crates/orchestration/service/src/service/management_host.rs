@@ -210,15 +210,29 @@ impl super::TalosService {
         actor: &Actor,
         request: talos_types::GetNodeRequest,
     ) -> TalosResult<talos_types::NodeInfo> {
+        self.read_computer_with_metadata_node(actor, &request.node_id)
+            .await
+            .map(|(_, info)| info)
+    }
+    pub(super) async fn read_computer_with_metadata_node(
+        &self,
+        actor: &Actor,
+        computer_id: &str,
+    ) -> TalosResult<(String, talos_types::NodeInfo)> {
         let node_id = self
-            .resolve_computer_metadata_node(actor, &request.node_id)
+            .resolve_computer_metadata_node(actor, computer_id)
             .await?;
         let info = self
             .nodes
-            .read_computer(actor, talos_types::GetNodeRequest { node_id })
+            .read_computer(
+                actor,
+                talos_types::GetNodeRequest {
+                    node_id: node_id.clone(),
+                },
+            )
             .await?;
         if info.managed_worker_phase.is_some() {
-            return Ok(info);
+            return Ok((node_id, info));
         }
         let host = self
             .management_host
@@ -226,10 +240,11 @@ impl super::TalosService {
             .expect("management host lock")
             .as_ref()
             .and_then(Weak::upgrade);
-        match host {
-            Some(host) => host.computer_info(actor, info).await,
-            None => Ok(info),
-        }
+        let info = match host {
+            Some(host) => host.computer_info(actor, info).await?,
+            None => info,
+        };
+        Ok((node_id, info))
     }
     pub async fn suspend_account_host(&self, actor: &Actor) -> TalosResult<()> {
         let host = self

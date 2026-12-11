@@ -25,6 +25,8 @@ mod connect;
 mod environment;
 #[path = "rpc_execution_state.rs"]
 mod execution_state;
+#[path = "rpc_history.rs"]
+mod history;
 #[path = "rpc_registration.rs"]
 mod registration;
 #[path = "rpc_service.rs"]
@@ -121,12 +123,13 @@ impl Lease {
 pub struct AgentHarnessRpcAdapter {
     node_id: String,
     session_gate: session_gate::SessionGate,
+    execution_store: Option<Arc<talos_store::execution::WorkerExecutionStore>>,
     resource_binder: Option<AgentInvocationResourceBinder>,
     environment: Option<Arc<dyn agent_protocol::WorkerEnvironment>>,
     registration_revoked: Option<Arc<dyn Fn() + Send + Sync>>,
     managed_desktop_admission: Option<ManagedDesktopAdmission>,
     config: Arc<std::sync::RwLock<Config>>,
-    harnesses: Arc<Mutex<HashMap<String, Arc<dyn AgentHarness>>>>,
+    router: crate::AgentRouter,
     lease: Arc<Mutex<Option<Lease>>>,
     blocked_registration: Arc<Mutex<Option<[u8; 32]>>>,
     local_auth: Arc<Mutex<Option<Lease>>>,
@@ -176,15 +179,16 @@ impl AgentHarnessRpcAdapter {
             session_owner: crate::SessionOwner::new(
                 data_dir.join("worker/session-locks"),
                 talos_error::SessionOwnerKind::Server,
-                crate::SessionHold::Turn,
+                crate::SessionScanScope::All,
             ),
             node_id,
+            execution_store: None,
             environment: None,
             resource_binder: None,
             registration_revoked: None,
             managed_desktop_admission: None,
             config,
-            harnesses: Arc::new(Mutex::new(harnesses.into_iter().collect())),
+            router: crate::AgentRouter::new(harnesses),
             lease: Arc::new(Mutex::new(None)),
             blocked_registration: Default::default(),
             local_auth: Arc::new(Mutex::new(None)),
@@ -193,16 +197,26 @@ impl AgentHarnessRpcAdapter {
         }
     }
 
-    /// Selects who is named in a refusal and how long a successful claim is held.
+    /// The host supplies its journal for per-Session crash recovery.
+    #[must_use]
+    pub fn with_execution_store(
+        mut self,
+        store: Arc<talos_store::execution::WorkerExecutionStore>,
+    ) -> Self {
+        self.execution_store = Some(store);
+        self
+    }
+
+    /// Selects the name reported in a refusal and the Sessions eligible for background scans.
     /// Call this before the adapter admits any session.
     #[must_use]
     pub fn with_session_policy(
         mut self,
         kind: talos_error::SessionOwnerKind,
-        hold: crate::SessionHold,
+        scan_scope: crate::SessionScanScope,
     ) -> Self {
         let root = self.session_owner.root().to_path_buf();
-        self.session_owner = crate::SessionOwner::new(root, kind, hold);
+        self.session_owner = crate::SessionOwner::new(root, kind, scan_scope);
         self
     }
 
@@ -269,18 +283,15 @@ impl AgentHarnessRpcAdapter {
         Ok(lease)
     }
 
+    /// Share the Worker-owned route publication with every ingress.
+    #[must_use]
+    pub fn with_router(mut self, router: crate::AgentRouter) -> Self {
+        self.router = router;
+        self
+    }
+
     fn harness(&self, agent_id: &str) -> TalosResult<Arc<dyn AgentHarness>> {
-        self.harnesses
-            .lock()
-            .expect("Agent harness lock poisoned")
-            .get(agent_id)
-            .cloned()
-            .ok_or_else(|| {
-                TalosError::new(
-                    ErrorCode::ResourceNotFound,
-                    "Agent Harness is not registered",
-                )
-            })
+        self.router.harness(agent_id)
     }
 
     async fn prepare_maintenance(
@@ -390,13 +401,7 @@ impl AgentHarnessRpcAdapter {
     ) -> TalosResult<()> {
         let result = harness.shutdown(timeout).await;
         if result.is_ok() {
-            let mut harnesses = self.harnesses.lock().expect("Agent harness lock poisoned");
-            if harnesses
-                .get(agent_id)
-                .is_some_and(|current| Arc::ptr_eq(current, &harness))
-            {
-                harnesses.remove(agent_id);
-            }
+            self.router.remove_if_same(agent_id, &harness);
         }
         result
     }

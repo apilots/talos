@@ -10,6 +10,7 @@ members = [
     "crates/common/llm/ollama",
     "crates/common/llm/openai",
     "crates/common/fs",
+    "crates/common/file-preview",
     "crates/common/guard-task",
     "crates/common/knowledge-format",
     "crates/common/prompt",
@@ -75,14 +76,15 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 edition = "2021"
 authors = ["Liu Xi"]
-license = "Apache-2.0"
+license = "MIT"
 repository = "https://github.com/xiliu/talos"
 description = "Talos - AI Agent Framework"
 
 [workspace.dependencies]
+talos-file-preview = { path = "crates/common/file-preview" }
 # Async
 wgpu = { version = "30.0.1", default-features = false, features = ["std", "metal", "vulkan"] }
 sysinfo = { version = "0.39.6", default-features = false, features = ["system", "network"] }

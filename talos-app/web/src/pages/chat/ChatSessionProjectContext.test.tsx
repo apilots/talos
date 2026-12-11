@@ -7,6 +7,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import "@/shared/i18n/setup";
 import { AppSessionContext } from "@/app/layouts/AppTopBar";
+import { sessionCheckoutKey } from "@/shared/api/product-queries";
 import { chatKeys } from "@/features/chat";
 import { ChatSessionPage } from "./ChatSessionPage";
 import { getChatSessionPageMocks } from "./ChatSessionPage.test-support";
@@ -48,6 +49,9 @@ it("refreshes an externally created bound Project into the shared header cache w
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   const key = chatKeys.projects(JSON.stringify(["test-scope", "session-computer"]));
   queryClient.setQueryData(key, []);
+  queryClient.setQueryData(sessionCheckoutKey("test-scope", "session-1"), {
+    checkout: { checkoutRoot: "/tmp/project", currentBranch: "refs/heads/main", branches: [] },
+  });
   api.listProjects.mockResolvedValue([
     { id: "external-project", name: "External Project", directory: "/tmp/project", createdAt: 0, updatedAt: 0 },
   ]);
@@ -67,6 +71,7 @@ it("refreshes an externally created bound Project into the shared header cache w
 
   await waitFor(() => expect(screen.getByRole("button", { name: "External Project" })).toBeTruthy());
   expect(screen.getByTitle("Analyze product")).toBeTruthy();
+  expect(mocks.composerProps).not.toHaveProperty("gitSettings");
   expect(api.listProjects).toHaveBeenCalledExactlyOnceWith("session-computer");
   expect(queryClient.getQueryData(key)).toEqual([
     { id: "external-project", name: "External Project", directory: "/tmp/project", createdAt: 0, updatedAt: 0 },

@@ -94,6 +94,21 @@ python3 -m unittest discover -s talos-e2e/tests -p '*_test.py' -v
 
 Python3.9+ is required for discovery. `--help` requires only Bash.
 
+## Local-only Docker Worker lifecycle check
+
+On Linux, use a disposable Docker daemon and a locally installed Talos Worker
+fixture image. Do not run this against a shared or production daemon: it creates
+and removes test containers and volumes.
+
+```bash
+TALO_TEST_DOCKER_SOCKET=/path/to/disposable/docker.sock \
+TALO_TEST_WORKER_IMAGE=talos-worker-fixture:local \
+  just test -p talos-worker-runtime --test docker_lifecycle --run-ignored only \
+    -E 'test(managed_lifecycle_preserves_home_and_rejects_conflicts)'
+```
+
+This case remains opt-in and is not part of default PR CI.
+
 ## Scenario ownership
 
 | Groups | Scope |
@@ -192,8 +207,10 @@ history. This contract does not imply Chat/Responses endpoints accept adaptive.
 Maintainers can manually run the provider-backed `trusted-e2e.yml` workflow from
 `main`, including the full `09_app_server` group whose execution, MCP, memory and
 skills cases need real model credentials. The public app-server smoke case reuses
-the existing client to exercise model listing, Session creation, configuration and
-Workspace/Memory API reads without executing a model. Scenarios `11_auth`,
+the existing client to exercise model listing, Session creation, configuration,
+Workspace/Memory API reads, and Personal Agent management without executing a
+model. The Agent scenario checks that create and update return the complete
+Agent in JSON-RPC `result.data` and that reads preserve the saved data. Scenarios `11_auth`,
 `17_multi_node`, and `18_computer_workspace` still
 use the configured Cloud fixture executable for isolated account setup.
 `11_auth/cloud_gateway` uses real device approval and personal Computer registration

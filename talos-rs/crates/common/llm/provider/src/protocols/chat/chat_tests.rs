@@ -8,20 +8,41 @@ use bytes::Bytes;
 #[tokio::test]
 async fn chat_sse_error_is_not_lost_until_end_of_stream() {
     let body = "data: {\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"SECRET\"}}\n\n";
-    let response = || reqwest::Response::from(http::Response::new(body));
+    let response = || {
+        crate::http::ModelHttpResponse::test_response(
+            http::Response::builder()
+                .header("x-request-id", "req-chat-fixture")
+                .body(body)
+                .unwrap(),
+        )
+    };
     let error = stream(response(), "fixture")
         .next()
         .await
         .unwrap()
         .unwrap_err();
     assert_eq!(error.error_code(), ErrorCode::UsageLimitExceeded);
+    assert!(error.to_api_error().message.contains("SECRET"));
     assert!(!error.to_string().contains("SECRET"));
+    assert!(error.diagnostic_message().contains("upstream_event=error"));
+    assert!(error
+        .diagnostic_message()
+        .contains("upstream_code=rate_limit_exceeded"));
+    assert!(error
+        .diagnostic_message()
+        .contains("upstream_request_id=req-chat-fixture"));
+    assert!(!error.to_api_error().message.contains("req-chat-fixture"));
     let error = model_blocks(response(), ChatCompletionModelBlocks::openai())
         .next()
         .await
         .unwrap()
         .unwrap_err();
     assert_eq!(error.error_code(), ErrorCode::UsageLimitExceeded);
+    assert!(error.to_api_error().message.contains("SECRET"));
+    assert!(error
+        .diagnostic_message()
+        .contains("upstream_request_id=req-chat-fixture"));
+    assert!(!error.to_api_error().message.contains("req-chat-fixture"));
 }
 
 #[test]
@@ -335,7 +356,8 @@ async fn native_stream_modes_preserve_their_existing_reasoning_representations()
         (ChatCompletionModelBlocks::openai(), false),
         (ChatCompletionModelBlocks::openrouter(), true),
     ] {
-        let response = reqwest::Response::from(http::Response::new(sse.clone()));
+        let response =
+            crate::http::ModelHttpResponse::test_response(http::Response::new(sse.clone()));
         let mut stream = model_blocks(response, options);
         let mut continuation = None;
         while let Some(event) = stream.next().await {

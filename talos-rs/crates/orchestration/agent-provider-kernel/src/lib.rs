@@ -18,11 +18,11 @@ mod transcript;
 
 pub use artifacts::FileKernelSessionArtifactStore;
 pub use config::normalize_kernel_config;
-pub use dream_memory::{KernelDreamMemoryParams, KernelDreamMemoryResult};
+pub use dream_memory::{KernelDreamMemoryResult, MemoryModel};
 pub use history::KernelSessionPromptContextSource;
 pub use provider::{
     KernelAgentProvider, KernelAgentProviderParams, KernelAgentSession, KernelExecutionResources,
-    KernelModelResolver, KernelResourceResolver,
+    KernelResourceResolver,
 };
 pub use skill_roots::{empty_skill_roots_resolver, EmptySkillRootsResolver, SkillRootsResolver};
 pub use talos_agent_kernel::{KernelMemoryProgressStore, KernelSessionArtifactStore};

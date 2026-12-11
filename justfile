@@ -27,7 +27,7 @@ test-release-notes:
 
 # Verify changed-file policy behavior.
 test-change-policy:
-    python3 ../scripts/check_changed_files_tests.py
+    python3 -m unittest discover -s ../scripts -p 'check_*_tests.py'
 
 # Run the checks applied to the current staged snapshot.
 check-staged:
@@ -65,6 +65,11 @@ check *args:
 test *args:
     #!/usr/bin/env bash
     set -euo pipefail
+    # Test binaries may initialize storage before an individual fixture overrides its paths.
+    test_home="$(mktemp -d "${TMPDIR:-/tmp}/talos-nextest.XXXXXXXX")"
+    trap 'rm -rf -- "${test_home}"' EXIT
+    export TALOS_HOME="${test_home}"
+    unset TALOS_CONFIG TALOS_DB_URL
     if [[ -n "${TALOS_TEST_ARCHIVE:-}" ]]; then
       test -f "${TALOS_TEST_ARCHIVE}"
       if [[ "$(uname -s)" == Linux ]]; then test -x "${TALOS_LINUX_SANDBOX_HELPER:?Missing supplied sandbox helper}"; fi
@@ -81,9 +86,9 @@ test *args:
 test-archive *args:
     cargo nextest archive "$@"
 
-# Build the single-platform reusable sandbox environment, separately from PR tests.
+# Build the reusable sandbox environment, separately from PR tests.
 sandbox-base *args:
-    docker buildx build --platform linux/amd64 --target runtime -f crates/action/linux-sandbox/tests/docker/ubuntu-24.04.Dockerfile "$@" ..
+    docker buildx build --platform "${TALOS_SANDBOX_PLATFORMS:-linux/amd64}" --target runtime -f crates/action/linux-sandbox/tests/docker/ubuntu-24.04.Dockerfile "$@" ..
 
 # Reject unused Cargo dependencies across the workspace.
 deps-check:

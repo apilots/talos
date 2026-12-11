@@ -100,23 +100,12 @@ async fn administrator_claims_direct_server_worker_without_reassigning_it() {
     std::fs::write(config.source_path(), serde_json::to_vec(&document).unwrap()).unwrap();
     let migration =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite");
-    let report = startup::FinishStartupReport {
-        resources: talos_upgrade::RuntimeResourcesReport {
-            database_migrations: talos_config::DatabaseMigrationsInstallReport {
-                source_dir: migration.clone(),
-                target_dir: migration.clone(),
-                backend_dir: migration,
-                database_type: talos_config::DatabaseType::Sqlite,
-                changed: false,
-            },
-        },
-    };
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
     let url = format!("http://127.0.0.1:{}", config.gateway.port);
     let mut expected_id: Option<String> = None;
     let mut expected_credential = None;
     for iteration in 0..3 {
-        let server = start_server_after_startup(config.reload().unwrap(), None, &report)
+        let server = start_server_after_startup(config.reload().unwrap(), None, Some(&migration))
             .await
             .unwrap();
         let handle = server.handle();
@@ -369,6 +358,9 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
     config.cloud.api_base_url = api;
     config.agent_node.embedded_worker = false;
     config.agent.agents = vec![talos_config::AgentDefinitionConfig {
+        conversation_session_id: None,
+        revision: 1,
+        workspace_scope: Default::default(),
         id: "default".into(),
         name: "Routing identity".into(),
         enabled: false,
@@ -400,18 +392,7 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
     std::fs::write(config.source_path(), serde_json::to_vec(&document).unwrap()).unwrap();
     let migration =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite");
-    let report = startup::FinishStartupReport {
-        resources: talos_upgrade::RuntimeResourcesReport {
-            database_migrations: talos_config::DatabaseMigrationsInstallReport {
-                source_dir: migration.clone(),
-                target_dir: migration.clone(),
-                backend_dir: migration,
-                database_type: talos_config::DatabaseType::Sqlite,
-                changed: false,
-            },
-        },
-    };
-    let server = start_server_after_startup(config.reload().unwrap(), None, &report)
+    let server = start_server_after_startup(config.reload().unwrap(), None, Some(&migration))
         .await
         .unwrap();
     assert!(server.host.worker.is_none());
@@ -491,7 +472,7 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
     let stop = worker_stop.clone();
     let worker = tokio::spawn(async move {
         transport
-            .run_execution_connection(auth, adapter, stop)
+            .run_execution_connection(auth, adapter, stop, None)
             .await
     });
     wait_for("network Worker published", async || {

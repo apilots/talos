@@ -2,16 +2,13 @@ use super::*;
 use opendal::{services::Memory, Operator};
 use std::collections::BTreeMap;
 use std::path::Path;
-use talos_agent::{
-    AgentAdmission, AgentAdmissionPermit, AgentEventPipeline, AgentProgressEventReceiver,
-    AgentRunExecution, AgentRunParams, AgentRunSettlement, AgentRunSettlementReceiver,
-};
+use talos_agent::AgentEventPipeline;
 use talos_agent_api::{
     AgentAssistantText, AgentAssistantTextPhase, AgentEventPayload as CanonicalAgentEventPayload,
     AgentMessage, AgentMessageBlockContent, AgentMessageBlockDeltaContent, AgentMessageBlockStatus,
     AgentMessageRole, AgentMessageStatus, AgentPendingInput, AgentRunMetrics, AgentStopReason,
     AgentToolCall, AgentToolCallArguments, AgentToolCallArgumentsDelta, AgentToolProgress,
-    AgentTurnCompleted, AgentTurnRef, AgentTurnStarted,
+    AgentTurnRef, AgentTurnStarted,
 };
 use talos_service::FileService;
 use talos_store::file::DatabaseFileStore;
@@ -24,7 +21,7 @@ use talos_types::talos::{SessionSourceProvider, SessionSourceType, TalosToolProg
 
 pub(crate) fn test_config_reload_hook(
     config: talos_types::TalosConfig,
-) -> talos_service::ConfigReloadHook {
+) -> talos_worker::config::ConfigReloadHook {
     let active = Arc::new(std::sync::RwLock::new(config));
     Arc::new(move |trigger| {
         let mut next = active
@@ -32,14 +29,14 @@ pub(crate) fn test_config_reload_hook(
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
         match trigger {
-            talos_service::ConfigReloadTrigger::Llm(llm) => next.llm = *llm,
-            talos_service::ConfigReloadTrigger::WebSearch(web_search) => {
+            talos_worker::config::ConfigReloadTrigger::Llm(llm) => next.llm = *llm,
+            talos_worker::config::ConfigReloadTrigger::WebSearch(web_search) => {
                 next.agent.kernel.tools.web_search = *web_search;
             }
-            talos_service::ConfigReloadTrigger::Explicit => {}
+            talos_worker::config::ConfigReloadTrigger::Explicit => {}
         }
         let active = active.clone();
-        Ok(talos_service::ConfigReloadPlan::new(move || {
+        Ok(talos_worker::config::ConfigReloadPlan::new(move || {
             *active
                 .write()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = next;
@@ -65,6 +62,7 @@ pub(crate) async fn test_file_service(
             projects,
             BTreeMap::from([("local".to_string(), operator)]),
             config,
+            std::env::temp_dir().join("talos-test-uploads"),
         )
         .unwrap(),
     )
@@ -244,12 +242,12 @@ pub(crate) async fn waiting_agent_events(
     }
 }
 
-pub(crate) async fn mock_agent_execution(
-    params: AgentRunParams,
+pub(crate) async fn mock_provider_turn(
+    params: talos_agent::SessionTurnParams,
     worker: Arc<talos_store::execution::WorkerExecutionStore>,
-) -> TalosResult<AgentRunExecution> {
+) -> TalosResult<talos_agent::SessionTurnResult> {
     let identity = params.context.identity();
-    let checkpoint = if params.user_action_response().is_some() {
+    let checkpoint = if params.continuation.is_some() {
         worker.checkpoint(&identity).await?
     } else {
         None
@@ -281,113 +279,69 @@ pub(crate) async fn mock_agent_execution(
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let (pipeline, sink, progress, mut admission_events) = match checkpoint {
-        Some(checkpoint) => {
-            let (pipeline, sink, progress) = AgentEventPipeline::resumed(identity, checkpoint)?;
-            (pipeline, sink, progress, Vec::new())
-        }
-        None => {
-            let (pipeline, sink, progress) = AgentEventPipeline::fresh(identity);
-            let started = pipeline
-                .record(CanonicalAgentEventPayload::TurnStarted(AgentTurnStarted {}))
-                .await?;
-            (pipeline, sink, progress, vec![started])
-        }
-    };
-    admission_events.extend(pipeline.record_user_message(params.input).await?);
-    let (settlement_tx, settlement_rx) = tokio::sync::oneshot::channel();
-    let settlement_pipeline = pipeline.clone();
-    let permit = AgentAdmissionPermit::new(async move {
-        for (message_id, block_ids) in resumed_lifecycles {
-            let resumed_message = sink.resume_message(&message_id)?;
-            for block_id in block_ids {
-                let resumed_block = sink.resume_block(&message_id, &block_id)?;
-                sink.complete_block(&resumed_block, AgentMessageBlockStatus::Completed)
-                    .await?;
-            }
-            sink.complete_message(&resumed_message, AgentMessageStatus::Completed)
+    let sink = params.events;
+    for (message_id, block_ids) in resumed_lifecycles {
+        let resumed_message = sink.resume_message(&message_id)?;
+        for block_id in block_ids {
+            let resumed_block = sink.resume_block(&message_id, &block_id)?;
+            sink.complete_block(&resumed_block, AgentMessageBlockStatus::Completed)
                 .await?;
         }
-        let message = sink.start_message(AgentMessageRole::Agent).await?;
-        let assistant = sink
-            .start_block(
-                &message,
-                AgentMessageBlockContent::AssistantText(AgentAssistantText {
-                    phase: AgentAssistantTextPhase::FinalAnswer,
-                    text: String::new(),
-                }),
-            )
+        sink.complete_message(&resumed_message, AgentMessageStatus::Completed)
             .await?;
-        sink.append_block_delta(
-            &assistant,
-            AgentMessageBlockDeltaContent::Text("stream only content".to_string()),
-        )
-        .await?;
-        sink.complete_block(&assistant, AgentMessageBlockStatus::Completed)
-            .await?;
-        let tool = sink
-            .start_block(
-                &message,
-                AgentMessageBlockContent::ToolCall(AgentToolCall {
-                    call_id: "call-1".to_string(),
-                    name: "Bash".to_string(),
-                    arguments: AgentToolCallArguments::Streaming {
-                        json_fragment: String::new(),
-                    },
-                    progress: Vec::new(),
-                }),
-            )
-            .await?;
-        sink.append_block_delta(
-            &tool,
-            AgentMessageBlockDeltaContent::ToolCallArguments(AgentToolCallArgumentsDelta {
-                json_fragment: "{}".to_string(),
+    }
+    let message = sink.start_message(AgentMessageRole::Agent).await?;
+    let assistant = sink
+        .start_block(
+            &message,
+            AgentMessageBlockContent::AssistantText(AgentAssistantText {
+                phase: AgentAssistantTextPhase::FinalAnswer,
+                text: String::new(),
             }),
         )
         .await?;
-        sink.append_block_delta(
-            &tool,
-            AgentMessageBlockDeltaContent::ToolProgress(AgentToolProgress {
-                kind: TalosToolProgressKind::Status,
-                text: "execution started".to_string(),
-                occurred_at: chrono::Utc::now().timestamp(),
-            }),
-        )
+    sink.append_block_delta(
+        &assistant,
+        AgentMessageBlockDeltaContent::Text("stream only content".to_string()),
+    )
+    .await?;
+    sink.complete_block(&assistant, AgentMessageBlockStatus::Completed)
         .await?;
-        sink.complete_block(&tool, AgentMessageBlockStatus::Completed)
-            .await?;
-        sink.complete_message(&message, AgentMessageStatus::Completed)
-            .await?;
-        sink.update_metrics(AgentRunMetrics::default()).await?;
-        let terminal = settlement_pipeline
-            .record(CanonicalAgentEventPayload::TurnCompleted(
-                AgentTurnCompleted {
-                    stop_reason: AgentStopReason::EndTurn,
+    let tool = sink
+        .start_block(
+            &message,
+            AgentMessageBlockContent::ToolCall(AgentToolCall {
+                call_id: "call-1".to_string(),
+                name: "Bash".to_string(),
+                arguments: AgentToolCallArguments::Streaming {
+                    json_fragment: String::new(),
                 },
-            ))
-            .await?;
-        let checkpoint = settlement_pipeline.checkpoint().await;
-        settlement_tx
-            .send(Ok(AgentRunSettlement::Finished {
-                execution_model: None,
-                result: Ok(()),
-                event: terminal,
-                metrics: checkpoint.metrics,
-            }))
-            .map_err(|_| {
-                talos_error::TalosError::new(
-                    talos_error::ErrorCode::InternalError,
-                    "test settlement receiver",
-                )
-            })?;
-        Ok(())
-    });
-    Ok(AgentRunExecution {
-        admission: AgentAdmission {
-            events: admission_events,
-            permit,
-        },
-        events: AgentProgressEventReceiver::new(progress),
-        settlement: AgentRunSettlementReceiver::new(settlement_rx),
+                progress: Vec::new(),
+            }),
+        )
+        .await?;
+    sink.append_block_delta(
+        &tool,
+        AgentMessageBlockDeltaContent::ToolCallArguments(AgentToolCallArgumentsDelta {
+            json_fragment: "{}".to_string(),
+        }),
+    )
+    .await?;
+    sink.append_block_delta(
+        &tool,
+        AgentMessageBlockDeltaContent::ToolProgress(AgentToolProgress {
+            kind: TalosToolProgressKind::Status,
+            text: "execution started".to_string(),
+            occurred_at: chrono::Utc::now().timestamp(),
+        }),
+    )
+    .await?;
+    sink.complete_block(&tool, AgentMessageBlockStatus::Completed)
+        .await?;
+    sink.complete_message(&message, AgentMessageStatus::Completed)
+        .await?;
+    sink.update_metrics(AgentRunMetrics::default()).await?;
+    Ok(talos_agent::SessionTurnResult::Completed {
+        stop_reason: AgentStopReason::EndTurn,
     })
 }

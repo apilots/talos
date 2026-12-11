@@ -42,6 +42,81 @@ fn counted_binder() -> (Arc<ResourceCounts>, crate::AgentInvocationResourceBinde
 }
 
 #[tokio::test]
+async fn waiting_turn_rejects_new_work_and_allows_a_peer_to_resume() {
+    let home = tempfile::tempdir().unwrap();
+    let store = Arc::new(
+        talos_store::execution::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
+            .await
+            .unwrap(),
+    );
+    let config = Arc::new(std::sync::RwLock::new(
+        Config::default()
+            .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()))
+            .with_workspace_definition(WorkspaceDefinition::new("workspace-1", "/tmp")),
+    ));
+    let coordinator = uuid::Uuid::new_v4().to_string();
+    let client = || {
+        let inner = Arc::new(Harness::new(
+            TEST_AGENT_ID.into(),
+            FakeProvider::new(FakeMode::Waiting),
+            store.clone(),
+        ));
+        let harness = inner;
+        let adapter = AgentHarnessRpcAdapter::new(
+            "embedded".into(),
+            config.clone(),
+            vec![(TEST_AGENT_ID.into(), harness)],
+        )
+        .with_execution_store(store.clone());
+        let auth = NodeAuth {
+            node_id: "embedded".into(),
+            token: uuid::Uuid::new_v4().to_string(),
+        };
+        adapter.install_local_auth(&auth).unwrap();
+        adapter
+            .local_harness(TEST_AGENT_ID.into(), auth, coordinator.clone())
+            .unwrap()
+    };
+    let owner = client();
+    let contender = client();
+    let identity = AgentTurnRef::new("session-1", "waiting");
+    let command = run_params(identity.clone(), "question");
+    let first = waiting(owner.start(command.clone()).await.unwrap()).await;
+    let read_history = || {
+        owner.read_session_events(agent_protocol::AgentSessionEventsParams {
+            session: session_params(),
+            after_cursor: None,
+            limit: 100,
+        })
+    };
+    let before = read_history().await.unwrap();
+    let competing = run_params(AgentTurnRef::new("session-1", "second"), "other-message");
+    assert!(
+        matches!(contender.start(competing).await, Err(error) if error.is_code(ErrorCode::ActiveTurnRunning))
+    );
+    let independent = run_params(AgentTurnRef::new("session-2", "independent"), "unrelated");
+    waiting(contender.start(independent).await.unwrap()).await;
+    assert_eq!(read_history().await.unwrap(), before);
+    assert_eq!(
+        contender
+            .read_session_execution_state(session_params())
+            .await
+            .unwrap()
+            .unwrap()
+            .active_turn
+            .as_ref(),
+        Some(&identity),
+        "a peer must preserve a waiting continuation",
+    );
+    assert_eq!(
+        waiting(contender.start(command).await.unwrap()).await,
+        first
+    );
+    let response = crate::harness::test_support::response_params(identity, "answer", "action-1");
+    waiting(contender.start(response).await.unwrap()).await;
+}
+
+#[tokio::test]
 async fn waiting_continuation_rebinds_resources_but_exact_replay_does_not() {
     let (counts, binder) = counted_binder();
     let (_home, _provider, _adapter, client) =

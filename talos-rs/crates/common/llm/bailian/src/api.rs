@@ -4,10 +4,13 @@ use crate::usage::BailianUsage;
 use async_trait::async_trait;
 use reqwest::{header, Client};
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_llm_provider::http::{
+    ModelHttpContext, ModelHttpResponse, ProviderHttpClients, TlsVerification,
+};
 use talos_llm_provider::{
     protocols::chat as chat_protocol, validate_inline_attachments, Attachment, AttachmentKind,
-    AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProvider, ModelBlockStream,
-    PromptCacheSupport, ProviderHttpClients, ProviderHttpTimeouts, ReasoningEffort,
+    AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProtocol, LlmProvider,
+    ModelBlockStream, PromptCacheSupport, ProviderHttpTimeouts, ReasoningEffort,
 };
 use tracing::info;
 
@@ -17,6 +20,7 @@ pub struct BailianConfig {
     pub api_key: String,
     pub base_url: String,
     pub http_timeouts: Option<ProviderHttpTimeouts>,
+    pub tls_insecure_skip_verify: bool,
 }
 
 impl BailianConfig {
@@ -25,6 +29,7 @@ impl BailianConfig {
             api_key: api_key.into(),
             base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1".to_string(),
             http_timeouts: None,
+            tls_insecure_skip_verify: false,
         }
     }
 
@@ -36,6 +41,11 @@ impl BailianConfig {
     /// Use the shared HTTP policy when no explicit deadlines are supplied.
     pub fn with_http_timeouts(mut self, timeouts: Option<ProviderHttpTimeouts>) -> Self {
         self.http_timeouts = timeouts;
+        self
+    }
+
+    pub fn with_tls_insecure_skip_verify(mut self, skip: bool) -> Self {
+        self.tls_insecure_skip_verify = skip;
         self
     }
 
@@ -56,9 +66,18 @@ pub struct BailianProvider {
 }
 
 impl BailianProvider {
+    pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
+        self.clients = self.clients.with_upstream_request_id_logging(enabled);
+        self
+    }
+
     pub fn new(config: BailianConfig) -> Self {
-        let clients = ProviderHttpClients::new(Client::builder, config.http_timeouts.as_ref())
-            .expect("Failed to build model HTTP clients");
+        let clients = ProviderHttpClients::new(
+            Client::builder,
+            config.http_timeouts.as_ref(),
+            TlsVerification::for_provider("bailian", config.tls_insecure_skip_verify),
+        )
+        .expect("Failed to build model HTTP clients");
         Self { config, clients }
     }
 
@@ -167,10 +186,8 @@ impl BailianProvider {
 
     async fn send_chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
         let response = self.send_request(request, /*stream*/ false).await?;
-        let bailian_resp: chat_protocol::ChatCompletionResponse<BailianUsage> = response
-            .json()
-            .await
-            .map_err(|e| talos_llm_provider::transport_error("Bailian response decoding", e))?;
+        let bailian_resp: chat_protocol::ChatCompletionResponse<BailianUsage> =
+            response.json("Bailian response decoding").await?;
 
         chat_protocol::chat_response_with_usage(bailian_resp, "Bailian", BailianUsage::into_usage)
     }
@@ -179,31 +196,28 @@ impl BailianProvider {
         &self,
         request: ChatRequest,
         stream: bool,
-    ) -> TalosResult<reqwest::Response> {
+    ) -> TalosResult<ModelHttpResponse> {
         self.validate_request_attachments(&request)?;
         let request_parameters = request.request_parameters.clone();
         let bailian_req = Self::build_request(request, stream)?;
         let base_url = self.config.base_url.trim_end_matches('/');
         let url = format!("{base_url}/chat/completions");
 
-        let response = self
-            .clients
-            .for_request(stream)
-            .post(url)
-            .headers(self.build_headers())
-            .json(&talos_llm_provider::serialize_with_parameters(
-                bailian_req,
-                &request_parameters,
-            )?)
-            .send()
+        let context = ModelHttpContext {
+            provider: self.name(),
+            model: &bailian_req.model,
+            protocol: LlmProtocol::Chat,
+            stream,
+        };
+        self.clients
+            .post_json(
+                url,
+                self.build_headers(),
+                &talos_llm_provider::serialize_with_parameters(&bailian_req, &request_parameters)?,
+                context,
+            )
+            .send_accepted("Bailian")
             .await
-            .map_err(|e| talos_llm_provider::transport_error("Bailian HTTP request", e))?;
-
-        if !response.status().is_success() {
-            return Err(talos_llm_provider::http_rejection_error("Bailian", response).await);
-        }
-
-        Ok(response)
     }
 }
 

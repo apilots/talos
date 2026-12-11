@@ -117,7 +117,6 @@ async fn caller_authorization_rejects_worker_terminal_before_live_projection() {
             vec![event],
             &reducer.checkpoint(),
             Some(agent_protocol::AgentExecutionSettlement::Finished {
-                execution_model: None,
                 memory_usage: vec![],
                 metrics: AgentRunMetrics::default(),
             }),

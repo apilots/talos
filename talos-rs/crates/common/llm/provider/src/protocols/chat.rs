@@ -1,8 +1,8 @@
 use crate::{
-    ChatChunk, ChatMessage, ChatRequest, ChatResponse, ChatStream, ModelBlockCompleted,
-    ModelBlockDelta, ModelBlockKind, ModelBlockStarted, ModelBlockStream, ModelBlockStreamEvent,
-    ModelOutputPhase, ModelToolCallStart, ReasoningContinuation, ReasoningOutput, Role,
-    SseLineDecoder, ToolChoice, Usage,
+    http::ModelHttpResponse, ChatChunk, ChatMessage, ChatRequest, ChatResponse, ChatStream,
+    ModelBlockCompleted, ModelBlockDelta, ModelBlockKind, ModelBlockStarted, ModelBlockStream,
+    ModelBlockStreamEvent, ModelOutputPhase, ModelToolCallStart, ReasoningContinuation,
+    ReasoningOutput, Role, SseLineDecoder, ToolChoice, Usage,
 };
 use futures_util::StreamExt;
 use serde::de::DeserializeOwned;
@@ -349,12 +349,12 @@ fn merge_reasoning_metadata(
     }
 }
 
-pub fn stream(response: reqwest::Response, provider_name: impl Into<String>) -> ChatStream {
+pub fn stream(response: ModelHttpResponse, provider_name: impl Into<String>) -> ChatStream {
     let (tx, rx) = mpsc::channel::<TalosResult<ChatChunk>>(100);
     let provider_name = provider_name.into();
 
     tokio::spawn(async move {
-        let request_context = crate::error::response_context(&response);
+        let request_context = response.request_context();
         let mut stream = crate::http::response_bytes_stream(response);
         let mut decoder = SseLineDecoder::new();
         let mut final_finish_reason: Option<String> = None;
@@ -402,12 +402,10 @@ pub fn stream(response: reqwest::Response, provider_name: impl Into<String>) -> 
                                 return;
                             }
                         };
-                        if let Some(error) = event.get("error") {
-                            let _ = tx
-                                .send(Err(crate::error::stream_response_error(
-                                    error.get("code").and_then(Value::as_str),
-                                )))
-                                .await;
+                        if let Some(error) =
+                            crate::error::stream_event_error(&event, &request_context)
+                        {
+                            let _ = tx.send(Err(error)).await;
                             return;
                         }
                         let choice = first_choice(&event);
@@ -444,7 +442,7 @@ pub fn stream(response: reqwest::Response, provider_name: impl Into<String>) -> 
 }
 
 pub fn model_blocks(
-    response: reqwest::Response,
+    response: ModelHttpResponse,
     options: ChatCompletionModelBlocks,
 ) -> ModelBlockStream {
     model_blocks_with_usage(response, options, usage)
@@ -452,14 +450,14 @@ pub fn model_blocks(
 
 /// Decodes model blocks using the calling provider's wire usage type and mapper.
 pub fn model_blocks_with_usage<U: DeserializeOwned + 'static>(
-    response: reqwest::Response,
+    response: ModelHttpResponse,
     options: ChatCompletionModelBlocks,
     map_usage: fn(U) -> TalosResult<Usage>,
 ) -> ModelBlockStream {
     let (tx, rx) = mpsc::channel::<TalosResult<ModelBlockStreamEvent>>(100);
 
     tokio::spawn(async move {
-        let request_context = crate::error::response_context(&response);
+        let request_context = response.request_context();
         let mut stream = crate::http::response_bytes_stream(response);
         let mut decoder = SseLineDecoder::new();
         let mut state = ModelBlockState::default();
@@ -520,12 +518,10 @@ pub fn model_blocks_with_usage<U: DeserializeOwned + 'static>(
                             }
                         };
 
-                        if let Some(error) = event.get("error") {
-                            let _ = tx
-                                .send(Err(crate::error::stream_response_error(
-                                    error.get("code").and_then(Value::as_str),
-                                )))
-                                .await;
+                        if let Some(error) =
+                            crate::error::stream_event_error(&event, &request_context)
+                        {
+                            let _ = tx.send(Err(error)).await;
                             return;
                         }
                         let mapped_usage = event

@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "agent-client"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "agent-pb",
  "agent-protocol",
@@ -40,7 +40,7 @@ dependencies = [
 
 [[package]]
 name = "agent-pb"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "prost",
  "tonic",
@@ -50,7 +50,7 @@ dependencies = [
 
 [[package]]
 name = "agent-protocol"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "agent-pb",
  "futures-util",
@@ -168,7 +168,7 @@ checksum = "7f202df86484c868dbad7eaa557ef785d5c66295e41b460ef922eca0723b842c"
 
 [[package]]
 name = "app-server"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "talos-base",
  "tempfile",
@@ -1041,6 +1041,12 @@ name = "core-foundation-sys"
 version = "0.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
+
+[[package]]
+name = "countme"
+version = "3.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7704b5fdd17b18ae31c4c1da5a2e0305a2bf17b5249300a9ee9ed7b72114c636"
 
 [[package]]
 name = "cpufeatures"
@@ -4702,6 +4708,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rowan"
+version = "0.16.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "417a3a9f582e349834051b8a10c8d71ca88da4211e4093528e36b9845f6b5f21"
+dependencies = [
+ "countme",
+ "hashbrown 0.14.5",
+ "rustc-hash 1.1.0",
+ "text-size",
+]
+
+[[package]]
 name = "rsa"
 version = "0.9.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5823,7 +5841,7 @@ checksum = "20f34339676cdcab560c9a82300c4c2581f68b9369aedf0fae86f2ff9565ff3e"
 
 [[package]]
 name = "talos-agent"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "agent-client",
  "agent-pb",
@@ -5859,7 +5877,7 @@ dependencies = [
 
 [[package]]
 name = "talos-agent-api"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "schemars 0.8.22",
  "serde",
@@ -5871,7 +5889,7 @@ dependencies = [
 
 [[package]]
 name = "talos-agent-kernel"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "async-trait",
  "bytes",
@@ -5895,7 +5913,7 @@ dependencies = [
 
 [[package]]
 name = "talos-agent-provider-kernel"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "agent-protocol",
  "async-trait",
@@ -5923,7 +5941,7 @@ dependencies = [
 
 [[package]]
 name = "talos-app-protocol"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "agent-protocol",
  "base64 0.22.1",
@@ -5939,7 +5957,7 @@ dependencies = [
 
 [[package]]
 name = "talos-app-server"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -5964,7 +5982,7 @@ dependencies = [
 
 [[package]]
 name = "talos-app-server-test-client"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "anyhow",
  "serde_json",
@@ -5980,7 +5998,7 @@ dependencies = [
 
 [[package]]
 name = "talos-auth"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "async-trait",
  "axum 0.7.9",
@@ -6002,7 +6020,7 @@ dependencies = [
 
 [[package]]
 name = "talos-automation"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -6016,7 +6034,7 @@ dependencies = [
 
 [[package]]
 name = "talos-base"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "agent-client",
  "agent-pb",
@@ -6083,7 +6101,7 @@ dependencies = [
 
 [[package]]
 name = "talos-browser"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -6108,7 +6126,7 @@ dependencies = [
 
 [[package]]
 name = "talos-channel"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "async-trait",
  "chrono",
@@ -6149,7 +6167,7 @@ dependencies = [
 
 [[package]]
 name = "talos-config"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "chrono-tz",
  "config",
@@ -6160,6 +6178,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
+ "sha2 0.10.9",
  "talos-error",
  "talos-fs",
  "talos-logging",
@@ -6167,11 +6186,12 @@ dependencies = [
  "ts-rs",
  "url",
  "uuid",
+ "yaml-edit",
 ]
 
 [[package]]
 name = "talos-control-plane"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "agent-protocol",
  "async-trait",
@@ -6184,6 +6204,7 @@ dependencies = [
  "subtle",
  "talos-auth",
  "talos-config",
+ "talos-coordinator",
  "talos-error",
  "talos-logging",
  "talos-storage",
@@ -6199,7 +6220,7 @@ dependencies = [
 
 [[package]]
 name = "talos-coordinator"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "agent-protocol",
  "async-trait",
@@ -6216,7 +6237,7 @@ dependencies = [
 
 [[package]]
 name = "talos-error"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "anyhow",
  "schemars 0.8.22",
@@ -6226,8 +6247,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "talos-file-preview"
+version = "0.1.21-SNAPSHOT"
+dependencies = [
+ "bytes",
+ "infer",
+ "mime_guess",
+ "process-wrap",
+ "talos-types",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "talos-fs"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "atomic-write-file",
  "cap-std",
@@ -6242,8 +6277,9 @@ dependencies = [
 
 [[package]]
 name = "talos-gateway"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
+ "agent-protocol",
  "async-trait",
  "base64 0.22.1",
  "mockall",
@@ -6266,6 +6302,7 @@ dependencies = [
  "talos-tools",
  "talos-tools-policy",
  "talos-types",
+ "talos-worker",
  "tempfile",
  "tokio",
  "tracing",
@@ -6273,7 +6310,7 @@ dependencies = [
 
 [[package]]
 name = "talos-gateway-http"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "agent-protocol",
  "async-trait",
@@ -6306,6 +6343,7 @@ dependencies = [
  "talos-storage",
  "talos-store",
  "talos-types",
+ "talos-worker",
  "tempfile",
  "tokio",
  "tokio-stream",
@@ -6319,7 +6357,7 @@ dependencies = [
 
 [[package]]
 name = "talos-guard-task"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "talos-error",
  "talos-logging",
@@ -6330,7 +6368,7 @@ dependencies = [
 
 [[package]]
 name = "talos-knowledge-format"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "okf-core",
  "okf-validator",
@@ -6340,7 +6378,7 @@ dependencies = [
 
 [[package]]
 name = "talos-linux-sandbox"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "libc",
  "seccompiler",
@@ -6352,7 +6390,7 @@ dependencies = [
 
 [[package]]
 name = "talos-llm-anthropic"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "async-trait",
  "reqwest 0.12.28",
@@ -6365,7 +6403,7 @@ dependencies = [
 
 [[package]]
 name = "talos-llm-bailian"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "async-trait",
  "reqwest 0.12.28",
@@ -6379,7 +6417,7 @@ dependencies = [
 
 [[package]]
 name = "talos-llm-deepseek"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "async-trait",
  "reqwest 0.12.28",
@@ -6393,7 +6431,7 @@ dependencies = [
 
 [[package]]
 name = "talos-llm-ollama"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "async-trait",
  "reqwest 0.12.28",
@@ -6405,7 +6443,7 @@ dependencies = [
 
 [[package]]
 name = "talos-llm-openai"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "async-trait",
  "reqwest 0.12.28",
@@ -6418,7 +6456,7 @@ dependencies = [
 
 [[package]]
 name = "talos-llm-openrouter"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "async-trait",
  "reqwest 0.12.28",
@@ -6431,27 +6469,31 @@ dependencies = [
 
 [[package]]
 name = "talos-llm-provider"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
  "bytes",
  "futures-util",
  "http 1.4.0",
+ "httpdate",
+ "rcgen",
  "reqwest 0.12.28",
+ "rustls",
  "serde",
  "serde_json",
  "talos-error",
  "talos-types",
  "thiserror 1.0.69",
  "tokio",
+ "tokio-rustls",
  "tracing",
  "tracing-subscriber",
 ]
 
 [[package]]
 name = "talos-logging"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -6466,7 +6508,7 @@ dependencies = [
 
 [[package]]
 name = "talos-macos-sandbox"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "talos-sandbox-spi",
  "tempfile",
@@ -6474,7 +6516,7 @@ dependencies = [
 
 [[package]]
 name = "talos-mcp"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -6499,7 +6541,7 @@ dependencies = [
 
 [[package]]
 name = "talos-memory"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -6514,7 +6556,7 @@ dependencies = [
 
 [[package]]
 name = "talos-plugin"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "chrono",
  "http 1.4.0",
@@ -6536,7 +6578,7 @@ dependencies = [
 
 [[package]]
 name = "talos-prompt"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "async-trait",
  "chrono",
@@ -6555,7 +6597,7 @@ dependencies = [
 
 [[package]]
 name = "talos-relay-server"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "agent-protocol",
  "axum 0.7.9",
@@ -6579,7 +6621,7 @@ dependencies = [
 
 [[package]]
 name = "talos-router"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "async-trait",
  "serde",
@@ -6590,7 +6632,7 @@ dependencies = [
 
 [[package]]
 name = "talos-run-control"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "talos-types",
  "tokio",
@@ -6600,7 +6642,7 @@ dependencies = [
 
 [[package]]
 name = "talos-sandbox-spi"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "serde",
  "thiserror 1.0.69",
@@ -6608,7 +6650,7 @@ dependencies = [
 
 [[package]]
 name = "talos-sdk"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "async-trait",
  "axum 0.7.9",
@@ -6630,7 +6672,7 @@ dependencies = [
 
 [[package]]
 name = "talos-sdk-embedded"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "async-trait",
  "bytes",
@@ -6647,7 +6689,7 @@ dependencies = [
 
 [[package]]
 name = "talos-server"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "talos-base",
  "tokio",
@@ -6655,7 +6697,7 @@ dependencies = [
 
 [[package]]
 name = "talos-service"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "agent-client",
  "agent-protocol",
@@ -6667,11 +6709,8 @@ dependencies = [
  "csv",
  "flate2",
  "futures-util",
- "http 1.4.0",
  "infer",
- "mime_guess",
  "opendal",
- "process-wrap",
  "rustls",
  "serde",
  "serde_json",
@@ -6685,16 +6724,15 @@ dependencies = [
  "talos-control-plane",
  "talos-coordinator",
  "talos-error",
+ "talos-file-preview",
  "talos-fs",
- "talos-knowledge-format",
  "talos-logging",
  "talos-mcp",
- "talos-memory",
  "talos-plugin",
- "talos-skills",
  "talos-storage",
  "talos-store",
  "talos-types",
+ "talos-worker",
  "talos-worker-runtime",
  "tempfile",
  "tokio",
@@ -6708,7 +6746,7 @@ dependencies = [
 
 [[package]]
 name = "talos-skills"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "serde",
  "serde_json",
@@ -6720,7 +6758,7 @@ dependencies = [
 
 [[package]]
 name = "talos-storage"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "async-trait",
  "serde_json",
@@ -6734,7 +6772,7 @@ dependencies = [
 
 [[package]]
 name = "talos-store"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "agent-protocol",
  "async-trait",
@@ -6759,7 +6797,7 @@ dependencies = [
 
 [[package]]
 name = "talos-system-info"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "sysinfo",
  "talos-error",
@@ -6770,7 +6808,7 @@ dependencies = [
 
 [[package]]
 name = "talos-tools"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -6808,7 +6846,7 @@ dependencies = [
 
 [[package]]
 name = "talos-tools-policy"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "serde",
  "talos-error",
@@ -6816,7 +6854,7 @@ dependencies = [
 
 [[package]]
 name = "talos-tools-sandbox"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "libc",
  "serde",
@@ -6834,7 +6872,7 @@ dependencies = [
 
 [[package]]
 name = "talos-tui"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "arboard",
  "async-trait",
@@ -6861,7 +6899,7 @@ dependencies = [
 
 [[package]]
 name = "talos-types"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "bytes",
  "schemars 0.8.22",
@@ -6876,7 +6914,7 @@ dependencies = [
 
 [[package]]
 name = "talos-upgrade"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "agent-protocol",
  "chrono",
@@ -6903,30 +6941,42 @@ dependencies = [
 
 [[package]]
 name = "talos-windows-sandbox"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "talos-sandbox-spi",
 ]
 
 [[package]]
 name = "talos-worker"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "agent-client",
  "agent-pb",
  "agent-protocol",
  "async-trait",
+ "bytes",
+ "chrono",
+ "flate2",
+ "futures-util",
+ "http 1.4.0",
+ "rcgen",
+ "rustls",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
  "talos-agent",
  "talos-agent-api",
  "talos-agent-kernel",
  "talos-agent-provider-kernel",
+ "talos-auth",
  "talos-browser",
  "talos-config",
  "talos-error",
+ "talos-file-preview",
  "talos-fs",
  "talos-guard-task",
+ "talos-knowledge-format",
  "talos-llm-anthropic",
  "talos-llm-bailian",
  "talos-llm-deepseek",
@@ -6938,7 +6988,6 @@ dependencies = [
  "talos-mcp",
  "talos-memory",
  "talos-plugin",
- "talos-service",
  "talos-skills",
  "talos-store",
  "talos-system-info",
@@ -6948,14 +6997,17 @@ dependencies = [
  "talos-upgrade",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "tokio-util",
  "tracing",
+ "tracing-subscriber",
+ "url",
  "uuid",
 ]
 
 [[package]]
 name = "talos-worker-bin"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "agent-client",
  "agent-protocol",
@@ -6986,7 +7038,7 @@ dependencies = [
 
 [[package]]
 name = "talos-worker-runtime"
-version = "0.1.20-SNAPSHOT"
+version = "0.1.21-SNAPSHOT"
 dependencies = [
  "bollard",
  "futures-util",
@@ -7108,6 +7160,12 @@ name = "termtree"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f50febec83f5ee1df3015341d8bd429f2d1cc62bcba7ea2076759d315084683"
+
+[[package]]
+name = "text-size"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f18aa187839b2bdb1ad2fa35ead8c4c2976b64e4363c386d45ac0f7ee85c9233"
 
 [[package]]
 name = "thiserror"
@@ -8738,6 +8796,15 @@ checksum = "32e45ad4206f6d2479085147f02bc2ef834ac85886624a23575ae137c8aa8156"
 dependencies = [
  "libc",
  "rustix 1.1.4",
+]
+
+[[package]]
+name = "yaml-edit"
+version = "0.3.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5df55a38673279c691015377f55503186026bc41d448892b01886cb7475cd121"
+dependencies = [
+ "rowan",
 ]
 
 [[package]]

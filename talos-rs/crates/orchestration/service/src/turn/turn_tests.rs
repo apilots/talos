@@ -7,17 +7,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use talos_agent::{
-    AgentAdmission, AgentAdmissionPermit, AgentContext, AgentInputParams, AgentInterruptParams,
-    AgentProgressEventReceiver, AgentRunExecution, AgentRunParams, AgentRunSettlement,
-    AgentRunSettlementReceiver, AgentSessionContext,
+    AgentAdmission, AgentContext, AgentInputParams, AgentInterruptParams, AgentRunExecution,
+    AgentRunParams, AgentSessionContext,
 };
 use talos_agent_api::{
     AgentContinuationRef, AgentEvent as CanonicalAgentEvent,
     AgentEventPayload as CanonicalAgentEventPayload, AgentInterruptOutcome, AgentMessage,
-    AgentMessageBlock, AgentMessageBlockCompleted, AgentMessageBlockContent,
-    AgentMessageBlockStarted, AgentMessageBlockStatus, AgentMessageRole, AgentMessageStarted,
-    AgentMessageStatus, AgentRunMetrics, AgentStopReason, AgentToolCall, AgentToolCallArguments,
-    AgentToolResult, AgentTurnCompleted, AgentTurnFailed, AgentUserContent, AgentUserInput,
+    AgentMessageBlock, AgentMessageBlockContent, AgentMessageBlockStarted, AgentMessageBlockStatus,
+    AgentMessageRole, AgentMessageStarted, AgentMessageStatus, AgentStopReason, AgentToolCall,
+    AgentToolCallArguments, AgentToolResult, AgentTurnCompleted, AgentTurnFailed, AgentUserContent,
+    AgentUserInput,
 };
 use talos_coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_storage::SqliteStorage;
@@ -34,10 +33,7 @@ use talos_types::{
     SandboxApprovalReason, SessionConf, StartTurnRequest, TalosConfig, UserActionParams,
     UserActionResponse, UserActionState,
 };
-use tokio::sync::{mpsc, Notify};
-
-#[path = "queue_start_tests.rs"]
-mod queue_start_tests;
+use tokio::sync::Notify;
 
 #[test]
 fn turn_input_accepts_files_without_text() {
@@ -99,88 +95,67 @@ async fn submit_test_start(
 }
 
 struct RecordingAgentExecution {
+    rich_input: Vec<agent_protocol::AgentUserContentKind>,
     worker_store: Mutex<Option<Arc<talos_store::execution::WorkerExecutionStore>>>,
     stream_request: Mutex<Option<AgentRunParams>>,
     stream_requests: Mutex<Vec<AgentRunParams>>,
     stream_request_received: Notify,
-    stream_error: Mutex<Option<TalosError>>,
-    input_error: Mutex<Option<TalosError>>,
-    input_permit_error: Mutex<Option<talos_error::TalosError>>,
-    start_permit_error: Mutex<Option<talos_error::TalosError>>,
-    panic_start_permit: AtomicBool,
+    input_delivery_error: Mutex<Option<talos_error::TalosError>>,
+    provider_error: Mutex<Option<talos_error::TalosError>>,
     admission_fault: Arc<Mutex<crate::test_worker::AdmissionFault>>,
-    progress_event: Mutex<Option<CanonicalAgentEventPayload>>,
-    hold_input_permit: Mutex<bool>,
-    input_permit_started: Arc<Notify>,
-    input_permit_release: Arc<Notify>,
-    input_permit_completed: Arc<AtomicBool>,
+    hold_input_delivery: Mutex<bool>,
+    input_delivery_started: Arc<Notify>,
+    input_delivery_release: Arc<Notify>,
+    input_delivery_completed: Arc<AtomicBool>,
     submitted_inputs: Mutex<Vec<AgentInputParams>>,
     turn_errors_remaining: Mutex<usize>,
     dynamic_turn_id: Mutex<Option<String>>,
     completed_stop_reason: Mutex<Option<StopReason>>,
     hold_running_turn: Mutex<bool>,
-    hold_admission: AtomicBool,
-    admission_reached: Notify,
-    admission_release: Notify,
-    active_progress: Mutex<Option<mpsc::Sender<CanonicalAgentEvent>>>,
-    active_settlement: Mutex<
-        Option<
-            tokio::sync::oneshot::Sender<talos_agent::AgentResult<talos_agent::AgentRunSettlement>>,
-        >,
-    >,
+    hold_provider: AtomicBool,
+    provider_reached: Notify,
+    provider_release: Notify,
+    finish_turn: Notify,
 }
 
 impl Default for RecordingAgentExecution {
     fn default() -> Self {
         Self {
+            rich_input: vec![agent_protocol::AgentUserContentKind::File],
             worker_store: Mutex::new(None),
             stream_request: Mutex::new(None),
             stream_requests: Mutex::new(Vec::new()),
             stream_request_received: Notify::new(),
-            stream_error: Mutex::new(None),
-            input_error: Mutex::new(None),
-            input_permit_error: Mutex::new(None),
-            start_permit_error: Mutex::new(None),
-            panic_start_permit: AtomicBool::new(false),
+            input_delivery_error: Mutex::new(None),
+            provider_error: Mutex::new(None),
             admission_fault: Arc::default(),
-            progress_event: Mutex::new(None),
-            hold_input_permit: Mutex::new(false),
-            input_permit_started: Arc::new(Notify::new()),
-            input_permit_release: Arc::new(Notify::new()),
-            input_permit_completed: Arc::new(AtomicBool::new(false)),
+            hold_input_delivery: Mutex::new(false),
+            input_delivery_started: Arc::new(Notify::new()),
+            input_delivery_release: Arc::new(Notify::new()),
+            input_delivery_completed: Arc::new(AtomicBool::new(false)),
             submitted_inputs: Mutex::new(Vec::new()),
             turn_errors_remaining: Mutex::new(0),
             dynamic_turn_id: Mutex::new(None),
             completed_stop_reason: Mutex::new(None),
             hold_running_turn: Mutex::new(false),
-            hold_admission: AtomicBool::new(false),
-            admission_reached: Notify::new(),
-            admission_release: Notify::new(),
-            active_progress: Mutex::new(None),
-            active_settlement: Mutex::new(None),
+            hold_provider: AtomicBool::new(false),
+            provider_reached: Notify::new(),
+            provider_release: Notify::new(),
+            finish_turn: Notify::new(),
         }
     }
 }
 
-struct RecordingExecutionCoordinator {
-    execution: Arc<RecordingAgentExecution>,
-    delegate: Arc<dyn AgentCoordinator>,
-}
+#[path = "recording_provider.rs"]
+mod recording_provider;
+use recording_provider::RecordingProvider;
 
-#[derive(Default)]
-struct RecordingAgentCoordinator {
-    cancelled_turns: Mutex<Vec<String>>,
-    interrupt_error: Mutex<Option<TalosError>>,
-}
+struct RecordingAgentCoordinator;
 
 #[async_trait]
 impl AgentCoordinator for RecordingAgentCoordinator {
     async fn resolve_agent(&self, _params: AgentSelectionParams) -> TalosResult<String> {
         Ok("default".to_string())
-    }
-
-    async fn ensure_agent(&self, _agent_id: &str) -> TalosResult<()> {
-        Ok(())
     }
 
     async fn select_execution_node(
@@ -200,15 +175,8 @@ impl AgentCoordinator for RecordingAgentCoordinator {
         unreachable!("input is delegated by the scenario Coordinator")
     }
 
-    async fn interrupt(&self, params: AgentInterruptParams) -> TalosResult<AgentInterruptOutcome> {
-        self.cancelled_turns
-            .lock()
-            .unwrap()
-            .push(params.identity.turn_id);
-        if let Some(error) = self.interrupt_error.lock().unwrap().take() {
-            return Err(error);
-        }
-        Ok(AgentInterruptOutcome::Cancelled)
+    async fn interrupt(&self, _: AgentInterruptParams) -> TalosResult<AgentInterruptOutcome> {
+        unreachable!("execution is owned by the generic Harness")
     }
 
     async fn compact_session(&self, _params: AgentContext) -> TalosResult<AgentRunExecution> {
@@ -230,465 +198,6 @@ impl AgentCoordinator for RecordingAgentCoordinator {
     ) -> TalosResult<()> {
         Ok(())
     }
-
-    async fn shutdown(&self, _timeout: Duration) -> TalosResult<()> {
-        Ok(())
-    }
-}
-
-#[async_trait]
-impl AgentCoordinator for RecordingExecutionCoordinator {
-    async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String> {
-        self.delegate.resolve_agent(params).await
-    }
-
-    async fn ensure_agent(&self, agent_id: &str) -> TalosResult<()> {
-        self.delegate.ensure_agent(agent_id).await
-    }
-
-    async fn select_execution_node(
-        &self,
-        agent_id: &str,
-        user_id: &str,
-        preferred_node_id: Option<&str>,
-    ) -> TalosResult<String> {
-        self.delegate
-            .select_execution_node(agent_id, user_id, preferred_node_id)
-            .await
-    }
-
-    async fn start(&self, request: AgentRunParams) -> TalosResult<AgentRunExecution> {
-        if request.input.blocks.iter().any(|block| {
-            matches!(
-                block.content,
-                talos_agent_api::AgentMessageBlockContent::UserContent(
-                    talos_agent_api::AgentUserContent::UserActionResponse { .. }
-                )
-            )
-        }) {
-            self.execution
-                .dynamic_turn_id
-                .lock()
-                .unwrap()
-                .replace(request.context.turn_id.clone());
-        }
-        self.execution
-            .stream_request
-            .lock()
-            .unwrap()
-            .replace(request.clone());
-        self.execution
-            .stream_requests
-            .lock()
-            .unwrap()
-            .push(request.clone());
-        self.execution.stream_request_received.notify_one();
-        if let Some(error) = self.execution.stream_error.lock().unwrap().take() {
-            return Err(error);
-        }
-        if self.execution.hold_admission.load(Ordering::SeqCst) {
-            self.execution.admission_reached.notify_one();
-            self.execution.admission_release.notified().await;
-        }
-        let identity = request.context.identity();
-        let checkpoint = if request.user_action_response().is_some() {
-            let worker = self
-                .execution
-                .worker_store
-                .lock()
-                .unwrap()
-                .clone()
-                .expect("Worker fixture journal");
-            worker.checkpoint(&identity).await?
-        } else {
-            None
-        };
-        let is_continuation = checkpoint.is_some();
-        let start_sequence = checkpoint
-            .as_ref()
-            .map_or(1, |checkpoint| checkpoint.last_sequence.saturating_add(1));
-        let admission = canonical_user_admission(
-            identity.clone(),
-            request.input.clone(),
-            start_sequence,
-            !is_continuation,
-        );
-        let mut next_sequence = admission
-            .last()
-            .expect("canonical test admission")
-            .sequence
-            .saturating_add(1);
-        let mut progress = Vec::new();
-        if let Some(checkpoint) = checkpoint.as_ref() {
-            let (original_message, original_block) = checkpoint
-                .messages
-                .iter()
-                .find_map(|message| {
-                    message
-                        .blocks
-                        .iter()
-                        .find(|block| block.status == AgentMessageBlockStatus::WaitingForInput)
-                        .map(|block| (message.clone(), block.clone()))
-                })
-                .expect("continued test Turn should contain a waiting block");
-            let tool_result = AgentToolResult {
-                metrics: None,
-                call_id: "call-1".to_string(),
-                tool_name: "AskUser".to_string(),
-                content: vec![talos_types::talos::TalosContentItem::Text {
-                    text: "resumed".to_string(),
-                }],
-                is_error: false,
-            };
-            let result_message_id = "tool-result-message".to_string();
-            let started_result_message = AgentMessage {
-                message_id: result_message_id.clone(),
-                turn_id: identity.turn_id.clone(),
-                role: AgentMessageRole::Tool,
-                status: AgentMessageStatus::InProgress,
-                blocks: Vec::new(),
-                created_at: 4,
-                completed_at: None,
-            };
-            let started_result_block = AgentMessageBlock {
-                block_id: "tool-result-block".to_string(),
-                status: AgentMessageBlockStatus::Running,
-                content: AgentMessageBlockContent::ToolResult(tool_result.clone()),
-                started_at: 4,
-                completed_at: None,
-            };
-            let completed_result_block = AgentMessageBlock {
-                status: AgentMessageBlockStatus::Completed,
-                completed_at: Some(5),
-                ..started_result_block.clone()
-            };
-            let completed_result_message = AgentMessage {
-                status: AgentMessageStatus::Completed,
-                blocks: vec![completed_result_block.clone()],
-                completed_at: Some(5),
-                ..started_result_message.clone()
-            };
-            progress.push(CanonicalAgentEvent {
-                identity: identity.clone(),
-                sequence: next_sequence,
-                occurred_at: 4,
-                payload: CanonicalAgentEventPayload::MessageStarted(AgentMessageStarted {
-                    message: started_result_message,
-                }),
-            });
-            next_sequence += 1;
-            progress.push(CanonicalAgentEvent {
-                identity: identity.clone(),
-                sequence: next_sequence,
-                occurred_at: 4,
-                payload: CanonicalAgentEventPayload::MessageBlockStarted(
-                    AgentMessageBlockStarted {
-                        message_id: result_message_id.clone(),
-                        block: started_result_block,
-                    },
-                ),
-            });
-            next_sequence += 1;
-            progress.push(CanonicalAgentEvent {
-                identity: identity.clone(),
-                sequence: next_sequence,
-                occurred_at: 5,
-                payload: CanonicalAgentEventPayload::MessageBlockCompleted(
-                    AgentMessageBlockCompleted {
-                        message_id: result_message_id,
-                        block: completed_result_block,
-                    },
-                ),
-            });
-            next_sequence += 1;
-            progress.push(CanonicalAgentEvent {
-                identity: identity.clone(),
-                sequence: next_sequence,
-                occurred_at: 5,
-                payload: CanonicalAgentEventPayload::MessageCompleted(completed_result_message),
-            });
-            next_sequence += 1;
-            let mut completed_original_block = AgentMessageBlock {
-                status: AgentMessageBlockStatus::Completed,
-                completed_at: Some(6),
-                ..original_block
-            };
-            if let AgentMessageBlockContent::ToolCall(call) = &mut completed_original_block.content
-            {
-                if let AgentToolCallArguments::Streaming { json_fragment } = &call.arguments {
-                    call.arguments = AgentToolCallArguments::Complete {
-                        value: talos_types::ToolArguments::from(
-                            serde_json::from_str::<serde_json::Value>(json_fragment).unwrap(),
-                        ),
-                    };
-                }
-            }
-            progress.push(CanonicalAgentEvent {
-                identity: identity.clone(),
-                sequence: next_sequence,
-                occurred_at: 6,
-                payload: CanonicalAgentEventPayload::MessageBlockCompleted(
-                    AgentMessageBlockCompleted {
-                        message_id: original_message.message_id.clone(),
-                        block: completed_original_block.clone(),
-                    },
-                ),
-            });
-            next_sequence += 1;
-            progress.push(CanonicalAgentEvent {
-                identity: identity.clone(),
-                sequence: next_sequence,
-                occurred_at: 6,
-                payload: CanonicalAgentEventPayload::MessageCompleted(AgentMessage {
-                    status: AgentMessageStatus::Completed,
-                    blocks: vec![completed_original_block],
-                    completed_at: Some(6),
-                    ..original_message
-                }),
-            });
-            next_sequence += 1;
-        }
-        if let Some(payload) = self.execution.progress_event.lock().unwrap().take() {
-            progress.push(CanonicalAgentEvent {
-                identity: identity.clone(),
-                sequence: next_sequence,
-                occurred_at: 1,
-                payload,
-            });
-            next_sequence += 1;
-        }
-        let should_error = {
-            let mut turn_errors_remaining = self.execution.turn_errors_remaining.lock().unwrap();
-            let should_error = *turn_errors_remaining > 0;
-            *turn_errors_remaining = turn_errors_remaining.saturating_sub(1);
-            should_error
-        };
-        let terminal = if should_error {
-            CanonicalAgentEvent {
-                identity,
-                sequence: next_sequence,
-                occurred_at: 1,
-                payload: CanonicalAgentEventPayload::TurnFailed(AgentTurnFailed {
-                    error: talos_error::ApiError {
-                        code: talos_error::ErrorCode::InternalError,
-                        message: "injected Turn failure".to_string(),
-                        localization: None,
-                    },
-                    retryable: false,
-                }),
-            }
-        } else {
-            let stop_reason = self
-                .execution
-                .completed_stop_reason
-                .lock()
-                .unwrap()
-                .take()
-                .unwrap_or(StopReason::EndTurn);
-            if stop_reason == StopReason::Cancelled {
-                CanonicalAgentEvent {
-                    identity,
-                    sequence: next_sequence,
-                    occurred_at: 1,
-                    payload: CanonicalAgentEventPayload::TurnFailed(AgentTurnFailed {
-                        error: talos_error::ApiError {
-                            code: talos_error::ErrorCode::Cancelled,
-                            message: "injected cancellation".to_string(),
-                            localization: None,
-                        },
-                        retryable: false,
-                    }),
-                }
-            } else {
-                CanonicalAgentEvent {
-                    identity,
-                    sequence: next_sequence,
-                    occurred_at: 1,
-                    payload: CanonicalAgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                        stop_reason: AgentStopReason::EndTurn,
-                    }),
-                }
-            }
-        };
-        let result = match &terminal.payload {
-            CanonicalAgentEventPayload::TurnFailed(failed) => Err(TalosError::new(
-                failed.error.code,
-                failed.error.message.clone(),
-            )),
-            _ => Ok(()),
-        };
-        let (progress_tx, progress_rx) = mpsc::channel(progress.len().max(1));
-        let (settlement_tx, settlement_rx) = tokio::sync::oneshot::channel();
-        let mut settlement_tx = Some(settlement_tx);
-        let hold_running_turn = *self.execution.hold_running_turn.lock().unwrap();
-        let start_permit_error = self.execution.start_permit_error.lock().unwrap().take();
-        let panic_start_permit = self
-            .execution
-            .panic_start_permit
-            .swap(false, Ordering::SeqCst);
-        if hold_running_turn {
-            self.execution
-                .active_progress
-                .lock()
-                .unwrap()
-                .replace(progress_tx.clone());
-            self.execution
-                .active_settlement
-                .lock()
-                .unwrap()
-                .replace(settlement_tx.take().expect("test settlement sender"));
-        }
-        Ok(AgentRunExecution {
-            admission: AgentAdmission {
-                events: admission,
-                permit: AgentAdmissionPermit::new(async move {
-                    assert!(!panic_start_permit, "injected start permit panic");
-                    if let Some(error) = start_permit_error {
-                        return Err(error);
-                    }
-                    for event in progress {
-                        progress_tx.send(event).await.map_err(|_| {
-                            talos_error::TalosError::new(
-                                talos_error::ErrorCode::InternalError,
-                                "test progress receiver",
-                            )
-                        })?;
-                    }
-                    if hold_running_turn {
-                        return Ok(());
-                    }
-                    drop(progress_tx);
-                    settlement_tx
-                        .expect("completed test Turn settlement sender")
-                        .send(Ok(AgentRunSettlement::Finished {
-                            execution_model: None,
-                            result,
-                            event: terminal,
-                            metrics: AgentRunMetrics::default(),
-                        }))
-                        .map_err(|_| {
-                            talos_error::TalosError::new(
-                                talos_error::ErrorCode::InternalError,
-                                "test receiver",
-                            )
-                        })?;
-                    Ok(())
-                }),
-            },
-            events: AgentProgressEventReceiver::new(progress_rx),
-            settlement: AgentRunSettlementReceiver::new(settlement_rx),
-        })
-    }
-
-    async fn submit_input(&self, params: AgentInputParams) -> TalosResult<AgentAdmission> {
-        if let Some(error) = self.execution.input_error.lock().unwrap().take() {
-            return Err(error);
-        }
-        if params.input.blocks.iter().any(|block| {
-            matches!(
-                block.content,
-                talos_agent_api::AgentMessageBlockContent::UserContent(
-                    talos_agent_api::AgentUserContent::UserActionResponse { .. }
-                )
-            )
-        }) {
-            self.execution
-                .dynamic_turn_id
-                .lock()
-                .unwrap()
-                .replace(params.identity.turn_id.clone());
-        }
-        let sequence = 6;
-        let events = canonical_user_admission(
-            params.identity.clone(),
-            params.input.clone(),
-            sequence,
-            false,
-        );
-        self.execution.submitted_inputs.lock().unwrap().push(params);
-        let permit_error = self.execution.input_permit_error.lock().unwrap().take();
-        let hold_permit = *self.execution.hold_input_permit.lock().unwrap();
-        let permit_started = self.execution.input_permit_started.clone();
-        let permit_release = self.execution.input_permit_release.clone();
-        let permit_completed = self.execution.input_permit_completed.clone();
-        Ok(AgentAdmission {
-            events,
-            permit: AgentAdmissionPermit::new(async move {
-                permit_started.notify_one();
-                if hold_permit {
-                    permit_release.notified().await;
-                }
-                permit_completed.store(true, Ordering::SeqCst);
-                permit_error.map_or(Ok(()), Err)
-            }),
-        })
-    }
-
-    async fn interrupt(&self, params: AgentInterruptParams) -> TalosResult<AgentInterruptOutcome> {
-        self.delegate.interrupt(params).await
-    }
-
-    async fn compact_session(&self, params: AgentContext) -> TalosResult<AgentRunExecution> {
-        self.delegate.compact_session(params).await
-    }
-
-    async fn clear_session(
-        &self,
-        params: AgentSessionContext,
-        expected_history_cursor: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        self.delegate
-            .clear_session(params, expected_history_cursor)
-            .await
-    }
-
-    async fn close_session(
-        &self,
-        params: AgentSessionContext,
-        expected_history_cursor: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        self.delegate
-            .close_session(params, expected_history_cursor)
-            .await
-    }
-
-    async fn shutdown(&self, timeout: Duration) -> TalosResult<()> {
-        self.delegate.shutdown(timeout).await
-    }
-}
-
-#[tokio::test]
-async fn submit_start_turn_preserves_executor_error_semantics() {
-    let agent_execution = Arc::new(RecordingAgentExecution {
-        stream_error: Mutex::new(Some(TalosError::new(
-            talos_error::ErrorCode::Conflict,
-            "agent busy".to_string(),
-        ))),
-        ..Default::default()
-    });
-    let (service, _event_service, store, _message_queue) = test_service(agent_execution).await;
-    create_test_session_record(store.clone()).await;
-
-    let error = submit_test_start(
-        &service,
-        test_session(),
-        StartTurnRequest {
-            git_placement: None,
-            node_id: None,
-            session_id: "s1".to_string(),
-            input: test_user_input("hello"),
-            model_selection: None,
-            user_permission_mode: None,
-            project_id: None,
-            current_directory: None,
-            client_request_id: None,
-        },
-        None,
-    )
-    .await
-    .expect_err("executor conflict should propagate");
-
-    assert!(error.is_code(talos_error::ErrorCode::Conflict));
 }
 
 async fn test_service(
@@ -699,11 +208,7 @@ async fn test_service(
     Arc<DatabaseSessionStore>,
     SessionMessageQueueService,
 ) {
-    test_service_with_coordinator(
-        agent_execution,
-        Arc::new(RecordingAgentCoordinator::default()),
-    )
-    .await
+    test_service_with_coordinator(agent_execution, Arc::new(RecordingAgentCoordinator)).await
 }
 
 async fn test_service_with_coordinator(
@@ -744,12 +249,9 @@ async fn test_service_with_storage(
     );
     let message_queue =
         SessionMessageQueueService::new(10).expect("queue service should initialize");
-    let coordinator: Arc<dyn AgentCoordinator> = Arc::new(RecordingExecutionCoordinator {
-        execution: agent_execution.clone(),
-        delegate: coordinator,
-    });
-    let (coordinator, journal) = crate::test_worker::durable_with_store_and_fault(
+    let (coordinator, journal) = crate::test_worker::durable_with_provider_and_fault(
         coordinator,
+        RecordingProvider::new(agent_execution.clone()),
         agent_execution.admission_fault.clone(),
     )
     .await;
@@ -1039,7 +541,6 @@ async fn fail_worker_fixture(execution: &RecordingAgentExecution, code: talos_er
             events,
             &reducer.checkpoint(),
             Some(agent_protocol::AgentExecutionSettlement::Finished {
-                execution_model: None,
                 metrics: reducer.checkpoint().metrics.clone(),
                 memory_usage: Vec::new(),
             }),
@@ -1049,52 +550,20 @@ async fn fail_worker_fixture(execution: &RecordingAgentExecution, code: talos_er
 }
 
 async fn complete_held_turn(service: &TurnService, execution: &RecordingAgentExecution) {
-    let journal = execution.worker_store.lock().unwrap().clone().unwrap();
-    let next = execution
-        .stream_requests
-        .lock()
-        .unwrap()
-        .last()
-        .unwrap()
-        .clone();
-    let checkpoint = journal
-        .checkpoint(&next.context.identity())
-        .await
-        .unwrap()
-        .unwrap();
-    drop(execution.active_progress.lock().unwrap().take());
-    execution
-        .active_settlement
-        .lock()
-        .unwrap()
-        .take()
-        .unwrap()
-        .send(Ok(AgentRunSettlement::Finished {
-            execution_model: None,
-            event: CanonicalAgentEvent {
-                identity: next.context.identity(),
-                sequence: checkpoint.last_sequence + 1,
-                occurred_at: chrono::Utc::now().timestamp(),
-                payload: CanonicalAgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                    stop_reason: AgentStopReason::EndTurn,
-                }),
-            },
-            metrics: checkpoint.metrics,
-            result: Ok(()),
-        }))
-        .unwrap();
+    execution.finish_turn.notify_one();
     tokio::time::timeout(Duration::from_secs(3), service.drain_execution_delivery())
         .await
         .unwrap();
 }
 
 #[tokio::test]
-async fn delivery_drain_joins_inflight_admission_through_business_completion() {
+async fn delivery_drain_joins_inflight_provider_through_business_completion() {
     let execution = Arc::new(RecordingAgentExecution::default());
-    execution.hold_admission.store(true, Ordering::SeqCst);
+    execution.hold_provider.store(true, Ordering::SeqCst);
     let (service, _timeline, store, _queue) = test_service(execution.clone()).await;
     create_test_session_record(store.clone()).await;
     let submit = |input: &str| StartTurnRequest {
+        agent_id: None,
         git_placement: None,
         node_id: None,
         session_id: "s1".into(),
@@ -1111,11 +580,11 @@ async fn delivery_drain_joins_inflight_admission_through_business_completion() {
         tokio::spawn(
             async move { submit_test_start(&admitting, test_session(), request, None).await },
         );
-    execution.admission_reached.notified().await;
+    execution.provider_reached.notified().await;
     let drain = service.drain_execution_delivery();
     tokio::pin!(drain);
     assert!(futures_util::poll!(&mut drain).is_pending());
-    execution.admission_release.notify_one();
+    execution.provider_release.notify_one();
     let accepted = started.await.unwrap().unwrap();
     tokio::time::timeout(Duration::from_secs(5), drain)
         .await
@@ -1147,4 +616,18 @@ async fn delivery_drain_joins_inflight_admission_through_business_completion() {
             .is_code(talos_error::ErrorCode::ServiceUnavailable)
     );
     assert_eq!(execution.stream_requests.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn selecting_an_agent_preserves_the_main_request_fingerprint() {
+    let raw = r#"{"nodeId":"embedded","sessionId":"session-1","input":{"content":[{"type":"text","text":"hello"}]},"gitPlacement":null,"modelSelection":null,"userPermissionMode":null,"projectId":null,"currentDirectory":null,"clientRequestId":"request-1"}"#;
+    let mut request: StartTurnRequest = serde_json::from_str(raw).unwrap();
+    assert_eq!(
+        start_turn_hash(&request).unwrap(),
+        "fd95afa4dd42fbdcf9e409d08fc241bc891cb67d826f18d58da2f41a1f6ba640"
+    );
+    request.agent_id = Some("designer".into());
+    let designer = start_turn_hash(&request).unwrap();
+    request.agent_id = Some("reviewer".into());
+    assert_ne!(designer, start_turn_hash(&request).unwrap());
 }

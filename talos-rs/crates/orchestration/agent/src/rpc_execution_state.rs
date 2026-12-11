@@ -36,7 +36,7 @@ impl AgentHarnessRpcAdapter {
         &self,
         request: pb::ReadSessionExecutionStateRequest,
     ) -> TalosResult<agent_protocol::SessionExecutionState> {
-        let session = self.state_context(request.auth, request.params)?;
+        let session = self.history_context(request.auth, request.params)?;
         self.coordinator_id(request.caller.as_ref(), &session)?;
         self.durable_state(&session).await
     }
@@ -45,62 +45,88 @@ impl AgentHarnessRpcAdapter {
         session: &agent_protocol::AgentSessionContext,
     ) -> TalosResult<agent_protocol::SessionExecutionState> {
         let mut marker = self.session_gate.read(session)?;
-        if let Some(mut state) = self
-            .harness(&session.agent_id)?
-            .read_session_execution_state(session.clone())
-            .await?
+        let Some(mut state) = self.history_state(session.clone()).await? else {
+            return Ok(marker);
+        };
+        if let Some(identity) = &state.active_turn {
+            if self
+                .recover_interrupted_turn(session, &marker, identity)
+                .await?
+            {
+                state = self
+                    .history_state(session.clone())
+                    .await?
+                    .unwrap_or(marker.clone());
+            }
+        }
+        if state.active_turn.is_none()
+            && marker.coordinator_id.is_some()
+            && (marker.active_turn.is_some() || state.history_cursor != marker.history_cursor)
         {
-            if state.active_turn.is_none() {
-                if let Some(identity) = marker.active_turn.clone() {
-                    if state.history_cursor.completed_turn_id.as_deref()
-                        == Some(identity.turn_id.as_str())
-                    {
-                        self.session_gate.settled(
+            // A peer may be between reserving its marker and committing admission.
+            // Never infer that it died from the absence of a local invocation.
+            match self.session_owner.pin(&session.session_id) {
+                Ok(_lease) => {
+                    marker = self.session_gate.read(session)?;
+                    let Some(current) = self.history_state(session.clone()).await? else {
+                        return Ok(marker);
+                    };
+                    state = current;
+                    if state.active_turn.is_none() {
+                        self.session_gate.reconcile_idle_journal(
                             session,
-                            &identity,
-                            state.history_cursor.clone(),
-                        )?;
-                        self.session_owner.release_turn(&identity);
-                        marker = self.session_gate.read(session)?;
-                    } else if !self
-                        .active
-                        .lock()
-                        .expect("Agent active lock")
-                        .contains_key(&(
-                            session.agent_id.clone(),
-                            identity.session_id.clone(),
-                            identity.turn_id.clone(),
-                        ))
-                        && !self.session_owner.holds_turn(&identity)
-                    {
-                        self.session_gate.reconcile_unadmitted(
-                            session,
-                            &identity,
-                            state.history_cursor.clone(),
+                            &marker,
+                            &state.history_cursor,
+                            &self.session_owner,
                         )?;
                         marker = self.session_gate.read(session)?;
                     }
                 }
+                Err(error) if error.is_code(ErrorCode::SessionHeld) => {}
+                Err(error) => return Err(error),
             }
-            if state.active_turn.is_none()
-                && marker.active_turn.is_none()
-                && marker.coordinator_id.is_some()
-                && marker.history_cursor != state.history_cursor
-            {
-                self.session_gate
-                    .sync_idle_snapshot(session, state.history_cursor.clone())?;
-                marker = self.session_gate.read(session)?;
-            }
-            state.coordinator_id = marker.coordinator_id;
-            state.handoff_ready = state.active_turn.is_none() && marker.handoff_ready;
-            if state.active_turn.is_none() && marker.active_turn.is_some() {
-                state.active_turn = marker.active_turn;
-                state.handoff_ready = false;
-            }
-            Ok(state)
-        } else {
-            Ok(marker)
         }
+        state.active_turn = state.active_turn.or(marker.active_turn);
+        state.coordinator_id = marker.coordinator_id;
+        state.handoff_ready = state.active_turn.is_none() && marker.handoff_ready;
+        Ok(state)
+    }
+
+    async fn recover_interrupted_turn(
+        &self,
+        session: &agent_protocol::AgentSessionContext,
+        marker: &agent_protocol::SessionExecutionState,
+        identity: &talos_types::AgentTurnRef,
+    ) -> TalosResult<bool> {
+        let Some(store) = &self.execution_store else {
+            return Ok(false);
+        };
+        if marker.active_turn.as_ref() != Some(identity) || self.session_owner.holds_turn(identity)
+        {
+            return Ok(false);
+        }
+        let lease = match self.session_owner.pin(&session.session_id) {
+            Ok(lease) => lease,
+            Err(error) if error.is_code(ErrorCode::SessionHeld) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        let Some(reservation) =
+            self.session_gate
+                .reserve_orphan(session, marker, identity, &self.session_owner)?
+        else {
+            return Ok(false);
+        };
+        // Keep both guards until even a cancelled reader's journal write has completed.
+        let (store, context, identity) = (store.clone(), session.clone(), identity.clone());
+        let generation = marker.history_cursor.history_generation;
+        tokio::spawn(async move {
+            let _guards = (lease, reservation);
+            store
+                .recover_interrupted_turn(&context, &identity, generation)
+                .await
+        })
+        .await
+        .map_err(|err| TalosError::internal_with_source("Recover interrupted Worker Turn.", err))?
     }
 
     pub(super) async fn already_cleared(

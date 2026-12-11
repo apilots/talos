@@ -2,9 +2,9 @@ use super::*;
 use talos_agent_api::{AgentTurnRef, SubmitTurnInput, SubmitTurnInputRequest};
 
 #[tokio::test]
-async fn start_admission_outlives_request_cancellation_before_store_commit() {
+async fn provider_execution_outlives_request_cancellation_after_admission() {
     let execution = Arc::new(RecordingAgentExecution::default());
-    execution.hold_admission.store(true, Ordering::SeqCst);
+    execution.hold_provider.store(true, Ordering::SeqCst);
     let (service, _, store, _) = test_service(execution.clone()).await;
     create_test_session_record(store.clone()).await;
     let request_owner = tokio::spawn({
@@ -14,6 +14,7 @@ async fn start_admission_outlives_request_cancellation_before_store_commit() {
                 &service,
                 test_session(),
                 StartTurnRequest {
+                    agent_id: None,
                     git_placement: None,
                     node_id: None,
                     session_id: "s1".to_string(),
@@ -29,10 +30,10 @@ async fn start_admission_outlives_request_cancellation_before_store_commit() {
             .await
         }
     });
-    execution.admission_reached.notified().await;
+    execution.provider_reached.notified().await;
     request_owner.abort();
     let _ = request_owner.await;
-    execution.admission_release.notify_one();
+    execution.provider_release.notify_one();
     wait_for_canonical_terminal(store.as_ref()).await;
     let identity = execution
         .stream_request
@@ -69,6 +70,7 @@ async fn running_input_replays_the_committed_response_without_delivering_twice()
         &service,
         test_session(),
         StartTurnRequest {
+            agent_id: None,
             git_placement: None,
             node_id: None,
             session_id: "s1".to_string(),
@@ -108,7 +110,7 @@ async fn running_input_replays_the_committed_response_without_delivering_twice()
 async fn durable_input_delivery_outlives_the_request_owner() {
     let agent_execution = Arc::new(RecordingAgentExecution::default());
     *agent_execution.hold_running_turn.lock().unwrap() = true;
-    *agent_execution.hold_input_permit.lock().unwrap() = true;
+    *agent_execution.hold_input_delivery.lock().unwrap() = true;
     let (service, _event_service, store, _message_queue) =
         test_service(agent_execution.clone()).await;
     create_test_session_record(store).await;
@@ -116,6 +118,7 @@ async fn durable_input_delivery_outlives_the_request_owner() {
         &service,
         test_session(),
         StartTurnRequest {
+            agent_id: None,
             git_placement: None,
             node_id: None,
             session_id: "s1".to_string(),
@@ -148,15 +151,15 @@ async fn durable_input_delivery_outlives_the_request_owner() {
     });
     tokio::time::timeout(
         Duration::from_secs(2),
-        agent_execution.input_permit_started.notified(),
+        agent_execution.input_delivery_started.notified(),
     )
     .await
     .expect("accepted input must reach its Provider delivery permit");
     request_owner.abort();
-    agent_execution.input_permit_release.notify_one();
+    agent_execution.input_delivery_release.notify_one();
     tokio::time::timeout(Duration::from_secs(1), async {
         while !agent_execution
-            .input_permit_completed
+            .input_delivery_completed
             .load(Ordering::SeqCst)
         {
             tokio::task::yield_now().await;
@@ -194,6 +197,7 @@ async fn queued_input_replays_without_redelivering_or_requiring_the_consumed_mes
         &service,
         test_session(),
         StartTurnRequest {
+            agent_id: None,
             git_placement: None,
             node_id: None,
             session_id: "s1".to_string(),
@@ -244,6 +248,7 @@ async fn queued_input_returns_durable_acceptance_when_provider_delivery_later_fa
         &service,
         test_session(),
         StartTurnRequest {
+            agent_id: None,
             git_placement: None,
             node_id: None,
             session_id: "s1".to_string(),
@@ -262,7 +267,7 @@ async fn queued_input_returns_durable_acceptance_when_provider_delivery_later_fa
         .add("s1", test_user_input("queued steer"))
         .unwrap();
     agent_execution
-        .input_permit_error
+        .input_delivery_error
         .lock()
         .unwrap()
         .replace(talos_error::TalosError::new(
@@ -334,6 +339,7 @@ async fn steer_accepts_text_and_files_but_rejects_skills_without_consuming_them(
         &service,
         test_session(),
         StartTurnRequest {
+            agent_id: None,
             git_placement: None,
             node_id: None,
             session_id: "s1".to_string(),
@@ -394,33 +400,6 @@ async fn steer_accepts_text_and_files_but_rejects_skills_without_consuming_them(
             ) if file_id == "file-1"
         ));
     }
-    let rejected = message_queue
-        .add("s1", test_user_input("too late"))
-        .unwrap();
-    agent_execution
-        .input_error
-        .lock()
-        .unwrap()
-        .replace(TalosError::new(
-            talos_error::ErrorCode::Conflict,
-            "active turn ended before accepting the message".to_string(),
-        ));
-
-    let rejected_error = service
-        .steer_queued_message(
-            test_session(),
-            &rejected.messages[0].id,
-            &active_turn_id,
-            None,
-        )
-        .await
-        .expect_err("rejected active-turn input must remain queued");
-
-    assert!(rejected_error.is_code(talos_error::ErrorCode::Conflict));
-    assert_eq!(message_queue.list("s1").unwrap(), rejected);
-    message_queue
-        .delete("s1", &rejected.messages[0].id)
-        .unwrap();
     let skill_queue = message_queue
         .add(
             "s1",

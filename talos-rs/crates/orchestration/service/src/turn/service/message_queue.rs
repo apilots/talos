@@ -114,6 +114,8 @@ impl TurnService {
         message_id: Option<&str>,
     ) -> TalosResult<StartTurnResponse> {
         let session_id = session.id.clone();
+        let _ownership = self.pin_session(&session_id)?;
+        self.preflight_projected_turn(&session).await?;
         if self.canonical_active_turn(&session_id).await?.is_some() {
             return Err(TalosError::new(
                 talos_error::ErrorCode::ActiveTurnRunning,

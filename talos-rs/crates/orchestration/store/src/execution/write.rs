@@ -11,10 +11,7 @@ use talos_agent_api::{
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
-use super::turn::{
-    events::{commit_index, EventIndex},
-    RecordRange,
-};
+use super::turn::{events::EventIndex, RecordRange};
 use super::{conflict, database_error, decode, encode, WorkerExecutionStore};
 
 impl WorkerExecutionStore {
@@ -111,7 +108,7 @@ impl WorkerExecutionStore {
             .execute(&mut *tx)
             .await
             .map_err(database_error)?;
-        commit_index(tx, lease).await
+        self.commit_index(tx, lease).await
     }
 
     /// Register a Provider-local candidate before its exact waiting fact is committed.
@@ -235,7 +232,7 @@ impl WorkerExecutionStore {
             sqlx::query("UPDATE sessions SET active_turn_id = NULL WHERE session_id = ? AND active_turn_id = ?")
                 .bind(&session.session_id).bind(&last.identity.turn_id).execute(&mut *tx).await.map_err(database_error)?;
         }
-        commit_index(tx, lease).await
+        self.commit_index(tx, lease).await
     }
 
     pub async fn advance_memory_progress(
@@ -405,7 +402,7 @@ impl WorkerExecutionStore {
         }
         sqlx::query("UPDATE sessions SET generation = generation + ?, memory_processed_until = 0, retired = ?, retired_log_generation=?,log_end=0 WHERE session_id = ?")
             .bind(generation_increment).bind(i64::from(retire)).bind(generation as i64).bind(&session.session_id).execute(&mut *tx).await.map_err(database_error)?;
-        commit_index(tx, lease.clone()).await?;
+        self.commit_index(tx, lease.clone()).await?;
         self.reclaim_session_log(&session.session_id, lease).await
     }
 }
@@ -472,10 +469,6 @@ async fn append(
             None
         };
         let capture_json = history_supplement.as_ref().map(encode).transpose()?;
-        let execution_model = terminal_metadata
-            .and_then(AgentExecutionSettlement::execution_model)
-            .cloned()
-            .or(execution_model);
         let fact = agent_protocol::AgentCommittedEvent {
             execution_purpose,
             history_supplement,
