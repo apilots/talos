@@ -25,7 +25,8 @@ const source: AppProtocol.PersonalAgentInfo = {
 };
 
 it.each(["create", "edit", "copy"] as const)("%s saves identity through the shared document API", async mode => {
-  api.agents.create.mockResolvedValue(source);
+  const created = { ...source, summary: { ...source.summary, agentRef: { nodeId: "worker", agentId: "new-agent" } }, definition: { ...source.definition, agentId: "new-agent" } };
+  api.agents.create.mockResolvedValue(created);
   api.agents.update.mockResolvedValue(source);
   api.workspaceDocs.put.mockResolvedValue({});
   api.workspaceDocs.get.mockResolvedValue({ doc: { content: "# Source identity", version_token: "identity-v1" } });
@@ -40,10 +41,31 @@ it.each(["create", "edit", "copy"] as const)("%s saves identity through the shar
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Reviewer" } });
   if (mode !== "copy") fireEvent.change(screen.getByLabelText("IDENTITY.md"), { target: { value: "# New identity" } });
   fireEvent.click(screen.getByRole("button", { name: mode === "edit" ? "Save" : "Create agent" }));
-  await waitFor(() => expect(saved.mock.calls[0]?.[0]).toEqual(source));
+  await waitFor(() => expect(saved.mock.calls[0]?.[0]).toEqual(mode === "edit" ? source : created));
   expect(api.workspaceDocs.put).toHaveBeenCalledWith("identity", {
     content: mode === "copy" ? "# Source identity" : "# New identity",
     base_version: mode === "edit" ? { mode: "match", version_token: "identity-v1" } : { mode: "must_not_exist" },
   }, { nodeId: "worker", agentId: mode === "edit" ? "source" : "new-agent" });
+  cache.clear();
+});
+
+it("keeps the confirmed management revision and draft when identity saving fails", async () => {
+  const metadata = { agentRef: source.summary.agentRef, avatar: { type: "preset" as const, shape: "orbit" as const, color: "ink" as const }, modelSelection: null, metadataRevision: 2, createdAt: 1, updatedAt: 2 };
+  const confirmed = { ...source, summary: { ...source.summary, metadata } };
+  api.agents.update.mockResolvedValue(confirmed);
+  api.workspaceDocs.get.mockResolvedValue({ doc: { content: "# Source identity", version_token: "identity-v1" } });
+  api.workspaceDocs.put.mockRejectedValueOnce(new Error("temporary document failure")).mockResolvedValue({});
+  const cache = new QueryClient();
+  const saved = vi.fn();
+  render(<QueryClientProvider client={cache}><AgentEditorDialog value={source} onSaved={saved} onClose={() => {}} /></QueryClientProvider>);
+  await screen.findByDisplayValue("# Source identity");
+  fireEvent.change(screen.getByLabelText("IDENTITY.md"), { target: { value: "# Retained draft" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByRole("alert");
+  expect(screen.getByLabelText("IDENTITY.md")).toHaveProperty("value", "# Retained draft");
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(saved).toHaveBeenCalled());
+  expect(api.agents.update).toHaveBeenNthCalledWith(2, expect.objectContaining({ expectedMetadataRevision: 2 }));
+  expect(api.workspaceDocs.put).toHaveBeenNthCalledWith(2, "identity", expect.objectContaining({ content: "# Retained draft" }), source.summary.agentRef);
   cache.clear();
 });

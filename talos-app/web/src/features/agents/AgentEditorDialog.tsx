@@ -37,11 +37,12 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
   const scope = useProductScope();
   const cache = useQueryClient();
   const [initial] = useState(value);
-  const editing = duplicate ? undefined : initial;
+  const [confirmed, setConfirmed] = useState<AppProtocol.PersonalAgentInfo>();
+  const editing = confirmed ?? (duplicate ? undefined : initial);
   const [id] = useState(() => duplicate || !value ? generateSessionId() : value.summary.agentRef.agentId);
   const [nodeId, setNodeId] = useState(value?.summary.agentRef.nodeId ?? initialNodeId ?? computers.localNode?.nodeId ?? "");
   const [name, setName] = useState(value ? duplicate ? t("copyName", { name: value.summary.name }) : value.summary.name : "");
-  const identityDoc = useWorkspaceDoc("identity", value?.summary.agentRef ?? { nodeId, agentId: id }, Boolean(value));
+  const identityDoc = useWorkspaceDoc("identity", confirmed?.summary.agentRef ?? value?.summary.agentRef ?? { nodeId, agentId: id }, Boolean(confirmed ?? value));
   const [identity, setIdentity] = useState<string>();
   const identityContent = identity ?? identityDoc.data?.content ?? "";
   const [avatar, setAvatar] = useState(value?.summary.metadata?.avatar ?? defaultAgentAvatar);
@@ -63,6 +64,8 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
         ? api.update({ ...fields, expectedDefinitionRevision: editing.definition.definitionRevision, expectedMetadataRevision: editing.summary.metadata?.metadataRevision ?? null })
         : api.create({ ...fields, providerKind: provider });
       const agent = await saved;
+      setIdentity(identityContent);
+      setConfirmed(agent);
       if (!editing || identityContent !== identityDoc.data?.content) {
         await client.workspaceDocs.put("identity", {
           content: identityContent,
@@ -95,7 +98,7 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
       <div className="agent-model-field"><span>{t("model")}</span><ComposerModelPicker models={modelPickerOptions(catalog.data?.models)} selectedModel={model ? modelRefKey(model) : undefined} reasoningLevel={effort} onModelChange={key => { const ref = modelRefForKey(key); setModel(ref); setEffort(reasoningLevelForModel(catalog.data?.models, ref)); }} onReasoningLevelChange={setEffort} disabled={!available} /></div>
       {nodeId && !available ? <p className="text-xs text-muted">{t("offline")}</p> : null}
       {save.error || identityDoc.error ? <p className="mt-3 text-sm text-danger" role="alert">{userVisibleErrorMessage(save.error ?? identityDoc.error, t("saveFailed"))}</p> : null}
-      <div className="agent-form-footer"><div className="flex gap-2">{onCopy ? <Button disabled={save.isPending} onClick={onCopy} type="button" variant="ghost"><Copy aria-hidden size={14} />{t("copy")}</Button> : null}{onDelete ? <Button className="text-danger" disabled={save.isPending} onClick={onDelete} type="button" variant="ghost">{t("delete")}</Button> : null}</div><div className="flex gap-2"><Button disabled={save.isPending} onClick={onClose} type="button" variant="ghost">{t("cancel")}</Button><Button disabled={save.isPending || !nodeId || !name.trim() || !available || Boolean(value && !identityDoc.data)} type="submit">{t(save.isPending ? "loading" : bindingFixed ? "save" : "create")}</Button></div></div>
+      <div className="agent-form-footer"><div className="flex gap-2">{onCopy ? <Button disabled={save.isPending} onClick={onCopy} type="button" variant="ghost"><Copy aria-hidden size={14} />{t("copy")}</Button> : null}{onDelete ? <Button className="text-danger" disabled={save.isPending} onClick={onDelete} type="button" variant="ghost">{t("delete")}</Button> : null}</div><div className="flex gap-2"><Button disabled={save.isPending} onClick={onClose} type="button" variant="ghost">{t("cancel")}</Button><Button disabled={save.isPending || !nodeId || !name.trim() || !available || Boolean((confirmed ?? value) && !identityDoc.data)} type="submit">{t(save.isPending ? "loading" : bindingFixed ? "save" : "create")}</Button></div></div>
     </form>
     {avatarEditor ? <AgentAvatarEditor nodeId={nodeId || undefined} onClose={() => setAvatarEditor(false)} onSave={next => { setAvatar(next); setAvatarEditor(false); }} value={avatar} /> : null}
   </DialogContent></Dialog>;

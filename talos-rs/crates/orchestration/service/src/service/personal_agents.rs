@@ -174,9 +174,44 @@ impl TalosService {
         let (_admission, _inventory, environment) = self
             .active_agent_environment(actor, &request.agent_ref.node_id, &local.node_id)
             .await?;
-        self.check_agent_metadata_revision(actor, &local, request.expected_metadata_revision)
-            .await?;
         let catalog = self.agent_metadata_store()?;
+        let previous = catalog.read(&actor.user_id, &local).await?;
+        if previous
+            .as_ref()
+            .map(|record| record.metadata.metadata_revision)
+            != request.expected_metadata_revision
+        {
+            if let Some(record) = previous.filter(|record| {
+                request
+                    .expected_metadata_revision
+                    .is_none_or(|revision| revision < record.metadata.metadata_revision)
+                    && record.metadata.avatar == request.avatar
+                    && record.metadata.model_selection == request.model_selection
+            }) {
+                let definition = environment
+                    .read_agent_definition(
+                        crate::access::worker_environment_context(actor),
+                        AgentDefinitionReadParams {
+                            agent_id: local.agent_id.clone(),
+                        },
+                    )
+                    .await?;
+                if definition.name == request.name.trim()
+                    && definition.enabled == request.enabled
+                    && definition.description == request.description
+                {
+                    return Ok(agent_info(
+                        request.agent_ref,
+                        definition,
+                        Some(record.metadata),
+                    ));
+                }
+            }
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Agent metadata changed; reload it before saving.",
+            ));
+        }
         let claim = catalog.reserve_name(&local, &request.name).await?;
         let result = environment
             .update_agent_definition(
@@ -204,26 +239,6 @@ impl TalosService {
             )
             .await?;
         Ok(agent_info(request.agent_ref, definition, Some(metadata)))
-    }
-    // The Computer guard serializes this preflight with catalog publication.
-    async fn check_agent_metadata_revision(
-        &self,
-        actor: &Actor,
-        local: &AgentRef,
-        expected_metadata_revision: Option<u64>,
-    ) -> TalosResult<()> {
-        let revision = self
-            .agent_metadata_store()?
-            .read(&actor.user_id, local)
-            .await?
-            .map(|record| record.metadata.metadata_revision);
-        if revision != expected_metadata_revision {
-            return Err(TalosError::new(
-                ErrorCode::Conflict,
-                "Agent metadata changed; reload it before saving.",
-            ));
-        }
-        Ok(())
     }
     async fn save_agent_metadata(
         &self,

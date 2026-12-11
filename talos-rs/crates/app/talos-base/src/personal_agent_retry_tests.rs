@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn create_retry_confirms_both_commits_without_changing_the_agent() {
+async fn management_retries_confirm_commits_without_overwriting_stale_changes() {
     use talos_types::*;
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "agent-create-retry");
@@ -53,6 +53,54 @@ async fn create_retry_confirms_both_commits_without_changing_the_agent() {
         .await
         .unwrap_err()
         .is_code(talos_error::ErrorCode::Conflict));
+    let update = AgentUpdateRequest {
+        agent_ref: first.summary.agent_ref.clone(),
+        expected_definition_revision: first.definition.definition_revision,
+        expected_metadata_revision: first
+            .summary
+            .metadata
+            .as_ref()
+            .map(|metadata| metadata.metadata_revision),
+        name: "Updated reviewer".into(),
+        enabled: true,
+        description: "Updated role".into(),
+        avatar: first.summary.metadata.as_ref().unwrap().avatar.clone(),
+        model_selection: None,
+    };
+    let updated = runtime
+        .service
+        .update_agent(&actor, update.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        runtime
+            .service
+            .update_agent(&actor, update.clone())
+            .await
+            .unwrap(),
+        updated
+    );
+    let mut stale = update;
+    stale.description = "A different stale change".into();
+    assert!(runtime
+        .service
+        .update_agent(&actor, stale)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::Conflict));
+    assert_eq!(
+        runtime
+            .service
+            .read_agent(
+                &actor,
+                AgentReadRequest {
+                    agent_ref: first.summary.agent_ref
+                }
+            )
+            .await
+            .unwrap(),
+        updated
+    );
     runtime.shutdown().await.unwrap();
     std::fs::remove_dir_all(workspace).unwrap();
 }
