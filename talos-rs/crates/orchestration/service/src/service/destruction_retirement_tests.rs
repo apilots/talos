@@ -62,6 +62,62 @@ async fn deleting_root_retires_parent_child_and_grandchild_payloads_and_checkpoi
 }
 
 #[tokio::test]
+async fn partial_retirement_keeps_product_tree_and_retries_already_retired_sibling() {
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let fixture = Fixture::with_storage_and_mode(
+        coordinator(),
+        Arc::new(SqliteStorage::new(":memory:").await.unwrap()),
+        TestAgentExecutionMode::ClearFailsOnSecondCall(calls.clone()),
+    )
+    .await;
+    let sources = tree(&fixture).await;
+    for source in &sources {
+        fixture.project(source).await;
+    }
+    fixture
+        .service
+        .delete_session(&fixture.actor, "tree-root")
+        .await
+        .expect_err("partial Worker retirement must retain the product tree");
+    let mut retired = 0;
+    for source in &sources {
+        let is_retired = fixture
+            .journal
+            .is_retired(&source.identity.session_id)
+            .await
+            .unwrap();
+        retired += usize::from(is_retired);
+        assert!(fixture
+            .product
+            .get_session_record(&source.identity.session_id)
+            .await
+            .unwrap()
+            .is_some());
+        assert!(!fixture
+            .product
+            .list_agent_turn_events(&source.identity, 100)
+            .await
+            .unwrap()
+            .is_empty());
+        if is_retired {
+            assert_eq!(fixture.usage(&source.identity.session_id).await, (1, 5));
+        }
+    }
+    assert_eq!(retired, 1);
+    assert!(fixture
+        .service
+        .delete_session(&fixture.actor, "tree-root")
+        .await
+        .unwrap());
+    assert_tree_removed(&fixture, &sources).await;
+    assert_eq!(
+        calls.load(std::sync::atomic::Ordering::SeqCst),
+        4,
+        "retry must skip Provider clear for the already retired Session"
+    );
+}
+
+#[tokio::test]
 async fn clear_retries_failed_product_transaction_after_source_clear_without_rebilling() {
     let fixture = Fixture::new(coordinator()).await;
     let source = fixture.finished_source("clear-commit-failure").await;

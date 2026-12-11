@@ -172,33 +172,6 @@ pub struct EffectiveWorkspace {
 }
 
 impl crate::Config {
-    /// Resolve an Agent's complete workspace without changing its logical Workspace identity.
-    pub fn resolve_agent_workspace(
-        &self,
-        workspace_id: &str,
-        user_id: &str,
-        agent_id: &str,
-    ) -> TalosResult<EffectiveWorkspace> {
-        let scope = match self
-            .agent
-            .agents
-            .iter()
-            .find(|agent| agent.id.trim() == agent_id)
-        {
-            Some(agent) => agent.workspace_scope,
-            None if self.agent.agents.is_empty() && agent_id == "default" => {
-                crate::AgentWorkspaceScope::User
-            }
-            None => {
-                return Err(TalosError::new(
-                    ErrorCode::ResourceNotFound,
-                    "The Agent definition is not available on this Worker.",
-                ));
-            }
-        };
-        self.resolve_scoped_agent_workspace(workspace_id, user_id, agent_id, scope)
-    }
-
     /// Resolve workspace layout for a validated Agent definition.
     pub fn resolve_scoped_agent_workspace(
         &self,

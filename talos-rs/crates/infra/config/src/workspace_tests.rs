@@ -41,16 +41,16 @@ fn resolves_anonymous_as_a_regular_persistent_user_scope() {
 
 #[test]
 fn personal_agent_binds_complete_workspace_below_the_user_container() {
-    let mut config = crate::Config::default().with_runtime_paths(paths());
-    config.agent.agents = vec![crate::AgentDefinitionConfig {
-        id: "reviewer".into(),
-        workspace_scope: crate::AgentWorkspaceScope::Agent,
-        ..Default::default()
-    }];
+    let config = crate::Config::default().with_runtime_paths(paths());
 
     assert_eq!(
         config
-            .resolve_agent_workspace(DEFAULT_WORKSPACE_ID, "alice", "reviewer")
+            .resolve_scoped_agent_workspace(
+                DEFAULT_WORKSPACE_ID,
+                "alice",
+                "reviewer",
+                crate::AgentWorkspaceScope::Agent,
+            )
             .unwrap(),
         EffectiveWorkspace {
             workspace_id: DEFAULT_WORKSPACE_ID.into(),
@@ -66,7 +66,12 @@ fn existing_default_agent_retains_the_user_workspace_binding() {
 
     assert_eq!(
         config
-            .resolve_agent_workspace(DEFAULT_WORKSPACE_ID, "alice", "default")
+            .resolve_scoped_agent_workspace(
+                DEFAULT_WORKSPACE_ID,
+                "alice",
+                "default",
+                crate::AgentWorkspaceScope::User,
+            )
             .unwrap(),
         config
             .resolve_workspace(DEFAULT_WORKSPACE_ID, "alice")

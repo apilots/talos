@@ -51,6 +51,7 @@ pub(super) enum TestAgentExecutionMode {
     WorkerStateUnavailable,
     WorkerStateActive,
     WorkerClearBlocked,
+    ClearFailsOnSecondCall(Arc<std::sync::atomic::AtomicUsize>),
 }
 
 #[path = "personal_agent_catalog_tests.rs"]
@@ -214,13 +215,18 @@ impl talos_agent::AgentSession for TestAgentSession {
     }
 
     async fn clear(&self, _control: talos_agent::AgentOperationControl) -> TalosResult<()> {
-        if matches!(
-            self.execution.mode,
-            TestAgentExecutionMode::WorkerClearBlocked
-        ) {
-            return std::future::pending().await;
+        match &self.execution.mode {
+            TestAgentExecutionMode::WorkerClearBlocked => std::future::pending().await,
+            TestAgentExecutionMode::ClearFailsOnSecondCall(calls)
+                if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 =>
+            {
+                Err(TalosError::new(
+                    talos_error::ErrorCode::ServiceUnavailable,
+                    "injected Provider clear failure",
+                ))
+            }
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     async fn close(&self, _control: talos_agent::AgentOperationControl) -> TalosResult<()> {
