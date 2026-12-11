@@ -5,7 +5,7 @@ import { ArrowLeft, ChevronRight, Pencil, Plus, X } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { AgentAvatar, AgentSidebar, AgentEditorDialog, AgentDetails, defaultAgentAvatar, agentPath, useAgent, useAgents, useAgentSummary } from "@/features/agents";
-import { useComputers, useProductScope } from "@/features/computers";
+import { useComputer, useComputers, useProductScope } from "@/features/computers";
 import { useSessionQuery } from "@/features/chat";
 import { AgentChatHome } from "@/pages/chat/AgentChatHome";
 import { ChatSessionContent } from "@/pages/chat/ChatSessionPage";
@@ -40,7 +40,11 @@ function AgentsWorkspace() {
   const listed = agents.data?.pages.flatMap(page => page.data).find(entry => entry.agentRef.nodeId === nodeId && entry.agentRef.agentId === agentId);
   const summary = useAgentSummary(listed ? undefined : ref);
   const agent = listed ?? summary.data ?? undefined;
-  const detail = useAgent(ref, Boolean(agent?.available));
+  const localComputer = computers.localNode?.nodeId === nodeId ? computers.localNode : undefined;
+  const computerDetail = useComputer(localComputer ? undefined : nodeId, computers.nodes.find(computer => computer.nodeId === nodeId));
+  const computer = localComputer ?? computerDetail.data;
+  const reachable = Boolean(computer?.available);
+  const detail = useAgent(ref, reachable);
   const sessionId = agent?.conversationSessionId ?? undefined;
   const available = Boolean(agent?.conversationSessionId && agent.available && agent.enabled && !detail.error);
   const computerAvailability = computers.list.data
@@ -79,7 +83,7 @@ function AgentsWorkspace() {
     setDetailsOpen(false);
     if (detailsPanel.current?.contains(document.activeElement)) detailsTrigger.current?.focus();
   }
-  const detailContent = agent ? <AgentDetails active={detailsOpen} agent={agent} key={JSON.stringify(agent.agentRef)} /> : null;
+  const detailContent = agent ? <AgentDetails active={detailsOpen} agent={agent} computer={computer} key={JSON.stringify(agent.agentRef)} /> : null;
   const panelActions = <div className="flex items-center justify-between"><button aria-label={t("edit")} className="agent-control" disabled={!detail.data || Boolean(detail.error)} onClick={() => setEditor("edit")} type="button"><Pencil aria-hidden size={17} /></button><button aria-label={t("close")} className="agent-control" onClick={closeDetails} type="button"><X aria-hidden size={17} /></button></div>;
   return <div className="agents-layout" data-selected={Boolean(agentId)}>
     <AgentSidebar agents={agents} computers={computers} filter={filter} setFilter={setFilter} query={query} setQuery={setQuery} createRef={createTrigger} onCreate={() => setEditor("create")} onSelect={select} selected={ref} />

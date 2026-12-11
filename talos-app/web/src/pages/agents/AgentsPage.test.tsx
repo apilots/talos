@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   computers: { scope: "test", list: { data: {} }, nodes: [] as Array<Pick<AppProtocol.NodeInfo, "nodeId" | "available" | "lastHeartbeatAt">> },
   refetch: vi.fn(),
   useSessionQuery: vi.fn(),
+  useAgent: vi.fn(),
 }));
 
 vi.mock("@/features/agents", () => ({
@@ -23,11 +24,11 @@ vi.mock("@/features/agents", () => ({
   AgentDetails: () => null,
   defaultAgentAvatar: { type: "preset", shape: "orbit", color: "ink" },
   agentPath: () => "/agents/worker/reviewer",
-  useAgent: () => mocks.detail,
+  useAgent: (ref: unknown, enabled: boolean) => { mocks.useAgent(ref, enabled); return enabled ? mocks.detail : { data: undefined, error: null }; },
   useAgents: () => ({ data: undefined }),
   useAgentSummary: () => mocks.summary,
 }));
-vi.mock("@/features/computers", () => ({ useProductScope: () => "test", useComputers: () => mocks.computers }));
+vi.mock("@/features/computers", () => ({ useProductScope: () => "test", useComputers: () => mocks.computers, useComputer: (nodeId: string) => ({ data: mocks.computers.nodes.find(node => node.nodeId === nodeId) }) }));
 vi.mock("@/features/chat", () => ({ useSessionQuery: (...args: unknown[]) => { mocks.useSessionQuery(...args); return mocks.session; } }));
 vi.mock("@/pages/chat/AgentChatHome", () => ({ AgentChatHome: ({ onStarted }: { onStarted: () => void }) => <button onClick={onStarted}>Send agent message</button> }));
 vi.mock("@/pages/chat/ChatSessionPage", () => ({ ChatSessionContent: () => <div>Bound agent conversation</div> }));
@@ -51,7 +52,7 @@ beforeEach(() => {
   mocks.summary = { data: agent, error: null, isFetching: false };
   mocks.detail = { data: { summary: agent, definition: {} }, error: null };
   mocks.session = { data: undefined, error: null, refetch: mocks.refetch };
-  mocks.computers.nodes = [];
+  mocks.computers.nodes = [{ nodeId: "worker", available: true, lastHeartbeatAt: 1 }];
   Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
@@ -118,4 +119,14 @@ it("requests Agent identity before accepting a bound conversation", () => {
   renderPage();
   expect(mocks.useSessionQuery).toHaveBeenCalledWith("fixed-session", true, { includeAgentIdentity: true });
   expect(screen.getByText("Bound agent conversation")).toBeTruthy();
+});
+
+it("loads a disabled Agent definition while its Computer is reachable", () => {
+  const disabled = { ...agent, enabled: false, available: false };
+  mocks.summary = { data: disabled, error: null, isFetching: false };
+  mocks.detail = { data: { summary: disabled, definition: {} }, error: null };
+  renderPage();
+  fireEvent.click(screen.getByRole("button", { name: "Reviewer" }));
+  expect(mocks.useAgent).toHaveBeenCalledWith(ref, true);
+  expect(screen.getByRole("button", { name: "Edit agent" })).toHaveProperty("disabled", false);
 });

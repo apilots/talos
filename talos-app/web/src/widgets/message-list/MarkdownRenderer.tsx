@@ -2,6 +2,7 @@ import { isRootFileLineCitation } from "@talos/sdk-core";
 import ReactMarkdown, { defaultUrlTransform, type ExtraProps } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
+import remarkFrontmatter from "remark-frontmatter";
 import { createContext, memo, useContext, useMemo, type ComponentProps, type ReactNode } from "react";
 import { FileImage } from "./FileImage";
 import { cn } from "@/shared/lib/cn";
@@ -20,6 +21,7 @@ interface MarkdownRendererProps {
   resolveImageUrl?: (url: string) => string;
   onOpenLink?: (url: string) => Promise<void>;
   interactiveCodeReferences?: boolean;
+  hideMetadata?: boolean;
 }
 
 function InteractiveInlineCode({
@@ -63,6 +65,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
   resolveImageUrl,
   onOpenLink,
   interactiveCodeReferences = false,
+  hideMetadata = false,
 }: MarkdownRendererProps) {
   const hasSessionContext = useAppStore(
     (state) => interactiveCodeReferences && !onOpenLink && state.workspaceOwner?.context.kind === "session",
@@ -112,7 +115,8 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
       <ReactMarkdown
         components={markdownComponents}
         rehypePlugins={[rehypeHighlight]}
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={hideMetadata ? [remarkGfm, remarkFrontmatter] : [remarkGfm]}
+        skipHtml={hideMetadata}
         urlTransform={(url, key) =>
           fileReferenceId(url) || (key === "href" && (/^file:\/\//i.test(url) || isRootFileLineCitation(url)))
             ? url

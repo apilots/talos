@@ -1,4 +1,4 @@
-import { useWorkspaceDoc } from "@/features/workspace-docs";
+import { EditorModeSwitch, MarkdownPreview, useWorkspaceDoc, type EditorMode } from "@/features/workspace-docs";
 import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { AppProtocol } from "@talos/sdk-core";
@@ -44,6 +44,7 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
   const [name, setName] = useState(value ? duplicate ? t("copyName", { name: value.summary.name }) : value.summary.name : "");
   const identityDoc = useWorkspaceDoc("identity", confirmed?.summary.agentRef ?? value?.summary.agentRef ?? { nodeId, agentId: id }, Boolean(confirmed ?? value));
   const [identity, setIdentity] = useState<string>();
+  const [identityMode, setIdentityMode] = useState<EditorMode>("edit");
   const identityContent = identity ?? identityDoc.data?.content ?? "";
   const [avatar, setAvatar] = useState(value?.summary.metadata?.avatar ?? defaultAgentAvatar);
   const [avatarEditor, setAvatarEditor] = useState(false);
@@ -85,12 +86,12 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
     onSuccess: onSaved,
   });
   function submit(event: FormEvent) { event.preventDefault(); save.mutate(); }
-  return <Dialog open onOpenChange={open => { if (!open && !save.isPending) onClose(); }}><DialogContent aria-describedby={undefined} className="agent-editor-dialog max-w-[520px]" onCloseAutoFocus={restoreFocus}>
+  return <Dialog open onOpenChange={open => { if (!open && !save.isPending) onClose(); }}><DialogContent aria-describedby={undefined} className="agent-editor-dialog max-w-[520px] max-h-[calc(100dvh-3rem)] overflow-y-auto" onCloseAutoFocus={restoreFocus}>
     <div className="flex items-center justify-between"><DialogTitle className="text-[23px] font-semibold leading-tight">{t(bindingFixed ? "edit" : "newAgent")}</DialogTitle><button aria-label={t("close")} className="agent-control" disabled={save.isPending} onClick={onClose} type="button"><X aria-hidden size={17} /></button></div>
     <form onSubmit={submit}>
-      <div className="agent-profile-avatar"><button aria-label={t("chooseAvatar")} onClick={() => setAvatarEditor(true)} type="button"><AgentAvatar avatar={avatar} className="!size-[70px]" nodeId={nodeId || undefined} /><span className="agent-avatar-edit"><Pencil aria-hidden size={12} /></span></button></div>
+      <div className="agent-profile-avatar"><button aria-label={t("chooseAvatar")} onClick={() => setAvatarEditor(true)} type="button"><AgentAvatar avatar={avatar} className="!size-14 sm:!size-[70px]" nodeId={nodeId || undefined} /><span className="agent-avatar-edit"><Pencil aria-hidden size={12} /></span></button></div>
       <label className="agent-field">{t("name")}<Input autoFocus maxLength={256} onChange={event => setName(event.target.value)} value={name} /></label>
-      <label className="agent-field">IDENTITY.md<Textarea className="min-h-[94px] resize-y" onChange={event => setIdentity(event.target.value)} placeholder={t("instructionsPlaceholder")} value={identityContent} /></label>
+      <div className="agent-field"><div className="flex items-center justify-between gap-3"><label htmlFor="agent-identity">{t("identity")}</label><EditorModeSwitch mode={identityMode} setMode={setIdentityMode} /></div>{identityMode === "edit" ? <Textarea id="agent-identity" className="min-h-[94px] max-h-40 sm:max-h-56 resize-y" onChange={event => setIdentity(event.target.value)} placeholder={t("instructionsPlaceholder")} value={identityContent} /> : <MarkdownPreview className="mt-0 min-h-[94px] max-h-40 sm:max-h-56 overflow-y-auto rounded-[10px] p-3 font-normal" emptyText={t("workspaceDocs:emptyPreview")} text={identityContent} />}</div>
       <div className="agents-form-grid">
         <div className="agent-field"><label id="agent-computer-label">{t("computer")}</label><Select aria-label={t("computer")} disabled={bindingFixed} onValueChange={next => { setNodeId(next); setModel(undefined); }} options={computers.nodes.map(computer => ({ value: computer.nodeId, label: computer.displayName }))} value={nodeId} /></div>
         <div className="agent-field"><label>{t("provider")}</label><Select aria-label={t("provider")} disabled={bindingFixed} onValueChange={value => setProvider(value as AppProtocol.AgentProviderKind)} options={agentProviderOptions.map(item => ({ value: item.kind, label: item.name, icon: <AgentProviderLogo provider={item.kind} />, disabled: item.reserved }))} value={provider} /></div>

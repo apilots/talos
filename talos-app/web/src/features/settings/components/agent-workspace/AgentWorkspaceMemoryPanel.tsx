@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { useMemoryPage } from "@/features/memory";
 import { Panel } from "@/shared/ui/Panel";
-import type { EditorMode } from "../AgentWorkspaceEditorPrimitives";
+import type { EditorMode } from "@/features/workspace-docs";
 import { MemoryDailyDetail, MemorySearchDetail } from "./AgentWorkspaceMemoryDetailPanel";
 import { AgentWorkspaceMemoryListPanel } from "./AgentWorkspaceMemoryListPanel";
 

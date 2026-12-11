@@ -37,9 +37,13 @@ it.each(["create", "edit", "copy"] as const)("%s saves identity through the shar
     value={mode === "create" ? undefined : source} duplicate={mode === "copy"} onSaved={saved} onClose={() => {}}
   /></QueryClientProvider>);
   if (mode !== "create") await screen.findByDisplayValue("# Source identity");
-  expect(screen.getByLabelText("IDENTITY.md")).toHaveProperty("value", mode === "create" ? "" : "# Source identity");
+  expect(screen.getByLabelText("Identity")).toHaveProperty("value", mode === "create" ? "" : "# Source identity");
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Reviewer" } });
-  if (mode !== "copy") fireEvent.change(screen.getByLabelText("IDENTITY.md"), { target: { value: "# New identity" } });
+  if (mode !== "copy") fireEvent.change(screen.getByLabelText("Identity"), { target: { value: "# New identity" } });
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  expect(screen.getByRole("heading", { name: mode === "copy" ? "Source identity" : "New identity" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.getByLabelText("Identity")).toHaveProperty("value", mode === "copy" ? "# Source identity" : "# New identity");
   fireEvent.click(screen.getByRole("button", { name: mode === "edit" ? "Save" : "Create agent" }));
   await waitFor(() => expect(saved.mock.calls[0]?.[0]).toEqual(mode === "edit" ? source : created));
   expect(api.workspaceDocs.put).toHaveBeenCalledWith("identity", {
@@ -59,10 +63,10 @@ it("keeps the confirmed management revision and draft when identity saving fails
   const saved = vi.fn();
   render(<QueryClientProvider client={cache}><AgentEditorDialog value={source} onSaved={saved} onClose={() => {}} /></QueryClientProvider>);
   await screen.findByDisplayValue("# Source identity");
-  fireEvent.change(screen.getByLabelText("IDENTITY.md"), { target: { value: "# Retained draft" } });
+  fireEvent.change(screen.getByLabelText("Identity"), { target: { value: "# Retained draft" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await screen.findByRole("alert");
-  expect(screen.getByLabelText("IDENTITY.md")).toHaveProperty("value", "# Retained draft");
+  expect(screen.getByLabelText("Identity")).toHaveProperty("value", "# Retained draft");
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(saved).toHaveBeenCalled());
   expect(api.agents.update).toHaveBeenNthCalledWith(2, expect.objectContaining({ expectedMetadataRevision: 2 }));

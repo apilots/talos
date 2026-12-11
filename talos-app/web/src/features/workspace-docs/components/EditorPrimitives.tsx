@@ -1,3 +1,4 @@
+import { cn } from "@/shared/lib/cn";
 import { selectionClasses } from "@/shared/ui/controlStyles";
 import { useTranslation } from "react-i18next";
 
@@ -18,9 +19,10 @@ export function EditorModeSwitch({
     <div className="flex items-center gap-2 rounded-[var(--radius-control)] border border-border/70 bg-surface/50 p-1">
       <button
         className={[
-          "rounded-[var(--radius-control)] px-3 py-2 text-sm transition",
+          "rounded-[var(--radius-control)] px-2.5 py-1 text-xs transition",
           mode === "preview" ? selectionClasses.selected : selectionClasses.idle,
         ].join(" ")}
+        aria-pressed={mode === "preview"}
         onClick={() => setMode("preview")}
         type="button"
       >
@@ -28,9 +30,10 @@ export function EditorModeSwitch({
       </button>
       <button
         className={[
-          "rounded-[var(--radius-control)] px-3 py-2 text-sm transition",
+          "rounded-[var(--radius-control)] px-2.5 py-1 text-xs transition",
           mode === "edit" ? selectionClasses.selected : selectionClasses.idle,
         ].join(" ")}
+        aria-pressed={mode === "edit"}
         onClick={() => setMode("edit")}
         type="button"
       >
@@ -40,11 +43,11 @@ export function EditorModeSwitch({
   );
 }
 
-export function MarkdownPreview({ text, emptyText }: { text: string; emptyText: string }) {
+export function MarkdownPreview({ text, emptyText, className }: { text: string; emptyText: string; className?: string }) {
   return (
-    <div className="mt-4 rounded-[var(--radius-panel)] border border-border/70 bg-surface/35 p-5">
+    <div className={cn("mt-4 rounded-[var(--radius-panel)] border border-border/70 bg-surface/35 p-5", className)}>
       {text.trim() ? (
-        <MarkdownRenderer className="markdown-body prose prose-sm max-w-none" text={text} />
+        <MarkdownRenderer hideMetadata className="markdown-body prose prose-sm max-w-none" text={text} />
       ) : (
         <div className="text-sm text-muted">{emptyText}</div>
       )}

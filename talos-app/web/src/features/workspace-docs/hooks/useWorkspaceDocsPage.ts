@@ -65,11 +65,11 @@ export function useWorkspaceDocsPage() {
 
   const docLabels = useMemo<Record<WorkspaceDocKind, string>>(
     () => ({
-      soul: "SOUL.md",
-      identity: "IDENTITY.md",
-      user: "USER.md",
-      heartbeat: "HEARTBEAT.md",
-      memory: "MEMORY.md",
+      soul: "Soul",
+      identity: "Identity",
+      user: "User",
+      heartbeat: "Heartbeat",
+      memory: "Memory",
     }),
     [],
   );

@@ -93,7 +93,10 @@ lazy initialization conventions. Identity is created and edited through the exis
 with an optional agentId resolved to an effective Workspace by the Worker. Ordinary user
 and Agent documents share the same reader, writer, optimistic file version and prompt loader.
 There is no YAML instructions field or separate Kernel instruction injection.
-Agent details offer a read-only MEMORY.md Markdown preview; no editing or save control is shown. The bot conversation executes in its private Agent
+Agent details offer a read-only MEMORY.md Markdown preview; no editing or save control is shown.
+Document previews hide frontmatter and HTML comments without rewriting the source file.
+Identity editing previews the current draft through the shared document editor controls;
+display titles omit the filename extension. The bot conversation executes in its private Agent
 workspace without a project binding. Configuration/path owners derive the binding;
 Harness passes it through Provider to Kernel. Ordinary Talos conversations still
 keep their user-selected project cwd separate from their user workspace.
@@ -198,3 +201,7 @@ before pagination. It uses definition creation time for a bot without a Session.
 The sidebar shows the Computer name and activity time. Definition reads and saves
 return no activity projection. The Kernel is built in, so the editor can offer it
 on any available Computer. Planned ACP options remain disabled.
+
+Definition management and workspace previews depend on Computer reachability, not Agent
+execution availability. A disabled Agent remains editable, duplicable and deletable while
+its Computer is online.

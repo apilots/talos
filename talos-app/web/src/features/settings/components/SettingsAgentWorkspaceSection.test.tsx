@@ -31,11 +31,12 @@ vi.mock("@/features/chat", () => ({
   useConnectionKey: () => "settings-test-connection",
 }));
 
-vi.mock("@/features/workspace-docs", () => ({
+vi.mock("@/features/workspace-docs", async importOriginal => ({
+  ...await importOriginal<typeof import("@/features/workspace-docs")>(),
   formatWorkspaceDocDate: () => "May 06, 2026",
   useWorkspaceDocsPage: () => ({
     docKinds: ["memory"],
-    docLabels: { memory: "MEMORY.md" },
+    docLabels: { memory: "Memory" },
     selectedDocKind: "memory",
     setSelectedDocKind: vi.fn(),
     selectedDetail: {

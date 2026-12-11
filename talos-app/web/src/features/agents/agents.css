@@ -39,7 +39,7 @@
 
 .agent-computer-menu [data-radix-select-viewport]{padding:6px}.agent-computer-filter>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.agent-computer-filter>svg{flex-shrink:0}
 
-@media(max-width:700px){.agent-editor-dialog .agents-form-grid{grid-template-columns:1fr;gap:0}}
+@media(max-width:700px){.agent-editor-dialog .agents-form-grid{grid-template-columns:1fr;gap:0}.agent-editor-dialog .agent-field{margin-top:14px}.agent-profile-avatar{margin:10px 0 8px}}
 
 .agent-avatar-tabs button:disabled{opacity:.4;cursor:not-allowed}
 
