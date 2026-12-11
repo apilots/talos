@@ -41,7 +41,7 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
   const [id] = useState(() => duplicate || !value ? generateSessionId() : value.summary.agentRef.agentId);
   const [nodeId, setNodeId] = useState(value?.summary.agentRef.nodeId ?? initialNodeId ?? computers.localNode?.nodeId ?? "");
   const [name, setName] = useState(value ? duplicate ? t("copyName", { name: value.summary.name }) : value.summary.name : "");
-  const identityDoc = useWorkspaceDoc("identity", value?.summary.agentRef ?? {}, Boolean(value));
+  const identityDoc = useWorkspaceDoc("identity", value?.summary.agentRef ?? { nodeId, agentId: id }, Boolean(value));
   const [identity, setIdentity] = useState<string>();
   const identityContent = identity ?? identityDoc.data?.content ?? "";
   const [avatar, setAvatar] = useState(value?.summary.metadata?.avatar ?? defaultAgentAvatar);
