@@ -349,11 +349,11 @@ fn agent_management_preserves_public_identity_outside_product_scope() {
         ("agent/read", json!({"agentRef":agent_ref})),
         (
             "agent/create",
-            json!({"agentRef":agent_ref,"name":"Reviewer","enabled":true,"description":"","instructions":"","providerKind":"kernel","avatar":{"type":"preset","shape":"orbit","color":"blue"}}),
+            json!({"agentRef":agent_ref,"name":"Reviewer","enabled":true,"description":"","providerKind":"kernel","avatar":{"type":"preset","shape":"orbit","color":"blue"}}),
         ),
         (
             "agent/update",
-            json!({"agentRef":agent_ref,"expectedDefinitionRevision":1,"name":"Renamed","enabled":true,"description":"","instructions":"","avatar":{"type":"preset","shape":"orbit","color":"blue"}}),
+            json!({"agentRef":agent_ref,"expectedDefinitionRevision":1,"name":"Renamed","enabled":true,"description":"","avatar":{"type":"preset","shape":"orbit","color":"blue"}}),
         ),
         (
             "agent/delete",

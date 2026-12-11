@@ -877,11 +877,11 @@ async fn product_http_agent_management_uses_server_without_selected_product_scop
         ("agent/read", serde_json::json!({"agentRef":agent_ref})),
         (
             "agent/create",
-            serde_json::json!({"agentRef":agent_ref,"name":"Reviewer","enabled":true,"description":"","instructions":"","providerKind":"kernel","avatar":{"type":"preset","shape":"orbit","color":"blue"}}),
+            serde_json::json!({"agentRef":agent_ref,"name":"Reviewer","enabled":true,"description":"","providerKind":"kernel","avatar":{"type":"preset","shape":"orbit","color":"blue"}}),
         ),
         (
             "agent/update",
-            serde_json::json!({"agentRef":agent_ref,"expectedDefinitionRevision":1,"name":"Renamed","enabled":true,"description":"","instructions":"","avatar":{"type":"preset","shape":"orbit","color":"blue"}}),
+            serde_json::json!({"agentRef":agent_ref,"expectedDefinitionRevision":1,"name":"Renamed","enabled":true,"description":"","avatar":{"type":"preset","shape":"orbit","color":"blue"}}),
         ),
         (
             "agent/delete",
