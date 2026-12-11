@@ -234,7 +234,9 @@ async fn application_plugin_changes_and_config_reload_publish_after_commit() {
         .worker
         .as_ref()
         .unwrap()
-        .config_service()
+        .manager()
+        .config()
+        .unwrap()
         .reload_config(ConfigReloadRequest { node_id: None })
         .await
         .unwrap();

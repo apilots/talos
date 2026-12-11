@@ -106,7 +106,7 @@ impl crate::TalosWorker {
         }
         let adapter = build()
             .with_router(self.router.clone())
-            .with_execution_store(self.execution_store());
+            .with_execution_store(self.execution_store.clone());
         let auth = NodeAuth {
             node_id: node_id.into(),
             token: format!(

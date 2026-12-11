@@ -47,7 +47,7 @@ pub(crate) fn service(
         crate::workspace::MemoryService::validate_config(&candidate)?;
         let agent_plan = agents.prepare_config(candidate.clone())?;
         crate::create_llm_provider(&candidate)?;
-        let update = crate::prepare_mcp(
+        let update = crate::mcp::prepare(
             &mcp,
             &candidate.agent.kernel,
             plugins.mcp_servers()?.servers,

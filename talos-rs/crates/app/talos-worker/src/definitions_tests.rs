@@ -175,7 +175,9 @@ async fn definition_edits_are_retryable_and_reject_external_revision_changes() {
 
     let updates = worker.deployment_updates();
     worker
-        .config_service()
+        .manager()
+        .config()
+        .unwrap()
         .reload_config(Default::default())
         .await
         .unwrap();

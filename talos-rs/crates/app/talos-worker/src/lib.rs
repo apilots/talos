@@ -25,8 +25,9 @@ mod startup;
 pub mod workspace;
 use startup::WorkerStartup;
 
+#[cfg(feature = "test-support")]
 pub use mcp::prepare as prepare_mcp;
-pub use provider::create_llm_provider;
+pub(crate) use provider::create_llm_provider;
 pub use registration::RegisteredWorker;
 pub use rpc_host::WorkerRpcHost;
 pub use runtime::{TalosWorker, TalosWorkerResources};

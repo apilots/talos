@@ -16,7 +16,7 @@ use talos_tools::{
 };
 use talos_tools_sandbox::{SandboxRuntimePaths, ToolSandbox};
 
-use crate::{create_llm_provider, prepare_mcp};
+use crate::{create_llm_provider, mcp::prepare as prepare_mcp};
 
 #[derive(Clone)]
 pub struct TalosWorkerResources {
@@ -34,6 +34,7 @@ pub struct TalosWorker {
     pub(crate) router: crate::agent::AgentRouter,
     pub(crate) agents: crate::definitions::AgentDefinitions,
     config: Arc<RwLock<Config>>,
+    #[cfg(any(test, feature = "test-support"))]
     tool_registry: Arc<ToolRegistry>,
     plugin_manager: PluginManagerService,
     memory_service: MemoryService,
@@ -43,7 +44,7 @@ pub struct TalosWorker {
     mcp_credentials: McpCredentialStore,
     config_service: crate::config::ConfigService,
     background_tasks: Arc<talos_guard_task::GuardTasks>,
-    execution_store: Arc<talos_store::execution::WorkerExecutionStore>,
+    pub(crate) execution_store: Arc<talos_store::execution::WorkerExecutionStore>,
     worktrees: Arc<crate::workspace::WorkerWorktreeService>,
     pub(crate) execution_namespace: Arc<crate::startup::RuntimeLease>,
     pub(crate) execution_boundary: Arc<std::sync::Mutex<Option<crate::rpc_host::WorkerBoundary>>>,
@@ -289,6 +290,7 @@ impl TalosWorker {
             router,
             agents,
             config: active_config,
+            #[cfg(any(test, feature = "test-support"))]
             tool_registry,
             plugin_manager,
             memory_service,
@@ -300,15 +302,7 @@ impl TalosWorker {
         })
     }
 
-    /// The same node-local environment is used by embedded and network hosts.
-    pub fn memory_progress_store(
-        &self,
-    ) -> Arc<dyn talos_agent_provider_kernel::KernelMemoryProgressStore> {
-        Arc::new(crate::execution_history::WorkerExecutionHistory(
-            self.execution_store.clone(),
-        ))
-    }
-
+    #[cfg(any(test, feature = "test-support"))]
     pub fn execution_store(&self) -> Arc<talos_store::execution::WorkerExecutionStore> {
         self.execution_store.clone()
     }
@@ -337,18 +331,15 @@ impl TalosWorker {
         self.browser.clone()
     }
 
-    pub fn config_service(&self) -> crate::config::ConfigService {
-        self.config_service.clone()
-    }
-
     pub(crate) fn harnesses(&self) -> Vec<(String, Arc<dyn AgentHarness>)> {
         self.agents.harnesses()
     }
 
-    pub fn config(&self) -> Arc<RwLock<Config>> {
+    pub(crate) fn config(&self) -> Arc<RwLock<Config>> {
         self.config.clone()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn tool_registry(&self) -> Arc<ToolRegistry> {
         self.tool_registry.clone()
     }

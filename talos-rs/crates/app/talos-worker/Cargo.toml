@@ -6,6 +6,10 @@ authors.workspace = true
 license.workspace = true
 description = "Talos Agent execution runtime for embedded and standalone hosts"
 
+[features]
+# Runtime inspection used by cross-crate integration tests only.
+test-support = []
+
 [dependencies]
 http = "1"
 talos-file-preview.workspace = true

@@ -149,3 +149,44 @@ Configuration publication and shutdown must preserve existing ordering. Moving
 modules can create crate cycles or accidentally expose private implementation
 types. Resolve these by correcting ownership or extracting the specific shared
 model/capability, while retaining a single business implementation.
+
+## Public boundary audit
+
+The generic Harness resolves and validates upstream LLM selections against the
+Talos catalog. This is shared execution policy; Kernel accepts the resulting
+selection. It does not require another Provider model-resolution layer.
+
+| Entry | Production use and boundary |
+| --- | --- |
+| `TalosWorker::config` | Registered/RPC host assembly only; crate-private. |
+| `create_llm_provider` | Worker construction and configuration validation; crate-private. |
+| `memory_progress_store` | No callers; removed. Kernel retains its private implementation. |
+| `config_service` | Removed getter; configuration callers use `manager().config()`. |
+| `execution_store` / `tool_registry` | Cross-crate lifecycle/MCP regression inspection only; public only with the `test-support` feature. RPC wiring uses the Worker-owned store internally. |
+| `prepare_mcp` | Worker construction/reload internally; exported only with `test-support` for the credential-status regression. |
+| `browser` | Application/registered host backend selection and ordered resource shutdown; retained composition API. |
+| `plugin_manager` | Registered host authorization and ordered MCP shutdown; retained composition API. Business handlers use Manager/WorkerEnvironment. |
+
+`talos-base` enables `test-support` only as a development dependency. Production
+builds do not expose these inspection hooks. No separate test facade is added.
+
+AgentRouter owns the single callable index; AgentDefinitions retains preparation
+and publication state, not a second dispatch map. AgentRuntime has no execution
+forwarder. Harness services are used for binding, configuration/admission gates,
+workspace locking/preparation, terminal memory observation, title generation,
+resource-binding release and workspace memory access. These collaborators stay
+injected at assembly; they do not become another business layer.
+
+Manager and Workspace keep private state. The few crate-visible Workspace fields
+are written by Manager's assembly builders only, not by request handlers. MCP
+and plugin management share their existing transaction/publication owner. Neither
+case warrants a second container or an interface wrapping the same operations.
+
+Existing direct Provider fixtures and lifecycle/recovery tests remain: their
+assertions cover observable behavior. This audit adds no forwarding, naming or
+architecture-only tests.
+
+The Desktop resource-preview acceptance run exposed a concurrent SQLite lock
+upgrade during Worktree completion. The existing transaction now writes its
+receipt before reading retirement and publishing the binding. All three changes
+still commit or roll back together; no retry layer or extra state is introduced.
