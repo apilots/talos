@@ -37,6 +37,9 @@ impl CloudCall {
                 | talos_app_protocol::requests::ClientRequestParams::AgentUpdate(_)
                 | talos_app_protocol::requests::ClientRequestParams::AgentDelete(_)
         ) {
+            if actor.auth_disabled {
+                return Ok(None);
+            }
             return Ok(Some(Self {
                 method: Method::POST,
                 path: "/v1/app/request",
