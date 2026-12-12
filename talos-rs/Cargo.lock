@@ -6231,6 +6231,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "talos-agent-provider-claude"
+version = "0.1.21-SNAPSHOT"
+dependencies = [
+ "talos-agent-provider-acp",
+ "talos-error",
+]
+
+[[package]]
 name = "talos-agent-provider-codex"
 version = "0.1.21-SNAPSHOT"
 dependencies = [
@@ -7341,6 +7349,7 @@ dependencies = [
  "talos-agent-kernel",
  "talos-agent-provider-acp",
  "talos-agent-provider-antigravity",
+ "talos-agent-provider-claude",
  "talos-agent-provider-codex",
  "talos-agent-provider-kernel",
  "talos-agent-provider-pi",

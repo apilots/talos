@@ -148,7 +148,12 @@ impl ResourceBindings {
     }
 }
 
-#[cfg(any(feature = "acp-codex", feature = "acp-pi", feature = "acp-antigravity"))]
+#[cfg(any(
+    feature = "acp-codex",
+    feature = "acp-pi",
+    feature = "acp-antigravity",
+    feature = "acp-claude"
+))]
 impl ResourceBindings {
     pub(crate) fn file_resources(
         &self,

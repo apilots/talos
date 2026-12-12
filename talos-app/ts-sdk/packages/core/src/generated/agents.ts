@@ -4,7 +4,7 @@ import type { ModelSelection, TalosContentItem, TalosToolTaskStatus } from "./ap
 
 export type AgentRef = { nodeId: string, agentId: string, };
 
-export type AgentProviderKind = "kernel" | "codex" | "antigravity" | "pi";
+export type AgentProviderKind = "kernel" | "codex" | "antigravity" | "pi" | "claude";
 
 export type AgentProviderAvailability = { providerKind: AgentProviderKind, available: boolean, };
 

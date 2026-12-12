@@ -25,6 +25,7 @@ pub enum AgentProviderKind {
     Codex,
     Antigravity,
     Pi,
+    Claude,
 }
 
 /// Provider execution support on the selected Worker, independent of account state.

@@ -131,6 +131,7 @@ impl AgentDefinition {
             AgentProviderConfig::Kernel { .. } => talos_types::AgentProviderKind::Kernel,
             AgentProviderConfig::Codex { .. } => talos_types::AgentProviderKind::Codex,
             AgentProviderConfig::Antigravity { .. } => talos_types::AgentProviderKind::Antigravity,
+            AgentProviderConfig::Claude { .. } => talos_types::AgentProviderKind::Claude,
             AgentProviderConfig::Pi { .. } => talos_types::AgentProviderKind::Pi,
         }
     }

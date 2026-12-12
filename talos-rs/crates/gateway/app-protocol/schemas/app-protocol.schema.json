@@ -1448,7 +1448,8 @@
         "kernel",
         "codex",
         "antigravity",
-        "pi"
+        "pi",
+        "claude"
       ],
       "type": "string"
     },

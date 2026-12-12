@@ -9,7 +9,7 @@ WORKSPACE = Path(__file__).resolve().parents[1] / "talos-rs"
 SERVER_LIBRARIES = {"talos-control-plane", "talos-worker-runtime", "talos-relay-server"}
 PERSONAL_PRODUCTS = ("talos-worker", "talos-base", "talos-sdk-embedded", "talos-tui",
                      "app-server", "talos-worker-bin")
-ACP_VENDORS = ("codex", "antigravity", "pi")
+ACP_VENDORS = ("codex", "antigravity", "pi", "claude")
 ACP_PROVIDERS = {"talos-agent-provider-acp"} | {
     f"talos-agent-provider-{vendor}" for vendor in ACP_VENDORS
 }

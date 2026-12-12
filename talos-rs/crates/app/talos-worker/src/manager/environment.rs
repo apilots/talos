@@ -57,6 +57,7 @@ impl WorkerEnvironment for Manager {
                     AgentProviderKind::Codex,
                     AgentProviderKind::Antigravity,
                     AgentProviderKind::Pi,
+                    AgentProviderKind::Claude,
                 ]
                 .into_iter()
                 .map(|provider_kind| AgentProviderAvailability {

@@ -10,6 +10,7 @@ pub fn encode_agent_provider(value: AgentProviderKind) -> i32 {
         AgentProviderKind::Codex => 2,
         AgentProviderKind::Antigravity => 3,
         AgentProviderKind::Pi => 4,
+        AgentProviderKind::Claude => 5,
     }
 }
 pub fn decode_agent_provider(value: i32) -> TalosResult<AgentProviderKind> {
@@ -18,6 +19,7 @@ pub fn decode_agent_provider(value: i32) -> TalosResult<AgentProviderKind> {
         2 => Ok(AgentProviderKind::Codex),
         3 => Ok(AgentProviderKind::Antigravity),
         4 => Ok(AgentProviderKind::Pi),
+        5 => Ok(AgentProviderKind::Claude),
         _ => Err(invalid()),
     }
 }

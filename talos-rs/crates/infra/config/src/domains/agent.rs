@@ -111,6 +111,10 @@ pub enum AgentProviderConfig {
         #[serde(default)]
         launch: ExternalAgentLaunchConfig,
     },
+    Claude {
+        #[serde(default)]
+        launch: ExternalAgentLaunchConfig,
+    },
     Pi {
         #[serde(default)]
         launch: ExternalAgentLaunchConfig,

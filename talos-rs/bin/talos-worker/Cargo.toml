@@ -10,10 +10,11 @@ name = "talos-worker"
 path = "src/main.rs"
 
 [features]
-acp = ["acp-codex", "acp-antigravity", "acp-pi"]
+acp = ["acp-codex", "acp-antigravity", "acp-pi", "acp-claude"]
 acp-codex = ["talos-worker/acp-codex"]
 acp-antigravity = ["talos-worker/acp-antigravity"]
 acp-pi = ["talos-worker/acp-pi"]
+acp-claude = ["talos-worker/acp-claude"]
 
 [dependencies]
 talos-worker = { workspace = true }

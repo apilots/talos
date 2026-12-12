@@ -79,7 +79,12 @@ async fn omitted_provider_definitions_remain_manageable_without_rewriting_yaml()
     worker.shutdown().await.unwrap();
 }
 
-#[cfg(any(feature = "acp-codex", feature = "acp-antigravity", feature = "acp-pi"))]
+#[cfg(any(
+    feature = "acp-codex",
+    feature = "acp-antigravity",
+    feature = "acp-pi",
+    feature = "acp-claude"
+))]
 #[tokio::test]
 async fn external_definitions_share_worker_admission_and_keep_their_native_session() {
     use talos_agent_api::{AgentEventPayload, AgentMessageBlockContent, AgentUserContent};
@@ -115,6 +120,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
         ("codex", AgentProviderKind::Codex),
         ("antigravity", AgentProviderKind::Antigravity),
         ("pi", AgentProviderKind::Pi),
+        ("claude", AgentProviderKind::Claude),
     ];
     for (id, kind) in providers {
         if !provider_available(kind) {
@@ -145,6 +151,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
         match definition.provider.as_mut().unwrap() {
             AgentProviderConfig::Codex { launch: current }
             | AgentProviderConfig::Antigravity { launch: current }
+            | AgentProviderConfig::Claude { launch: current }
             | AgentProviderConfig::Pi { launch: current } => *current = launch,
             AgentProviderConfig::Kernel { .. } => panic!("expected external Provider"),
         }
@@ -327,6 +334,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
     match candidate.agent.agents[0].provider.as_mut().unwrap() {
         AgentProviderConfig::Codex { launch }
         | AgentProviderConfig::Antigravity { launch }
+        | AgentProviderConfig::Claude { launch }
         | AgentProviderConfig::Pi { launch } => launch.args.push("changed".into()),
         AgentProviderConfig::Kernel { .. } => panic!("expected external Provider"),
     }

@@ -20,7 +20,7 @@ vi.mock("./AgentAvatar", () => ({ AgentAvatar: () => null }));
 beforeEach(() => {
   api.agentProviders.list.mockResolvedValue({ data: [
     { providerKind: "kernel", available: true }, { providerKind: "codex", available: true },
-    { providerKind: "antigravity", available: false }, { providerKind: "pi", available: false },
+    { providerKind: "antigravity", available: false }, { providerKind: "pi", available: false }, { providerKind: "claude", available: false },
   ] });
   models.query.mockReturnValue({ data: undefined });
 });

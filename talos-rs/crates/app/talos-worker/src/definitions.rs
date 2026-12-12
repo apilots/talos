@@ -327,6 +327,9 @@ impl AgentDefinitions {
                     AgentProviderKind::Antigravity => Some(AgentProviderConfig::Antigravity {
                         launch: Default::default(),
                     }),
+                    AgentProviderKind::Claude => Some(AgentProviderConfig::Claude {
+                        launch: Default::default(),
+                    }),
                     AgentProviderKind::Pi => Some(AgentProviderConfig::Pi {
                         launch: Default::default(),
                     }),
@@ -477,6 +480,7 @@ pub(crate) fn provider_available(provider_kind: AgentProviderKind) -> bool {
         AgentProviderKind::Kernel => true,
         AgentProviderKind::Codex => cfg!(feature = "acp-codex"),
         AgentProviderKind::Antigravity => cfg!(feature = "acp-antigravity"),
+        AgentProviderKind::Claude => cfg!(feature = "acp-claude"),
         AgentProviderKind::Pi => cfg!(feature = "acp-pi"),
     }
 }

@@ -39,7 +39,12 @@ impl DefinitionFactory {
         };
         let kind = definition.provider_kind();
         let prepare_config = external_config_prepare(kind, launch.clone());
-        #[cfg(any(feature = "acp-codex", feature = "acp-antigravity", feature = "acp-pi"))]
+        #[cfg(any(
+            feature = "acp-codex",
+            feature = "acp-antigravity",
+            feature = "acp-pi",
+            feature = "acp-claude"
+        ))]
         if let Some(provider) = self.prepare_acp(config, kind, launch)? {
             return Ok(self.assemble(definition, provider, prepare_config));
         }
@@ -54,7 +59,12 @@ impl DefinitionFactory {
         })
     }
 
-    #[cfg(any(feature = "acp-codex", feature = "acp-antigravity", feature = "acp-pi"))]
+    #[cfg(any(
+        feature = "acp-codex",
+        feature = "acp-antigravity",
+        feature = "acp-pi",
+        feature = "acp-claude"
+    ))]
     fn prepare_acp(
         &self,
         config: &Config,
@@ -73,6 +83,8 @@ impl DefinitionFactory {
             }
             #[cfg(feature = "acp-pi")]
             AgentProviderKind::Pi => ("pi", talos_agent_provider_pi::create),
+            #[cfg(feature = "acp-claude")]
+            AgentProviderKind::Claude => ("claude", talos_agent_provider_claude::create),
             _ => return Ok(None),
         };
         if launch
@@ -269,6 +281,7 @@ fn external_launch(provider: &AgentProviderConfig) -> Option<&ExternalAgentLaunc
         AgentProviderConfig::Kernel { .. } => None,
         AgentProviderConfig::Codex { launch }
         | AgentProviderConfig::Antigravity { launch }
+        | AgentProviderConfig::Claude { launch }
         | AgentProviderConfig::Pi { launch } => Some(launch),
     }
 }
