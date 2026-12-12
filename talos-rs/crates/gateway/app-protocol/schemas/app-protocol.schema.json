@@ -5162,6 +5162,24 @@
           "properties": {
             "method": {
               "enum": [
+                "session/subagents"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SessionSubagentsRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "session/history"
               ],
               "type": "string"
@@ -14339,6 +14357,89 @@
       ],
       "type": "string"
     },
+    "SessionSubagent": {
+      "properties": {
+        "modelSelection": {
+          "$ref": "#/definitions/ModelSelection"
+        },
+        "status": {
+          "$ref": "#/definitions/SessionSubagentStatus"
+        },
+        "statusAt": {
+          "description": "Start of the current turn or settlement of the last turn, in Unix seconds.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "subagent": {
+          "$ref": "#/definitions/SubagentRef"
+        }
+      },
+      "required": [
+        "modelSelection",
+        "status",
+        "statusAt",
+        "subagent"
+      ],
+      "type": "object"
+    },
+    "SessionSubagentStatus": {
+      "enum": [
+        "running",
+        "waitingUserAction",
+        "cancelling",
+        "completed",
+        "failed",
+        "interrupted"
+      ],
+      "type": "string"
+    },
+    "SessionSubagentsRequest": {
+      "additionalProperties": false,
+      "description": "Read-only descendants of an authorized primary session.",
+      "properties": {
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SessionSubagentsResponse": {
+      "properties": {
+        "data": {
+          "items": {
+            "$ref": "#/definitions/SessionSubagent"
+          },
+          "type": "array"
+        },
+        "nextCursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "type": "object"
+    },
     "SessionUsage": {
       "description": "Session-owned usage combining cumulative token accounting with the latest context snapshot.",
       "properties": {
@@ -18010,6 +18111,9 @@
     "session_rebuild_view_response": {
       "$ref": "#/definitions/SessionRebuildViewResponse"
     },
+    "session_subagents_response": {
+      "$ref": "#/definitions/SessionSubagentsResponse"
+    },
     "start_turn_request": {
       "$ref": "#/definitions/StartTurnRequest"
     },
@@ -18162,6 +18266,7 @@
     "session_list_response",
     "session_loop",
     "session_rebuild_view_response",
+    "session_subagents_response",
     "start_turn_request",
     "start_turn_response",
     "submit_turn_input_request",

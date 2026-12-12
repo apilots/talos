@@ -17,6 +17,23 @@ use crate::{decode_tool_input, Tool, ToolContext, ToolOutputPayload};
 
 const MAX_COLLABORATION_RESULT_BYTES: usize = 32 * 1024;
 
+/// Expose routing metadata only. Provider configuration can contain private request data.
+pub(crate) fn describe_models(description: &mut String, models: Vec<talos_types::ModelInfo>) {
+    let choices = models
+        .into_iter()
+        .map(|model| {
+            serde_json::json!({
+                "provider": model.provider,
+                "id": model.model.id,
+                "name": model.model.name,
+                "efforts": model.selection_capabilities.reasoning_efforts,
+            })
+        })
+        .collect::<Vec<_>>();
+    description.push_str(" Configured models (provider, id, display name and allowed efforts): ");
+    description.push_str(&Value::Array(choices).to_string());
+}
+
 struct SpawnAgentTool;
 struct SendMessageTool;
 struct WaitAgentTool;
@@ -42,7 +59,7 @@ impl Tool for SpawnAgentTool {
     }
 
     fn description(&self) -> &str {
-        "Start one subagent for a bounded delegated task."
+        "Start one subagent for a bounded delegated task. Omit modelSelection to inherit the calling session's provider, model and reasoning effort. Only set it when the user explicitly requests a particular model or effort for this task. Use modelSelection.modelRef with the exact configured provider key and id. Set modelSelection.reasoningEffort only for a requested supported effort, otherwise omit it for the chosen model's default. If the requested model is missing or ambiguous, ask the user instead of substituting another model."
     }
 
     fn parameters_schema(&self) -> Option<Value> {
@@ -72,6 +89,7 @@ impl Tool for SpawnAgentTool {
                 caller: trusted_caller(&context)?,
                 task_name: input.task_name,
                 prompt: input.prompt,
+                model_selection: input.model_selection,
             })
             .await?;
         collaboration_payload(CollaborationToolResult::SpawnAgent(result))

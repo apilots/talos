@@ -634,20 +634,27 @@ impl SessionService {
         };
         let base_conf =
             SessionConfigOverridePolicy::single_model_selection_conf(&effective_selection);
-        let conf = params
+        let mut conf = params
             .conf
             .as_ref()
             .map(|patch_conf| SessionConfigOverridePolicy::merge_conf(&base_conf, patch_conf))
             .unwrap_or(base_conf);
         SessionConfigOverridePolicy::validate_conf(&conf)?;
-        let stored_selection = SessionConfigOverridePolicy::extract_model_selection(&conf)?
-            .unwrap_or(effective_selection);
-        self.model_info_for_selection(
-            &params.execution_node_id,
-            &params.user_id,
-            &stored_selection,
-        )
-        .await?;
+        let selection = conf.model_selection.get_or_insert(effective_selection);
+        let model = self
+            .model_info_for_selection(&params.execution_node_id, &params.user_id, selection)
+            .await?;
+        // Only an explicit child override gets the new model's default. Inherit the
+        // parent's selection exactly, including disabled reasoning, otherwise.
+        if matches!(tree_identity, SessionTreeIdentity::Subagent { .. })
+            && params
+                .conf
+                .is_some_and(|patch| patch.model_selection.is_some())
+            && selection.reasoning_effort.is_none()
+        {
+            selection.reasoning_effort = model.selection_capabilities.default_reasoning_effort;
+            selection.resolve_reasoning(&model)?;
+        }
         let now = chrono::Utc::now().timestamp_millis();
         let source = params.source;
         let record = SessionRecord {

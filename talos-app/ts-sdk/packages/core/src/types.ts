@@ -84,6 +84,8 @@ export type {
   RecoverTimelineRequest,
   SessionActiveTurnResponse,
   SessionActiveTurnChangedNotification,
+  SessionSubagentsRequest,
+  SessionSubagentsResponse,
   SessionHistoryRequest,
   SessionHistorySort,
   SessionHistoryResponse,

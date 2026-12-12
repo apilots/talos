@@ -505,10 +505,23 @@ async fn child_session_rejects_ordinary_external_access() {
         tree_root_session_id: "parent-1".to_string(),
         path: "/root/child_1".parse().unwrap(),
     };
-    let store = Arc::new(RecordingSessionStore::from_records(vec![child]));
+    let root = record_for("member-user", "parent-1", None, None);
+    let store = Arc::new(RecordingSessionStore::from_records(vec![child, root]));
     let access = recording_access_service(Arc::new(NoopAgentCoordinator), store).await;
     let actor = Actor::regular("member-user");
 
+    assert_eq!(
+        access
+            .load_history_session(&actor, "child-1")
+            .await
+            .unwrap()
+            .id,
+        "child-1"
+    );
+    assert!(access
+        .load_history_session(&Actor::regular("stranger"), "child-1")
+        .await
+        .is_err());
     assert!(access
         .load_session(&actor, "child-1")
         .await

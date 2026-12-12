@@ -20,6 +20,7 @@ export function useSessionQueryInvalidation(sessionId: string) {
             chatKeys.session(connectionKey, sessionId),
             sessionCheckoutKey(connectionKey, sessionId),
             chatKeys.activeTurn(connectionKey, sessionId),
+            chatKeys.subagents(connectionKey, sessionId),
           ].map((queryKey) => queryClient.invalidateQueries({ queryKey })));
         }
       } finally {

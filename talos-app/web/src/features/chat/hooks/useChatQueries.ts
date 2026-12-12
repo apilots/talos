@@ -101,10 +101,9 @@ export function useSessionQuery(sessionId: string, enabled = true, { includeAgen
   });
 }
 
-export function useActiveTurnQuery(sessionId: string, enabled = true) {
+export function useActiveTurnQuery(sessionId: string, enabled = true, computerId = sessionRouteComputer(sessionId)) {
   const observationConnected = useAppStore(state => state.streams[sessionId]?.observationConnected ?? false);
   const connectionKey = useConnectionKey();
-  const computerId = sessionRouteComputer(sessionId);
   return useQuery({
     queryKey: chatKeys.activeTurn(connectionKey, sessionId, computerId),
     queryFn: () => getActiveTurn(sessionId, computerId),

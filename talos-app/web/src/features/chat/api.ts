@@ -281,8 +281,9 @@ export async function subscribeTimelineEvents(
   signal?: AbortSignal,
   afterEventId?: string,
   options?: SessionEventStreamOptions,
+  computerId?: string,
 ) {
-  return (await getTalosClient({ sessionId, readOnly: true })).turns.events(
+  return (await getTalosClient(computerId ? { nodeId: computerId, readOnly: true } : { sessionId, readOnly: true })).turns.events(
     sessionId,
     afterEventId,
     onEvent,

@@ -24,6 +24,7 @@ export function useSessionTimelineEvents(
     onCompletedTurn?: (turn: SessionHistoryResponse["data"][number], eventId: string) => void;
     onNotice?: (event: import("@talos/sdk-browser").TimelineEvent) => void;
     onActiveTurnMetadata?: (snapshot: Pick<NonNullable<SessionActiveTurnResponse["activeTurn"]>, "identity" | "automationInput">) => boolean;
+    observerComputerId?: string;
     activeTurnState?: SessionActiveTurnResponse;
     history: SessionHistoryResponse | undefined;
     stableEventSeq: number;
@@ -31,6 +32,7 @@ export function useSessionTimelineEvents(
   },
 ) {
   const scope = useConnectionKey();
+  const computerId = historyOptions.observerComputerId;
   const stopSubscriptionRef = useRef<(() => void) | undefined>(undefined);
   const [retryGeneration, setRetryGeneration] = useState(0);
   const onTerminalTurnRef = useRef(onTerminalTurn);
@@ -46,6 +48,7 @@ export function useSessionTimelineEvents(
     if (!enabled) {
       return;
     }
+    const readCurrentTurn = () => computerId ? getActiveTurn(sessionId, computerId) : getActiveTurn(sessionId);
     let disposed = false;
     let controller = new AbortController();
     let reconnectTimer: number | undefined;
@@ -156,7 +159,7 @@ export function useSessionTimelineEvents(
                   await Promise.all([
                     // Definitions must not wait for the full running-Turn read.
                     onTerminalTurnRef.current?.(),
-                    getActiveTurn(sessionId).then(async (current) => {
+                    readCurrentTurn().then(async (current) => {
                       if (disposed || subscriptionController.signal.aborted || connectionScope(useAppStore.getState().connection) !== scope) return;
                       if (current.activeTurn) bindActiveMetadata(current.activeTurn);
                       // Replay may already have cached a terminal without its product provenance.
@@ -188,7 +191,7 @@ export function useSessionTimelineEvents(
                 void (async () => {
                   await Promise.all([
                     onTerminalTurnRef.current?.(),
-                    getActiveTurn(sessionId).then((current) => {
+                    readCurrentTurn().then((current) => {
                       if (disposed || subscriptionController.signal.aborted || connectionScope(useAppStore.getState().connection) !== scope) return;
                       if (current.activeTurn) bindActiveMetadata(current.activeTurn);
                     }),
@@ -197,6 +200,7 @@ export function useSessionTimelineEvents(
               },
               onMessageQueueChanged: (change) => queueRef.current?.onMessageQueueChanged(change),
             },
+            computerId,
           );
           throw new Error("Session event subscription closed.");
         } catch (caught: unknown) {
@@ -213,7 +217,7 @@ export function useSessionTimelineEvents(
           if (cursorExpired || lagged) {
             try {
               const [current, loadedHistory] = await Promise.all([
-                getActiveTurn(sessionId), historyOptionsRef.current.reloadHistory(),
+                readCurrentTurn(), historyOptionsRef.current.reloadHistory(),
               ]);
               if (disposed || subscriptionController.signal.aborted || connectionScope(useAppStore.getState().connection) !== scope) return;
               const history = await reconcileHistory(current, loadedHistory);
@@ -286,7 +290,7 @@ export function useSessionTimelineEvents(
       stopSubscription();
       if (stopSubscriptionRef.current === stopSubscription) stopSubscriptionRef.current = undefined;
     };
-  }, [scope, enabled, retryGeneration, sessionId]);
+  }, [scope, enabled, retryGeneration, sessionId, computerId]);
 
   return {
     retryTimeline: () => { stopSubscriptionRef.current?.(); setRetryGeneration((generation) => generation + 1); },

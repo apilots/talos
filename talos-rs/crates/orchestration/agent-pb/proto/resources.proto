@@ -35,7 +35,7 @@ message ResolveAttachmentsResponse {
 
 message AgentCaller { string session_id = 1; string turn_id = 2; string agent_id = 3; }
 message AgentTarget { oneof target { string direct_child_name = 1; string descendant_path = 2; } }
-message SpawnSubagentParams { AgentCaller caller = 1; string task_name = 2; string prompt = 3; }
+message SpawnSubagentParams { AgentCaller caller = 1; string task_name = 2; string prompt = 3; ModelSelection model_selection = 4; }
 message SpawnSubagentRequest { NodeAuth auth = 1; SpawnSubagentParams params = 2; CoordinatorCallContext caller = 3; }
 message SpawnSubagentResponse { oneof result { SubagentSpawnResult spawned = 1; Failure failure = 2; } }
 message SendSubagentMessageParams { AgentCaller caller = 1; AgentTarget target = 2; string message = 3; }

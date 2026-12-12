@@ -9,6 +9,8 @@ export const chatKeys = {
   sessions: (connectionKey: string) => [...chatKeys.all, connectionKey, "sessions"] as const,
   projects: (connectionKey: string) => [...chatKeys.all, connectionKey, "projects"] as const,
   session: sessionDetailKey,
+  subagents: (connectionKey: string, sessionId: string, computerId = sessionRouteComputer(sessionId)) =>
+    [...chatKeys.all, connectionKey, "subagents", sessionId, computerId] as const,
   activeTurn: (connectionKey: string, sessionId: string, computerId = sessionRouteComputer(sessionId)) =>
     [...chatKeys.all, connectionKey, "active-turn", sessionId, computerId] as const,
   sessionHistory: (connectionKey: string, sessionId: string, computerId = sessionRouteComputer(sessionId)) =>

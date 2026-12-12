@@ -7,6 +7,7 @@ async fn follow_up_reuses_the_child_agent_binding() {
     let child = services
         .subagents
         .spawn(SpawnSubagentRequest {
+            model_selection: None,
             caller: parent.clone(),
             task_name: "research".to_string(),
             prompt: "Review the patch".to_string(),
