@@ -29,6 +29,11 @@ pub struct ProtocolProvider {
 }
 
 impl ProtocolProvider {
+    pub fn with_http_retry(mut self, retry: talos_types::ProviderHttpRetry) -> Self {
+        self.clients = self.clients.with_http_retry(retry);
+        self
+    }
+
     pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
         self.clients = self.clients.with_upstream_request_id_logging(enabled);
         self
@@ -62,7 +67,7 @@ impl ProtocolProvider {
                 .iter()
                 .map(|model| (model.id.clone(), model.clone()))
                 .collect(),
-            clients,
+            clients: clients.with_http_retry(config.http_retry.clone()),
         })
     }
 

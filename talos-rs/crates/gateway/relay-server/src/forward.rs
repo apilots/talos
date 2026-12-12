@@ -189,7 +189,7 @@ impl RelayServer {
         });
         let head = tokio::select! {
             _=connection.cancel.cancelled()=>return Err(state::unavailable()),
-            result=tokio::time::timeout(Duration::from_secs(300),reply)=>result.map_err(|_|state::unavailable())?.map_err(|_|state::unavailable())??,
+            result=tokio::time::timeout(Duration::from_secs(u64::from(self.inner.policy.response_header_timeout_seconds)),reply)=>result.map_err(|_|state::unavailable())?.map_err(|_|state::unavailable())??,
         };
         let response_state = ResponseState {
             receiver,

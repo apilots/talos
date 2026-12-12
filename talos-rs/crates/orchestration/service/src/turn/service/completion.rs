@@ -28,7 +28,7 @@ impl TurnService {
                 .expect("loaded Session must have a model selection")
                 .model_ref
                 .clone(),
-            timezone: self.base_config.agent.kernel.timezone.clone(),
+            timezone: self.base_config.worker.agent.kernel.timezone.clone(),
         }
     }
 

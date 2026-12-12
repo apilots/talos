@@ -291,11 +291,11 @@ fn provider_model(id: &str) -> talos_config::ProviderModelConfig {
 
 fn config_with_model(provider: &str, model: &str) -> talos_types::TalosConfig {
     let mut config = talos_types::TalosConfig::default();
-    config.llm.provider = provider.to_string();
-    config.llm.model = model.to_string();
+    config.worker.llm.provider = provider.to_string();
+    config.worker.llm.model = model.to_string();
     let models = match provider {
-        "anthropic" => &mut config.llm.anthropic.models,
-        "openai" => &mut config.llm.openai.models,
+        "anthropic" => &mut config.worker.llm.anthropic.models,
+        "openai" => &mut config.worker.llm.openai.models,
         other => panic!("unsupported test provider {other}"),
     };
     models.push(provider_model(model));
@@ -417,8 +417,8 @@ async fn create_session_without_selection_uses_global_default() {
 #[tokio::test]
 async fn create_session_persists_configured_default_reasoning_effort() {
     let mut config = config_with_model("anthropic", "reasoning-model");
-    config.llm.anthropic.models[0].reasoning = true;
-    config.llm.anthropic.models[0].reasoning_effort = talos_config::ReasoningEffort::High;
+    config.worker.llm.anthropic.models[0].reasoning = true;
+    config.worker.llm.anthropic.models[0].reasoning_effort = talos_config::ReasoningEffort::High;
     let service = crate::test_support::session_service(
         Arc::new(MockSessionStore::new()),
         Arc::new(MockProjectStore::new()),
@@ -441,6 +441,7 @@ async fn create_session_persists_configured_default_reasoning_effort() {
 async fn create_session_resolves_configured_permission_mode() {
     let mut config = config_with_model("anthropic", "default-model");
     config
+        .worker
         .agent
         .kernel
         .tools
@@ -472,6 +473,7 @@ async fn create_session_resolves_configured_permission_mode() {
 async fn create_session_permission_override_wins_over_configured_default() {
     let mut config = config_with_model("anthropic", "default-model");
     config
+        .worker
         .agent
         .kernel
         .tools
@@ -537,7 +539,7 @@ async fn runtime_config_reload_changes_new_session_default_model() {
     };
 
     let mut reloaded_config = config_with_model("openai", "new-model");
-    reloaded_config.llm = llm;
+    reloaded_config.worker.llm = llm;
     *worker_config.write().unwrap() = reloaded_config.clone();
     let session = service
         .create_session(create_session_params(source(), "default", None))
@@ -556,9 +558,9 @@ async fn runtime_config_reload_changes_new_session_default_model() {
 #[tokio::test]
 async fn requested_session_model_wins_when_provider_is_unchanged() {
     let mut base_config = talos_types::TalosConfig::default();
-    base_config.llm.provider = "anthropic".to_string();
-    base_config.llm.model = "old-default".to_string();
-    base_config.llm.anthropic.models = vec![provider_model("old-default")];
+    base_config.worker.llm.provider = "anthropic".to_string();
+    base_config.worker.llm.model = "old-default".to_string();
+    base_config.worker.llm.anthropic.models = vec![provider_model("old-default")];
     let worker_config = Arc::new(std::sync::RwLock::new(base_config.clone()));
     let coordinator = crate::test_support::with_worker_environment(
         Arc::new(crate::test_support::NoopAgentCoordinator),
@@ -584,7 +586,7 @@ async fn requested_session_model_wins_when_provider_is_unchanged() {
     ];
 
     let mut reloaded_config = talos_types::TalosConfig::default();
-    reloaded_config.llm = llm;
+    reloaded_config.worker.llm = llm;
     *worker_config.write().unwrap() = reloaded_config.clone();
     let session = service
         .create_session(create_session_params(
@@ -610,7 +612,7 @@ async fn requested_session_model_wins_when_provider_is_unchanged() {
 #[tokio::test]
 async fn create_session_persists_one_model_selection_in_conf() {
     let mut base_config = config_with_model("anthropic", "default-model");
-    base_config.llm.openai.models = vec![provider_model("conf-model")];
+    base_config.worker.llm.openai.models = vec![provider_model("conf-model")];
     let store = Arc::new(RecordingSessionStore::default());
     let service = crate::test_support::session_service(
         store.clone(),
@@ -667,7 +669,7 @@ async fn existing_session_keeps_persisted_selection_when_default_changes() {
     };
     llm.anthropic.models = vec![provider_model("old-default"), provider_model("new-default")];
     let mut reloaded_config = config_with_model("anthropic", "new-default");
-    reloaded_config.llm = llm;
+    reloaded_config.worker.llm = llm;
     service.coordinator = crate::test_support::with_environment(
         Arc::new(crate::test_support::NoopAgentCoordinator),
         reloaded_config,
@@ -742,7 +744,7 @@ async fn create_session_preserves_required_default_workspace_binding() {
 #[tokio::test]
 async fn create_session_uses_a_non_default_configured_workspace_definition() {
     let mut config = config_with_model("anthropic", "claude-3-5-sonnet");
-    config.workspaces = talos_config::WorkspaceConfig {
+    config.worker.workspaces = talos_config::WorkspaceConfig {
         default_workspace_id: "team".to_string(),
         definitions: vec![talos_config::WorkspaceDefinition::new(
             "team",
@@ -884,7 +886,12 @@ async fn reset_clears_the_complete_session_history_summary() {
 #[tokio::test]
 async fn model_selection_change_preserves_usage() {
     let mut config = config_with_model("anthropic", "model-a");
-    config.llm.anthropic.models.push(provider_model("model-b"));
+    config
+        .worker
+        .llm
+        .anthropic
+        .models
+        .push(provider_model("model-b"));
     let store = Arc::new(RecordingSessionStore::default());
     let service = crate::test_support::session_service(
         store.clone(),

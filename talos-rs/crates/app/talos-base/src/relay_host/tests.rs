@@ -22,7 +22,10 @@ async fn outbound_host_dispatches_the_existing_router_and_streams_both_windows()
     talos_store::migration::run_migrations(storage.pool(), &migrations)
         .await
         .unwrap();
-    let nodes = AgentNodeService::new(Arc::new(DatabaseAgentNodeStore::new(&storage)));
+    let nodes = AgentNodeService::new(
+        Arc::new(DatabaseAgentNodeStore::new(&storage)),
+        std::num::NonZeroU32::new(90).unwrap(),
+    );
     let owner = Actor::regular("relay-host-owner");
     let now = chrono::Utc::now().timestamp();
     let created = nodes
@@ -55,7 +58,7 @@ async fn outbound_host_dispatches_the_existing_router_and_streams_both_windows()
         )
         .await
         .unwrap();
-    let relay = talos_relay_server::RelayServer::new(nodes.clone());
+    let relay = talos_relay_server::RelayServer::new(nodes.clone(), Default::default());
     let shutdown = CancellationToken::new();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
@@ -91,6 +94,7 @@ async fn outbound_host_dispatches_the_existing_router_and_streams_both_windows()
         "host".into(),
         leases,
         host_router,
+        Default::default(),
     );
     let payload = vec![b'x'; talos_app_protocol::relay::RELAY_CHUNK_BYTES * 12 + 19];
     let response = tokio::time::timeout(Duration::from_secs(10), async {

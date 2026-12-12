@@ -212,6 +212,7 @@ async fn open_test_application(database: &std::path::Path) -> TalosService {
     let worker = Arc::new(
         talos_store::execution::WorkerExecutionStore::open(
             &database.with_extension("worker.sqlite"),
+            &Default::default(),
         )
         .await
         .unwrap(),

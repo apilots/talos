@@ -65,6 +65,11 @@ pub struct OllamaProvider {
 }
 
 impl OllamaProvider {
+    pub fn with_http_retry(mut self, retry: talos_llm_provider::http::ProviderHttpRetry) -> Self {
+        self.clients = self.clients.with_http_retry(retry);
+        self
+    }
+
     pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
         self.clients = self.clients.with_upstream_request_id_logging(enabled);
         self

@@ -3,9 +3,12 @@ use super::*;
 #[tokio::test]
 async fn history_query_enforces_utf8_bytes_before_returning_message_bodies() {
     let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("history.sqlite"))
-        .await
-        .unwrap();
+    let store = WorkerExecutionStore::open(
+        &directory.path().join("history.sqlite"),
+        &Default::default(),
+    )
+    .await
+    .unwrap();
     admit(&store).await;
     let mut message = match command() {
         AgentExecutionCommand::Input { params } => params.input,
@@ -67,9 +70,10 @@ async fn history_query_enforces_utf8_bytes_before_returning_message_bodies() {
 #[tokio::test]
 async fn history_keeps_canonical_creation_order_when_messages_complete_out_of_order() {
     let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("order.sqlite"))
-        .await
-        .unwrap();
+    let store =
+        WorkerExecutionStore::open(&directory.path().join("order.sqlite"), &Default::default())
+            .await
+            .unwrap();
     admit(&store).await;
     let mut first = match command() {
         AgentExecutionCommand::Input { params } => params.input,
@@ -136,9 +140,12 @@ async fn history_result_window_retains_its_late_completed_invocation_without_cla
         AgentToolCall, AgentToolCallArguments, AgentToolResult,
     };
     let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("companions.sqlite"))
-        .await
-        .unwrap();
+    let store = WorkerExecutionStore::open(
+        &directory.path().join("companions.sqlite"),
+        &Default::default(),
+    )
+    .await
+    .unwrap();
     admit(&store).await;
     let mut call = match command() {
         AgentExecutionCommand::Input { params } => params.input,

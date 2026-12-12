@@ -65,7 +65,7 @@ impl DesktopApplication {
 
     async fn cloud(&self) -> TalosResult<&DesktopCloud> {
         self.cloud
-            .get_or_try_init(|| async { DesktopCloud::new(&self.config.cloud) })
+            .get_or_try_init(|| async { DesktopCloud::new(&self.config.common.cloud) })
             .await
     }
 
@@ -129,9 +129,9 @@ impl DesktopApplication {
         Ok(DesktopWorkerIdentityResponse {
             system_info: self.execution.system_info().clone(),
             node_id: Some(self.host.local_computer_id().await?),
-            control_plane_endpoint: Some(self.config.cloud.agent_base_url.clone()),
+            control_plane_endpoint: Some(self.config.common.cloud.agent_base_url.clone()),
             control_plane_trusted_ca_pem: crate::desktop_worker::control_plane_trusted_ca_pem(
-                &self.config.cloud,
+                &self.config.common.cloud,
             )?,
         })
     }
@@ -376,11 +376,11 @@ impl AppServerApplication for DesktopApplication {
             ))
         })?;
         let ca = talos_service::read_worker_trusted_ca(
-            self.config.cloud.agent_trusted_ca_file.as_deref(),
+            self.config.common.cloud.agent_trusted_ca_file.as_deref(),
         )
         .map_err(project_error)?;
         let mut client = talos_sdk::AppServerClient::connect_product_http(
-            &self.config.cloud.agent_base_url,
+            &self.config.common.cloud.agent_base_url,
             token,
             target,
             ca.as_deref(),

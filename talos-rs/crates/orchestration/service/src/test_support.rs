@@ -196,9 +196,12 @@ pub(crate) async fn with_environment(
 ) -> std::sync::Arc<dyn AgentCoordinator> {
     let directory = tempfile::tempdir().unwrap();
     let store = std::sync::Arc::new(
-        talos_store::execution::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-            .await
-            .unwrap(),
+        talos_store::execution::WorkerExecutionStore::open(
+            &directory.path().join("worker.sqlite"),
+            &Default::default(),
+        )
+        .await
+        .unwrap(),
     );
     std::sync::Arc::new(EnvironmentCoordinator {
         delegate,

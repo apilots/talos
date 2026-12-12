@@ -1,3 +1,7 @@
+#[path = "upgrade_ownership.rs"]
+mod ownership;
+pub(crate) use ownership::relocate_legacy_config;
+
 use serde_yaml::{Mapping, Value as YamlValue};
 use std::path::{Path, PathBuf};
 
@@ -9,6 +13,7 @@ use crate::loader::default_config_resource_path;
 use crate::{validate, Config, ReservedOutputPolicy, TalosPaths};
 
 const RESERVED_OUTPUT_POLICY_PATH: &[&str] = &[
+    "worker",
     "agent",
     "kernel",
     "prompt",
@@ -126,6 +131,8 @@ pub(crate) fn upgrade_default_config_from_template(
     template_path: &Path,
 ) -> TalosResult<ConfigUpgradeReport> {
     paths.ensure_base_dirs()?;
+    let store = crate::YamlConfigStore::new(paths.config_file.clone());
+    let _config_lock = talos_fs::std_fs().with_file_lock(&store.lock_path())?;
     EnvSecretStore::new(paths.env_file.clone()).ensure_file()?;
 
     if !template_path.is_file() {
@@ -168,12 +175,17 @@ pub(crate) fn upgrade_default_config_from_template(
     // Align keys before validating values: unknown legacy keys must not poison
     // validation, and new defaults must not be skipped by a valid-group shortcut.
     let mut normalize_report = NormalizeReport::default();
+    let mut migrated = original.clone();
+    for (source, destination) in relocate_legacy_config(&mut migrated)? {
+        normalize_report.removed_paths.push(source);
+        normalize_report.added_paths.push(destination);
+    }
     let mut candidate =
-        align_template_shape(&template, &original, &mut Vec::new(), &mut normalize_report)?;
+        align_template_shape(&template, &migrated, &mut Vec::new(), &mut normalize_report)?;
     // Optional control-plane groups have a null template, so shape alignment
     // cannot remove this retired Server-dialback setting.
     if candidate
-        .get_mut("agent_node")
+        .get_mut("server")
         .and_then(|node| node.get_mut("control_plane"))
         .and_then(YamlValue::as_mapping_mut)
         .and_then(|control| control.remove(YamlValue::String("trusted_node_ca_file".into())))
@@ -181,10 +193,10 @@ pub(crate) fn upgrade_default_config_from_template(
     {
         normalize_report
             .removed_paths
-            .push("agent_node.control_plane.trusted_node_ca_file".into());
+            .push("server.control_plane.trusted_node_ca_file".into());
     }
     let validation_template = build_validation_template(&template, &candidate, &runtime_env);
-    let normalized = normalize_value(
+    let mut normalized = normalize_value(
         &template,
         &candidate,
         &validation_template,
@@ -195,8 +207,8 @@ pub(crate) fn upgrade_default_config_from_template(
 
     // An invalid registration must be repaired explicitly. Defaulting it to
     // null loses the saved UUID and could make the host enroll a new Computer.
-    let runner_path = ["agent_node", "runner"];
-    if get_path(&original, &runner_path).is_some_and(|runner| !runner.is_null())
+    let runner_path = ["worker", "registration"];
+    if get_path(&migrated, &runner_path).is_some_and(|runner| !runner.is_null())
         && get_path(&normalized, &runner_path).is_none_or(YamlValue::is_null)
     {
         return Err(TalosError::new(
@@ -205,6 +217,7 @@ pub(crate) fn upgrade_default_config_from_template(
         ));
     }
 
+    materialize_defaults(&mut normalized, &mut normalize_report)?;
     validate_config_value(&normalized, &runtime_env).map_err(|err| {
         err.context(format!(
             "validate normalized config {}",
@@ -260,6 +273,74 @@ fn read_yaml_file(path: &Path) -> TalosResult<YamlValue> {
     })
 }
 
+// Serialize the unresolved typed value, never the environment-expanded runtime
+// config. Only absent fields are copied: user lists, enum variants, null policies
+// and secret placeholders remain authoritative, including inside dynamic maps.
+fn materialize_defaults(value: &mut YamlValue, report: &mut NormalizeReport) -> TalosResult<()> {
+    let config: Config = serde_yaml::from_value(value.clone()).map_err(|error| {
+        TalosError::internal_with_source(
+            "Inspect configuration defaults; technical details were withheld.",
+            error,
+        )
+    })?;
+    let mut defaults = serde_yaml::to_value(config).map_err(|error| {
+        TalosError::internal_with_source(
+            "Serialize configuration defaults; technical details were withheld.",
+            error,
+        )
+    })?;
+    for (section, field) in [("logging", "file"), ("storage", "connection_string")] {
+        if let Some(fields) = defaults[section].as_mapping_mut() {
+            fields.remove(YamlValue::String(field.into()));
+        }
+    }
+    if let Some(kernel) = defaults["worker"]["agent"]["kernel"].as_mapping_mut() {
+        kernel.remove(YamlValue::String("timezone".into()));
+    }
+    fill_missing_defaults(value, &defaults, "", report);
+    Ok(())
+}
+
+fn fill_missing_defaults(
+    value: &mut YamlValue,
+    defaults: &YamlValue,
+    path: &str,
+    report: &mut NormalizeReport,
+) {
+    match (value, defaults) {
+        (YamlValue::Mapping(saved), YamlValue::Mapping(fields)) => {
+            for (key, default) in fields {
+                let Some(name) = key.as_str() else { continue };
+                let next = if path.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{path}.{name}")
+                };
+                if let Some(value) = saved.get_mut(key) {
+                    fill_missing_defaults(value, default, &next, report);
+                } else {
+                    saved.insert(key.clone(), default.clone());
+                    report.added_paths.push(next);
+                }
+            }
+        }
+        (YamlValue::Sequence(saved), YamlValue::Sequence(items)) => {
+            // Typed deserialization can append the required official MCP source;
+            // the template's shipped model/account catalogs are never merged in.
+            for (index, default) in items.iter().enumerate() {
+                let next = format!("{path}[{index}]");
+                if let Some(value) = saved.get_mut(index) {
+                    fill_missing_defaults(value, default, &next, report);
+                } else {
+                    saved.push(default.clone());
+                    report.added_paths.push(next);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 fn build_validation_template(
     template: &YamlValue,
     original: &YamlValue,
@@ -268,12 +349,16 @@ fn build_validation_template(
     let mut validation_template = template.clone();
     // A central ingress depends on gateway authentication. Validate these
     // together so a valid identity is not rejected against empty defaults.
-    if let Some(nodes) = get_path(original, &["agent_node"]) {
+    if let Some(nodes) = get_path(original, &["server"]) {
         let mut candidate = template.clone();
-        let nodes_path = vec!["agent_node".to_string()];
-        let auth_path = vec!["gateway".to_string(), "auth".to_string()];
+        let nodes_path = vec!["server".to_string()];
+        let auth_path = vec![
+            "server".to_string(),
+            "gateway".to_string(),
+            "auth".to_string(),
+        ];
         if set_path(&mut candidate, &nodes_path, nodes.clone()).is_ok() {
-            if let Some(auth) = get_path(original, &["gateway", "auth"]) {
+            if let Some(auth) = get_path(original, &["server", "gateway", "auth"]) {
                 let _ = set_path(&mut candidate, &auth_path, auth.clone());
             }
             if validate_config_value(&candidate, runtime_env).is_ok() {
@@ -283,13 +368,21 @@ fn build_validation_template(
     }
     // Model references and their provider catalog must be validated together.
     // Otherwise a valid custom inner model is defaulted against the old catalog.
-    if let Some(llm) = get_path(original, &["llm"]) {
+    if let Some(llm) = get_path(original, &["worker", "llm"]) {
         let mut candidate = validation_template.clone();
-        let _ = set_path(&mut candidate, &["llm".to_string()], llm.clone());
-        if let Some(inner) = get_path(original, &["agent", "inner_model"]) {
+        let _ = set_path(
+            &mut candidate,
+            &["worker".to_string(), "llm".to_string()],
+            llm.clone(),
+        );
+        if let Some(inner) = get_path(original, &["worker", "agent", "inner_model"]) {
             let _ = set_path(
                 &mut candidate,
-                &["agent".to_string(), "inner_model".to_string()],
+                &[
+                    "worker".to_string(),
+                    "agent".to_string(),
+                    "inner_model".to_string(),
+                ],
                 inner.clone(),
             );
         }
@@ -355,7 +448,7 @@ fn align_template_shape(
     // A null transport means no selection, just like an omitted field. Only
     // an existing runner inherits the packaged YAML default; its identity and
     // explicit carrier stay untouched. Shared profiles keep runner: null.
-    if path == ["agent_node", "runner", "transport"].as_slice()
+    if path == ["worker", "registration", "transport"].as_slice()
         && original.is_null()
         && !template.is_null()
     {
@@ -413,7 +506,7 @@ fn align_template_shape(
         if let Some(key_name) = key.as_str() {
             path.push(key_name.to_string());
             // Older templates did not include the supported dynamic catalog.
-            if path == ["llm", "custom_providers"].as_slice() {
+            if path == ["worker", "llm", "custom_providers"].as_slice() {
                 aligned.insert(key.clone(), original_value.clone());
             } else {
                 report.removed_paths.push(format_path(path));
@@ -652,7 +745,7 @@ fn write_backup(config_path: &Path) -> TalosResult<PathBuf> {
 }
 
 fn is_dynamic_map_path(path: &[String]) -> bool {
-    path == ["llm", "custom_providers"].as_slice()
+    path == ["worker", "llm", "custom_providers"].as_slice()
         || path == ["storage", "files", "backends"].as_slice()
         || path == ["logging", "target_levels"].as_slice()
 }

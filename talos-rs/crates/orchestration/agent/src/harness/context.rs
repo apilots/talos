@@ -136,7 +136,7 @@ impl<P: AgentProvider> Harness<P> {
             return Ok(());
         };
         let config = binding.config.read().expect("Worker config lock poisoned");
-        let catalog = talos_types::resolve_model_catalog(&config.llm);
+        let catalog = talos_types::resolve_model_catalog(&config.worker.llm);
         context.model = catalog
             .into_iter()
             .find(|model| {

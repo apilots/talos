@@ -11,7 +11,7 @@ async fn delayed_notifications_and_reconnect_keep_the_latest_worker_definitions(
     let mut config = talos_config::Config::default()
         .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().into()));
     config.apply_derived_paths();
-    config.llm.anthropic.api_key = None;
+    config.worker.llm.anthropic.api_key = None;
     std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
     let mut value = serde_json::to_value(&config).unwrap();
     value["logging"].as_object_mut().unwrap().remove("file");

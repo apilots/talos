@@ -6,8 +6,8 @@ fn durable_definition_edits_preserve_comments_and_reject_stale_writers() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("talos.yaml");
     let prefix =
-        "# Keep header\nllm:\n  model: ${MODEL} # Keep placeholder\nagent:\n  name: Talos\n";
-    let suffix = "\n# Keep suffix\ngateway:\n  port: 8081\n";
+        "# Keep header\nworker:\n  agent:\n    name: Talos\n  llm:\n    model: ${MODEL} # Keep placeholder\n";
+    let suffix = "# Keep suffix\nserver:\n  gateway:\n    port: 8081\n";
     std::fs::write(&path, format!("{prefix}  agents: []\n{suffix}")).unwrap();
     let store = YamlConfigStore::new(path.clone());
     let definition = AgentDefinitionConfig {
@@ -63,7 +63,7 @@ fn durable_definition_edits_preserve_comments_and_reject_stale_writers() {
 fn edit_preserves_handwritten_agent_and_unmodified_fields_byte_for_byte() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("talos.yaml");
-    let initial = "# Worker config\nagent:\n  agents:\n    - id: manual\n      name: 'My agent' # My name\n      description: |- # My detailed instructions\n        Original\n        With lines\n    - id: second\n      name: \"Another agent\" # Second name\n";
+    let initial = "# Worker config\nworker:\n  agents:\n    - id: manual\n      name: 'My agent' # My name\n      description: |- # My detailed instructions\n        Original\n        With lines\n    - id: second\n      name: \"Another agent\" # Second name\n";
     std::fs::write(&path, initial).unwrap();
     let store = YamlConfigStore::new(path.clone());
     let previous = store.load_agent_definitions_raw().unwrap();

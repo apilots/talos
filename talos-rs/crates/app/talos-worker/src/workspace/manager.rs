@@ -57,7 +57,7 @@ impl Workspace {
             )
         })?;
         Ok(crate::workspace::SkillsService::new(
-            self.snapshot().agent.kernel.skills,
+            self.snapshot().worker.agent.kernel.skills,
             plugins.clone(),
         ))
     }
@@ -66,7 +66,7 @@ impl Workspace {
         let mut config = self.snapshot();
         if let Some(id) = &context.workspace_id {
             config.resolve_workspace(id, &context.user_id)?;
-            config.workspaces.default_workspace_id = id.clone();
+            config.worker.workspaces.default_workspace_id = id.clone();
         }
         Ok(config)
     }
@@ -86,7 +86,10 @@ impl Workspace {
             .clone()
     }
     fn fs(&self) -> FsService {
-        FsService::new(self.snapshot().fs.directory_picker, self.home.clone())
+        FsService::new(
+            self.snapshot().worker.fs.directory_picker,
+            self.home.clone(),
+        )
     }
 
     pub fn list_memory_files(
@@ -204,6 +207,7 @@ impl Workspace {
             Ok(WorkspaceInfoResponse {
                 workspace_id: workspace.workspace_id,
                 root_prefix: config
+                    .worker
                     .workspaces
                     .root_prefix(&config.talos_paths(), id)?
                     .to_string_lossy()

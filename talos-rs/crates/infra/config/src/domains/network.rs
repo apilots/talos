@@ -1,6 +1,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use talos_error::{TalosError, TalosResult};
 use ts_rs::TS;
 
 /// Gateway configuration
@@ -459,6 +460,38 @@ impl ProviderHttpTimeouts {
     }
 }
 
+/// Retry only eligible HTTP rejections; never retry an accepted response or transport failure.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct ProviderHttpRetry {
+    pub max_attempts: u32,
+    pub default_delay_seconds: u32,
+    pub max_delay_seconds: u32,
+}
+impl Default for ProviderHttpRetry {
+    fn default() -> Self {
+        Self {
+            max_attempts: 6,
+            default_delay_seconds: 5,
+            max_delay_seconds: 60,
+        }
+    }
+}
+impl ProviderHttpRetry {
+    pub fn validate(&self) -> TalosResult<()> {
+        if self.max_attempts == 0
+            || self.default_delay_seconds == 0
+            || self.max_delay_seconds < self.default_delay_seconds
+        {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "HTTP retry requires positive attempts/delay and maximum delay >= default.",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Provider config
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
 pub struct ProviderConfig {
@@ -470,6 +503,10 @@ pub struct ProviderConfig {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub http_timeouts: Option<ProviderHttpTimeouts>,
+
+    #[serde(default)]
+    #[ts(as = "Option<ProviderHttpRetry>", optional)]
+    pub http_retry: ProviderHttpRetry,
 
     /// API key
     #[serde(default)]

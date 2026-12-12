@@ -148,7 +148,14 @@ async def smoke(output, provider=None, product=None, baseten_model="zai-org/GLM-
                 result = await environment.exec(
                     "cd /installed-agent/talos && test ! -e model.json && test ! -e model.env && sha256sum arena-talos.yaml")
                 assert result.return_code == 0 and result.stdout.split()[0] == provenance["config_sha256"], result
-                assert provenance["config_sha256"] == sha256((ROOT / "conf/talos-bench.yaml").read_bytes()).hexdigest()
+                startup = output / "arena-startup.yaml"
+                await environment.download_file("/installed-agent/talos/arena-talos.yaml", startup)
+                assert provenance["config_sha256"] == sha256(startup.read_bytes()).hexdigest()
+                config = json.loads(startup.read_text())
+                execution = config["worker"] if "worker" in config else config
+                assert execution["memory"]["reflection_enabled"] is False
+                assert execution["agent"]["kernel"]["output"] == {"max_tokens": 131072, "upper_limit": 131072}
+                assert config["logging"]["upstream_request_id"] is False
                 summary = {"status": "passed", "controlled_model": True, "release": version, "evidence_dir": str(output),
                            "reasoning_effort": effort, "steps": len(trace["steps"]),
                            "context": context.model_dump(), "provenance": provenance}

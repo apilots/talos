@@ -32,7 +32,7 @@ impl Discovery {
             && (visited == 0 || Instant::now() < deadline)
             && !cancelled()
         {
-            let Some(definition) = config.workspaces.definitions.get(self.definition) else {
+            let Some(definition) = config.worker.workspaces.definitions.get(self.definition) else {
                 return (workspaces, errors, true);
             };
             if self.entries.is_none() {

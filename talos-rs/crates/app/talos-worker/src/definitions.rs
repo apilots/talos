@@ -36,7 +36,7 @@ impl AgentDefinitions {
         router: talos_agent::AgentRouter,
     ) -> TalosResult<Self> {
         let config = factory.config.read().expect("Worker config lock").clone();
-        let definitions = AgentDefinitionLoader::load(&config.agent)?
+        let definitions = AgentDefinitionLoader::load(&config.worker)?
             .into_iter()
             .map(|definition| factory.prepare(definition, &config))
             .collect::<TalosResult<Vec<_>>>()?;
@@ -155,7 +155,7 @@ impl AgentDefinitions {
             .read()
             .expect("Worker config lock")
             .clone();
-        candidate.agent.agents = candidate.resolve_agent_definitions(next)?;
+        candidate.worker.agents = candidate.resolve_agent_definitions(next)?;
         self.prepare_config(candidate)
     }
 
@@ -175,7 +175,7 @@ impl AgentDefinitions {
         candidate: talos_config::Config,
     ) -> TalosResult<ConfigReloadPlan> {
         let config = self.factory.config.clone();
-        let definitions = AgentDefinitionLoader::load(&candidate.agent)?;
+        let definitions = AgentDefinitionLoader::load(&candidate.worker)?;
         let mut current = self
             .definitions
             .read()

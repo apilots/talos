@@ -6,9 +6,9 @@ use tokio::{io::AsyncReadExt, net::TcpListener, sync::oneshot};
 async fn stdio_delivery_drain_then_runtime_shutdown_closes_the_worker_once() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "stdio-shutdown");
-    config.gateway.auth = false;
+    config.server.gateway.auth = false;
     config.storage.connection_string = ":memory:".into();
-    config.llm.anthropic.models = vec![provider_model(&config.llm.model)];
+    config.worker.llm.anthropic.models = vec![provider_model(&config.worker.llm.model)];
     let runtime = build_application_runtime_with_migration_dir(config, &test_migrations_dir())
         .await
         .unwrap();
@@ -46,11 +46,11 @@ async fn runtime_shutdown_stops_local_execution_before_draining_product_facts() 
     });
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "running-shutdown");
-    config.gateway.auth = false;
+    config.server.gateway.auth = false;
     config.storage.connection_string = ":memory:".into();
-    config.agent.kernel.plugins.sources.clear();
-    config.agent.kernel.plugins.roots.clear();
-    config.llm = serde_json::from_value(serde_json::json!({
+    config.worker.agent.kernel.plugins.sources.clear();
+    config.worker.agent.kernel.plugins.roots.clear();
+    config.worker.llm = serde_json::from_value(serde_json::json!({
         "provider":"shutdown-upstream","model":"blocked","custom_providers":{
             "shutdown-upstream":{"name":"Shutdown test","protocol":"chat","base_url":endpoint,"models":[{"id":"blocked"}]}
         }

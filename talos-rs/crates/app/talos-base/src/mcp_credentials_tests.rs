@@ -15,12 +15,12 @@ impl Drop for HttpPeer {
 async fn manual_http_credentials_are_private_replaceable_and_bound_to_their_owner() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "mcp-credentials");
-    config.gateway.auth = false;
+    config.server.gateway.auth = false;
     config.storage.connection_string = ":memory:".into();
-    config.llm.anthropic.models = vec![provider_model(&config.llm.model)];
-    config.llm.anthropic.api_key = None;
-    config.agent.kernel.plugins.sources.clear();
-    config.agent.kernel.plugins.roots.clear();
+    config.worker.llm.anthropic.models = vec![provider_model(&config.worker.llm.model)];
+    config.worker.llm.anthropic.api_key = None;
+    config.worker.agent.kernel.plugins.sources.clear();
+    config.worker.agent.kernel.plugins.roots.clear();
     super::mcp_tests::save(&config);
     fs::write(workspace.join("expected"), "first-private-value").unwrap();
     let _peer = HttpPeer(

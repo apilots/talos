@@ -15,13 +15,14 @@ use crate::error::{
     UpstreamError,
 };
 use talos_types::LlmProtocol;
-pub use talos_types::ProviderHttpTimeouts;
+pub use talos_types::{ProviderHttpRetry, ProviderHttpTimeouts};
 
 /// HTTP clients selected by response mode, independently of the model API dialect.
 pub struct ProviderHttpClients {
     response: Client,
     stream: Client,
     timeouts: ProviderHttpTimeouts,
+    retry: ProviderHttpRetry,
     log_upstream_request_id: bool,
 }
 
@@ -86,6 +87,7 @@ impl ProviderHttpClients {
             response,
             stream,
             timeouts: timeouts.clone(),
+            retry: ProviderHttpRetry::default(),
             log_upstream_request_id: true,
         })
     }
@@ -93,6 +95,11 @@ impl ProviderHttpClients {
     /// Apply the caller's diagnostic policy at client construction.
     pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
         self.log_upstream_request_id = enabled;
+        self
+    }
+
+    pub fn with_http_retry(mut self, retry: ProviderHttpRetry) -> Self {
+        self.retry = retry;
         self
     }
 
@@ -114,6 +121,7 @@ impl ProviderHttpClients {
             request: client.post(url).headers(headers).json(body),
             context,
             timeouts: &self.timeouts,
+            retry: &self.retry,
             log_upstream_request_id: self.log_upstream_request_id,
             quota_check: |_| false,
         }
@@ -134,13 +142,12 @@ pub struct ModelHttpRequest<'a> {
     request: RequestBuilder,
     context: ModelHttpContext<'a>,
     timeouts: &'a ProviderHttpTimeouts,
+    retry: &'a ProviderHttpRetry,
     log_upstream_request_id: bool,
     quota_check: fn(&Value) -> bool,
 }
 
 impl ModelHttpRequest<'_> {
-    const MAX_ATTEMPTS: u32 = 6;
-
     /// Let a native adapter identify quota in its own wire format.
     pub fn with_quota_check(mut self, check: fn(&Value) -> bool) -> Self {
         self.quota_check = check;
@@ -150,7 +157,8 @@ impl ModelHttpRequest<'_> {
     /// Send a model request. Replay transient 5xx or explicitly throttled 429
     /// rejections, never a transport failure or an accepted response.
     pub async fn send_accepted(mut self, label: &'static str) -> TalosResult<ModelHttpResponse> {
-        let max_attempts = Self::MAX_ATTEMPTS;
+        self.retry.validate()?;
+        let max_attempts = self.retry.max_attempts;
         let mut attempt = 1;
         loop {
             let next = if attempt < max_attempts {
@@ -222,7 +230,9 @@ impl ModelHttpRequest<'_> {
                 });
             }
 
-            let eligible_delay = next.as_ref().and_then(|_| retry_after(&response));
+            let eligible_delay = next
+                .as_ref()
+                .and_then(|_| retry_after(&response, self.retry));
             let retry_5xx = matches!(status, 500 | 502..=504 | 529) && eligible_delay.is_some();
             // A transient server rejection can be replayed without waiting for
             // the error page. Read only to classify a 429 or report a final error.
@@ -275,11 +285,11 @@ impl ModelHttpRequest<'_> {
     }
 }
 
-fn retry_after(response: &Response) -> Option<Duration> {
-    const DEFAULT_DELAY: Duration = Duration::from_secs(5);
-    const MAX_DELAY: Duration = Duration::from_secs(60);
+fn retry_after(response: &Response, retry: &ProviderHttpRetry) -> Option<Duration> {
+    let default_delay = Duration::from_secs(u64::from(retry.default_delay_seconds));
+    let max_delay = Duration::from_secs(u64::from(retry.max_delay_seconds));
     match response.headers().get(reqwest::header::RETRY_AFTER) {
-        None => Some(DEFAULT_DELAY),
+        None => Some(default_delay),
         Some(value) => {
             let value = value.to_str().ok()?;
             let delay = match value.parse::<u64>() {
@@ -290,7 +300,7 @@ fn retry_after(response: &Response) -> Option<Duration> {
                     .unwrap_or_default(),
             }
             .max(Duration::from_millis(100));
-            (delay <= MAX_DELAY).then_some(delay)
+            (delay <= max_delay).then_some(delay)
         }
     }
 }

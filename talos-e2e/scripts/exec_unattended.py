@@ -187,11 +187,11 @@ def exercise(root, work, report):
         server.release_holder = threading.Event()
         prepare(root / "conf/talos-dev.yaml", config, server.server_port, work / "plan.tsv")
         settings = yaml.safe_load(config.read_text())
-        settings["gateway"]["auth"] = False
-        settings["llm"]["custom_providers"][PROVIDER]["http_timeouts"].update(
+        settings["server"]["gateway"]["auth"] = False
+        settings["worker"]["llm"]["custom_providers"][PROVIDER]["http_timeouts"].update(
             response_secs=40, stream_idle_secs=40, stream_total_secs=45)
-        settings["agent"]["kernel"]["tools"]["sandbox_policy"]["user_permission_mode"] = "ask_for_approval"
-        settings["agent"]["kernel"]["plugins"]["sources"] = []
+        settings["worker"]["agent"]["kernel"]["tools"]["sandbox_policy"]["user_permission_mode"] = "ask_for_approval"
+        settings["worker"]["agent"]["kernel"]["plugins"]["sources"] = []
         config.write_text(yaml.safe_dump(settings))
         original = config.read_bytes()
         environment = dict(os.environ, TALOS_HOME=str(home), TALOS_CONFIG=str(config),

@@ -400,8 +400,8 @@ impl WorkerEnvironment for Manager {
             actor(&context)?;
             let config = self.snapshot();
             Ok(ModelListResponse {
-                models: resolve_model_catalog(&config.llm),
-                default_model_selection: resolve_default_model_selection(&config.llm)?,
+                models: resolve_model_catalog(&config.worker.llm),
+                default_model_selection: resolve_default_model_selection(&config.worker.llm)?,
             })
         })
     }

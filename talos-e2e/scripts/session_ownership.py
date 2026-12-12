@@ -204,7 +204,7 @@ async def exercise(binary, env, fixture):
                     detail, = error.args
                     assert detail['code'] == 'sessionHeld', detail
                     owner = detail['localization']
-                    assert (owner['sessionId'], owner['ownerKind'], owner['pid']) == (a, 'server', first_process.pid), owner
+                    assert (owner["sessionId"], owner["ownerKind"], owner["pid"]) == (a, 'server', first_process.pid), owner
                 else:
                     raise AssertionError(f'competing {method} admitted')
             assert not (await two('messageQueue/list', {'sessionId': a}))['messages']
@@ -259,8 +259,8 @@ def main():
         path = home / 'talos.yaml'
         prepare(ROOT / 'conf/talos-dev.yaml', path, fixture.server_port)
         config = yaml.safe_load(path.read_text())
-        config['agent']['kernel']['plugins']['sources'] = []
-        config['llm']['custom_providers'][PROVIDER]['http_timeouts']['response_secs'] = 5 * TIMEOUT
+        config["worker"]["agent"]["kernel"]["plugins"]["sources"] = []
+        config["worker"]["llm"]["custom_providers"][PROVIDER]['http_timeouts']['response_secs'] = 5 * TIMEOUT
         path.write_text(yaml.safe_dump(config))
         env = {'HOME': directory, 'TALOS_HOME': directory, 'PATH': os.defpath,
                'TALOS_RESOURCE_DIR': str(ROOT), 'TALOS_CONFIG': str(path)}

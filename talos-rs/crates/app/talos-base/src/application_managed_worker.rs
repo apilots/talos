@@ -15,7 +15,7 @@ pub(crate) async fn configure(
     nodes: &AgentNodeService,
     auth: Arc<dyn talos_auth::AuthService>,
 ) -> TalosResult<Option<(AgentNodeService, FileLock)>> {
-    let Some(runtime) = &config.talos.worker.runtime else {
+    let Some(runtime) = &config.server.managed_workers else {
         return Ok(None);
     };
     let lock = talos_fs::std_fs()
@@ -41,7 +41,7 @@ pub(crate) async fn configure(
         backend,
         auth,
         runtime.clone(),
-        config.talos.server.runtime.clone(),
+        config.server.runtime.clone(),
         trusted_ca,
     )?;
     Ok(Some((nodes.clone(), lock)))

@@ -3,7 +3,9 @@ use super::*;
 async fn title_result_replays_after_restart_and_rejects_other_scope_or_generation() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("worker.sqlite");
-    let store = WorkerExecutionStore::open(&path).await.unwrap();
+    let store = WorkerExecutionStore::open(&path, &Default::default())
+        .await
+        .unwrap();
     admit(&store).await;
     let params = agent_protocol::AgentSessionTitleParams {
         mode: agent_protocol::AgentSessionTitleMode::Generate,
@@ -119,7 +121,9 @@ async fn title_result_replays_after_restart_and_rejects_other_scope_or_generatio
         save.await.unwrap();
     }
     store.pool.close().await;
-    let store = WorkerExecutionStore::open(&path).await.unwrap();
+    let store = WorkerExecutionStore::open(&path, &Default::default())
+        .await
+        .unwrap();
     assert_eq!(
         store.read_session_title(&params).await.unwrap(),
         Some(result)

@@ -45,9 +45,12 @@ async fn exercise_resume(attachment_available: bool) {
     let provider = KernelAgentProvider::new(params).unwrap();
 
     let journal = Arc::new(
-        talos_store::execution::WorkerExecutionStore::open(&root.join("execution.sqlite"))
-            .await
-            .unwrap(),
+        talos_store::execution::WorkerExecutionStore::open(
+            &root.join("execution.sqlite"),
+            &Default::default(),
+        )
+        .await
+        .unwrap(),
     );
     let checkpoint = persist_first_question(root, &context, store.as_ref(), journal.as_ref()).await;
     let mut reducer = AgentEventReducer::from_checkpoint(identity, checkpoint.clone()).unwrap();

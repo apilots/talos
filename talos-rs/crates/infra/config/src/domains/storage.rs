@@ -41,13 +41,44 @@ pub struct StorageBackendConfig {
     #[serde(default = "default_storage_connection_string")]
     pub connection_string: String,
 
-    /// Connection pool size.
+    /// Product/management database pool size; Worker execution has a separate pool.
     #[serde(default = "default_storage_max_connections")]
     pub max_connections: u32,
+
+    /// Independent local Worker execution database policy.
+    #[serde(default)]
+    pub worker_execution: WorkerExecutionStorageConfig,
 
     /// User file object storage configuration.
     #[serde(default)]
     pub files: FileStorageConfig,
+}
+
+/// Local execution SQLite policy; paths and ownership remain derived by Worker startup.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct WorkerExecutionStorageConfig {
+    pub max_connections: u32,
+    pub busy_timeout_seconds: u32,
+}
+impl Default for WorkerExecutionStorageConfig {
+    fn default() -> Self {
+        Self {
+            max_connections: 4,
+            busy_timeout_seconds: 10,
+        }
+    }
+}
+impl WorkerExecutionStorageConfig {
+    pub fn validate(&self) -> TalosResult<()> {
+        if self.max_connections == 0 || self.busy_timeout_seconds == 0 {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "storage.worker_execution requires positive pool size and busy timeout.",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Selects the configured OpenDAL backend used for file objects.
@@ -384,6 +415,7 @@ impl Default for StorageBackendConfig {
             database_type: default_storage_database_type(),
             connection_string: default_storage_connection_string(),
             max_connections: default_storage_max_connections(),
+            worker_execution: Default::default(),
             files: FileStorageConfig::default(),
         }
     }

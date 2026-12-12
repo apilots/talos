@@ -1,5 +1,5 @@
 use super::{parse_yaml_root, YamlConfigStore};
-use crate::{AgentNodeConfig, AgentNodeRunnerConfig};
+use crate::AgentNodeRunnerConfig;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_fs::{FilePermissions, FileSystem, WriteOptions};
 
@@ -19,8 +19,7 @@ impl YamlConfigStore {
     pub fn mark_registration_removed(&self, node_id: &str, owner: &str) -> TalosResult<()> {
         let _lock = talos_fs::std_fs().with_file_lock(&self.lock_path())?;
         if self
-            .load_agent_node()?
-            .runner
+            .load_worker_registration()?
             .as_ref()
             .is_none_or(|runner| runner.node_id != node_id)
         {
@@ -45,9 +44,10 @@ impl YamlConfigStore {
             ));
         }
         let mut root = parse_yaml_root(&self.read_config_text()?)?;
-        let mut nodes: AgentNodeConfig = decode_section(&root, "agent_node")?;
-        let previous = nodes.runner.take();
-        set_section(&mut root, "agent_node", &nodes)?;
+        let mut registration: Option<AgentNodeRunnerConfig> =
+            decode_section(&root, "worker.registration")?;
+        let previous = registration.take();
+        set_section(&mut root, "worker.registration", &registration)?;
         self.write_host_root(&root)?;
         if let Some(previous) = previous {
             talos_fs::std_fs().remove_file(&previous.credential_file)?;
@@ -61,9 +61,9 @@ impl YamlConfigStore {
         Ok(self.load_worker_state()?.enrollment_pending)
     }
 
-    pub fn load_agent_node(&self) -> TalosResult<AgentNodeConfig> {
+    pub fn load_worker_registration(&self) -> TalosResult<Option<AgentNodeRunnerConfig>> {
         let root = parse_yaml_root(&self.read_config_text()?)?;
-        decode_section(&root, "agent_node")
+        decode_section(&root, "worker.registration")
     }
 
     /// Persist the uncertain-outcome barrier before a non-idempotent CreateNode call.
@@ -71,8 +71,9 @@ impl YamlConfigStore {
     pub fn begin_node_enrollment(&self, expected_node_id: Option<&str>) -> TalosResult<()> {
         let _lock = talos_fs::std_fs().with_file_lock(&self.lock_path())?;
         let root = parse_yaml_root(&self.read_config_text()?)?;
-        let nodes: AgentNodeConfig = decode_section(&root, "agent_node")?;
-        if nodes.runner.as_ref().map(|runner| runner.node_id.as_str()) != expected_node_id {
+        let registration: Option<AgentNodeRunnerConfig> =
+            decode_section(&root, "worker.registration")?;
+        if registration.as_ref().map(|runner| runner.node_id.as_str()) != expected_node_id {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "Worker identity changed during enrollment",
@@ -90,8 +91,9 @@ impl YamlConfigStore {
     pub fn cancel_node_creation(&self) -> TalosResult<()> {
         let _lock = talos_fs::std_fs().with_file_lock(&self.lock_path())?;
         let root = parse_yaml_root(&self.read_config_text()?)?;
-        let nodes: AgentNodeConfig = decode_section(&root, "agent_node")?;
-        if nodes.runner.is_some() {
+        let registration: Option<AgentNodeRunnerConfig> =
+            decode_section(&root, "worker.registration")?;
+        if registration.is_some() {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "Worker identity already exists",
@@ -139,8 +141,9 @@ impl YamlConfigStore {
         }
         let _lock = talos_fs::std_fs().with_file_lock(&self.lock_path())?;
         let mut root = parse_yaml_root(&self.read_config_text()?)?;
-        let mut nodes: AgentNodeConfig = decode_section(&root, "agent_node")?;
-        if nodes.runner.as_ref().is_some_and(|saved| {
+        let mut registration: Option<AgentNodeRunnerConfig> =
+            decode_section(&root, "worker.registration")?;
+        if registration.as_ref().is_some_and(|saved| {
             saved.node_id != runner.node_id
                 || saved.control_plane_endpoint != runner.control_plane_endpoint
         }) {
@@ -149,10 +152,10 @@ impl YamlConfigStore {
                 "Saved worker identity belongs to another computer or control plane",
             ));
         }
-        nodes.runner = Some(runner.clone());
+        registration = Some(runner.clone());
         let _worker_lock = talos_fs::std_fs().with_file_lock(&self.worker_lock_path())?;
         self.save_worker_pending()?;
-        set_section(&mut root, "agent_node", &nodes)?;
+        set_section(&mut root, "worker.registration", &registration)?;
         self.write_host_root(&root)?;
         talos_fs::std_fs().write_file_with(
             &runner.credential_file,
@@ -179,8 +182,7 @@ impl YamlConfigStore {
         let _lock = talos_fs::std_fs().with_file_lock(&self.lock_path())?;
         self.load_worker_state()?;
         let Some(runner) = self
-            .load_agent_node()?
-            .runner
+            .load_worker_registration()?
             .filter(|runner| runner.node_id == node_id)
         else {
             return Ok(());
@@ -239,7 +241,8 @@ fn decode_section<T: serde::de::DeserializeOwned + Default>(
     root: &serde_yaml::Value,
     key: &str,
 ) -> TalosResult<T> {
-    root.get(key)
+    key.split('.')
+        .try_fold(root, |value, part| value.get(part))
         .filter(|value| !value.is_null())
         .map(|value| {
             serde_yaml::from_value(value.clone()).map_err(|error| {
@@ -264,7 +267,18 @@ fn set_section<T: serde::Serialize>(
             error,
         )
     })?;
-    super::replace_top_level_section(root, key, value)
+    let mut parts = key.split('.').peekable();
+    let mut map = root
+        .as_mapping_mut()
+        .ok_or_else(|| TalosError::internal("Config root is not a mapping."))?;
+    while let Some(part) = parts.next() {
+        if parts.peek().is_none() {
+            map.insert(part.into(), value);
+            return Ok(());
+        }
+        map = super::nested_mapping(map, part)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

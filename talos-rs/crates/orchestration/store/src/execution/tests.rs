@@ -8,6 +8,12 @@ use talos_agent_api::{
     AgentRunMetrics, AgentTurnRef, AgentTurnStarted,
 };
 
+async fn open_store(path: &Path) -> WorkerExecutionStore {
+    WorkerExecutionStore::open(path, &Default::default())
+        .await
+        .unwrap()
+}
+
 fn session() -> AgentSessionContext {
     AgentSessionContext {
         definition: None,
@@ -71,9 +77,7 @@ async fn admit(store: &WorkerExecutionStore) {
 #[tokio::test]
 async fn interrupted_turn_uses_the_worker_binding_for_a_remote_history_request() {
     let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-        .await
-        .unwrap();
+    let store = open_store(&directory.path().join("worker.sqlite")).await;
     admit(&store).await;
     let mut request = session();
     request.workspace.root.clear();
@@ -93,10 +97,10 @@ async fn interrupted_turn_uses_the_worker_binding_for_a_remote_history_request()
 async fn execution_replays_durable_records_after_restart() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("execution.sqlite");
-    let store = WorkerExecutionStore::open(&path).await.unwrap();
+    let store = open_store(&path).await;
     admit(&store).await;
     store.pool.close().await;
-    let reopened = WorkerExecutionStore::open(&path).await.unwrap();
+    let reopened = open_store(&path).await;
     let result = reopened
         .read_events(AgentSessionEventsParams {
             session: session(),
@@ -119,9 +123,7 @@ async fn execution_replays_durable_records_after_restart() {
 #[tokio::test]
 async fn retiring_an_already_cleared_source_preserves_its_generation_and_fence() {
     let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-        .await
-        .unwrap();
+    let store = open_store(&directory.path().join("worker.sqlite")).await;
     admit(&store).await;
     store
         .append(
@@ -165,9 +167,7 @@ async fn retiring_an_already_cleared_source_preserves_its_generation_and_fence()
 #[tokio::test]
 async fn clearing_cannot_reopen_a_retired_source() {
     let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-        .await
-        .unwrap();
+    let store = open_store(&directory.path().join("worker.sqlite")).await;
     store.retire(&session()).await.unwrap();
     assert!(store
         .clear(&session(), 0)
@@ -203,9 +203,7 @@ async fn clearing_cannot_reopen_a_retired_source() {
 #[tokio::test]
 async fn cursor_and_binding_cannot_read_another_user_or_generation() {
     let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("execution.sqlite"))
-        .await
-        .unwrap();
+    let store = open_store(&directory.path().join("execution.sqlite")).await;
     admit(&store).await;
     let mut other = session();
     other.workspace.user_id = "bob".into();
@@ -232,9 +230,7 @@ async fn cursor_and_binding_cannot_read_another_user_or_generation() {
 #[tokio::test]
 async fn idempotent_input_rejects_changed_payload_without_writing_more_events() {
     let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("execution.sqlite"))
-        .await
-        .unwrap();
+    let store = open_store(&directory.path().join("execution.sqlite")).await;
     admit(&store).await;
     assert!(store
         .admission(
@@ -267,9 +263,7 @@ async fn idempotent_input_rejects_changed_payload_without_writing_more_events() 
 #[tokio::test]
 async fn oversized_fact_rolls_back_and_memory_progress_advances_atomically() {
     let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-        .await
-        .unwrap();
+    let store = open_store(&directory.path().join("worker.sqlite")).await;
     admit(&store).await;
     let mut huge = match command() {
         AgentExecutionCommand::Input { params } => params.input,
@@ -312,9 +306,7 @@ async fn oversized_fact_rolls_back_and_memory_progress_advances_atomically() {
 #[tokio::test]
 async fn replay_paginates_without_skipping_global_offsets_or_repeating_facts() {
     let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-        .await
-        .unwrap();
+    let store = open_store(&directory.path().join("worker.sqlite")).await;
     admit(&store).await;
     for sequence in 2..7 {
         store
@@ -415,9 +407,7 @@ fn history_supplement() -> (
 async fn sealed_capture_keeps_clock_metadata_and_pages_source_payload_without_product_history() {
     use talos_agent_api::trajectory::TrajectoryPayload;
     let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-        .await
-        .unwrap();
+    let store = open_store(&directory.path().join("worker.sqlite")).await;
     admit(&store).await;
     let (mut supplement, payload) = history_supplement();
     store.append_supplement(supplement.clone()).await.unwrap();
@@ -516,9 +506,7 @@ async fn sealed_capture_keeps_clock_metadata_and_pages_source_payload_without_pr
 #[tokio::test]
 async fn replay_of_more_than_four_mib_keeps_each_fact_and_page_within_wire_budgets() {
     let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-        .await
-        .unwrap();
+    let store = open_store(&directory.path().join("worker.sqlite")).await;
     admit(&store).await;
     for sequence in 2..20 {
         let message = AgentMessage {
@@ -589,9 +577,7 @@ async fn replay_of_more_than_four_mib_keeps_each_fact_and_page_within_wire_budge
 #[tokio::test]
 async fn overflowing_message_snapshot_keeps_last_safe_checkpoint_for_terminal_failure() {
     let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-        .await
-        .unwrap();
+    let store = open_store(&directory.path().join("worker.sqlite")).await;
     admit(&store).await;
     let mut overflow = checkpoint(2);
     let AgentExecutionCommand::Input { params } = command() else {
@@ -666,7 +652,7 @@ async fn overflowing_message_snapshot_keeps_last_safe_checkpoint_for_terminal_fa
 async fn waiting_private_reference_requires_its_exact_committed_fact_and_survives_restart() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("execution.sqlite");
-    let store = WorkerExecutionStore::open(&path).await.unwrap();
+    let store = open_store(&path).await;
     admit(&store).await;
     let waiting = event(
         2,
@@ -734,7 +720,7 @@ async fn waiting_private_reference_requires_its_exact_committed_fact_and_survive
         .await
         .unwrap();
     store.pool.close().await;
-    let store = WorkerExecutionStore::open(&path).await.unwrap();
+    let store = open_store(&path).await;
     assert_eq!(
         store
             .waiting_continuation(&session(), &waiting.identity, 2)

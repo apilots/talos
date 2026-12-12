@@ -5,7 +5,7 @@ async fn management_retries_confirm_commits_without_overwriting_stale_changes() 
     use talos_types::*;
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "agent-create-retry");
-    config.gateway.auth = false;
+    config.server.gateway.auth = false;
     config.storage.connection_string = ":memory:".into();
     std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
     let mut value = serde_json::to_value(&config).unwrap();

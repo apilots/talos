@@ -1,6 +1,7 @@
 """Standalone Runta Arena entry point using the released Talos Bench runtime."""
 
 import asyncio
+import copy
 from dataclasses import replace
 import hashlib
 import importlib.util
@@ -62,6 +63,32 @@ def prepare_runtime(directory):
         for name in RUNTIME_FILES:
             shutil.copyfile(source.with_name(name), directory / name)
     return directory
+
+
+def benchmark_configuration(installed, catalog):
+    """Apply benchmark inputs to the installed release's native configuration shape."""
+    result = copy.deepcopy(installed)
+    execution = result["worker"] if "worker" in result else result
+    source = catalog["worker"]
+    execution["llm"] = copy.deepcopy(source["llm"])
+    if "worker" not in result:
+        # The pinned v0.1.20 adapter consumes its released Provider contract.
+        providers = [value for key, value in execution["llm"].items()
+                     if isinstance(value, dict) and key != "custom_providers"]
+        providers.extend(execution["llm"].get("custom_providers", {}).values())
+        for provider in providers:
+            provider.pop("http_retry", None)
+    execution.setdefault("memory", {})["reflection_enabled"] = source["memory"]["reflection_enabled"]
+    agent = execution.setdefault("agent", {})
+    agent["inner_model"] = copy.deepcopy(source["agent"]["inner_model"])
+    agent.setdefault("kernel", {})["output"] = copy.deepcopy(source["agent"]["kernel"]["output"])
+    ingress = result["server"] if "worker" in result else result
+    ingress.setdefault("gateway", {})["auth"] = False
+    result.setdefault("logging", {}).update(catalog["logging"])
+    cloud = result.setdefault("common", {}).setdefault("cloud", {}) if "worker" in result else result.setdefault("cloud", {})
+    for key in ("api_base_url", "agent_base_url", "web_base_url"):
+        cloud[key] = catalog["common"]["cloud"][key]
+    return result
 
 
 def installation_command(remote):
@@ -171,8 +198,14 @@ class CustomAgent(BaseAgent):
                 or not re.fullmatch(r"[0-9a-f]{64}", lines[-1])):
             raise RuntimeError("The official Talos installer did not install the pinned release")
         await environment.upload_file(self.product / "run_talos.py", f"{self.payload.REMOTE}/run_talos.py")
+        import yaml
         catalog = self.product / "talos-bench.yaml"
-        await environment.upload_file(catalog, f"{self.payload.REMOTE}/arena-talos.yaml")
+        installed = self.product / "installed-talos.yaml"
+        await environment.download_file(f"{self.payload.REMOTE}/release/current/conf/talos.yaml", installed)
+        startup = self.product / "arena-talos.yaml"
+        startup.write_text(json.dumps(benchmark_configuration(
+            yaml.safe_load(installed.read_text()), yaml.safe_load(catalog.read_text())), indent=2) + "\n")
+        await environment.upload_file(startup, f"{self.payload.REMOTE}/arena-talos.yaml")
         # Talos also loads environment values from its private dotenv. Use it for
         # the credential so Harbor never has to place the key in an exec command.
         dotenv = self.product / "model.env"
@@ -188,7 +221,7 @@ class CustomAgent(BaseAgent):
             "runtime_sha256": {name: hashlib.sha256((self.product / name).read_bytes()).hexdigest()
                                for name in RUNTIME_FILES},
             "provider": connection.provider, "model_override": self.talos_env.get("TALOS_LLM_MODEL"),
-            "config_sha256": hashlib.sha256(catalog.read_bytes()).hexdigest(),
+            "config_sha256": hashlib.sha256(startup.read_bytes()).hexdigest(),
             "api_format": str(connection.model_api_format),
             "reasoning_effort_override": self.talos_env.get("TALOS_LLM_REASONING_EFFORT"),
         }, indent=2) + "\n")

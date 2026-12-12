@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+pub use talos_config::domains::cloud::RelayServerPolicy;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

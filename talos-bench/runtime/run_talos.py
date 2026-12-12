@@ -296,12 +296,9 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
             config = Path(home) / "conf/talos.yaml"
             config.parent.mkdir()
             config.write_text(json.dumps({
-                "memory": {"reflection_enabled": reflection == "1"},
-                "gateway": {"host": "127.0.0.1", "port": 8080, "auth": False},
-                "workspaces": {"default_workspace_id": "default", "definitions": [
+'worker': {'memory': {"reflection_enabled": reflection == "1"}, 'workspaces': {"default_workspace_id": "default", "definitions": [
                     {"workspace_id": "default", "root_prefix": "workspace-talos"},
-                ]},
-                "agent": {
+                ]}, 'agent': {
                     "name": "talos",
                     "inner_model": {"provider": provider, "id": model},
                     "kernel": {
@@ -314,13 +311,13 @@ def run(options, llm, secret, *, resources=PRODUCT, observe=None):
                         },
                         "plugins": {"sources": []},
                     },
-                },
-                "llm": llm,
-                "logging": {
+                }, 'llm': llm},
+'server': {'gateway': {"host": "127.0.0.1", "port": 8080, "auth": False}},
+'logging': {
                     "level": "warn", "format": "json", "stdout": False,
                     "upstream_request_id": False,
                 },
-            }))
+}))
         environment = dict(os.environ, TALOS_HOME=home, TALOS_CONFIG=str(config),
                            TALOS_TUI_NO_BROWSER="1")
         if llm is None:

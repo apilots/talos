@@ -60,10 +60,10 @@ def model(protocol, replay, *, adaptive=False):
 def prepare(template, destination, port, plan):
     import yaml
     config = yaml.safe_load(Path(template).read_text())
-    config["agent"]["inner_model"] = {"provider": "chat-protocol-default", "id": MODEL}
-    config["llm"]["provider"] = "chat-protocol-default"
-    config["llm"]["model"] = MODEL
-    config["llm"]["custom_providers"] = {
+    config["worker"]["agent"]["inner_model"] = {"provider": "chat-protocol-default", "id": MODEL}
+    config["worker"]["llm"]["provider"] = "chat-protocol-default"
+    config["worker"]["llm"]["model"] = MODEL
+    config["worker"]["llm"]["custom_providers"] = {
         provider: {"name": provider, "protocol": protocol, "api_key": KEY,
             "base_url": f"http://127.0.0.1:{port}/{provider}/v1",
             "http_timeouts": {"connect_secs": 1, "response_secs": 1, "stream_idle_secs": 1, "stream_total_secs": 3},

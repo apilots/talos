@@ -26,6 +26,7 @@ case_dir = Path(sys.argv[1])
 config = json.loads((case_dir / "initial.json").read_text())["config"]
 config["provider"] = "llm-gateway"
 config["model"] = "model"
+config["openai"]["http_retry"] = {"max_attempts": 2, "default_delay_seconds": 1, "max_delay_seconds": 3}
 config["openai"]["tls_insecure_skip_verify"] = True
 config["openai"]["http_timeouts"] = {"connect_secs": 5, "response_secs": 10, "stream_idle_secs": 30, "stream_total_secs": 120}
 config["custom_providers"] = {}
@@ -36,6 +37,7 @@ for provider_id, name, route, thinking in [
     config["custom_providers"][provider_id] = {
         "name": name,
         "api_key": None,
+        "http_retry": {"max_attempts": 3, "default_delay_seconds": 1, "max_delay_seconds": 5},
         "http_timeouts": {"connect_secs": 5, "response_secs": 120, "stream_idle_secs": 30, "stream_total_secs": 600},
         "protocol": "chat",
         "base_url": f"http://127.0.0.1:9/{route}/v1",
@@ -93,9 +95,10 @@ for stage in ["updated", "read"]:
     for provider_id in ["anthropic", "openai", "bailian", "deepseek", "ollama", "openrouter"]:
         assert config[provider_id] == expected[provider_id], f"lost built-in settings {provider_id}"
 
-persisted = yaml.safe_load(Path(sys.argv[2]).read_text())["llm"]
+persisted = yaml.safe_load(Path(sys.argv[2]).read_text())["worker"]["llm"]
 assert persisted["custom_providers"] == expected["custom_providers"], "persistence mismatch"
 assert persisted["openai"]["tls_insecure_skip_verify"] is True
+assert persisted["openai"]["http_retry"] == expected["openai"]["http_retry"], "retry policy persistence mismatch"
 assert persisted["openai"]["http_timeouts"] == expected["openai"]["http_timeouts"], "built-in timeout persistence mismatch"
 model_response = read("models")
 catalog = model_response["models"]

@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use talos_config::{AgentConfig, AgentDefinitionConfig, AgentProviderConfig};
+use talos_config::{AgentConfig, AgentDefinitionConfig, AgentProviderConfig, WorkerConfig};
 use talos_error::{TalosError, TalosResult};
 use talos_types::AgentDefinitionInfo;
 
@@ -35,13 +35,13 @@ pub struct AgentDefinitionLoader;
 
 impl AgentDefinitionLoader {
     /// Load explicit definitions or synthesize the default Kernel Agent.
-    pub fn load(config: &AgentConfig) -> TalosResult<Vec<AgentDefinition>> {
+    pub fn load(config: &WorkerConfig) -> TalosResult<Vec<AgentDefinition>> {
         let mut seen_ids = HashSet::new();
         let mut definitions = config
             .agents
             .iter()
             .map(|definition| {
-                let definition = definition_from_config(config, definition)?;
+                let definition = definition_from_config(&config.agent, definition)?;
                 if !seen_ids.insert(definition.id.clone()) {
                     return Err(TalosError::new(
                         talos_error::ErrorCode::InvalidRequest,
@@ -58,7 +58,7 @@ impl AgentDefinitionLoader {
                     && definition.conversation_session_id.is_some()
             })
         {
-            definitions.insert(0, synthesized_default_definition(config));
+            definitions.insert(0, synthesized_default_definition(&config.agent));
         }
         Ok(definitions)
     }

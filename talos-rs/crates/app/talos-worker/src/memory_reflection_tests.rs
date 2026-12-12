@@ -154,9 +154,12 @@ async fn reflection_skips_successful_memory_tools_outside_its_recent_window() {
 async fn disabled_reflection_does_not_call_the_model() {
     let directory = tempfile::tempdir().unwrap();
     let history = Arc::new(
-        talos_store::execution::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-            .await
-            .unwrap(),
+        talos_store::execution::WorkerExecutionStore::open(
+            &directory.path().join("worker.sqlite"),
+            &Default::default(),
+        )
+        .await
+        .unwrap(),
     );
     let scope = agent_protocol::AgentSessionContext {
         definition: None,
@@ -202,7 +205,7 @@ async fn disabled_reflection_does_not_call_the_model() {
     };
     let provider = Arc::new(ReflectionModel(std::sync::Mutex::new(Vec::new())));
     let mut config = talos_config::Config::default();
-    config.memory.reflection_enabled = false;
+    config.worker.memory.reflection_enabled = false;
     let reflection = UserWorkspaceMemoryReflection {
         config: Arc::new(std::sync::RwLock::new(config)),
         provider: Arc::new(ReflectionRouter(provider.clone())),
@@ -224,9 +227,12 @@ async fn disabled_reflection_does_not_call_the_model() {
 async fn reflect_large_local_turn(successful_memory_tool: bool) {
     let directory = tempfile::tempdir().unwrap();
     let history = Arc::new(
-        talos_store::execution::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-            .await
-            .unwrap(),
+        talos_store::execution::WorkerExecutionStore::open(
+            &directory.path().join("worker.sqlite"),
+            &Default::default(),
+        )
+        .await
+        .unwrap(),
     );
     let scope = agent_protocol::AgentSessionContext {
         definition: None,
@@ -358,11 +364,11 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
     };
     let provider = Arc::new(ReflectionModel(std::sync::Mutex::new(Vec::new())));
     let mut config = talos_config::Config::default();
-    config.agent.inner_model = Some(talos_types::ModelRef {
+    config.worker.agent.inner_model = Some(talos_types::ModelRef {
         provider: "test".into(),
         id: "worker-inner-model".into(),
     });
-    config.llm = serde_json::from_value(serde_json::json!({
+    config.worker.llm = serde_json::from_value(serde_json::json!({
         "provider":"test", "model":"worker-inner-model", "custom_providers":{
             "test":{"name":"Test", "protocol":"chat", "base_url":"http://127.0.0.1:9",
             "models":[{"id":"worker-inner-model"}]}

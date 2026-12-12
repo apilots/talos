@@ -30,7 +30,7 @@ fn resolves_cloud_user_workspace() {
         PathBuf::from("/tmp/talos-workspace").join("user_0123456789abcdef0123456789abcdef")
     );
     assert_eq!(
-        workspace.config.agent.kernel.workspace_dir,
+        workspace.config.worker.agent.kernel.workspace_dir,
         workspace.user_workspace_dir.to_string_lossy().to_string()
     );
 }
@@ -52,9 +52,9 @@ fn resolves_anonymous_workspace() {
 #[test]
 fn agent_definitions_do_not_change_user_workspace_resolution() {
     let mut config = test_config();
-    let mut agent_kernel = config.agent.kernel.clone();
+    let mut agent_kernel = config.worker.agent.kernel.clone();
     agent_kernel.workspace_dir = "/agent-owned-path-must-be-ignored".to_string();
-    config.agent.agents = vec![talos_config::AgentDefinitionConfig {
+    config.worker.agents = vec![talos_config::AgentDefinitionConfig {
         conversation_session_id: None,
         revision: 1,
         workspace_scope: Default::default(),
@@ -76,7 +76,7 @@ fn agent_definitions_do_not_change_user_workspace_resolution() {
         PathBuf::from("/tmp/talos-workspace/user_1")
     );
     assert_eq!(
-        workspace.config.agent.kernel.workspace_dir,
+        workspace.config.worker.agent.kernel.workspace_dir,
         "/tmp/talos-workspace/user_1"
     );
 }

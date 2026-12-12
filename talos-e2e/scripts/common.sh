@@ -273,203 +273,32 @@ apply_test_config_overrides() {
 
 CONFIG_PATH="${config_path}" python3 - <<'PY'
 import os
-import json
 from pathlib import Path
+import yaml
 
 config_path = Path(os.environ["CONFIG_PATH"])
-talos_home = Path(os.environ["TALOS_HOME"])
-text = config_path.read_text()
-
-def replace_section_value(content: str, section: str, key: str, value: str) -> str:
-    lines = content.splitlines(keepends=True)
-    in_section = False
-    for index, line in enumerate(lines):
-        stripped = line.strip()
-        if line.startswith(f"{section}:"):
-            in_section = True
-            continue
-        if in_section and stripped and not line.startswith(" "):
-            break
-        if in_section and line.startswith(f"  {key}:"):
-            newline = "\n" if line.endswith("\n") else ""
-            lines[index] = f"  {key}: {value}{newline}"
-            return "".join(lines)
-    raise SystemExit(f"missing config key: {section}.{key}")
-
-def replace_nested_section_value(
-    content: str,
-    parent: str,
-    section: str,
-    key: str,
-    value: str,
-) -> str:
-    lines = content.splitlines(keepends=True)
-    in_parent = False
-    in_section = False
-    for index, line in enumerate(lines):
-        stripped = line.strip()
-        indent = len(line) - len(line.lstrip(" "))
-        if indent == 0 and stripped == f"{parent}:":
-            in_parent = True
-            in_section = False
-            continue
-        if in_parent and stripped and indent == 0:
-            break
-        if in_parent and indent == 2 and stripped == f"{section}:":
-            in_section = True
-            continue
-        if in_section and stripped and indent <= 2:
-            break
-        if in_section and line.startswith(f"    {key}:"):
-            newline = "\n" if line.endswith("\n") else ""
-            lines[index] = f"    {key}: {value}{newline}"
-            return "".join(lines)
-    raise SystemExit(f"missing config key: {parent}.{section}.{key}")
-
-def add_e2e_skill_root(content: str, talos_home: Path) -> str:
-    root_path = str(talos_home / "agents-skills")
-    if root_path in content:
-        return content
-
-    def root_entry(sequence_indent: int) -> str:
-        item_indent = " " * sequence_indent
-        field_indent = " " * (sequence_indent + 2)
-        return (
-            f"{item_indent}- kind: skill\n"
-            f"{field_indent}path: {json.dumps(root_path)}\n"
-            f"{field_indent}read_only: true\n"
-        )
-
-    plugins_marker = "    plugins:\n"
-    roots_marker = "      roots:\n"
-
-    def block_end(block_start: int, child_indent: int) -> int:
-        cursor = block_start
-        for line in content[block_start:].splitlines(keepends=True):
-            stripped = line.strip()
-            indent = len(line) - len(line.lstrip(" "))
-            if stripped and indent < child_indent:
-                return cursor
-            cursor += len(line)
-        return len(content)
-
-    plugins_start = content.find(plugins_marker)
-    if plugins_start >= 0:
-        plugins_content_start = plugins_start + len(plugins_marker)
-        plugins_end = block_end(plugins_content_start, 6)
-        plugins_block = content[plugins_content_start:plugins_end]
-        roots_start = plugins_block.find(roots_marker)
-        if roots_start >= 0:
-            roots_content_start = plugins_content_start + roots_start + len(roots_marker)
-            insert_at = plugins_end
-            sequence_indent = None
-            cursor = roots_content_start
-            for line in content[roots_content_start:plugins_end].splitlines(keepends=True):
-                stripped = line.strip()
-                indent = len(line) - len(line.lstrip(" "))
-                if stripped.startswith("-") and sequence_indent is None:
-                    sequence_indent = indent
-                if stripped and indent == 6 and not stripped.startswith("-"):
-                    insert_at = cursor
-                    break
-                cursor += len(line)
-            return (
-                content[:insert_at]
-                + root_entry(sequence_indent if sequence_indent is not None else 8)
-                + content[insert_at:]
-            )
-
-        insert_at = plugins_content_start
-        roots_block = "      roots:\n" + root_entry(8)
-        return content[:insert_at] + roots_block + content[insert_at:]
-
-    block = (
-        "    skills:\n"
-        "      max_skill_md_bytes: 65536\n"
-        "      max_available_summary_bytes: 8192\n"
-        "    plugins:\n"
-        "      sources:\n"
-        "        - source_type: \"official\"\n"
-        "          display_name: \"Apilots Skills\"\n"
-        "          kind: \"git\"\n"
-        "          url: \"https://github.com/apilots/skills\"\n"
-        "          reference: \"main\"\n"
-        "          sparse_paths:\n"
-        "            - \"skills\"\n"
-        "      roots:\n"
-        f"{root_entry(8)}"
-    )
-    planner_start = content.find("    planner_mode:")
-    if planner_start >= 0:
-        return content[:planner_start] + block + content[planner_start:]
-    raise SystemExit("unable to locate agent.kernel plugins block")
-
-gateway_auth = os.environ.get("TALOS_TEST_GATEWAY_AUTH")
-if gateway_auth is None:
-    # Most Talos scenarios exercise local product flows. Cloud auth has a
-    # dedicated scenario that opts back into real gateway auth explicitly.
-    text = replace_section_value(text, "gateway", "auth", "false")
-else:
-    enabled = gateway_auth.lower() in ("1", "true", "yes", "on")
-    text = replace_section_value(text, "gateway", "auth", "true" if enabled else "false")
-
-gateway_port = os.environ.get("TALOS_TEST_PORT")
-if gateway_port:
-    text = replace_section_value(text, "gateway", "port", gateway_port)
-
-context_compaction_max_bytes = os.environ.get("TALOS_TEST_CONTEXT_COMPACTION_MAX_BYTES")
-if context_compaction_max_bytes:
-    text = replace_nested_section_value(
-        text,
-        "agent",
-        "kernel",
-        "context_compaction_max_bytes",
-        context_compaction_max_bytes,
-    )
-
-inner_model_provider = os.environ.get("TALOS_TEST_INNER_MODEL_PROVIDER")
-inner_model_id = os.environ.get("TALOS_TEST_INNER_MODEL_ID")
-if bool(inner_model_provider) != bool(inner_model_id):
-    raise SystemExit(
-        "TALOS_TEST_INNER_MODEL_PROVIDER and TALOS_TEST_INNER_MODEL_ID must be set together"
-    )
-if inner_model_provider and inner_model_id:
-    text = replace_nested_section_value(
-        text,
-        "agent",
-        "inner_model",
-        "provider",
-        json.dumps(inner_model_provider),
-    )
-    text = replace_nested_section_value(
-        text,
-        "agent",
-        "inner_model",
-        "id",
-        json.dumps(inner_model_id),
-    )
-
-text = add_e2e_skill_root(text, talos_home)
-
-cloud_api_base_url = os.environ.get("TALOS_TEST_CLOUD_API_BASE_URL")
-if cloud_api_base_url:
-    text = replace_section_value(
-        text,
-        "cloud",
-        "api_base_url",
-        json.dumps(cloud_api_base_url),
-    )
-
-cloud_web_base_url = os.environ.get("TALOS_TEST_CLOUD_WEB_BASE_URL")
-if cloud_web_base_url:
-    text = replace_section_value(
-        text,
-        "cloud",
-        "web_base_url",
-        json.dumps(cloud_web_base_url),
-    )
-
-config_path.write_text(text)
+config = yaml.safe_load(config_path.read_text())
+gateway = config["server"]["gateway"]
+gateway["auth"] = os.environ.get("TALOS_TEST_GATEWAY_AUTH", "false").lower() in ("1", "true", "yes", "on")
+if port := os.environ.get("TALOS_TEST_PORT"):
+    gateway["port"] = int(port)
+kernel = config["worker"]["agent"].setdefault("kernel", {})
+if limit := os.environ.get("TALOS_TEST_CONTEXT_COMPACTION_MAX_BYTES"):
+    kernel["context_compaction_max_bytes"] = int(limit)
+provider = os.environ.get("TALOS_TEST_INNER_MODEL_PROVIDER")
+model = os.environ.get("TALOS_TEST_INNER_MODEL_ID")
+if bool(provider) != bool(model):
+    raise SystemExit("TALOS_TEST_INNER_MODEL_PROVIDER and TALOS_TEST_INNER_MODEL_ID must be set together")
+if provider:
+    config["worker"]["agent"]["inner_model"] = {"provider": provider, "id": model}
+roots = kernel.setdefault("plugins", {}).setdefault("roots", [])
+skills = str(Path(os.environ["TALOS_HOME"]) / "agents-skills")
+if not any(root["path"] == skills for root in roots):
+    roots.append({"kind": "skill", "path": skills, "read_only": True})
+for key, variable in [("api_base_url", "TALOS_TEST_CLOUD_API_BASE_URL"), ("web_base_url", "TALOS_TEST_CLOUD_WEB_BASE_URL")]:
+    if value := os.environ.get(variable):
+        config["common"]["cloud"][key] = value
+config_path.write_text(yaml.safe_dump(config, sort_keys=False, allow_unicode=True))
 PY
 }
 

@@ -377,11 +377,11 @@ def main():
     with tempfile.TemporaryDirectory(prefix='talos-turn-json-') as home:
         port = free_port()
         config = yaml.safe_load((ROOT / 'conf/talos-dev.yaml').read_text())
-        config['gateway'].update(host='127.0.0.1', port=port, auth=False)
-        config['llm'].update(provider='json-fixture', model='opaque-7f82', custom_providers={
+        config["server"]["gateway"].update(host='127.0.0.1', port=port, auth=False)
+        config["worker"]["llm"].update(provider='json-fixture', model='opaque-7f82', custom_providers={
             'json-fixture': dict(name='JSON fixture', protocol='chat', api_key='local-unused',
                 base_url='http://127.0.0.1:1/v1', models=[model('chat', 'protocol_default')])})
-        config['agent']['inner_model'] = {'provider': 'json-fixture', 'id': 'opaque-7f82'}
+        config["worker"]["agent"]["inner_model"] = {'provider': 'json-fixture', 'id': 'opaque-7f82'}
         config_path = Path(home) / 'talos.yaml'
         config_path.write_text(yaml.safe_dump(config))
         env = {**os.environ, 'TALOS_HOME': home, 'TALOS_CONFIG': str(config_path),

@@ -27,10 +27,10 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
     let (requests, mut observed) = tokio::sync::mpsc::unbounded_channel();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut config = snapshot_config(home.path());
-    config.cloud.api_base_url = format!("http://{}", listener.local_addr().unwrap());
+    config.common.cloud.api_base_url = format!("http://{}", listener.local_addr().unwrap());
     // A regular central-server account has no Worker to enroll:
     // successful initialization is observable without any external dependencies.
-    config.agent_node.control_plane = Some(talos_config::AgentNodeControlConfig {
+    config.server.control_plane = Some(talos_config::AgentNodeControlConfig {
         bind_address: "127.0.0.1:0".into(),
         tls_certificate_file: home.path().join("unused.crt"),
         tls_private_key_file: home.path().join("unused.key"),
@@ -422,7 +422,7 @@ async fn status_snapshots_bypass_busy_lifecycles_and_maintenance_is_owned_and_co
     cache
         .store(&talos_auth::CloudSessionCacheEntry {
             schema_version: 2,
-            cloud_api_base_url: config.cloud.api_base_url.clone(),
+            cloud_api_base_url: config.common.cloud.api_base_url.clone(),
             access_token: "cached-fixture-token".into(),
             token_type: "Bearer".into(),
             expires_at_ms: Some(now + 60_000),
@@ -467,16 +467,16 @@ fn snapshot_config(home: &Path) -> Config {
     paths.ensure_base_dirs().unwrap();
     let mut config = Config::default().with_runtime_paths(paths);
     config.apply_derived_paths();
-    config.gateway.auth = true;
-    config.cloud.api_base_url = "http://127.0.0.1:9".into();
-    config.cloud.agent_base_url = "https://127.0.0.1:9".into();
-    config.agent.kernel.tools.enable_mcp_tools = false;
-    config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
+    config.server.gateway.auth = true;
+    config.common.cloud.api_base_url = "http://127.0.0.1:9".into();
+    config.common.cloud.agent_base_url = "https://127.0.0.1:9".into();
+    config.worker.agent.kernel.tools.enable_mcp_tools = false;
+    config.worker.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
         reasoning_replay: Default::default(),
         reasoning_efforts: None,
         request_parameters: Default::default(),
-        id: config.llm.model.clone(),
-        name: config.llm.model.clone(),
+        id: config.worker.llm.model.clone(),
+        name: config.worker.llm.model.clone(),
         context_window: 32768,
         reasoning: false,
         reasoning_effort: Default::default(),

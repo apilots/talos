@@ -92,23 +92,23 @@ def exercise(root, work, report):
                 config.parent.mkdir(parents=True)
                 prepare(root / 'conf/talos-dev.yaml', config, server.server_port, work / 'plan.tsv')
                 settings = yaml.safe_load(config.read_text())
-                settings['gateway']['auth'] = False
-                settings['logging'] = {'level': 'warn', 'format': 'json', 'stdout': False}
-                provider = settings['llm']['custom_providers']['chat-protocol-default']
+                settings["server"]["gateway"]["auth"] = False
+                settings["logging"] = {'level': 'warn', 'format': 'json', 'stdout': False}
+                provider = settings["worker"]["llm"]["custom_providers"]["chat-protocol-default"]
                 provider['base_url'] = f'http://127.0.0.1:{server.server_port}/{case}/v1'
                 provider['http_timeouts'].update(response_secs=30, stream_idle_secs=30, stream_total_secs=40)
                 if case == 'stream-idle':
-                    settings['logging']['upstream_request_id'] = False
+                    settings["logging"]["upstream_request_id"] = False
                     provider['http_timeouts']['stream_idle_secs'] = 1
                     durable = report / case
                     (durable / 'provider-logs').mkdir(parents=True)
                     (home / 'logs').symlink_to(durable / 'provider-logs', target_is_directory=True)
                 model = 'chat-protocol-default:' + MODEL
                 if case == 'http502':
-                    settings['llm']['deepseek'].update(api_key='fixture-key', base_url=provider['base_url'])
+                    settings["worker"]["llm"]["deepseek"].update(api_key='fixture-key', base_url=provider['base_url'])
                     model = 'deepseek:deepseek-flash'
                 provider['models'][0]['input'] = ['text'] if case == 'text-only' else ['text', 'image']
-                settings['agent']['kernel']['plugins']['sources'] = []
+                settings["worker"]["agent"]["kernel"]["plugins"]["sources"] = []
                 config.write_text(yaml.safe_dump(settings))
                 env = dict(os.environ, TALOS_HOME=str(home), TALOS_CONFIG=str(config),
                            TALOS_RESOURCE_DIR=str(root), TALOS_TUI_NO_BROWSER='1')

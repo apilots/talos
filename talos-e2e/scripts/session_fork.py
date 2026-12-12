@@ -164,11 +164,11 @@ def main():
         config = home / "talos.yaml"
         prepare(ROOT / "conf/talos-dev.yaml", config, fixture.server_port, home / "models.tsv")
         settings = yaml.safe_load(config.read_text())
-        settings["agent"]["kernel"]["plugins"]["sources"] = []
+        settings["worker"]["agent"]["kernel"]["plugins"]["sources"] = []
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
-        settings["gateway"].update(host="127.0.0.1", port=port, auth=False)
+        settings["server"]["gateway"].update(host="127.0.0.1", port=port, auth=False)
         config.write_text(yaml.safe_dump(settings))
         origin = f"http://127.0.0.1:{port}"
         env = {**os.environ, "TALOS_HOME": str(home), "TALOS_CONFIG": str(config),

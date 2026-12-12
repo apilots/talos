@@ -55,7 +55,7 @@ def model_configuration(selected_model, config, dotenv=None, *, provider=None,
                         reasoning_effort=None, base_url=None):
     import yaml
 
-    configured = yaml.safe_load(Path(config).read_text())["llm"]
+    configured = yaml.safe_load(Path(config).read_text())["worker"]["llm"]
     selected_provider, separator, model = (selected_model or "").partition(":")
     if separator:
         if not selected_provider or not model:

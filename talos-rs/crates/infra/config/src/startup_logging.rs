@@ -63,7 +63,7 @@ fn startup_logging_config(
             )
         }
     };
-    let mut root = match serde_yaml::from_str::<serde_json::Value>(&raw) {
+    let mut root = match serde_yaml::from_str::<serde_yaml::Value>(&raw) {
         Ok(root) => root,
         Err(error) => {
             return (
@@ -76,9 +76,27 @@ fn startup_logging_config(
             )
         }
     };
+    if let Err(error) = crate::upgrade::relocate_legacy_config(&mut root) {
+        return (
+            config,
+            default_timezone(),
+            Some(error.diagnostic_message().to_owned()),
+        );
+    }
+    let mut root = match serde_json::to_value(root) {
+        Ok(root) => root,
+        Err(error) => {
+            return (
+                config,
+                default_timezone(),
+                Some(format!("convert startup logging config: {error}")),
+            )
+        }
+    };
     loader::resolve_value_placeholders(&mut root, runtime_env);
     let timezone = root
-        .get("timezone")
+        .get("common")
+        .and_then(|common| common.get("timezone"))
         .and_then(serde_json::Value::as_str)
         .map(str::to_owned)
         .unwrap_or_else(default_timezone);

@@ -242,6 +242,7 @@ mod tests {
         let store = Arc::new(
             talos_store::execution::WorkerExecutionStore::open(
                 &directory.path().join("worker.sqlite"),
+                &Default::default(),
             )
             .await
             .unwrap(),

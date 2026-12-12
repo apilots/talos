@@ -16,10 +16,10 @@ async fn build_worker(home: &std::path::Path) -> crate::TalosWorker {
     let mut config = Config::default().with_runtime_paths(TalosPaths::from_home(home.to_owned()));
     config.apply_derived_paths();
     // An unconfigured model produces a local setup error, never a supplier request.
-    config.llm.anthropic.api_key = None;
-    config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
-        id: config.llm.model.clone(),
-        name: config.llm.model.clone(),
+    config.worker.llm.anthropic.api_key = None;
+    config.worker.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
+        id: config.worker.llm.model.clone(),
+        name: config.worker.llm.model.clone(),
         context_window: 32768,
         reasoning: false,
         reasoning_effort: Default::default(),
@@ -217,8 +217,8 @@ fn run(worker: &crate::TalosWorker, agent_id: &str, session_id: &str) -> AgentRu
         .as_deref()
         .unwrap_or(session_id);
     let personal = definition.conversation_session_id.is_some();
-    let model_selection = talos_types::resolve_default_model_selection(&config.llm).unwrap();
-    let model = talos_types::resolve_model_catalog(&config.llm)
+    let model_selection = talos_types::resolve_default_model_selection(&config.worker.llm).unwrap();
+    let model = talos_types::resolve_model_catalog(&config.worker.llm)
         .into_iter()
         .find(|model| {
             model.provider == model_selection.model_ref.provider

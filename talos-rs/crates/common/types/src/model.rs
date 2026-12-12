@@ -5,7 +5,8 @@ use ts_rs::TS;
 pub use talos_config::{
     is_managed_request_parameter, CustomProviderConfig, LlmConfig, LlmProtocol, ModelCostConfig,
     ModelInputKind, ModelRef, ModelSelectionCapabilities, ModelSpeed, ProviderConfig,
-    ProviderHttpTimeouts, ProviderModelConfig, ReasoningControl, ReasoningEffort, ReasoningReplay,
+    ProviderHttpRetry, ProviderHttpTimeouts, ProviderModelConfig, ReasoningControl,
+    ReasoningEffort, ReasoningReplay,
 };
 
 pub type TalosConfig = talos_config::Config;

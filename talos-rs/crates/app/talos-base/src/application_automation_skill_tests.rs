@@ -83,8 +83,8 @@ impl ResolverFixture {
         let home = tempfile::tempdir().unwrap();
         let mut config = Config::default()
             .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().into()));
-        config.gateway.auth = true;
-        config.workspaces = talos_config::WorkspaceConfig {
+        config.server.gateway.auth = true;
+        config.worker.workspaces = talos_config::WorkspaceConfig {
             default_workspace_id: "changed-default".into(),
             definitions: vec![
                 talos_config::WorkspaceDefinition::new("saved", "saved-workspace"),
@@ -99,17 +99,17 @@ impl ResolverFixture {
             "---\nname: goal\ndescription: External collision.\n---\nExternal instructions.",
         )
         .unwrap();
-        config.agent.kernel.plugins.roots = vec![talos_config::PluginRootConfig {
+        config.worker.agent.kernel.plugins.roots = vec![talos_config::PluginRootConfig {
             kind: talos_config::PluginRootKind::Skill,
             path: home.path().join("external").display().to_string(),
             read_only: true,
         }];
         let plugins =
             PluginManagerService::with_manager(talos_plugin::PluginManager::with_state_store(
-                config.agent.kernel.plugins.clone(),
+                config.worker.agent.kernel.plugins.clone(),
                 talos_plugin::PluginStateStore::new(home.path().join("worker-plugin-state")),
             ));
-        assert!(config.gateway.auth);
+        assert!(config.server.gateway.auth);
         let environment = Arc::new(
             talos_worker::manager::Manager::new(
                 Arc::new(std::sync::RwLock::new(config)),

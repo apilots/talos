@@ -271,18 +271,18 @@ def config(home, http_port, mock_port):
 def configure(document, home, http_port, mock_port):
     """Bind an already decoded public profile to the local deterministic model."""
     document = copy.deepcopy(document)
-    document['gateway'].update(port=http_port, host='127.0.0.1', auth=True)
-    document['cloud'].update(api_base_url=f'http://127.0.0.1:{mock_port}', web_base_url=f'http://127.0.0.1:{mock_port}')
-    document['llm'].update(provider=MODEL_PROVIDER, model=MODEL['id'])
-    for key, provider in document['llm'].items():
+    document["server"]["gateway"].update(port=http_port, host='127.0.0.1', auth=True)
+    document["common"]["cloud"].update(api_base_url=f'http://127.0.0.1:{mock_port}', web_base_url=f'http://127.0.0.1:{mock_port}')
+    document["worker"]["llm"].update(provider=MODEL_PROVIDER, model=MODEL['id'])
+    for key, provider in document["worker"]["llm"].items():
         if isinstance(provider, dict) and 'models' in provider:
             provider.update(models=[], api_key=None)
-    document['llm']['custom_providers'] = {MODEL_PROVIDER: {
+    document["worker"]["llm"]["custom_providers"] = {MODEL_PROVIDER: {
         'name': 'Browser fixture', 'models': [MODEL], 'api_key': 'fixture',
         'base_url': f'http://127.0.0.1:{mock_port}/v1', 'protocol': 'chat',
     }}
-    document['agent']['inner_model'] = {'provider': MODEL_PROVIDER, 'id': MODEL['id']}
-    document['agent']['kernel']['plugins'].update(sources=[], roots=[])
+    document["worker"]["agent"]["inner_model"] = {'provider': MODEL_PROVIDER, 'id': MODEL['id']}
+    document["worker"]["agent"]["kernel"]["plugins"].update(sources=[], roots=[])
     home.mkdir(parents=True, exist_ok=True)
     (home / '.env').write_text('')
     return document
@@ -344,9 +344,11 @@ def browser_task(url,node,attachment,label,verify_cookie=False):
 def remote_cli_environment(document, node, container):
     home=RUN/('desktop-media-'+uuid.uuid4().hex[:8]);home.mkdir()
     # A cold client discovers remote products through Server APIs, without copying data.
-    desktop=copy.deepcopy(document);desktop['agent_node']={}
+    desktop=copy.deepcopy(document);desktop["server"]["control_plane"] = None
+    desktop["worker"]["registration"] = None
+    desktop["server"]["embedded_worker"] = True
     (home/'conf').mkdir();conf=home/'conf/talos.yaml';conf.write_text(json.dumps(desktop))
-    (home/'auth').mkdir();(home/'auth/cloud-session.json').write_text(json.dumps({'schema_version':2,'cloud_api_base_url':desktop['cloud']['api_base_url'],'access_token':TOKEN,'token_type':'Bearer','expires_at_ms':int(time.time()*1000)+3600000,'last_used_at_ms':int(time.time()*1000),'user':USER}))
+    (home/'auth').mkdir();(home/'auth/cloud-session.json').write_text(json.dumps({'schema_version':2,'cloud_api_base_url':desktop["common"]["cloud"]["api_base_url"],'access_token':TOKEN,'token_type':'Bearer','expires_at_ms':int(time.time()*1000)+3600000,'last_used_at_ms':int(time.time()*1000),'user':USER}))
     (home/'auth/cloud-session.json').chmod(0o600)
     env={key:os.environ[key] for key in ('PATH','TMPDIR','DISPLAY','XAUTHORITY','XDG_RUNTIME_DIR') if key in os.environ}
     env.update(HOME=str(home),TALOS_HOME=str(home),TALOS_CONFIG=str(conf),TALOS_RESOURCE_DIR=str(ROOT),TALOS_APP_SERVER_BIN=os.environ.get('TALOS_E2E_APP_SERVER_BIN',str(ROOT/'talos-rs/target/debug/app-server')),TALOS_E2E_REMOTE_NODE=node,TALOS_SCENARIO_REPORT_DIR=str(REPORT),TALOS_E2E_CLI_BIN=os.environ['TALOS_E2E_CLI_BIN'])
@@ -370,13 +372,13 @@ records=json.loads((root/'plugins/plugin-installs.json').read_text())['installs'
 installed=[row for row in records if row['name']=='talos_browser']
 assert len(installed)==1,installed
 source=json.loads(Path('/opt/talos/plugins/apilots-mcps/source.json').read_text())
-assert installed[0]['source']['commit']==source['commit'],installed
+assert installed[0]['source']['commit']==source["commit"],installed
 metadata=json.loads(Path('/opt/talos/browser/environment.json').read_text())
 lock=Path(installed[0]['installed_path'])/'requirements.lock'
 assert hashlib.sha256(lock.read_bytes()).hexdigest()==metadata['lockSha256']
 assert importlib.metadata.version('browser-use')==metadata['browserUseVersion']
 assert not list((root/'browser/environments').glob('**/venv_*')), 'Matching image unnecessarily installed Python dependencies'
-print(json.dumps({'commit':source['commit'],'lockSha256':metadata['lockSha256'],'browserUseVersion':metadata['browserUseVersion'],'preinstallationReused':True,'installId':installed[0]['id']}))
+print(json.dumps({'commit':source["commit"],'lockSha256':metadata['lockSha256'],'browserUseVersion':metadata['browserUseVersion'],'preinstallationReused':True,'installId':installed[0]['id']}))
 """
     result=json.loads(subprocess.check_output(['docker','exec',container,'/opt/talos/browser/venv/bin/python','-c',script],text=True))
     expected=json.loads((ROOT/'build/plugins/official-mcp.json').read_text())
@@ -397,9 +399,9 @@ def run(plugin_packages_only=False, desktop_failure=False):
         '-addext', 'keyUsage=critical,digitalSignature,keyEncipherment', '-addext', 'extendedKeyUsage=serverAuth',
         '-keyout', str(key), '-out', str(cert)], check=True, capture_output=True)
     document = config(home, http_port, mock.server_port)
-    document['cloud'].update(agent_base_url=ingress, agent_trusted_ca_file=str(cert))
-    document['agent_node'] = {'control_plane': {'bind_address': f'0.0.0.0:{rpc_port}', 'tls_certificate_file': str(cert),
-        'tls_private_key_file': str(key)}}
+    document["common"]["cloud"].update(agent_base_url=ingress, agent_trusted_ca_file=str(cert))
+    document["server"]["control_plane"] = {'bind_address': f'0.0.0.0:{rpc_port}', 'tls_certificate_file': str(cert),
+        'tls_private_key_file': str(key)}
     conf = home / 'talos.yaml'
     conf.write_text(yaml.safe_dump(document, sort_keys=False))
     env = {k: os.environ[k] for k in ('PATH', 'TMPDIR', 'SYSTEMROOT') if k in os.environ}
@@ -422,11 +424,11 @@ def run(plugin_packages_only=False, desktop_failure=False):
         created = data(http(url + '/v1/computers', {'displayName': 'Browser acceptance', 'credentialExpiresAt': int(time.time()) + 3600}))
         node = created['node']['nodeId']
         worker = config(RUN / 'worker-fixture', http_port, mock.server_port)
-        worker['cloud'].update(api_base_url=f'http://host.docker.internal:{mock.server_port}',
+        worker["common"]["cloud"].update(api_base_url=f'http://host.docker.internal:{mock.server_port}',
             agent_base_url=f'https://host.docker.internal:{rpc_port}', agent_trusted_ca_file='/home/talos/.talos/conf/tls.crt')
-        worker['llm']['custom_providers'][MODEL_PROVIDER]['base_url'] = f'http://host.docker.internal:{mock.server_port}/v1'
-        worker['agent_node'] = {'runner': {'node_id': node, 'control_plane_endpoint': f'https://host.docker.internal:{rpc_port}',
-            'credential_file': '/home/talos/.talos/conf/node.credential', 'trusted_ca_file': '/home/talos/.talos/conf/tls.crt', 'transport': 'direct'}}
+        worker["worker"]["llm"]["custom_providers"][MODEL_PROVIDER]['base_url'] = f'http://host.docker.internal:{mock.server_port}/v1'
+        worker["worker"]["registration"] = {'node_id': node, 'control_plane_endpoint': f'https://host.docker.internal:{rpc_port}',
+            'credential_file': '/home/talos/.talos/conf/node.credential', 'trusted_ca_file': '/home/talos/.talos/conf/tls.crt', 'transport': 'direct'}
         fixture = RUN / 'worker-fixture'
         (fixture / 'talos.yaml').write_text(yaml.safe_dump(worker, sort_keys=False))
         (fixture / 'node.credential').write_text(created['credential']['token'])

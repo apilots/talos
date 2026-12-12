@@ -20,9 +20,9 @@ MARKER = re.compile(r"AUTO_CASE=([a-z]+_[a-f0-9]+)")
 def prepare(template, destination, port):
     import yaml
     config = yaml.safe_load(Path(template).read_text())
-    config["llm"]["provider"] = PROVIDER
-    config["llm"]["model"] = MODEL
-    config["llm"]["custom_providers"] = {PROVIDER: {
+    config["worker"]["llm"]["provider"] = PROVIDER
+    config["worker"]["llm"]["model"] = MODEL
+    config["worker"]["llm"]["custom_providers"] = {PROVIDER: {
         "name": "Controlled automation", "protocol": "chat", "api_key": KEY,
         "base_url": f"http://127.0.0.1:{port}/v1",
         "http_timeouts": {"connect_secs": 3, "response_secs": 30,
@@ -30,12 +30,12 @@ def prepare(template, destination, port):
         "models": [{"id": MODEL, "name": MODEL, "context_window": 131072,
                     "reasoning": False, "input": ["text"], "cost": {}}],
     }}
-    config["agent"]["inner_model"] = {"provider": PROVIDER, "id": MODEL}
-    config["agent"]["kernel"]["tools"]["enable_mcp_tools"] = False
-    config["gateway"]["auth"] = False
-    config.setdefault("cloud", {})["api_base_url"] = f"http://127.0.0.1:{port}"
-    config["cloud"]["agent_base_url"] = "https://127.0.0.1:9"
-    config["automation"]["dream_memory_maintenance"]["cron"] = "0 0 0 1 1 *"
+    config["worker"]["agent"]["inner_model"] = {"provider": PROVIDER, "id": MODEL}
+    config["worker"]["agent"]["kernel"]["tools"]["enable_mcp_tools"] = False
+    config["server"]["gateway"]["auth"] = False
+    config["common"]["cloud"]["api_base_url"] = f"http://127.0.0.1:{port}"
+    config["common"]["cloud"]["agent_base_url"] = "https://127.0.0.1:9"
+    config["management"]["automation"]["dream_memory_maintenance"]["cron"] = "0 0 0 1 1 *"
     Path(destination).write_text(yaml.safe_dump(config, sort_keys=False))
     Path(destination).with_suffix(".json").write_text(json.dumps(config))
 

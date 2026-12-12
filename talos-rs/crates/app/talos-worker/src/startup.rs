@@ -9,6 +9,7 @@ use talos_store::execution::WorkerExecutionStore;
 /// Coordinates migration and recovery of the Worker execution store.
 pub(crate) struct WorkerStartup {
     directory: PathBuf,
+    policy: talos_config::WorkerExecutionStorageConfig,
     namespace: Arc<RuntimeLease>,
     maintenance: bool,
     admission: Option<FileLock>,
@@ -29,6 +30,7 @@ impl WorkerStartup {
     /// Elect a maintenance owner, or join an already running personal Worker.
     pub async fn personal(config: &Config) -> TalosResult<Self> {
         let directory = config.talos_paths().data_dir.join("worker");
+        let policy = config.storage.worker_execution.clone();
         tokio::task::spawn_blocking(move || {
             let admission = std_fs().with_file_lock(&directory.join("startup.lock"))?;
             let path = directory.join("execution.lock");
@@ -36,6 +38,7 @@ impl WorkerStartup {
             let runtime = std_fs().try_shared_file_lock(&path)?.ok_or_else(held)?;
             Ok(Self {
                 directory,
+                policy,
                 namespace: Arc::new(RuntimeLease {
                     _lock: runtime,
                     exclusive: false,
@@ -50,11 +53,13 @@ impl WorkerStartup {
 
     pub fn exclusive(config: &Config) -> TalosResult<Self> {
         let directory = config.talos_paths().data_dir.join("worker");
+        let policy = config.storage.worker_execution.clone();
         let namespace = std_fs()
             .try_file_lock(&directory.join("execution.lock"))?
             .ok_or_else(held)?;
         Ok(Self {
             directory,
+            policy,
             namespace: Arc::new(RuntimeLease {
                 _lock: namespace,
                 exclusive: true,
@@ -72,14 +77,14 @@ impl WorkerStartup {
         tokio::spawn(async move {
             let path = self.directory.join("execution.sqlite");
             let store = if self.maintenance {
-                WorkerExecutionStore::verify_upgrade_source(&path).await?;
+                WorkerExecutionStore::verify_upgrade_source(&path, &self.policy).await?;
                 talos_upgrade::run_worker_execution_upgrade(&path).await?;
-                let store = WorkerExecutionStore::open(&path).await?;
+                let store = WorkerExecutionStore::open(&path, &self.policy).await?;
                 store.recover_turn_logs().await?;
                 store.recover_interrupted().await?;
                 store
             } else {
-                WorkerExecutionStore::open_current(&path).await?
+                WorkerExecutionStore::open_current(&path, &self.policy).await?
             };
             let store = store.with_runtime_lease(self.namespace.clone());
             drop(self.admission);

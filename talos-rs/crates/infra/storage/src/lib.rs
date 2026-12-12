@@ -14,6 +14,7 @@
 //! }
 //! ```
 
+pub use talos_config::WorkerExecutionStorageConfig;
 mod error;
 mod sqlite;
 pub use error::database_error;

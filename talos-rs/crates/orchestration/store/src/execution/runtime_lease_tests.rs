@@ -10,7 +10,7 @@ use crate::execution::WorkerExecutionStore;
 const LOCKS: [&str; 2] = ["legacy.lock", "occupancy.lock"];
 
 async fn leased_store(dir: &Path) -> (WorkerExecutionStore, oneshot::Receiver<()>) {
-    let store = WorkerExecutionStore::open(&dir.join("worker.sqlite"))
+    let store = WorkerExecutionStore::open(&dir.join("worker.sqlite"), &Default::default())
         .await
         .unwrap();
     let locks = LOCKS.map(|name| StdFileSystem.with_file_lock(&dir.join(name)).unwrap());

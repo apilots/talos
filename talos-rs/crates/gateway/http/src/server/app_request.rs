@@ -46,7 +46,7 @@ pub(super) async fn dispatch(
     let method = params.method();
     let adapter = TalosApplicationAdapter::new(
         state.app.clone(),
-        state.base_config.agent.timeline_replay_batch_size,
+        state.base_config.management.timeline_replay_batch_size,
     );
     let response = adapter
         .dispatch(

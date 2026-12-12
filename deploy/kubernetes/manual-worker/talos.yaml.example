@@ -1,21 +1,412 @@
-workspaces:
-  default_workspace_id: default
-  definitions:
-    - workspace_id: default
-      root_prefix: workspace-talos
-agent:
-  name: talos
-gateway:
-  host: 127.0.0.1
-  port: 8080
-  auth: true
-llm:
-  provider: deepseek
-  model: deepseek-v4-flash
-agent_node:
-  runner:
+# One six-owner schema for Desktop, TUI, Server and Worker.
+# Environment profiles differ in values; entrypoints assemble capabilities.
+# Secrets remain environment placeholders. Database/log paths are derived from TALOS_HOME.
+
+# Host timezone, Cloud endpoints, Computer directory and relay client policy.
+common:
+  timezone: UTC
+  cloud:
+    # Account Computer list/status refresh; unrelated to file browsing or previews.
+    computer_directory:
+      refresh_interval_seconds: 5
+      max_age_seconds: 15
+      rpc_timeout_seconds: 5
+      max_concurrent_requests: 4
+    relay:
+      connect_timeout_seconds: 10
+      handshake_timeout_seconds: 10
+      heartbeat_interval_seconds: 15
+      heartbeat_timeout_seconds: 30
+      write_timeout_seconds: 30
+      reconnect_delay_seconds: 1
+    api_base_url: http://127.0.0.1:8787
+    agent_base_url: https://agent.talos.love
+    agent_trusted_ca_file: null
+    web_base_url: http://127.0.0.1:3000
+
+# Process diagnostics and log rotation.
+logging:
+  level: info
+  format: text
+  file: null
+  stdout: true
+  upstream_request_id: true
+  target_levels: {}
+  rotation:
+    max_bytes: 20971520
+    max_files: 5
+
+# Independent product and execution storage; database paths remain derived.
+storage:
+  database_type: sqlite
+  connection_string: /Users/xujiang/.talos/data/talos.db
+  # Product/management pool only; Worker execution uses its independent pool below.
+  max_connections: 5
+  worker_execution:
+    max_connections: 4
+    busy_timeout_seconds: 10
+  files:
+    # Optional dedicated wildcard origin for generated file previews.
+    preview_base_url: null
+    default: local
+    backends:
+      # S3 alternative: {type: s3, root: /talos-files, bucket: talos-files,
+      #  region: us-east-1, endpoint: https://s3.example.invalid,
+      #  access_key_id: "${TALOS_FILE_S3_ACCESS_KEY_ID}",
+      #  secret_access_key: "${TALOS_FILE_S3_SECRET_ACCESS_KEY}"}. Select its ID in files.default.
+      local:
+        type: fs
+        root: files
+    limits:
+      max_upload_bytes: 52428800
+      max_files_per_turn: 5
+      max_turn_file_bytes: 20971520
+      max_filename_bytes: 255
+      max_tags: 20
+      max_tag_bytes: 64
+      max_metadata_entries: 32
+      max_metadata_key_bytes: 64
+      max_metadata_value_bytes: 2048
+      max_metadata_bytes: 8192
+    allowed_mime_types: [application/msword, application/pdf, application/vnd.ms-excel,
+          application/vnd.openxmlformats-officedocument.presentationml.presentation,
+          application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,
+          application/vnd.openxmlformats-officedocument.wordprocessingml.document, image/jpeg, image/png, image/webp, text/csv,
+          text/markdown]
+
+# Control-plane ingress, managed Worker lifecycle and relay server policy.
+server:
+  gateway:
+    host: 127.0.0.1
+    port: 8080
+    auth: true
+  relay:
+    handshake_timeout_seconds: 10
+    heartbeat_interval_seconds: 15
+    heartbeat_timeout_seconds: 30
+    write_timeout_seconds: 30
+    response_header_timeout_seconds: 300
+    lease_check_interval_seconds: 1
+  control_plane: null
+  embedded_worker: true
+  # Optional Server-managed runtime (requires authenticated control-plane TLS):
+  # managed_workers:
+  #   kind: DockerEngine  # DockerEngine | Kubernetes
+  #   image: "<repository>@sha256:<64-hex-digest>"
+  #   control_plane_endpoint: https://server.example.invalid:9210
+  #   trusted_ca_file: null
+  #   docker_engine:
+  #     socket_path: /var/run/docker.sock
+  #     worker: null  # Optional {image, control_plane_endpoint, trusted_ca_file} override.
+  #     resources: {cpu_cores: 4, memory_bytes: 8589934592, shm_bytes: 1073741824}
+  #   kubernetes:
+  #     namespace: default
+  #     storage_class: talos-xfs-quota
+  #     seccomp_profile: talos/chromium-seccomp.json
+  #     worker: null  # Same connection override as docker_engine.worker.
+  #     resources: {cpu_cores: 4, memory_bytes: 8589934592, shm_bytes: 1073741824}
+  #     home_bytes: 100000000000
+  #     home_quota_enforced: false  # Assert only after cluster quota verification.
+  #     kubeconfig_source: null  # Auto discovery, or InCluster | Mounted | Pasted.
+  #     kubeconfig_path: null
+  #     kubeconfig_context: null
+  #     pasted_kubeconfig: null  # Protected credential reference UUID, never credential contents.
+  managed_workers: null
+  runtime:
+    shutdown_wait_seconds: 900
+    node_lease_seconds: 90
+    idle_timeout_seconds: 900
+    request_wait_seconds: 45
+    start_timeout_seconds: 120
+    wake_cooldown_seconds: 60
+
+# Agent definitions, execution defaults, models, tools, workspace and Memory.
+worker:
+  registration:
     node_id: ${TALOS_WORKER_NODE_ID}
     control_plane_endpoint: https://talos-server.talos.svc:9443
     credential_file: /home/talos/.talos/conf/node.credential
     trusted_ca_file: /home/talos/.talos/conf/ca.crt
     transport: direct
+  agent:
+    name: talos
+    identity: null
+    inner_model: null
+    subagent_admission:
+      max_depth: 3
+      max_active_turns: 20
+    kernel:
+      tool_parallelism: 3
+      tool_result_max_bytes: 65536
+      context_compaction_max_bytes: 262144
+      timezone: UTC
+      planner_mode: built_in
+      prompt:
+        window:
+          reserved_output_tokens:
+            kind: use_model_default
+          compaction_buffer_tokens: 4096
+        bootstrap:
+          enabled: true
+          auto_create_missing_files: true
+          max_chars_per_file: 8000
+          warning_mode: once
+          include_agents: true
+          include_soul: true
+          include_identity: true
+          include_user: true
+          include_heartbeat: true
+      output:
+        max_tokens: 32000
+        upper_limit: 64000
+      compaction:
+        model: null
+        trigger_ratio_percent: 85
+        hard_ratio_percent: 95
+        recent_messages_keep: 24
+        recent_messages_max_chars: 4000
+        compacted_recent_messages_keep: 2
+        compacted_recent_messages_max_chars: 1200
+        recent_summaries_keep: 2
+        summary_max_chars: 1200
+        compacted_summary_max_chars: 800
+        source_recent_messages_limit: 48
+        source_recent_tool_results_limit: 12
+        tool_output_keep_last: 2
+        tool_output_max_chars: 2000
+        compacted_tool_output_max_chars: 600
+        source_recent_tool_exchanges_limit: 12
+        tool_exchange_keep_last: 2
+        tool_exchange_max_chars: 600
+        compacted_tool_exchange_max_chars: 300
+        retrieved_memories_keep: 4
+        retrieved_memory_max_chars: 2000
+        compacted_retrieved_memory_max_chars: 800
+      tools:
+        environment:
+          path_prepend: []
+        sandbox_policy:
+          user_permission_mode: full_access
+          default_mode: use_default
+          network: use_default
+          platform:
+            linux_helper_executable: null
+        bash:
+          max_output_bytes: 65536
+          default_timeout_ms: 60000
+          output_log:
+            max_file_bytes: 67108864
+            max_workspace_bytes: 5368709120
+            retention_days: 7
+            cleanup_interval_secs: 3600
+        file:
+          default_read_limit: 200
+          default_search_limit: 200
+          default_list_limit: 200
+        web_search:
+          provider: firecrawl
+          firecrawl:
+            api_key: ${TALOS_WEB_SEARCH_FIRECRAWL_API_KEY}
+            base_url: https://api.firecrawl.dev
+            timeout_ms: 15000
+          brave:
+            api_key: ${TALOS_WEB_SEARCH_BRAVE_API_KEY}
+            base_url: https://api.search.brave.com/res/v1/web/search
+            timeout_ms: 15000
+          tavily:
+            api_key: ${TALOS_WEB_SEARCH_TAVILY_API_KEY}
+            base_url: https://api.tavily.com
+            timeout_ms: 15000
+        mcp_runtime:
+          enable_tools: true
+          enable_resource_tools: true
+        dynamic:
+          response_timeout_ms: 300000
+          on_timeout: error_to_model
+        enable_mcp_tools: true
+        enable_dynamic_tools: false
+        enable_collaboration_tools: true
+      skills:
+        max_skill_md_bytes: 65536
+        max_available_summary_bytes: 8192
+      plugins:
+        sources:
+          - source_type: official
+            display_name: Apilots Skills
+            kind: git
+            url: https://github.com/apilots/skills
+            reference: main
+            sparse_paths: [skills]
+          - source_type: official
+            display_name: Apilots MCPs
+            kind: git
+            url: https://github.com/apilots/mcps
+            reference: main
+            sparse_paths: [mcp]
+        roots:
+          - kind: skill
+            path: ~/.agents/skills
+            read_only: true
+  llm:
+    provider: deepseek
+    model: deepseek-v4-flash
+    custom_providers: {}
+    anthropic:
+      tls_insecure_skip_verify: false
+      http_timeouts:
+        connect_secs: 10
+        response_secs: 120
+        stream_idle_secs: 90
+        stream_total_secs: 900
+      http_retry:
+        max_attempts: 6
+        default_delay_seconds: 5
+        max_delay_seconds: 60
+      api_key: null
+      base_url: null
+      protocol: null
+      models: []
+    openai:
+      tls_insecure_skip_verify: false
+      http_timeouts:
+        connect_secs: 10
+        response_secs: 120
+        stream_idle_secs: 90
+        stream_total_secs: 900
+      http_retry:
+        max_attempts: 6
+        default_delay_seconds: 5
+        max_delay_seconds: 60
+      api_key: null
+      base_url: null
+      protocol: null
+      models: []
+    bailian:
+      tls_insecure_skip_verify: false
+      http_timeouts:
+        connect_secs: 10
+        response_secs: 120
+        stream_idle_secs: 90
+        stream_total_secs: 900
+      http_retry:
+        max_attempts: 6
+        default_delay_seconds: 5
+        max_delay_seconds: 60
+      api_key: null
+      base_url: null
+      protocol: null
+      models: []
+    deepseek:
+      tls_insecure_skip_verify: false
+      http_timeouts:
+        connect_secs: 10
+        response_secs: 120
+        stream_idle_secs: 90
+        stream_total_secs: 900
+      http_retry:
+        max_attempts: 6
+        default_delay_seconds: 5
+        max_delay_seconds: 60
+      api_key: null
+      base_url: null
+      protocol: null
+      models: []
+    ollama:
+      tls_insecure_skip_verify: false
+      http_timeouts:
+        connect_secs: 10
+        response_secs: 120
+        stream_idle_secs: 90
+        stream_total_secs: 900
+      http_retry:
+        max_attempts: 6
+        default_delay_seconds: 5
+        max_delay_seconds: 60
+      api_key: null
+      base_url: null
+      protocol: null
+      models: []
+    openrouter:
+      tls_insecure_skip_verify: false
+      http_timeouts:
+        connect_secs: 10
+        response_secs: 120
+        stream_idle_secs: 90
+        stream_total_secs: 900
+      http_retry:
+        max_attempts: 6
+        default_delay_seconds: 5
+        max_delay_seconds: 60
+      api_key: null
+      base_url: null
+      protocol: null
+      models: []
+  workspaces:
+    default_workspace_id: default
+    definitions:
+      - workspace_id: default
+        root_prefix: workspace-talos
+  agents: []
+  memory:
+    reflection_timeout_seconds: 20
+    reflection_text_max_chars: 4000
+    reflection_enabled: true
+    memory_dirname: memory
+    file_list_default_limit: 20
+    file_list_max_limit: 90
+  fs:
+    directory_picker:
+      enabled: true
+      root: home
+      show_hidden: true
+  browser_bootstrap_interval_seconds: 300
+
+# Product scheduling, channels, admission and replay policy.
+management:
+  automation:
+    profile_usage_retention:
+      cron: 0 15 3 * * 1
+      retention_days: 366
+      batch_size: 1000
+      max_batches: 10
+    dream_memory_maintenance:
+      cron: 0 30 3 * * *
+      batch_size: 50
+      max_batches: 10
+  channels:
+    whatsapp:
+      enabled: false
+      token: null
+      allow_from: []
+      dm_policy: open
+      dm_scope: per_channel_peer_topic
+    telegram:
+      enabled: false
+      token: null
+      allow_from: []
+      dm_policy: open
+      group_policy: mention
+      group_allow_from: []
+      dm_scope: per_channel_peer_topic
+      mode: polling
+      webhook_url: null
+      webhook_secret: null
+      accounts: []
+    discord:
+      enabled: false
+      token: null
+      allow_from: []
+      dm_policy: open
+      dm_scope: per_channel_peer_topic
+    feishu:
+      enabled: false
+      token: null
+      allow_from: []
+      dm_policy: open
+      dm_scope: per_channel_peer_topic
+  message_queue:
+    max_messages_per_session: 10
+    default_send_policy: queue
+  timeline_replay_batch_size: 1024
+  command_idempotency_ttl_hours: 24
+  background_task_drain_timeout_seconds: 60

@@ -74,7 +74,7 @@ impl EffectiveWorkspaceResolver {
             None => self.base_config.resolve_workspace(workspace_id, user_id)?,
         };
         let mut config = self.base_config.clone();
-        config.agent.kernel.workspace_dir = resolved.root.to_string_lossy().into_owned();
+        config.worker.agent.kernel.workspace_dir = resolved.root.to_string_lossy().into_owned();
 
         let base_workspace_dir = self
             .base_config

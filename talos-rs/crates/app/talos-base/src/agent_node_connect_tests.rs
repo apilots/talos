@@ -259,7 +259,10 @@ async fn worker_reconnect_scenario(transport: talos_config::AgentNodeTransport) 
     assert_eq!(recovered.auth.token, original.auth.token);
     // A restarted control plane retains the DB lease but loses its in-memory
     // publication. The existing heartbeat explicitly requests registration.
-    let nodes = AgentNodeService::new(fixture.store.clone());
+    let nodes = AgentNodeService::new(
+        fixture.store.clone(),
+        std::num::NonZeroU32::new(90).unwrap(),
+    );
     let publisher = RemoteNodePublisher {
         connections: Arc::default(),
         ..fixture.publisher.clone()
@@ -404,7 +407,10 @@ async fn publication_rejection_removes_installed_routes_and_closes_transport() {
 
     // Keep the durable lease valid so the route lookup checks the registry,
     // but reject the final commit with no matching in-memory registration.
-    let restarted = AgentNodeService::new(fixture.store.clone());
+    let restarted = AgentNodeService::new(
+        fixture.store.clone(),
+        talos_config::ServerRuntimePolicy::default().node_lease_seconds,
+    );
     let Err(error) = publisher
         .commit_publication(&restarted, &auth, environment)
         .await

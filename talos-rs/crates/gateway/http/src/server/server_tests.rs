@@ -222,9 +222,9 @@ fn test_config() -> talos_types::TalosConfig {
         talos_config::DEFAULT_WORKSPACE_ID,
         workspace_root,
     ));
-    config.llm.provider = "bailian".to_string();
-    config.llm.model = "qwen-plus".to_string();
-    config.llm.bailian.models = vec![test_model_info().model];
+    config.worker.llm.provider = "bailian".to_string();
+    config.worker.llm.model = "qwen-plus".to_string();
+    config.worker.llm.bailian.models = vec![test_model_info().model];
     config
 }
 
@@ -296,9 +296,11 @@ async fn build_test_state_with_stores(
 ) -> Arc<HttpApiState> {
     let (auth_service, user_service) = test_auth_services();
     let event_service = event_service_from_store(config.event_store.clone());
-    let config_store = config
-        .config_store
-        .unwrap_or_else(|| Arc::new(InMemoryLlmConfigStore::new(config.base_config.llm.clone())));
+    let config_store = config.config_store.unwrap_or_else(|| {
+        Arc::new(InMemoryLlmConfigStore::new(
+            config.base_config.worker.llm.clone(),
+        ))
+    });
     let memory = talos_worker::workspace::MemoryService::new(
         config.base_config.clone(),
         Arc::new(talos_store::memory::MemoryStore::in_memory().await.unwrap()),
@@ -336,8 +338,8 @@ async fn build_test_state_with_stores(
     };
     let reload_hook = test_config_reload_hook(config.base_config.clone());
     let plugins = talos_worker::manager::plugins::PluginManagerService::new(
-        config.base_config.agent.kernel.plugins.clone(),
-        config.base_config.agent.kernel.skills.clone(),
+        config.base_config.worker.agent.kernel.plugins.clone(),
+        config.base_config.worker.agent.kernel.skills.clone(),
     );
     let config_service = talos_worker::config::ConfigService::new(
         config_store,
@@ -348,6 +350,7 @@ async fn build_test_state_with_stores(
     let worker_store = Arc::new(
         talos_store::execution::WorkerExecutionStore::open(
             &execution_directory.path().join("worker.db"),
+            &Default::default(),
         )
         .await
         .unwrap(),
@@ -458,7 +461,7 @@ async fn test_state_with_gateway_event_store_config(
     config: talos_types::TalosConfig,
 ) -> Arc<HttpApiState> {
     let config_store: Arc<dyn ConfigStore> =
-        Arc::new(InMemoryLlmConfigStore::new(config.llm.clone()));
+        Arc::new(InMemoryLlmConfigStore::new(config.worker.llm.clone()));
     test_state_with_gateway_event_store_config_and_lifecycle(
         auth_disabled,
         store,
@@ -490,6 +493,7 @@ impl TestAgentCoordinator {
         let store = Arc::new(
             talos_store::execution::WorkerExecutionStore::open(
                 &directory.path().join("execution.db"),
+                &Default::default(),
             )
             .await
             .unwrap(),

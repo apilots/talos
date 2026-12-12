@@ -21,14 +21,16 @@ pub struct RelayServer {
 }
 struct Inner {
     nodes: AgentNodeService,
+    policy: talos_types::RelayServerPolicy,
     connections: RwLock<HashMap<String, Arc<state::Connection>>>,
     next_stream: AtomicU64,
 }
 impl RelayServer {
-    pub fn new(nodes: AgentNodeService) -> Self {
+    pub fn new(nodes: AgentNodeService, policy: talos_types::RelayServerPolicy) -> Self {
         Self {
             inner: Arc::new(Inner {
                 nodes,
+                policy,
                 connections: Default::default(),
                 next_stream: AtomicU64::new(1),
             }),

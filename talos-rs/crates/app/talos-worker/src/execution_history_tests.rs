@@ -173,7 +173,7 @@ pub(crate) fn scope() -> AgentSessionContext {
 async fn history_larger_than_rpc_limit_loads_locally_with_configured_window_order() {
     let directory = tempfile::tempdir().unwrap();
     let store = Arc::new(
-        WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        WorkerExecutionStore::open(&directory.path().join("worker.sqlite"), &Default::default())
             .await
             .unwrap(),
     );
@@ -282,9 +282,10 @@ async fn history_larger_than_rpc_limit_loads_locally_with_configured_window_orde
 #[tokio::test]
 async fn worker_restart_settles_only_its_own_unfinished_execution() {
     let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-        .await
-        .unwrap();
+    let store =
+        WorkerExecutionStore::open(&directory.path().join("worker.sqlite"), &Default::default())
+            .await
+            .unwrap();
     admit_turn(&store, &scope(), 0, 10, false).await;
     store.recover_interrupted().await.unwrap();
     let terminal = store.terminal_events("session-1", None, 256).await.unwrap();
@@ -304,7 +305,7 @@ async fn worker_restart_settles_only_its_own_unfinished_execution() {
 async fn oversized_persisted_turn_remains_readable_in_local_windows() {
     let directory = tempfile::tempdir().unwrap();
     let store = Arc::new(
-        WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        WorkerExecutionStore::open(&directory.path().join("worker.sqlite"), &Default::default())
             .await
             .unwrap(),
     );

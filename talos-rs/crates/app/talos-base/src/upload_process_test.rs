@@ -17,7 +17,7 @@ async fn personal_startup_preserves_live_upload_and_recovers_interrupted_upload(
         .map(Path::new)
         .unwrap_or(directory.path());
     let mut config = Config::default().with_runtime_paths(TalosPaths::from_home(home.into()));
-    config.agent.kernel.workspace_dir = home.to_string_lossy().into();
+    config.worker.agent.kernel.workspace_dir = home.to_string_lossy().into();
     config.storage.connection_string = home.join("product.sqlite").to_string_lossy().into();
     config.storage.files.backends.insert(
         "local".into(),
@@ -25,7 +25,7 @@ async fn personal_startup_preserves_live_upload_and_recovers_interrupted_upload(
             root: home.join("objects"),
         }),
     );
-    config.llm.anthropic.models = vec![provider_model(&config.llm.model)];
+    config.worker.llm.anthropic.models = vec![provider_model(&config.worker.llm.model)];
     let migrations = test_migrations_dir();
     let open = || build_application_runtime_with_migration_dir(config.clone(), &migrations);
     if child_home.is_some() {

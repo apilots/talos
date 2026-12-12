@@ -30,15 +30,15 @@ fn run_dream_memory_okf<'a>(context: &'a UpgradeContext<'_>) -> UpgradeFuture<'a
 async fn convert_legacy_dream_memory(context: &UpgradeContext<'_>) -> TalosResult<()> {
     let users_root = context
         .paths
-        .legacy_workspace_dir_for_agent(&context.config.agent.name)
+        .legacy_workspace_dir_for_agent(&context.config.worker.agent.name)
         .join("users");
     let Some(mut entries) = talos_fs::read_directory(&users_root)? else {
         return Ok(());
     };
     entries.sort_by(|left, right| left.path.cmp(&right.path));
     let workspace_id = context.config.default_workspace_id();
-    let memory_dirname = &context.config.memory.memory_dirname;
-    let timezone = parse_timezone(&context.config.agent.kernel.timezone)?;
+    let memory_dirname = &context.config.worker.memory.memory_dirname;
+    let timezone = parse_timezone(&context.config.worker.agent.kernel.timezone)?;
     for entry in entries {
         if !entry.metadata.is_dir || entry.metadata.is_symlink {
             continue;

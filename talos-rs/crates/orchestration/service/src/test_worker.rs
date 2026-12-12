@@ -230,9 +230,12 @@ pub(crate) async fn durable_with_provider_and_fault<P: talos_agent::AgentProvide
 ) {
     let directory = tempfile::tempdir().unwrap();
     let store = Arc::new(
-        talos_store::execution::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-            .await
-            .unwrap(),
+        talos_store::execution::WorkerExecutionStore::open(
+            &directory.path().join("worker.sqlite"),
+            &Default::default(),
+        )
+        .await
+        .unwrap(),
     );
     (
         Arc::new(DurableCoordinator {

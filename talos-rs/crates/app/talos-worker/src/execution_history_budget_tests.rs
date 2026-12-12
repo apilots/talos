@@ -70,7 +70,7 @@ impl LlmProvider for CompactionModel {
 async fn compaction_budget_reloads_the_real_source_before_future_tool_outputs() {
     let directory = tempfile::tempdir().unwrap();
     let store = Arc::new(
-        WorkerExecutionStore::open(&directory.path().join("budget.sqlite"))
+        WorkerExecutionStore::open(&directory.path().join("budget.sqlite"), &Default::default())
             .await
             .unwrap(),
     );

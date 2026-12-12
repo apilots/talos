@@ -17,7 +17,7 @@ class ModelSelectionTests(unittest.TestCase):
         self.models = [
             dict(model, provider=provider)
             for provider in ("anthropic", "deepseek")
-            for model in config["llm"][provider]["models"]
+            for model in config["worker"]["llm"][provider]["models"]
         ]
 
     def select(self, function, payload, preferred=None):

@@ -49,7 +49,7 @@ pub(super) async fn subscribe_timeline_events_handler(
     let close_when_idle = query.close_when_idle.unwrap_or(true);
     let limit = query
         .limit
-        .unwrap_or(state.base_config.agent.timeline_replay_batch_size)
+        .unwrap_or(state.base_config.management.timeline_replay_batch_size)
         .max(1);
 
     let subscription = state
@@ -126,7 +126,7 @@ pub(super) async fn recover_timeline_handler(
     let after_event_id = parse_cursor(query.after_event_id, &headers);
     let limit = query
         .limit
-        .unwrap_or(state.base_config.agent.timeline_replay_batch_size)
+        .unwrap_or(state.base_config.management.timeline_replay_batch_size)
         .max(1);
     let response = state
         .gateway

@@ -184,21 +184,21 @@ is enabled by default. Use this only for a trusted endpoint; it permits an
 attacker on the network to impersonate the service and intercept requests.
 The setting applies to both streamed and non-streamed model requests.
 
-Configure provider deadlines with `http_timeouts`. The [network configuration](../../talos-rs/crates/infra/config/src/domains/network.rs) defines defaults and the [retry tests](../../talos-rs/crates/common/llm/openai/src/request_retry_tests.rs) cover rejection boundaries. Model HTTP providers retry replayable requests up to five times for HTTP 500, 502, 503, 504 and 529 without waiting for the rejection body. HTTP 429 is retried only when a complete error envelope identifies a transient rate limit; a numeric status alone is not enough. Known quota or billing rejections (including HTTP 402) are not retried. The default wait is five seconds; invalid `Retry-After` or values over 60 seconds stop retries. Send failures and failures after response acceptance are not replayed. Explicit provider error fields may be shown to the requesting client and recorded in failure logs, with control characters replaced and detail bounded to 2048 characters. These fields may contain sensitive provider text. Validated original upstream request IDs are available in private diagnostics. Bench runs disable the IDs at the source with `logging.upstream_request_id: false`, and the collector strips legacy IDs from copied provider logs and omits them from the evidence summary.
+Configure each Provider under `worker.llm` with `http_timeouts` and `http_retry`. The [network configuration](../../talos-rs/crates/infra/config/src/domains/network.rs) defines defaults and the [retry tests](../../talos-rs/crates/common/llm/openai/src/request_retry_tests.rs) cover rejection boundaries. The default `http_retry.max_attempts: 6` permits five retries after the initial request for HTTP 500, 502, 503, 504 and 529 without waiting for the rejection body. HTTP 429 is retried only when a complete error envelope identifies a transient rate limit; a numeric status alone is not enough. Known quota or billing rejections (including HTTP 402) are not retried. The default wait is five seconds (`default_delay_seconds`); invalid `Retry-After` or values over `max_delay_seconds` (default 60) stop retries. Send failures and failures after response acceptance are not replayed. Explicit provider error fields may be shown to the requesting client and recorded in failure logs, with control characters replaced and detail bounded to 2048 characters. These fields may contain sensitive provider text. Validated original upstream request IDs are available in private diagnostics. Bench runs disable the IDs at the source with `logging.upstream_request_id: false`, and the collector strips legacy IDs from copied provider logs and omits them from the evidence summary.
 
 Select reasoning replay per model using its configured wire contract. A private
 Chat endpoint requiring `reasoning_content` must opt in; do not change replay
 fields globally for unrelated providers.
 
 The built-in OpenAI provider uses Responses. In a hand-managed config, omit
-`llm.openai.protocol` or set it to `responses`. A custom provider can select
+`worker.llm.openai.protocol` or set it to `responses`. A custom provider can select
 the protocol supported by its endpoint.
 
 Use the [bundled catalog](../../conf/talos.yaml) for model identifiers, prices and supported reasoning efforts. Managed upgrades preserve operator-owned selections. Verify upstream availability before choosing a legacy route. New provider-hosted tools, artifacts and annotations need explicit Talos mappings.
 
 The native Bailian Chat adapter maps the explicit-cache fields documented in
 [Bailian Context Cache](https://help.aliyun.com/zh/model-studio/context-cache).
-Configure `llm.bailian.base_url` with the workspace and region-specific Base URL
+Configure `worker.llm.bailian.base_url` with the workspace and region-specific Base URL
 for its API key when using a dedicated host. See the
 [Bailian Base URL reference](https://help.aliyun.com/zh/model-studio/base-url).
 
@@ -253,6 +253,75 @@ images package `talos-prod.yaml` as `conf/talos.yaml`; deployment examples suppl
 their listener, TLS and registration settings using that same schema. Keep every
 writable field in maintained templates: managed upgrades remove keys absent from
 the selected template. Derived paths and private registration state stay outside YAML.
+
+Configuration has six roots shared by every environment and product:
+
+| YAML group | Owner | Responsibilities |
+| --- | --- | --- |
+| `common` | `CommonConfig` | Host timezone, Cloud client endpoints, account `computer_directory` refresh and outbound personal-product Relay timing. |
+| `logging` | Existing `LoggingConfig` | Levels, format, target filters, upstream request-ID privacy and rotation. |
+| `storage` | Existing `StorageBackendConfig` | Product database pool, independent `worker_execution` SQLite pool policy and file backends/limits. Database ownership and paths remain separate. |
+| `server` | `ServerConfig` | Authenticated ingress, control-plane TLS, embedded Worker selection, managed Docker/Kubernetes deployment, lifecycle timing, node lease and Relay server policy. |
+| `worker` | `WorkerConfig` | Default `agent` Harness settings, sibling `agents` definitions, models/credentials, tools/Skills/MCP, workspace, Memory, filesystem, registration and browser bootstrap. |
+| `management` | `ManagementConfig` | Local/cloud scheduling, channels, message queue, command idempotency, event replay and shutdown drain. Desktop/TUI assemble these capabilities too. |
+
+`server.managed_workers` describes deployment, not Worker execution settings.
+`storage.max_connections` applies only to the product/management database;
+`storage.worker_execution` controls the separately owned execution SQLite pool.
+Neither namespace changes Session ownership or shares a database between machines.
+`worker.agents` definitions reuse `worker.agent.kernel`'s typed field schema;
+per-Agent Kernel overrides use their own defaults and may set `timezone`.
+Only the root Kernel timezone derives from `common.timezone`.
+`logging.file` and `storage.connection_string` are derived and not writable.
+Sync is retired and is not part of the startup tree.
+
+All three main profiles, the benchmark profile and deployment templates expose
+active writable defaults. Disabled TLS/registration/deployment blocks remain
+null with commented required inputs. Secrets use existing environment placeholders
+and protected files. CLI/packaging inputs and protocol/security invariants are not
+invented as business YAML fields. Configuration APIs retain semantic LLM/WebSearch
+paths; transport DTOs carry complete Provider HTTP timeout/retry/TLS values.
+
+Provider HTTP retries preserve the accepted-response/transport-failure rules;
+only eligible rejections are replayed. Per-Provider `http_retry` controls attempt
+and delay limits through the existing HTTP owner. Relay client/server timing
+stays with the corresponding existing transport owner; it never changes frame,
+authorization or registration protocols. The node lease must exceed the Runner's
+fixed 30-second renewal cadence. Reflection text stays within 1..=4000 characters.
+
+Lifecycle, storage and Relay policy apply at process construction. Model/search
+API edits use the existing atomic Worker reload path; no second config manager is
+introduced. Startup `TALOS_LLM_PROVIDER`, `TALOS_LLM_MODEL`, `TALOS_LLM_BASE_URL`
+and `TALOS_LLM_REASONING_EFFORT` override YAML after placeholder resolution;
+`TALOS_LOG_FORMAT` overrides the logging format. Process environment overrides
+`.env`; `.env` preserves the existing secret/placeholder storage policy.
+
+Whole-file validation checks schema and pure cross-field consistency. Only enabled
+capabilities open external credentials, executables, listeners or cloud resources.
+Every composition uses the existing Config/ConfigStore and Services; no parallel
+configuration manager, SDK or service is introduced. Root/explicit Agent Kernel
+policies reuse one validator. Server timing is checked even without managed Workers.
+
+Existing configuration API operations retain their semantic typed payloads:
+`llm` and `webSearch` address the selected Worker's `worker.llm` and
+`worker.agent.kernel.tools.web_search`; `sessionMessageSendPolicy` belongs to
+`management.message_queue.default_send_policy` and remains management-owned. Managed
+runtime administration patches `server.managed_workers` and `server.runtime`.
+Writes preserve unrelated owners and keep secrets in the existing env store.
+Normal readers/writers accept only the owned schema; there are no flat-field aliases.
+
+Before strict loading, the existing managed upgrader takes the same configuration
+file lock as settings writes, then relocates flat legacy fields
+into their owners, then aligns template shape, performs the existing safe repairs
+and materializes absent typed defaults inside lists/maps/active optional groups.
+Consistent mixed old/new mappings merge; different leaves, explicit nulls or lists
+fail rather than guessing precedence. Full validation precedes exact-original
+backup and atomic write. A second upgrade is a no-op. Startup logging reuses the
+same in-memory relocation before upgrade; it does not implement another reader.
+The unused legacy `cloud.auth.introspection_cache_ttl_seconds` setting is retired:
+it never controlled the existing authorization protocol and is not repurposed as
+a new security policy. Explicit `TALOS_CONFIG` files remain operator-managed and
+must be converted to the owned tree by their operator rather than silently rewritten.
 
 ## End-to-end tests
 

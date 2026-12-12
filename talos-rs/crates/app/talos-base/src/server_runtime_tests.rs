@@ -67,6 +67,4 @@ async fn lifecycle_watch_reports_expected_state_order() {
         .await
         .expect("stopped update should arrive");
     assert_eq!(*updates.borrow_and_update(), ServerLifecycleState::Stopped);
-
-    assert!(SERVER_SHUTDOWN_WAIT_TIMEOUT > Duration::from_secs(0));
 }
