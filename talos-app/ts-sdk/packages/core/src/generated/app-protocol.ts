@@ -12,6 +12,9 @@ export type { DesktopMediaFrame, DesktopStreamOpen, DesktopStreamSend, DesktopSt
 import type { FilePreviewDocument, FilePreviewDocumentUnavailable, FilePreviewSource, FilePreviewMetadata, FilePreviewPrepareRequest, FilePreviewDescriptor, FilePreviewReadRequest, FilePreviewContent, FilePreviewCloseRequest, FilePreviewCloseResponse } from "./file-preview";
 export type { FilePreviewDocument, FilePreviewDocumentUnavailable, FilePreviewSource, FilePreviewMetadata, FilePreviewPrepareRequest, FilePreviewDescriptor, FilePreviewReadRequest, FilePreviewContent, FilePreviewCloseRequest, FilePreviewCloseResponse };
 
+import type { ExternalPermissionParams, ExternalPermissionSubject, ExternalPermissionOption, ExternalPermissionOptionKind, ExternalPermissionResponse } from "./external-permission";
+export type { ExternalPermissionParams, ExternalPermissionSubject, ExternalPermissionOption, ExternalPermissionOptionKind, ExternalPermissionResponse };
+
 export type ProtocolVersion = { major: number, minor: number, };
 
 export const PROTOCOL_VERSION = {"major":0,"minor":5} as const;
@@ -156,9 +159,9 @@ export type UserPermissionMode = "askForApproval" | "approveForMe" | "fullAccess
 
 export type PendingUserAction = { actionId: string, callId: string, itemId?: string, state: UserActionState, params: UserActionParams, };
 
-export type UserActionParams = { "type": "dynamicToolResult", "params": DynamicToolResultParams } | { "type": "question", "params": QuestionParams } | { "type": "sandboxApproval", "params": SandboxApprovalParams };
+export type UserActionParams = { "type": "dynamicToolResult", "params": DynamicToolResultParams } | { "type": "question", "params": QuestionParams } | { "type": "sandboxApproval", "params": SandboxApprovalParams } | { "type": "externalPermission", "params": ExternalPermissionParams };
 
-export type UserActionResponse = { "type": "dynamicToolResult", "response": DynamicToolResult } | { "type": "question", "response": QuestionAnswer } | { "type": "sandboxApproval", "response": SandboxApprovalDecision };
+export type UserActionResponse = { "type": "dynamicToolResult", "response": DynamicToolResult } | { "type": "question", "response": QuestionAnswer } | { "type": "sandboxApproval", "response": SandboxApprovalDecision } | { "type": "externalPermission", "response": ExternalPermissionResponse };
 
 export type UserActionState = "pending" | "responseAccepted" | "resuming" | "resumeFailed" | "executionUnknown" | "resolved" | "cancelled";
 
@@ -1296,7 +1299,7 @@ export type PromptWarningFile = "agents" | "soul" | "identity" | "user" | "heart
 
 export type AgentEvent = { identity: AgentTurnRef, sequence: number, occurredAt: number, payload: AgentEventPayload, };
 
-export type AgentEventPayload = { "type": "turnStarted", "data": AgentTurnStarted } | { "type": "messageStarted", "data": AgentMessageStarted } | { "type": "messageBlockStarted", "data": AgentMessageBlockStarted } | { "type": "messageBlockDelta", "data": AgentMessageBlockDelta } | { "type": "messageBlockCompleted", "data": AgentMessageBlockCompleted } | { "type": "messageCompleted", "data": AgentMessage } | { "type": "waitingForInput", "data": AgentPendingInput } | { "type": "metricsUpdated", "data": AgentRunMetrics } | { "type": "turnCompleted", "data": AgentTurnCompleted } | { "type": "turnFailed", "data": AgentTurnFailed };
+export type AgentEventPayload = { "type": "turnStarted", "data": AgentTurnStarted } | { "type": "messageStarted", "data": AgentMessageStarted } | { "type": "messageBlockStarted", "data": AgentMessageBlockStarted } | { "type": "messageBlockDelta", "data": AgentMessageBlockDelta } | { "type": "messageBlockCompleted", "data": AgentMessageBlockCompleted } | { "type": "messageCompleted", "data": AgentMessage } | { "type": "messageSnapshot", "data": AgentMessage } | { "type": "waitingForInput", "data": AgentPendingInput } | { "type": "metricsUpdated", "data": AgentRunMetrics } | { "type": "turnCompleted", "data": AgentTurnCompleted } | { "type": "turnFailed", "data": AgentTurnFailed };
 
 export type AgentTurnStarted = Record<string, never>;
 
@@ -1527,7 +1530,7 @@ export type SubscriptionTerminatedEvent = { reason: SubscriptionTerminatedReason
 
 export type SubscriptionTerminatedReason = "completed" | "interrupted" | "server_shutdown" | "session_deleted" | "lagged" | "slow_consumer";
 
-export type ServerNotification = { "method": "session/activeTurnChanged", "params": SessionActiveTurnChangedNotification } | { "method": "initialized", "params": InitializedNotification } | { "method": "timeline/turn/started", "params": TimelineEventNotification } | { "method": "timeline/message/started", "params": TimelineEventNotification } | { "method": "timeline/message/block/started", "params": TimelineEventNotification } | { "method": "timeline/message/block/delta", "params": TimelineEventNotification } | { "method": "timeline/message/block/completed", "params": TimelineEventNotification } | { "method": "timeline/message/completed", "params": TimelineEventNotification } | { "method": "timeline/waiting_for_input", "params": TimelineEventNotification } | { "method": "timeline/metrics/updated", "params": TimelineEventNotification } | { "method": "timeline/turn/completed", "params": TimelineEventNotification } | { "method": "timeline/turn/failed", "params": TimelineEventNotification } | { "method": "timeline/systemNotice", "params": TimelineEventNotification } | { "method": "subscription/terminated", "params": SubscriptionTerminatedNotification } | { "method": "messageQueue/changed", "params": MessageQueueChangedNotification } | { "method": "automation/changed", "params": AutomationChangedNotification } | { "method": "desktop/worker/failed", "params": ApiError } | { "method": "desktop/worker/ready" };
+export type ServerNotification = { "method": "session/activeTurnChanged", "params": SessionActiveTurnChangedNotification } | { "method": "initialized", "params": InitializedNotification } | { "method": "timeline/turn/started", "params": TimelineEventNotification } | { "method": "timeline/message/started", "params": TimelineEventNotification } | { "method": "timeline/message/block/started", "params": TimelineEventNotification } | { "method": "timeline/message/block/delta", "params": TimelineEventNotification } | { "method": "timeline/message/block/completed", "params": TimelineEventNotification } | { "method": "timeline/message/snapshot", "params": TimelineEventNotification } | { "method": "timeline/message/completed", "params": TimelineEventNotification } | { "method": "timeline/waiting_for_input", "params": TimelineEventNotification } | { "method": "timeline/metrics/updated", "params": TimelineEventNotification } | { "method": "timeline/turn/completed", "params": TimelineEventNotification } | { "method": "timeline/turn/failed", "params": TimelineEventNotification } | { "method": "timeline/systemNotice", "params": TimelineEventNotification } | { "method": "subscription/terminated", "params": SubscriptionTerminatedNotification } | { "method": "messageQueue/changed", "params": MessageQueueChangedNotification } | { "method": "automation/changed", "params": AutomationChangedNotification } | { "method": "desktop/worker/failed", "params": ApiError } | { "method": "desktop/worker/ready" };
 
 export type InitializedNotification = { protocol_version: ProtocolVersion, };
 

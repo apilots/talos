@@ -232,3 +232,89 @@ fn completed_user_message() -> AgentMessage {
         completed_at: Some(1),
     }
 }
+
+#[tokio::test]
+async fn message_snapshots_replace_clear_and_replay_before_more_chunks() {
+    let identity = AgentTurnRef::new("session-1", "turn-1");
+    let (pipeline, sink, mut progress) = AgentEventPipeline::fresh(identity.clone());
+    let admission = pipeline
+        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
+        .await
+        .unwrap();
+    let message = sink.start_message(AgentMessageRole::Agent).await.unwrap();
+    let text = |text: &str| {
+        AgentMessageBlockContent::AssistantText(AgentAssistantText {
+            phase: AgentAssistantTextPhase::FinalAnswer,
+            text: text.into(),
+        })
+    };
+    let obsolete = sink
+        .start_block(&message, text("provisional"))
+        .await
+        .unwrap();
+    let replacement = sink
+        .replace_message_blocks(&message, vec![text("authoritative")])
+        .await
+        .unwrap();
+    sink.append_block_delta(
+        &replacement[0],
+        AgentMessageBlockDeltaContent::Text(" tail".into()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        pipeline.checkpoint().await.messages[0].blocks[0].content,
+        text("authoritative tail")
+    );
+    assert!(sink
+        .append_block_delta(
+            &obsolete,
+            AgentMessageBlockDeltaContent::Text("stale".into())
+        )
+        .await
+        .is_err());
+    assert!(sink
+        .replace_message_blocks(&message, vec![])
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(pipeline.checkpoint().await.messages[0].blocks.is_empty());
+    let replacement = sink
+        .replace_message_blocks(&message, vec![text("")])
+        .await
+        .unwrap();
+    sink.append_block_delta(
+        &replacement[0],
+        AgentMessageBlockDeltaContent::Text("after clear".into()),
+    )
+    .await
+    .unwrap();
+    sink.complete_block(&replacement[0], AgentMessageBlockStatus::Completed)
+        .await
+        .unwrap();
+    sink.complete_message(&message, AgentMessageStatus::Completed)
+        .await
+        .unwrap();
+
+    let mut replay = AgentEventReducer::new(identity);
+    replay.apply(admission).unwrap();
+    let mut saw_empty = false;
+    while let Ok(event) = progress.try_recv() {
+        let event = agent_protocol::harness_pb::decode_event(
+            agent_protocol::harness_pb::encode_event(event).unwrap(),
+        )
+        .unwrap();
+        let event = serde_json::from_str(&serde_json::to_string(&event).unwrap()).unwrap();
+        if matches!(&event, AgentEvent { payload: AgentEventPayload::MessageSnapshot(message), .. } if message.blocks.is_empty())
+        {
+            saw_empty = true;
+        }
+        replay.apply(event).unwrap();
+    }
+    assert!(saw_empty);
+    assert_eq!(replay.checkpoint(), pipeline.checkpoint().await);
+    assert_eq!(
+        replay.checkpoint().messages[0].blocks[0].content,
+        text("after clear")
+    );
+}

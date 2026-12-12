@@ -540,15 +540,8 @@ fn build_static_prefix_sections(
         ),
     ];
 
-    let mut diagnostics = Vec::new();
-    if builder.mode != PromptMode::None && builder.config.prompt.bootstrap.enabled {
-        let per_file_limit = builder.config.prompt.bootstrap.max_chars_per_file.max(1);
-        for file in bootstrap_files {
-            let (payload, diagnostic) = build_bootstrap_payload(file, per_file_limit);
-            diagnostics.push(diagnostic);
-            sections.push(section(regions::bootstrap_section_kind(file.kind), payload));
-        }
-    }
+    let (bootstrap_sections, diagnostics) = bootstrap::workspace_sections(builder, bootstrap_files);
+    sections.extend(bootstrap_sections);
 
     sections.sort_by_key(|section| {
         regions::STATIC_PREFIX_ORDER
@@ -558,68 +551,6 @@ fn build_static_prefix_sections(
     });
 
     Ok((sections, diagnostics))
-}
-
-fn build_bootstrap_payload(
-    file: &WorkspaceBootstrapFile,
-    per_file_limit: usize,
-) -> (String, BootstrapFileDiagnostic) {
-    let template = regions::region_template(regions::bootstrap_section_kind(file.kind));
-    match file.content.as_ref() {
-        None => (
-            "- file_state: absent".to_string(),
-            BootstrapFileDiagnostic {
-                kind: file.kind,
-                path: file.path.clone(),
-                raw_chars: 0,
-                injected_chars: 0,
-                truncated: false,
-                missing: true,
-            },
-        ),
-        Some(content) => {
-            let trimmed = content.trim();
-            if trimmed.is_empty() {
-                return (
-                    "- file_state: empty".to_string(),
-                    BootstrapFileDiagnostic {
-                        kind: file.kind,
-                        path: file.path.clone(),
-                        raw_chars: 0,
-                        injected_chars: 0,
-                        truncated: false,
-                        missing: false,
-                    },
-                );
-            }
-
-            let limited = bootstrap::truncate_chars(trimmed, per_file_limit);
-            let raw_chars = trimmed.chars().count();
-            let injected_chars = limited.chars().count();
-            let payload = limited
-                .lines()
-                .map(str::trim_end)
-                .filter(|line| !line.is_empty())
-                .map(|line| format!("- {}", line))
-                .collect::<Vec<_>>()
-                .join("\n");
-            (
-                if payload.is_empty() {
-                    format!("- file_state: present\n- source_file: {}", template.title)
-                } else {
-                    payload
-                },
-                BootstrapFileDiagnostic {
-                    kind: file.kind,
-                    path: file.path.clone(),
-                    raw_chars,
-                    injected_chars,
-                    truncated: raw_chars != injected_chars,
-                    missing: false,
-                },
-            )
-        }
-    }
 }
 
 async fn load_dynamic_sections(builder: &PromptBuilder<'_>) -> TalosResult<Vec<PromptSection>> {
@@ -807,8 +738,7 @@ pub(crate) async fn assemble(builder: &PromptBuilder<'_>) -> TalosResult<PromptA
         )
     })?;
 
-    let mut bootstrap_files = builder.load_workspace_bootstrap_files().await?;
-    bootstrap_files.extend(builder.load_project_bootstrap_files().await?);
+    let bootstrap_files = builder.load_bootstrap_files().await?;
 
     let (mut static_prefix_sections, bootstrap_diagnostics) =
         build_static_prefix_sections(builder, &bootstrap_files)?;

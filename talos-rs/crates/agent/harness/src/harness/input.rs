@@ -99,9 +99,11 @@ where
     pub(super) fn validate_continuation_input_capabilities(
         &self,
         input: &AgentMessage,
+        session_id: &str,
     ) -> AgentResult<()> {
         self.require_capability(
-            self.inner.capabilities.durable_continuation,
+            self.inner.sessions.contains_key(session_id)
+                || self.inner.capabilities.durable_continuation,
             "durableContinuation",
         )?;
         self.validate_content_capabilities(input)
@@ -142,6 +144,9 @@ where
                         talos_types::UserActionResponse::Question(_) => {
                             AgentUserActionKind::Question
                         }
+                        talos_types::UserActionResponse::ExternalPermission(_) => {
+                            AgentUserActionKind::ExternalPermission
+                        }
                         talos_types::UserActionResponse::SandboxApproval(_) => {
                             AgentUserActionKind::SandboxApproval
                         }
@@ -160,10 +165,6 @@ where
         let SessionTurnResult::WaitingForInput { pending, .. } = result else {
             return Ok(());
         };
-        self.require_capability(
-            self.inner.capabilities.durable_continuation,
-            "durableContinuation",
-        )?;
         let AgentPendingInput::UserAction { action } = pending.as_ref() else {
             return Ok(());
         };
@@ -172,6 +173,9 @@ where
                 AgentUserActionKind::DynamicToolResult
             }
             talos_types::UserActionParams::Question(_) => AgentUserActionKind::Question,
+            talos_types::UserActionParams::ExternalPermission(_) => {
+                AgentUserActionKind::ExternalPermission
+            }
             talos_types::UserActionParams::SandboxApproval(_) => {
                 AgentUserActionKind::SandboxApproval
             }

@@ -15,7 +15,6 @@ sqlx = { workspace = true }
 talos-agent-api = { workspace = true }
 agent-protocol = { workspace = true }
 talos-error = { workspace = true }
-talos-fs = { workspace = true }
 talos-storage = { workspace = true }
 talos-types = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-util"] }

@@ -46,6 +46,7 @@ members = [
     "crates/action/linux-sandbox",
     "crates/action/windows-sandbox",
     # Agent execution
+    "crates/agent/provider-acp",
     "crates/agent/store",
     "crates/agent/kernel",
     "crates/agent/provider-kernel",
@@ -86,6 +87,7 @@ repository = "https://github.com/xiliu/talos"
 description = "Talos - AI Agent Framework"
 
 [workspace.dependencies]
+agent-client-protocol = { version = "=5.9.0", default-features = false, features = ["process", "unstable_protocol_v2", "unstable_session_options"] }
 talos-file-preview = { path = "crates/common/file-preview" }
 # Async
 wgpu = { version = "30.0.1", default-features = false, features = ["std", "metal", "vulkan"] }
@@ -185,6 +187,7 @@ agent-client = { path = "crates/common/agent-client" }
 agent-protocol = { path = "crates/common/agent-protocol" }
 talos-agent = { path = "crates/agent/harness" }
 talos-agent-store = { path = "crates/agent/store" }
+talos-agent-provider-acp = { path = "crates/agent/provider-acp" }
 talos-run-control = { path = "crates/common/run-control" }
 talos-store = { path = "crates/orchestration/store", default-features = false }
 talos-service = { path = "crates/orchestration/service", default-features = false }

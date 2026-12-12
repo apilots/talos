@@ -11,7 +11,6 @@ talos-agent-store.workspace = true
 talos-fs = { workspace = true }
 talos-memory = { workspace = true }
 chrono = { workspace = true }
-serde = { workspace = true }
 serde_json = { workspace = true }
 talos-agent-api = { workspace = true }
 agent-protocol = { workspace = true }
@@ -21,7 +20,6 @@ talos-config = { workspace = true }
 talos-types = { workspace = true }
 talos-run-control = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
-tokio-util = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 dashmap = "5.4"
 

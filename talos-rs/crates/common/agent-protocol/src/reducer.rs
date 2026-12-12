@@ -233,6 +233,28 @@ impl AgentEventReducer {
         Ok(completed)
     }
 
+    /// Build a replacement message snapshot without changing its lifecycle.
+    pub fn message_blocks_snapshot(
+        &self,
+        message_id: &str,
+        blocks: Vec<AgentMessageBlock>,
+    ) -> AgentResult<AgentMessage> {
+        let mut snapshot = self
+            .checkpoint
+            .messages
+            .iter()
+            .find(|message| message.message_id == message_id)
+            .cloned()
+            .ok_or_else(|| {
+                TalosError::new(
+                    talos_error::ErrorCode::Conflict,
+                    "Agent message does not exist",
+                )
+            })?;
+        snapshot.blocks = blocks;
+        Ok(snapshot)
+    }
+
     pub fn completed_message_snapshot(
         &self,
         message_id: &str,
@@ -308,6 +330,31 @@ impl AgentEventReducer {
                     ));
                 }
                 *block = completed.block;
+            }
+            AgentEventPayload::MessageSnapshot(snapshot) => {
+                let message =
+                    find_message_mut(&mut self.checkpoint.messages, &snapshot.message_id)?;
+                let mut expected = message.clone();
+                expected.blocks.clear();
+                if message.role == talos_agent_api::AgentMessageRole::User
+                    || message.status != AgentMessageStatus::InProgress
+                {
+                    return Err(TalosError::new(
+                        talos_error::ErrorCode::Conflict,
+                        "Agent message snapshot requires an open Provider message",
+                    ));
+                }
+                for block in &snapshot.blocks {
+                    validate_started_block(&expected, block)?;
+                    expected.blocks.push(block.clone());
+                }
+                if snapshot != expected {
+                    return Err(TalosError::new(
+                        talos_error::ErrorCode::Conflict,
+                        "Agent message snapshot cannot change identity or lifecycle state",
+                    ));
+                }
+                *message = snapshot;
             }
             AgentEventPayload::MessageCompleted(completed) => {
                 let message =

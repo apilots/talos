@@ -1,0 +1,209 @@
+"""Deterministic ACP V2 process for real SDK and Worker execution tests."""
+
+import json
+import os
+from pathlib import Path
+import sys
+
+log_path = Path(sys.argv[1])
+state_path = log_path.with_suffix(".sessions.json")
+state = json.loads(state_path.read_text()) if state_path.exists() else {"next": 0, "sessions": {}}
+active = set()
+pending_permissions = {}
+late_echo_prompts = {}
+prompt_sequence = state.get("prompts", 0)
+
+
+def persist():
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+
+
+def log(value):
+    with log_path.open("a", encoding="utf-8") as output:
+        output.write(json.dumps(value) + "\n")
+
+
+def send(value):
+    print(json.dumps({"jsonrpc": "2.0", **value}), flush=True)
+
+
+def respond(request, result):
+    send({"id": request["id"], "result": result})
+
+
+def update(session_id, update):
+    send({"method": "session/update", "params": {"sessionId": session_id, "update": update}})
+
+
+def idle(session_id, stop_reason="end_turn"):
+    update(session_id, {"sessionUpdate": "state_update", "state": "idle", "stopReason": stop_reason, "background": []})
+
+
+def text(session_id, message_id, value, snapshot=False):
+    content = {"type": "text", "text": value}
+    update(session_id, {"sessionUpdate": "agent_message" if snapshot else "agent_message_chunk", "messageId": message_id,
+                        "content": [content] if snapshot else content})
+
+
+def options(session_id=None):
+    selected = state["sessions"].get(session_id, {}).get("model", "opaque-small")
+    reasoning = state["sessions"].get(session_id, {}).get("reasoning", "medium")
+    return [
+        {"configId": "native-model", "name": "Model", "category": "model", "type": "select", "currentValue": selected,
+         "options": [{"groupId": "fixture", "name": "Fixture models", "options": [
+             {"value": "opaque-small", "name": "Small"}, {"value": "opaque-large", "name": "Large"}]}]},
+        {"configId": "native-thinking", "name": "Thinking", "category": "thought_level", "type": "select", "currentValue": reasoning,
+         "options": [{"value": value, "name": value.title()} for value in ["light", "medium", "high", "xhigh", "max"]]},
+    ]
+
+
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request.get("method")
+    if method is None:
+        request_id = str(request["id"])
+        log({"responseId": request_id, "result": request.get("result"), "error": request.get("error")})
+        pending = pending_permissions.pop(request_id, None)
+        if pending is None:
+            continue
+        session_id, message_id = pending
+        outcome = request.get("result", {}).get("outcome", {})
+        selected = outcome.get("optionId", outcome.get("outcome", "error"))
+        text(session_id, message_id, "permission:" + selected)
+        idle(session_id)
+        continue
+    params = request.get("params", {})
+    log({"method": method, "params": params})
+    if method == "initialize":
+        respond(request, {"protocolVersion": 2, "info": {"name": "talos-acp-fixture", "version": "1"},
+                          "capabilities": {"session": {"prompt": {"image": {}, "audio": {}, "embeddedContext": {}}, "options": {}}}})
+    elif method == "session/options":
+        assert os.path.isdir(params["cwd"]) and os.path.isabs(params["cwd"]), request
+        respond(request, {"configOptions": options()})
+    elif method == "session/new":
+        assert os.path.isdir(params["cwd"]) and os.path.isabs(params["cwd"]), request
+        state["next"] += 1
+        session_id = "native-" + str(state["next"])
+        state["sessions"][session_id] = {"cwd": params["cwd"], "model": "opaque-small", "history": [], "keys": {}}
+        active.add(session_id)
+        persist()
+        respond(request, {"sessionId": session_id, "configOptions": options(session_id)})
+    elif method == "session/resume":
+        session_id = params["sessionId"]
+        if session_id not in state["sessions"]:
+            send({"id": request["id"], "error": {"code": -32001, "message": "Unknown fixture session"}})
+            continue
+        active.add(session_id)
+        # A resumed native session can retain a long transcript independently of
+        # Talos canonical history. Ordinary resume must not import that transcript.
+        history = state["sessions"][session_id]["history"]
+        if len(history) <= 256:
+            history.extend([["retained-" + str(index), "retained native history"] for index in range(300)])
+            persist()
+        replay_from = params.get("replayFrom")
+        if replay_from is not None:
+            assert replay_from == {"type": "start"}, request
+            for message_id, value in history:
+                text(session_id, message_id, value, snapshot=True)
+            update(session_id, {"sessionUpdate": "replay_complete"})
+        idle(session_id)
+        respond(request, {"configOptions": options(session_id)})
+    elif method == "session/set_config_option":
+        session_id = params["sessionId"]
+        assert session_id in active, request
+        assert params["type"] == "id", request
+        field = {"native-model": "model", "native-thinking": "reasoning"}[params["configId"]]
+        state["sessions"][session_id][field] = params["value"]
+        persist()
+        respond(request, {"configOptions": options(session_id)})
+    elif method == "session/prompt":
+        session_id = params["sessionId"]
+        assert session_id in active, request
+        prompt_sequence += 1
+        state["prompts"] = prompt_sequence
+        message_id = "output-" + str(prompt_sequence)
+        user_id = "input-" + str(prompt_sequence)
+        key = params.get("idempotencyKey")
+        session = state["sessions"][session_id]
+        if key and key in session["keys"]:
+            respond(request, {"messageId": session["keys"][key]})
+            continue
+        if key:
+            session["keys"][key] = user_id
+        prompt = params["prompt"]
+        value = next((block["text"] for block in reversed(prompt) if block["type"] == "text"), "rich-input")
+        persist()
+        if value in {"before-echo", "before-echo-cancel"}:
+            update(session_id, {"sessionUpdate": "state_update", "state": "running", "background": []})
+            text(session_id, message_id, "before user echo")
+            if value == "before-echo-cancel":
+                late_echo_prompts[session_id] = (request, user_id, prompt)
+                continue
+            idle(session_id)
+            update(session_id, {"sessionUpdate": "user_message", "messageId": user_id, "content": prompt})
+            respond(request, {"messageId": user_id})
+            session["history"].append([message_id, "before user echo"])
+            persist()
+            continue
+        if value != "fast":
+            respond(request, {"messageId": user_id})
+        update(session_id, {"sessionUpdate": "user_message", "messageId": user_id, "content": prompt})
+        update(session_id, {"sessionUpdate": "state_update", "state": "running", "background": []})
+        if value == "cancel":
+            text(session_id, message_id, "waiting for cancellation")
+            continue
+        if value == "permissions":
+            request_id = "permission-" + session_id + "-" + str(prompt_sequence)
+            pending_permissions[request_id] = (session_id, message_id)
+            send({"id": request_id, "method": "session/request_permission", "params": {"sessionId": session_id,
+                  "title": "Fixture approval", "description": "Choose the exact native option.",
+                  "options": [{"optionId": "reject-opaque", "name": "Reject always", "kind": "reject_always"},
+                              {"optionId": "allow-opaque", "name": "Allow once", "kind": "allow_once"}]}})
+            update(session_id, {"sessionUpdate": "state_update", "state": "requires_action", "background": []})
+            continue
+        if value == "failure":
+            update(session_id, {"sessionUpdate": "state_update", "state": "idle", "stopReason": "error",
+                                "error": {"code": -32603, "message": "Fixture execution failed"}, "background": []})
+            continue
+        if value == "snapshot":
+            text(session_id, message_id, "stale")
+            text(session_id, message_id, "authoritative", snapshot=True)
+            text(session_id, message_id, " answer")
+            value = "authoritative answer"
+        elif value == "tool":
+            update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "fixture-tool", "name": "fixture.read",
+                                "status": "in_progress", "rawInput": {"path": "fixture.txt"}})
+            update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "fixture-tool", "status": "completed",
+                                "content": [{"type": "content", "content": {"type": "text", "text": "tool result"}}]})
+            text(session_id, message_id, "tool complete")
+            value = "tool complete"
+        elif value == "rich-input":
+            value = "input:" + ",".join(block["type"] for block in prompt)
+            text(session_id, message_id, value)
+        else:
+            text(session_id, message_id, value)
+        session["history"].append([message_id, value])
+        persist()
+        idle(session_id)
+        if value == "fast":
+            respond(request, {"messageId": user_id})
+    elif method == "session/cancel":
+        session_id = params["sessionId"]
+        assert session_id in active, request
+        for request_id, (pending_session, _) in list(pending_permissions.items()):
+            if pending_session == session_id:
+                send({"method": "$/cancel_request", "params": {"requestId": request_id}})
+                del pending_permissions[request_id]
+        idle(session_id, "cancelled")
+        if session_id in late_echo_prompts:
+            prompt_request, user_id, prompt = late_echo_prompts.pop(session_id)
+            update(session_id, {"sessionUpdate": "user_message", "messageId": user_id, "content": prompt})
+            respond(prompt_request, {"messageId": user_id})
+    elif method == "session/close":
+        active.discard(params["sessionId"])
+        respond(request, {})
+    elif method == "$/cancel_request":
+        continue
+    else:
+        raise AssertionError(request)
+log({"event": "stdin_eof"})

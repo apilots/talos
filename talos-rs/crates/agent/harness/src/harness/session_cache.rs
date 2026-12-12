@@ -39,10 +39,25 @@ where
             session_id: session_id.clone(),
             operation_id: format!("session_handle_{}", Uuid::new_v4().simple()),
         }));
-        let acquisition = self.inner.provider.session(
-            context.clone(),
-            AgentOperationControl::from_run_control(&control),
-        );
+        let acquisition = async {
+            self.inner
+                .provider_started
+                .get_or_try_init(|| {
+                    self.inner
+                        .provider
+                        .start(AgentOperationControl::from_run_control(
+                            &self.inner.provider_control,
+                        ))
+                })
+                .await?;
+            self.inner
+                .provider
+                .session(
+                    context.clone(),
+                    AgentOperationControl::from_run_control(&control),
+                )
+                .await
+        };
         let session = match tokio::select! {
             biased;
             () = operation_control.cancellation().requested() => {
@@ -198,6 +213,9 @@ where
             let result = match kind {
                 SessionOperationKind::Clear => session.clear(provider_control).await,
                 SessionOperationKind::Close => session.close(provider_control).await,
+                SessionOperationKind::CancelWaiting(continuation) => {
+                    session.cancel_waiting(continuation, provider_control).await
+                }
             };
             RunTaskCompletion::Confirmed(result)
         });

@@ -1,7 +1,6 @@
-use agent_protocol::NodeAdmissionGates;
 use std::{sync::Arc, time::Duration};
 
-use agent_protocol::{AgentInputParams, AgentRunParams, AgentRunSettlement};
+use agent_protocol::{AgentInputParams, AgentRunParams, AgentRunSettlement, NodeAdmissionGates};
 use talos_agent_api::{
     ActiveTurnState, AgentEventPayload as CanonicalAgentEventPayload, AgentRunMetrics,
     AgentStopReason, AgentTurnRef, AgentUserContent, AgentUserInput,
@@ -720,6 +719,7 @@ impl TurnService {
             | talos_agent_api::AgentEventPayload::MessageBlockStarted(_)
             | talos_agent_api::AgentEventPayload::MessageBlockDelta(_)
             | talos_agent_api::AgentEventPayload::MessageBlockCompleted(_)
+            | talos_agent_api::AgentEventPayload::MessageSnapshot(_)
             | talos_agent_api::AgentEventPayload::MessageCompleted(_)
             | talos_agent_api::AgentEventPayload::WaitingForInput(_)
             | talos_agent_api::AgentEventPayload::MetricsUpdated(_) => Err(TalosError::internal(

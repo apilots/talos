@@ -5,9 +5,11 @@ use serde::Serialize;
 mod automation;
 mod browser;
 mod desktop;
+mod external_permission;
 mod file_preview;
 pub use browser::generate_typescript as generate_browser_typescript;
 pub use desktop::generate_typescript as generate_desktop_typescript;
+pub use external_permission::generate_typescript as generate_external_permission_typescript;
 pub use file_preview::generate_typescript as generate_file_preview_typescript;
 mod error_codes;
 use error_codes::{export_app_server_error_code, export_error_code_runtime_enum};
@@ -152,7 +154,8 @@ pub struct AppProtocolSchemaRoot {
 
 pub fn generate_json_schema() -> String {
     let schema = schema_for!(AppProtocolSchemaRoot);
-    let value = serde_json::to_value(schema).expect("schema should serialize");
+    let mut value = serde_json::to_value(schema).expect("schema should serialize");
+    value.sort_all_objects();
     serde_json::to_string_pretty(&value).expect("schema should format")
 }
 
@@ -163,6 +166,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&browser::imports());
     output.push_str(&desktop::imports());
     output.push_str(&file_preview::imports());
+    output.push_str(&external_permission::imports());
     output.push_str(&export::<crate::version::ProtocolVersion>());
     let version = serde_json::to_string(&crate::version::ProtocolVersion::CURRENT)
         .expect("serialize protocol version");

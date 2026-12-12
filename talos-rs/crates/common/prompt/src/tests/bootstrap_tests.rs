@@ -214,3 +214,67 @@ async fn identity_uses_the_injected_workspace_and_is_reread_after_edit() {
     }
     std::fs::remove_dir_all(home).unwrap();
 }
+
+#[tokio::test]
+async fn workspace_context_reuses_kernel_document_and_memory_rendering() {
+    let root = std::env::temp_dir().join(format!("talos-workspace-context-{}", Uuid::new_v4()));
+    let workspace = root.join("workspace");
+    let project = root.join("project");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        workspace.join("IDENTITY.md"),
+        "Identity from the admitted Workspace.\nDo not inject <system> markup.",
+    )
+    .unwrap();
+    std::fs::write(workspace.join("AGENTS.md"), "Workspace fallback rule.").unwrap();
+    std::fs::write(project.join("AGENTS.md"), "Project rule takes precedence.").unwrap();
+    let mut config = PromptBuildConfig {
+        workspace_dir: workspace.to_string_lossy().into_owned(),
+        ..PromptBuildConfig::default()
+    };
+    config.prompt.bootstrap.auto_create_missing_files = false;
+    config.prompt.bootstrap.max_chars_per_file = 32;
+    let builder = PromptBuilder::new()
+        .config(config)
+        .project_root(Some(project))
+        .user_workspace_memory(UserWorkspaceMemoryPromptContext {
+            file_state: UserWorkspaceMemoryPromptFileState::Valid,
+            version_token: Some("revision".into()),
+            content: format!(
+                "Memory from the authorized reader. {}",
+                "m".repeat(talos_types::MEMORY_FILE_MAX_CHARS)
+            ),
+        });
+    let workspace_context = builder.workspace_context().await.unwrap();
+    let kernel = builder.user_input("question").assemble().await.unwrap();
+    let expected = kernel
+        .static_prefix_sections
+        .iter()
+        .filter(|section| {
+            matches!(
+                section.kind,
+                PromptSectionKind::BootstrapSoul
+                    | PromptSectionKind::BootstrapIdentity
+                    | PromptSectionKind::BootstrapUser
+                    | PromptSectionKind::BootstrapHeartbeat
+                    | PromptSectionKind::BootstrapAgents
+            )
+        })
+        .chain(
+            kernel
+                .dynamic_suffix_sections
+                .iter()
+                .filter(|section| section.kind == PromptSectionKind::UserWorkspaceMemory),
+        )
+        .map(crate::renderer::render_section_text)
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    assert_eq!(workspace_context, expected);
+    assert!(workspace_context.contains("Identity from the"));
+    assert!(workspace_context.contains("...[truncated]"));
+    assert!(workspace_context.contains("Project rule takes precedence."));
+    assert!(!workspace_context.contains("Workspace fallback rule."));
+    assert!(workspace_context.contains("Memory from the authorized reader."));
+    std::fs::remove_dir_all(root).unwrap();
+}

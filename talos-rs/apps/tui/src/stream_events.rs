@@ -92,6 +92,11 @@ impl TuiApp {
             AgentEventPayload::MessageBlockCompleted(completed) => {
                 self.observe_completed_block(&completed.block.content);
             }
+            AgentEventPayload::MessageSnapshot(message) => {
+                for block in &message.blocks {
+                    self.observe_started_block(&block.content, &block.block_id);
+                }
+            }
             AgentEventPayload::MessageCompleted(message) => {
                 if message.role == AgentMessageRole::User {
                     self.active_message

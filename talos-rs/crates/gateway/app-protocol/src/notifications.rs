@@ -23,6 +23,8 @@ pub enum ServerNotification {
     TimelineMessageBlockDelta(TimelineEventNotification),
     #[serde(rename = "timeline/message/block/completed")]
     TimelineMessageBlockCompleted(TimelineEventNotification),
+    #[serde(rename = "timeline/message/snapshot")]
+    TimelineMessageSnapshot(TimelineEventNotification),
     #[serde(rename = "timeline/message/completed")]
     TimelineMessageCompleted(TimelineEventNotification),
     #[serde(rename = "timeline/waiting_for_input")]

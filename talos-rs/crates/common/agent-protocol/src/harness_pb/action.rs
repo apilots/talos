@@ -2,8 +2,9 @@ use agent_pb as pb;
 use talos_agent_api::AgentPendingInput;
 use talos_error::TalosResult;
 use talos_types::{
-    DynamicToolResultParams, PendingUserAction, QuestionOption, QuestionParams,
-    SandboxApprovalDecision, SandboxApprovalParams, SandboxApprovalPresentation,
+    DynamicToolResultParams, ExternalPermissionOption, ExternalPermissionOptionKind,
+    ExternalPermissionParams, ExternalPermissionSubject, PendingUserAction, QuestionOption,
+    QuestionParams, SandboxApprovalDecision, SandboxApprovalParams, SandboxApprovalPresentation,
     SandboxApprovalReason, SandboxFileOperation, UserActionParams, UserActionState,
 };
 
@@ -56,6 +57,9 @@ fn encode_action(value: PendingUserAction) -> pb::PendingUserAction {
                     })
                     .collect(),
             }),
+            UserActionParams::ExternalPermission(value) => {
+                Params::ExternalPermission(encode_external_permission(value))
+            }
             UserActionParams::SandboxApproval(value) => {
                 Params::SandboxApproval(encode_approval(value))
             }
@@ -82,6 +86,9 @@ fn decode_action(value: pb::PendingUserAction) -> TalosResult<PendingUserAction>
                 })
                 .collect(),
         }),
+        Params::ExternalPermission(value) => {
+            UserActionParams::ExternalPermission(decode_external_permission(value)?)
+        }
         Params::SandboxApproval(value) => {
             UserActionParams::SandboxApproval(decode_approval(value)?)
         }
@@ -215,4 +222,123 @@ fn decode_decision(value: i32) -> TalosResult<SandboxApprovalDecision> {
         Ok(pb::ApprovalDecision::Cancel) => Ok(SandboxApprovalDecision::Cancel),
         _ => Err(invalid()),
     }
+}
+
+fn encode_external_permission(value: ExternalPermissionParams) -> pb::ExternalPermission {
+    pb::ExternalPermission {
+        title: value.title,
+        description: value.description,
+        subject: value.subject.map(|subject| pb::ExternalPermissionSubject {
+            subject: Some(match *subject {
+                ExternalPermissionSubject::ToolCall { call_id, title } => {
+                    pb::external_permission_subject::Subject::ToolCall(
+                        pb::ExternalPermissionToolCall { call_id, title },
+                    )
+                }
+                ExternalPermissionSubject::Command {
+                    command,
+                    cwd,
+                    tool_call_id,
+                    terminal_id,
+                } => pb::external_permission_subject::Subject::Command(
+                    pb::ExternalPermissionCommand {
+                        command,
+                        cwd,
+                        tool_call_id,
+                        terminal_id,
+                    },
+                ),
+                ExternalPermissionSubject::Other { kind } => {
+                    pb::external_permission_subject::Subject::OtherKind(kind)
+                }
+            }),
+        }),
+        options: value
+            .options
+            .into_iter()
+            .map(|option| pb::ExternalPermissionOption {
+                id: option.id,
+                label: option.label,
+                kind: match option.kind {
+                    ExternalPermissionOptionKind::AllowOnce => {
+                        pb::ExternalPermissionOptionKind::AllowOnce
+                    }
+                    ExternalPermissionOptionKind::AllowAlways => {
+                        pb::ExternalPermissionOptionKind::AllowAlways
+                    }
+                    ExternalPermissionOptionKind::RejectOnce => {
+                        pb::ExternalPermissionOptionKind::RejectOnce
+                    }
+                    ExternalPermissionOptionKind::RejectAlways => {
+                        pb::ExternalPermissionOptionKind::RejectAlways
+                    }
+                    ExternalPermissionOptionKind::Unknown => {
+                        pb::ExternalPermissionOptionKind::Unknown
+                    }
+                } as i32,
+            })
+            .collect(),
+    }
+}
+
+fn decode_external_permission(
+    value: pb::ExternalPermission,
+) -> TalosResult<ExternalPermissionParams> {
+    let subject = value
+        .subject
+        .map(|value| -> TalosResult<_> {
+            Ok(Box::new(match value.subject.ok_or_else(invalid)? {
+                pb::external_permission_subject::Subject::ToolCall(value) => {
+                    ExternalPermissionSubject::ToolCall {
+                        call_id: value.call_id,
+                        title: value.title,
+                    }
+                }
+                pb::external_permission_subject::Subject::Command(value) => {
+                    ExternalPermissionSubject::Command {
+                        command: value.command,
+                        cwd: value.cwd,
+                        tool_call_id: value.tool_call_id,
+                        terminal_id: value.terminal_id,
+                    }
+                }
+                pb::external_permission_subject::Subject::OtherKind(kind) => {
+                    ExternalPermissionSubject::Other { kind }
+                }
+            }))
+        })
+        .transpose()?;
+    Ok(ExternalPermissionParams {
+        title: value.title,
+        description: value.description,
+        subject,
+        options: value
+            .options
+            .into_iter()
+            .map(|option| {
+                Ok(ExternalPermissionOption {
+                    id: option.id,
+                    label: option.label,
+                    kind: match pb::ExternalPermissionOptionKind::try_from(option.kind) {
+                        Ok(pb::ExternalPermissionOptionKind::AllowOnce) => {
+                            ExternalPermissionOptionKind::AllowOnce
+                        }
+                        Ok(pb::ExternalPermissionOptionKind::AllowAlways) => {
+                            ExternalPermissionOptionKind::AllowAlways
+                        }
+                        Ok(pb::ExternalPermissionOptionKind::RejectOnce) => {
+                            ExternalPermissionOptionKind::RejectOnce
+                        }
+                        Ok(pb::ExternalPermissionOptionKind::RejectAlways) => {
+                            ExternalPermissionOptionKind::RejectAlways
+                        }
+                        Ok(pb::ExternalPermissionOptionKind::Unknown) => {
+                            ExternalPermissionOptionKind::Unknown
+                        }
+                        _ => return Err(invalid()),
+                    },
+                })
+            })
+            .collect::<TalosResult<_>>()?,
+    })
 }

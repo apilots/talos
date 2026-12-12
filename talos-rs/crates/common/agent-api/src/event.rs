@@ -177,6 +177,8 @@ pub enum AgentEventPayload {
     MessageBlockDelta(AgentMessageBlockDelta),
     MessageBlockCompleted(AgentMessageBlockCompleted),
     MessageCompleted(AgentMessage),
+    /// Authoritative replacement of all blocks in an open Provider message, including an empty list.
+    MessageSnapshot(AgentMessage),
     WaitingForInput(AgentPendingInput),
     MetricsUpdated(AgentRunMetrics),
     TurnCompleted(AgentTurnCompleted),

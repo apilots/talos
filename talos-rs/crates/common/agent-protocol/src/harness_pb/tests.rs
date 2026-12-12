@@ -253,3 +253,75 @@ fn maximum_reasoning_selection_preserves_its_wire_value() {
     assert_eq!(wire.reasoning_effort, Some(5));
     assert_eq!(decode_model_selection(Some(wire)).unwrap(), selection);
 }
+
+#[test]
+fn external_permission_preserves_native_options_subject_and_response_over_rpc() {
+    use talos_types::{
+        ExternalPermissionOption, ExternalPermissionOptionKind, ExternalPermissionParams,
+        ExternalPermissionResponse, ExternalPermissionSubject, UserActionResponse,
+    };
+    for subject in [
+        None,
+        Some(Box::new(ExternalPermissionSubject::ToolCall {
+            call_id: "native-call".into(),
+            title: Some("Run".into()),
+        })),
+        Some(Box::new(ExternalPermissionSubject::Command {
+            command: "git status".into(),
+            cwd: "/workspace".into(),
+            tool_call_id: Some("native-call".into()),
+            terminal_id: Some("native-terminal".into()),
+        })),
+        Some(Box::new(ExternalPermissionSubject::Other {
+            kind: "native-kind".into(),
+        })),
+    ] {
+        let pending = AgentPendingInput::UserAction {
+            action: PendingUserAction {
+                action_id: "permission-1".into(),
+                call_id: "native-call".into(),
+                item_id: None,
+                state: UserActionState::Pending,
+                params: UserActionParams::ExternalPermission(ExternalPermissionParams {
+                    title: "Permission required".into(),
+                    description: Some("Native request".into()),
+                    subject,
+                    options: [
+                        ExternalPermissionOptionKind::AllowOnce,
+                        ExternalPermissionOptionKind::AllowAlways,
+                        ExternalPermissionOptionKind::RejectOnce,
+                        ExternalPermissionOptionKind::RejectAlways,
+                        ExternalPermissionOptionKind::Unknown,
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, kind)| ExternalPermissionOption {
+                        id: format!("native/option:{index}"),
+                        label: format!("Native option {index}"),
+                        kind,
+                    })
+                    .collect(),
+                }),
+            },
+        };
+        assert_eq!(
+            decode_pending_input(encode_pending_input(pending.clone())).unwrap(),
+            pending
+        );
+    }
+    for response in [
+        ExternalPermissionResponse::SelectedOption {
+            option_id: "native/option:1".into(),
+        },
+        ExternalPermissionResponse::Cancelled,
+    ] {
+        let input = AgentUserContent::UserActionResponse {
+            action_id: "permission-1".into(),
+            response: UserActionResponse::ExternalPermission(response),
+        };
+        assert_eq!(
+            decode_user_content(encode_user_content(input.clone())).unwrap(),
+            input
+        );
+    }
+}

@@ -63,6 +63,7 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+talos-agent-provider-acp.workspace = true
 flate2 = "1"
 sqlx.workspace = true
 rcgen = "0.14"

@@ -252,10 +252,28 @@ fn exec_event_journal_is_readable_before_terminal_export() {
         panic!("agent event expected");
     };
     observation.record(&event).unwrap();
+    let snapshot = AgentEvent {
+        identity: event.identity.clone(),
+        sequence: 2,
+        occurred_at: 2,
+        payload: AgentEventPayload::MessageSnapshot(talos_sdk::AgentMessage {
+            message_id: "native-message".into(),
+            turn_id: "turn-1".into(),
+            role: talos_sdk::AgentMessageRole::Agent,
+            status: talos_sdk::AgentMessageStatus::InProgress,
+            blocks: vec![],
+            created_at: 1,
+            completed_at: None,
+        }),
+    };
+    observation.record(&snapshot).unwrap();
     let written = std::fs::read_to_string(file.path()).unwrap();
     assert!(written.ends_with('\n'));
-    let saved: AgentEvent = serde_json::from_str(written.trim()).unwrap();
-    assert_eq!(saved, event);
+    let saved: Vec<AgentEvent> = written
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(saved, vec![event, snapshot]);
 }
 
 #[test]

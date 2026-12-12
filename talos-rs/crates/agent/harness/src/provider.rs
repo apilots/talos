@@ -214,6 +214,15 @@ pub trait AgentProvider: Clone + Send + Sync + 'static {
     /// Return the operation gates supported by this Provider instance.
     fn capabilities(&self) -> &AgentCapabilities;
 
+    /// Start resources shared by this Provider's Sessions under Harness ownership.
+    /// In-process Providers without shared background resources need no startup work.
+    fn start(
+        &self,
+        _control: AgentOperationControl,
+    ) -> impl Future<Output = AgentResult<()>> + Send {
+        async { Ok(()) }
+    }
+
     /// Acquire or reconstruct one in-process Agent Session handle.
     ///
     /// The supplied control owns Session-lifetime work and remains valid until
@@ -257,6 +266,16 @@ pub trait AgentSession: Send + Sync + 'static {
         &self,
         turn: SessionTurnParams,
     ) -> impl Future<Output = AgentResult<SessionTurnResult>> + Send;
+
+    /// Revoke live Provider work retained by a settled waiting invocation.
+    /// Providers with only Talos-owned durable continuation state have no live work to stop.
+    fn cancel_waiting(
+        &self,
+        _continuation: talos_agent_api::AgentContinuationRef,
+        _control: AgentOperationControl,
+    ) -> impl Future<Output = AgentResult<()>> + Send {
+        async { Ok(()) }
+    }
 
     /// Compact Provider-owned context for this Session.
     fn compact(

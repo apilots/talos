@@ -30,12 +30,13 @@ async fn server(
     CancellationToken,
     tokio::task::JoinHandle<()>,
 ) {
-    server_with_binder(harness, None).await
+    server_with_binder(harness, None, None).await
 }
 
 async fn server_with_binder(
     harness: Arc<dyn AgentHarness>,
     binder: Option<super::AgentInvocationResourceBinder>,
+    workspace_root: Option<std::path::PathBuf>,
 ) -> (
     RemoteAgentClient,
     AgentHarnessRpcAdapter,
@@ -57,7 +58,10 @@ async fn server_with_binder(
         Arc::new(std::sync::RwLock::new(
             Config::default()
                 .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()))
-                .with_workspace_definition(WorkspaceDefinition::new("workspace-1", "/tmp")),
+                .with_workspace_definition(WorkspaceDefinition::new(
+                    "workspace-1",
+                    workspace_root.unwrap_or_else(|| "/tmp".into()),
+                )),
         )),
         vec![(TEST_AGENT_ID.into(), harness)],
     );
@@ -1156,3 +1160,6 @@ async fn rpc_shutdown_keeps_lookup_status_distinct_from_operation_failure() {
 
 #[path = "rpc_replay_tests.rs"]
 mod replay;
+
+#[path = "acp_tests.rs"]
+mod acp_tests;

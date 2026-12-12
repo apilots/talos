@@ -244,7 +244,7 @@ async fn interrupt_wins_over_pending_input_delivery_failure() {
 }
 
 #[tokio::test]
-async fn waiting_result_requires_durable_continuation_capability() {
+async fn waiting_result_requires_an_advertised_user_action() {
     let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::Waiting).with_capabilities(AgentCapabilities {
         dynamic_input: true,

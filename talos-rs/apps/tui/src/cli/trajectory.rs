@@ -21,8 +21,9 @@ pub(super) struct ExecObservation {
 
 #[derive(Default)]
 struct Transcript {
-    positions: HashMap<String, u64>,
-    completed: BTreeMap<u64, AgentMessageBlock>,
+    positions: HashMap<String, (u64, usize)>,
+    completed: BTreeMap<(u64, usize), AgentMessageBlock>,
+    message_block_ids: HashMap<String, Vec<String>>,
 }
 
 impl ExecObservation {
@@ -38,6 +39,7 @@ impl ExecObservation {
             if matches!(
                 event.payload,
                 AgentEventPayload::TurnStarted(_)
+                    | AgentEventPayload::MessageSnapshot(_)
                     | AgentEventPayload::MessageBlockCompleted(_)
                     | AgentEventPayload::MetricsUpdated(_)
                     | AgentEventPayload::TurnCompleted(_)
@@ -92,6 +94,29 @@ fn write_json(mut file: File, value: &impl Serialize) -> Result<(), Box<dyn std:
 impl Transcript {
     fn record(&mut self, event: &AgentEvent) {
         match &event.payload {
+            AgentEventPayload::MessageSnapshot(message) => {
+                let previous = self
+                    .message_block_ids
+                    .remove(&message.message_id)
+                    .unwrap_or_default();
+                for block_id in &previous {
+                    self.positions.remove(block_id);
+                }
+                self.completed
+                    .retain(|_, block| !previous.contains(&block.block_id));
+                for (index, block) in message.blocks.iter().enumerate() {
+                    self.positions
+                        .insert(block.block_id.clone(), (event.sequence, index));
+                }
+                self.message_block_ids.insert(
+                    message.message_id.clone(),
+                    message
+                        .blocks
+                        .iter()
+                        .map(|block| block.block_id.clone())
+                        .collect(),
+                );
+            }
             AgentEventPayload::MessageBlockStarted(started)
                 if matches!(
                     started.block.content,
@@ -103,7 +128,11 @@ impl Transcript {
                 ) =>
             {
                 self.positions
-                    .insert(started.block.block_id.clone(), event.sequence);
+                    .insert(started.block.block_id.clone(), (event.sequence, 0));
+                self.message_block_ids
+                    .entry(started.message_id.clone())
+                    .or_default()
+                    .push(started.block.block_id.clone());
             }
             AgentEventPayload::MessageBlockCompleted(completed) => {
                 if let Some(sequence) = self.positions.remove(&completed.block.block_id) {

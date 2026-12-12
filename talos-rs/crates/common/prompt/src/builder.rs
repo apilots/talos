@@ -10,7 +10,7 @@ use tokio::fs;
 use crate::types::*;
 use crate::{assembler, bootstrap, renderer, PromptBlock};
 
-/// Unified prompt builder for kernel turns.
+/// Shared prompt assembly for Agent context and Kernel turns.
 pub struct PromptBuilder<'a> {
     pub(crate) agent_name: String,
     pub(crate) agent_description: String,
@@ -197,6 +197,17 @@ impl<'a> PromptBuilder<'a> {
 
     pub async fn assemble(self) -> TalosResult<PromptAssembly> {
         assembler::assemble(&self).await
+    }
+
+    /// Render the shared Workspace documents and bounded Memory without execution policy.
+    pub async fn workspace_context(&self) -> TalosResult<String> {
+        bootstrap::workspace_context(self).await
+    }
+
+    pub(crate) async fn load_bootstrap_files(&self) -> TalosResult<Vec<WorkspaceBootstrapFile>> {
+        let mut files = self.load_workspace_bootstrap_files().await?;
+        files.extend(self.load_project_bootstrap_files().await?);
+        Ok(files)
     }
 
     pub(crate) fn tool_selection_request(&self) -> ToolSelectionRequest {

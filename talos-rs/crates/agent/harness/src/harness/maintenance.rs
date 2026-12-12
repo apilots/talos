@@ -269,8 +269,20 @@ where
                         },
                     })
                     .await;
+                let provider_settlement = self
+                    .inner
+                    .provider_control
+                    .settle(RunTermination::Cancelled {
+                        policy: CancellationPolicy {
+                            grace: deadline.saturating_duration_since(tokio::time::Instant::now()),
+                        },
+                    })
+                    .await;
                 if !cleanup_confirmed(&settlement) {
                     return Err(cleanup_error(&settlement));
+                }
+                if !cleanup_confirmed(&provider_settlement) {
+                    return Err(cleanup_error(&provider_settlement));
                 }
                 return Err(TalosError::new(
                     talos_error::ErrorCode::Timeout,
@@ -284,6 +296,21 @@ where
             .await;
         if !cleanup_confirmed(&settlement) {
             return Err(cleanup_error(&settlement));
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let provider_settlement = self
+            .inner
+            .provider_control
+            .settle(if result.is_ok() {
+                RunTermination::Completed { timeout: remaining }
+            } else {
+                RunTermination::Cancelled {
+                    policy: CancellationPolicy { grace: remaining },
+                }
+            })
+            .await;
+        if !cleanup_confirmed(&provider_settlement) {
+            return Err(cleanup_error(&provider_settlement));
         }
         result?;
         Ok(())
@@ -384,7 +411,7 @@ where
         self.remove_exact(&identity);
     }
 
-    async fn run_session_operation(
+    pub(super) async fn run_session_operation(
         &self,
         params: AgentSessionContext,
         kind: SessionOperationKind,
@@ -392,7 +419,7 @@ where
         self.validate_agent_id(&params.agent_id)?;
         let session_id = params.session_id.clone();
         let (operation_id, control, previous_pending) =
-            self.reserve_session_operation(&session_id, kind)?;
+            self.reserve_session_operation(&session_id, kind.clone())?;
         let cached = match self.session(params, &control).await {
             Ok(session) => session,
             Err(error) => {
@@ -403,7 +430,7 @@ where
         let outcome = self
             .execute_session_operation(
                 cached.session.clone(),
-                kind,
+                kind.clone(),
                 control.clone(),
                 tokio::time::Instant::now() + RUN_COMPLETION_TIMEOUT,
             )

@@ -569,6 +569,44 @@ impl AgentEventSink {
         Ok(())
     }
 
+    /// Replace the complete content of an open message, including clearing all blocks.
+    /// Returned handles refer to the replacement blocks; previous block handles are obsolete.
+    pub async fn replace_message_blocks(
+        &self,
+        message: &AgentMessageHandle,
+        contents: Vec<AgentMessageBlockContent>,
+    ) -> AgentResult<Vec<AgentMessageBlockHandle>> {
+        self.validate_message_handle(message)?;
+        let blocks: Vec<_> = contents
+            .into_iter()
+            .map(|content| AgentMessageBlock {
+                block_id: format!("block_{}", Uuid::new_v4().simple()),
+                status: AgentMessageBlockStatus::Running,
+                content,
+                started_at: now(),
+                completed_at: None,
+            })
+            .collect();
+        let handles = blocks
+            .iter()
+            .map(|block| AgentMessageBlockHandle {
+                sink_id: self.inner.sink_id.clone(),
+                message_id: message.message_id.clone(),
+                block_id: block.block_id.clone(),
+            })
+            .collect();
+        let snapshot = self
+            .inner
+            .state
+            .lock()
+            .await
+            .reducer
+            .message_blocks_snapshot(&message.message_id, blocks)?;
+        self.emit(AgentEventPayload::MessageSnapshot(snapshot))
+            .await?;
+        Ok(handles)
+    }
+
     /// Complete one block with a terminal lifecycle status.
     pub async fn complete_block(
         &self,

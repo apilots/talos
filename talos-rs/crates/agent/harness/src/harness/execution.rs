@@ -54,7 +54,10 @@ where
                 .unwrap_or_default(),
         );
         if params.intent == agent_protocol::AgentRunIntent::RespondUserAction {
-            self.validate_continuation_input_capabilities(&params.input)?;
+            self.validate_continuation_input_capabilities(
+                &params.input,
+                &params.context.session.session_id,
+            )?;
         } else {
             self.validate_fresh_input_capabilities(&params.input)?;
         }
@@ -168,13 +171,23 @@ where
                 .await?
             {
                 self.validate_agent_id(&session.agent_id)?;
-                if matches!(
-                    self.inner.execution_store.settlement(&identity).await?,
-                    Some((
-                        _,
-                        agent_protocol::AgentExecutionSettlement::WaitingForInput { .. }
-                    ))
-                ) {
+                if let Some((
+                    event,
+                    agent_protocol::AgentExecutionSettlement::WaitingForInput { .. },
+                )) = self.inner.execution_store.settlement(&identity).await?
+                {
+                    if self.inner.sessions.contains_key(&identity.session_id) {
+                        let continuation = self
+                            .inner
+                            .execution_store
+                            .waiting_continuation(&session, &identity, event.sequence)
+                            .await?;
+                        self.run_session_operation(
+                            session.clone(),
+                            super::SessionOperationKind::CancelWaiting(continuation),
+                        )
+                        .await?;
+                    }
                     let checkpoint = self
                         .inner
                         .execution_store
@@ -188,7 +201,7 @@ where
                     pipeline
                         .restore_journal(self.inner.execution_store.clone(), session)
                         .await;
-                    // Waiting is a settled Provider invocation; cancel its continuation locally.
+                    // Live Provider work is stopped before committing local continuation cancellation.
                     settle_failure(
                         &pipeline,
                         TalosError::new(

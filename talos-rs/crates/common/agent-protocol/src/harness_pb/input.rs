@@ -1,8 +1,8 @@
 use agent_pb as pb;
 use talos_error::TalosResult;
 use talos_types::{
-    AgentMediaSource, AgentUserContent, DynamicToolResult, QuestionAnswer, SandboxApprovalDecision,
-    UserActionResponse,
+    AgentMediaSource, AgentUserContent, DynamicToolResult, ExternalPermissionResponse,
+    QuestionAnswer, SandboxApprovalDecision, UserActionResponse,
 };
 
 use super::invalid;
@@ -102,6 +102,20 @@ fn encode_action_response(value: UserActionResponse) -> pb::UserActionResponse {
                     }),
                 })
             }
+            UserActionResponse::ExternalPermission(value) => {
+                pb::user_action_response::Response::ExternalPermission(
+                    pb::ExternalPermissionResponse {
+                        response: Some(match value {
+                            ExternalPermissionResponse::SelectedOption { option_id } => {
+                                pb::external_permission_response::Response::OptionId(option_id)
+                            }
+                            ExternalPermissionResponse::Cancelled => {
+                                pb::external_permission_response::Response::Cancelled(pb::Empty {})
+                            }
+                        }),
+                    },
+                )
+            }
             UserActionResponse::SandboxApproval(value) => {
                 pb::user_action_response::Response::SandboxApproval(match value {
                     SandboxApprovalDecision::AllowOnce => pb::ApprovalDecision::AllowOnce as i32,
@@ -133,6 +147,16 @@ fn decode_action_response(
             };
             Ok(UserActionResponse::Question(answer))
         }
+        Response::ExternalPermission(value) => Ok(UserActionResponse::ExternalPermission(
+            match value.response.ok_or_else(invalid)? {
+                pb::external_permission_response::Response::OptionId(option_id) => {
+                    ExternalPermissionResponse::SelectedOption { option_id }
+                }
+                pb::external_permission_response::Response::Cancelled(_) => {
+                    ExternalPermissionResponse::Cancelled
+                }
+            },
+        )),
         Response::SandboxApproval(value) => {
             let decision = match pb::ApprovalDecision::try_from(value) {
                 Ok(pb::ApprovalDecision::AllowOnce) => SandboxApprovalDecision::AllowOnce,

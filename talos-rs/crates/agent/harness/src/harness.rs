@@ -6,8 +6,8 @@ use dashmap::mapref::entry::Entry;
 use dashmap::DashMap;
 use talos_agent_api::AgentTurnRef;
 use talos_error::TalosError;
-use talos_run_control::{ActiveRunControl, CancellationPolicy, Settlement};
-use tokio::sync::{watch, Notify};
+use talos_run_control::{ActiveRunControl, CancellationPolicy, RunControlScope, Settlement};
+use tokio::sync::{watch, Notify, OnceCell};
 
 mod context;
 mod dream;
@@ -61,10 +61,11 @@ enum ActiveOperation {
     },
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum SessionOperationKind {
     Clear,
     Close,
+    CancelWaiting(talos_agent_api::AgentContinuationRef),
 }
 
 struct SessionOperationOutcome {
@@ -92,6 +93,8 @@ struct HarnessInner<P: AgentProvider> {
     agent_id: String,
     capabilities: AgentCapabilities,
     provider: P,
+    provider_control: Arc<ActiveRunControl>,
+    provider_started: OnceCell<()>,
     execution_store: Arc<talos_agent_store::WorkerExecutionStore>,
     accepting: AtomicBool,
     admission_gate: tokio::sync::Mutex<()>,
@@ -126,6 +129,12 @@ where
                 agent_id,
                 capabilities,
                 provider,
+                provider_control: Arc::new(ActiveRunControl::new(
+                    RunControlScope::ProcessOperation {
+                        operation_id: format!("provider_{}", uuid::Uuid::new_v4().simple()),
+                    },
+                )),
+                provider_started: OnceCell::new(),
                 execution_store,
                 accepting: AtomicBool::new(true),
                 admission_gate: tokio::sync::Mutex::new(()),

@@ -1,7 +1,7 @@
 import { beforeEach, expect, it } from "vitest";
 import { applyStreamEvent, buildBlocksFromHistorySnapshot, restoreActiveTurn } from "../stream-events";
 import { buildSessionBlocks } from "../hooks/useSessionBlocks";
-import { activeTurn, historyTextItem, sessionHistory, userInputStarted } from "./streaming-fixtures";
+import { activeTurn, baseEvent, historyTextItem, sessionHistory, userInputStarted } from "./streaming-fixtures";
 import { useAppStore } from "@/shared/store/app-store";
 import type { AgentMessage, AutomationMode } from "@talos/sdk-browser";
 
@@ -60,6 +60,15 @@ it("retains a learned selection on same-ID snapshot restore without copying it t
   const blocks = visibleBlocks();
   expect(blocks[0]).toMatchObject({ text: "canonical text", activationMode: "loop" });
   expect(blocks[1]).not.toHaveProperty("activationMode");
+  const message: AgentMessage = {
+    messageId: "native-message", turnId: "turn-1", role: "agent", status: "inProgress",
+    blocks: [], createdAt: 1, completedAt: null,
+  };
+  applyStreamEvent("sess-1", baseEvent({ type: "messageStarted", data: { message } }, 10));
+  applyStreamEvent("sess-1", baseEvent({ type: "messageSnapshot", data: message }, 11));
+  const afterSnapshot = visibleBlocks();
+  expect(afterSnapshot[0]).toMatchObject({ text: "canonical text", activationMode: "loop" });
+  expect(afterSnapshot[1]).not.toHaveProperty("activationMode");
 });
 
 it("fills only the accepted pending message's canonical block without duplicate cards or Steer labels", () => {

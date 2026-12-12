@@ -75,6 +75,41 @@ describe("running Turn state and offset", () => {
     expect(items()).toEqual([expect.objectContaining(expected) as unknown]);
   });
 
+  it("replaces and clears authoritative message content before later chunks", () => {
+    const snapshot = runningTurn();
+    restoreActiveTurn("sess-1", snapshot);
+    const replacement = {
+      ...snapshot.messages[0],
+      blocks: [{ ...snapshot.messages[0].blocks[0], blockId: "replacement", content: {
+        type: "assistantText" as const, data: { phase: "finalAnswer" as const, text: "authoritative" },
+      } }],
+    };
+    applyStreamEventBatch("sess-1", [baseEvent({ type: "messageSnapshot", data: replacement }, 10)]);
+    expect(answer()).toBe("authoritative");
+    applyStreamEventBatch("sess-1", [baseEvent({ type: "messageSnapshot", data: { ...replacement, blocks: [] } }, 11)]);
+    expect(answer()).toBe("");
+    applyStreamEventBatch("sess-1", [baseEvent({ type: "messageBlockStarted", data: {
+      messageId: "msg-1", block: { ...replacement.blocks[0], content: {
+        type: "assistantText", data: { phase: "finalAnswer", text: "" },
+      } },
+    } }, 12), textDelta("replacement", "after clear", 13)]);
+    expect(answer()).toBe("after clear");
+  });
+
+  it("keeps a snapshot tool running while showing its provisional output", () => {
+    const snapshot = runningTurn();
+    const call = itemCompleted("tool-1", 9, "tool_call").event.data.payload;
+    const result = toolResult("tool-1", "Partial output", 10).event.data.payload;
+    if (call.type !== "messageBlockCompleted" || result.type !== "messageBlockCompleted") throw new Error("Expected tool fixtures");
+    snapshot.messages[0].blocks = [{ ...call.data.block, status: "running", completedAt: null }];
+    restoreActiveTurn("sess-1", snapshot);
+    applyStreamEventBatch("sess-1", [baseEvent({ type: "messageSnapshot", data: {
+      ...snapshot.messages[0], blocks: [...snapshot.messages[0].blocks, { ...result.data.block, status: "running", completedAt: null }],
+    } }, 10)]);
+    const tools = useAppStore.getState().streams["sess-1"].blocks.flatMap((block) => block.kind === "timeline" ? block.items : []);
+    expect(tools).toEqual([expect.objectContaining({ kind: "tool_call", status: "running", output: "Partial output", completedAtMs: null }) as unknown]);
+  });
+
   it("updates a cancellation request at an unchanged Worker content offset", () => {
     restoreActiveTurn("sess-1", runningTurn());
     restoreActiveTurn("sess-1", runningTurn({ state: "running", cancellationRequested: true }));

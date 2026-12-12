@@ -13,6 +13,7 @@ pub enum AgentUserActionKind {
     DynamicToolResult,
     Question,
     SandboxApproval,
+    ExternalPermission,
 }
 
 /// Provider behavior that changes how AgentHarness admits an operation.
@@ -25,6 +26,7 @@ pub struct AgentCapabilities {
     pub rich_input: Vec<AgentUserContentKind>,
     pub dynamic_input: bool,
     pub user_actions: Vec<AgentUserActionKind>,
+    /// Pending input can resume after its live Session handle is lost.
     pub durable_continuation: bool,
     pub context_compaction: bool,
 }

@@ -597,6 +597,25 @@
           "type": "object"
         },
         {
+          "description": "Authoritative replacement of all blocks in an open Provider message, including an empty list.",
+          "properties": {
+            "data": {
+              "$ref": "#/definitions/AgentMessage"
+            },
+            "type": {
+              "enum": [
+                "messageSnapshot"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "data",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "data": {
               "$ref": "#/definitions/AgentPendingInput"
@@ -7814,6 +7833,197 @@
       ],
       "type": "object"
     },
+    "ExternalPermissionOption": {
+      "additionalProperties": false,
+      "description": "Original native option identity and presentation.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/ExternalPermissionOptionKind"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label"
+      ],
+      "type": "object"
+    },
+    "ExternalPermissionOptionKind": {
+      "description": "Unknown native options retain their identity without implying approval semantics.",
+      "enum": [
+        "allowOnce",
+        "allowAlways",
+        "rejectOnce",
+        "rejectAlways",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "ExternalPermissionParams": {
+      "additionalProperties": false,
+      "description": "A native permission decision requested by an external Agent.",
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "options": {
+          "items": {
+            "$ref": "#/definitions/ExternalPermissionOption"
+          },
+          "type": "array"
+        },
+        "subject": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ExternalPermissionSubject"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "options",
+        "title"
+      ],
+      "type": "object"
+    },
+    "ExternalPermissionResponse": {
+      "description": "Permission responses preserve the native selection and cannot contain free-form text.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "optionId": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "selectedOption"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "optionId",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "cancelled"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ExternalPermissionSubject": {
+      "description": "Displayable facts supplied by the external Agent, without a Talos sandbox grant.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "callId": {
+              "type": "string"
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "toolCall"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "callId",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "terminalId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "toolCallId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "enum": [
+                "command"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "command",
+            "cwd",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "other"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "FileContentResponse": {
       "description": "Wire response for authenticated file content; SDKs decode bytes for callers.",
       "properties": {
@@ -13132,6 +13342,24 @@
           "properties": {
             "method": {
               "enum": [
+                "timeline/message/snapshot"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/TimelineEventNotification"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
                 "timeline/message/completed"
               ],
               "type": "string"
@@ -16988,6 +17216,24 @@
             "type"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "params": {
+              "$ref": "#/definitions/ExternalPermissionParams"
+            },
+            "type": {
+              "enum": [
+                "externalPermission"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "params",
+            "type"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -17038,6 +17284,24 @@
             "type": {
               "enum": [
                 "sandboxApproval"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "response",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "response": {
+              "$ref": "#/definitions/ExternalPermissionResponse"
+            },
+            "type": {
+              "enum": [
+                "externalPermission"
               ],
               "type": "string"
             }

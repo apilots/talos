@@ -1,7 +1,8 @@
 # Third-party Agent Providers through ACP
 
-Status: in progress. The execution foundation passed isolated acceptance; ACP
-implementation is next. See the local implementation plan for current evidence.
+Status: in progress. The execution foundation passed isolated acceptance. The
+shared SDK-backed Provider and canonical event mappings are in integration
+verification. See the local implementation plan for current evidence.
 
 ## Outcome and deployment
 
@@ -157,10 +158,11 @@ impl AcpProvider {
 }
 impl AgentProvider for AcpProvider {
     type Session = AcpSession;
-    // existing capabilities, session, form_dream_memory, shutdown
+    // existing capabilities, session, form_dream_memory, shutdown;
+    // start owns resources shared by its Sessions under Harness task control
 }
 impl AgentSession for AcpSession {
-    // existing turn, compact, clear, close
+    // existing turn, compact, clear, close; cancel_waiting revokes live pending work
 }
 // each vendor library: configure and return the same implementation
 pub fn create(params: AcpProviderParams) -> AgentResult<AcpProvider>;
@@ -219,6 +221,12 @@ Session. Harness passes existing Session/Turn context, input, events and scoped
 control. Provider creates/resumes the native Session, calls SDK operations and
 maps their output. Required admission persistence precedes execution startup.
 Keep the admission/events/settlement contract intact.
+
+A waiting invocation releases its finished event stream while retaining only
+Provider-private interaction state. A live typed reply does not require recovery
+after losing its Session handle. The durable-continuation capability gates that
+recovery boundary. Cancelling waiting input first revokes live Provider work,
+then commits the canonical cancellation through Harness.
 
 An Agent definition is a persistent route, not a permanently running process.
 Provider owns process/connection lifetime under existing task controls and may
@@ -283,5 +291,4 @@ behavior. Do not duplicate SDK wire-parser or compatibility tests.
 Validate personal-computer builds with one vendor and all vendors, and cloud
 products without ACP. Verify actual dependency graphs and builds, not tests of
 feature names. Vendor acceptance later uses pre-authenticated commands and minimal
-low-cost requests, separate from simulated evidence. No vendor execution is part
-of this design-only update.
+low-cost requests, separate from simulated evidence. Vendor execution is deferred until the mocked-process integration gate passes.

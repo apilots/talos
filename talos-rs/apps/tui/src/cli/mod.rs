@@ -408,6 +408,7 @@ fn waiting_input_line(session_id: &str, turn_id: &str, pending: &AgentPendingInp
                 UserActionParams::SandboxApproval(params) => {
                     ("approval", params.tool_name.as_str())
                 }
+                UserActionParams::ExternalPermission(params) => ("external_permission", params.title.as_str()),
                 UserActionParams::Question(_) => ("question", "AskUserQuestion"),
                 UserActionParams::DynamicToolResult(params) => {
                     ("user_action", params.tool_name.as_str())
@@ -458,6 +459,15 @@ fn render_event(
         }
     };
     match &event.payload {
+        AgentEventPayload::MessageSnapshot(message) => {
+            for block in &message.blocks {
+                if let AgentMessageBlockContent::AssistantText(assistant) = &block.content {
+                    item_phases.insert(block.block_id.clone(), assistant.phase);
+                    item_texts.insert(block.block_id.clone(), assistant.text.clone());
+                }
+                render_started_block(block);
+            }
+        }
         AgentEventPayload::MessageBlockStarted(payload) => {
             if let AgentMessageBlockContent::AssistantText(assistant) = &payload.block.content {
                 item_phases.insert(payload.block.block_id.clone(), assistant.phase);

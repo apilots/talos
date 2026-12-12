@@ -57,6 +57,9 @@ pub fn encode_event(value: AgentEvent) -> TalosResult<pb::AgentEvent> {
         AgentEventPayload::MessageCompleted(value) => {
             Payload::MessageCompleted(encode_message(value)?)
         }
+        AgentEventPayload::MessageSnapshot(value) => {
+            Payload::MessageSnapshot(encode_message(value)?)
+        }
         AgentEventPayload::WaitingForInput(value) => {
             Payload::WaitingForInput(encode_pending_input(value))
         }
@@ -123,6 +126,9 @@ pub fn decode_event(value: pb::AgentEvent) -> TalosResult<AgentEvent> {
         }
         Payload::MessageCompleted(value) => {
             AgentEventPayload::MessageCompleted(decode_message(value)?)
+        }
+        Payload::MessageSnapshot(value) => {
+            AgentEventPayload::MessageSnapshot(decode_message(value)?)
         }
         Payload::WaitingForInput(value) => {
             AgentEventPayload::WaitingForInput(decode_pending_input(value)?)

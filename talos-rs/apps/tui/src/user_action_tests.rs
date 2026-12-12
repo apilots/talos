@@ -348,3 +348,36 @@ async fn recovery_restores_the_server_owned_pending_action() {
     );
     app.abort_pending_stream_task();
 }
+
+#[test]
+fn external_permission_keeps_native_option_identity_and_cancel_without_free_form() {
+    let action = pending(UserActionParams::ExternalPermission(
+        talos_sdk::ExternalPermissionParams {
+            title: "Run command".into(),
+            description: None,
+            subject: None,
+            options: vec![talos_sdk::ExternalPermissionOption {
+                id: "native/allow-always:42".into(),
+                label: "Allow for this Session".into(),
+                kind: talos_sdk::ExternalPermissionOptionKind::AllowAlways,
+            }],
+        },
+    ));
+    let mut state = PendingActionState::new("turn-1".into(), action);
+    assert_eq!(
+        state.confirm(),
+        Some(UserActionResponse::ExternalPermission(
+            ExternalPermissionResponse::SelectedOption {
+                option_id: "native/allow-always:42".into()
+            }
+        ))
+    );
+    state.move_selection(1);
+    assert_eq!(
+        state.confirm(),
+        Some(UserActionResponse::ExternalPermission(
+            ExternalPermissionResponse::Cancelled
+        ))
+    );
+    assert!(!state.is_editing_other());
+}

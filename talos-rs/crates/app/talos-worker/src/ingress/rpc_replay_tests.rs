@@ -140,6 +140,7 @@ async fn rpc_continuation_rebinds_resources_but_exact_replay_does_not() {
             Default::default(),
         ),
         Some(binder),
+        None,
     )
     .await;
     assert_continuation_resources(Arc::new(client), counts).await;

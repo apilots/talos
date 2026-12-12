@@ -9,8 +9,7 @@ use talos_agent_kernel::{
     AgentKernelResult, GeneralTurnSkillOptions,
 };
 use talos_error::TalosError;
-use talos_memory::{MemoryScope, UserWorkspaceMemorySnapshot};
-use talos_prompt::{UserWorkspaceMemoryPromptContext, UserWorkspaceMemoryPromptFileState};
+use talos_memory::MemoryScope;
 use talos_types::{PendingUserAction, UserActionState};
 use tokio::sync::{mpsc, oneshot};
 
@@ -197,7 +196,15 @@ async fn build_request(
     let context = &invocation.context;
     let resolved_attachments =
         resolve_attachments(provider, context, &projection.input.file_ids).await?;
-    let user_workspace_memory = load_user_workspace_memory(provider, invocation).await?;
+    let user_workspace_memory = talos_prompt::load_user_workspace_memory(
+        provider.user_workspace_memory_reader.as_ref(),
+        &MemoryScope {
+            workspace_id: context.session.workspace.workspace_id.clone(),
+            user_id: context.session.workspace.user_id.clone(),
+            workspace_root: context.session.workspace.root.clone(),
+        },
+    )
+    .await?;
     let skill_roots = provider.skill_roots_resolver.skill_roots(&kernel_config)?;
 
     Ok(AgentKernelRequest {
@@ -308,63 +315,6 @@ async fn resolve_attachments(
             bytes: attachment.bytes,
         })
         .collect())
-}
-
-async fn load_user_workspace_memory(
-    provider: &KernelAgentProvider,
-    invocation: &SessionTurnParams,
-) -> AgentResult<UserWorkspaceMemoryPromptContext> {
-    let context = &invocation.context;
-    let snapshot = provider
-        .user_workspace_memory_reader
-        .read(&MemoryScope {
-            workspace_id: context.session.workspace.workspace_id.clone(),
-            user_id: context.session.workspace.user_id.clone(),
-            workspace_root: context.session.workspace.root.clone(),
-        })
-        .await?;
-    let (file_state, version_token, content) = match snapshot {
-        UserWorkspaceMemorySnapshot::Missing { template } => (
-            UserWorkspaceMemoryPromptFileState::Missing,
-            None,
-            template.prompt_view().map_err(|error| {
-                TalosError::from_source(
-                    talos_error::ErrorCode::InternalError,
-                    "render missing User Workspace Memory",
-                    error,
-                )
-            })?,
-        ),
-        UserWorkspaceMemorySnapshot::Valid {
-            version_token,
-            document,
-            ..
-        } => (
-            UserWorkspaceMemoryPromptFileState::Valid,
-            Some(version_token),
-            document.prompt_view().map_err(|error| {
-                TalosError::from_source(
-                    talos_error::ErrorCode::InternalError,
-                    "render User Workspace Memory",
-                    error,
-                )
-            })?,
-        ),
-        UserWorkspaceMemorySnapshot::Invalid {
-            raw_content,
-            version_token,
-            ..
-        } => (
-            UserWorkspaceMemoryPromptFileState::Invalid,
-            Some(version_token),
-            raw_content,
-        ),
-    };
-    Ok(UserWorkspaceMemoryPromptContext {
-        file_state,
-        version_token,
-        content,
-    })
 }
 
 async fn await_kernel_result(execution: AgentKernelExecution) -> AgentResult<AgentKernelResult> {
