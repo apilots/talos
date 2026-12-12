@@ -43,7 +43,11 @@ async fn test_state_with_config_and_plugin_manager(
     let (session_store, nodes) = test_session_store().await;
     let memory = talos_worker::workspace::MemoryService::new(
         config.clone(),
-        Arc::new(talos_store::memory::MemoryStore::in_memory().await.unwrap()),
+        Arc::new(
+            talos_agent_store::memory::MemoryStore::in_memory()
+                .await
+                .unwrap(),
+        ),
     )
     .unwrap();
     let project_store = Arc::new(talos_store::project::MockProjectStore::new());

@@ -29,7 +29,7 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
         cost: Default::default(),
     }];
     // Lazy ports deliberately have no server: a journal lookup must not use them.
-    let resources = Arc::new(
+    let resources = Arc::new(crate::WorkerSessionResources::new(
         agent_client::AgentSessionDataClient::connect(
             "https://127.0.0.1:1",
             agent_client::AgentTlsTrust::SystemRoots,
@@ -40,7 +40,7 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
         )
         .await
         .unwrap(),
-    );
+    ));
     let worker = TalosWorker::build(
         config.clone(),
         TalosWorkerResources {

@@ -264,10 +264,10 @@ impl SessionAutomationService {
         &self,
         session: &SessionRecord,
         now: i64,
-        ownership: Option<&talos_agent::SessionLease>,
+        ownership: Option<&talos_run_control::SessionLease>,
     ) -> TalosResult<()> {
         let _gate = self.lock(&session.id).await;
-        if ownership.is_some_and(talos_agent::SessionLease::can_reconcile) {
+        if ownership.is_some_and(talos_run_control::SessionLease::can_reconcile) {
             self.heal_stuck_loops(session, now).await?;
         }
         for task in self

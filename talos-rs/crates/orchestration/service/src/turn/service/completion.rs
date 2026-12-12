@@ -38,7 +38,7 @@ impl TurnService {
         profile_context: ProfileTurnContext,
         auto_dispatch_ready: Option<oneshot::Receiver<()>>,
         completion: oneshot::Receiver<TalosResult<AgentRunSettlement>>,
-        ownership: Option<talos_agent::SessionLease>,
+        ownership: Option<talos_run_control::SessionLease>,
     ) {
         let observation_stop = self
             .execution
@@ -118,7 +118,7 @@ impl TurnService {
                     Ok(lease)
                         if lease
                             .as_ref()
-                            .is_none_or(talos_agent::SessionLease::can_reconcile) =>
+                            .is_none_or(talos_run_control::SessionLease::can_reconcile) =>
                     {
                         lease
                     }

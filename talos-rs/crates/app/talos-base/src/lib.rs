@@ -76,20 +76,20 @@ mod tool_images;
 #[cfg(test)]
 pub(crate) use application_runtime::build_application_runtime_with_migration_dir;
 
-pub use talos_agent::SessionScanScope;
+pub use agent_protocol::SessionScanScope;
 
 /// Local owner diagnostics and background Session scan scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionOwnershipPolicy {
     pub kind: talos_error::SessionOwnerKind,
-    pub scan_scope: talos_agent::SessionScanScope,
+    pub scan_scope: agent_protocol::SessionScanScope,
 }
 
 impl Default for SessionOwnershipPolicy {
     fn default() -> Self {
         Self {
             kind: talos_error::SessionOwnerKind::Server,
-            scan_scope: talos_agent::SessionScanScope::All,
+            scan_scope: agent_protocol::SessionScanScope::All,
         }
     }
 }
@@ -150,7 +150,7 @@ pub struct TalosApplicationRuntime {
     #[cfg(feature = "server")]
     pub(crate) session_store: Arc<dyn talos_store::session::SessionStore>,
     #[cfg(feature = "server")]
-    pub(crate) attachment_reader: Arc<dyn talos_agent::AttachmentReader>,
+    pub(crate) attachment_reader: Arc<dyn agent_protocol::AttachmentReader>,
     #[cfg(feature = "server")]
     pub(crate) agent_control: Arc<dyn talos_tools::AgentControl>,
     #[cfg(feature = "server")]
@@ -476,7 +476,7 @@ fn desktop_session_options() -> TalosServerOptions {
     TalosServerOptions {
         session_ownership: Some(SessionOwnershipPolicy {
             kind: talos_error::SessionOwnerKind::Desktop,
-            scan_scope: talos_agent::SessionScanScope::All,
+            scan_scope: agent_protocol::SessionScanScope::All,
         }),
         ..TalosServerOptions::default()
     }

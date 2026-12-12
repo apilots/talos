@@ -166,7 +166,7 @@ async fn worker_reconnect_scenario(transport: talos_config::AgentNodeTransport) 
     let mut ingress = Ingress::new(fixture.control.clone()).await;
     let node_id = fixture.credential.node_id.clone();
     let home = tempfile::tempdir().unwrap();
-    let adapter = talos_agent::AgentHarnessRpcAdapter::new(
+    let adapter = talos_worker::AgentHarnessRpcAdapter::new(
         node_id.clone(),
         Arc::new(std::sync::RwLock::new(
             talos_config::Config::default()
@@ -175,7 +175,7 @@ async fn worker_reconnect_scenario(transport: talos_config::AgentNodeTransport) 
         Vec::new(),
     );
     let observed = Arc::new(std::sync::Mutex::new(
-        None::<agent_client::AgentNodeLeaseUpdate>,
+        None::<talos_worker::AgentNodeLeaseUpdate>,
     ));
     let leases = observed.clone();
     let registered_adapter = adapter.clone();

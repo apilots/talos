@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use agent_protocol::{AgentContext, AgentSessionContext};
 use async_trait::async_trait;
-use talos_agent::{AgentContext, AgentSessionContext};
 use talos_agent_api::AgentTurnRef;
 use talos_error::{TalosError, TalosResult};
 use talos_store::project::{MockProjectStore, ProjectRecord};

@@ -515,10 +515,7 @@ async fn definition_publication_updates_an_existing_execution_entry() {
     let home = tempfile::tempdir().unwrap();
     let worker = build_worker(home.path()).await;
     let (host, auth) = worker
-        .start_local(
-            talos_error::SessionOwnerKind::Server,
-            talos_agent::SessionScanScope::All,
-        )
+        .start_local(talos_error::SessionOwnerKind::Server)
         .await
         .unwrap();
     let coordinator = uuid::Uuid::new_v4().to_string();

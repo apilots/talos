@@ -65,7 +65,11 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
     }];
     let memory = talos_worker::workspace::MemoryService::new(
         config.clone(),
-        Arc::new(talos_store::memory::MemoryStore::in_memory().await.unwrap()),
+        Arc::new(
+            talos_agent_store::memory::MemoryStore::in_memory()
+                .await
+                .unwrap(),
+        ),
     )
     .unwrap();
     let plugins = talos_worker::manager::plugins::PluginManagerService::with_manager(
@@ -75,7 +79,7 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
         ),
     );
     let execution_store = Arc::new(
-        talos_store::execution::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
+        talos_agent_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
             .await
             .unwrap(),
     );
@@ -93,7 +97,7 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
         .with_memory_service(memory)
         .with_plugin_manager(plugins),
     );
-    let adapter = agent_client::AgentHarnessRpcAdapter::new(
+    let adapter = talos_worker::AgentHarnessRpcAdapter::new(
         auth.node_id.clone(),
         Arc::new(std::sync::RwLock::new(config)),
         Vec::new(),
@@ -122,8 +126,14 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
     let worker_adapter = adapter.clone();
     let worker_stop = stop.clone();
     let worker = tokio::spawn(async move {
-        node.run_execution_connection(worker_auth, worker_adapter, worker_stop, None)
-            .await
+        talos_worker::run_execution_connection(
+            &node,
+            worker_auth,
+            worker_adapter,
+            worker_stop,
+            None,
+        )
+        .await
     });
     // Publication, rather than an arbitrary sleep, is the synchronization point.
     let outbound = tokio::time::timeout(std::time::Duration::from_secs(3), async {

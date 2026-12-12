@@ -1,7 +1,7 @@
 //! Worker idleness controls manager transfer independently of product copies and Sync.
 use super::*;
 use agent_protocol::SessionExecutionState;
-use talos_agent::{
+use agent_protocol::{
     AgentAdmission, AgentInputParams, AgentInterruptParams, AgentRunExecution, AgentRunParams,
 };
 use talos_agent_api::AgentInterruptOutcome;

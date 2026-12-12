@@ -2,8 +2,9 @@
 use super::runtime::WorkerSkillRootsResolver;
 use crate::manager::plugins::PluginManagerService;
 use crate::workspace::{MemoryService, UserWorkspaceMemoryService};
+use agent_protocol::AttachmentReader;
 use std::sync::{Arc, RwLock};
-use talos_agent::{create_agent_harness, AgentUserContentKind, AttachmentReader};
+use talos_agent::{create_agent_harness, AgentUserContentKind};
 use talos_agent_provider_kernel::{
     FileKernelSessionArtifactStore, KernelAgentProvider, KernelAgentProviderParams,
 };
@@ -18,7 +19,7 @@ pub(crate) struct DefinitionFactory {
     pub llm_provider_router: Arc<dyn LlmProviderRouter>,
     pub tool_registry: Arc<ToolRegistry>,
     pub plugin_manager: PluginManagerService,
-    pub execution_store: Arc<talos_store::execution::WorkerExecutionStore>,
+    pub execution_store: Arc<talos_agent_store::WorkerExecutionStore>,
     pub resource_bindings: crate::resource_binding::ResourceBindings,
     pub memory_service: MemoryService,
     pub user_workspace_memory: Arc<UserWorkspaceMemoryService>,

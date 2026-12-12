@@ -4,12 +4,12 @@ use std::sync::{Arc, RwLock};
 use crate::manager::plugins::{McpCredentialStore, PluginManagerService};
 use crate::workspace::{MemoryService, UserWorkspaceMemoryService};
 use agent_protocol::AgentHarness;
-use talos_agent::AttachmentReader;
+use agent_protocol::AttachmentReader;
 use talos_agent_provider_kernel::SkillRootsResolver;
+use talos_agent_store::memory::MemoryStore;
 use talos_config::{AgentKernelConfig, Config};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_llm_provider::{LlmProviderRouter, ModelRef, ReloadableLlmProviderRouter};
-use talos_store::memory::MemoryStore;
 use talos_tools::{
     register_core_local_tools, register_network_tools, register_subagent_tools, AgentControl,
     ToolImageStore, ToolRegistry, WorkerToolEnvironment,
@@ -44,7 +44,7 @@ pub struct TalosWorker {
     mcp_credentials: McpCredentialStore,
     config_service: crate::config::ConfigService,
     background_tasks: Arc<talos_guard_task::GuardTasks>,
-    pub(crate) execution_store: Arc<talos_store::execution::WorkerExecutionStore>,
+    pub(crate) execution_store: Arc<talos_agent_store::WorkerExecutionStore>,
     worktrees: Arc<crate::workspace::WorkerWorktreeService>,
     pub(crate) execution_namespace: Arc<crate::startup::RuntimeLease>,
     pub(crate) execution_boundary: Arc<std::sync::Mutex<Option<crate::rpc_host::WorkerBoundary>>>,
@@ -303,7 +303,7 @@ impl TalosWorker {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn execution_store(&self) -> Arc<talos_store::execution::WorkerExecutionStore> {
+    pub fn execution_store(&self) -> Arc<talos_agent_store::WorkerExecutionStore> {
         self.execution_store.clone()
     }
 

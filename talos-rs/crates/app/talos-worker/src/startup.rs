@@ -1,10 +1,10 @@
 //! Shared personal Workers serialize startup before admitting any journal writers.
 use std::{path::PathBuf, sync::Arc};
 
+use talos_agent_store::WorkerExecutionStore;
 use talos_config::Config;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_fs::{std_fs, FileLock, FileSystem};
-use talos_store::execution::WorkerExecutionStore;
 
 /// Coordinates migration and recovery of the Worker execution store.
 pub(crate) struct WorkerStartup {

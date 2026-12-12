@@ -91,5 +91,5 @@ target does not itself create a new memory scope.
 
 - [Workspace resolution](../../talos-rs/crates/infra/config/src/workspace.rs)
 - [Session context construction](../../talos-rs/crates/orchestration/service/src/session/service.rs)
-- [Execution context types](../../talos-rs/crates/orchestration/agent-protocol/src/context.rs)
-- [Provider lifecycle contract](../../talos-rs/crates/orchestration/agent/src/provider.rs)
+- [Execution context types](../../talos-rs/crates/common/agent-protocol/src/context.rs)
+- [Provider lifecycle contract](../../talos-rs/crates/agent/harness/src/provider.rs)

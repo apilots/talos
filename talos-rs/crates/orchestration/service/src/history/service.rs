@@ -281,7 +281,7 @@ impl SessionHistoryService {
     fn reduce_checkpoint(
         &self,
         terminal: &talos_agent_api::TimelineEvent,
-        checkpoint: talos_agent::AgentRunCheckpoint,
+        checkpoint: agent_protocol::AgentRunCheckpoint,
     ) -> TalosResult<SessionHistoryTurn> {
         let event = terminal
             .event

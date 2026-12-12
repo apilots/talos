@@ -2,7 +2,7 @@
 mod request;
 mod state;
 
-use agent_client::{AgentNodeLeaseUpdate, AgentTlsTrust};
+use agent_client::AgentTlsTrust;
 use axum::Router;
 use futures_util::{SinkExt, StreamExt};
 use reqwest_websocket::{Message, RequestBuilderExt};
@@ -16,6 +16,7 @@ use std::{
 };
 use talos_app_protocol::relay::{HostToRelay, RelayToHost, RELAY_MAX_FRAME_BYTES, RELAY_VERSION};
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_worker::AgentNodeLeaseUpdate;
 use tokio::{sync::watch, task::JoinHandle};
 
 /// Reconnect delivery independently of the local Worker and its admitted turns.

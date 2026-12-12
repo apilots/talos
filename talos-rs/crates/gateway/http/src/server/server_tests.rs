@@ -301,7 +301,11 @@ async fn build_test_state_with_stores(
         .unwrap_or_else(|| Arc::new(InMemoryLlmConfigStore::new(config.base_config.llm.clone())));
     let memory = talos_worker::workspace::MemoryService::new(
         config.base_config.clone(),
-        Arc::new(talos_store::memory::MemoryStore::in_memory().await.unwrap()),
+        Arc::new(
+            talos_agent_store::memory::MemoryStore::in_memory()
+                .await
+                .unwrap(),
+        ),
     )
     .unwrap();
     memory.rebuild_known_scopes().await.unwrap();
@@ -346,7 +350,7 @@ async fn build_test_state_with_stores(
     );
     let execution_directory = tempfile::tempdir().unwrap();
     let worker_store = Arc::new(
-        talos_store::execution::WorkerExecutionStore::open(
+        talos_agent_store::WorkerExecutionStore::open(
             &execution_directory.path().join("worker.db"),
         )
         .await
@@ -488,11 +492,9 @@ impl TestAgentCoordinator {
     ) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let store = Arc::new(
-            talos_store::execution::WorkerExecutionStore::open(
-                &directory.path().join("execution.db"),
-            )
-            .await
-            .unwrap(),
+            talos_agent_store::WorkerExecutionStore::open(&directory.path().join("execution.db"))
+                .await
+                .unwrap(),
         );
         Self {
             worktrees: Arc::new(talos_worker::workspace::WorkerWorktreeService::new(
@@ -714,12 +716,12 @@ mod product_routing_tests;
 #[derive(Clone)]
 struct HttpFixtureProvider {
     held_turn: Option<Arc<tokio::sync::Notify>>,
-    store: Arc<talos_store::execution::WorkerExecutionStore>,
+    store: Arc<talos_agent_store::WorkerExecutionStore>,
     capabilities: agent_protocol::AgentCapabilities,
 }
 
 fn http_fixture_harness(
-    store: Arc<talos_store::execution::WorkerExecutionStore>,
+    store: Arc<talos_agent_store::WorkerExecutionStore>,
     held_turn: Option<Arc<tokio::sync::Notify>>,
 ) -> Arc<dyn talos_agent::AgentHarness> {
     talos_agent::create_agent_harness(
@@ -789,7 +791,7 @@ impl talos_agent::AgentSession for HttpFixtureProvider {
 }
 
 async fn seed_worker_fixture(
-    worker: &talos_store::execution::WorkerExecutionStore,
+    worker: &talos_agent_store::WorkerExecutionStore,
     product: &dyn AgentExecutionStore,
     config: &talos_types::TalosConfig,
     fixture: WorkerFixture,

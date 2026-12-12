@@ -1,7 +1,8 @@
 //! Local resource scope uses the product owner's persisted Session binding.
 use super::*;
+use agent_protocol::{AttachmentReader, ResolvedAttachment, TurnFileScope};
 use std::path::Path;
-use talos_agent::{AttachmentReader, ResolvedAttachment, TurnFileScope};
+
 use talos_storage::SqliteStorage;
 use talos_store::session::{DatabaseSessionStore, SessionTreeIdentity};
 use talos_types::talos::{SessionSourceProvider, SessionSourceType};

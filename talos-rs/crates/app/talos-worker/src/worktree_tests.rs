@@ -54,7 +54,7 @@ async fn deferred_tool_discovers_the_worker_and_binds_without_a_product_callback
             .success());
     }
     let store = Arc::new(
-        talos_store::execution::WorkerExecutionStore::open(&root.join("worker.sqlite"))
+        talos_agent_store::WorkerExecutionStore::open(&root.join("worker.sqlite"))
             .await
             .unwrap(),
     );

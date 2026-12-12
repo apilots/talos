@@ -6,7 +6,7 @@ async fn fixture() -> (
     Arc<DatabaseSessionStore>,
     Actor,
     AgentTurnRef,
-    Arc<talos_store::execution::WorkerExecutionStore>,
+    Arc<talos_agent_store::WorkerExecutionStore>,
 ) {
     let (service, store, journal) = test_application_with_worker(
         Arc::new(TestAgentExecution {
@@ -62,11 +62,11 @@ fn request(id: &AgentTurnRef, n: u32) -> TrajectoryReadModelRequestResponse {
 async fn finish(
     _store: &DatabaseSessionStore,
     id: &AgentTurnRef,
-    journal: &talos_store::execution::WorkerExecutionStore,
+    journal: &talos_agent_store::WorkerExecutionStore,
 ) {
     let checkpoint = journal.checkpoint(id).await.unwrap().unwrap();
     let mut reducer =
-        talos_agent::AgentEventReducer::from_checkpoint(id.clone(), checkpoint).unwrap();
+        agent_protocol::AgentEventReducer::from_checkpoint(id.clone(), checkpoint).unwrap();
     let event = CanonicalAgentEvent {
         identity: id.clone(),
         sequence: reducer.next_sequence(),

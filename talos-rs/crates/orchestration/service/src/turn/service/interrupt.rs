@@ -1,5 +1,5 @@
 use super::*;
-use talos_agent::AgentInterruptParams;
+use agent_protocol::AgentInterruptParams;
 use talos_agent_api::{AgentEventPayload as CanonicalAgentEventPayload, AgentInterruptOutcome};
 
 impl TurnService {
@@ -122,7 +122,7 @@ impl TurnService {
         }
         self.complete_recovered_turn(
             &identity,
-            talos_agent::AgentRunFailure::from(TalosError::new(
+            agent_protocol::AgentRunFailure::from(TalosError::new(
                 talos_error::ErrorCode::Cancelled,
                 "Agent Turn was interrupted",
             )),
@@ -140,7 +140,7 @@ impl TurnService {
     async fn complete_recovered_turn(
         &self,
         identity: &AgentTurnRef,
-        failure: talos_agent::AgentRunFailure,
+        failure: agent_protocol::AgentRunFailure,
         cleanup: AgentInterruptOutcome,
         ownership: crate::turn::agent_execution::SessionMaintenanceGuard,
         admission_guard: Option<tokio::sync::OwnedRwLockReadGuard<()>>,

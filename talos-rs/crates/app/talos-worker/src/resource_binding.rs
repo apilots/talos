@@ -181,7 +181,7 @@ impl TalosWorker {
         })
     }
 
-    pub(crate) fn resource_binder(&self) -> talos_agent::AgentInvocationResourceBinder {
+    pub(crate) fn resource_binder(&self) -> crate::ingress::AgentInvocationResourceBinder {
         let resources = self.resource_bindings.clone();
         let namespace = self.execution_namespace.clone();
         Arc::new(move |auth, session, caller| {
@@ -220,7 +220,7 @@ impl TalosWorker {
     }
 }
 fn client_resources(client: AgentSessionDataClient) -> TalosWorkerResources {
-    let shared = Arc::new(client.clone());
+    let shared = Arc::new(crate::ingress::WorkerSessionResources::new(client));
     TalosWorkerResources {
         attachment_reader: shared.clone(),
         tool_image_store: shared.clone(),
@@ -240,11 +240,9 @@ mod tests {
     async fn bound_sources_resolve_their_identity_and_share_evolving_worker_history() {
         let directory = tempfile::tempdir().unwrap();
         let store = Arc::new(
-            talos_store::execution::WorkerExecutionStore::open(
-                &directory.path().join("worker.sqlite"),
-            )
-            .await
-            .unwrap(),
+            talos_agent_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+                .await
+                .unwrap(),
         );
         let context = scope();
         admit_turn(&store, &context, 0, 16, true).await;

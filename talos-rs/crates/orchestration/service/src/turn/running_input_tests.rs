@@ -311,7 +311,7 @@ async fn steer_accepts_text_and_files_but_rejects_skills_without_consuming_them(
         occurred_at: 1,
         payload: CanonicalAgentEventPayload::TurnStarted(talos_agent_api::AgentTurnStarted {}),
     };
-    let mut reducer = talos_agent::AgentEventReducer::new(identity);
+    let mut reducer = agent_protocol::AgentEventReducer::new(identity);
     reducer.apply(event.clone()).unwrap();
     let journal = agent_execution
         .worker_store

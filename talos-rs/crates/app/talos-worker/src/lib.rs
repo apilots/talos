@@ -8,6 +8,7 @@ mod browser_host;
 mod builtin_model;
 pub mod config;
 mod execution_history;
+mod ingress;
 pub mod manager;
 mod mcp;
 mod memory_reflection;
@@ -18,6 +19,10 @@ mod registration;
 mod resource_binding;
 mod resource_tools;
 mod rpc_host;
+pub use ingress::{
+    run_execution_connection, AgentHarnessRpcAdapter, AgentInvocationResourceBinder,
+    AgentNodeLeaseObserver, AgentNodeLeaseUpdate, AgentNodeRunner, WorkerSessionResources,
+};
 mod runtime;
 mod session_title;
 mod standalone;

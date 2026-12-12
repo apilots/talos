@@ -3,12 +3,12 @@ mod worker_facts;
 use std::path::Path;
 pub(crate) use worker_facts::{ProjectTestWorkerEvents, TestWorkerEvents, WorkerProjectionCommit};
 
-use async_trait::async_trait;
-use sqlx::SqlitePool;
-use talos_agent::{
+use agent_protocol::{
     AgentAdmission, AgentContext, AgentInputParams, AgentInterruptParams, AgentRunExecution,
     AgentRunParams, AgentSessionContext,
 };
+use async_trait::async_trait;
+use sqlx::SqlitePool;
 use talos_agent_api::{
     AgentEvent, AgentEventPayload, AgentInterruptOutcome, AgentMessage, AgentMessageBlockCompleted,
     AgentMessageBlockStarted, AgentMessageBlockStatus, AgentMessageStarted, AgentMessageStatus,
@@ -196,7 +196,7 @@ pub(crate) async fn with_environment(
 ) -> std::sync::Arc<dyn AgentCoordinator> {
     let directory = tempfile::tempdir().unwrap();
     let store = std::sync::Arc::new(
-        talos_store::execution::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        talos_agent_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
             .await
             .unwrap(),
     );
@@ -267,7 +267,7 @@ impl AgentCoordinator for EnvironmentCoordinator {
     async fn session_harness(
         &self,
         context: &AgentSessionContext,
-    ) -> TalosResult<std::sync::Arc<dyn talos_agent::AgentHarness>> {
+    ) -> TalosResult<std::sync::Arc<dyn agent_protocol::AgentHarness>> {
         self.delegate.session_harness(context).await
     }
     async fn read_session_events(

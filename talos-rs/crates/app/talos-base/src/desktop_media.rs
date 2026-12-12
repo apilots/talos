@@ -122,7 +122,7 @@ impl DesktopMedia {
     fn start_stream(
         &self,
         viewer: Viewer,
-        mut transport: talos_browser::DesktopTransport,
+        mut transport: agent_protocol::DesktopTransport,
     ) -> TalosResult<()> {
         {
             let mut state = self.state.lock().expect("Desktop media state");

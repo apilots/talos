@@ -4,11 +4,11 @@ use crate::test_support::{
     canonical_completed_message_events, canonical_user_admission, run_test_migrations,
 };
 use crate::SessionMessageQueueService;
-use async_trait::async_trait;
-use talos_agent::{
+use agent_protocol::{
     AgentAdmission, AgentContext, AgentInputParams, AgentInterruptParams, AgentRunExecution,
     AgentRunParams, AgentSessionContext,
 };
+use async_trait::async_trait;
 use talos_agent_api::{
     AgentAssistantText, AgentAssistantTextPhase, AgentEvent as CanonicalAgentEvent,
     AgentEventPayload as CanonicalAgentEventPayload, AgentInterruptOutcome, AgentMessage,
@@ -94,13 +94,14 @@ mod message_tests;
 #[path = "wait_tests.rs"]
 mod wait_tests;
 
-static RECORDING_CAPABILITIES: talos_agent::AgentCapabilities = talos_agent::AgentCapabilities {
-    rich_input: Vec::new(),
-    dynamic_input: true,
-    user_actions: Vec::new(),
-    durable_continuation: true,
-    context_compaction: false,
-};
+static RECORDING_CAPABILITIES: agent_protocol::AgentCapabilities =
+    agent_protocol::AgentCapabilities {
+        rich_input: Vec::new(),
+        dynamic_input: true,
+        user_actions: Vec::new(),
+        durable_continuation: true,
+        context_compaction: false,
+    };
 
 struct RecordingAgentSession {
     execution: RecordingAgentExecution,
@@ -109,7 +110,7 @@ struct RecordingAgentSession {
 impl talos_agent::AgentProvider for RecordingAgentExecution {
     type Session = RecordingAgentSession;
 
-    fn capabilities(&self) -> &talos_agent::AgentCapabilities {
+    fn capabilities(&self) -> &agent_protocol::AgentCapabilities {
         &RECORDING_CAPABILITIES
     }
 
@@ -243,7 +244,7 @@ struct TestServices {
     store: Arc<DatabaseSessionStore>,
     executor: Arc<RecordingAgentExecution>,
     timeline: Arc<TimelineEventService>,
-    journal: Arc<talos_store::execution::WorkerExecutionStore>,
+    journal: Arc<talos_agent_store::WorkerExecutionStore>,
     _workspace: tempfile::TempDir,
 }
 
@@ -580,7 +581,7 @@ async fn settle_canonical_turn(
     sessions: &crate::session::SessionService,
     store: &DatabaseSessionStore,
     timeline: &TimelineEventService,
-    journal: &talos_store::execution::WorkerExecutionStore,
+    journal: &talos_agent_store::WorkerExecutionStore,
     session_id: &str,
     turn_id: &str,
     payload: CanonicalAgentEventPayload,
@@ -607,7 +608,7 @@ async fn commit_agent_text(
     sessions: &crate::session::SessionService,
     store: &DatabaseSessionStore,
     timeline: &TimelineEventService,
-    journal: &talos_store::execution::WorkerExecutionStore,
+    journal: &talos_agent_store::WorkerExecutionStore,
     identity: &talos_agent_api::AgentTurnRef,
     message_id: &str,
     content: AgentAssistantText,

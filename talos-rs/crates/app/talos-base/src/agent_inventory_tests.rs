@@ -33,10 +33,7 @@ async fn delayed_notifications_and_reconnect_keep_the_latest_worker_definitions(
     .unwrap();
     create(&worker, "first").await;
     let (rpc, _) = worker
-        .start_local(
-            talos_error::SessionOwnerKind::Server,
-            talos_agent::SessionScanScope::All,
-        )
+        .start_local(talos_error::SessionOwnerKind::Server)
         .await
         .unwrap();
     let adapter = rpc.adapter();

@@ -8,6 +8,8 @@ description = "Talos startup upgrade coordinator"
 repository.workspace = true
 
 [dependencies]
+talos-store.workspace = true
+talos-agent-store.workspace = true
 talos-agent = { workspace = true }
 talos-agent-api = { workspace = true }
 talos-agent-kernel = { workspace = true }
@@ -22,7 +24,6 @@ talos-config = { workspace = true }
 talos-error = { workspace = true }
 talos-fs = { workspace = true }
 talos-memory = { workspace = true }
-talos-store = { workspace = true }
 talos-storage = { workspace = true }
 talos-types = { workspace = true }
 tracing = { workspace = true }

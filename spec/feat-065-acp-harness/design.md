@@ -1,130 +1,287 @@
 # Third-party Agent Providers through ACP
 
-Status: proposed; pending maintainer review.
+Status: in progress. The execution foundation passed isolated acceptance; ACP
+implementation is next. See the local implementation plan for current evidence.
 
-## Outcome
+## Outcome and deployment
 
-Run Codex, Antigravity and Pi behind the existing Agent Provider boundary. Personal
-Agent definitions, immutable Provider binding, fixed Sessions, model selection,
-Workspace documents and Library continue to use the management and execution APIs
-already delivered on main. This requirement adds executable Providers, not another
-Agent product, definition store or execution framework. Accounts are pre-authenticated.
+Run Codex, Antigravity and Pi through one ACP Provider wrapping the ACP V2 Rust
+SDK. Reuse Personal Agent management, immutable Provider binding, fixed Sessions,
+model selection, Workspace documents, history and Library. Accounts are already
+logged in. Do not introduce another Agent product or execution framework.
 
-## Ownership
+Third-party Agent hosting is supported only on personal-computer Workers. Cloud
+Server and cloud Worker builds do not enable ACP execution. Server may manage and
+route to a personal-computer Worker without containing ACP or vendor execution
+code. Build capability belongs to the executing Worker, not to the Server's host.
+
+## Layers and ownership
 
 ```mermaid
-flowchart LR
-    Client[Existing clients] --> Server[Server: authorization and Worker routing]
-    Server --> API[Worker Agent API]
-    API --> Router[AgentRouter]
+flowchart TB
+    Client[Clients] --> Gateway[Gateway: transport and public API adaptation]
+    Gateway --> Service[Service: product and management use cases]
+    Service --> Coordination[Coordinator / Server routing / Control Plane]
+    Coordination --> Boundary[Worker API: RPC or Lib]
+    Boundary --> AgentAPI[Agent API]
+    Boundary --> Manager[Manager API]
+    Boundary --> Metrics[Metrics API]
+    Manager --> Definitions[Definitions / configuration / Workspace]
+    Definitions --> Assembly[Instance assembly and publication]
+    Assembly --> Router[AgentRouter: assembled Agent instances]
+    AgentAPI --> Router
     Router --> Harness[AgentHarness]
-    Harness --> Provider[AgentProvider]
-    Provider --> Kernel[Built-in Kernel]
+    Harness --> Provider[AgentProvider / AgentSession]
+    Provider --> Kernel[Kernel Provider]
     Provider --> ACP[Shared ACP Provider]
     ACP --> SDK[ACP V2 Rust SDK]
-    SDK --> Vendors[Codex / Antigravity / Pi]
 ```
 
-| Owner | Responsibility |
+| Module | Responsibility |
 | --- | --- |
-| Server | Management metadata, ownership, names, coordination and routing to the owning Worker |
-| Worker Manager | AgentDefinitions, configuration and Workspace management; construct and publish instances |
-| AgentRouter | The existing single Agent ID to execution-instance index |
-| AgentHarness | Admission, trusted context, input, cancellation, lifecycle and canonical persistence/replay |
-| AgentProvider / AgentSession | Concrete execution and native Session, configuration and resource differences |
-| Shared ACP Provider | Map Talos operations and facts to/from the SDK; retain private native bindings |
-| Vendor Provider | Launch configuration and demonstrated vendor-specific differences |
-| ACP SDK | Protocol negotiation, supported compatibility behavior, wire transport and process communication |
+| Gateway | HTTP/App Server ingress, authentication integration, request/response and stream adaptation; call Service APIs |
+| Service | User-facing management, ownership and names, Session management, coordination of Worker operations and management projections |
+| Coordinator / Server router | Resolve the owning Worker and forward through its standard ports; no local Agent selection or vendor interpretation |
+| Control Plane | Worker registration, access, availability and infrastructure lifecycle |
+| Server Store | Management metadata and product projections; no authority over Worker-local execution files |
+| Worker Agent API | Execute, input, cancel, Session operations and execution reads through one business implementation |
+| Worker Manager API | AgentDefinitions, configuration, Workspace and resources; assemble and publish instances |
+| Worker Metrics API | Worker observations through its existing domain API |
+| AgentRouter | One Agent ID to assembled execution-instance index within the Worker |
+| AgentHarness | Admission, trusted context, lifecycle, input/cancel and canonical execution persistence/replay |
+| ACP Provider | Map the existing Provider SPI to the SDK; own native bindings and vendor execution resources |
+| Vendor library | Construct the common Provider and contain demonstrated vendor-specific behavior |
 
-RPC and library ingress share the Worker business implementation. Server does not
-call vendor processes or own native Sessions. Worker operations do not reach into
-Kernel objects. Existing Kernel LLM selection and validation remain intact.
+Gateway already occupies a separate top-level directory above Service. The
+application composition root wires these modules; it is not an extra request
+processing layer. An API may call the services in its own domain. Server product
+coordination may persist management projections, but must not perform Worker
+execution or reach into its private lifecycle state. Server routing selects a Worker;
+AgentRouter selects an assembled Agent inside that Worker. They are distinct.
 
-## SDK integration
+RPC and Lib use the same Worker admission, authorization and business operations.
+Lib is not permission to access Worker internals. No Server/Gateway dependency on
+Kernel/ACP implementations, vendor Sessions, YAML locks or Workspace file owners.
+Composition may construct a local Worker through its supported construction API.
 
-Use the maintained ACP Rust library through its V2 API. Pin a compatible SDK/schema
-and required SDK features together when implementation starts. The SDK version and
-peer wire version are not Talos product concepts.
+## Source layout and dependency direction
 
-Consume the SDK's typed connection and Session behavior. Transport negotiation and
-compatibility belong to the SDK, without a Talos-owned protocol implementation.
-If it cannot establish a usable connection or perform an operation, propagate the
-SDK result through the existing typed error contract. Do not infer integration
-success or failure solely from a command name or an advertised version number.
+```text
+talos-rs/crates/
+  common/
+    agent-api/                 # canonical product DTOs and events
+    agent-protocol/            # existing shared Worker ports and execution contracts
+    agent-pb/                  # generated wire types
+    agent-client/              # shared transport/proxies; no concrete Harness owner
+    run-control/               # shared task/cancellation and runtime Session fences
+    ...                        # existing types, errors, filesystem, etc.
+  agent/
+    harness/                   # existing talos-agent: Harness + Provider SPI
+    kernel/                    # existing Kernel implementation
+    store/                     # Worker execution journal, Memory index and recovery storage
+    provider-kernel/
+    provider-acp/
+    provider-codex/
+    provider-antigravity/
+    provider-pi/
+  orchestration/
+    service/                   # Server/product use cases
+    coordinator/
+    router/                    # Server-to-Worker routing
+    control-plane/
+    store/                     # management/product store
+  gateway/
+    core/
+    http/
+    app-protocol/
+    app-server/
+    relay-server/
+  app/
+    talos-worker/              # Worker APIs, assembly and server-side RPC adapter
+    talos-base/                # application composition
+```
 
-The three presets share one SDK-backed implementation. Vendor-specific code is
-limited to actual launch/setup or capability differences. Do not restore earlier
-wide protocol expansions before a concrete production caller needs them.
+Directories group responsibilities; they do not add runtime layers. Preserve
+existing Cargo package names when moving libraries. `agent/store` contains the
+existing Worker-owned execution storage, not a second journal implementation.
+Shared means used across business boundaries, not merely used by several files:
+Provider internals stay within the Agent domain.
 
-## Execution and lifecycle
+Public DTOs remain in `talos-agent-api`; reuse `agent-protocol` for shared execution
+ports and context. Neither imports Worker, Service, Harness or vendor implementations.
+Use existing canonical definitions rather than copying/redeclaring types. Pure
+shared reducers and resource contracts belong with those shared contracts. An RPC
+adapter with concrete Harness/Worker dependencies belongs on the Worker side, not
+in the common client. Concrete adapters implementing tool/browser interfaces also
+belong with their consuming Worker integration, not in the common transport core.
+Generated types continue to use their existing generator.
 
-Worker assembles the definition's Provider once at creation/update. Running a Turn
-looks up the assembled instance; it does not reread YAML or select another Provider.
-Harness supplies the existing trusted context, initial input, event sink and scoped
-control to AgentSession. Provider acquires or resumes its native Session through
-the SDK and maps observed output and outcomes back to Harness.
+Allowed direction: Gateway -> Service -> shared Worker ports; Worker -> Agent
+libraries; vendor library -> ACP Provider -> SDK; all may use lower shared modules.
+Agent libraries never call Server Service or its management Store. Worker execution
+storage remains on the execution side. A shared-home runtime Session fence lives
+in `common/run-control`: embedded product coordination and Worker ingress reuse
+the same owner to cover queued scheduling, admission and settlement without a
+race. This primitive contains no Worker/Provider implementation. Product scan
+policy stays in Service. It does not grant or represent a remote execution lock;
+remote execution remains authorized and fenced by the Worker API. Do not replace
+a lifetime fence with a momentary idle-state read or add a distributed lock API.
+Shared clients never import the
+concrete Harness to implement a network proxy. Avoid compatibility wrappers added
+only to preserve old imports.
+
+## ACP library and interfaces
+
+```text
+agent/provider-acp/src/
+  lib.rs                  # AcpProvider and construction parameters
+  connection.rs           # SDK connection/process ownership
+  session.rs              # existing AgentSession SPI and native bindings
+  configuration.rs        # native models/options/capabilities
+  input.rs                # trusted context and rich input mapping
+  output.rs               # standard events, outcomes and updates
+  interaction.rs          # permissions and user input mapping
+  resources.rs            # authorized file/terminal resources
+agent/provider-{codex,antigravity,pi}/src/lib.rs
+                          # construction and actual vendor differences
+```
+
+Split files as behavior warrants; do not create empty modules. The common Provider
+implements the existing SPI once. Illustrative signatures, not a new SPI:
+
+```rust
+// talos-agent-provider-acp
+pub struct AcpProvider { /* private SDK/session state */ }
+impl AcpProvider {
+    pub fn new(params: AcpProviderParams) -> AgentResult<Self>;
+}
+impl AgentProvider for AcpProvider {
+    type Session = AcpSession;
+    // existing capabilities, session, form_dream_memory, shutdown
+}
+impl AgentSession for AcpSession {
+    // existing turn, compact, clear, close
+}
+// each vendor library: configure and return the same implementation
+pub fn create(params: AcpProviderParams) -> AgentResult<AcpProvider>;
+```
+
+Construction parameters reuse existing authorized context/resource collaborators
+and ordinary launch configuration. SDK-owned objects are private. Launch arguments
+and setup use configuration; add a narrow internal extension only when an actual
+vendor behavior cannot be expressed by configuration and the SDK. No speculative
+vendor trait, second Provider API, per-vendor execution wrapper or shared connection
+registry outside this Provider. Vendor special cases do not reach Router/Harness.
+
+Worker assembly selects the definition's Provider and constructs the existing
+Harness with its execution store. Publish the prepared instance into the existing
+Router. Do not add a second factory framework or another Agent index. Running a
+Turn only looks up that instance; it does not reread YAML or select a Provider.
+
+## Optional compilation and availability
+
+ACP execution is opt-in at Cargo build time. The Worker library has optional
+vendor dependencies. Each vendor library depends on the common ACP library, which
+alone depends on the ACP SDK. Illustrative Worker features:
+
+```toml
+[features]
+acp = ["acp-codex", "acp-antigravity", "acp-pi"]
+acp-codex = ["dep:talos-agent-provider-codex"]
+acp-antigravity = ["dep:talos-agent-provider-antigravity"]
+acp-pi = ["dep:talos-agent-provider-pi"]
+# Corresponding dependencies are optional; ACP is absent from default features.
+```
+
+Personal-computer product entrypoints forward selected features to Worker. Cloud
+Server and cloud Worker products enable none. Disabling runtime creation alone
+is not sufficient: their production dependency graph must omit the SDK and all
+ACP Provider libraries. Validate product builds separately because Cargo features
+are additive across a build graph. Workspace membership or lockfile entries do
+not imply a dependency is compiled into a product.
+
+Keep public Provider identifiers stable across build variants. Availability is
+reported through existing Worker management contracts; creation/use of an omitted
+Provider returns a typed unavailable result. No Kernel fallback, replacement Agent
+or silent YAML rewrite. A Server without local ACP still routes remote Agent calls
+using the owning Worker's capabilities. No new build-control RPC or UI interaction.
+
+## SDK, lifecycle and persistence
+
+Use the maintained Rust SDK's V2 API; pin SDK/schema/features together during
+implementation. Protocol negotiation, compatibility, framing and process
+communication belong to the SDK, not to Talos version branches or fallback code.
+Map SDK failures through existing typed errors; do not infer support from version
+strings. Model discovery must not silently send a prompt or start a conversation.
+
+One question is one Turn; a Personal Agent's subsequent input uses its fixed
+Session. Harness passes existing Session/Turn context, input, events and scoped
+control. Provider creates/resumes the native Session, calls SDK operations and
+maps their output. Required admission persistence precedes execution startup.
+Keep the admission/events/settlement contract intact.
 
 An Agent definition is a persistent route, not a permanently running process.
-Provider owns process/connection lifetime and may share a connection across native
-Sessions where supported. Reuse existing task and Session ownership. Closing one
-Session must not terminate another. Foreground completion does not imply background
-completion. Use the SDK's acknowledgement/completion semantics and cancellation
-mechanisms; do not introduce a competing execution state machine or process manager.
+Provider owns process/connection lifetime under existing task controls and may
+reuse a connection where supported within the authorized execution scope.
+Closing one Session must not kill another. Foreground completion does not end
+background work. Reuse SDK completion/cancellation semantics and existing lifecycle
+owners; do not introduce a competing execution state machine or process manager.
 
-## Workspace and persistence
+Worker supplies `$TALOS_HOME/workspace-talos/<userId>/agents/<agentId>/` separately
+from an optional user-selected project cwd. Reuse the same document loader,
+IDENTITY.md, Talos-owned MEMORY.md, resource authorization and Library as Kernel.
+No vendor workspace hierarchy or duplicate identity field. Provider maps trusted
+context through supported SDK inputs; it does not bypass existing path owners.
 
-The existing Worker path owner supplies
-`$TALOS_HOME/workspace-talos/<userId>/agents/<agentId>/` and a separate optional
-project cwd. Do not introduce a vendor-specific Agent workspace hierarchy.
-
-Reuse the existing document reader, context loader, Memory and resource owners.
-IDENTITY.md is the editable Agent identity; MEMORY.md remains Talos-owned Memory.
-Map the trusted context through supported SDK inputs. Do not copy identities into
-another definition field or mirror vendor configuration into Talos-owned documents.
-
-Observed execution content, approvals, usage, outcomes and registered artifacts go
-through Harness into the existing Worker journal/projections. Ordinary history and
-Library read those records. Native IDs/bindings are private, durable recovery data;
-they do not replace Talos Agent, Session or Turn IDs. A failed resume is explicit and
-must not silently start a replacement Session. Native history is an explicit
-Provider capability, not automatic import with fabricated Talos provenance.
+Harness owns canonical execution records and recovery; Server owns management
+projections. Private native Session bindings are durable recovery data, not new
+Talos IDs or a replacement history store. Failed resume is explicit, never an
+unannounced new Session. Native history is an explicit capability; importing it
+must not fabricate canonical Talos provenance.
 
 ## Capability coverage
 
-Map each existing upper-level operation through its current owning API. Add a
-small typed extension only together with a real caller; reuse existing domain
-objects across layers. Do not add independent native RPCs, opaque JSON selectors,
-JSON-encoded model IDs, or unused capability interfaces.
+Map every existing upper-level operation through its owning API. Extend a shared
+contract only for a concrete missing business operation with a real caller. Reuse
+domain types; no independent native RPC suite or JSON-encoded model selectors.
 
 | Area | Required mapping |
 | --- | --- |
-| Model and configuration | One client selection interaction; native discovery/applied values are normalized inside Provider |
-| Session lifecycle | Create, resume, close, clear and Fork with the supported SDK semantics and existing Talos ownership |
-| History and artifacts | Canonical Talos history, explicit native history, authorized resource registration and shared Library |
-| Inputs and output | Supported rich input/output, ordered updates and authoritative replacements without stale content |
-| Approval and input | Existing structured interaction IDs, choices, input and cancellation |
-| Work and terminals | Observed status/output, background lifetime and precise item cancellation when supported |
-| Usage and account data | Preserve reported facts and provenance; distinguish unknown from unsupported |
-| Auxiliary operations | Audit title generation, compaction, Dream/Memory and other Kernel-facing operations individually |
+| Models/configuration | One client interaction; normalize discovered options, selected model and applied values in Provider |
+| Sessions | Create, resume, close, clear and native Fork where supported |
+| History/artifacts | Canonical history, explicit native history, authorized resources and shared Library |
+| Input/output | Rich input, ordered output and authoritative replacement updates |
+| Interactions | Approval/form choices, interaction identity, reply and cancellation |
+| Work/terminals | Background status/output/lifetime and precise item cancellation where supported |
+| Usage/account | Actual reported facts and provenance; unknown differs from unsupported |
+| Auxiliary operations | Compaction, title generation, Dream/Memory and other Kernel-facing operations individually |
 
-The implementation inventory records supported, unsupported and not-yet-verified
-operations separately for each Provider. Missing functionality returns the existing
-explicit typed unsupported result. Do not substitute Kernel execution or infer
-account health, subscription balance, model access or quota from unrelated data.
-Account information is exposed only through supported SDK/peer data. Login automation
-is excluded. Model discovery must not secretly start a conversation or send a prompt.
+For each Provider, record supported, explicitly unsupported and unverified
+separately. Unsupported operations return the existing typed result, never Kernel
+execution. Do not infer account health, subscription balance, quota or model access
+from unrelated facts. Login automation is excluded. Kernel model validation remains
+unchanged; do not introduce a separate Provider model-resolution framework.
+
+## Existing implementation reuse
+
+Reuse the current Worker API, instance assembly, Router, Harness, workspace loader,
+Memory, execution journal and history/Library consumers. Existing mapping code and
+SDK connection experiments are inputs to this one implementation, not parallel
+runtimes. Reuse valid typed mappings and behavioral fixtures; adapt them to the
+current SPI and SDK. Do not restore old protocol implementations, obsolete public
+selectors or Kernel-specific host wrappers. The implementation plan owns source
+revision inventory and migration steps.
 
 ## Verification contract
 
-Exercise the production Worker API, Router, Harness and Provider path with simulated
-processes, rather than substituting a separate test execution engine. Cover complete
-Turns, ordered output, input/approval, independent Sessions, restart/resume,
-background lifetime, exact cancellation, resource/terminal updates and shutdown.
-Protocol conformance owned by the SDK does not require duplicate wire-parser tests.
+Exercise production Worker RPC/Lib paths using simulated processes first: complete
+Turns, output, approvals/input, independent Sessions, restart/resume, background
+work, exact cancellation, resources/terminals and shutdown. Verify identity/path
+isolation, canonical persistence/replay, history/Library and existing Kernel
+behavior. Do not duplicate SDK wire-parser or compatibility tests.
 
-Verify both library and RPC paths, existing Kernel behavior, Agent workspace/user
-isolation, canonical persistence/replay, and shared history/Library consumers.
-Each required business operation has supported behavior with evidence or an explicit
-unsupported result. An unverified vendor feature is not marked supported or
-unsupported from a version string alone. Vendor acceptance reports actual SDK/peer
-behavior, separate from simulated-process evidence.
+Validate personal-computer builds with one vendor and all vendors, and cloud
+products without ACP. Verify actual dependency graphs and builds, not tests of
+feature names. Vendor acceptance later uses pre-authenticated commands and minimal
+low-cost requests, separate from simulated evidence. No vendor execution is part
+of this design-only update.

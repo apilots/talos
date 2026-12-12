@@ -61,8 +61,8 @@ impl TalosService {
     ) -> ServiceResult<()> {
         let personal = self.node_type == talos_types::NodeType::Personal
             && session.execution_node_id == "embedded";
+        self.turns.select_session_for_scan(&session.id);
         let _refresh_lease = if let Some(owner) = self.turns.session_owner() {
-            owner.select_for_scan(&session.id);
             // Ordinary personal views read the shared projection directly.
             if personal
                 && self

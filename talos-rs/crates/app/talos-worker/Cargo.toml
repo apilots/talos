@@ -11,6 +11,12 @@ description = "Talos Agent execution runtime for embedded and standalone hosts"
 test-support = []
 
 [dependencies]
+talos-run-control.workspace = true
+subtle = "2.6"
+tonic.workspace = true
+tokio-stream.workspace = true
+prost.workspace = true
+talos-agent-store.workspace = true
 http = "1"
 talos-file-preview.workspace = true
 talos-auth.workspace = true
@@ -48,7 +54,6 @@ talos-logging = { workspace = true }
 talos-mcp = { workspace = true }
 talos-plugin = { workspace = true }
 talos-skills = { workspace = true }
-talos-store = { workspace = true }
 talos-tools = { workspace = true }
 talos-tools-sandbox = { workspace = true }
 talos-types = { workspace = true }

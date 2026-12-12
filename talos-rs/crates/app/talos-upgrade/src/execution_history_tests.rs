@@ -8,8 +8,8 @@ use talos_agent_api::{
     AgentEventPayload, AgentMessage, AgentMessageRole, AgentMessageStatus, AgentRunMetrics,
     AgentTurnRef, AgentTurnStarted,
 };
+use talos_agent_store::WorkerExecutionStore;
 use talos_error::ErrorCode;
-use talos_store::execution::WorkerExecutionStore;
 
 fn session() -> AgentSessionContext {
     AgentSessionContext {

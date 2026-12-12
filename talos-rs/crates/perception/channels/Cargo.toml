@@ -25,9 +25,9 @@ teloxide = { version = "0.12", features = ["macros"] }
 
 # Internal
 talos-agent-api = { workspace = true }
-talos-types = { path = "../../../crates/common/types" }
-talos-error = { path = "../../../crates/infra/error" }
-talos-config = { path = "../../../crates/infra/config" }
+talos-types = { path = "../../common/types" }
+talos-error = { path = "../../infra/error" }
+talos-config = { path = "../../infra/config" }
 talos-service = { workspace = true, features = ["product"] }
 
 # Utils

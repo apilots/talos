@@ -1,0 +1,31 @@
+[package]
+name = "agent-client"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Shared Agent network clients and protocol transport"
+
+[dependencies]
+prost.workspace = true
+reqwest.workspace = true
+reqwest-websocket = "0.5.1"
+tungstenite = { version = "0.27", default-features = false }
+uuid = { workspace = true, features = ["v4"] }
+talos-memory = { workspace = true }
+bytes = { workspace = true }
+futures-util = { workspace = true }
+agent-pb = { workspace = true }
+agent-protocol = { workspace = true }
+talos-agent-api = { workspace = true }
+talos-error = { workspace = true }
+talos-llm-provider = { workspace = true }
+talos-types = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tokio-stream = { workspace = true }
+tonic = { workspace = true }
+rustls = { workspace = true }
+
+[lints]
+workspace = true

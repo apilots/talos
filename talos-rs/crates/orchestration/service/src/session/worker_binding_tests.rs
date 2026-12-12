@@ -42,7 +42,7 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
                 .with_worktrees(Arc::new(
                     talos_worker::workspace::WorkerWorktreeService::new(
                         Arc::new(
-                            talos_store::execution::WorkerExecutionStore::open(
+                            talos_agent_store::WorkerExecutionStore::open(
                                 &home.path().join("worker.sqlite"),
                             )
                             .await

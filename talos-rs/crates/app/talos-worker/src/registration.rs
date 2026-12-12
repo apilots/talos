@@ -1,8 +1,7 @@
+use crate::ingress::{AgentHarnessRpcAdapter, AgentNodeRunner};
 use crate::standalone::read_credential;
 use crate::{TalosWorker, TalosWorkerResources, WorkerRpcHost};
-use agent_client::{
-    AgentHarnessRpcAdapter, AgentNodeClient, AgentNodeRunner, AgentSessionDataClient, AgentTlsTrust,
-};
+use agent_client::{AgentNodeClient, AgentSessionDataClient, AgentTlsTrust};
 use agent_protocol::{NodeAuth, Registration};
 use std::sync::Arc;
 use talos_config::{AgentNodeRunnerConfig, AgentNodeTransport, Config, YamlConfigStore};
@@ -16,7 +15,7 @@ pub struct RegisteredWorker {
     shutdown: CancellationToken,
     runner: Option<tokio::task::JoinHandle<TalosResult<()>>>,
     adapter: AgentHarnessRpcAdapter,
-    lease_updates: tokio::sync::watch::Receiver<Option<agent_client::AgentNodeLeaseUpdate>>,
+    lease_updates: tokio::sync::watch::Receiver<Option<crate::ingress::AgentNodeLeaseUpdate>>,
 }
 
 impl RegisteredWorker {
@@ -128,7 +127,7 @@ impl RegisteredWorker {
         owned_worker: Option<TalosWorker>,
         adapter: AgentHarnessRpcAdapter,
         node: AgentNodeRunner,
-        lease_updates: tokio::sync::watch::Receiver<Option<agent_client::AgentNodeLeaseUpdate>>,
+        lease_updates: tokio::sync::watch::Receiver<Option<crate::ingress::AgentNodeLeaseUpdate>>,
         on_failure: Option<Arc<dyn Fn(TalosError) + Send + Sync>>,
     ) -> Self {
         let node = node.with_execution_adapter(adapter.clone());
@@ -155,7 +154,7 @@ impl RegisteredWorker {
     /// It is never logged, serialized, or published as product data.
     pub fn lease_updates(
         &self,
-    ) -> tokio::sync::watch::Receiver<Option<agent_client::AgentNodeLeaseUpdate>> {
+    ) -> tokio::sync::watch::Receiver<Option<crate::ingress::AgentNodeLeaseUpdate>> {
         self.lease_updates.clone()
     }
 
@@ -237,7 +236,7 @@ pub(crate) async fn prepare_registered_worker(
     TalosWorker,
     AgentHarnessRpcAdapter,
     AgentNodeRunner,
-    tokio::sync::watch::Receiver<Option<agent_client::AgentNodeLeaseUpdate>>,
+    tokio::sync::watch::Receiver<Option<crate::ingress::AgentNodeLeaseUpdate>>,
 )> {
     let credential = read_credential(&runner.credential_file, &config.talos_paths().conf_dir)?;
     let node_client = registration_client(&config, runner).await?;
@@ -251,7 +250,7 @@ pub(crate) async fn prepare_registered_worker(
         },
     )
     .await?;
-    let shared_resources = Arc::new(resources.clone());
+    let shared_resources = Arc::new(crate::WorkerSessionResources::new(resources.clone()));
     let worker = TalosWorker::build_with_browser_host(
         config.clone(),
         TalosWorkerResources {
@@ -308,7 +307,6 @@ pub(crate) async fn prepare_registered_worker(
     let (host, _) = worker.execution_host(
         &runner.node_id,
         talos_error::SessionOwnerKind::Server,
-        talos_agent::SessionScanScope::All,
         || adapter,
     )?;
     let adapter = host.adapter();
@@ -374,15 +372,15 @@ fn lease_observer(
     config: &Config,
     credential: String,
 ) -> (
-    agent_client::AgentNodeLeaseObserver,
-    tokio::sync::watch::Receiver<Option<agent_client::AgentNodeLeaseUpdate>>,
+    crate::ingress::AgentNodeLeaseObserver,
+    tokio::sync::watch::Receiver<Option<crate::ingress::AgentNodeLeaseUpdate>>,
 ) {
     // Only the managed home can provision identities or own this recovery state.
     let paths = config.talos_paths();
     let store = (config.source_path() == paths.config_file)
         .then(|| YamlConfigStore::with_env_path(config.source_path(), paths.env_file));
     let (lease_tx, lease_rx) = tokio::sync::watch::channel(None);
-    let observer: agent_client::AgentNodeLeaseObserver = Arc::new(move |update| {
+    let observer: crate::ingress::AgentNodeLeaseObserver = Arc::new(move |update| {
         let Some(update) = update else {
             adapter.clear_registration();
             lease_tx.send_replace(None);

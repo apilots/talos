@@ -1,7 +1,7 @@
 use agent_protocol::NodeAdmissionGates;
 use std::{sync::Arc, time::Duration};
 
-use talos_agent::{AgentInputParams, AgentRunParams, AgentRunSettlement};
+use agent_protocol::{AgentInputParams, AgentRunParams, AgentRunSettlement};
 use talos_agent_api::{
     ActiveTurnState, AgentEventPayload as CanonicalAgentEventPayload, AgentRunMetrics,
     AgentStopReason, AgentTurnRef, AgentUserContent, AgentUserInput,
@@ -63,7 +63,22 @@ pub(crate) struct TurnService {
     nodes: Option<crate::ProductNodeAccess>,
     wake_dispatches:
         Arc<std::sync::Mutex<std::collections::HashSet<(String, managed_wake::WakeCandidate)>>>,
-    session_owner: Arc<std::sync::RwLock<Option<talos_agent::SessionOwner>>>,
+    session_owner: Arc<std::sync::RwLock<Option<talos_run_control::SessionOwner>>>,
+    scan_policy: Arc<std::sync::RwLock<SessionScanPolicy>>,
+}
+
+struct SessionScanPolicy {
+    scope: agent_protocol::SessionScanScope,
+    selected_session: Option<String>,
+}
+
+impl Default for SessionScanPolicy {
+    fn default() -> Self {
+        Self {
+            scope: agent_protocol::SessionScanScope::All,
+            selected_session: None,
+        }
+    }
 }
 
 struct TurnSubmission {
@@ -107,14 +122,15 @@ impl TurnService {
             nodes: None,
             wake_dispatches: Default::default(),
             session_owner: Default::default(),
+            scan_policy: Default::default(),
         }
     }
 
-    pub(crate) fn set_session_owner(&self, owner: talos_agent::SessionOwner) {
+    pub(crate) fn set_session_owner(&self, owner: talos_run_control::SessionOwner) {
         *self.session_owner.write().expect("session owner lock") = Some(owner);
     }
 
-    pub(crate) fn session_owner(&self) -> Option<talos_agent::SessionOwner> {
+    pub(crate) fn session_owner(&self) -> Option<talos_run_control::SessionOwner> {
         self.session_owner
             .read()
             .expect("session owner lock")
@@ -124,10 +140,43 @@ impl TurnService {
     pub(crate) fn pin_session(
         &self,
         session_id: &str,
-    ) -> TalosResult<Option<talos_agent::SessionLease>> {
+    ) -> TalosResult<Option<talos_run_control::SessionLease>> {
         self.session_owner()
             .map(|owner| owner.pin(session_id))
             .transpose()
+    }
+
+    pub(crate) fn set_session_scan_scope(&self, scope: agent_protocol::SessionScanScope) {
+        self.scan_policy
+            .write()
+            .expect("Session scan policy lock")
+            .scope = scope;
+    }
+
+    pub(crate) fn background_scan_enabled(&self) -> bool {
+        self.scan_policy
+            .read()
+            .expect("Session scan policy lock")
+            .scope
+            != agent_protocol::SessionScanScope::Disabled
+    }
+
+    pub(crate) fn select_session_for_scan(&self, session_id: &str) {
+        let mut policy = self.scan_policy.write().expect("Session scan policy lock");
+        if policy.scope == agent_protocol::SessionScanScope::Selected {
+            policy.selected_session = Some(session_id.to_owned());
+        }
+    }
+
+    pub(crate) fn includes_session_in_scan(&self, session_id: &str) -> bool {
+        let policy = self.scan_policy.read().expect("Session scan policy lock");
+        match policy.scope {
+            agent_protocol::SessionScanScope::Disabled => false,
+            agent_protocol::SessionScanScope::Selected => {
+                policy.selected_session.as_deref() == Some(session_id)
+            }
+            agent_protocol::SessionScanScope::All => true,
+        }
     }
 
     pub(crate) fn with_managed_workers(mut self, nodes: crate::ProductNodeAccess) -> Self {
@@ -138,7 +187,7 @@ impl TurnService {
     pub(crate) async fn compact_session(
         &self,
         session: SessionRecord,
-        ownership: Option<talos_agent::SessionLease>,
+        ownership: Option<talos_run_control::SessionLease>,
         identity: AgentTurnRef,
     ) -> TalosResult<SessionInfo> {
         let service = self.clone();
@@ -764,7 +813,7 @@ impl TurnService {
         session: SessionRecord,
         identity: AgentTurnRef,
         completion: oneshot::Receiver<TalosResult<AgentRunSettlement>>,
-        ownership: Option<talos_agent::SessionLease>,
+        ownership: Option<talos_run_control::SessionLease>,
     ) {
         let request_id = format!("req_{}", Uuid::new_v4().simple());
         let profile_context = self.profile_turn_context(&session, request_id);

@@ -15,6 +15,11 @@ members = [
     "crates/common/knowledge-format",
     "crates/common/prompt",
     "crates/common/types",
+    "crates/common/agent-api",
+    "crates/common/agent-pb",
+    "crates/common/agent-client",
+    "crates/common/agent-protocol",
+    "crates/common/run-control",
     # Infra
     "crates/infra/error",
     "crates/infra/config",
@@ -40,15 +45,12 @@ members = [
     "crates/action/macos-sandbox",
     "crates/action/linux-sandbox",
     "crates/action/windows-sandbox",
+    # Agent execution
+    "crates/agent/store",
+    "crates/agent/kernel",
+    "crates/agent/provider-kernel",
+    "crates/agent/harness",
     # Orchestration
-    "crates/orchestration/agent-api",
-    "crates/orchestration/agent-pb",
-    "crates/orchestration/agent-client",
-    "crates/orchestration/agent-protocol",
-    "crates/orchestration/run-control",
-    "crates/orchestration/agent-kernel",
-    "crates/orchestration/agent-provider-kernel",
-    "crates/orchestration/agent",
     "crates/orchestration/store",
     "crates/orchestration/service",
     "crates/orchestration/router",
@@ -175,14 +177,15 @@ talos-automation = { path = "crates/infra/automation" }
 talos-gateway = { path = "crates/gateway/core" }
 talos-app-protocol = { path = "crates/gateway/app-protocol" }
 talos-app-server = { path = "crates/gateway/app-server" }
-talos-agent-kernel = { path = "crates/orchestration/agent-kernel" }
-talos-agent-provider-kernel = { path = "crates/orchestration/agent-provider-kernel" }
-talos-agent-api = { path = "crates/orchestration/agent-api" }
-agent-pb = { path = "crates/orchestration/agent-pb" }
-agent-client = { path = "crates/orchestration/agent-client" }
-agent-protocol = { path = "crates/orchestration/agent-protocol" }
-talos-agent = { path = "crates/orchestration/agent" }
-talos-run-control = { path = "crates/orchestration/run-control" }
+talos-agent-kernel = { path = "crates/agent/kernel" }
+talos-agent-provider-kernel = { path = "crates/agent/provider-kernel" }
+talos-agent-api = { path = "crates/common/agent-api" }
+agent-pb = { path = "crates/common/agent-pb" }
+agent-client = { path = "crates/common/agent-client" }
+agent-protocol = { path = "crates/common/agent-protocol" }
+talos-agent = { path = "crates/agent/harness" }
+talos-agent-store = { path = "crates/agent/store" }
+talos-run-control = { path = "crates/common/run-control" }
 talos-store = { path = "crates/orchestration/store", default-features = false }
 talos-service = { path = "crates/orchestration/service", default-features = false }
 talos-control-plane = { path = "crates/orchestration/control-plane" }

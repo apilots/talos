@@ -37,7 +37,7 @@ fn desktop_uses_turn_scoped_ownership() {
         super::desktop_session_options().session_ownership,
         Some(super::SessionOwnershipPolicy {
             kind: talos_error::SessionOwnerKind::Desktop,
-            scan_scope: talos_agent::SessionScanScope::All,
+            scan_scope: agent_protocol::SessionScanScope::All,
         }),
     );
 }

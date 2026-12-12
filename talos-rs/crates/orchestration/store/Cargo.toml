@@ -8,7 +8,6 @@ license.workspace = true
 [dependencies]
 async-trait = { workspace = true }
 chrono = { workspace = true }
-chrono-tz = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -17,7 +16,6 @@ talos-agent-api = { workspace = true }
 agent-protocol = { workspace = true }
 talos-error = { workspace = true }
 talos-fs = { workspace = true }
-talos-memory = { workspace = true }
 talos-storage = { workspace = true }
 talos-types = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-util"] }

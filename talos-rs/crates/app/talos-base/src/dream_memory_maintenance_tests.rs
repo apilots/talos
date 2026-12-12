@@ -283,10 +283,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         .await;
     }
     let (worker_api, worker_auth) = worker
-        .start_local(
-            talos_error::SessionOwnerKind::Server,
-            talos_agent::SessionScanScope::All,
-        )
+        .start_local(talos_error::SessionOwnerKind::Server)
         .await
         .unwrap();
     let environment = worker

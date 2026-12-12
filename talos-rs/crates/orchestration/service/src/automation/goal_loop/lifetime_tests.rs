@@ -435,12 +435,11 @@ async fn restarted_scanner_reconciles_durable_loop_decisions_without_replaying_a
             Arc::new(TestSkills),
         );
         let locks = tempfile::tempdir().unwrap();
-        let owner = talos_agent::SessionOwner::new(
+        let owner = talos_run_control::SessionOwner::new(
             locks.path(),
             talos_error::SessionOwnerKind::Server,
-            talos_agent::SessionScanScope::All,
         );
-        let permit = owner.try_for_scan("alice").unwrap().unwrap();
+        let permit = owner.pin("alice").unwrap();
         scanner
             .scan(&session, terminal.occurred_at, Some(&permit))
             .await

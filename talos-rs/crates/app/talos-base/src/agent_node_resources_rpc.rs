@@ -9,9 +9,10 @@ use agent_pb as pb;
 #[cfg(feature = "server")]
 use agent_protocol::{node_pb, resources_pb};
 #[cfg(feature = "server")]
-use futures_util::Stream;
+use agent_protocol::{AttachmentReader, TurnFileScope};
 #[cfg(feature = "server")]
-use talos_agent::{AttachmentReader, TurnFileScope};
+use futures_util::Stream;
+
 use talos_error::{ErrorCode, TalosError, TalosResult};
 #[cfg(feature = "server")]
 use talos_llm_provider::{Attachment, AttachmentKind};
@@ -57,7 +58,7 @@ pub struct NodeSessionDataRpc {
 impl NodeSessionDataRpc {
     pub(crate) fn local(
         sessions: Arc<dyn SessionStore>,
-        _attachments: Arc<dyn talos_agent::AttachmentReader>,
+        _attachments: Arc<dyn agent_protocol::AttachmentReader>,
     ) -> Self {
         Self {
             #[cfg(feature = "server")]

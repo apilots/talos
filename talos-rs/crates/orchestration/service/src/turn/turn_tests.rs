@@ -2,14 +2,14 @@ use super::*;
 use crate::test_support::{canonical_user_admission, run_test_migrations, test_user_input};
 use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
 use crate::{SessionMessageQueueService, TimelineEventService};
+use agent_protocol::{
+    AgentAdmission, AgentContext, AgentInputParams, AgentInterruptParams, AgentRunExecution,
+    AgentRunParams, AgentSessionContext,
+};
 use async_trait::async_trait;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use talos_agent::{
-    AgentAdmission, AgentContext, AgentInputParams, AgentInterruptParams, AgentRunExecution,
-    AgentRunParams, AgentSessionContext,
-};
 use talos_agent_api::{
     AgentContinuationRef, AgentEvent as CanonicalAgentEvent,
     AgentEventPayload as CanonicalAgentEventPayload, AgentInterruptOutcome, AgentMessage,
@@ -96,7 +96,7 @@ async fn submit_test_start(
 
 struct RecordingAgentExecution {
     rich_input: Vec<agent_protocol::AgentUserContentKind>,
-    worker_store: Mutex<Option<Arc<talos_store::execution::WorkerExecutionStore>>>,
+    worker_store: Mutex<Option<Arc<talos_agent_store::WorkerExecutionStore>>>,
     stream_request: Mutex<Option<AgentRunParams>>,
     stream_requests: Mutex<Vec<AgentRunParams>>,
     stream_request_received: Notify,
@@ -516,7 +516,7 @@ async fn fail_worker_fixture(execution: &RecordingAgentExecution, code: talos_er
         .unwrap();
     let checkpoint = journal.checkpoint(&identity).await.unwrap().unwrap();
     let mut reducer =
-        talos_agent::AgentEventReducer::from_checkpoint(identity.clone(), checkpoint).unwrap();
+        agent_protocol::AgentEventReducer::from_checkpoint(identity.clone(), checkpoint).unwrap();
     let mut events = reducer
         .close_open_lifecycle(
             AgentMessageStatus::Failed,

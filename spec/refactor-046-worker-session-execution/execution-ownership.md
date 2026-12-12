@@ -118,7 +118,7 @@ Worker 的权威事件与检查点供本地执行使用；产品服务消费同�
 Memory 既有表名保持不变；产品库 worker_projection_cursors / worker_event_projection 表达来源与用途，保留此命名。
 跨数据库同名不表示跨库共享表、连接或事务，也不要求字段对齐。
 
-参见 [Worker 执行 Store](../../talos-rs/crates/orchestration/store/src/execution/mod.rs)、
+参见 [Worker 执行 Store](../../talos-rs/crates/agent/store/src/execution/mod.rs)、
 [本机 Harness 执行装饰器](../../talos-rs/crates/orchestration/agent/src/local_execution.rs)、
 [Worker 历史与 Memory 进度](../../talos-rs/crates/app/talos-worker/src/execution_history.rs)、
 [产品事件投影](../../talos-rs/crates/orchestration/store/src/session/worker_projection.rs)、

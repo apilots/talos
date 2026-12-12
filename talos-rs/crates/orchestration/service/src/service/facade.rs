@@ -126,10 +126,18 @@ impl TalosService {
         self.sessions.set_coordinator_id(peer_id);
     }
 
-    /// Shares the worker adapter's session-lock table. A second table in this
-    /// process would contend with itself.
-    pub fn set_session_owner(&self, owner: talos_agent::SessionOwner) {
+    /// Share the local runtime fence with the cohosted Worker through composition.
+    pub fn set_session_owner(&self, owner: talos_run_control::SessionOwner) {
         self.turns.set_session_owner(owner);
+    }
+
+    /// Configure product scheduling independently of the local runtime fence.
+    pub fn set_session_scan_scope(&self, scope: agent_protocol::SessionScanScope) {
+        self.turns.set_session_scan_scope(scope);
+    }
+
+    pub fn background_scan_enabled(&self) -> bool {
+        self.turns.background_scan_enabled()
     }
 
     #[allow(clippy::too_many_arguments)]

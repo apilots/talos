@@ -13,7 +13,7 @@ mod environment;
 mod history;
 
 pub struct Manager {
-    history: Option<Arc<talos_store::execution::WorkerExecutionStore>>,
+    history: Option<Arc<talos_agent_store::WorkerExecutionStore>>,
     definitions: Option<crate::definitions::AgentDefinitions>,
     workspace: crate::workspace::Workspace,
     config: Arc<RwLock<Config>>,
@@ -38,7 +38,7 @@ impl Manager {
     #[must_use]
     pub fn with_execution_history(
         mut self,
-        history: Arc<talos_store::execution::WorkerExecutionStore>,
+        history: Arc<talos_agent_store::WorkerExecutionStore>,
     ) -> Self {
         self.history = Some(history);
         self

@@ -4,11 +4,10 @@ use std::{borrow::Cow, path::Path};
 
 use sqlx::{migrate::Migrator, sqlite::SqliteConnectOptions, Connection, SqliteConnection};
 use talos_agent_api::AgentEvent;
+use talos_agent_store::{TurnLog, TURN_LOG_SCHEMA_VERSION};
 use talos_error::{TalosError, TalosResult};
-use talos_store::execution::{TurnLog, TURN_LOG_SCHEMA_VERSION};
 
-static MIGRATOR: Migrator =
-    sqlx::migrate!("../../orchestration/store/src/execution/migrations/sqlite");
+static MIGRATOR: Migrator = sqlx::migrate!("../../agent/store/src/execution/migrations/sqlite");
 
 /// Run under the existing Worker namespace lock before opening its Store.
 pub async fn run_worker_execution_upgrade(path: &Path) -> TalosResult<()> {

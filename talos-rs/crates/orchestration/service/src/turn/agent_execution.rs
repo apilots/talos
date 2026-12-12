@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use talos_agent::{
+use agent_protocol::{
     AgentAdmissionPermit, AgentContext, AgentInputParams, AgentRunExecution, AgentRunFailure,
     AgentRunParams, AgentRunSettlement,
 };

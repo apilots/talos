@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
-use agent_protocol::{NodeHealth, NodeMode, NodeStatus};
-use async_trait::async_trait;
-use talos_agent::{
+use agent_protocol::{
     AgentAdmission, AgentContext, AgentHarness, AgentInputParams, AgentInterruptParams,
     AgentRunExecution, AgentRunParams, AgentSessionContext,
 };
+use agent_protocol::{NodeHealth, NodeMode, NodeStatus};
+use async_trait::async_trait;
 use talos_agent_api::AgentInterruptOutcome;
 use talos_error::{TalosError, TalosResult};
 use talos_router::Router;

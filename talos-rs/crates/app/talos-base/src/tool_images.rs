@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
+use agent_protocol::{AttachmentReader, TurnFileScope};
 use futures_util::future::BoxFuture;
-use talos_agent::{AttachmentReader, TurnFileScope};
+
 use talos_error::{TalosError, TalosResult};
 use talos_llm_provider::{Attachment, AttachmentKind};
 use talos_service::{Actor, FileService};
@@ -122,7 +123,7 @@ impl AttachmentReader for InvocationFiles {
         &'a self,
         scope: &'a TurnFileScope,
         file_ids: &'a [String],
-    ) -> talos_agent::AgentFuture<'a, TalosResult<Vec<talos_agent::ResolvedAttachment>>> {
+    ) -> talos_agent::AgentFuture<'a, TalosResult<Vec<agent_protocol::ResolvedAttachment>>> {
         Box::pin(async move {
             self.attachments
                 .read(
