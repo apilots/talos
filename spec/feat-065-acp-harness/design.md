@@ -294,6 +294,10 @@ Keep the admission/events/settlement contract intact.
 A waiting invocation releases its finished event stream while retaining only
 Provider-private interaction state. An inspection handle alone cannot resume an approval.
 The Provider must still hold the matching responder or support durable continuation.
+The Worker keeps the Session owner while approval requires a live responder.
+Only durable continuations can transfer between processes. If an admitted reply
+is cancelled or writing the waiting state fails, Harness cancels the abandoned
+responder. A rejected reply leaves the pending action intact.
 An expired reply releases the foreground. After a restart, the user can interrupt a
 lost approval through the journal. If a live responder exists, cancel it first.
 
@@ -329,7 +333,9 @@ must not fabricate canonical Talos provenance.
   retains opaque IDs and typed values. An empty map requests native defaults.
   No synthetic LLM entry is required. `agentInput` declares supported attachments
   independently. Native Sessions use their advertised settings for permissions.
-  Reject Kernel permission overrides. A completed Turn with a Provider-managed
+  Reject Kernel permission overrides. For Kernel Sessions the Server forwards
+  only explicit overrides. An unspecified mode inherits the executing Agent's
+  policy, including for child Sessions. A completed Turn with a Provider-managed
   default can settle without a model ID. Skip model attribution in that case.
 - Optional `model/list.agentCapabilities` projects negotiated operations onto
   the existing model catalog. `dynamicInput` controls steering versus queueing.
@@ -349,8 +355,11 @@ must not fabricate canonical Talos provenance.
   only after a completed Turn. Explicit replay must advertise a forkable cursor
   immediately after that message. An anonymous boundary, missing cursor or
   revoked capability fails without forking at the latest position.
-  Explicit replay requires an idle Session and does not import
-  messages into canonical history. Private bindings under `$TALOS_HOME/data/acp`
+  Worker pins the source Session during native replay and fork. Replay requires
+  an idle Session and leaves canonical history untouched. Both SDK versions
+  stream updates. Preview stops collecting at the 2 MiB activity limit, drains
+  the response and reports an oversized result. Fork retains only matching
+  cursor permissions. Private bindings under `$TALOS_HOME/data/acp`
   contain native coordinates, cwd and anchors. No credentials or transcripts.
   Before reusing a live handle, the Provider checks the binding again so that
   a Clear from another Worker sharing the same home invalidates that handle.
@@ -384,7 +393,8 @@ saves each distinct file once per Turn. Canonical Tool results retain the
 returned file IDs, never inline bytes. Native links and paths confer no read
 access. Neither replay nor background previews import files. After local V1
 failure, the Session drains updates through the outstanding prompt result
-before allowing reuse.
+before allowing reuse. When the peer cannot close a V1 Session, a close
+request conflicts until the outstanding prompt has drained.
 
 Closing releases the attachment. Clearing removes the local binding
 without claiming deletion of the vendor's history. Native approvals are live
