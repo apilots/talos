@@ -1,21 +1,20 @@
-import type { TalosWebClient } from "@/shared/api/client";
 // @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { QueryClient } from "@tanstack/react-query";
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
+import { beforeEach, expect, it, vi } from "vitest";
 import { TalosApiError, type AppProtocol as API } from "@talos/sdk-core";
-import { installTracingDom, cleanupTracingDom } from "./tracing.test-utils";
+import { installTracingDom, trajectory as mocks } from "./tracing.test-utils";
 import { i18n } from "@/shared/i18n/setup";
 import { SessionTracingPanel } from "./components/SessionTracingPanel";
 import { RequestSnapshotView } from "./components/RequestSnapshotView";
 import { history, identity, request, prompt } from "./tracing.fixtures";
 
-const mocks = vi.hoisted(() => ({
-  capabilities: vi.fn<TalosWebClient["trajectory"]["capabilities"]>(), readTurn: vi.fn<TalosWebClient["trajectory"]["readTurn"]>(), readRequest: vi.fn<TalosWebClient["trajectory"]["readRequest"]>(),
-  readTool: vi.fn<TalosWebClient["trajectory"]["readTool"]>(), payload: vi.fn<TalosWebClient["trajectory"]["payload"]>(),
-}));
-vi.mock("@/shared/api/client", () => ({ getTalosClient: () => ({ trajectory: mocks }) }));
 vi.mock("@/features/chat", () => ({ useConnectionKey: () => "details-connection" }));
+function renderPanel(data: API.SessionHistoryResponse) {
+  return render(<SessionTracingPanel sessionId="s" visible history={data} />, { wrapper: createQueryWrapper(new QueryClient()) });
+}
+
 const toolMessage: API.SnapshotMessage = {
   index: 8, role: "tool", name: "Read", toolCallId: "call-read",
   content: "consumed tool body", reasoning: null, toolCalls: null,
@@ -44,7 +43,7 @@ const toolBlocks: API.AgentMessageBlock[] = [
 beforeEach(async () => {
   vi.clearAllMocks();
   await i18n.changeLanguage("zh-CN");
-  installTracingDom({ narrow: true });
+  installTracingDom();
   mocks.capabilities.mockResolvedValue({ supported: true, });
   const tool: API.TrajectoryTool = {
     callId: "call-read", sourceModelRequestId: "r", sourceCallRecordId: "a",
@@ -80,9 +79,6 @@ beforeEach(async () => {
     return Promise.resolve({ kind: "prompt", messages: [toolMessage] });
   });
 });
-afterEach(() => {
-  cleanupTracingDom();
-});
 
 it("reads exact tool arguments, canonical error status and the chosen consuming message", async () => {
   const loadedHistory: API.SessionHistoryResponse = {
@@ -100,9 +96,7 @@ it("reads exact tool arguments, canonical error status and the chosen consuming 
       } },
     })),
   };
-  render(<QueryClientProvider client={new QueryClient()}>
-    <SessionTracingPanel sessionId="s" visible history={loadedHistory} />
-  </QueryClientProvider>);
+  renderPanel(loadedHistory);
   expect(screen.getByText("轮次结果: 达到输出上限")).toBeTruthy();
   fireEvent.click(screen.getByText("实测上下文窗口"));
   expect(screen.getByText("13,980")).toBeTruthy();
@@ -189,9 +183,7 @@ it("keeps canonical failed Turn outcomes and a missing observation result blank"
       failure: { retryable: false, error: { code: "permissionDenied", message: "Saved turn failure", localization: null } },
     } } }],
   };
-  render(<QueryClientProvider client={new QueryClient()}>
-    <SessionTracingPanel sessionId="s" visible history={failed} />
-  </QueryClientProvider>);
+  renderPanel(failed);
   expect(screen.getByText("轮次结果: Saved turn failure")).toBeTruthy();
   expect(await screen.findByText("请求明细未采集；已有会话事实仍可查看。")).toBeTruthy();
   expect(screen.getByText("阶段反馈保持原文")).toBeTruthy();
@@ -221,9 +213,7 @@ it("shows linked tools once without hiding canonical tools from legacy or missin
       data: scenario === "legacy" ? null : scenario === "unknownSource" ? [{ ...tool, tool: { ...tool.tool, sourceModelRequestId: null, sourceCallRecordId: null } }]
         : scenario === "linked" ? [{ type: "modelRequest", request }, tool] : [{ type: "modelRequest", request }],
     });
-    const { unmount } = render(<QueryClientProvider client={new QueryClient()}>
-      <SessionTracingPanel sessionId="s" visible history={savedHistory} />
-    </QueryClientProvider>);
+    const { unmount } = renderPanel(savedHistory);
     if (scenario === "legacy") await screen.findByText("请求明细未采集；已有会话事实仍可查看。");
     else if (scenario === "unknownSource") await screen.findByRole("button", { name: /错误结果/ });
     else await screen.findByText("模型请求 1");

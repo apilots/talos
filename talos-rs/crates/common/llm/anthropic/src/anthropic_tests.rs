@@ -1,12 +1,12 @@
 use super::*;
 use talos_llm_provider::test_support::{
-    collect_first_model_error, collect_model_events, spawn_response, spawn_sse_server,
-    spawn_sse_server_chunks,
+    assert_block_completed, assert_invalid_sse_json, assert_text_delta, collect_model_events,
+    spawn_response, spawn_sse_server, spawn_sse_server_chunks,
 };
 
 use talos_llm_provider::{
     protocols::messages as messages_protocol, Attachment, AttachmentKind, CacheControl,
-    CacheControlKind, ChatMessage, ChatRequest, LlmProvider, ModelBlockDelta, ModelBlockKind,
+    CacheControlKind, ChatMessage, ChatRequest, LlmProvider, ModelBlockKind, ModelBlockStream,
     ModelBlockStreamEvent, PromptCacheSupport, ReasoningContinuation, ReasoningEffort,
     ToolDefinition,
 };
@@ -71,6 +71,13 @@ fn anthropic_accepts_normal_sized_image_and_pdf_inputs() {
     assert_eq!(usage.item_tokens, vec![10_000, 10_000]);
 }
 
+async fn model_stream(base_url: String) -> ModelBlockStream {
+    AnthropicProvider::new(AnthropicConfig::new("test-api-key").with_base_url(base_url))
+        .stream_model_blocks(ChatRequest::new_user("test", "claude-test"))
+        .await
+        .expect("stream should start")
+}
+
 #[tokio::test]
 async fn test_stream_model_blocks_maps_content_block_lifecycle() {
     let body = concat!(
@@ -90,14 +97,7 @@ async fn test_stream_model_blocks_maps_content_block_lifecycle() {
     )
     .to_string();
     let base_url = spawn_sse_server(body).await;
-    let provider =
-        AnthropicProvider::new(AnthropicConfig::new("test-api-key").with_base_url(base_url));
-    let stream = provider
-        .stream_model_blocks(ChatRequest::new_user("test", "claude-test"))
-        .await
-        .expect("stream should start");
-
-    let events = collect_model_events(stream).await;
+    let events = collect_model_events(model_stream(base_url).await).await;
 
     assert!(events.iter().any(|event| matches!(
         event,
@@ -105,22 +105,14 @@ async fn test_stream_model_blocks_maps_content_block_lifecycle() {
             if started.model_item_id == "anthropic-block-0-thinking"
                 && started.kind == ModelBlockKind::Reasoning
     )));
-    assert!(events.iter().any(|event| matches!(
-        event,
-        ModelBlockStreamEvent::BlockDelta { model_item_id, delta: ModelBlockDelta::AssistantText { delta } }
-            if model_item_id == "anthropic-block-1-text" && delta == "hello"
-    )));
+    assert_text_delta(&events, "anthropic-block-1-text", "hello");
     assert!(events.iter().any(|event| matches!(
         event,
         ModelBlockStreamEvent::BlockStarted(started)
             if started.model_item_id == "anthropic-block-2-tool"
                 && started.provider_item_id.as_deref() == Some("call_1")
     )));
-    assert!(events.iter().any(|event| matches!(
-        event,
-        ModelBlockStreamEvent::BlockCompleted(completed)
-            if completed.model_item_id == "anthropic-block-2-tool"
-    )));
+    assert_block_completed(&events, "anthropic-block-2-tool");
     assert!(events.iter().any(|event| matches!(
         event,
         ModelBlockStreamEvent::ReasoningCompleted { output }
@@ -149,35 +141,14 @@ async fn test_stream_model_blocks_buffers_split_sse_lines() {
         "data: {\"type\":\"message_stop\"}\n\n".to_string(),
     ];
     let base_url = spawn_sse_server_chunks(chunks).await;
-    let provider =
-        AnthropicProvider::new(AnthropicConfig::new("test-api-key").with_base_url(base_url));
-    let stream = provider
-        .stream_model_blocks(ChatRequest::new_user("test", "claude-test"))
-        .await
-        .expect("stream should start");
+    let events = collect_model_events(model_stream(base_url).await).await;
 
-    let events = collect_model_events(stream).await;
-
-    assert!(events.iter().any(|event| matches!(
-        event,
-        ModelBlockStreamEvent::BlockDelta { model_item_id, delta: ModelBlockDelta::AssistantText { delta } }
-            if model_item_id == "anthropic-block-0-text" && delta == "hello"
-    )));
+    assert_text_delta(&events, "anthropic-block-0-text", "hello");
 }
 
 #[tokio::test]
 async fn test_stream_model_blocks_fails_invalid_sse_json() {
-    let base_url = spawn_sse_server("data: {not-json}\n\n".to_string()).await;
-    let provider =
-        AnthropicProvider::new(AnthropicConfig::new("test-api-key").with_base_url(base_url));
-    let stream = provider
-        .stream_model_blocks(ChatRequest::new_user("test", "claude-test"))
-        .await
-        .expect("stream should start");
-
-    let err = collect_first_model_error(stream).await;
-
-    assert!(format!("{err}").contains("invalid SSE JSON"));
+    assert_invalid_sse_json(model_stream).await;
 }
 
 #[test]

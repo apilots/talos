@@ -6,8 +6,9 @@ use async_trait::async_trait;
 use talos_error::TalosResult;
 use talos_storage::{Row, SqliteStorage, Storage, StorageTransaction};
 
-pub(super) struct CountingStorage {
-    pub(super) inner: SqliteStorage,
+pub(crate) struct CountingStorage {
+    pub(crate) inner: SqliteStorage,
+    pub(crate) session_list_user: std::sync::Mutex<Option<String>>,
     reads: AtomicUsize,
     checkpoint_reads: AtomicUsize,
     notice_reads: AtomicUsize,
@@ -16,9 +17,18 @@ pub(super) struct CountingStorage {
 }
 
 impl CountingStorage {
-    pub(super) fn new(inner: SqliteStorage) -> Self {
+    pub(crate) async fn in_memory() -> std::sync::Arc<Self> {
+        let inner = SqliteStorage::new_with_max_connections(":memory:", 1)
+            .await
+            .unwrap();
+        super::run_test_migrations(inner.pool()).await;
+        std::sync::Arc::new(Self::new(inner))
+    }
+
+    pub(crate) fn new(inner: SqliteStorage) -> Self {
         Self {
             inner,
+            session_list_user: Default::default(),
             reads: AtomicUsize::new(0),
             checkpoint_reads: AtomicUsize::new(0),
             notice_reads: AtomicUsize::new(0),
@@ -27,7 +37,7 @@ impl CountingStorage {
         }
     }
 
-    pub(super) fn pause_terminal_reads(&self, count: usize) -> std::sync::Arc<TerminalReadPause> {
+    pub(crate) fn pause_terminal_reads(&self, count: usize) -> std::sync::Arc<TerminalReadPause> {
         let pause = std::sync::Arc::new(TerminalReadPause {
             remaining: AtomicUsize::new(count),
             reached: Default::default(),
@@ -37,27 +47,27 @@ impl CountingStorage {
         pause
     }
 
-    pub(super) fn take_checkpoint_reads(&self) -> usize {
+    pub(crate) fn take_checkpoint_reads(&self) -> usize {
         self.checkpoint_reads.swap(0, Ordering::Relaxed)
     }
 
-    pub(super) fn take_reads(&self) -> usize {
+    pub(crate) fn take_reads(&self) -> usize {
         self.reads.swap(0, Ordering::Relaxed)
     }
 
-    pub(super) fn take_notice_reads(&self) -> usize {
+    pub(crate) fn take_notice_reads(&self) -> usize {
         self.notice_reads.swap(0, Ordering::Relaxed)
     }
 
-    pub(super) fn take_event_rows(&self) -> usize {
+    pub(crate) fn take_event_rows(&self) -> usize {
         self.event_rows.swap(0, Ordering::Relaxed)
     }
 }
 
-pub(super) struct TerminalReadPause {
+pub(crate) struct TerminalReadPause {
     remaining: AtomicUsize,
-    pub(super) reached: tokio::sync::Notify,
-    pub(super) proceed: tokio::sync::Notify,
+    pub(crate) reached: tokio::sync::Notify,
+    pub(crate) proceed: tokio::sync::Notify,
 }
 
 #[async_trait]
@@ -72,6 +82,12 @@ impl Storage for CountingStorage {
 
     async fn query(&self, sql: &str, params: &[&str]) -> TalosResult<Vec<Row>> {
         self.reads.fetch_add(1, Ordering::Relaxed);
+        if sql.contains("FROM sessions") && sql.contains("ORDER BY last_activity") {
+            *self.session_list_user.lock().unwrap() = sql
+                .split_once("user_id = ?")
+                .and_then(|(before, _)| params.get(before.matches('?').count()))
+                .map(|user| user.to_string());
+        }
         if sql.contains("WHERE session_id = ? AND turn_id = ? AND sequence IS NOT NULL") {
             self.checkpoint_reads.fetch_add(1, Ordering::Relaxed);
         }

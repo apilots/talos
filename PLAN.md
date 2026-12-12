@@ -1,27 +1,38 @@
-# Refactor 050 · Worker, Session and Gateway reuse
+# Refactor 050 · Business coverage and codebase simplification
 
-[Design](spec/refactor-050-codebase-simplification/design.md#workflow-reuse) ·
-[Scope, accounting and acceptance](spec/refactor-050-codebase-simplification/execution-plan.md#workflow-acceptance)
+[Coverage ownership across 18 journeys](spec/refactor-050-codebase-simplification/design.md#workflow-reuse) ·
+[Source ranges and estimates](spec/refactor-050-codebase-simplification/execution-plan.md#net-reduction-estimate) ·
+[Measured results](spec/refactor-050-codebase-simplification/execution-plan.md#cumulative-change-from-dfecef7a4)
 
-Remove repeated execution paths, protocol objects and scenario setup while
-preserving product behavior, ownership boundaries and independent assertions.
-Keep the existing 62 workspace members and use their current dependencies.
+**Draft** · `refactor/049-phase1-pb` · [PR #271](https://github.com/apilots/talos/pull/271)
 
-| Workflow | Consolidate | Preserve |
-| --- | --- | --- |
-| Worker execution | Run and compaction admission, local and RPC execution, shared lifecycle scenarios | Paused admission, resource ownership, cancellation, input, replay and terminal settlement |
-| Session recovery | Typed event records, history projection, prompt content and recovery scenarios | Independent Worker and product cursors, notices, bounded snapshots, reset, rebuild and compaction coverage |
-| Gateway contracts | Manifest-derived SDK methods, scoped REST inputs and common HTTP/App Server behavior | Personal Agents, actor and Computer scope, credentials, streaming and file transfer semantics |
+Preserve all clients, behavior and the 62-crate architecture. Server uses the
+Worker API in process or over RPC. Worker owns admission, execution and
+settlement. Do not bypass the Harness or move execution into Server.
 
-Compare the batch to `917a5932c` and the cumulative change to `dfecef7a4`.
-Report production and test raw lines and SLOC separately, including shared
-implementation costs. Keep PR #271 in Draft until the original targets are met.
-Run focused cases during development, then the complete local validation suite.
-Real-service E2E remains a release check.
+## Implementation checkpoint
 
-The three workflows remove 1,609 production and 1,198 test lines after shared
-costs. The [cumulative results](spec/refactor-050-codebase-simplification/execution-plan.md#cumulative-change-from-dfecef7a4)
-leave 42,549 test lines to the 50,000-line minimum and 53,625 to 30%.
+1. Move shared PB bindings and prompt contracts into Common. Keep SDK transport
+   in Gateway, channel orchestration in Server, and Skill and tool policy in Action.
+   Reuse the existing descriptor lists for the Worker environment API.
+2. Use the same SQLite projection and shared execution objects across compatible
+   tests. Keep independent state, real transport, timing, failure and UI checks.
+3. Compare against integrated main `dfecef7a4`. Run scoped cases while working,
+   then the full local gates. Reserve real-service E2E for release.
+
+## Target and evidence
+
+| Source | Main raw | Previous `932995de9` | Current raw | Saved this batch | Saved since main |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Production | 276,423 | 262,226 | 261,349 | 877 | 15,074 |
+| Tests and fixtures | 203,584 | 196,133 | 194,439 | 1,694 | 9,145 |
+| Total | 480,007 | 458,359 | 455,788 | 2,571 | 24,219 |
+
+Keep the original **50,000–70,000 lines and 30%–35%** test targets. The
+shortfalls are **40,855** and **51,931** lines respectively. The previous
+1,198-line batch is already included. See the [ledger](spec/refactor-050-codebase-simplification/execution-plan.md#implementation-ledger)
+for classification effects and retained coverage. The 18 reviewed journeys do
+not justify removing another layer. Keep #271 Draft.
 
 # Worker Turn Storage and Session Fork
 

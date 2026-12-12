@@ -1,6 +1,4 @@
-#[path = "test_fixtures.rs"]
-mod execution_fixtures;
-use execution_fixtures::{checkpoint, command, event, history_supplement, session};
+use super::test_fixtures::{checkpoint, command, event, history_supplement, session};
 
 use super::*;
 use agent_protocol::{AgentExecutionCommand, AgentExecutionSettlement, AgentSessionEventsParams};

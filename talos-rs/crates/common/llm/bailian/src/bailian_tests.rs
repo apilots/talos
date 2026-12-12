@@ -1,23 +1,24 @@
 use super::*;
 use talos_error::ErrorCode;
 use talos_llm_provider::test_support::{
-    collect_first_model_error, collect_model_events, spawn_captured_response, spawn_sse_server,
-    spawn_sse_server_chunks,
+    assert_block_completed, assert_invalid_sse_json, assert_text_delta, collect_model_events,
+    spawn_captured_response, spawn_sse_server, spawn_sse_server_chunks,
 };
 use talos_llm_provider::{
     protocols::chat as chat_protocol, Attachment, AttachmentKind, CacheControl, CacheControlKind,
-    ChatMessage, ChatRequest, LlmProvider, ModelBlockDelta, ModelBlockKind, ModelBlockStreamEvent,
-    PromptCacheSupport, ReasoningContinuation, ReasoningEffort,
+    ChatMessage, ChatRequest, LlmProvider, ModelBlockDelta, ModelBlockKind, ModelBlockStream,
+    ModelBlockStreamEvent, PromptCacheSupport, ReasoningContinuation, ReasoningEffort,
 };
 
-async fn response_events(base_url: String) -> Vec<ModelBlockStreamEvent> {
-    let provider = BailianProvider::new(BailianConfig::new("test-api-key").with_base_url(base_url));
-    let stream = provider
+async fn model_stream(base_url: String) -> ModelBlockStream {
+    BailianProvider::new(BailianConfig::new("test-api-key").with_base_url(base_url))
         .stream_model_blocks(ChatRequest::new_user("test", "qwen-test"))
         .await
-        .expect("stream should start");
+        .expect("stream should start")
+}
 
-    collect_model_events(stream).await
+async fn response_events(base_url: String) -> Vec<ModelBlockStreamEvent> {
+    collect_model_events(model_stream(base_url).await).await
 }
 
 async fn spawn_http_response(content_type: &'static str, chunks: Vec<String>) -> String {
@@ -84,22 +85,14 @@ async fn test_stream_model_blocks_maps_chat_completion_chunks() {
             if started.model_item_id == "bailian-choice-0-reasoning"
                 && started.kind == ModelBlockKind::Reasoning
     )));
-    assert!(events.iter().any(|event| matches!(
-        event,
-        ModelBlockStreamEvent::BlockDelta { model_item_id, delta: ModelBlockDelta::AssistantText { delta } }
-            if model_item_id == "bailian-choice-0-assistant" && delta == "hello"
-    )));
+    assert_text_delta(&events, "bailian-choice-0-assistant", "hello");
     assert!(events.iter().any(|event| matches!(
         event,
         ModelBlockStreamEvent::BlockStarted(started)
             if started.model_item_id == "bailian-tool-0"
                 && started.provider_item_id.as_deref() == Some("call_1")
     )));
-    assert!(events.iter().any(|event| matches!(
-        event,
-        ModelBlockStreamEvent::BlockCompleted(completed)
-            if completed.model_item_id == "bailian-tool-0"
-    )));
+    assert_block_completed(&events, "bailian-tool-0");
     assert!(events.iter().any(|event| matches!(
         event,
         ModelBlockStreamEvent::ReasoningCompleted { output }
@@ -149,11 +142,7 @@ async fn test_stream_model_blocks_waits_for_tool_name_before_starting_tool_block
         arguments
     });
     assert_eq!(tool_arguments, "{\"path\":\"README.md\"}");
-    assert!(events.iter().any(|event| matches!(
-        event,
-        ModelBlockStreamEvent::BlockCompleted(completed)
-            if completed.model_item_id == "bailian-tool-0"
-    )));
+    assert_block_completed(&events, "bailian-tool-0");
 }
 
 #[tokio::test]
@@ -228,16 +217,8 @@ async fn test_stream_model_blocks_segments_assistant_text_after_tool_boundary() 
     let base_url = spawn_sse_server(body).await;
     let events = response_events(base_url).await;
 
-    assert!(events.iter().any(|event| matches!(
-        event,
-        ModelBlockStreamEvent::BlockCompleted(completed)
-            if completed.model_item_id == "bailian-choice-0-assistant"
-    )));
-    assert!(events.iter().any(|event| matches!(
-        event,
-        ModelBlockStreamEvent::BlockDelta { model_item_id, delta: ModelBlockDelta::AssistantText { delta } }
-            if model_item_id == "bailian-choice-0-assistant-1" && delta == "after"
-    )));
+    assert_block_completed(&events, "bailian-choice-0-assistant");
+    assert_text_delta(&events, "bailian-choice-0-assistant-1", "after");
 }
 
 #[tokio::test]
@@ -252,11 +233,7 @@ async fn test_stream_model_blocks_segments_reasoning_after_tool_boundary() {
     let base_url = spawn_sse_server(body).await;
     let events = response_events(base_url).await;
 
-    assert!(events.iter().any(|event| matches!(
-        event,
-        ModelBlockStreamEvent::BlockCompleted(completed)
-            if completed.model_item_id == "bailian-choice-0-reasoning"
-    )));
+    assert_block_completed(&events, "bailian-choice-0-reasoning");
     assert!(events.iter().any(|event| matches!(
         event,
         ModelBlockStreamEvent::BlockDelta { model_item_id, delta: ModelBlockDelta::ReasoningText { delta } }
@@ -345,25 +322,12 @@ async fn test_stream_model_blocks_buffers_split_sse_lines() {
     let base_url = spawn_sse_server_chunks(chunks).await;
     let events = response_events(base_url).await;
 
-    assert!(events.iter().any(|event| matches!(
-        event,
-        ModelBlockStreamEvent::BlockDelta { model_item_id, delta: ModelBlockDelta::AssistantText { delta } }
-            if model_item_id == "bailian-choice-0-assistant" && delta == "hello"
-    )));
+    assert_text_delta(&events, "bailian-choice-0-assistant", "hello");
 }
 
 #[tokio::test]
 async fn test_stream_model_blocks_fails_invalid_sse_json() {
-    let base_url = spawn_sse_server("data: {not-json}\n\n".to_string()).await;
-    let provider = BailianProvider::new(BailianConfig::new("test-api-key").with_base_url(base_url));
-    let stream = provider
-        .stream_model_blocks(ChatRequest::new_user("test", "qwen-test"))
-        .await
-        .expect("stream should start");
-
-    let err = collect_first_model_error(stream).await;
-
-    assert!(format!("{err}").contains("invalid SSE JSON"));
+    assert_invalid_sse_json(model_stream).await;
 }
 
 #[test]

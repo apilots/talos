@@ -17,18 +17,21 @@ dependencies = [
  "bytes",
  "futures-util",
  "prost",
+ "rcgen",
  "reqwest 0.12.28",
  "reqwest-websocket",
  "rustls",
  "talos-agent",
  "talos-agent-api",
  "talos-browser",
+ "talos-config",
  "talos-error",
  "talos-llm-provider",
  "talos-logging",
  "talos-memory",
  "talos-tools",
  "talos-types",
+ "tempfile",
  "tokio",
  "tokio-stream",
  "tokio-util",
@@ -5849,7 +5852,6 @@ checksum = "20f34339676cdcab560c9a82300c4c2581f68b9369aedf0fae86f2ff9565ff3e"
 name = "talos-agent"
 version = "0.1.21-SNAPSHOT"
 dependencies = [
- "agent-client",
  "agent-pb",
  "agent-protocol",
  "bytes",
@@ -5857,8 +5859,6 @@ dependencies = [
  "dashmap",
  "libc",
  "prost",
- "rcgen",
- "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -6137,14 +6137,11 @@ dependencies = [
  "async-trait",
  "chrono",
  "serde",
- "talos-agent-api",
  "talos-config",
  "talos-error",
- "talos-service",
  "talos-types",
  "teloxide",
  "tokio",
- "tokio-test",
  "tokio-util",
  "tracing",
 ]
@@ -7360,17 +7357,6 @@ dependencies = [
  "futures-core",
  "pin-project-lite",
  "tokio",
-]
-
-[[package]]
-name = "tokio-test"
-version = "0.4.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f6d24790a10a7af737693a3e8f1d03faef7e6ca0cc99aae5066f533766de545"
-dependencies = [
- "futures-core",
- "tokio",
- "tokio-stream",
 ]
 
 [[package]]

@@ -64,7 +64,7 @@ until the invocation finishes or is canceled. Consumption does not acknowledge,
 delete or mutate Worker facts; the existing Session generation clear/retirement
 boundary owns their cleanup. Replaying a cursor does not call the model again.
 
-The [protobuf definitions](../../../talos-rs/crates/orchestration/agent-pb/proto/harness.proto)
+The [protobuf definitions](../../../talos-rs/crates/common/agent-pb/proto/harness.proto)
 and [typed projection](../../../talos-rs/crates/orchestration/agent-protocol/src/dream_pb.rs)
 carry only formation inputs/results. There is no Server model-prompt/reply
 callback. Direct gRPC and registered transport preserve the same fields and

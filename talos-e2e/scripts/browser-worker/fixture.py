@@ -3,6 +3,7 @@ import copy
 from contextlib import ExitStack
 import re
 from http.server import ThreadingHTTPServer
+from itertools import chain
 import base64
 import json
 import os
@@ -77,6 +78,37 @@ def data(response):
     require(response.get('status') == 'success', 'Public API failed: ' + str(response.get('error')))
     return response['data']
 
+TERMINAL_EVENTS = ('turnCompleted', 'turnFailed', 'turnCancelled')
+
+def tool_turn(session, node, content):
+    return {'sessionId': session, 'nodeId': node, 'userPermissionMode': 'fullAccess',
+            'modelSelection': {'modelRef': {'provider': MODEL_PROVIDER, 'id': MODEL['id']}, 'reasoningEffort': None},
+            'input': {'content': content}}
+
+def agent_frames(response):
+    for line in response:
+        if line.startswith(b'data: '):
+            event = json.loads(line[6:]).get('event', {})
+            if event.get('type') == 'agent':
+                yield event['data'], line
+
+def turn_events(url, session, turn_id, *, timeout, token=TOKEN, strict=True):
+    headers = {'Authorization': 'Bearer ' + token} if token else {}
+    request = urllib.request.Request(url + f'/v1/sessions/{session}/events?limit=10000&turn_id={turn_id}', headers=headers)
+    events = []
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        for event, _ in agent_frames(response):
+            events.append(event)
+            kind = event['payload']['type'] if strict else event.get('payload', {}).get('type')
+            if kind in TERMINAL_EVENTS:
+                break
+    return events
+
+def tool_results(events):
+    return [event['payload']['data']['block']['content']['data'] for event in events
+            if event['payload']['type'] == 'messageBlockCompleted'
+            and event['payload']['data']['block']['content']['type'] == 'toolResult']
+
 def wait(probe, description, seconds=45):
     return wait_for(probe, description, seconds=seconds, interval=0.2)
 
@@ -120,6 +152,10 @@ def has_download_receipt(value):
             return False
     return False
 
+def tool_call(call_id, name, args):
+    return {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': call_id, 'type': 'function',
+            'function': {'name': name, 'arguments': json.dumps(args)}}]}
+
 class Fixture(JsonFixtureHandler):
     browser_page_url = 'http://127.0.0.1:18080/'
     protocol_version = 'HTTP/1.1'
@@ -155,15 +191,37 @@ class Fixture(JsonFixtureHandler):
                 'entitlement': {'can_use': True, 'plan': 'free', 'reason': None} if user else None, 'expires_at_ms': None})
         if self.path != '/v1/chat/completions':
             return self.reply({'error': 'not_found'}, 404)
+        return self.chat_completion(request)
+
+    def reply_completion(self, completion_id, message, finish='stop', *, created=None):
+        for call in message.get('tool_calls', []):
+            call.pop('index', None)
+        self.reply({'id': completion_id, 'object': 'chat.completion', 'created': created or int(time.time()),
+            'model': MODEL['id'], 'choices': [{'index': 0, 'message': message, 'finish_reason': finish}],
+            'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}})
+
+    def stream_completion(self, completion_id, deltas, finish='stop', *, created=None, flush=True):
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/event-stream')
+        self.send_header('Connection', 'close')
+        self.end_headers()
+        for delta in chain(deltas, ({},)):
+            chunk = {'id': completion_id, 'object': 'chat.completion.chunk', 'created': created or int(time.time()),
+                     'model': MODEL['id'], 'choices': [{'index': 0, 'delta': delta, 'finish_reason': None if delta else finish}]}
+            self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
+        self.wfile.write(b'data: [DONE]\n\n')
+        if flush:
+            self.wfile.flush()
+        self.close_connection = True
+
+    def chat_completion(self, request):
         names = [t['function']['name'] for t in request.get('tools', [])]
         if not names:
             try:
                 content = auxiliary_response(request)
             except (ValueError, KeyError, TypeError):
                 return self.reply({'error': {'message': 'Unsupported auxiliary workload', 'type': 'invalid_request_error'}}, 400)
-            return self.reply({'id': 'chat_auxiliary', 'object': 'chat.completion', 'created': int(time.time()), 'model': 'browser-fixture',
-                'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': content}, 'finish_reason': 'stop'}],
-                'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}})
+            return self.reply_completion('chat_auxiliary', {'role': 'assistant', 'content': content})
         tools = [m for m in request['messages'] if m['role'] == 'tool']
         step = sum(call.get('function',{}).get('name','').lower() != 'toolsearch'
                    for message in request['messages'] for call in message.get('tool_calls',[]))
@@ -205,8 +263,7 @@ class Fixture(JsonFixtureHandler):
             require(name, 'Requested browser tool absent; catalog=' + repr(names))
             calls.append('ToolSearch' if name.lower() == 'toolsearch' else name)
             print('MODEL_STEP', len(calls), name, flush=True)
-            delta = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'call_' + uuid.uuid4().hex,
-                'type': 'function', 'function': {'name': name, 'arguments': json.dumps(args)}}]}
+            delta = tool_call('call_' + uuid.uuid4().hex, name, args)
             finish = 'tool_calls'
         else:
             require(any('Hello Worker' in str(m['content']) for m in tools), 'Fixture mutation was not observed by actual MCP state')
@@ -219,23 +276,8 @@ class Fixture(JsonFixtureHandler):
                 require(any('browser-upload.png' in str(m['content']) for m in tools),'Authorized attachment did not reach the browser')
             delta, finish = {'role': 'assistant', 'content': 'BROWSER_WORKER_ACCEPTANCE_OK'}, 'stop'
         if request.get('stream'):
-            self.send_response(200)
-            self.send_header('Content-Type', 'text/event-stream')
-            self.send_header('Connection', 'close')
-            self.end_headers()
-            for item in [delta, {}]:
-                value = {'id': 'chat_fixture', 'object': 'chat.completion.chunk', 'created': int(time.time()),
-                    'model': 'browser-fixture', 'choices': [{'index': 0, 'delta': item, 'finish_reason': finish if not item else None}]}
-                self.wfile.write(('data: ' + json.dumps(value) + '\n\n').encode())
-            self.wfile.write(b'data: [DONE]\n\n')
-            self.wfile.flush()
-            self.close_connection = True
-        else:
-            delta.pop('index', None)
-            for call in delta.get('tool_calls', []):
-                call.pop('index', None)
-            self.reply({'id': 'chat_fixture', 'object': 'chat.completion', 'created': int(time.time()), 'model': 'browser-fixture',
-                'choices': [{'index': 0, 'message': delta, 'finish_reason': finish}], 'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}})
+            return self.stream_completion('chat_fixture', [delta], finish)
+        self.reply_completion('chat_fixture', delta, finish)
 
 def config(home, http_port, mock_port):
     import yaml
@@ -264,20 +306,10 @@ def configure(document, home, http_port, mock_port):
 def browser_task(url,node,attachment,label,verify_cookie=False):
     calls.clear()
     session = 'sess_browser_' + uuid.uuid4().hex
-    ack = data(http(url + '/v1/turns/start', {'sessionId': session, 'nodeId': node, 'userPermissionMode': 'fullAccess',
-        'modelSelection': {'modelRef': {'provider': MODEL_PROVIDER, 'id': MODEL['id']}, 'reasoningEffort': None},
-        'input': {'content': [{'type': 'text', 'text': 'BROWSER_WORKER_ACCEPTANCE BROWSER_KEEP_HOME '+('BROWSER_VERIFY_COOKIE ' if verify_cookie else '')+'BROWSER_UPLOAD_FILE_ID='+attachment},{'type':'file','fileId':attachment}]}}))
-    req = urllib.request.Request(url + f'/v1/sessions/{session}/events?limit=10000&turn_id=' + ack['turnId'], headers={'Authorization': 'Bearer ' + TOKEN})
-    events = []
-    with urllib.request.urlopen(req, timeout=150) as response:
-        for line in response:
-            if line.startswith(b'data: '):
-                record = json.loads(line[6:])
-                if record.get('event', {}).get('type') != 'agent':
-                    continue
-                event = record['event']['data']; events.append(event)
-                if event.get('payload', {}).get('type') in ('turnCompleted', 'turnFailed', 'turnCancelled'):
-                    break
+    text = 'BROWSER_WORKER_ACCEPTANCE BROWSER_KEEP_HOME ' + ('BROWSER_VERIFY_COOKIE ' if verify_cookie else '')
+    content = [{'type': 'text', 'text': text + 'BROWSER_UPLOAD_FILE_ID=' + attachment}, {'type': 'file', 'fileId': attachment}]
+    ack = data(http(url + '/v1/turns/start', tool_turn(session, node, content)))
+    events = turn_events(url, session, ack['turnId'], timeout=150, strict=False)
     (REPORT / (label+'-events.json')).write_text(json.dumps(events))
     require(events and events[-1]['payload']['type'] == 'turnCompleted', 'Turn did not complete: ' + str(events[-1]['payload'] if events else 'no events'))
     # Worker termination and derived product metadata have separate owners.
@@ -291,8 +323,7 @@ def browser_task(url,node,attachment,label,verify_cookie=False):
             'Completed Session list does not expose its generated title')
     require('BROWSER_WORKER_ACCEPTANCE_OK' in json.dumps(events), 'Fixture did not finish the browser task')
     require(len(calls) >= 7, 'Browser task skipped actions')
-    results = [e['payload']['data']['block']['content']['data'] for e in events
-        if e['payload']['type'] == 'messageBlockCompleted' and e['payload']['data']['block']['content']['type'] == 'toolResult']
+    results = tool_results(events)
     require(len(results)>=14 and all(result['toolName'].endswith('browser_download') for result in results[14:]),
             'A real browser tool was skipped or an unexpected action was repeated')
     require(sum(result['isError'] for result in results)==1,'Expected only the forged attachment rejection')

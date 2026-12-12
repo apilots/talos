@@ -11,7 +11,7 @@ pub(super) async fn emit_prompt_warning_events(
             warning: warning.clone(),
             agent_id: ctx.agent_id.clone(),
             session_id: ctx.session_id.clone(),
-            phase: ctx.phase.clone(),
+            phase: ctx.phase,
         };
         emit_stream_event(
             ctx.stream_tx.as_ref(),

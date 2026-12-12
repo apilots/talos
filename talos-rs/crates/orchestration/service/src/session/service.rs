@@ -517,33 +517,6 @@ impl SessionService {
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(crate) async fn record_compaction_usage(
-        &self,
-        record: SessionRecord,
-        usage: &talos_types::talos::TokenUsage,
-    ) -> TalosResult<SessionRecord> {
-        self.validate_persisted_model_selection(&record).await?;
-        let last_activity = chrono::Utc::now()
-            .timestamp_millis()
-            .try_into()
-            .unwrap_or_default();
-        let session_id = record.id;
-        self.session_store
-            .accumulate_session_usage(talos_store::session::AccumulateSessionUsageParams {
-                session_id: session_id.clone(),
-                tokens: usage.clone(),
-                last_activity,
-            })
-            .await?
-            .ok_or_else(|| {
-                TalosError::new(
-                    talos_error::ErrorCode::ResourceNotFound,
-                    format!("Session {session_id} was not found."),
-                )
-            })
-    }
-
     pub(crate) async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool> {
         self.session_store
             .discard_unstarted_session(session_id)

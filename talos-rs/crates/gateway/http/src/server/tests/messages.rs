@@ -2,8 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn test_start_turn_handler_reuses_idempotent_response() {
-    let event_store = test_agent_execution_store().await;
-    let state = state_for_execution(event_store.clone(), None).await;
+    let (state, event_store) = state_with_store(Default::default()).await;
     let mut events = state.event_service.subscribe_live_events();
     let app = test_router(state);
     let body = serde_json::json!({
@@ -74,8 +73,7 @@ async fn test_start_turn_handler_reuses_idempotent_response() {
 
 #[tokio::test]
 async fn test_start_turn_handler_accepts_shared_request() {
-    let event_store = test_agent_execution_store().await;
-    let state = state_for_execution(event_store.clone(), None).await;
+    let (state, event_store) = state_with_store(Default::default()).await;
     let app = test_router(state);
     let body = serde_json::json!({
         "sessionId": "mock-session",
@@ -124,8 +122,7 @@ async fn test_start_turn_handler_accepts_shared_request() {
 
 #[tokio::test]
 async fn test_start_turn_handler_rejects_empty_input_before_session_creation() {
-    let state =
-        test_state_with_event_store(false, Arc::new(RecordingAgentExecutionStore::default())).await;
+    let state = test_state(false).await;
     let app = test_router(state);
     let body = serde_json::json!({
         "sessionId": "empty-input-session",
@@ -149,8 +146,7 @@ async fn test_start_turn_handler_rejects_empty_input_before_session_creation() {
 
 #[tokio::test]
 async fn test_start_turn_handler_rejects_idempotency_hash_conflict() {
-    let event_store = Arc::new(RecordingAgentExecutionStore::default());
-    let state = test_state_with_event_store(false, event_store).await;
+    let state = test_state(false).await;
     let app = test_router(state);
 
     let first_body = serde_json::json!({
@@ -186,9 +182,12 @@ async fn test_start_turn_handler_rejects_idempotency_hash_conflict() {
 
 #[tokio::test]
 async fn test_retry_turn_rejects_running_active_turn() {
-    let event_store = test_agent_execution_store().await;
     let worker_fixture = running_agent_events("mock-session", "turn-running").await;
-    let state = state_for_execution(event_store, Some(worker_fixture)).await;
+    let state = build_test_state(TestStateConfig {
+        worker_fixture: Some(worker_fixture),
+        ..Default::default()
+    })
+    .await;
     let app = test_router(state);
 
     let resp = post_json(
@@ -214,9 +213,12 @@ async fn test_retry_turn_rejects_running_active_turn() {
 #[tokio::test]
 async fn submit_turn_input_handler_resumes_a_waiting_user_action() {
     let action = pending_dynamic_action("action-dynamic", "call-1", "Tool");
-    let event_store = test_agent_execution_store().await;
     let worker_fixture = waiting_agent_events("mock-session", "turn-dynamic", action).await;
-    let state = state_for_execution(event_store, Some(worker_fixture)).await;
+    let state = build_test_state(TestStateConfig {
+        worker_fixture: Some(worker_fixture),
+        ..Default::default()
+    })
+    .await;
     let app = test_router(state);
 
     let response = post_json(

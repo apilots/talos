@@ -1,20 +1,24 @@
 use super::{Actor, CreateSessionRequest, ResourceAccessService};
-use crate::test_support::test_session_record;
-use std::path::PathBuf;
+use crate::test_support::{
+    counting_storage::CountingStorage, test_session_record, NoopAgentCoordinator,
+};
 use std::sync::Arc;
+use talos_storage::Storage;
 use talos_store::project::StorageProjectStore;
-use talos_store::session::SessionRecord;
+use talos_store::session::{DatabaseSessionStore, SessionRecord, SessionStore};
 use talos_types::talos::{SessionSource, SessionSourceProvider, SessionSourceType};
 use talos_types::{
     AgentTurnRef, ModelRef, ModelSelection, SessionConf, SessionListRequest, TalosConfig,
 };
 
-use crate::test_support::{NoopAgentCoordinator, RecordingSessionStore};
-
-async fn recording_access_service(
-    coordinator: Arc<dyn talos_coordinator::AgentCoordinator>,
-    store: Arc<RecordingSessionStore>,
-) -> ResourceAccessService {
+async fn access_service(
+    records: impl IntoIterator<Item = SessionRecord>,
+) -> (ResourceAccessService, Arc<CountingStorage>) {
+    let storage = CountingStorage::in_memory().await;
+    let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
+    for record in records {
+        store.insert_session_record(&record).await.unwrap();
+    }
     let mut config = TalosConfig::default();
     config.llm.model = "default".into();
     config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
@@ -22,26 +26,23 @@ async fn recording_access_service(
         context_window: 32_768,
         ..talos_config::ProviderModelConfig::new("default")
     }];
-    let project_store = Arc::new(StorageProjectStore::in_memory().await.unwrap());
-    let sessions = Arc::new(
-        crate::test_support::session_service(store, project_store.clone(), config.clone()).await,
-    );
+    let project_store = Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap());
+    let coordinator =
+        crate::test_support::with_environment(Arc::new(NoopAgentCoordinator), config.clone()).await;
+    let sessions = Arc::new(crate::session::SessionService::new(
+        store,
+        project_store.clone(),
+        config,
+        coordinator.clone(),
+    ));
     let projects = Arc::new(crate::project::ProjectService::new(project_store));
-    ResourceAccessService::with_services(
-        crate::test_support::with_environment(coordinator, config).await,
-        sessions,
-        projects,
-        false,
-        None,
+    (
+        ResourceAccessService::with_services(coordinator, sessions, projects, false, None),
+        storage,
     )
 }
 
-fn record_for(
-    user_id: &str,
-    session_id: &str,
-    project_id: Option<String>,
-    current_directory: Option<PathBuf>,
-) -> SessionRecord {
+fn record_for(user_id: &str, session_id: &str) -> SessionRecord {
     let conf = SessionConf {
         model_selection: Some(ModelSelection::without_reasoning(ModelRef {
             provider: "anthropic".to_string(),
@@ -57,44 +58,43 @@ fn record_for(
         created_at: 0,
         last_activity: 0,
         conf,
-        project_id,
-        current_directory,
         ..test_session_record(session_id)
     }
 }
 
 #[tokio::test]
 async fn list_sessions_scopes_query_to_actor() {
-    let store = Arc::new(RecordingSessionStore::from_records(vec![
-        record_for("member-user", "session-1", None, None),
-        record_for("other-user", "session-2", None, None),
-    ]));
-    let access = recording_access_service(Arc::new(NoopAgentCoordinator), store.clone()).await;
+    let (access, storage) = access_service([
+        record_for("member-user", "session-1"),
+        SessionRecord {
+            last_activity: 10,
+            ..record_for("other-user", "session-2")
+        },
+    ])
+    .await;
 
     let sessions = access
         .list_sessions(
             &Actor::regular("member-user"),
-            SessionListRequest::default(),
+            SessionListRequest {
+                limit: Some(1),
+                ..Default::default()
+            },
         )
         .await
         .expect("list_sessions should succeed");
 
     assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].user_id, "member-user");
     assert_eq!(
-        store.listed_queries.lock().unwrap()[0].user_id.as_deref(),
+        storage.session_list_user.lock().unwrap().as_deref(),
         Some("member-user")
     );
 }
 
 #[tokio::test]
 async fn regular_actor_cannot_load_another_users_session() {
-    let store = Arc::new(RecordingSessionStore::from_records(vec![record_for(
-        "other-user",
-        "session-1",
-        None,
-        None,
-    )]));
-    let access = recording_access_service(Arc::new(NoopAgentCoordinator), store.clone()).await;
+    let (access, _) = access_service([record_for("other-user", "session-1")]).await;
 
     let error = access
         .load_session(&Actor::regular("member-user"), "session-1")
@@ -105,11 +105,10 @@ async fn regular_actor_cannot_load_another_users_session() {
 
 #[tokio::test]
 async fn retired_talo_history_uses_the_owners_current_cloud_access() {
-    let mut session = record_for("owner", "archive", None, None);
+    let mut session = record_for("owner", "archive");
     session.session_kind = talos_types::SessionKind::Talo;
     session.execution_node_id = "retired-worker".into();
-    let store = Arc::new(RecordingSessionStore::from_records(vec![session]));
-    let access = recording_access_service(Arc::new(NoopAgentCoordinator), store).await;
+    let (access, _) = access_service([session]).await;
     let actor = Actor::regular("owner");
     assert!(access
         .load_session(&actor, "archive")
@@ -125,7 +124,7 @@ async fn retired_talo_history_uses_the_owners_current_cloud_access() {
 
 #[tokio::test]
 async fn child_session_rejects_ordinary_external_access() {
-    let mut child = record_for("member-user", "child-1", None, None);
+    let mut child = record_for("member-user", "child-1");
     child.tree_identity = talos_store::session::SessionTreeIdentity::Subagent {
         parent: AgentTurnRef {
             session_id: "parent-1".to_string(),
@@ -134,8 +133,7 @@ async fn child_session_rejects_ordinary_external_access() {
         tree_root_session_id: "parent-1".to_string(),
         path: "/root/child_1".parse().unwrap(),
     };
-    let store = Arc::new(RecordingSessionStore::from_records(vec![child]));
-    let access = recording_access_service(Arc::new(NoopAgentCoordinator), store).await;
+    let (access, _) = access_service([child]).await;
     let actor = Actor::regular("member-user");
 
     assert!(access
@@ -146,11 +144,11 @@ async fn child_session_rejects_ordinary_external_access() {
 
 #[tokio::test]
 async fn open_mode_actor_only_sees_anonymous_sessions() {
-    let store = Arc::new(RecordingSessionStore::from_records(vec![
-        record_for("anonymous", "session-anonymous", None, None),
-        record_for("member-user", "session-member", None, None),
-    ]));
-    let access = recording_access_service(Arc::new(NoopAgentCoordinator), store.clone()).await;
+    let (access, _) = access_service([
+        record_for("anonymous", "session-anonymous"),
+        record_for("member-user", "session-member"),
+    ])
+    .await;
 
     let sessions = access
         .list_sessions(&Actor::regular("anonymous"), SessionListRequest::default())
@@ -163,8 +161,7 @@ async fn open_mode_actor_only_sees_anonymous_sessions() {
 
 #[tokio::test]
 async fn creating_session_uses_actor_user_id() {
-    let store = Arc::new(RecordingSessionStore::default());
-    let access = recording_access_service(Arc::new(NoopAgentCoordinator), store.clone()).await;
+    let (access, _) = access_service([]).await;
     let source = SessionSource::http();
 
     let session = access
@@ -186,16 +183,25 @@ async fn creating_session_uses_actor_user_id() {
 
     assert_eq!(session.user_id, "member-user");
     assert_eq!(session.execution_node_id, "embedded");
-    assert_eq!(store.records.lock().unwrap()[0].user_id, "member-user");
+    let saved = access
+        .sessions
+        .load_record(&session.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.user_id, "member-user");
 }
 
 #[tokio::test]
 async fn legacy_history_is_local_only_even_for_the_same_authenticated_owner() {
-    let store = Arc::new(RecordingSessionStore::from_records(vec![record_for(
-        "owner", "old", None, None,
-    )]));
-    store.legacy_sessions.lock().unwrap().insert("old".into());
-    let access = recording_access_service(Arc::new(NoopAgentCoordinator), store).await;
+    let (access, storage) = access_service([record_for("owner", "old")]).await;
+    storage
+        .execute(
+            "UPDATE sessions SET execution_architecture = 'legacy_read_only' WHERE session_key = ?",
+            &["old"],
+        )
+        .await
+        .unwrap();
     let local = Actor::regular("owner");
     assert_eq!(access.load_session(&local, "old").await.unwrap().id, "old");
     let remote = local.with_request_origin(talos_auth::ProductRequestOrigin::RemoteProduct);

@@ -131,6 +131,9 @@ fn conflict() -> TalosError {
     )
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_fixtures;
+
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

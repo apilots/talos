@@ -12,8 +12,8 @@ use talos_agent::{
     AgentRunParams, AgentSessionContext,
 };
 use talos_agent_api::{
-    ActiveTurnState, AgentEvent as CanonicalAgentEvent,
-    AgentEventPayload as CanonicalAgentEventPayload, AgentInterruptOutcome, AgentTurnRef,
+    AgentEvent as CanonicalAgentEvent, AgentEventPayload as CanonicalAgentEventPayload,
+    AgentInterruptOutcome, AgentTurnRef,
 };
 use talos_auth::{AuthService, RequestIdentity, UserDto, UserService};
 use talos_config::{ConfigStore, InMemoryLlmConfigStore};
@@ -23,7 +23,7 @@ use talos_service::TalosService;
 use talos_service::TimelineEventService;
 use talos_store::profile::DatabaseProfileStore;
 use talos_store::project::StorageProjectStore;
-use talos_store::session::{AgentActiveTurnRecord, AgentExecutionStore, SessionStore};
+use talos_store::session::{AgentExecutionStore, DatabaseSessionStore};
 use talos_types::talos::TokenUsage;
 use talos_types::{
     DynamicToolResultParams, ModelInfo, PendingUserAction, SessionListRequest, UserActionParams,
@@ -38,9 +38,7 @@ use crate::server::misc::{get_config_handler, get_llm_handler, put_config_handle
 mod support;
 use support::*;
 
-#[path = "tests/recording_execution_store.rs"]
-mod recording_execution_store;
-use recording_execution_store::RecordingAgentExecutionStore;
+use talos_store::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
 
 fn expect_success<T>(response: talos_types::ApiResponse<T>) -> T {
     match response {
@@ -147,7 +145,8 @@ fn isolated_test_config() -> (talos_types::TalosConfig, std::path::PathBuf) {
 }
 
 struct TestStateConfig {
-    event_store: Arc<dyn AgentExecutionStore>,
+    timeline_events: Vec<CanonicalAgentEvent>,
+    project_store: Option<Arc<dyn talos_store::project::ProjectStore>>,
     base_config: talos_types::TalosConfig,
     auth_disabled: bool,
     lifecycle: Arc<ServerLifecycle>,
@@ -160,7 +159,8 @@ struct TestStateConfig {
 impl Default for TestStateConfig {
     fn default() -> Self {
         Self {
-            event_store: Arc::new(RecordingAgentExecutionStore::default()),
+            timeline_events: Vec::new(),
+            project_store: None,
             base_config: test_config(),
             auth_disabled: false,
             lifecycle: Arc::new(ServerLifecycle::new()),
@@ -173,37 +173,31 @@ impl Default for TestStateConfig {
 }
 
 async fn build_test_state(config: TestStateConfig) -> Arc<HttpApiState> {
-    let product = test_agent_execution_store().await;
-    build_test_state_with_stores(
-        config,
-        product.clone(),
-        Arc::new(StorageProjectStore::in_memory().await.unwrap()),
-        Some(product),
-    )
-    .await
+    state_with_store(config).await.0
 }
 
-async fn build_test_state_with_agent_execution_store(
-    config: TestStateConfig,
-    agent_execution_store: Arc<dyn AgentExecutionStore>,
-) -> Arc<HttpApiState> {
-    build_test_state_with_stores(
-        config,
-        agent_execution_store,
-        Arc::new(StorageProjectStore::in_memory().await.unwrap()),
-        None,
-    )
-    .await
-}
-
-async fn build_test_state_with_stores(
+async fn state_with_store(
     mut config: TestStateConfig,
-    agent_execution_store: Arc<dyn AgentExecutionStore>,
-    project_store: Arc<dyn talos_store::project::ProjectStore>,
-    product_store: Option<Arc<dyn talos_store::session::SessionStore>>,
-) -> Arc<HttpApiState> {
+) -> (Arc<HttpApiState>, Arc<DatabaseSessionStore>) {
     let (auth_service, user_service) = test_auth_services();
-    let event_service = Arc::new(TimelineEventService::new(config.event_store));
+    let (store, nodes, profile_store) = test_session_store().await;
+    // Replay fixtures supply the UI timeline independently of the empty Worker journal.
+    // Live execution uses the same product database for both reads and writes.
+    let timeline = if config.timeline_events.is_empty() {
+        store.clone()
+    } else {
+        let timeline = test_session_store().await.0;
+        timeline
+            .project_test_events(TestWorkerEvents::new(config.timeline_events))
+            .await
+            .unwrap();
+        timeline
+    };
+    let event_service = Arc::new(TimelineEventService::new(timeline));
+    let project_store = match config.project_store {
+        Some(store) => store,
+        None => Arc::new(StorageProjectStore::in_memory().await.unwrap()),
+    };
     let config_store = config
         .config_store
         .unwrap_or_else(|| Arc::new(InMemoryLlmConfigStore::new(config.base_config.llm.clone())));
@@ -218,30 +212,6 @@ async fn build_test_state_with_stores(
         config.base_config.storage.files.clone(),
     )
     .await;
-    let (seed_store, nodes, profile_store) = test_session_store().await;
-    let session_store: Arc<dyn talos_store::session::SessionStore> = match product_store {
-        Some(store) => {
-            if store
-                .get_session_record("mock-session")
-                .await
-                .unwrap()
-                .is_none()
-            {
-                store
-                    .insert_session_record(
-                        &seed_store
-                            .get_session_record("mock-session")
-                            .await
-                            .unwrap()
-                            .unwrap(),
-                    )
-                    .await
-                    .unwrap();
-            }
-            store
-        }
-        None => seed_store,
-    };
     let reload_hook = test_config_reload_hook(config.base_config.clone());
     let plugins = config.plugins.unwrap_or_else(|| {
         talos_worker::manager::plugins::PluginManagerService::new(
@@ -263,13 +233,7 @@ async fn build_test_state_with_stores(
         .unwrap(),
     );
     if let Some(fixture) = config.worker_fixture.take() {
-        seed_worker_fixture(
-            &worker_store,
-            agent_execution_store.as_ref(),
-            &config.base_config,
-            fixture,
-        )
-        .await;
+        seed_worker_fixture(&worker_store, store.as_ref(), &config.base_config, fixture).await;
     }
     let harness = http_fixture_harness(worker_store.clone(), config.held_turn);
     let coordinator = Arc::new(TestAgentCoordinator {
@@ -287,8 +251,8 @@ async fn build_test_state_with_stores(
     let app = Arc::new(TalosService::new(
         coordinator,
         nodes,
-        session_store,
-        agent_execution_store,
+        store.clone(),
+        store.clone(),
         project_store,
         profile_store,
         files,
@@ -297,30 +261,24 @@ async fn build_test_state_with_stores(
         auth_service.clone(),
         user_service,
     ));
-    Arc::new(HttpApiState::from_service(
-        app,
-        event_service,
-        config.base_config,
-        auth_service,
-        config.auth_disabled,
-        config.lifecycle,
-    ))
+    (
+        Arc::new(HttpApiState::from_service(
+            app,
+            event_service,
+            config.base_config,
+            auth_service,
+            config.auth_disabled,
+            config.lifecycle,
+        )),
+        store,
+    )
 }
 
-async fn state_for_execution(
-    store: Arc<talos_store::session::DatabaseSessionStore>,
-    worker_fixture: Option<WorkerFixture>,
-) -> Arc<HttpApiState> {
-    build_test_state_with_stores(
-        TestStateConfig {
-            event_store: store.clone(),
-            worker_fixture,
-            ..Default::default()
-        },
-        store.clone(),
-        Arc::new(StorageProjectStore::in_memory().await.unwrap()),
-        Some(store),
-    )
+async fn state_with_events(events: Vec<CanonicalAgentEvent>) -> Arc<HttpApiState> {
+    build_test_state(TestStateConfig {
+        timeline_events: events,
+        ..Default::default()
+    })
     .await
 }
 
@@ -339,18 +297,6 @@ async fn test_state_with_config(
     build_test_state(TestStateConfig {
         base_config,
         auth_disabled,
-        ..Default::default()
-    })
-    .await
-}
-
-async fn test_state_with_event_store(
-    auth_disabled: bool,
-    event_store: Arc<dyn AgentExecutionStore>,
-) -> Arc<HttpApiState> {
-    build_test_state(TestStateConfig {
-        auth_disabled,
-        event_store,
         ..Default::default()
     })
     .await

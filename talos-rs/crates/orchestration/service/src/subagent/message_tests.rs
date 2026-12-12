@@ -53,7 +53,12 @@ async fn send_message_rejects_a_non_running_child() {
         .unwrap_err();
 
     assert!(error.is_code(talos_error::ErrorCode::Conflict));
-    assert!(services.executor.inputs.lock().unwrap().is_empty());
+    assert!(services
+        .executor
+        .submitted_inputs
+        .lock()
+        .unwrap()
+        .is_empty());
 }
 
 #[tokio::test]
@@ -61,7 +66,7 @@ async fn send_message_admits_input_then_settles_a_provider_rejection() {
     let services = test_services().await;
     let parent = create_parent(&services).await;
     let (child, _turn_id) = create_live_running_child(&services, parent.clone()).await;
-    *services.executor.input_error.lock().unwrap() = Some(TalosError::new(
+    *services.executor.input_delivery_error.lock().unwrap() = Some(TalosError::new(
         talos_error::ErrorCode::ResourceNotFound,
         "message input closed".to_string(),
     ));

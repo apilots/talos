@@ -261,6 +261,7 @@ async fn test_get_session_handler_returns_session_usage() {
     let state = test_state(false).await;
     for (path, expected_agent) in [
         ("/v1/sessions/mock-session", None),
+        ("/v1/sessions/mock-session?includeAgentIdentity=false", None),
         (
             "/v1/sessions/mock-session?includeAgentIdentity=true",
             Some("default"),
@@ -350,9 +351,12 @@ async fn test_compact_session_handler_returns_session_payload() {
 
 #[tokio::test]
 async fn test_compact_session_handler_maps_active_turn_to_conflict() {
-    let execution_store = test_agent_execution_store().await;
     let worker_fixture = running_agent_events("mock-session", "turn-running").await;
-    let state = state_for_execution(execution_store, Some(worker_fixture)).await;
+    let state = build_test_state(TestStateConfig {
+        worker_fixture: Some(worker_fixture),
+        ..Default::default()
+    })
+    .await;
 
     let error = compact_session_handler(
         State(state),
@@ -537,16 +541,11 @@ Use this skill for protocol contract verification.
         }),
         talos_worker::manager::plugins::McpCredentialStore::new(temp.path().join("credentials")),
     );
-    let store = test_agent_execution_store().await;
-    let state = build_test_state_with_agent_execution_store(
-        TestStateConfig {
-            event_store: store.clone(),
-            base_config: config,
-            plugins: Some(plugin_manager),
-            ..Default::default()
-        },
-        store,
-    )
+    let state = build_test_state(TestStateConfig {
+        base_config: config,
+        plugins: Some(plugin_manager),
+        ..Default::default()
+    })
     .await;
 
     let added = add_plugin_source_handler(
@@ -829,16 +828,10 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
         )
         .await
         .unwrap();
-    let store = test_agent_execution_store().await;
-    let state = build_test_state_with_stores(
-        TestStateConfig {
-            event_store: store.clone(),
-            ..Default::default()
-        },
-        store,
-        Arc::new(projects),
-        None,
-    )
+    let state = build_test_state(TestStateConfig {
+        project_store: Some(Arc::new(projects)),
+        ..Default::default()
+    })
     .await;
     let app = HttpServer::product_routes().with_state(state.clone());
     let adapter = TalosApplicationAdapter::new(state.app.clone(), 32);

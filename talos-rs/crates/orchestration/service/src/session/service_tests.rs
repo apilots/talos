@@ -1,4 +1,4 @@
-use crate::test_support::RecordingSessionStore;
+use crate::test_support::test_session_record;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -6,11 +6,10 @@ use talos_agent::{AgentContext, AgentSessionContext};
 use talos_agent_api::AgentTurnRef;
 use talos_error::TalosResult;
 use talos_store::project::{ProjectRecord, ProjectStore, StorageProjectStore};
-use talos_store::session::{DatabaseSessionStore, SessionQuery, SessionRecord};
-use talos_types::talos::{SessionSource, SessionSourceProvider, SessionSourceType, TokenUsage};
+use talos_store::session::{DatabaseSessionStore, SessionQuery, SessionRecord, SessionStore};
+use talos_types::talos::{SessionSource, SessionSourceProvider, SessionSourceType};
 use talos_types::{
-    ContextUsage, ModelRef, ModelSelection, SessionConf, SessionPatch, SessionUsage,
-    UserPermissionMode,
+    ContextUsage, ModelRef, ModelSelection, SessionConf, SessionPatch, UserPermissionMode,
 };
 
 use super::CreateSessionParams;
@@ -27,12 +26,8 @@ async fn sqlite_stores() -> (Arc<DatabaseSessionStore>, Arc<StorageProjectStore>
 }
 
 async fn isolated_session_service(config: talos_types::TalosConfig) -> super::SessionService {
-    crate::test_support::session_service(
-        Arc::new(DatabaseSessionStore::in_memory().await.unwrap()),
-        Arc::new(StorageProjectStore::in_memory().await.unwrap()),
-        config,
-    )
-    .await
+    let (sessions, projects) = sqlite_stores().await;
+    crate::test_support::session_service(sessions, projects, config).await
 }
 
 async fn seed_project(projects: &StorageProjectStore, user_id: &str) -> ProjectRecord {
@@ -358,13 +353,7 @@ async fn requested_session_model_wins_when_provider_is_unchanged() {
 async fn create_session_persists_one_model_selection_in_conf() {
     let mut base_config = config_with_model("anthropic", "default-model");
     base_config.llm.openai.models = vec![provider_model("conf-model")];
-    let store = Arc::new(RecordingSessionStore::default());
-    let service = crate::test_support::session_service(
-        store.clone(),
-        Arc::new(StorageProjectStore::in_memory().await.unwrap()),
-        base_config,
-    )
-    .await;
+    let service = isolated_session_service(base_config).await;
     let mut params = create_session_params(source(), "default", None);
     params.conf = Some(SessionConf {
         model_selection: Some(ModelSelection::without_reasoning(ModelRef {
@@ -386,21 +375,18 @@ async fn create_session_persists_one_model_selection_in_conf() {
             id: "conf-model".to_string(),
         }
     );
-    let records = store.records.lock().unwrap();
-    assert_eq!(records[0].conf, session.conf);
+    let saved = service
+        .session_store
+        .get_session_record(&session.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.conf, session.conf);
 }
 
 #[tokio::test]
 async fn existing_session_keeps_persisted_selection_when_default_changes() {
-    let base_config = config_with_model("anthropic", "old-default");
-    let store = Arc::new(RecordingSessionStore::default());
-    let mut service = crate::test_support::session_service(
-        store,
-        Arc::new(StorageProjectStore::in_memory().await.unwrap()),
-        base_config,
-    )
-    .await;
-
+    let mut service = isolated_session_service(config_with_model("anthropic", "old-default")).await;
     let original = service
         .create_session(create_session_params(source(), "default", None))
         .await
@@ -438,21 +424,13 @@ async fn existing_session_keeps_persisted_selection_when_default_changes() {
 
 #[tokio::test]
 async fn session_without_explicit_model_selection_is_rejected_without_writing() {
-    let store = Arc::new(RecordingSessionStore::default());
-    let service = crate::test_support::session_service(
-        store.clone(),
-        Arc::new(StorageProjectStore::in_memory().await.unwrap()),
-        config_with_model("anthropic", "current-model"),
-    )
-    .await;
+    let service = isolated_session_service(config_with_model("anthropic", "current-model")).await;
+    let record = test_session_record("missing-selection");
     service
-        .create_session(create_session_params(source(), "default", None))
+        .session_store
+        .insert_session_record(&record)
         .await
         .unwrap();
-    {
-        let mut records = store.records.lock().unwrap();
-        records[0].conf = SessionConf::default();
-    }
 
     let error = service
         .list_sessions(SessionQuery::default(), false)
@@ -463,7 +441,13 @@ async fn session_without_explicit_model_selection_is_rejected_without_writing() 
         .to_string()
         .contains("incompatible persisted session format"));
     assert_eq!(
-        store.records.lock().unwrap()[0].conf,
+        service
+            .session_store
+            .get_session_record(&record.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .conf,
         SessionConf::default(),
         "failed reads must not mutate persisted session state"
     );
@@ -533,8 +517,7 @@ async fn create_session_rejects_an_empty_workspace_binding() {
 
 #[tokio::test]
 async fn create_session_persists_an_optional_owned_project_binding() {
-    let store = Arc::new(RecordingSessionStore::default());
-    let projects = Arc::new(StorageProjectStore::in_memory().await.unwrap());
+    let (store, projects) = sqlite_stores().await;
     let project = seed_project(&projects, "user-1").await;
     let service = crate::test_support::session_service(
         store.clone(),
@@ -552,15 +535,20 @@ async fn create_session_persists_an_optional_owned_project_binding() {
         Some(project.project_id.as_str())
     );
     assert_eq!(
-        store.records.lock().unwrap()[0].project_id.as_deref(),
+        store
+            .get_session_record(&session.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .project_id
+            .as_deref(),
         Some(project.project_id.as_str())
     );
 }
 
 #[tokio::test]
 async fn create_session_rejects_missing_or_cross_user_project_bindings() {
-    let store = Arc::new(RecordingSessionStore::default());
-    let projects = Arc::new(StorageProjectStore::in_memory().await.unwrap());
+    let (store, projects) = sqlite_stores().await;
     let project = seed_project(&projects, "user-2").await;
     let service = crate::test_support::session_service(
         store.clone(),
@@ -575,36 +563,51 @@ async fn create_session_rejects_missing_or_cross_user_project_bindings() {
         let error = service.create_session(params).await.unwrap_err();
         assert!(error.is_code(talos_error::ErrorCode::ResourceNotFound));
     }
-    assert!(store.records.lock().unwrap().is_empty());
+    assert!(store
+        .list_session_records(&SessionQuery::default())
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+async fn session_with_usage(
+    config: talos_types::TalosConfig,
+) -> (super::SessionService, SessionRecord) {
+    let mut record = test_session_record("with-usage");
+    record.conf.model_selection = Some(ModelSelection::without_reasoning(ModelRef {
+        provider: config.llm.provider.clone(),
+        id: config.llm.model.clone(),
+    }));
+    record.title = "Previous conversation".to_string();
+    record.message_count = 2;
+    record.latest_turn_seq = 1;
+    record.memory_processed_until_event_seq = 3;
+    record.usage.tokens.total_tokens = 40;
+    record.usage.context = ContextUsage::new(20, 100, 80, 1);
+    let service = isolated_session_service(config).await;
+    service
+        .session_store
+        .insert_session_record(&record)
+        .await
+        .unwrap();
+    let session = service.load_record(&record.id).await.unwrap().unwrap();
+    assert_eq!(session.usage, record.usage);
+    (service, session)
 }
 
 #[tokio::test]
 async fn reset_clears_the_complete_session_history_summary() {
-    let store = Arc::new(RecordingSessionStore::default());
-    let service = crate::test_support::session_service(
-        store.clone(),
-        Arc::new(StorageProjectStore::in_memory().await.unwrap()),
-        config_with_model("anthropic", "current-model"),
-    )
-    .await;
-    let session = service
-        .create_session(create_session_params(source(), "default", None))
-        .await
-        .unwrap();
-    {
-        let mut records = store.records.lock().unwrap();
-        records[0].title = "Previous conversation".to_string();
-        records[0].message_count = 2;
-        records[0].latest_turn_seq = 1;
-        records[0].memory_processed_until_event_seq = 3;
-        records[0].usage.tokens.total_tokens = 40;
-        records[0].usage.context = ContextUsage::new(20, 100, 80, 1);
-    }
-
-    let session = service.load_record(&session.id).await.unwrap().unwrap();
+    let (service, session) =
+        session_with_usage(config_with_model("anthropic", "current-model")).await;
+    let id = session.id.clone();
     service.clear_session_history(session).await.unwrap();
 
-    let record = store.records.lock().unwrap()[0].clone();
+    let record = service
+        .session_store
+        .get_session_record(&id)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(
         (
             record.title,
@@ -627,24 +630,7 @@ async fn reset_clears_the_complete_session_history_summary() {
 async fn model_selection_change_preserves_usage() {
     let mut config = config_with_model("anthropic", "model-a");
     config.llm.anthropic.models.push(provider_model("model-b"));
-    let store = Arc::new(RecordingSessionStore::default());
-    let service = crate::test_support::session_service(
-        store.clone(),
-        Arc::new(StorageProjectStore::in_memory().await.unwrap()),
-        config,
-    )
-    .await;
-    let session = service
-        .create_session(create_session_params(source(), "default", None))
-        .await
-        .unwrap();
-    {
-        let mut records = store.records.lock().unwrap();
-        records[0].usage.tokens.total_tokens = 40;
-        records[0].usage.context = ContextUsage::new(20, 100, 80, 1);
-    }
-    let session = service.load_record(&session.id).await.unwrap().unwrap();
-
+    let (service, session) = session_with_usage(config).await;
     service
         .patch_session(
             session.clone(),
@@ -662,64 +648,18 @@ async fn model_selection_change_preserves_usage() {
         .await
         .unwrap();
 
-    let record = store.records.lock().unwrap()[0].clone();
+    let record = service
+        .session_store
+        .get_session_record(&session.id)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(record.usage, session.usage);
 }
 
 #[tokio::test]
-async fn compaction_usage_preserves_the_measured_context_snapshot() {
-    let store = Arc::new(RecordingSessionStore::default());
-    let service = crate::test_support::session_service(
-        store.clone(),
-        Arc::new(StorageProjectStore::in_memory().await.unwrap()),
-        config_with_model("anthropic", "current-model"),
-    )
-    .await;
-    let session = service
-        .create_session(create_session_params(source(), "default", None))
-        .await
-        .unwrap();
-    let context_usage = ContextUsage::new(20, 100, 80, 1);
-    store.records.lock().unwrap()[0].usage.context = context_usage.clone();
-    let session = service.load_record(&session.id).await.unwrap().unwrap();
-
-    service
-        .record_compaction_usage(
-            session,
-            &TokenUsage {
-                input_tokens: 3,
-                output_tokens: 2,
-                total_tokens: 5,
-                ..TokenUsage::default()
-            },
-        )
-        .await
-        .unwrap();
-
-    let record = store.records.lock().unwrap()[0].clone();
-    assert_eq!(
-        record.usage,
-        SessionUsage {
-            tokens: TokenUsage {
-                input_tokens: 3,
-                output_tokens: 2,
-                total_tokens: 5,
-                ..TokenUsage::default()
-            },
-            context: context_usage,
-        }
-    );
-}
-
-#[tokio::test]
 async fn ordinary_delete_rejects_a_subagent_session() {
-    let store = Arc::new(RecordingSessionStore::default());
-    let service = crate::test_support::session_service(
-        store.clone(),
-        Arc::new(StorageProjectStore::in_memory().await.unwrap()),
-        config_with_model("anthropic", "current-model"),
-    )
-    .await;
+    let service = isolated_session_service(config_with_model("anthropic", "current-model")).await;
     let child = service
         .create_subagent_session(
             create_session_params(source(), "default", None),
@@ -739,12 +679,12 @@ async fn ordinary_delete_rejects_a_subagent_session() {
         .await
         .is_err_and(|error| error.is_code(talos_error::ErrorCode::InvalidRequest)));
     assert!(service.delete_subagent_session(child).await.unwrap());
-    assert!(store
-        .records
-        .lock()
+    assert!(service
+        .session_store
+        .get_session_record(&child_id)
+        .await
         .unwrap()
-        .iter()
-        .all(|record| record.id != child_id));
+        .is_none());
 }
 
 #[tokio::test]

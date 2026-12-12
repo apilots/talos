@@ -15,7 +15,7 @@ use talos_types::{StartTurnRequest, SubscribeTimelineRequest};
 use tokio::sync::mpsc;
 use tracing::{error, info};
 
-use crate::traits::{
+use talos_channel::{
     Channel, ChannelEvent, ChannelRuntimeContext, MessageContent, MessageTarget, OutboundContext,
 };
 
@@ -372,5 +372,5 @@ fn normalize_channel_response(content: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-#[path = "server_tests.rs"]
+#[path = "channel_server_tests.rs"]
 mod tests;

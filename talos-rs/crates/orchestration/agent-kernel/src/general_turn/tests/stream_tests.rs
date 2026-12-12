@@ -663,17 +663,20 @@ async fn streamed_tool_blocks_execute_in_model_index_order() {
     assert!(result.streamed_tool_outputs[0].outcome.pending().is_some());
 }
 
-fn streaming_step_request(
+async fn assert_streamed_text(
+    provider: ScriptedModelBlockProvider,
     round: u32,
-    model: &str,
     prompt: &str,
-    stream_tx: mpsc::Sender<AgentKernelEvent>,
-) -> GeneralTurnStepRequest {
-    GeneralTurnStepRequest {
+    capacity: usize,
+    expected_phase: AssistantTextPhase,
+    expected_text: &str,
+) -> (GeneralTurnStepResult, Option<AssistantTextPhase>, bool) {
+    let (stream_tx, mut rx) = mpsc::channel(capacity);
+    let request = GeneralTurnStepRequest {
         trajectory: None,
         round,
         call_mode: KernelModelCallMode::WorkingLoop,
-        model: model.to_string(),
+        model: provider.default_model(),
         max_tokens: None,
         messages: vec![ChatMessage::user(prompt)],
         tool_definitions: Vec::new(),
@@ -683,7 +686,32 @@ fn streaming_step_request(
         pre_final_execution_summary: None,
         stream_tx: Some(stream_tx),
         streaming_tool_execution: None,
+    };
+    let step = execute_general_turn_step(request, Arc::new(provider))
+        .await
+        .expect("step should succeed");
+    let mut started = None;
+    let mut committed = None;
+    let mut text = String::new();
+    let mut completed = false;
+    while let Ok(event) = rx.try_recv() {
+        match event.payload {
+            AgentKernelEventPayload::AssistantTextStarted(data) => {
+                assert_eq!(data.round, Some(round));
+                started = Some(data.phase);
+            }
+            AgentKernelEventPayload::AssistantTextDelta(data) => text.push_str(&data.delta),
+            AgentKernelEventPayload::AssistantTextCompleted(_) => completed = true,
+            AgentKernelEventPayload::AssistantTextCommitted(data) => committed = Some(data.phase),
+            _ => {}
+        }
     }
+    assert_eq!(
+        started.expect("assistant text should start"),
+        expected_phase
+    );
+    assert_eq!(text, expected_text);
+    (step, committed, completed)
 }
 
 #[tokio::test]
@@ -691,133 +719,65 @@ async fn test_execute_step_streams_tool_preface_as_commentary() {
     let workspace_dir = test_workspace_dir();
     let file_path = workspace_dir.join("sample.txt");
     std::fs::write(&file_path, "streamed content").expect("sample file should exist");
-    let provider = Arc::new(read_tool_provider(&file_path.to_string_lossy()));
-    let (tx, mut rx) = mpsc::channel(16);
-
-    let step = execute_general_turn_step(
-        streaming_step_request(3, "streaming-tool-execution", "Read the sample file", tx),
-        provider,
+    let (step, committed, _) = assert_streamed_text(
+        read_tool_provider(&file_path.to_string_lossy()),
+        3,
+        "Read the sample file",
+        16,
+        AssistantTextPhase::Unknown,
+        "Inspecting a file.",
     )
-    .await
-    .expect("step should succeed");
-
-    assert!(matches!(
+    .await;
+    assert_eq!(
         step.disposition,
         GeneralTurnStepDisposition::ContinueWithTools
-    ));
+    );
     assert!(!step.final_answer_streamed);
-
-    let mut started_phase = None;
-    let mut committed_phase = None;
-    let mut text_delta = String::new();
-    while let Ok(event) = rx.try_recv() {
-        match event.payload {
-            AgentKernelEventPayload::AssistantTextStarted(data) => {
-                started_phase = Some(data.phase);
-                assert_eq!(data.round, Some(3));
-            }
-            AgentKernelEventPayload::AssistantTextDelta(data) => text_delta.push_str(&data.delta),
-            AgentKernelEventPayload::AssistantTextCommitted(data) => {
-                committed_phase = Some(data.phase);
-            }
-            _ => {}
-        }
-    }
-
-    assert_eq!(started_phase, Some(AssistantTextPhase::Unknown));
-    assert_eq!(committed_phase, Some(AssistantTextPhase::Commentary));
-    assert_eq!(text_delta, "Inspecting a file.");
+    assert_eq!(committed, Some(AssistantTextPhase::Commentary));
 }
 
 #[tokio::test]
 async fn test_execute_step_streams_direct_answer_as_final_answer_after_round_done() {
-    let provider = Arc::new(ScriptedModelBlockProvider::new(
+    let provider = ScriptedModelBlockProvider::new(
         "direct-streaming-answer",
         answer_events("Direct answer.", ModelOutputPhase::Unknown, None),
-    ));
-    let (tx, mut rx) = mpsc::channel(8);
-
-    let step = execute_general_turn_step(
-        streaming_step_request(4, "direct-streaming-answer", "Answer directly", tx),
+    );
+    let (step, committed, completed) = assert_streamed_text(
         provider,
+        4,
+        "Answer directly",
+        8,
+        AssistantTextPhase::Unknown,
+        "Direct answer.",
     )
-    .await
-    .expect("step should succeed");
-
-    assert!(matches!(
-        step.disposition,
-        GeneralTurnStepDisposition::FinalResponse
-    ));
+    .await;
+    assert_eq!(step.disposition, GeneralTurnStepDisposition::FinalResponse);
     assert!(step.final_answer_streamed);
-
-    let mut started_phase = None;
-    let mut committed_phase = None;
-    let mut text_delta = String::new();
-    let mut completed = false;
-    while let Ok(event) = rx.try_recv() {
-        match event.payload {
-            AgentKernelEventPayload::AssistantTextStarted(data) => {
-                started_phase = Some(data.phase);
-                assert_eq!(data.round, Some(4));
-            }
-            AgentKernelEventPayload::AssistantTextDelta(data) => text_delta.push_str(&data.delta),
-            AgentKernelEventPayload::AssistantTextCompleted(_) => completed = true,
-            AgentKernelEventPayload::AssistantTextCommitted(data) => {
-                committed_phase = Some(data.phase);
-            }
-            _ => {}
-        }
-    }
-
-    assert_eq!(started_phase, Some(AssistantTextPhase::Unknown));
-    assert_eq!(committed_phase, Some(AssistantTextPhase::FinalAnswer));
-    assert_eq!(text_delta, "Direct answer.");
+    assert_eq!(committed, Some(AssistantTextPhase::FinalAnswer));
     assert!(completed);
 }
 
 #[tokio::test]
 async fn test_execute_step_maps_provider_explicit_final_phase_to_final_answer() {
-    let provider = Arc::new(ScriptedModelBlockProvider::new(
+    let provider = ScriptedModelBlockProvider::new(
         "explicit-final-model-block",
         answer_events(
             "Explicit final.",
             ModelOutputPhase::FinalAnswer,
             Some("provider-final-1"),
         ),
-    ));
-    let (tx, mut rx) = mpsc::channel(8);
-
-    let step = execute_general_turn_step(
-        streaming_step_request(5, "explicit-final-model-block", "Answer directly", tx),
+    );
+    let (step, _, _) = assert_streamed_text(
         provider,
+        5,
+        "Answer directly",
+        8,
+        AssistantTextPhase::FinalAnswer,
+        "Explicit final.",
     )
-    .await
-    .expect("step should succeed");
-
-    assert!(matches!(
-        step.disposition,
-        GeneralTurnStepDisposition::FinalResponse
-    ));
+    .await;
+    assert_eq!(step.disposition, GeneralTurnStepDisposition::FinalResponse);
     assert!(step.final_answer_streamed);
-
-    let mut started_phase = None;
-    let mut text_delta = String::new();
-    let mut final_answer_started = false;
-    while let Ok(event) = rx.try_recv() {
-        match event.payload {
-            AgentKernelEventPayload::AssistantTextStarted(data) => {
-                started_phase = Some(data.phase);
-                assert_eq!(data.round, Some(5));
-                final_answer_started = true;
-            }
-            AgentKernelEventPayload::AssistantTextDelta(data) => text_delta.push_str(&data.delta),
-            _ => {}
-        }
-    }
-
-    assert_eq!(started_phase, Some(AssistantTextPhase::FinalAnswer));
-    assert_eq!(text_delta, "Explicit final.");
-    assert!(final_answer_started);
 }
 
 #[tokio::test]

@@ -1,6 +1,7 @@
 use super::*;
 use talos_llm_provider::test_support::{
-    collect_first_model_error, collect_model_events, spawn_sse_server, spawn_sse_server_chunks,
+    assert_block_completed, assert_invalid_sse_json, assert_text_delta, collect_first_model_error,
+    collect_model_events, spawn_sse_server, spawn_sse_server_chunks,
 };
 
 use talos_llm_provider::{
@@ -89,6 +90,13 @@ fn test_responses_url_appends_endpoint_to_base_url() {
     );
 }
 
+async fn model_stream(base_url: String) -> ModelBlockStream {
+    OpenAIProvider::new(OpenAIConfig::new("test-api-key").with_base_url(base_url))
+        .stream_model_blocks(ChatRequest::new_user("test", "gpt-test"))
+        .await
+        .expect("stream should start")
+}
+
 #[tokio::test]
 async fn test_stream_model_blocks_buffers_split_sse_lines() {
     let chunks = vec![
@@ -97,19 +105,9 @@ async fn test_stream_model_blocks_buffers_split_sse_lines() {
         "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n".to_string(),
     ];
     let base_url = spawn_sse_server_chunks(chunks).await;
-    let provider = OpenAIProvider::new(OpenAIConfig::new("test-api-key").with_base_url(base_url));
-    let stream = provider
-        .stream_model_blocks(ChatRequest::new_user("test", "gpt-test"))
-        .await
-        .expect("stream should start");
+    let events = collect_model_events(model_stream(base_url).await).await;
 
-    let events = collect_model_events(stream).await;
-
-    assert!(events.iter().any(|event| matches!(
-            event,
-            ModelBlockStreamEvent::BlockDelta { model_item_id, delta: ModelBlockDelta::AssistantText { delta } }
-                if model_item_id == "openai-response-0-text" && delta == "hello"
-        )));
+    assert_text_delta(&events, "openai-response-0-text", "hello");
 }
 
 #[tokio::test]
@@ -130,13 +128,7 @@ async fn test_stream_model_blocks_maps_responses_events() {
         )
         .to_string();
     let base_url = spawn_sse_server(body).await;
-    let provider = OpenAIProvider::new(OpenAIConfig::new("test-api-key").with_base_url(base_url));
-    let stream = provider
-        .stream_model_blocks(ChatRequest::new_user("test", "gpt-test"))
-        .await
-        .expect("stream should start");
-
-    let events = collect_model_events(stream).await;
+    let events = collect_model_events(model_stream(base_url).await).await;
 
     assert!(events.iter().any(|event| matches!(
         event,
@@ -158,11 +150,7 @@ async fn test_stream_model_blocks_maps_responses_events() {
                 && started.kind == ModelBlockKind::AssistantText
                 && started.output_phase == ModelOutputPhase::Commentary
     )));
-    assert!(events.iter().any(|event| matches!(
-            event,
-            ModelBlockStreamEvent::BlockDelta { model_item_id, delta: ModelBlockDelta::AssistantText { delta } }
-                if model_item_id == "openai-response-1-text" && delta == "working"
-        )));
+    assert_text_delta(&events, "openai-response-1-text", "working");
     assert!(events.iter().any(|event| matches!(
             event,
             ModelBlockStreamEvent::BlockStarted(started)
@@ -179,21 +167,13 @@ async fn test_stream_model_blocks_maps_responses_events() {
                 && started.kind == ModelBlockKind::AssistantText
                 && started.output_phase == ModelOutputPhase::FinalAnswer
     )));
-    assert!(events.iter().any(|event| matches!(
-            event,
-            ModelBlockStreamEvent::BlockDelta { model_item_id, delta: ModelBlockDelta::AssistantText { delta } }
-                if model_item_id == "openai-response-3-text" && delta == "hello"
-        )));
+    assert_text_delta(&events, "openai-response-3-text", "hello");
     assert!(events.iter().any(|event| matches!(
             event,
             ModelBlockStreamEvent::BlockDelta { model_item_id, delta: ModelBlockDelta::ToolArguments { delta } }
                 if model_item_id == "openai-response-2-tool" && delta == "{\"path\""
         )));
-    assert!(events.iter().any(|event| matches!(
-        event,
-        ModelBlockStreamEvent::BlockCompleted(completed)
-            if completed.model_item_id == "openai-response-2-tool"
-    )));
+    assert_block_completed(&events, "openai-response-2-tool");
     assert!(events.iter().any(|event| matches!(
         event,
         ModelBlockStreamEvent::ReasoningCompleted { output }
@@ -209,16 +189,7 @@ async fn test_stream_model_blocks_maps_responses_events() {
 
 #[tokio::test]
 async fn test_stream_model_blocks_fails_invalid_sse_json() {
-    let base_url = spawn_sse_server("data: {not-json}\n\n".to_string()).await;
-    let provider = OpenAIProvider::new(OpenAIConfig::new("test-api-key").with_base_url(base_url));
-    let stream = provider
-        .stream_model_blocks(ChatRequest::new_user("test", "gpt-test"))
-        .await
-        .expect("stream should start");
-
-    let err = collect_first_model_error(stream).await;
-
-    assert!(format!("{err}").contains("invalid SSE JSON"));
+    assert_invalid_sse_json(model_stream).await;
 }
 
 #[test]

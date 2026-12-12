@@ -6,7 +6,7 @@ use talos_agent_api::{
     AgentRunMetrics, AgentTurnRef,
 };
 
-pub(super) fn session() -> AgentSessionContext {
+pub fn session() -> AgentSessionContext {
     AgentSessionContext {
         definition: None,
         agent_id: "agent".into(),
@@ -19,7 +19,7 @@ pub(super) fn session() -> AgentSessionContext {
     }
 }
 
-pub(super) fn event(sequence: u64, payload: AgentEventPayload) -> AgentEvent {
+pub fn event(sequence: u64, payload: AgentEventPayload) -> AgentEvent {
     AgentEvent {
         identity: AgentTurnRef::new("session", "turn"),
         sequence,
@@ -28,7 +28,7 @@ pub(super) fn event(sequence: u64, payload: AgentEventPayload) -> AgentEvent {
     }
 }
 
-pub(super) fn command() -> AgentExecutionCommand {
+pub fn command() -> AgentExecutionCommand {
     AgentExecutionCommand::Input {
         params: Box::new(AgentInputParams {
             command: None,
@@ -47,7 +47,7 @@ pub(super) fn command() -> AgentExecutionCommand {
     }
 }
 
-pub(super) fn checkpoint(sequence: u64) -> AgentRunCheckpoint {
+pub fn checkpoint(sequence: u64) -> AgentRunCheckpoint {
     AgentRunCheckpoint {
         last_sequence: sequence,
         messages: vec![],
@@ -55,7 +55,7 @@ pub(super) fn checkpoint(sequence: u64) -> AgentRunCheckpoint {
     }
 }
 
-pub(super) fn history_supplement() -> (
+pub fn history_supplement() -> (
     talos_agent_api::trajectory::SessionHistorySupplement,
     talos_agent_api::trajectory::TrajectoryPayload,
 ) {

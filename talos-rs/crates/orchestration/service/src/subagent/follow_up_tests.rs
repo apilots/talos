@@ -62,5 +62,5 @@ async fn follow_up_rejects_a_running_child() {
         .unwrap_err();
 
     assert!(error.is_code(talos_error::ErrorCode::ActiveTurnRunning));
-    assert!(services.executor.requests.lock().unwrap().is_empty());
+    assert!(services.executor.stream_requests.lock().unwrap().is_empty());
 }

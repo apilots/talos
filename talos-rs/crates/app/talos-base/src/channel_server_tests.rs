@@ -10,7 +10,7 @@ use talos_agent_api::{
 use talos_service::TimelineSubscription;
 use talos_types::{StartTurnResponse, TurnCommandStatus};
 
-use crate::traits::{ChannelCapabilities, ChannelDefinition, DeliveryResult, OutboundAdapter};
+use talos_channel::{ChannelCapabilities, ChannelDefinition, DeliveryResult, OutboundAdapter};
 
 struct MockChannel {
     started_accounts: Mutex<Vec<String>>,
@@ -43,7 +43,7 @@ impl OutboundAdapter for MockOutboundAdapter {
     async fn send_media(
         &self,
         _ctx: &OutboundContext,
-        _media: crate::traits::MediaContent,
+        _media: talos_channel::MediaContent,
     ) -> TalosResult<DeliveryResult> {
         Ok(DeliveryResult {
             message_id: "media-1".to_string(),

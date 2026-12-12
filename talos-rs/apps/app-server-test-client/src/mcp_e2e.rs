@@ -1,4 +1,4 @@
-use crate::plugin_lifecycle::search_local_uninstalled_plugins;
+use crate::plugin_lifecycle;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -6,9 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{anyhow, Context, Result};
 use talos_sdk::{
     AgentEventPayload, AgentMessageBlockContent, AppServerClient, GatewayClient,
-    PluginDocumentMediaType, PluginDocumentRole, PluginInstallConflictPolicy, PluginInstallId,
-    PluginInstallRequest, PluginInstallTarget, PluginKind, PluginListRequest,
-    PluginListStatusFilter, PluginReadRequest, PluginStatus, PluginUninstallRequest, TimelineEvent,
+    PluginDocumentMediaType, PluginDocumentRole, PluginInstallId, PluginKind, PluginListRequest,
+    PluginListStatusFilter, TimelineEvent,
 };
 
 const SERVER_NAME: &str = "playwright";
@@ -37,13 +36,16 @@ pub(super) async fn mcp_e2e(client: &mut AppServerClient) -> Result<()> {
     .await
     .context("MCP connection did not become ready")??;
     playwright_mcp_tool_e2e(client).await?;
-    uninstall_mcp_plugin(client, install_id).await?;
+    eprintln!("mcp-e2e plugin uninstall");
+    if !plugin_lifecycle::uninstall(client, install_id).await? {
+        return Err(anyhow!("MCP plugin uninstall did not report success"));
+    }
     Ok(())
 }
 
 async fn plugin_lifecycle_e2e(client: &mut AppServerClient) -> Result<PluginInstallId> {
     eprintln!("mcp-e2e plugin source add");
-    let (source, plugins) = search_local_uninstalled_plugins(
+    let (source, plugins) = plugin_lifecycle::search_local_uninstalled_plugins(
         client,
         "mcp-e2e",
         plugin_marketplace_fixture_path()?,
@@ -87,12 +89,7 @@ async fn plugin_lifecycle_e2e(client: &mut AppServerClient) -> Result<PluginInst
     }
 
     eprintln!("mcp-e2e plugin read");
-    let read = client
-        .read_plugin(PluginReadRequest {
-            node_id: None,
-            plugin_id: plugin.id.clone(),
-        })
-        .await?;
+    let read = plugin_lifecycle::read(client, &plugin).await?;
     if read.plugin.metadata.name != SERVER_NAME {
         return Err(anyhow!(
             "plugin.read returned wrong plugin metadata: {:?}",
@@ -118,23 +115,11 @@ async fn plugin_lifecycle_e2e(client: &mut AppServerClient) -> Result<PluginInst
     }
 
     eprintln!("mcp-e2e plugin install");
-    let installed = client
-        .install_plugin(PluginInstallRequest {
-            node_id: None,
-            target: PluginInstallTarget::Plugin {
-                plugin_id: plugin.id.clone(),
-                expected_source_commit: plugin.source_commit.clone(),
-            },
-            enable: Some(true),
-            conflict_policy: PluginInstallConflictPolicy::Reject,
-        })
-        .await?;
-    if installed.install.kind != PluginKind::McpServer
-        || installed.install.content_digest.file_count == 0
-    {
+    let installed = plugin_lifecycle::install(client, &plugin).await?;
+    if installed.kind != PluginKind::McpServer || installed.content_digest.file_count == 0 {
         return Err(anyhow!(
             "installed MCP plugin returned wrong install record: {:?}",
-            installed.install
+            installed
         ));
     }
 
@@ -157,57 +142,15 @@ async fn plugin_lifecycle_e2e(client: &mut AppServerClient) -> Result<PluginInst
     }
 
     eprintln!("mcp-e2e plugin disable");
-    let disabled = client
-        .disable_plugin(talos_sdk::PluginDisableRequest {
-            node_id: None,
-            install_id: installed.install.id.clone(),
-        })
-        .await?;
-    if !matches!(
-        disabled.plugin.status,
-        PluginStatus::Installed { enabled: false, .. }
-    ) {
-        return Err(anyhow!(
-            "MCP plugin had wrong status after disable: {:?}",
-            disabled.plugin.status
-        ));
-    }
-
+    plugin_lifecycle::set_enabled(client, &installed, /* enabled */ false)
+        .await
+        .context("MCP plugin had wrong status after disable")?;
     eprintln!("mcp-e2e plugin enable");
-    let enabled = client
-        .enable_plugin(talos_sdk::PluginEnableRequest {
-            node_id: None,
-            install_id: installed.install.id.clone(),
-        })
-        .await?;
-    if !matches!(
-        enabled.plugin.status,
-        PluginStatus::Installed { enabled: true, .. }
-    ) {
-        return Err(anyhow!(
-            "MCP plugin had wrong status after enable: {:?}",
-            enabled.plugin.status
-        ));
-    }
+    plugin_lifecycle::set_enabled(client, &installed, /* enabled */ true)
+        .await
+        .context("MCP plugin had wrong status after enable")?;
 
-    Ok(installed.install.id)
-}
-
-async fn uninstall_mcp_plugin(
-    client: &mut AppServerClient,
-    install_id: PluginInstallId,
-) -> Result<()> {
-    eprintln!("mcp-e2e plugin uninstall");
-    let uninstalled = client
-        .uninstall_plugin(PluginUninstallRequest {
-            node_id: None,
-            install_id,
-        })
-        .await?;
-    if !uninstalled.uninstalled {
-        return Err(anyhow!("MCP plugin uninstall did not report success"));
-    }
-    Ok(())
+    Ok(installed.id)
 }
 
 async fn playwright_mcp_tool_e2e(client: &mut AppServerClient) -> Result<()> {

@@ -12,7 +12,8 @@
 - `crates/common/fs/`: bounded and safe filesystem operations.
 - `crates/common/knowledge-format/`: shared structured knowledge document format.
 - `crates/common/prompt/`: prompt and dynamic context construction.
-- `crates/common/types/`: shared domain and API objects.
+- `crates/common/types/`: shared domain and API objects, including Skill and tool prompt contracts.
+- `crates/common/agent-pb/`: generated protobuf messages and optional gRPC bindings.
 
 ## Infrastructure and capabilities
 
@@ -31,20 +32,20 @@
 - `crates/gateway/relay-server/`: optional, bounded personal-product HTTP transport over outbound WSS. Cloud products enter their Server services directly; the Relay retains no product database.
 - `crates/orchestration/router/` and `coordinator/`: Agent binding and dispatch.
 - `crates/orchestration/agent-api/`: public Agent messages, events and history contracts.
-- `crates/orchestration/agent-pb/`, `agent-protocol/`, and `agent-client/`: generated gRPC API,
-  shared Harness wire projection, and transport clients.
+- `crates/orchestration/agent-protocol/` and `agent-client/`: shared Harness wire projection and transport clients.
 - `crates/orchestration/agent/`: Provider SPI, Harness lifecycle and event consistency.
 - `crates/orchestration/run-control/`: cancellation and task cleanup primitives.
 - `crates/orchestration/agent-provider-kernel/`: the SPI-to-Kernel adaptation boundary.
 - `crates/orchestration/agent-kernel/`: private model-driven execution engine.
 - `crates/gateway/`: shared Gateway API, HTTP, JSON-RPC app-server, and protocol definitions.
+- `crates/gateway/sdk/`: Rust client for Gateway and App Server.
 
 ## Composition and entry points
 
-- `crates/app/talos-base/`: shared runtime composition for product binaries and embedded clients. `server` gates cloud authority/listeners; `relay` adds the Server relay, while `relay-client` composes personal outbound publishing. Personal entry points do not depend on Server implementation libraries.
+- `crates/app/talos-base/`: shared runtime composition for product binaries and embedded clients. `server` gates channel orchestration and cloud authority/listeners; `relay` adds the Server relay, while `relay-client` composes personal outbound publishing. Personal entry points do not depend on Server implementation libraries.
 - `crates/app/talos-worker/`: shared Agent execution composition for embedded and standalone hosts.
 - `crates/app/talos-upgrade/`: release upgrade capability.
-- `apps/sdk/` and `apps/sdk-embedded/`: protocol and in-process Rust SDKs.
+- `apps/sdk-embedded/`: in-process Rust SDK.
 - `apps/tui/`: the `talos` terminal product.
 - `bin/app-server/`: local JSON-RPC adapter binary.
 - `bin/talos-server/`: HTTP and Web UI server binary.

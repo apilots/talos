@@ -46,6 +46,7 @@ async fn commit(
     (run.events, run.settlement)
 }
 
+#[cfg(test)]
 impl crate::harness::Harness<FakeProvider> {
     /// Exercise the direct Harness path, including cases that never enter a Provider.
     pub async fn begin_turn(

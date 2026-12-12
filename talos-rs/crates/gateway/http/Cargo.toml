@@ -47,7 +47,7 @@ sqlx = { workspace = true }
 talos-coordinator = { path = "../../orchestration/coordinator" }
 talos-memory = { workspace = true }
 talos-plugin = { workspace = true }
-talos-store = { workspace = true }
+talos-store = { workspace = true, features = ["test-support"] }
 talos-storage = { workspace = true }
 tempfile = "3"
 

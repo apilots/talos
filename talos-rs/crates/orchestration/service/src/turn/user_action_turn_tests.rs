@@ -27,16 +27,7 @@ async fn waiting_input_replays_the_committed_response_without_claiming_twice() {
         client_request_id: Some("action-request-1".to_string()),
     };
 
-    let first = service
-        .submit_turn_input(test_session(), request.clone())
-        .await
-        .unwrap();
-    let replay = service
-        .submit_turn_input(test_session(), request)
-        .await
-        .unwrap();
-
-    assert_eq!(replay, first);
+    assert_input_replay(&service, request).await;
     assert_eq!(agent_execution.stream_requests.lock().unwrap().len(), 1);
 }
 
@@ -83,10 +74,11 @@ async fn dynamic_tool_response_resumes_without_product_continuation_state() {
     wait_for_canonical_terminal(store.as_ref()).await;
 
     let request = agent_execution
-        .stream_request
+        .stream_requests
         .lock()
         .unwrap()
-        .clone()
+        .last()
+        .cloned()
         .expect("resume request should be captured");
     assert_eq!(
         (
@@ -203,7 +195,7 @@ async fn stale_user_action_response_cannot_reopen_a_terminal_turn() {
         .expect_err("terminal Turn must reject a new action response");
 
     assert!(error.is_code(talos_error::ErrorCode::Conflict));
-    assert!(agent_execution.stream_request.lock().unwrap().is_none());
+    assert!(agent_execution.stream_requests.lock().unwrap().is_empty());
 }
 
 async fn settle_pending_turn(store: &DatabaseSessionStore) {

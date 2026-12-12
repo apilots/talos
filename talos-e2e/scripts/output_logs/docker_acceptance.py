@@ -4,7 +4,6 @@ Auth and model replies reuse the existing secretless protocol fixture. Tools,
 transport, event persistence, process termination, and filesystem I/O are real.
 """
 import hashlib
-import io
 import json
 import os
 from pathlib import Path
@@ -48,14 +47,9 @@ def tool_values(value):
 
 
 class Model(base.Fixture):
-    def do_POST(self):
-        if self.path != '/v1/chat/completions':
-            return super().do_POST()
-        raw = self.rfile.read(int(self.headers['Content-Length']))
-        request = json.loads(raw)
+    def chat_completion(self, request):
         if not request.get('tools'):
-            self.rfile = io.BytesIO(raw)
-            return super().do_POST()
+            return super().chat_completion(request)
         messages = request['messages']
         last = max(i for i, message in enumerate(messages) if message['role'] == 'user')
         text = messages[last]['content']
@@ -79,20 +73,9 @@ class Model(base.Fixture):
             if name is None:
                 name = next(name for name in names if name.lower() == 'toolsearch')
                 args, call_id = {'query': task['tool'], 'limit': 5}, 'discover_' + uuid.uuid4().hex
-            delta = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': call_id, 'type': 'function',
-                'function': {'name': name, 'arguments': json.dumps(args)}}]}
+            delta = base.tool_call(call_id, name, args)
             finish = 'tool_calls'
-        self.send_response(200)
-        self.send_header('Content-Type', 'text/event-stream')
-        self.send_header('Connection', 'close')
-        self.end_headers()
-        for part in (delta, {}):
-            value = {'id': 'output_log_fixture', 'object': 'chat.completion.chunk', 'created': int(time.time()),
-                'model': base.MODEL['id'], 'choices': [{'index': 0, 'delta': part, 'finish_reason': finish if not part else None}]}
-            self.wfile.write(('data: ' + json.dumps(value) + '\n\n').encode())
-        self.wfile.write(b'data: [DONE]\n\n')
-        self.wfile.flush()
-        self.close_connection = True
+        self.stream_completion('output_log_fixture', [delta], finish)
 
 
 class Acceptance:
@@ -222,25 +205,12 @@ walk(root)
 
     def turn(self, tool, args, session=None, wait=True, allow_error=False):
         session = session or 'sess_output_logs_' + uuid.uuid4().hex
-        ack = base.data(base.http(self.url + '/v1/turns/start', {'sessionId': session, 'nodeId': self.node,
-            'userPermissionMode': 'fullAccess', 'modelSelection': {'modelRef': {'provider': base.MODEL_PROVIDER, 'id': base.MODEL['id']}, 'reasoningEffort': None},
-            'input': {'content': [{'type': 'text', 'text': 'OUTPUT_LOG_TASK=' + json.dumps({'tool': tool, 'args': args})}]}}))
+        text = 'OUTPUT_LOG_TASK=' + json.dumps({'tool': tool, 'args': args})
+        payload = base.tool_turn(session, self.node, [{'type': 'text', 'text': text}])
+        ack = base.data(base.http(self.url + '/v1/turns/start', payload))
         if not wait:
             return session, ack
-        request = base.urllib.request.Request(self.url + f'/v1/sessions/{session}/events?limit=10000&turn_id=' + ack['turnId'],
-            headers={'Authorization': 'Bearer ' + base.TOKEN})
-        events = []
-        with base.urllib.request.urlopen(request, timeout=100) as response:
-            for line in response:
-                if not line.startswith(b'data: '):
-                    continue
-                record = json.loads(line[6:])
-                if record.get('event', {}).get('type') != 'agent':
-                    continue
-                event = record['event']['data']
-                events.append(event)
-                if event['payload']['type'] in ('turnCompleted', 'turnFailed', 'turnCancelled'):
-                    break
+        events = base.turn_events(self.url, session, ack['turnId'], timeout=100)
         (REPORT / (ack['turnId'] + '-events.json')).write_text(json.dumps(events))
         base.require(events and events[-1]['payload']['type'] == 'turnCompleted', 'Remote Turn failed: ' + str(events[-1] if events else ack))
         base.require('OUTPUT_LOG_ACCEPTANCE_OK' in json.dumps(events), 'Controlled model did not observe tool reply')

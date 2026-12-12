@@ -82,14 +82,7 @@ pub struct CompactPromptCursor {
     pub covers_until_seq: u64,
 }
 
-/// Prompt build phase.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum PromptPhase {
-    Planning,
-    #[default]
-    Execution,
-}
+pub use talos_types::tool_prompt::ToolSelectionPhase as PromptPhase;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]

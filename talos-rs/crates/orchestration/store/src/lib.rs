@@ -15,5 +15,5 @@ pub use sqlite_helpers::{in_memory_storage, in_memory_storage_with_max_connectio
 
 #[cfg(test)]
 extern crate self as talos_store;
-#[cfg(test)]
-mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;

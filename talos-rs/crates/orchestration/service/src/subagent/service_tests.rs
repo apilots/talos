@@ -1,20 +1,19 @@
-use std::sync::{Arc, Mutex};
+use crate::test_support::recording_provider::{
+    RecordingAgentCoordinator, RecordingAgentExecution, RecordingProvider,
+};
+use std::sync::Arc;
 
 use crate::test_support::{canonical_completed_message_events, canonical_user_admission};
 use crate::SessionMessageQueueService;
-use async_trait::async_trait;
-use talos_agent::{
-    AgentAdmission, AgentContext, AgentInputParams, AgentInterruptParams, AgentRunExecution,
-    AgentRunParams, AgentSessionContext,
-};
+use talos_agent::AgentRunParams;
 use talos_agent_api::{
     AgentAssistantText, AgentAssistantTextPhase, AgentEvent as CanonicalAgentEvent,
-    AgentEventPayload as CanonicalAgentEventPayload, AgentInterruptOutcome, AgentMessage,
-    AgentMessageBlock, AgentMessageBlockContent, AgentMessageBlockStatus, AgentMessageRole,
-    AgentMessageStatus, AgentRunMetrics, AgentStopReason, AgentTurnCompleted,
+    AgentEventPayload as CanonicalAgentEventPayload, AgentMessage, AgentMessageBlock,
+    AgentMessageBlockContent, AgentMessageBlockStatus, AgentMessageRole, AgentMessageStatus,
+    AgentRunMetrics, AgentStopReason, AgentTurnCompleted,
 };
-use talos_coordinator::{AgentCoordinator, AgentSelectionParams};
-use talos_error::{TalosError, TalosResult};
+use talos_coordinator::AgentCoordinator;
+use talos_error::TalosError;
 use talos_store::profile::{DatabaseProfileStore, ProfileStore};
 use talos_store::project::StorageProjectStore;
 use talos_store::session::{
@@ -36,50 +35,6 @@ use crate::TimelineEventService;
 #[path = "list_tests.rs"]
 mod list_tests;
 
-#[derive(Clone)]
-struct RecordedTurn {
-    context: AgentContext,
-    input: AgentMessage,
-}
-
-#[derive(Clone, Default)]
-struct RecordingAgentExecution {
-    requests: Arc<Mutex<Vec<RecordedTurn>>>,
-    inputs: Arc<Mutex<Vec<AgentInputParams>>>,
-    input_error: Arc<Mutex<Option<TalosError>>>,
-    hold_running_turn: Arc<Mutex<bool>>,
-}
-
-impl RecordingAgentExecution {
-    async fn recorded_turns(&self, count: usize) -> Vec<RecordedTurn> {
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            loop {
-                let requests = self.requests.lock().unwrap().clone();
-                if requests.len() >= count {
-                    return requests;
-                }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("Provider must receive admitted Turns")
-    }
-
-    async fn recorded_inputs(&self, count: usize) -> Vec<AgentInputParams> {
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            loop {
-                let inputs = self.inputs.lock().unwrap().clone();
-                if inputs.len() >= count {
-                    return inputs;
-                }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("Provider must receive admitted input")
-    }
-}
-
 #[path = "authorization_tests.rs"]
 mod authorization_tests;
 #[path = "follow_up_tests.rs"]
@@ -90,149 +45,6 @@ mod interrupt_tests;
 mod message_tests;
 #[path = "wait_tests.rs"]
 mod wait_tests;
-
-static RECORDING_CAPABILITIES: talos_agent::AgentCapabilities = talos_agent::AgentCapabilities {
-    rich_input: Vec::new(),
-    dynamic_input: true,
-    user_actions: Vec::new(),
-    durable_continuation: true,
-    context_compaction: false,
-};
-
-struct RecordingAgentSession {
-    execution: RecordingAgentExecution,
-}
-
-impl talos_agent::AgentProvider for RecordingAgentExecution {
-    type Session = RecordingAgentSession;
-
-    fn capabilities(&self) -> &talos_agent::AgentCapabilities {
-        &RECORDING_CAPABILITIES
-    }
-
-    async fn session(
-        &self,
-        _context: AgentSessionContext,
-        _control: talos_agent::AgentOperationControl,
-    ) -> TalosResult<Self::Session> {
-        Ok(RecordingAgentSession {
-            execution: self.clone(),
-        })
-    }
-
-    async fn shutdown(&self, _control: talos_agent::AgentOperationControl) -> TalosResult<()> {
-        Ok(())
-    }
-}
-
-impl talos_agent::AgentSession for RecordingAgentSession {
-    async fn turn(
-        &self,
-        mut turn: talos_agent::SessionTurnParams,
-    ) -> TalosResult<talos_agent::SessionTurnResult> {
-        let hold_running_turn = *self.execution.hold_running_turn.lock().unwrap();
-        self.execution.requests.lock().unwrap().push(RecordedTurn {
-            context: turn.context.clone(),
-            input: turn.initial_input.clone(),
-        });
-        let message = turn.events.start_message(AgentMessageRole::Agent).await?;
-        let block = turn
-            .events
-            .start_block(
-                &message,
-                AgentMessageBlockContent::AssistantText(AgentAssistantText {
-                    phase: AgentAssistantTextPhase::FinalAnswer,
-                    text: "AGENT_CHILD_OK".to_string(),
-                }),
-            )
-            .await?;
-        turn.events
-            .complete_block(&block, AgentMessageBlockStatus::Completed)
-            .await?;
-        turn.events
-            .complete_message(&message, AgentMessageStatus::Completed)
-            .await?;
-        if hold_running_turn {
-            let cancellation = turn.control.cancellation();
-            loop {
-                tokio::select! {
-                    _ = cancellation.requested() => break,
-                    delivery = turn.input.receive() => {
-                        let Some(delivery) = delivery else { break; };
-                        self.execution.inputs.lock().unwrap().push(AgentInputParams {
-                            command: None,
-                            agent_id: turn.context.session.agent_id.clone(),
-                            identity: turn.context.identity(),
-                            input: delivery.input().clone(),
-                        });
-                        let error = self.execution.input_error.lock().unwrap().take();
-                        if let Some(error) = error { delivery.reject(error); } else { delivery.accept(); }
-                    }
-                }
-            }
-        }
-        Ok(talos_agent::SessionTurnResult::Completed {
-            stop_reason: AgentStopReason::EndTurn,
-        })
-    }
-
-    async fn compact(
-        &self,
-        _params: talos_agent::SessionCompactionParams,
-    ) -> TalosResult<talos_agent::SessionCompactionResult> {
-        unreachable!("Subagent tests do not compact Provider context")
-    }
-
-    async fn clear(&self, _control: talos_agent::AgentOperationControl) -> TalosResult<()> {
-        Ok(())
-    }
-    async fn close(&self, _control: talos_agent::AgentOperationControl) -> TalosResult<()> {
-        Ok(())
-    }
-}
-
-struct RecordingAgentCoordinator;
-
-#[async_trait]
-impl AgentCoordinator for RecordingAgentCoordinator {
-    async fn resolve_agent(&self, _params: AgentSelectionParams) -> TalosResult<String> {
-        Ok("default".to_string())
-    }
-    async fn select_execution_node(
-        &self,
-        _agent_id: &str,
-        _user_id: &str,
-        preferred_node_id: Option<&str>,
-    ) -> TalosResult<String> {
-        Ok(preferred_node_id.unwrap_or("embedded").to_string())
-    }
-    async fn start(&self, _params: AgentRunParams) -> TalosResult<AgentRunExecution> {
-        unreachable!("Harness owns execution")
-    }
-    async fn submit_input(&self, _params: AgentInputParams) -> TalosResult<AgentAdmission> {
-        unreachable!("Harness owns input")
-    }
-    async fn interrupt(&self, _params: AgentInterruptParams) -> TalosResult<AgentInterruptOutcome> {
-        unreachable!("Harness owns cancellation")
-    }
-    async fn compact_session(&self, _params: AgentContext) -> TalosResult<AgentRunExecution> {
-        unreachable!("Harness owns compaction")
-    }
-    async fn clear_session(
-        &self,
-        _params: AgentSessionContext,
-        _expected: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        unreachable!("Harness owns clearing")
-    }
-    async fn close_session(
-        &self,
-        _params: AgentSessionContext,
-        _expected: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        unreachable!("Harness owns closing")
-    }
-}
 
 struct TestServices {
     subagents: SubagentService,
@@ -273,7 +85,7 @@ async fn test_services_with_config(config: TalosConfig) -> TestServices {
     let coordinator: Arc<dyn AgentCoordinator> = Arc::new(RecordingAgentCoordinator);
     let (coordinator, journal) = crate::test_worker::durable_with_provider(
         crate::test_support::with_environment(coordinator, config.clone()).await,
-        executor.as_ref().clone(),
+        RecordingProvider::subagent(executor.clone()),
     )
     .await;
     let sessions = Arc::new(SessionService::new(
@@ -699,7 +511,7 @@ async fn spawn_creates_bound_child_and_initial_turn() {
             Some("Review the patch"),
             AgentTurnRef {
                 session_id: record.id.clone(),
-                turn_id: services.executor.requests.lock().unwrap()[0]
+                turn_id: services.executor.stream_requests.lock().unwrap()[0]
                     .context
                     .turn_id
                     .clone(),
@@ -737,7 +549,7 @@ async fn spawn_rejects_a_caller_agent_that_does_not_own_the_parent_session() {
         .unwrap_err();
 
     assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
-    assert!(services.executor.requests.lock().unwrap().is_empty());
+    assert!(services.executor.stream_requests.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -767,7 +579,7 @@ async fn spawn_rejects_inactive_or_child_parent() {
         .unwrap_err();
 
     assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
-    assert!(services.executor.requests.lock().unwrap().is_empty());
+    assert!(services.executor.stream_requests.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

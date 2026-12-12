@@ -2,25 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn test_get_active_turn_handler_returns_active_state() {
-    let event_store = Arc::new(RecordingAgentExecutionStore::default());
-    event_store.append_event(talos_agent_api::AgentEvent {
-        identity: AgentTurnRef::new("mock-session", "turn-1"),
-        sequence: 1,
-        occurred_at: 123,
-        payload: talos_agent_api::AgentEventPayload::TurnStarted(
-            talos_agent_api::AgentTurnStarted {},
-        ),
-    });
-    event_store.set_active_turn(AgentActiveTurnRecord {
-        identity: AgentTurnRef::new("mock-session", "turn-1"),
-        initial_message_id: Some("msg-1".to_string()),
-        state: ActiveTurnState::Running,
-        cancellation_requested: false,
-        last_event_seq: 1,
-        current_action_id: None,
-        updated_at: 123,
-    });
-    let state = test_state_with_event_store(false, event_store).await;
+    let state = state_with_events(vec![events::turn_started("turn-1")]).await;
     let payload: Value = shared_get(
         &state,
         "/v1/sessions/mock-session/active-turn",
@@ -42,39 +24,21 @@ async fn test_get_active_turn_handler_returns_active_state() {
 
 #[tokio::test]
 async fn test_get_active_turn_handler_returns_waiting_state_without_a_second_action_dto() {
-    let event_store = Arc::new(RecordingAgentExecutionStore::default());
-    for (sequence, payload) in [
-        (
-            1,
-            talos_agent_api::AgentEventPayload::TurnStarted(talos_agent_api::AgentTurnStarted {}),
-        ),
-        (
-            2,
-            talos_agent_api::AgentEventPayload::WaitingForInput(
+    let state = state_with_events(vec![
+        events::turn_started("turn-dynamic"),
+        CanonicalAgentEvent {
+            identity: AgentTurnRef::new("mock-session", "turn-dynamic"),
+            sequence: 2,
+            occurred_at: 125,
+            payload: CanonicalAgentEventPayload::WaitingForInput(
                 talos_agent_api::AgentPendingInput::Message {
                     action_id: "action-dynamic".into(),
                     prompt: "Continue?".into(),
                 },
             ),
-        ),
-    ] {
-        event_store.append_event(talos_agent_api::AgentEvent {
-            identity: AgentTurnRef::new("mock-session", "turn-dynamic"),
-            sequence,
-            occurred_at: 125,
-            payload,
-        });
-    }
-    event_store.set_active_turn(AgentActiveTurnRecord {
-        identity: AgentTurnRef::new("mock-session", "turn-dynamic"),
-        initial_message_id: Some("msg-dynamic".to_string()),
-        state: ActiveTurnState::WaitingForInput,
-        cancellation_requested: false,
-        last_event_seq: 2,
-        current_action_id: Some("action-dynamic".to_string()),
-        updated_at: 125,
-    });
-    let state = test_state_with_event_store(false, event_store).await;
+        },
+    ])
+    .await;
     let payload: Value = shared_get(
         &state,
         "/v1/sessions/mock-session/active-turn",
@@ -94,21 +58,11 @@ async fn test_get_active_turn_handler_returns_waiting_state_without_a_second_act
 
 #[tokio::test]
 async fn test_interrupt_turn_handler_returns_success() {
-    let execution_store = test_agent_execution_store().await;
-    let project_store = StorageProjectStore::new(talos_store::in_memory_storage().await.unwrap())
-        .await
-        .unwrap();
     let started = Arc::new(tokio::sync::Notify::new());
-    let state = build_test_state_with_stores(
-        TestStateConfig {
-            event_store: execution_store.clone(),
-            held_turn: Some(started.clone()),
-            ..Default::default()
-        },
-        execution_store.clone(),
-        Arc::new(project_store),
-        Some(execution_store.clone()),
-    )
+    let (state, execution_store) = state_with_store(TestStateConfig {
+        held_turn: Some(started.clone()),
+        ..Default::default()
+    })
     .await;
     let app = test_router(state);
     let response = post_json(

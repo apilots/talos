@@ -82,7 +82,7 @@ class Cluster:
         self.cert = self.root / 'tls.crt'
         self.key = self.root / 'tls.key'
         create_test_server_certificate(self.cert, self.key, "127.0.0.1", certificate_san)
-        proto = ROOT / 'talos-rs/crates/orchestration/agent-pb/proto'
+        proto = ROOT / 'talos-rs/crates/common/agent-pb/proto'
         descriptor = self.root / 'agent.pb'
         subprocess.run(['protoc', f'-I{proto}', '--include_imports', f'--descriptor_set_out={descriptor}',
                         'node.proto', 'harness.proto', 'resources.proto'], check=True)

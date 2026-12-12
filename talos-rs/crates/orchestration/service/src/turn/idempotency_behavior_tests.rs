@@ -32,5 +32,5 @@ async fn concurrent_idempotent_submission_does_not_start_a_second_execution() {
         .expect_err("concurrent idempotent submission should report a conflict");
 
     assert!(error.is_code(talos_error::ErrorCode::Conflict));
-    assert!(agent_execution.stream_request.lock().unwrap().is_none());
+    assert!(agent_execution.stream_requests.lock().unwrap().is_empty());
 }

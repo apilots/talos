@@ -1,3 +1,4 @@
+use super::mcp_tests::{disable, enable, inspect};
 use super::*;
 use serde_json::json;
 use std::fs;
@@ -48,7 +49,9 @@ async fn manual_http_credentials_are_private_replaceable_and_bound_to_their_owne
         build_application_runtime_with_migration_dir(config.clone(), &test_migrations_dir())
             .await
             .unwrap();
-    let plugins = &runtime.worker.as_ref().unwrap().plugin_manager();
+    let worker = runtime.worker.as_ref().unwrap();
+    let plugins = worker.plugin_manager();
+    let registry = worker.tool_registry();
     for invalid in [
         json!({"mcpServers": {"one": {"command": "npx"}, "two": {"command": "npx"}}}),
         json!({"name": "old", "type": "sse", "url": url}),
@@ -187,20 +190,11 @@ async fn manual_http_credentials_are_private_replaceable_and_bound_to_their_owne
     })
     .await
     .unwrap();
-    assert!(!runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .tool_registry()
-        .is_tool_available("mcp__duplicate_headers__inspect"));
+    assert!(!registry.is_tool_available("mcp__duplicate_headers__inspect"));
     let normal_owner = McpDefinitionRef::Plugin {
         install_id: normal_headers.install.id.clone(),
     };
-    runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .plugin_manager()
+    plugins
         .update_mcp_credentials(McpCredentialsUpdateRequest {
             node_id: None,
             server: normal_owner.clone(),
@@ -251,22 +245,7 @@ async fn manual_http_credentials_are_private_replaceable_and_bound_to_their_owne
     ));
     for server in ["normal_headers", "private_http"] {
         super::mcp_tests::available(&runtime, server).await;
-        let invocation = runtime
-            .worker
-            .as_ref()
-            .unwrap()
-            .tool_registry()
-            .build_function_invocation("call", format!("mcp__{server}__inspect"), json!({}))
-            .unwrap();
-        runtime
-            .worker
-            .as_ref()
-            .unwrap()
-            .tool_registry()
-            .execute_invocation_unchecked_with_context(
-                invocation,
-                talos_tools::ToolContext::new("credentials", "user"),
-            )
+        inspect(&registry, server, "call", "credentials")
             .await
             .unwrap();
     }
@@ -274,32 +253,16 @@ async fn manual_http_credentials_are_private_replaceable_and_bound_to_their_owne
         fs::read_to_string(workspace.join("called")).unwrap(),
         "bearer"
     );
-    plugins
-        .disable(PluginDisableRequest {
-            node_id: None,
-            install_id: imported.install.id.clone(),
-        })
-        .await
-        .unwrap();
+    disable(&plugins, &imported.install.id).await;
     plugins.recover_credentials();
     assert!(
         credential_file.exists(),
         "disabled installations retain their credentials"
     );
-    plugins
-        .enable(PluginEnableRequest {
-            node_id: None,
-            install_id: imported.install.id.clone(),
-        })
-        .await
-        .unwrap();
+    enable(&plugins, &imported.install.id).await;
     super::mcp_tests::available(&runtime, "private_http").await;
     fs::write(workspace.join("expected"), "replacement-private-value").unwrap();
-    runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .plugin_manager()
+    plugins
         .update_mcp_credentials(McpCredentialsUpdateRequest {
             node_id: None,
             server: owner.clone(),
@@ -379,11 +342,7 @@ async fn manual_http_credentials_are_private_replaceable_and_bound_to_their_owne
     assert!(!serde_json::to_string(&updated)
         .unwrap()
         .contains("replacement-private-value"));
-    runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .plugin_manager()
+    plugins
         .update_mcp_credentials(McpCredentialsUpdateRequest {
             node_id: None,
             server: owner.clone(),
@@ -391,12 +350,7 @@ async fn manual_http_credentials_are_private_replaceable_and_bound_to_their_owne
         })
         .await
         .unwrap();
-    assert!(!runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .tool_registry()
-        .is_tool_available("mcp__private_http__inspect"));
+    assert!(!registry.is_tool_available("mcp__private_http__inspect"));
     assert!(matches!(
         plugins
             .read_mcp_authentication(McpAuthenticationReadRequest {

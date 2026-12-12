@@ -46,6 +46,7 @@ def scenario_task(category: str, target: str, root: Path = ROOT) -> dict:
 
 def family(path: str) -> str:
     for prefix, name in (('talos-rs/apps/sdk', 'sdk'),
+                         ('talos-rs/crates/gateway/sdk', 'sdk'),
                          ('talos-rs/crates/orchestration/agent-client', 'client'),
                          ('talos-rs/crates/action/skills', 'skills'),
                          ('talos-rs/crates/action/mcp', 'mcp'),

@@ -18,7 +18,7 @@ use crate::types::{DmPolicy, GroupPolicy, MediaType};
 use super::handler::TelegramMessageHandler;
 use super::outbound::TelegramOutboundAdapter;
 use super::streaming::TelegramStreamingAdapter;
-use super::webhook::{TelegramWebhookHandler, WebhookManager};
+use super::webhook::WebhookManager;
 
 pub struct TelegramChannel {
     definition: ChannelDefinition,
@@ -228,7 +228,7 @@ pub struct TelegramBotInstance {
     #[allow(dead_code)]
     pub account_id: String,
     pub abort_signal: tokio_util::sync::CancellationToken,
-    pub webhook_handler: Option<TelegramWebhookHandler>,
+    pub webhook_handler: Option<TelegramMessageHandler>,
 }
 
 impl TelegramBotInstance {
@@ -237,18 +237,13 @@ impl TelegramBotInstance {
         let account_id = config.id.clone();
         let mode = config.mode;
 
+        let handler = TelegramMessageHandler::new(config, ctx);
         let webhook_handler = match mode {
             Mode::Polling => {
-                let handler = TelegramMessageHandler::new(config, ctx);
-                tokio::spawn(async move {
-                    handler.run().await;
-                });
+                tokio::spawn(handler.run());
                 None
             }
-            Mode::Webhook => {
-                let handler = TelegramWebhookHandler::new(config, ctx);
-                Some(handler)
-            }
+            Mode::Webhook => Some(handler),
         };
 
         Ok(Self {

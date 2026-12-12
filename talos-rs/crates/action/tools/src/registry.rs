@@ -37,24 +37,10 @@ mod catalog;
 mod grep_recovery;
 mod output_limits;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ToolPromptEntry {
-    pub name: String,
-    pub description: String,
-}
+use talos_types::tool_prompt::{ToolPromptCatalog, ToolPromptEntry, ToolPromptProvider};
 
-pub trait ToolDefinitionProvider: Send + Sync {
+pub trait ToolDefinitionProvider: ToolPromptProvider {
     fn get_tool_definitions(&self) -> Vec<ToolDefinition>;
-
-    fn get_tool_prompt_entries(&self) -> Vec<ToolPromptEntry> {
-        self.get_tool_definitions()
-            .into_iter()
-            .map(|definition| ToolPromptEntry {
-                name: definition.name,
-                description: definition.description,
-            })
-            .collect()
-    }
 
     fn get_tool_selection(&self, _request: &ToolSelectionRequest) -> ToolSelection {
         let definitions = self.get_tool_definitions();
@@ -79,20 +65,6 @@ pub trait ToolDefinitionProvider: Send + Sync {
         request: &ToolSelectionRequest,
     ) -> Vec<ToolDefinition> {
         self.get_tool_selection(request).model_definitions()
-    }
-
-    fn get_tool_prompt_entries_for_request(
-        &self,
-        request: &ToolSelectionRequest,
-    ) -> Vec<ToolPromptEntry> {
-        self.get_tool_selection(request)
-            .visible_specs()
-            .into_iter()
-            .map(|spec| ToolPromptEntry {
-                name: spec.definition.name.clone(),
-                description: spec.definition.description.clone(),
-            })
-            .collect()
     }
 }
 
@@ -769,48 +741,22 @@ impl ToolDefinitionProvider for ToolRegistry {
         ToolRegistry::get_tool_definitions(self)
     }
 
-    fn get_tool_prompt_entries(&self) -> Vec<ToolPromptEntry> {
-        self.tool_catalog()
-            .specs()
-            .iter()
-            .filter(|spec| spec.is_visible_to_model())
-            .map(|spec| {
-                let name = if spec.user_facing_name == spec.definition.name {
-                    spec.definition.name.clone()
-                } else {
-                    format!("{} ({})", spec.user_facing_name, spec.definition.name)
-                };
-                ToolPromptEntry {
-                    name,
-                    description: spec.definition.description.clone(),
-                }
-            })
-            .collect()
-    }
-
     fn get_tool_selection(&self, request: &ToolSelectionRequest) -> ToolSelection {
         ToolRegistry::select_tools(self, request)
     }
+}
 
-    fn get_tool_definitions_for_request(
-        &self,
-        request: &ToolSelectionRequest,
-    ) -> Vec<ToolDefinition> {
-        self.select_tools(request).model_definitions()
-    }
-
-    fn get_tool_prompt_entries_for_request(
-        &self,
-        request: &ToolSelectionRequest,
-    ) -> Vec<ToolPromptEntry> {
-        self.select_tools(request)
-            .visible_specs()
-            .into_iter()
-            .map(|spec| ToolPromptEntry {
-                name: spec.definition.name.clone(),
-                description: spec.definition.description.clone(),
-            })
-            .collect()
+impl ToolPromptProvider for ToolRegistry {
+    fn prompt_tools(&self, request: &ToolSelectionRequest) -> ToolPromptCatalog {
+        let selection = self.select_tools(request);
+        let entry = |spec: &RegisteredToolSpec| ToolPromptEntry {
+            name: spec.definition.name.clone(),
+            description: spec.definition.description.clone(),
+        };
+        ToolPromptCatalog {
+            active: selection.visible_specs().into_iter().map(entry).collect(),
+            deferred: selection.deferred_specs().iter().map(entry).collect(),
+        }
     }
 }
 

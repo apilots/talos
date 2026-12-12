@@ -116,21 +116,37 @@ async fn explicit_compaction_returns_original_failure_after_durable_settlement()
 
 #[tokio::test]
 async fn explicit_compaction_records_maintenance_usage_and_preserves_measured_context() {
+    assert_compaction_usage(
+        Some(TokenUsage {
+            input_tokens: 10,
+            output_tokens: 4,
+            total_tokens: 14,
+            ..TokenUsage::default()
+        }),
+        (13, 6, 19),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn compaction_usage_preserves_the_measured_context_snapshot() {
+    assert_compaction_usage(None, (3, 2, 5)).await;
+}
+
+async fn assert_compaction_usage(
+    initial: Option<TokenUsage>,
+    (input_tokens, output_tokens, total_tokens): (u32, u32, u32),
+) {
     let compaction_usage = TokenUsage {
         input_tokens: 3,
         output_tokens: 2,
         total_tokens: 5,
         ..TokenUsage::default()
     };
-    let coordinator = Arc::new(TestAgentCoordinator {});
-    let (service, store) = test_application_with_coordinator(
-        TestAgentExecution::fixture(TestAgentExecutionMode::Compaction {
-            usage: compaction_usage.clone(),
-            error: None,
-        }),
-        coordinator,
-        configured_test_config(),
-    )
+    let (service, store) = test_application_mode(TestAgentExecutionMode::Compaction {
+        usage: compaction_usage.clone(),
+        error: None,
+    })
     .await;
     let actor = Actor::regular("member-user");
     let session_id = "session-compact-usage";
@@ -141,19 +157,16 @@ async fn explicit_compaction_records_maintenance_usage_and_preserves_measured_co
         .unwrap();
 
     let measured_context = talos_types::ContextUsage::new(20, 100, 80, 1).unwrap();
-    store
-        .accumulate_session_usage(AccumulateSessionUsageParams {
-            session_id: session_id.to_string(),
-            tokens: TokenUsage {
-                input_tokens: 10,
-                output_tokens: 4,
-                total_tokens: 14,
-                ..TokenUsage::default()
-            },
-            last_activity: 1,
-        })
-        .await
-        .unwrap();
+    if let Some(tokens) = initial {
+        store
+            .accumulate_session_usage(AccumulateSessionUsageParams {
+                session_id: session_id.to_string(),
+                tokens,
+                last_activity: 1,
+            })
+            .await
+            .unwrap();
+    }
     store
         .update_context_usage(session_id, &measured_context)
         .await
@@ -164,9 +177,9 @@ async fn explicit_compaction_records_maintenance_usage_and_preserves_measured_co
     let stored = store.get_session_record(session_id).await.unwrap().unwrap();
     let expected = talos_types::SessionUsage {
         tokens: TokenUsage {
-            input_tokens: 13,
-            output_tokens: 6,
-            total_tokens: 19,
+            input_tokens,
+            output_tokens,
+            total_tokens,
             ..TokenUsage::default()
         },
         context: Some(measured_context),

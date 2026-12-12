@@ -46,3 +46,6 @@ mod environment;
 pub use environment::AgentEnvironmentClient;
 mod desktop;
 pub use desktop::DesktopReservation;
+
+#[cfg(test)]
+mod rpc_tests;

@@ -3,7 +3,6 @@ import type {
   AgentEvent,
   AgentMessage,
   AgentMessageBlock,
-  AgentPendingInput,
   AgentRunMetrics,
   AgentTurnRef,
   TimelineEvent,
@@ -23,7 +22,6 @@ export class LiveTurnProjection {
   private readonly blocksByMessageId = new Map<string, Map<string, AgentMessageBlock>>();
   private noticesValue: TimelineEvent[] = [];
   private metricsValue: AgentRunMetrics | undefined;
-  private pendingInputValue: AgentPendingInput | undefined;
 
   restore(snapshot: ActiveTurnSnapshot) {
     this.reset(snapshot.identity);
@@ -31,7 +29,6 @@ export class LiveTurnProjection {
     this.noticesValue = clone(snapshot.notices);
     this.lastSequenceValue = snapshot.lastSequence;
     this.metricsValue = clone(snapshot.metrics);
-    this.pendingInputValue = snapshot.pendingInput ? clone(snapshot.pendingInput) : undefined;
   }
 
   apply(event: AgentEvent): boolean {
@@ -44,6 +41,9 @@ export class LiveTurnProjection {
 
     switch (event.payload.type) {
       case "turnStarted":
+      case "turnCompleted":
+      case "turnFailed":
+      case "waitingForInput":
         break;
       case "messageStarted":
         this.upsertMessage(event.payload.data.message);
@@ -62,15 +62,8 @@ export class LiveTurnProjection {
       case "messageCompleted":
         this.upsertMessage(event.payload.data);
         break;
-      case "waitingForInput":
-        this.pendingInputValue = clone(event.payload.data);
-        break;
       case "metricsUpdated":
         this.metricsValue = clone(event.payload.data);
-        break;
-      case "turnCompleted":
-      case "turnFailed":
-        this.pendingInputValue = undefined;
         break;
     }
     this.lastSequenceValue = event.sequence;
@@ -84,7 +77,6 @@ export class LiveTurnProjection {
     this.blocksByMessageId.clear();
     this.noticesValue = [];
     this.metricsValue = undefined;
-    this.pendingInputValue = undefined;
   }
 
   message(messageId: string): AgentMessage | undefined {
@@ -118,10 +110,6 @@ export class LiveTurnProjection {
 
   metrics(): AgentRunMetrics | undefined {
     return this.metricsValue ? clone(this.metricsValue) : undefined;
-  }
-
-  pendingInput(): AgentPendingInput | undefined {
-    return this.pendingInputValue ? clone(this.pendingInputValue) : undefined;
   }
 
   toolCall(callId: string): { messageId: string; block: AgentMessageBlock } | undefined {

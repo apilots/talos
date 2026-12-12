@@ -1,10 +1,8 @@
-mod recording_sessions;
-pub(crate) use recording_sessions::RecordingSessionStore;
+pub(crate) mod counting_storage;
+pub(crate) mod recording_provider;
 
-#[path = "../../store/src/test_support.rs"]
-mod worker_facts;
 use std::path::Path;
-pub(crate) use worker_facts::{
+pub(crate) use talos_store::test_support::{
     last_projected_event, test_session_record, ProjectTestWorkerEvents, TestWorkerEvents,
     WorkerProjectionCommit,
 };
@@ -211,7 +209,7 @@ pub(crate) async fn commit_test_running_turn(
         .is_none()
     {
         store
-            .insert_session_record(&worker_facts::test_session_record(&identity.session_id))
+            .insert_session_record(&test_session_record(&identity.session_id))
             .await
             .unwrap();
     }

@@ -7,7 +7,7 @@ use super::*;
 use crate::ExecutionBranch;
 use talos_prompt::{DynamicTrimPolicy, PromptSectionKind};
 use talos_skills::{LocalSkillProvider, SkillPromptBudget, SkillPromptRequest};
-use talos_tools::{ToolSelectionPhase, ToolSelectionRequest};
+use talos_tools::ToolSelectionRequest;
 use talos_types::talos::{ContextCompactionOutcome, ContextCompactionStage};
 
 fn build_tool_selection_request(
@@ -17,10 +17,7 @@ fn build_tool_selection_request(
     kernel_config: &AgentKernelConfig,
 ) -> ToolSelectionRequest {
     ToolSelectionRequest {
-        phase: match phase {
-            PromptPhase::Planning => ToolSelectionPhase::Planning,
-            PromptPhase::Execution => ToolSelectionPhase::Execution,
-        },
+        phase,
         planner_mode: Some(kernel_config.planner_mode.as_str().to_string()),
         user_input: Some(input.to_string()),
         session_id: Some(session_id.to_string()),
@@ -389,10 +386,7 @@ pub async fn prepare_general_turn(
     }
     let session_continuity = ctx.session.state.continuity.clone();
 
-    let phase = match ctx.phase {
-        crate::TurnPhase::Planning => PromptPhase::Planning,
-        crate::TurnPhase::Execution => PromptPhase::Execution,
-    };
+    let phase = ctx.phase;
 
     let initial_load_policy =
         build_initial_prompt_load_policy(kernel_config, session_compaction_state.as_ref());

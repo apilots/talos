@@ -1,3 +1,4 @@
+use super::mcp_tests::{disable, enable, inspect};
 use super::*;
 use serde_json::json;
 use std::fs;
@@ -45,11 +46,10 @@ async fn oauth_browser_grant_refresh_disconnect_and_reauthorize_use_the_installe
         build_application_runtime_with_migration_dir(config.clone(), &test_migrations_dir())
             .await
             .unwrap();
-    let imported = runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .plugin_manager()
+    let worker = runtime.worker.as_ref().unwrap();
+    let plugins = worker.plugin_manager();
+    let registry = worker.tool_registry();
+    let imported = plugins
         .import_mcp_server(McpServerImportRequest {
             node_id: None,
             json: json!({"name":"oauth_http","url":url}).to_string(),
@@ -79,7 +79,6 @@ async fn oauth_browser_grant_refresh_disconnect_and_reauthorize_use_the_installe
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();
-    let plugins = runtime.worker.as_ref().unwrap().plugin_manager();
     let replacements = tokio::join!(
         plugins.start_mcp_authentication(request()),
         plugins.start_mcp_authentication(request()),
@@ -133,12 +132,10 @@ async fn oauth_browser_grant_refresh_disconnect_and_reauthorize_use_the_installe
     http.get(wrong_issuer).send().await.unwrap();
     http.get(callback).send().await.unwrap();
     super::mcp_tests::available(&runtime, "oauth_http").await;
-    invoke(&runtime).await;
-    let read = runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .plugin_manager()
+    inspect(&registry, "oauth_http", "call", "oauth")
+        .await
+        .unwrap();
+    let read = plugins
         .read(PluginReadRequest {
             node_id: None,
             plugin_id: imported.plugin.id.clone(),
@@ -160,7 +157,9 @@ async fn oauth_browser_grant_refresh_disconnect_and_reauthorize_use_the_installe
         .unwrap()
         .contains("private-refresh"));
     expire(&credential_file);
-    invoke(&runtime).await;
+    inspect(&registry, "oauth_http", "call", "oauth")
+        .await
+        .unwrap();
     assert_eq!(
         fs::read_to_string(workspace.join("refresh-count")).unwrap(),
         "1"
@@ -169,36 +168,12 @@ async fn oauth_browser_grant_refresh_disconnect_and_reauthorize_use_the_installe
         .unwrap()
         .contains("refreshed-private-access"));
 
-    runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .plugin_manager()
-        .disable(PluginDisableRequest {
-            node_id: None,
-            install_id: imported.install.id.clone(),
-        })
-        .await
-        .unwrap();
+    disable(&plugins, &imported.install.id).await;
     fs::write(workspace.join("changed-resource"), "").unwrap();
-    runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .plugin_manager()
-        .enable(PluginEnableRequest {
-            node_id: None,
-            install_id: imported.install.id.clone(),
-        })
-        .await
-        .unwrap();
+    enable(&plugins, &imported.install.id).await;
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            let state = runtime
-                .worker
-                .as_ref()
-                .unwrap()
-                .plugin_manager()
+            let state = plugins
                 .list_mcp_servers(McpServerListRequest::default())
                 .unwrap();
             if state.data.iter().any(|server| {
@@ -212,53 +187,19 @@ async fn oauth_browser_grant_refresh_disconnect_and_reauthorize_use_the_installe
     })
     .await
     .unwrap();
-    assert!(!runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .tool_registry()
-        .is_tool_available("mcp__oauth_http__inspect"));
+    assert!(!registry.is_tool_available("mcp__oauth_http__inspect"));
     fs::remove_file(workspace.join("changed-resource")).unwrap();
-    runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .plugin_manager()
-        .disable(PluginDisableRequest {
-            node_id: None,
-            install_id: imported.install.id.clone(),
-        })
-        .await
-        .unwrap();
-    runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .plugin_manager()
-        .enable(PluginEnableRequest {
-            node_id: None,
-            install_id: imported.install.id.clone(),
-        })
-        .await
-        .unwrap();
+    disable(&plugins, &imported.install.id).await;
+    enable(&plugins, &imported.install.id).await;
     super::mcp_tests::available(&runtime, "oauth_http").await;
-    invoke(&runtime).await;
-
-    let stale = runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .plugin_manager()
-        .start_mcp_authentication(request())
+    inspect(&registry, "oauth_http", "call", "oauth")
         .await
         .unwrap();
+
+    let stale = plugins.start_mcp_authentication(request()).await.unwrap();
     let grant = http.get(&stale.authorization_url).send().await.unwrap();
     let stale_callback = grant.headers()["location"].to_str().unwrap().to_string();
-    runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .plugin_manager()
+    plugins
         .update_mcp_credentials(McpCredentialsUpdateRequest {
             node_id: None,
             server: owner.clone(),
@@ -269,11 +210,7 @@ async fn oauth_browser_grant_refresh_disconnect_and_reauthorize_use_the_installe
     let _ = http.get(stale_callback).send().await;
     assert!(!credential_file.exists());
     assert!(matches!(
-        runtime
-            .worker
-            .as_ref()
-            .unwrap()
-            .plugin_manager()
+        plugins
             .read_mcp_authentication(McpAuthenticationReadRequest {
                 node_id: None,
                 server: owner.clone()
@@ -283,26 +220,17 @@ async fn oauth_browser_grant_refresh_disconnect_and_reauthorize_use_the_installe
         McpAuthenticationState::Missing
     ));
 
-    let restarted = runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .plugin_manager()
-        .start_mcp_authentication(request())
-        .await
-        .unwrap();
+    let restarted = plugins.start_mcp_authentication(request()).await.unwrap();
     let grant = http.get(&restarted.authorization_url).send().await.unwrap();
     http.get(grant.headers()["location"].to_str().unwrap())
         .send()
         .await
         .unwrap();
     super::mcp_tests::available(&runtime, "oauth_http").await;
-    invoke(&runtime).await;
-    let read = runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .plugin_manager()
+    inspect(&registry, "oauth_http", "call", "oauth")
+        .await
+        .unwrap();
+    let read = plugins
         .read(PluginReadRequest {
             node_id: None,
             plugin_id: imported.plugin.id.clone(),
@@ -328,31 +256,12 @@ async fn oauth_browser_grant_refresh_disconnect_and_reauthorize_use_the_installe
     fs::create_dir(&refresh_lock).unwrap();
     let storage_error = source.store.refresh_guard().await.err().unwrap();
     expire(&refresh_lock.with_file_name(format!("{}.json", source.reference)));
-    let invocation = runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .tool_registry()
-        .build_function_invocation("storage-failure", "mcp__oauth_http__inspect", json!({}))
-        .unwrap();
-    assert!(runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .tool_registry()
-        .execute_invocation_unchecked_with_context(
-            invocation,
-            talos_tools::ToolContext::new("oauth", "user")
-        )
+    assert!(inspect(&registry, "oauth_http", "storage-failure", "oauth")
         .await
         .is_err());
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            let page = runtime
-                .worker
-                .as_ref()
-                .unwrap()
-                .plugin_manager()
+            let page = plugins
                 .list_mcp_servers(McpServerListRequest::default())
                 .unwrap();
             if let Some(server) = page.data.iter().find(|server| server.name == "oauth_http") {
@@ -367,30 +276,12 @@ async fn oauth_browser_grant_refresh_disconnect_and_reauthorize_use_the_installe
     .await
     .unwrap();
     fs::remove_dir(&refresh_lock).unwrap();
-    runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .plugin_manager()
-        .disable(PluginDisableRequest {
-            node_id: None,
-            install_id: imported.install.id.clone(),
-        })
-        .await
-        .unwrap();
-    runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .plugin_manager()
-        .enable(PluginEnableRequest {
-            node_id: None,
-            install_id: imported.install.id.clone(),
-        })
-        .await
-        .unwrap();
+    disable(&plugins, &imported.install.id).await;
+    enable(&plugins, &imported.install.id).await;
     super::mcp_tests::available(&runtime, "oauth_http").await;
-    invoke(&runtime).await;
+    inspect(&registry, "oauth_http", "call", "oauth")
+        .await
+        .unwrap();
 
     // A second process can already hold a refresh result when this process disconnects.
     let pending_write = source.store.load().await.unwrap().unwrap();
@@ -403,24 +294,12 @@ async fn oauth_browser_grant_refresh_disconnect_and_reauthorize_use_the_installe
             .join("mcp-credentials")
             .join(format!("{}.json", source.reference)),
     );
-    let registry = runtime.worker.as_ref().unwrap().tool_registry().clone();
-    let calling = tokio::spawn(async move {
-        let invocation = registry
-            .build_function_invocation("blocked-refresh", "mcp__oauth_http__inspect", json!({}))
-            .unwrap();
-        registry
-            .execute_invocation_unchecked_with_context(
-                invocation,
-                talos_tools::ToolContext::new("oauth", "user"),
-            )
-            .await
-    });
+    let calling =
+        tokio::spawn(
+            async move { inspect(&registry, "oauth_http", "blocked-refresh", "oauth").await },
+        );
     wait_file(&workspace.join("refresh-count")).await;
-    runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .plugin_manager()
+    plugins
         .update_mcp_credentials(McpCredentialsUpdateRequest {
             node_id: None,
             server: owner.clone(),
@@ -436,7 +315,7 @@ async fn oauth_browser_grant_refresh_disconnect_and_reauthorize_use_the_installe
     );
     assert!(source.store.load().await.unwrap().is_none());
     fs::write(workspace.join("hold-discovery"), "").unwrap();
-    let service = runtime.worker.as_ref().unwrap().plugin_manager();
+    let service = plugins;
     let request = request();
     let discovering = tokio::spawn(async move { service.start_mcp_authentication(request).await });
     wait_file(&workspace.join("discovery-started")).await;
@@ -479,27 +358,6 @@ async fn wait_file(path: &Path) {
     .await
     .unwrap();
 }
-async fn invoke(runtime: &crate::TalosApplicationRuntime) {
-    let invocation = runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .tool_registry()
-        .build_function_invocation("call", "mcp__oauth_http__inspect", json!({}))
-        .unwrap();
-    runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .tool_registry()
-        .execute_invocation_unchecked_with_context(
-            invocation,
-            talos_tools::ToolContext::new("oauth", "user"),
-        )
-        .await
-        .unwrap();
-}
-
 fn expire(path: &Path) {
     let mut record: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     record["values"]["OAuth"]["stored"]["token_received_at"] = json!(0);

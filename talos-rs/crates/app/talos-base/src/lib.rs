@@ -1,4 +1,6 @@
 #[cfg(feature = "server")]
+pub mod channel_server;
+#[cfg(feature = "server")]
 mod server_product_routing;
 #[cfg(feature = "server")]
 mod server_runtime;

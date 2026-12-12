@@ -494,10 +494,7 @@ async fn explicit_automation_without_registration_keeps_completion_and_publishes
     ] {
         let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
         let execution = Arc::new(RecordingAgentExecution {
-            rich_input: vec![
-                agent_protocol::AgentUserContentKind::File,
-                agent_protocol::AgentUserContentKind::SkillSelection,
-            ],
+            extra_rich_input: vec![agent_protocol::AgentUserContentKind::SkillSelection],
             ..Default::default()
         });
         let (service, timeline, store, queue) = test_service_with_storage(

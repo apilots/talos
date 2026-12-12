@@ -19,10 +19,10 @@ async fn submit_start_turn_records_completed_turn_progress() {
 
     assert!(matches!(
         agent_execution
-            .stream_request
+            .stream_requests
             .lock()
             .unwrap()
-            .as_ref()
+            .last()
             .map(|request| request.context.session.agent_id.as_str()),
         Some("default")
     ));

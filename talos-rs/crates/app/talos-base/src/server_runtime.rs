@@ -1,6 +1,7 @@
 //! Assemble the existing cloud product, control plane and optional Relay.
 use super::*;
-use talos_channel::{ChannelServer, TelegramChannel};
+use crate::channel_server::ChannelServer;
+use talos_channel::TelegramChannel;
 use talos_gateway_http::{HttpServer, ServerLifecycle, ServerLifecycleState};
 use talos_service::AgentNodeService;
 use tokio::task::JoinSet;

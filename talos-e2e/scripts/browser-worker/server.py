@@ -100,28 +100,12 @@ def browser_task(report):
     assert snapshot['host'] == 'docker' and snapshot['enabled'], snapshot
     assert snapshot['display'] == {'kind': 'dockerDesktop', 'targetId': 'managed'}, snapshot
     session = 'packaged-server-' + uuid.uuid4().hex
-    ack = api('/v1/turns/start', {
-        'sessionId': session, 'nodeId': 'embedded', 'userPermissionMode': 'fullAccess',
-        'modelSelection': {'modelRef': {'provider': fixture.MODEL_PROVIDER, 'id': 'browser-fixture'}, 'reasoningEffort': None},
-        'input': {'content': [{'type': 'text', 'text': 'Verify the local browser page.'}]},
-    })
-    events = []
-    with urllib.request.urlopen(URL + '/v1/sessions/' + session + '/events?limit=10000&turn_id=' + ack['turnId'], timeout=180) as response:
-        for line in response:
-            if not line.startswith(b'data: '):
-                continue
-            envelope = json.loads(line[6:])
-            if envelope.get('event', {}).get('type') != 'agent':
-                continue
-            event = envelope['event']['data']
-            events.append(event)
-            if event['payload']['type'] in ('turnCompleted', 'turnFailed', 'turnCancelled'):
-                break
+    content = [{'type': 'text', 'text': 'Verify the local browser page.'}]
+    ack = api('/v1/turns/start', fixture.tool_turn(session, 'embedded', content))
+    events = fixture.turn_events(URL, session, ack['turnId'], timeout=180, token=None)
     (report / 'events.json').write_text(json.dumps(events, indent=2))
     assert events and events[-1]['payload']['type'] == 'turnCompleted', events[-1:] or 'No events'
-    results = [event['payload']['data']['block']['content']['data'] for event in events
-               if event['payload']['type'] == 'messageBlockCompleted'
-               and event['payload']['data']['block']['content']['type'] == 'toolResult']
+    results = fixture.tool_results(events)
     browser = [result for result in results if 'browser_' in result['toolName']]
     assert len(browser) == 7 and not any(result['isError'] for result in browser), browser
     assert 'Hello Worker' in json.dumps(results)

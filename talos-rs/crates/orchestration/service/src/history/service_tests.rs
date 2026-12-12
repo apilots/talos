@@ -15,8 +15,7 @@ use crate::test_support::{
 };
 use crate::TimelineEventService;
 
-#[path = "test_support.rs"]
-mod test_support;
+use crate::test_support::counting_storage as test_support;
 use test_support::CountingStorage;
 
 #[path = "reset_race_tests.rs"]
@@ -27,12 +26,7 @@ async fn fixture() -> (
     SessionHistoryService,
     Arc<CountingStorage>,
 ) {
-    let storage = Arc::new(CountingStorage::new(
-        SqliteStorage::new_with_max_connections(":memory:", 1)
-            .await
-            .expect("test storage should open"),
-    ));
-    run_test_migrations(storage.inner.pool()).await;
+    let storage = CountingStorage::in_memory().await;
     let store = Arc::new(
         DatabaseSessionStore::new(storage.clone())
             .await

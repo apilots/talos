@@ -1,24 +1,21 @@
 use super::*;
+use crate::test_support::recording_provider::{
+    wait_for_stream_requests, RecordingAgentCoordinator, RecordingAgentExecution, RecordingProvider,
+};
 use crate::test_support::{canonical_user_admission, run_test_migrations, test_user_input};
 use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
 use crate::{SessionMessageQueueService, TimelineEventService};
-use async_trait::async_trait;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use talos_agent::{
-    AgentAdmission, AgentContext, AgentInputParams, AgentInterruptParams, AgentRunExecution,
-    AgentRunParams, AgentSessionContext,
-};
 use talos_agent_api::{
     AgentContinuationRef, AgentEvent as CanonicalAgentEvent,
     AgentEventPayload as CanonicalAgentEventPayload, AgentInterruptOutcome, AgentMessage,
     AgentMessageBlock, AgentMessageBlockContent, AgentMessageBlockStarted, AgentMessageBlockStatus,
     AgentMessageRole, AgentMessageStarted, AgentMessageStatus, AgentStopReason, AgentToolCall,
-    AgentToolCallArguments, AgentToolResult, AgentTurnCompleted, AgentTurnFailed, AgentUserContent,
-    AgentUserInput,
+    AgentToolCallArguments, AgentTurnCompleted, AgentTurnFailed, AgentUserContent, AgentUserInput,
 };
-use talos_coordinator::{AgentCoordinator, AgentSelectionParams};
+use talos_coordinator::AgentCoordinator;
 use talos_storage::SqliteStorage;
 use talos_store::profile::{DatabaseProfileStore, ProfileStore};
 use talos_store::project::StorageProjectStore;
@@ -33,7 +30,6 @@ use talos_types::{
     SandboxApprovalReason, SessionConf, StartTurnRequest, TalosConfig, UserActionParams,
     UserActionResponse, UserActionState,
 };
-use tokio::sync::Notify;
 
 #[test]
 fn turn_input_accepts_files_without_text() {
@@ -94,78 +90,21 @@ async fn submit_test_start(
     }
 }
 
-struct RecordingAgentExecution {
-    rich_input: Vec<agent_protocol::AgentUserContentKind>,
-    worker_store: Mutex<Option<Arc<talos_store::execution::WorkerExecutionStore>>>,
-    stream_request: Mutex<Option<AgentRunParams>>,
-    stream_requests: Mutex<Vec<AgentRunParams>>,
-    stream_request_received: Notify,
-    input_delivery_error: Mutex<Option<talos_error::TalosError>>,
-    provider_error: Mutex<Option<talos_error::TalosError>>,
-    admission_fault: Arc<Mutex<crate::test_worker::AdmissionFault>>,
-    hold_input_delivery: Mutex<bool>,
-    input_delivery_started: Arc<Notify>,
-    input_delivery_release: Arc<Notify>,
-    input_delivery_completed: Arc<AtomicBool>,
-    submitted_inputs: Mutex<Vec<AgentInputParams>>,
-    turn_errors_remaining: Mutex<usize>,
-    dynamic_turn_id: Mutex<Option<String>>,
-    completed_stop_reason: Mutex<Option<StopReason>>,
-    hold_running_turn: Mutex<bool>,
-    hold_provider: AtomicBool,
-    provider_reached: Notify,
-    provider_release: Notify,
-    finish_turn: Notify,
+async fn assert_input_replay(
+    service: &TurnService,
+    request: talos_agent_api::SubmitTurnInputRequest,
+) {
+    let first = service
+        .submit_turn_input(test_session(), request.clone())
+        .await
+        .unwrap();
+    let replay = service
+        .submit_turn_input(test_session(), request)
+        .await
+        .unwrap();
+
+    assert_eq!(replay, first);
 }
-
-impl Default for RecordingAgentExecution {
-    fn default() -> Self {
-        Self {
-            rich_input: vec![agent_protocol::AgentUserContentKind::File],
-            worker_store: Mutex::new(None),
-            stream_request: Mutex::new(None),
-            stream_requests: Mutex::new(Vec::new()),
-            stream_request_received: Notify::new(),
-            input_delivery_error: Mutex::new(None),
-            provider_error: Mutex::new(None),
-            admission_fault: Arc::default(),
-            hold_input_delivery: Mutex::new(false),
-            input_delivery_started: Arc::new(Notify::new()),
-            input_delivery_release: Arc::new(Notify::new()),
-            input_delivery_completed: Arc::new(AtomicBool::new(false)),
-            submitted_inputs: Mutex::new(Vec::new()),
-            turn_errors_remaining: Mutex::new(0),
-            dynamic_turn_id: Mutex::new(None),
-            completed_stop_reason: Mutex::new(None),
-            hold_running_turn: Mutex::new(false),
-            hold_provider: AtomicBool::new(false),
-            provider_reached: Notify::new(),
-            provider_release: Notify::new(),
-            finish_turn: Notify::new(),
-        }
-    }
-}
-
-#[path = "recording_provider.rs"]
-mod recording_provider;
-use recording_provider::RecordingProvider;
-
-struct RecordingAgentCoordinator;
-
-crate::test_support::impl_noop_agent_coordinator!(RecordingAgentCoordinator {
-    async fn resolve_agent(&self, _params: AgentSelectionParams) -> TalosResult<String> {
-        Ok("default".to_string())
-    }
-
-    async fn interrupt(&self, _: AgentInterruptParams) -> TalosResult<AgentInterruptOutcome> {
-        unreachable!("execution is owned by the generic Harness")
-    }
-
-    async fn compact_session(&self, _params: AgentContext) -> TalosResult<AgentRunExecution> {
-        unreachable!("not used in turn service tests")
-    }
-
-});
 
 async fn test_service(
     agent_execution: Arc<RecordingAgentExecution>,
@@ -397,21 +336,6 @@ async fn create_test_session_record(store: Arc<DatabaseSessionStore>) {
         .insert_session_record(&record)
         .await
         .expect("session record should be created");
-}
-
-async fn wait_for_stream_requests(executor: &RecordingAgentExecution, expected: usize) {
-    // Synchronize with admission, not polling speed or cold stack symbolization.
-    // The timeout is only a deadlock guard for a stalled test fixture.
-    tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            if executor.stream_requests.lock().unwrap().len() >= expected {
-                return;
-            }
-            executor.stream_request_received.notified().await;
-        }
-    })
-    .await
-    .expect("queued turns should be dispatched");
 }
 
 async fn wait_for_canonical_terminal(store: &DatabaseSessionStore) {

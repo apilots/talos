@@ -1,7 +1,7 @@
 # 节点注册、租约与认证
 
 [主方案](../design.md)。节点管理在控制面，执行 RPC 在节点。全部 PB 见
-[node.proto](../../../talos-rs/crates/orchestration/agent-pb/proto/node.proto) 和 [auth.proto](../../../talos-rs/crates/orchestration/agent-pb/proto/auth.proto)。
+[node.proto](../../../talos-rs/crates/common/agent-pb/proto/node.proto) 和 [auth.proto](../../../talos-rs/crates/common/agent-pb/proto/auth.proto)。
 
 ## 1. 共享对象
 

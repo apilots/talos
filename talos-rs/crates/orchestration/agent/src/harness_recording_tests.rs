@@ -28,11 +28,7 @@ async fn open_worker(
     Arc<dyn AgentHarness>,
     FakeProvider,
 ) {
-    let store = Arc::new(
-        WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-            .await
-            .unwrap(),
-    );
+    let store = super::test_support::open_journal(directory.path()).await;
     let provider = FakeProvider::new(mode);
     let harness = Arc::new(Harness::new(
         "agent-1".into(),

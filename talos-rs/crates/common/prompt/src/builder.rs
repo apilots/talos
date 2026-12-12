@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use talos_error::TalosResult;
 use talos_llm_provider::ChatMessage;
-use talos_skills::{SkillPromptContext, SkillPromptRequest, SkillProvider};
-use talos_tools::{ToolDefinitionProvider, ToolSelectionPhase, ToolSelectionRequest};
+use talos_types::skills::{SkillPromptContext, SkillPromptRequest, SkillProvider};
+use talos_types::tool_prompt::{ToolPromptProvider, ToolSelectionRequest};
 use talos_types::{talos::TalosSessionEnvironment, ModelInfo};
 use tokio::fs;
 
@@ -19,7 +19,7 @@ pub struct PromptBuilder<'a> {
     pub(crate) planner_mode: PlannerMode,
     pub(crate) planning_instruction: Option<String>,
     pub(crate) user_input: Option<String>,
-    pub(crate) tool_registry: Option<&'a dyn ToolDefinitionProvider>,
+    pub(crate) tool_registry: Option<&'a dyn ToolPromptProvider>,
     pub(crate) skill_provider: Option<Arc<dyn SkillProvider>>,
     pub(crate) skill_prompt_request: Option<SkillPromptRequest>,
     pub(crate) skill_prompt_context: Option<SkillPromptContext>,
@@ -99,7 +99,7 @@ impl<'a> PromptBuilder<'a> {
         self
     }
 
-    pub fn tools(mut self, tool_registry: &'a dyn ToolDefinitionProvider) -> Self {
+    pub fn tools(mut self, tool_registry: &'a dyn ToolPromptProvider) -> Self {
         self.tool_registry = Some(tool_registry);
         self
     }
@@ -201,10 +201,7 @@ impl<'a> PromptBuilder<'a> {
 
     pub(crate) fn tool_selection_request(&self) -> ToolSelectionRequest {
         ToolSelectionRequest {
-            phase: match self.phase {
-                PromptPhase::Planning => ToolSelectionPhase::Planning,
-                PromptPhase::Execution => ToolSelectionPhase::Execution,
-            },
+            phase: self.phase,
             planner_mode: Some(self.planner_mode.as_str().to_string()),
             user_input: self.user_input.clone(),
             session_id: self.session_id.map(str::to_string),

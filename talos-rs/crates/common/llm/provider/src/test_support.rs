@@ -1,5 +1,5 @@
 //! Local model transport fixtures for adapter tests.
-use crate::{ModelBlockStream, ModelBlockStreamEvent};
+use crate::{ModelBlockDelta, ModelBlockStream, ModelBlockStreamEvent};
 use talos_error::TalosError;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -130,4 +130,30 @@ pub async fn collect_first_model_error(mut stream: ModelBlockStream) -> TalosErr
         }
     }
     panic!("stream should emit an error");
+}
+
+pub async fn assert_invalid_sse_json(open: impl AsyncFnOnce(String) -> ModelBlockStream) {
+    let url = spawn_sse_server("data: {not-json}\n\n".into()).await;
+    let err = collect_first_model_error(open(url).await).await;
+    assert!(err.to_string().contains("invalid SSE JSON"), "{err}");
+}
+
+#[track_caller]
+pub fn assert_text_delta(events: &[ModelBlockStreamEvent], item_id: &str, text: &str) {
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ModelBlockStreamEvent::BlockDelta { model_item_id, delta: ModelBlockDelta::AssistantText { delta } }
+            if model_item_id == item_id && delta == text
+    )), "missing {item_id} text {text:?} in {events:?}");
+}
+
+#[track_caller]
+pub fn assert_block_completed(events: &[ModelBlockStreamEvent], item_id: &str) {
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            ModelBlockStreamEvent::BlockCompleted(completed) if completed.model_item_id == item_id
+        )),
+        "missing completion for {item_id} in {events:?}"
+    );
 }

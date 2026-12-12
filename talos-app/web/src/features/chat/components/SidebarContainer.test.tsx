@@ -1,26 +1,26 @@
 // @vitest-environment jsdom
 
+import { QueryClient } from "@tanstack/react-query";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 
 import "@/shared/i18n/setup";
+import { useAppStore } from "@/shared/store/app-store";
+import { connectionScope } from "@/shared/store/connection-scope";
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
+import { chatKeys } from "../hooks/chat-query-keys";
 import { SidebarContainer } from "./SidebarContainer";
 import type { Sidebar } from "@/widgets/sidebar/Sidebar";
 
 const mocks = vi.hoisted(() => ({
   sidebarProps: undefined as ComponentProps<typeof Sidebar> | undefined,
-  hasActiveTurn: true,
-  deleteProject: vi.fn(),
-  updateProjectName: vi.fn(),
-  deleteSession: vi.fn(),
+  deleteSession: vi.fn<typeof import("../api").deleteSession>(),
   toggleSessionPin: vi.fn(),
-  pinPending: false,
   deleteSessionAlias: vi.fn(),
   resetStream: vi.fn(),
   setSessionStatus: vi.fn(),
-  pinnedIds: new Set<string>(),
 }));
 
 vi.mock("@/widgets/sidebar/Sidebar", () => ({
@@ -31,129 +31,59 @@ vi.mock("@/widgets/sidebar/Sidebar", () => ({
 }));
 
 vi.mock("../hooks/useToggleSessionPinMutation", () => ({
-  useToggleSessionPinMutation: () => ({
-    isPending: mocks.pinPending,
-    variables: undefined,
-    mutateAsync: mocks.toggleSessionPin,
-  }),
+  useToggleSessionPinMutation: () => ({ mutateAsync: mocks.toggleSessionPin }),
 }));
+vi.mock("../api", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../api")>(),
+  deleteSession: (sessionId: string) => mocks.deleteSession(sessionId),
+}));
+vi.mock("@/features/auth", () => ({ useLogout: () => vi.fn(), logoutUser: vi.fn() }));
 
-vi.mock("../hooks/useChatQueries", () => ({
-  useDeleteSessionMutation: () => ({
-    isPending: false,
-    mutateAsync: mocks.deleteSession,
-  }),
-  useDeleteProjectMutation: () => ({
-    isPending: false,
-    mutateAsync: mocks.deleteProject,
-  }),
-  useProjectsView: () => ({
-    projects: [
-      {
-        id: "project-known",
-        name: "Known",
-        directory: "/tmp/known",
-        createdAt: 1,
-        updatedAt: 1,
-        origin: "server",
-        sessionCount: 1,
-      },
-    ],
-    setActiveProjectId: vi.fn(),
-  }),
-  useSessionsQuery: () => ({
-    data: [
-      {
-        id: "session-known-project",
-        hasActiveTurn: mocks.hasActiveTurn,
-        title: "Known project session",
-        projectId: "project-known",
-        pinned: mocks.pinnedIds.has("session-known-project"),
-        modelSelection: {
-          modelRef: { provider: "mock", id: "model-1" },
-          reasoningEffort: null,
-        },
-        createdAt: 1,
-        lastActivity: 3,
-      },
-      {
-        id: "session-missing-project",
-        title: "Missing project session",
-        projectId: "project-missing",
-        pinned: mocks.pinnedIds.has("session-missing-project"),
-        modelSelection: {
-          modelRef: { provider: "mock", id: "model-1" },
-          reasoningEffort: null,
-        },
-        createdAt: 1,
-        lastActivity: 2,
-      },
-      {
-        id: "session-chat",
-        title: "Chat session",
-        projectId: null,
-        pinned: mocks.pinnedIds.has("session-chat"),
-        modelSelection: {
-          modelRef: { provider: "mock", id: "model-1" },
-          reasoningEffort: null,
-        },
-        createdAt: 1,
-        lastActivity: 1,
-      },
-    ],
-  }),
-  useUpdateProjectNameMutation: () => ({
-    isPending: false,
-    mutateAsync: mocks.updateProjectName,
-  }),
-}));
+function showSidebar(path = "/", pinnedIds: string[] = []) {
+  const state = useAppStore.getState();
+  state.setConnection({ authStatus: "authenticated", accountType: "Pro", authUsername: "user", userId: "user" });
+  const scope = connectionScope(useAppStore.getState().connection);
+  state.selectComputer(scope, "embedded");
+  for (const id of ["session-known-project", "session-chat"]) state.setStreamMeta(id, { isStreaming: true });
+  useAppStore.setState({
+    deleteSessionAlias: mocks.deleteSessionAlias,
+    resetStream: mocks.resetStream,
+    setSessionStatus: mocks.setSessionStatus,
+  });
 
-vi.mock("@/features/auth", () => ({
-  useLogout: () => vi.fn(),
-  logoutUser: vi.fn(),
-}));
-
-vi.mock("@/shared/store/app-store", () => ({
-  useAppStore: (selector: (state: Record<string, unknown>) => unknown) =>
-    selector({
-      aliases: {},
-      connection: {
-        authStatus: "authenticated",
-        authRole: "user",
-        accountType: "Pro",
-        authUsername: "user",
-        userId: "user",
-        authToken: "",
-      },
-      sessionAliases: {},
-      deleteSessionAlias: mocks.deleteSessionAlias,
-      resetStream: mocks.resetStream,
-      setSessionStatus: mocks.setSessionStatus,
-      setConnection: vi.fn(),
-      setSidebarOpen: vi.fn(),
-      streams: {
-        "session-known-project": { isStreaming: true },
-        "session-chat": { isStreaming: true },
-      },
-      transientStatuses: {},
-    }),
-}));
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
+  const key = JSON.stringify([scope, "embedded"]);
+  client.setQueryData(chatKeys.projects(key), [{
+    id: "project-known", name: "Known", directory: "/tmp/known", createdAt: 1, updatedAt: 1, origin: "server", sessionCount: 1,
+  }]);
+  const session = (id: string, title: string, projectId: string | null, lastActivity: number) => ({
+    id, title, projectId, lastActivity, createdAt: 1, pinned: pinnedIds.includes(id),
+    modelSelection: { modelRef: { provider: "mock", id: "model-1" }, reasoningEffort: null },
+  });
+  const setSessions = (hasActiveTurn: boolean) => client.setQueryData(chatKeys.sessions(key), [
+    { ...session("session-known-project", "Known project session", "project-known", 3), hasActiveTurn },
+    session("session-missing-project", "Missing project session", "project-missing", 2),
+    session("session-chat", "Chat session", null, 1),
+  ]);
+  setSessions(true);
+  const sidebar = () => <MemoryRouter initialEntries={[path]}><SidebarContainer /></MemoryRouter>;
+  const { rerender } = render(sidebar(), { wrapper: createQueryWrapper(client) });
+  return (hasActiveTurn: boolean) => {
+    setSessions(hasActiveTurn);
+    rerender(sidebar());
+  };
+}
 
 describe("SidebarContainer", () => {
   afterEach(() => {
     cleanup();
+    useAppStore.setState(useAppStore.getInitialState());
     mocks.sidebarProps = undefined;
-    mocks.hasActiveTurn = true;
-    mocks.pinnedIds = new Set<string>();
-    mocks.toggleSessionPin.mockReset();
+    vi.clearAllMocks();
   });
 
   it("keeps sessions visible when their project is missing from the project list", () => {
-    render(
-      <MemoryRouter initialEntries={["/"]}>
-        <SidebarContainer />
-      </MemoryRouter>,
-    );
+    showSidebar("/");
 
     expect(mocks.sidebarProps?.projectGroups).toHaveLength(1);
     expect(mocks.sidebarProps?.projectGroups[0]?.sessions.map((session) => session.id)).toEqual([
@@ -166,30 +96,17 @@ describe("SidebarContainer", () => {
   });
 
   it("clears completed background activity despite stale running state", () => {
-    const { rerender } = render(
-      <MemoryRouter initialEntries={["/sessions/session-chat"]}>
-        <SidebarContainer />
-      </MemoryRouter>,
-    );
+    const rerender = showSidebar("/sessions/session-chat");
     expect(mocks.sidebarProps?.projectGroups[0]?.sessions[0]?.status).toBe("running");
 
-    mocks.hasActiveTurn = false;
-    rerender(
-      <MemoryRouter initialEntries={["/sessions/session-chat"]}>
-        <SidebarContainer />
-      </MemoryRouter>,
-    );
+    rerender(false);
     expect(mocks.sidebarProps?.projectGroups[0]?.sessions[0]?.status).toBe("done");
     expect(mocks.sidebarProps?.chats.find((session) => session.id === "session-chat")?.status)
       .toBe("running");
   });
 
   it("deletes the active session and clears its local state", async () => {
-    render(
-      <MemoryRouter initialEntries={["/sessions/session-chat"]}>
-        <SidebarContainer />
-      </MemoryRouter>,
-    );
+    showSidebar("/sessions/session-chat");
 
     await mocks.sidebarProps?.onDeleteSession("session-chat");
 
@@ -202,12 +119,7 @@ describe("SidebarContainer", () => {
   });
 
   it("moves pinned sessions out of projects and chats into pinnedSessions and toggles pin", async () => {
-    mocks.pinnedIds = new Set(["session-known-project", "session-chat"]);
-    render(
-      <MemoryRouter initialEntries={["/"]}>
-        <SidebarContainer />
-      </MemoryRouter>,
-    );
+    showSidebar("/", ["session-known-project", "session-chat"]);
 
     expect(mocks.sidebarProps?.pinnedSessions?.map((session) => session.id)).toEqual([
       "session-known-project",

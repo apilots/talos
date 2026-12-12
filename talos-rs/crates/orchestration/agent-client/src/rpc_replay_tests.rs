@@ -1,5 +1,6 @@
 use super::*;
 use std::sync::atomic::AtomicUsize;
+use talos_agent::test_support::response_params;
 
 #[derive(Default)]
 struct ResourceCounts {
@@ -29,10 +30,10 @@ async fn waiting(execution: AgentRunExecution) -> talos_agent_api::AgentEvent {
     }
 }
 
-fn counted_binder() -> (Arc<ResourceCounts>, crate::AgentInvocationResourceBinder) {
+fn counted_binder() -> (Arc<ResourceCounts>, AgentInvocationResourceBinder) {
     let counts = Arc::new(ResourceCounts::default());
     let observed = counts.clone();
-    let binder: crate::AgentInvocationResourceBinder = Arc::new(move |_, _, _| {
+    let binder: AgentInvocationResourceBinder = Arc::new(move |_, _, _| {
         observed.bound.fetch_add(1, Ordering::SeqCst);
         let guard = ResourceGuard(observed.clone());
         Box::pin(async move { Ok(Box::new(guard) as Box<dyn Send>) })
@@ -43,24 +44,16 @@ fn counted_binder() -> (Arc<ResourceCounts>, crate::AgentInvocationResourceBinde
 #[tokio::test]
 async fn waiting_turn_rejects_new_work_and_allows_a_peer_to_resume() {
     let home = tempfile::tempdir().unwrap();
-    let store = Arc::new(
-        talos_store::execution::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
-            .await
-            .unwrap(),
-    );
-    let config = Arc::new(std::sync::RwLock::new(
-        Config::default()
-            .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()))
-            .with_workspace_definition(WorkspaceDefinition::new("workspace-1", "/tmp")),
-    ));
+    let store = open_journal(home.path()).await;
+    let config = config(home.path());
     let coordinator = uuid::Uuid::new_v4().to_string();
     let client = || {
-        let inner = Arc::new(Harness::new(
+        let harness = create_agent_harness(
             TEST_AGENT_ID.into(),
             FakeProvider::new(FakeMode::Waiting),
             store.clone(),
-        ));
-        let harness = inner;
+            Default::default(),
+        );
         let adapter = AgentHarnessRpcAdapter::new(
             "embedded".into(),
             config.clone(),
@@ -97,11 +90,8 @@ async fn waiting_turn_rejects_new_work_and_allows_a_peer_to_resume() {
     waiting(contender.start(independent).await.unwrap()).await;
     assert_eq!(read_history().await.unwrap(), before);
     assert_eq!(
-        contender
-            .read_session_execution_state(session_params())
+        execution_state(contender.as_ref())
             .await
-            .unwrap()
-            .unwrap()
             .active_turn
             .as_ref(),
         Some(&identity),
@@ -111,7 +101,7 @@ async fn waiting_turn_rejects_new_work_and_allows_a_peer_to_resume() {
         waiting(contender.start(command).await.unwrap()).await,
         first
     );
-    let response = crate::harness::test_support::response_params(identity, "answer", "action-1");
+    let response = response_params(identity, "answer", "action-1");
     waiting(contender.start(response).await.unwrap()).await;
 }
 
@@ -125,20 +115,17 @@ async fn waiting_continuation_rebinds_resources_but_exact_replay_does_not() {
 
 #[tokio::test]
 async fn rpc_continuation_rebinds_resources_but_exact_replay_does_not() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
+    let home = tempfile::tempdir().unwrap();
+    let harness = create_agent_harness(
+        TEST_AGENT_ID.into(),
+        FakeProvider::new(FakeMode::Waiting),
+        open_journal(home.path()).await,
+        Default::default(),
+    );
     let (counts, binder) = counted_binder();
-    let (client, _adapter, _pem, _endpoint, stop, task) = server_with_binder(
-        Arc::new(Harness::new(
-            TEST_AGENT_ID.into(),
-            FakeProvider::new(FakeMode::Waiting),
-            journal.clone(),
-        )),
-        Some(binder),
-    )
-    .await;
+    let (client, _, server) = serve(home, harness, Some(binder)).await;
     assert_continuation_resources(Arc::new(client), counts).await;
-    stop.cancel();
-    task.await.unwrap();
+    server.close().await;
 }
 
 async fn assert_continuation_resources(client: Arc<dyn AgentHarness>, counts: Arc<ResourceCounts>) {
@@ -150,8 +137,7 @@ async fn assert_continuation_resources(client: Arc<dyn AgentHarness>, counts: Ar
             .unwrap(),
     )
     .await;
-    let resume =
-        crate::harness::test_support::response_params(identity.clone(), "answer", "action-1");
+    let resume = response_params(identity.clone(), "answer", "action-1");
     waiting(client.start(resume.clone()).await.unwrap()).await;
     assert_eq!(
         counts.bound.load(Ordering::SeqCst),
@@ -186,14 +172,7 @@ async fn assert_continuation_resources(client: Arc<dyn AgentHarness>, counts: Ar
 
 #[tokio::test]
 async fn waiting_rpc_cancellation_and_failed_continuation_keep_the_original_boundary() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
-    let provider = FakeProvider::new(FakeMode::Waiting);
-    let harness = Arc::new(Harness::new(
-        TEST_AGENT_ID.into(),
-        provider,
-        journal.clone(),
-    ));
-    let (client, _, certificate, endpoint, stop, task) = server(harness).await;
+    let (client, _, server) = server(&FakeProvider::new(FakeMode::Waiting)).await;
     let peer = uuid::Uuid::new_v4().to_string();
     let client = client.with_coordinator_id(peer.clone()).unwrap();
     let identity = AgentTurnRef::new("session-1", "waiting-turn");
@@ -205,45 +184,29 @@ async fn waiting_rpc_cancellation_and_failed_continuation_keep_the_original_boun
     let AgentRunSettlement::WaitingForInput { .. } = run.settlement.recv().await.unwrap() else {
         panic!("expected waiting settlement");
     };
-    let before = client
-        .read_session_execution_state(session_params())
-        .await
-        .unwrap()
-        .unwrap();
-    let invalid =
-        crate::harness::test_support::response_params(identity.clone(), "answer", "wrong-action");
+    let before = execution_state(&client).await;
+    let invalid = response_params(identity.clone(), "answer", "wrong-action");
     assert!(
         matches!(client.start(invalid).await, Err(error) if error.is_code(ErrorCode::Conflict))
     );
-    assert_eq!(
-        client
-            .read_session_execution_state(session_params())
-            .await
-            .unwrap()
-            .unwrap(),
-        before
-    );
+    assert_eq!(execution_state(&client).await, before);
     assert!(client
         .clear_session(session_params(), Default::default())
         .await
         .unwrap_err()
         .is_code(ErrorCode::ActiveTurnRunning));
-    let resume =
-        crate::harness::test_support::response_params(identity.clone(), "answer", "action-1");
+    let resume = response_params(identity.clone(), "answer", "action-1");
     // Close the actual request stream after admission without a commit frame.
-    let channel = tonic::transport::Endpoint::from_shared(endpoint)
+    let channel = tonic::transport::Endpoint::from_shared(server.endpoint.clone())
         .unwrap()
         .tls_config(
             tonic::transport::ClientTlsConfig::new()
-                .ca_certificate(tonic::transport::Certificate::from_pem(certificate)),
+                .ca_certificate(tonic::transport::Certificate::from_pem(&server.pem)),
         )
         .unwrap()
         .connect_lazy();
     let first = agent_pb::StartRequest {
-        auth: Some(agent_protocol::node_pb::encode_auth(NodeAuth {
-            node_id: "node-1".into(),
-            token: "lease-secret".into(),
-        })),
+        auth: Some(agent_protocol::node_pb::encode_auth(auth())),
         caller: Some(agent_pb::CoordinatorCallContext {
             coordinator_id: peer,
             session: Some(agent_protocol::harness_pb::encode_session_context(
@@ -285,11 +248,7 @@ async fn waiting_rpc_cancellation_and_failed_continuation_keep_the_original_boun
     })
     .await
     .unwrap();
-    let after = client
-        .read_session_execution_state(session_params())
-        .await
-        .unwrap()
-        .unwrap();
+    let after = execution_state(&client).await;
     assert!(after.active_turn.is_none());
     assert!(after.handoff_ready);
     assert_eq!(
@@ -306,8 +265,7 @@ async fn waiting_rpc_cancellation_and_failed_continuation_keep_the_original_boun
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
-    stop.cancel();
-    task.await.unwrap();
+    server.close().await;
 }
 
 #[tokio::test]
@@ -316,8 +274,7 @@ async fn library_waiting_continuation_and_cancel_keep_the_original_boundary() {
     let identity = AgentTurnRef::new("session-1", "local-waiting");
     let command = run_params(identity.clone(), "question");
     waiting(client.start(command).await.unwrap()).await;
-    let resume =
-        crate::harness::test_support::response_params(identity.clone(), "answer", "action-1");
+    let resume = response_params(identity.clone(), "answer", "action-1");
     waiting(client.start(resume).await.unwrap()).await;
     assert_eq!(
         client.interrupt(interrupt_params(identity)).await.unwrap(),

@@ -1,5 +1,9 @@
 //! Worker idleness controls manager transfer independently of product copies and Sync.
 use super::*;
+use crate::test_support::{
+    admit_empty_user_turn, canonical_event, complete_test_turn, ProjectTestWorkerEvents,
+    TestWorkerEvents,
+};
 use agent_protocol::SessionExecutionState;
 use talos_agent::{
     AgentAdmission, AgentInputParams, AgentInterruptParams, AgentRunExecution, AgentRunParams,
@@ -26,11 +30,10 @@ async fn fixture() -> (
         completed_turn_id: Some("finished-turn".into()),
         completed_event_sequence: 42,
     };
-    let store = Arc::new(RecordingSessionStore::default());
-    *store.history_cursor.lock().unwrap() = Some(cursor.clone());
+    let (store, projects) = sqlite_stores().await;
     let coordinator = Arc::new(BoundaryCoordinator {
         state: Mutex::new(SessionExecutionState {
-            history_cursor: cursor,
+            history_cursor: cursor.clone(),
             active_turn: None,
             coordinator_id: Some(SOURCE.into()),
             handoff_ready: false,
@@ -41,12 +44,8 @@ async fn fixture() -> (
         .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().into()));
     config.apply_derived_paths();
     let service = super::super::SessionService::new(
-        store,
-        Arc::new(
-            talos_store::project::StorageProjectStore::in_memory()
-                .await
-                .unwrap(),
-        ),
+        store.clone(),
+        projects,
         config.clone(),
         crate::test_support::with_worker_environment(
             coordinator.clone(),
@@ -61,6 +60,28 @@ async fn fixture() -> (
         .create_session(create_session_params(source(), "default", None))
         .await
         .unwrap();
+    let turn = AgentTurnRef::new(&record.id, "finished-turn");
+    let admission = admit_empty_user_turn(&store, &turn, "input").await;
+    let next = admission.events.last().unwrap().event.sequence + 1;
+    let metrics = (next..cursor.completed_event_sequence)
+        .map(|seq| {
+            canonical_event(
+                turn.clone(),
+                seq,
+                11,
+                talos_agent_api::AgentEventPayload::MetricsUpdated(Default::default()),
+            )
+        })
+        .collect();
+    store
+        .project_test_events(TestWorkerEvents::new(metrics))
+        .await
+        .unwrap();
+    complete_test_turn(&store, &turn, cursor.completed_event_sequence, 12).await;
+    assert_eq!(
+        store.get_history_cursor(&record.id).await.unwrap(),
+        Some(cursor)
+    );
     (service, record, coordinator, home)
 }
 

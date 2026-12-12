@@ -15,7 +15,10 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from e2e_net import create_test_server_certificate
-from fixture import MODEL_PROVIDER, ACCOUNTS, REPORT, ROOT, TOKEN, config, configure, data, free_port, http, http_response, start_ingress, wait
+from fixture import (
+    ACCOUNTS, MODEL_PROVIDER, REPORT, ROOT, TERMINAL_EVENTS, TOKEN, agent_frames, config,
+    configure, data, free_port, http, http_response, start_ingress, wait,
+)
 from lifecycle import container_args
 from media import media
 from managed_talo_access import configure_accounts, exercise_access
@@ -74,38 +77,23 @@ class ManagedFixture(Fixture):
             return self.reply({"blocked": blocked.is_set()})
         return super().do_GET()
 
-    def do_POST(self):
-        if self.path != "/v1/chat/completions":
-            return super().do_POST()
-        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        if not request.get("stream"):
-            try:
-                answer = auxiliary_response(request)
-            except (ValueError, KeyError, TypeError):
-                answer = "TALO_WAKE_OK"
-            return self.reply({
-                "id": "talo-fixture", "object": "chat.completion", "created": 1,
-                "model": "browser-fixture", "choices": [{"index": 0, "finish_reason": "stop",
-                    "message": {"role": "assistant", "content": answer}}],
-                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
-            })
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Connection", "close")
-        self.end_headers()
-        chat = "native chat verification" in json.dumps(request["messages"])
-        parts = ["TALO_CHAT", "_OK\n\n[Worker report](talo-preview.txt)"] if chat else ["TALO_WAKE_OK"]
-        for part in [*parts, None]:
-            delta = {"role": "assistant", "content": part} if part else {}
-            finish = None if part else "stop"
-            chunk = {"id": "talo-fixture", "object": "chat.completion.chunk", "created": 1,
-                     "model": "browser-fixture", "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
-            self.wfile.write(("data: " + json.dumps(chunk) + "\n\n").encode())
-            if delta.get("content") == "TALO_CHAT":
-                self.wfile.flush()
-                wait(lambda: os.path.exists("/fixture/native-chat-visible"), "Electron rendered the first chunk", seconds=40)
-        self.wfile.write(b"data: [DONE]\n\n")
-        self.close_connection = True
+    def chat_completion(self, request):
+        if request.get("stream"):
+            return self.stream_completion("talo-fixture", self.chat_parts(request), created=1, flush=False)
+        try:
+            answer = auxiliary_response(request)
+        except (ValueError, KeyError, TypeError):
+            answer = "TALO_WAKE_OK"
+        self.reply_completion("talo-fixture", {"role": "assistant", "content": answer}, created=1)
+
+    def chat_parts(self, request):
+        if "native chat verification" not in json.dumps(request["messages"]):
+            yield {"role": "assistant", "content": "TALO_WAKE_OK"}
+            return
+        yield {"role": "assistant", "content": "TALO_CHAT"}
+        self.wfile.flush()
+        wait(lambda: os.path.exists("/fixture/native-chat-visible"), "Electron rendered the first chunk", seconds=40)
+        yield {"role": "assistant", "content": "_OK\n\n[Worker report](talo-preview.txt)"}
 
 if os.environ.get("TALOS_E2E_NATIVE_AUTOMATION") == "1":
     from pathlib import Path
@@ -333,13 +321,8 @@ print(hashlib.sha256((home / 'conf/node.credential').read_bytes()).hexdigest())
     answer = False
     resolved_goal = False
     with urllib.request.urlopen(events, timeout=45) as response:
-        for line in response:
-            if not line.startswith(b"data: "):
-                continue
-            record = json.loads(line[6:]).get("event", {})
-            if record.get("type") != "agent":
-                continue
-            event = record["data"]["payload"]
+        for record, line in agent_frames(response):
+            event = record["payload"]
             if event["type"] == "messageBlockStarted":
                 content = event["data"]["block"]["content"]
                 if content["type"] == "userContent":
@@ -348,7 +331,7 @@ print(hashlib.sha256((home / 'conf/node.credential').read_bytes()).hexdigest())
                         selection["type"] == "skillSelection" and selection["name"] == "goal" and bool(selection["path"])
                     )
             answer = answer or b"TALO_WAKE_OK" in line
-            if event["type"] in {"turnCompleted", "turnFailed", "turnCancelled"}:
+            if event["type"] in TERMINAL_EVENTS:
                 assert event["type"] == "turnCompleted" and answer and resolved_goal, event
                 break
         else:

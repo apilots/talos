@@ -332,17 +332,8 @@ export function applyStreamEvent(sessionId: string, envelope: TimelineEvent): Se
       );
       return;
     case "waitingForInput":
-      if (accumulator.pendingInput()?.type === "userAction") {
-        const pending = accumulator.pendingInput();
-        if (!pending || pending.type !== "userAction") {
-          return;
-        }
-        applyWaitingForUserAction(
-          sessionId,
-          event.identity.turnId,
-          pending.action,
-          accumulator,
-        );
+      if (event.payload.data.type === "userAction") {
+        applyWaitingForUserAction(sessionId, event.identity.turnId, structuredClone(event.payload.data.action), accumulator);
       }
       return;
     case "metricsUpdated":

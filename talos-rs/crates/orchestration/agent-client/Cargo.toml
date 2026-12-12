@@ -32,5 +32,11 @@ tonic = { workspace = true }
 rustls = { workspace = true }
 tracing = { workspace = true }
 
+[dev-dependencies]
+talos-agent = { workspace = true, features = ["test-support"] }
+talos-config.workspace = true
+rcgen = "0.14"
+tempfile = "3"
+
 [lints]
 workspace = true

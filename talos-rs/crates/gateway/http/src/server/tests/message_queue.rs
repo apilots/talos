@@ -1,20 +1,6 @@
 use super::*;
 use tokio_stream::StreamExt;
 
-fn running_turn_store() -> Arc<RecordingAgentExecutionStore> {
-    let store = Arc::new(RecordingAgentExecutionStore::default());
-    store.set_active_turn(AgentActiveTurnRecord {
-        identity: AgentTurnRef::new("mock-session", "turn-1"),
-        initial_message_id: Some("msg-1".to_string()),
-        state: ActiveTurnState::Running,
-        cancellation_requested: false,
-        last_event_seq: 1,
-        current_action_id: None,
-        updated_at: 1,
-    });
-    store
-}
-
 fn add_request(text: &str) -> talos_types::MessageQueueAddRequest {
     talos_types::MessageQueueAddRequest {
         session_id: "mock-session".to_string(),
@@ -28,17 +14,13 @@ fn add_request(text: &str) -> talos_types::MessageQueueAddRequest {
 
 #[tokio::test]
 async fn message_queue_handlers_return_shared_queue_and_typed_full_error() {
-    let store = running_turn_store();
     let mut config = test_config();
     config.agent.message_queue.max_messages_per_session = 1;
-    let state = build_test_state_with_agent_execution_store(
-        TestStateConfig {
-            event_store: store.clone(),
-            base_config: config,
-            ..Default::default()
-        },
-        store,
-    )
+    let state = build_test_state(TestStateConfig {
+        worker_fixture: Some(running_agent_events("mock-session", "turn-1").await),
+        base_config: config,
+        ..Default::default()
+    })
     .await;
 
     let added = add_queued_message_handler(
@@ -91,7 +73,7 @@ async fn message_queue_handlers_return_shared_queue_and_typed_full_error() {
 
 #[tokio::test]
 async fn session_sse_delivers_live_message_queue_change_without_timeline_id() {
-    let state = test_state_with_event_store(false, running_turn_store()).await;
+    let state = state_with_events(vec![events::turn_started("turn-1")]).await;
     let app = test_router(state.clone());
 
     let response = get_response(

@@ -64,7 +64,7 @@ OWNER_CONTROLS_INPUTS = (
     'talos-rs/crates/common/types/src/builtin_job', 'talos-rs/crates/common/types/src/browser',
     'talos-rs/crates/common/types/src/node', 'talos-rs/crates/common/types/src/auth',
     'talos-rs/crates/orchestration/agent-client/', 'talos-rs/crates/orchestration/agent-protocol/',
-    'talos-rs/crates/orchestration/agent-pb/', 'talos-rs/crates/orchestration/coordinator/',
+    'talos-rs/crates/common/agent-pb/', 'talos-rs/crates/orchestration/coordinator/',
     'talos-rs/crates/orchestration/service/src/agent_node/',
     'talos-rs/crates/orchestration/service/src/lib.rs',
     'talos-rs/crates/orchestration/service/src/access/', 'talos-rs/crates/orchestration/service/src/profile/',
@@ -449,7 +449,7 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                             'talos-rs/crates/gateway/http/src/server/file_preview',
                             'talos-rs/crates/orchestration/agent-client/src/environment',
                             'talos-rs/crates/orchestration/agent-protocol/src/environment',
-                            'talos-rs/crates/orchestration/agent-pb/proto/environment',
+                            'talos-rs/crates/common/agent-pb/proto/environment',
                             'talos-rs/crates/infra/config/src/domains/storage')) for path in paths):
         for category, cases in PREVIEW_CASES.items():
             result.targets[category].update(cases)
@@ -463,7 +463,7 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
         if 'talos-tui' in consumers:
             result.targets['tui'].update({TUI_TARGET, AUTOMATION_TUI_TARGET})
         focused = rust.roots[owner].startswith((
-            'talos-rs/crates/action/', 'talos-rs/apps/sdk',
+            'talos-rs/crates/action/', 'talos-rs/apps/sdk', 'talos-rs/crates/gateway/sdk',
             'talos-rs/crates/orchestration/agent-client'))
         if focused:
             result.targets['server'].update({SERVER_TARGETS['app-server'], AUTOMATION_TARGET})
