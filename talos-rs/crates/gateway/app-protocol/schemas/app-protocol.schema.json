@@ -3361,6 +3361,16 @@
                 "null"
               ]
             },
+            "turn": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/AgentTurnRef"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "upload": {
               "anyOf": [
                 {

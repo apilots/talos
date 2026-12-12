@@ -22,5 +22,5 @@ pub(super) fn imports() -> String {
 }
 
 pub fn generate_typescript() -> String {
-    typescript::generate(declarations(), "BrowserTargetKind")
+    typescript::generate(declarations(), "AgentTurnRef, BrowserTargetKind")
 }
