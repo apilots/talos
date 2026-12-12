@@ -183,6 +183,10 @@ impl TuiApp {
                 );
                 Ok(false)
             }
+            "model" | "models" | "modes" | "permissions" if self.native_model_request.is_some() => {
+                self.push_system_notice("This Agent manages its own models and permissions.");
+                Ok(false)
+            }
             "models" | "modes" => {
                 self.refresh_models_command()?;
                 Ok(false)
@@ -341,7 +345,7 @@ impl TuiApp {
             return Err(TalosError::internal("missing gateway client"));
         };
 
-        let catalog = client.list_models().await?;
+        let catalog = client.list_models(Default::default()).await?;
         self.apply_model_catalog(catalog)?;
         self.push_right_event(format!("models loaded: {}", self.available_models.len()));
         Ok(())
@@ -354,6 +358,7 @@ impl TuiApp {
         let talos_sdk::ModelListResponse {
             models,
             default_model_selection,
+            ..
         } = catalog;
         let model_keys = models
             .iter()
@@ -399,7 +404,7 @@ impl TuiApp {
         };
 
         self.spawn_command_task("models load started", async move {
-            let result = client.list_models().await;
+            let result = client.list_models(Default::default()).await;
             CommandUpdate::ModelsLoaded(result)
         })
     }
@@ -611,12 +616,17 @@ impl TuiApp {
             self.session_subscription_session_id = None;
             self.pending_user_action = None;
         }
-        self.session_id = Some(session_id.clone());
-        self.set_current_model_selection(&session.model_selection);
-        self.session_usage = session.usage.tokens.clone();
-        self.session_context_usage = session.usage.context.clone();
-        self.turn_metrics = None;
-        self.turn_metrics_live = false;
+        self.resumed_session = true;
+        self.native_model_request =
+            session
+                .model_selection
+                .agent_options
+                .is_some()
+                .then(|| talos_sdk::ModelListRequest {
+                    node_id: Some(session.node_id.clone()),
+                    agent_id: session.agent_id.clone(),
+                });
+        self.apply_session_snapshot(&session);
         // Reset chat and input history for the new session
         self.render_runtime.reset_transcript();
         self.rendered_chat_lines.clear();

@@ -82,6 +82,26 @@ describe("desktop IPC guard", () => {
     ).not.toThrow();
   });
 
+  it("accepts external permission selections and cancellations through turn input", () => {
+    const submit = (response: unknown) => assertDesktopRendererInvoke("turn/input", {
+      identity: { sessionId: "session-1", turnId: "turn-1" },
+      input: {
+        type: "userActionResponse",
+        actionId: "action-1",
+        response: { type: "externalPermission", response },
+      },
+      clientRequestId: null,
+    });
+    for (const response of [
+      { type: "selectedOption", optionId: "allow-opaque" },
+      { type: "cancelled" },
+    ] satisfies AppProtocol.ExternalPermissionResponse[]) {
+      expect(() => submit(response)).not.toThrow();
+    }
+    expect(() => submit({ type: "selectedOption" })).toThrow();
+    expect(() => submit({ type: "unknown" })).toThrow();
+  });
+
   it("allows message queue methods with transport-level params", () => {
     expect(() => assertDesktopRendererInvoke("messageQueue/add", {
       sessionId: "session-1",

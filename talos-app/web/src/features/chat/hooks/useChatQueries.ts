@@ -35,13 +35,13 @@ import { useSelectedComputerId, useEnvironmentKey, useProductScope } from "@/fea
 import { normalizeProjects } from "@/shared/store/ui-slice";
 import type { ProjectView } from "@/shared/types/ui";
 
-export function useModelsQuery(nodeId?: string) {
+export function useModelsQuery(nodeId?: string, agentId?: string) {
   const selected = useSelectedComputerId();
   const scope = useProductScope();
   const target = nodeId ?? selected;
   return useQuery({
-    queryKey: chatKeys.models(JSON.stringify([scope, target])),
-    queryFn: () => listModels(target),
+    queryKey: chatKeys.models(JSON.stringify(agentId ? [scope, target, agentId] : [scope, target])),
+    queryFn: () => listModels(target, agentId),
     enabled: Boolean(target),
     staleTime: 60_000,
   });
@@ -94,7 +94,9 @@ export function useSessionQuery(sessionId: string, enabled = true, { includeAgen
   const connectionKey = useConnectionKey();
   const computerId = sessionRouteComputer(sessionId);
   return useQuery({
-    queryKey: chatKeys.session(connectionKey, sessionId, computerId, includeAgentIdentity),
+    queryKey: includeAgentIdentity
+      ? chatKeys.conversation(connectionKey, sessionId)
+      : chatKeys.session(connectionKey, sessionId, computerId),
     queryFn: () => getSession(sessionId, computerId, { includeAgentIdentity }),
     select: detail => detail.session,
     enabled: Boolean(sessionId) && enabled,
@@ -166,7 +168,7 @@ export function useUpdateProjectNameMutation() {
 export function useUpdateSessionModelMutation(sessionId: string) {
   const connectionKey = useConnectionKey();
   const queryClient = useQueryClient();
-  const sessionKey = chatKeys.session(connectionKey, sessionId);
+  const sessionKey = chatKeys.conversation(connectionKey, sessionId);
   const mutationKey = ["session-model", connectionKey, sessionId] as const;
   return useMutation({
     mutationKey,
@@ -187,7 +189,8 @@ export function useUpdateSessionModelMutation(sessionId: string) {
           const failedSelectionIsCurrent =
             currentSelection?.modelRef.provider === modelSelection.modelRef.provider &&
             currentSelection.modelRef.id === modelSelection.modelRef.id &&
-            currentSelection.reasoningEffort === modelSelection.reasoningEffort;
+            currentSelection.reasoningEffort === modelSelection.reasoningEffort &&
+            JSON.stringify(currentSelection.agentOptions) === JSON.stringify(modelSelection.agentOptions);
           return failedSelectionIsCurrent ? context.previousSession : current;
         });
       }
@@ -209,8 +212,8 @@ export function useUpdateSessionPermissionModeMutation(sessionId: string) {
     mutationFn: (mode: UserPermissionMode) => updateSessionPermissionMode(sessionId, mode),
     onSuccess: (session) => {
       queryClient.setQueryData<SessionDetail>(
-        chatKeys.session(connectionKey, sessionId),
-        current => current && { ...current, session },
+        chatKeys.conversation(connectionKey, sessionId),
+        current => current && { ...current, session: { ...current.session, ...session } },
       );
     },
   });
@@ -269,8 +272,8 @@ export function useSessionActions(sessionId: string, onHistoryCleared?: () => vo
   const queryClient = useQueryClient();
   const applySessionResult = async (session: SessionInfo) => {
     queryClient.setQueryData<SessionDetail>(
-      chatKeys.session(connectionKey, sessionId),
-      current => current && { ...current, session },
+      chatKeys.conversation(connectionKey, sessionId),
+      current => current && { ...current, session: { ...current.session, ...session } },
     );
     await invalidateSessionsQueries(queryClient);
   };

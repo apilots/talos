@@ -40,19 +40,34 @@ impl SessionService {
         self.authorize_worker(node_id, user_id).await?;
         self.coordinator.worker_environment(node_id, user_id).await
     }
-    pub(super) async fn model_info_for_selection(
-        &self,
-        node_id: &str,
-        user_id: &str,
+    pub(super) fn resolve_catalog_selection(
+        catalog: talos_types::ModelListResponse,
         selection: &ModelSelection,
-    ) -> TalosResult<ModelInfo> {
-        let catalog = self
-            .worker_environment(node_id, user_id)
-            .await?
-            .list_models(Self::environment_context(user_id, None))
-            .await?;
-        selection.resolve_in_catalog(catalog.models)
+    ) -> TalosResult<Option<ModelInfo>> {
+        // The Provider owns option semantics, which can change after selecting a model.
+        let default = &catalog.default_model_selection;
+        if default.agent_options.is_some() {
+            if selection.agent_options.is_none()
+                || selection.model_ref.provider != default.model_ref.provider
+            {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Model selection does not belong to the bound Agent Provider",
+                ));
+            }
+            return Ok(None);
+        }
+        selection.resolve_in_catalog(catalog.models).map(Some)
     }
+    /// A claimed Session keeps its original filesystem namespace independently of its owner.
+    pub(crate) async fn workspace_user_id(&self, record: &SessionRecord) -> TalosResult<String> {
+        Ok(self
+            .session_store
+            .get_workspace_user_id(&record.id)
+            .await?
+            .unwrap_or_else(|| record.user_id.clone()))
+    }
+
     /// Forward saved IDs only. History may outlive the Agent and its Workspace.
     pub(crate) async fn build_agent_session_context(
         &self,
@@ -61,11 +76,7 @@ impl SessionService {
         if record.agent_id.trim().is_empty() {
             return Err(TalosError::internal("Session is missing its Agent binding"));
         }
-        let namespace = self
-            .session_store
-            .get_workspace_user_id(&record.id)
-            .await?
-            .unwrap_or_else(|| record.user_id.clone());
+        let namespace = self.workspace_user_id(record).await?;
         self.authorize_worker(&record.execution_node_id, &record.user_id)
             .await?;
         Ok(AgentSessionContext::from_saved_ids(

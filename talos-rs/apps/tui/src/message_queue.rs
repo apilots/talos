@@ -427,6 +427,26 @@ impl TuiApp {
         else {
             return;
         };
+        // Opening history must not start a native Provider just to check Steer.
+        if let Some(request) = &self.native_model_request {
+            match client.list_models(request.clone()).await {
+                Ok(catalog)
+                    if catalog
+                        .agent_capabilities
+                        .is_some_and(|caps| caps.dynamic_input) => {}
+                Ok(_) => {
+                    self.show_status_hint(
+                        "Steer is unavailable for this Agent.",
+                        Duration::from_secs(3),
+                    );
+                    return;
+                }
+                Err(error) => {
+                    self.show_message_queue_error(&error);
+                    return;
+                }
+            }
+        }
         let active_turn = match client.get_active_turn(&session_id).await {
             Ok(active_turn) => active_turn,
             Err(error) => {

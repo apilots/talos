@@ -7,6 +7,17 @@ import type { ModelListResponse, ModelSelection } from "@talos/sdk-browser";
 import { useConfiguredSessionModelSelection } from "./useConfiguredSessionModelSelection";
 
 describe("useConfiguredSessionModelSelection", () => {
+  it("retains native selections even while a configured catalog is cached", () => {
+    const selection = { modelRef: { provider: "fixture", id: "" }, reasoningEffort: null, agentOptions: {} };
+    const updateSelection = vi.fn();
+    const { result } = renderHook(() => useConfiguredSessionModelSelection({
+      catalog: { models: [], defaultModelSelection: { modelRef: { provider: "kernel", id: "other" }, reasoningEffort: null } },
+      selection, sessionId: "session-1", updateSelection,
+    }));
+    expect(result.current).toEqual(selection);
+    expect(updateSelection).not.toHaveBeenCalled();
+  });
+
   it("uses and persists the configured default when the session model is unavailable", async () => {
     const defaultSelection: ModelSelection = {
       modelRef: { provider: "deepseek", id: "deepseek-v4-flash" },

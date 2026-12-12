@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { QuestionPanel } from "./QuestionPanel";
 import { SandboxApprovalPanel } from "./SandboxApprovalPanel";
+import { Button } from "@/shared/ui/Button";
 
 interface UserActionPanelProps {
   action: PendingUserAction;
@@ -46,6 +47,50 @@ export function UserActionPanel({
         />
       );
       break;
+    case "externalPermission": {
+      const params = action.params.params;
+      content = (
+        <section className="mt-3 border-l-2 border-warning/55 pl-4" data-user-action="external-permission">
+          <p className="text-sm font-semibold text-ink">{params.title}</p>
+          {params.description ? (
+            <p className="mt-1 max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-sm text-muted">
+              {params.description}
+            </p>
+          ) : null}
+          {params.subject?.type === "command" ? (
+            <div className="mt-3 overflow-x-auto rounded-[var(--radius-control)] bg-surface/90 px-3 py-2 font-mono text-[12px]">
+              <div className="text-muted">{params.subject.cwd}</div>
+              <div>{params.subject.command}</div>
+            </div>
+          ) : params.subject?.type === "toolCall" && params.subject.title ? (
+            <p className="mt-2 text-sm text-muted">{params.subject.title}</p>
+          ) : null}
+          <div className="mt-3 flex flex-wrap gap-2">
+            {params.options.map((option) => (
+              <Button
+                disabled={disabled || !isActionable}
+                key={option.id}
+                onClick={() => onSubmit({ type: "externalPermission", response: { type: "selectedOption", optionId: option.id } })}
+                type="button"
+                variant="secondary"
+              >
+                {option.label}
+              </Button>
+            ))}
+            <Button
+              disabled={disabled || !isActionable}
+              onClick={() => onSubmit({ type: "externalPermission", response: { type: "cancelled" } })}
+              type="button"
+              variant="ghost"
+            >
+              {t("sandboxDecision.cancel")}
+            </Button>
+          </div>
+          {error ? <p className="mt-2 text-[12px] text-danger">{error}</p> : null}
+        </section>
+      );
+      break;
+    }
     case "dynamicToolResult":
       return null;
   }

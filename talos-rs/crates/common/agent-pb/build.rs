@@ -37,6 +37,7 @@ const BOXED_PATHS: &[&str] = &[
     ".talos.agent.v1.StartParams.body",
     ".talos.agent.v1.SubmitInputParams.body",
     ".talos.agent.v1.AgentExecutionSettlement.state",
+    ".talos.agent.v1.FormDreamMemoryResponse.result.formed",
 ];
 
 // Public domain types whose Rust, JSON, schema and TS layouts equal the wire type.

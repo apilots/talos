@@ -10,13 +10,12 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::*;
 
 pub struct Workspace {
-    pub(crate) worktrees: Option<Arc<super::WorkerWorktreeService>>,
+    worktrees: Option<Arc<super::WorkerWorktreeService>>,
     config: Arc<RwLock<Config>>,
     preview_roots: super::fs::preview::PreviewRoots,
     home: Option<PathBuf>,
-    pub(crate) workspace_memory: Arc<super::UserWorkspaceMemoryService>,
-    pub(crate) memory_service: Option<super::MemoryService>,
-    pub(crate) plugins: Option<crate::manager::plugins::PluginManagerService>,
+    workspace_memory: Arc<super::UserWorkspaceMemoryService>,
+    memory_service: Option<super::MemoryService>,
 }
 
 impl Workspace {
@@ -28,7 +27,6 @@ impl Workspace {
             preview_roots: Default::default(),
             workspace_memory: Arc::new(super::UserWorkspaceMemoryService::new()),
             memory_service: None,
-            plugins: None,
         }
     }
     pub fn memory(
@@ -45,22 +43,18 @@ impl Workspace {
             })?
             .with_config(self.workspace_config(context)?)
     }
-    pub fn skills(
-        &self,
-        context: &WorkerEnvironmentContext,
-    ) -> TalosResult<crate::workspace::SkillsService> {
-        crate::manager::actor(context)?;
-        let plugins = self.plugins.as_ref().ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::ServiceUnavailable,
-                "Worker Skills service is unavailable",
-            )
-        })?;
-        Ok(crate::workspace::SkillsService::new(
-            self.snapshot().agent.kernel.skills,
-            plugins.clone(),
-        ))
+    pub(crate) fn set_worktrees(&mut self, worktrees: Arc<super::WorkerWorktreeService>) {
+        self.worktrees = Some(worktrees);
     }
+
+    pub(crate) fn set_memory_service(&mut self, memory: super::MemoryService) {
+        self.memory_service = Some(memory);
+    }
+
+    pub(crate) fn set_workspace_memory(&mut self, memory: Arc<super::UserWorkspaceMemoryService>) {
+        self.workspace_memory = memory;
+    }
+
     fn workspace_config(&self, context: &WorkerEnvironmentContext) -> TalosResult<Config> {
         crate::manager::actor(context)?;
         let mut config = self.snapshot();
@@ -149,45 +143,6 @@ impl Workspace {
                 .get(&crate::manager::actor(&context)?, params)
                 .await
         })
-    }
-    pub fn list_skills(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: SkillsListRequest,
-    ) -> AgentFuture<'_, TalosResult<SkillsListResponse>> {
-        Box::pin(async move { self.skills(&context)?.list_with_request(params) })
-    }
-    pub fn refresh_skills(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: SkillsRefreshRequest,
-    ) -> AgentFuture<'_, TalosResult<SkillsListResponse>> {
-        Box::pin(async move { self.skills(&context)?.refresh_with_request(params) })
-    }
-    pub fn suggest_skills(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: SkillsSuggestRequest,
-    ) -> AgentFuture<'_, TalosResult<SkillsSuggestResponse>> {
-        Box::pin(async move { self.skills(&context)?.suggest_with_request(params) })
-    }
-    pub fn read_skill(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: SkillsReadRequest,
-    ) -> AgentFuture<'_, TalosResult<SkillsReadResponse>> {
-        Box::pin(async move {
-            Ok(SkillsReadResponse {
-                document: self.skills(&context)?.read_with_request(params)?,
-            })
-        })
-    }
-    pub fn resolve_skills(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: SkillsResolveRequest,
-    ) -> AgentFuture<'_, TalosResult<SkillsResolveResponse>> {
-        Box::pin(async move { self.skills(&context)?.resolve_with_request(params) })
     }
     pub fn workspace_info(
         &self,

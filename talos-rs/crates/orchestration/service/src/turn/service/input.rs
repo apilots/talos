@@ -1,5 +1,5 @@
+use agent_protocol::AgentInputParams;
 use sha2::{Digest, Sha256};
-use talos_agent::AgentInputParams;
 use talos_agent_api::{
     ActiveTurnState, AgentTurnRef, SubmitTurnInput, SubmitTurnInputRequest, SubmitTurnInputResponse,
 };

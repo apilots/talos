@@ -57,7 +57,11 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
     }];
     let memory = talos_worker::workspace::MemoryService::new(
         config.clone(),
-        Arc::new(talos_store::memory::MemoryStore::in_memory().await.unwrap()),
+        Arc::new(
+            talos_agent_store::memory::MemoryStore::in_memory()
+                .await
+                .unwrap(),
+        ),
     )
     .unwrap();
     let plugins = talos_worker::manager::plugins::PluginManagerService::with_manager(
@@ -67,7 +71,7 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
         ),
     );
     let execution_store = Arc::new(
-        talos_store::execution::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
+        talos_agent_store::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
             .await
             .unwrap(),
     );
@@ -85,8 +89,8 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
         .with_memory_service(memory)
         .with_plugin_manager(plugins),
     );
-    let adapter = agent_client::AgentHarnessRpcAdapter::new(
-        talos_agent::WorkerExecution::new(
+    let adapter = talos_worker::AgentHarnessRpcAdapter::new(
+        talos_worker::WorkerExecution::new(
             auth.node_id.clone(),
             Arc::new(std::sync::RwLock::new(config)),
             Vec::new(),
@@ -117,8 +121,14 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
     let test_adapter = adapter.clone();
     let worker_stop = stop.clone();
     let worker = tokio::spawn(async move {
-        node.run_execution_connection(worker_auth, worker_adapter, worker_stop, None)
-            .await
+        talos_worker::run_execution_connection(
+            &node,
+            worker_auth,
+            worker_adapter,
+            worker_stop,
+            None,
+        )
+        .await
     });
     // Publication, rather than an arbitrary sleep, is the synchronization point.
     let outbound = tokio::time::timeout(std::time::Duration::from_secs(3), async {
@@ -274,10 +284,34 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
     );
     verify_memory_and_skills(&context, [&*environment, &direct, &*outbound]).await;
     verify_plugin_reads(&context, &*environment, [&direct, &*outbound]).await;
-    let catalog = environment.list_models(context.clone()).await.unwrap();
-    assert_eq!(direct.list_models(context.clone()).await.unwrap(), catalog);
+    let providers = environment
+        .list_agent_providers(context.clone())
+        .await
+        .unwrap();
+    assert!(providers.data.iter().any(|provider| provider.provider_kind
+        == talos_types::AgentProviderKind::Kernel
+        && provider.available));
     assert_eq!(
-        outbound.list_models(context.clone()).await.unwrap(),
+        direct.list_agent_providers(context.clone()).await.unwrap(),
+        providers
+    );
+    assert_eq!(
+        outbound
+            .list_agent_providers(context.clone())
+            .await
+            .unwrap(),
+        providers
+    );
+    let catalog = environment
+        .list_models(context.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        direct.list_models(context.clone(), None).await.unwrap(),
+        catalog
+    );
+    assert_eq!(
+        outbound.list_models(context.clone(), None).await.unwrap(),
         catalog
     );
     let created = outbound

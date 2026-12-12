@@ -84,7 +84,13 @@ impl TurnService {
                 return Err(error);
             }
         };
-        self.complete_resumed_turn(session, identity, completion, ownership);
+        self.spawn_turn_completion(
+            identity,
+            &session.execution_node_id,
+            None,
+            completion,
+            ownership,
+        );
         Ok(UserActionState::Resuming)
     }
 }

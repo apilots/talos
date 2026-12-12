@@ -211,7 +211,7 @@ message ActionResponse { string action_id = 1; UserActionResponse response = 2; 
 message DynamicToolResult { string output = 1; bool success = 2; }
 message QuestionAnswer { oneof answer { string option_id = 1; string text = 2; } }
 message UserActionResponse {
-  oneof response { DynamicToolResult dynamic_tool_result = 1; QuestionAnswer question = 2; ApprovalDecision sandbox_approval = 3; }
+  oneof response { DynamicToolResult dynamic_tool_result = 1; QuestionAnswer question = 2; ApprovalDecision sandbox_approval = 3; ExternalPermissionResponse external_permission = 4; }
 }
 // One mutually exclusive answer offered by a semantic question.
 message QuestionOption { string id = 1; string label = 2; string description = 3; }
@@ -224,9 +224,29 @@ message SandboxApproval {
   oneof presentation { ApprovalCommand command = 3; ApprovalFileSystem file_system = 4; string network_scope = 5; }
   repeated ApprovalDecision available_decisions = 6;
 }
+enum ExternalPermissionOptionKind {
+  EXTERNAL_PERMISSION_OPTION_KIND_UNKNOWN = 0;
+  EXTERNAL_PERMISSION_OPTION_KIND_ALLOW_ONCE = 1;
+  EXTERNAL_PERMISSION_OPTION_KIND_ALLOW_ALWAYS = 2;
+  EXTERNAL_PERMISSION_OPTION_KIND_REJECT_ONCE = 3;
+  EXTERNAL_PERMISSION_OPTION_KIND_REJECT_ALWAYS = 4;
+}
+message ExternalPermissionOption { string id = 1; string label = 2; ExternalPermissionOptionKind kind = 3; }
+message ExternalPermissionToolCall { string call_id = 1; optional string title = 2; }
+message ExternalPermissionCommand {
+  string command = 1; string cwd = 2; optional string tool_call_id = 3; optional string terminal_id = 4;
+}
+message ExternalPermissionSubject {
+  oneof subject { ExternalPermissionToolCall tool_call = 1; ExternalPermissionCommand command = 2; string other_kind = 3; }
+}
+message ExternalPermission {
+  string title = 1; optional string description = 2; ExternalPermissionSubject subject = 3;
+  repeated ExternalPermissionOption options = 4;
+}
+message ExternalPermissionResponse { oneof response { string option_id = 1; Empty cancelled = 2; } }
 message PendingUserAction {
   string action_id = 1; string call_id = 2; optional string item_id = 3; UserActionState state = 4;
-  oneof params { string dynamic_tool_name = 5; Question question = 6; SandboxApproval sandbox_approval = 7; }
+  oneof params { string dynamic_tool_name = 5; Question question = 6; SandboxApproval sandbox_approval = 7; ExternalPermission external_permission = 8; }
 }
 message PendingMessage { string action_id = 1; string prompt = 2; }
 message PendingInput { oneof input { PendingMessage message = 1; PendingUserAction user_action = 2; } }
@@ -361,7 +381,7 @@ message AgentEvent {
     Empty turn_started = 10; AgentMessage message_started = 11; BlockSnapshot message_block_started = 12;
     BlockDelta message_block_delta = 13; BlockSnapshot message_block_completed = 14;
     AgentMessage message_completed = 15; PendingInput waiting_for_input = 16; RunMetrics metrics_updated = 17;
-    StopReason turn_completed = 18; TurnFailed turn_failed = 19;
+    StopReason turn_completed = 18; TurnFailed turn_failed = 19; AgentMessage message_snapshot = 20;
   }
 }
 

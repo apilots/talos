@@ -24,7 +24,7 @@ async fn fixture() -> (TalosService, Arc<DatabaseSessionStore>) {
 async fn fixture_with_worker() -> (
     TalosService,
     Arc<DatabaseSessionStore>,
-    Arc<talos_store::execution::WorkerExecutionStore>,
+    Arc<talos_agent_store::WorkerExecutionStore>,
 ) {
     let (service, store, journal) = test_application_with_worker(
         TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),

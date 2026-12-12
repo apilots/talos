@@ -9,7 +9,7 @@ const TITLE_PROMPT: &str = "Generate a concise session title for the conversatio
 pub(crate) async fn generate_title(
     config: &Arc<RwLock<talos_config::Config>>,
     model_router: &Arc<dyn talos_llm_provider::LlmProviderRouter>,
-    history: &talos_store::execution::WorkerExecutionStore,
+    history: &talos_agent_store::WorkerExecutionStore,
     title_requests: &NodeAdmissionGates,
     params: AgentSessionTitleParams,
 ) -> TalosResult<Option<AgentSessionTitleResult>> {

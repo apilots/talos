@@ -101,6 +101,7 @@ impl MockGatewayState {
             source_type: talos_types::talos::SessionSourceType::Http,
             source_provider: talos_types::talos::SessionSourceProvider::Sdk,
             model_selection: talos_sdk::ModelSelection {
+                agent_options: None,
                 model_ref: talos_sdk::ModelRef {
                     provider: "mock".to_string(),
                     id: self.current_model.clone(),

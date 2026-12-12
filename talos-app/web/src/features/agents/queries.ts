@@ -7,6 +7,17 @@ export function agentPath(ref: AppProtocol.AgentRef) {
   return `/agents/${encodeURIComponent(ref.nodeId)}/${encodeURIComponent(ref.agentId)}`;
 }
 
+export function useAgentProviders(nodeId: string | undefined, online: boolean) {
+  const scope = useProductScope();
+  return useQuery({
+    queryKey: ["talos", scope, "agent-providers", nodeId],
+    queryFn: async () => (await getTalosClient({ service: "server" })).agentProviders.list({ nodeId: nodeId! }),
+    enabled: Boolean(nodeId) && online,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+}
+
 export function useAgents(nodeId?: string, query = "", enabled = true) {
   const scope = useProductScope();
   return useInfiniteQuery({

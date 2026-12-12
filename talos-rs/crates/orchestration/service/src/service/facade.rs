@@ -126,10 +126,18 @@ impl TalosService {
         self.sessions.set_coordinator_id(peer_id);
     }
 
-    /// Shares the worker adapter's session-lock table. A second table in this
-    /// process would contend with itself.
-    pub fn set_session_owner(&self, owner: talos_agent::SessionOwner) {
+    /// Share the local runtime fence with the cohosted Worker through composition.
+    pub fn set_session_owner(&self, owner: talos_run_control::SessionOwner) {
         self.turns.set_session_owner(owner);
+    }
+
+    /// Configure product scheduling independently of the local runtime fence.
+    pub fn set_session_scan_scope(&self, scope: agent_protocol::SessionScanScope) {
+        self.turns.set_session_scan_scope(scope);
+    }
+
+    pub fn background_scan_enabled(&self) -> bool {
+        self.turns.background_scan_enabled()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -353,6 +361,37 @@ impl TalosService {
             info.agent_id = Some(record.agent_id);
         }
         self.session_for_client(actor, info).await
+    }
+
+    pub async fn session_activity(
+        &self,
+        actor: &Actor,
+        params: talos_types::SessionActivityParams,
+    ) -> ServiceResult<talos_types::SessionActivityResponse> {
+        let session = self.access.load_session(actor, &params.session_id).await?;
+        self.sessions
+            .ensure_execution_supported(&session.id)
+            .await?;
+        self.sessions
+            .ensure_execution_product_binding(&session)
+            .await?;
+        let (_admission, environment) = self
+            .active_worker_environment(actor, Some(&session.execution_node_id))
+            .await?;
+        environment
+            .session_activity(
+                agent_protocol::WorkerEnvironmentContext {
+                    user_id: self.sessions.workspace_user_id(&session).await?,
+                    username: actor.username.clone(),
+                    workspace_id: Some(session.workspace_id),
+                },
+                talos_types::SessionActivityRequest {
+                    session_id: session.id,
+                    agent_id: session.agent_id,
+                    action: params.action,
+                },
+            )
+            .await
     }
 
     pub async fn get_session_subagents(
@@ -590,8 +629,16 @@ impl TalosService {
                 format!("session '{}' project binding is immutable", session.id),
             ));
         }
+        SessionService::validate_permission_override(
+            session.conf.model_selection.as_ref(),
+            request.user_permission_mode,
+        )?;
         let mut patch = SessionPatch::default();
-        if let Some(selection) = request.model_selection.as_ref() {
+        if let Some(selection) = request
+            .model_selection
+            .as_ref()
+            .filter(|selection| Some(*selection) != session.conf.model_selection.as_ref())
+        {
             patch.conf = Some(SessionConfigOverridePolicy::single_model_selection_conf(
                 selection,
             ));

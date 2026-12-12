@@ -356,6 +356,7 @@ fn test_session_usage_serializes_tokens_and_nullable_camel_case_context() {
 fn test_session_override_policy_accepts_model_selection() {
     let conf = SessionConf {
         model_selection: Some(ModelSelection {
+            agent_options: None,
             model_ref: ModelRef {
                 provider: "openai".to_string(),
                 id: "gpt-4o".to_string(),
@@ -366,22 +367,6 @@ fn test_session_override_policy_accepts_model_selection() {
     };
     SessionConfigOverridePolicy::validate_conf(&conf)
         .expect("known strong typed conf should be accepted");
-}
-
-#[test]
-fn test_session_override_policy_builds_model_selection_conf() {
-    let selection = ModelSelection {
-        model_ref: ModelRef {
-            provider: "openai".to_string(),
-            id: "gpt-4o".to_string(),
-        },
-        reasoning_effort: Some(ReasoningEffort::High),
-    };
-    let conf = SessionConfigOverridePolicy::single_model_selection_conf(&selection);
-    let extracted = SessionConfigOverridePolicy::extract_model_selection(&conf)
-        .expect("conf extraction should succeed");
-
-    assert_eq!(extracted, Some(selection));
 }
 
 #[test]
@@ -404,6 +389,7 @@ fn test_model_selection_uses_configured_default_effort_when_created_from_model()
 #[test]
 fn test_model_selection_resolves_explicit_effort() {
     let selection = ModelSelection {
+        agent_options: None,
         model_ref: ModelRef {
             provider: "openai".to_string(),
             id: "gpt-5.5".to_string(),
@@ -421,6 +407,7 @@ fn test_model_selection_resolves_explicit_effort() {
 #[test]
 fn test_model_selection_resolves_disabled_reasoning() {
     let selection = ModelSelection {
+        agent_options: None,
         model_ref: ModelRef {
             provider: "ollama".to_string(),
             id: "qwen".to_string(),
@@ -435,6 +422,7 @@ fn test_model_selection_resolves_disabled_reasoning() {
 #[test]
 fn test_model_selection_rejects_explicit_effort_for_unsupported_model() {
     let selection = ModelSelection {
+        agent_options: None,
         model_ref: ModelRef {
             provider: "ollama".to_string(),
             id: "qwen".to_string(),
@@ -453,6 +441,7 @@ fn test_model_selection_rejects_explicit_effort_for_unsupported_model() {
 #[test]
 fn test_model_selection_serializes_as_single_wire_object() {
     let selection = ModelSelection {
+        agent_options: None,
         model_ref: ModelRef {
             provider: "openai".to_string(),
             id: "gpt-5.5".to_string(),

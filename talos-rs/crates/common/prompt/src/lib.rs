@@ -25,6 +25,7 @@ pub use builder::{
 };
 pub use context::PromptContext;
 pub use manager::PromptManager;
+pub use memory::load_user_workspace_memory;
 pub use regions::{
     bootstrap_section_kind, region_template, PromptSectionTemplate, PROMPT_ARCHITECTURE_VERSION,
 };

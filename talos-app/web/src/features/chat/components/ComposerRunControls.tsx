@@ -1,7 +1,7 @@
 import type { SessionInfo } from "@talos/sdk-browser";
 import type { Ref } from "react";
 
-import type { ComposerModelOption } from "../model-selection";
+import type { AgentModelControls, ComposerModelOption } from "../model-selection";
 import type { ReasoningLevel } from "./ChatComposer.types";
 import { ComposerContextUsageIndicator } from "./ComposerContextUsageIndicator";
 import { ComposerModelPicker } from "./ComposerModelPicker";
@@ -16,6 +16,7 @@ interface ComposerRunControlsProps {
   isCancelling: boolean;
   modelTriggerRef?: Ref<HTMLButtonElement>;
   models: ComposerModelOption[];
+  agentControls?: AgentModelControls;
   onCancel?: () => void;
   onModelChange?: (model: string) => void;
   onModelPickerOpenChange?: (open: boolean) => void;
@@ -35,6 +36,7 @@ export function ComposerRunControls({
   isCancelling,
   modelTriggerRef,
   models,
+  agentControls,
   onCancel,
   onModelChange,
   onModelPickerOpenChange,
@@ -49,6 +51,7 @@ export function ComposerRunControls({
       {!compact ? (
         <ComposerModelPicker
           disabled={Boolean(disabled || isBusy)}
+          agentControls={agentControls}
           models={models}
           onModelChange={onModelChange}
           onReasoningLevelChange={onReasoningLevelChange}

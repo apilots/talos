@@ -5,6 +5,7 @@ import type * as AppProtocol from "./generated/app-protocol";
 import {
   GeneratedGatewayClient,
   createAgentRpc,
+  createAgentProviderRpc,
   createAutomationRpc,
   createBuiltinJobRpc,
   createComputerRpc,
@@ -313,6 +314,7 @@ export class AppServerClient extends GeneratedGatewayClient {
   }
 
   trajectory = createTrajectoryClient(createTrajectoryRpc(this.call));
+  agentProviders = createAgentProviderRpc(this.call);
   agents = {
     ...createAgentRpc(this.call),
     list: (request: AppProtocol.AgentListRequest = {}) => super.listAgents(request),

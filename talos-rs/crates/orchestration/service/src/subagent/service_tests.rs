@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::test_support::{canonical_completed_message_events, canonical_user_admission};
 use crate::SessionMessageQueueService;
-use talos_agent::AgentRunParams;
+use agent_protocol::AgentRunParams;
 use talos_agent_api::{
     AgentAssistantText, AgentAssistantTextPhase, AgentEvent as CanonicalAgentEvent,
     AgentEventPayload as CanonicalAgentEventPayload, AgentMessage, AgentMessageBlock,
@@ -52,7 +52,7 @@ struct TestServices {
     store: Arc<DatabaseSessionStore>,
     executor: Arc<RecordingAgentExecution>,
     timeline: Arc<TimelineEventService>,
-    journal: Arc<talos_store::execution::WorkerExecutionStore>,
+    journal: Arc<talos_agent_store::WorkerExecutionStore>,
     _workspace: tempfile::TempDir,
 }
 
@@ -397,7 +397,7 @@ async fn settle_canonical_turn(
     sessions: &crate::session::SessionService,
     store: &DatabaseSessionStore,
     timeline: &TimelineEventService,
-    journal: &talos_store::execution::WorkerExecutionStore,
+    journal: &talos_agent_store::WorkerExecutionStore,
     session_id: &str,
     turn_id: &str,
     payload: CanonicalAgentEventPayload,
@@ -424,7 +424,7 @@ async fn commit_agent_text(
     sessions: &crate::session::SessionService,
     store: &DatabaseSessionStore,
     timeline: &TimelineEventService,
-    journal: &talos_store::execution::WorkerExecutionStore,
+    journal: &talos_agent_store::WorkerExecutionStore,
     identity: &talos_agent_api::AgentTurnRef,
     message_id: &str,
     content: AgentAssistantText,
@@ -679,7 +679,7 @@ async fn spawn_supports_recursive_child_parent() {
     let requests = services.executor.recorded_turns(2).await;
     assert_eq!(requests.len(), 2);
     for request in requests.iter() {
-        assert_eq!(request.context.permission_mode, permission_mode);
+        assert_eq!(request.context.permission_mode, Some(permission_mode));
         assert_eq!(request.context.model_selection, inherited_model);
     }
 }

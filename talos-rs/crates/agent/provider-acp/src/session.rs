@@ -1,0 +1,488 @@
+mod turn;
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use agent_client_protocol::v2::schema;
+use agent_client_protocol::Error;
+use agent_protocol::TurnFileScope;
+use talos_agent::{
+    AgentFuture, AgentOperationControl, AgentResult, AgentSession, AgentSessionContext,
+    SessionCompactionParams, SessionCompactionResult, SessionTurnInputDelivery, SessionTurnParams,
+    SessionTurnResult,
+};
+use talos_agent_api::{AgentContinuationRef, AgentMessageStatus};
+use talos_error::{ErrorCode, TalosError};
+use tokio::sync::Mutex;
+
+use crate::binding::Binding;
+use crate::connection::{Handle, Incoming, NativeSession, Peer, Session};
+use crate::interaction::Interaction;
+use crate::output::TurnOutput;
+use crate::{binding, configuration, input, ProviderInner};
+
+/// A Talos Session can maintain its local binding without attaching to ACP.
+pub struct AcpSession {
+    context: AgentSessionContext,
+    control: AgentOperationControl,
+    provider: Arc<ProviderInner>,
+    binding_file: PathBuf,
+    live: Mutex<Option<LiveSession>>,
+}
+
+struct LiveSession {
+    connection: Handle,
+    binding: Binding,
+    native: NativeSession,
+    foreground: Option<Foreground>,
+    pending: Option<PendingInteraction>,
+    prompt: PromptState,
+    // Keep the V2 acceptance across a forced drop. Rejection may be the only reply.
+    response: Option<AgentFuture<'static, Result<schema::PromptResponse, Error>>>,
+}
+
+#[derive(PartialEq, Eq)]
+enum PromptState {
+    Idle,
+    Submitted,
+    Active,
+}
+
+struct PendingInteraction {
+    action_id: String,
+    interaction: Interaction,
+}
+
+/// SDK submission identity and the last observed foreground activity.
+/// Acceptance, user echoes and completion can arrive in either order.
+struct Foreground {
+    output: TurnOutput,
+    boundary: crate::native::TurnBoundary,
+    delivery: Option<SessionTurnInputDelivery>,
+    latest_message: Option<String>,
+    echoes: BTreeSet<String>,
+    completion: Option<SessionTurnResult>,
+}
+
+/// Dropping a cancelled/failed Turn must not leave native foreground work
+/// running after Harness force-aborts its task. Waiting keeps that work alive.
+struct CancelOnDrop {
+    session: Session,
+    armed: bool,
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = self.session.cancel_active_work();
+        }
+    }
+}
+
+fn busy() -> TalosError {
+    TalosError::new(ErrorCode::Conflict, "Native Session is busy")
+}
+
+impl AcpSession {
+    pub(crate) fn new(
+        context: AgentSessionContext,
+        control: AgentOperationControl,
+        provider: Arc<ProviderInner>,
+    ) -> Self {
+        let binding_file = binding::path(&provider.state_root, &provider.provider_id, &context);
+        Self {
+            context,
+            control,
+            provider,
+            binding_file,
+            live: Mutex::new(None),
+        }
+    }
+
+    /// Native replay requires an exclusive attachment. Never detach a live
+    /// foreground, approval, or Session with background work.
+    async fn detach_for_replay(
+        &self,
+    ) -> AgentResult<tokio::sync::MutexGuard<'_, Option<LiveSession>>> {
+        let mut state = self.live.try_lock().map_err(|_| busy())?;
+        LiveSession::discard_disconnected(&mut state);
+        if let Some(live) = state.as_mut() {
+            if live.foreground.is_some()
+                || live
+                    .connection
+                    .work(&live.binding.session_id)
+                    .is_some_and(|work| work.lock().unwrap().has_active())
+            {
+                return Err(busy());
+            }
+            live.require_idle_prompt()?;
+            live.native
+                .session
+                .close()
+                .await
+                .map_err(crate::sdk_error)?;
+            state.take();
+        }
+        Ok(state)
+    }
+
+    async fn ensure_native(
+        &self,
+        turn: &SessionTurnParams,
+        prior: Option<Binding>,
+    ) -> AgentResult<LiveSession> {
+        let cwd = turn
+            .context
+            .working_directory
+            .clone()
+            .unwrap_or_else(|| self.context.workspace.root.clone());
+        if !cwd.is_absolute() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidPath,
+                "ACP working directory must be absolute",
+            ));
+        }
+        if let Some(binding) = &prior {
+            binding.require_cwd(&cwd)?;
+        }
+        let cancellation = turn.control.cancellation();
+        let connection = tokio::select! {
+            biased;
+            _ = cancellation.requested() => return Err(crate::cancelled()),
+            connection = self.provider.handle() => connection?,
+        };
+        let native = match &prior {
+            Some(binding) => connection.resume(&binding.session_id, &cwd).await?,
+            None => connection.create(&cwd).await?,
+        };
+        let binding =
+            prior.unwrap_or_else(|| Binding::new(cwd, native.session.session_id().to_string()));
+        if let Err(error) = binding.save(&self.binding_file) {
+            let _ = native.session.close().await;
+            return Err(error);
+        }
+        Ok(LiveSession {
+            connection,
+            binding,
+            native,
+            foreground: None,
+            pending: None,
+            prompt: PromptState::Idle,
+            response: None,
+        })
+    }
+}
+
+impl AgentSession for AcpSession {
+    fn has_live_continuation(&self, continuation: &AgentContinuationRef) -> AgentResult<bool> {
+        let mut state = self.live.try_lock().map_err(|_| busy())?;
+        LiveSession::discard_disconnected(&mut state);
+        Ok(state
+            .as_ref()
+            .and_then(|live| live.pending.as_ref())
+            .is_some_and(|pending| pending.action_id == continuation.opaque_id))
+    }
+
+    async fn activity(
+        &self,
+        action: talos_types::SessionActivityAction,
+    ) -> AgentResult<talos_types::SessionActivityResponse> {
+        use talos_types::{SessionActivityAction as Action, SessionActivityResponse as Response};
+        if action == Action::AccountStatus {
+            return Ok(Response::AccountStatus {
+                status: crate::account::status(&self.provider.handle().await?).await?,
+            });
+        }
+        if action == Action::NativeHistory {
+            let connection = self.provider.handle().await?;
+            if !connection.capabilities().native_history {
+                return Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "This Agent cannot replay native history",
+                ));
+            }
+            let _exclusive = self.detach_for_replay().await?;
+            return Ok(Response::NativeHistory {
+                messages: crate::native::history(&connection, &self.binding_file).await?,
+            });
+        }
+        let binding = Binding::load(&self.binding_file)?.ok_or_else(|| {
+            TalosError::new(ErrorCode::ResourceNotFound, "No native Session binding")
+        })?;
+        // A new process cannot observe or cancel work from a lost attachment.
+        let detached =
+            || TalosError::new(ErrorCode::ResourceExpired, "Native Session is not attached");
+        let connection = self.provider.existing_handle().await.ok_or_else(detached)?;
+        let v2 = connection.v2()?;
+        let work = connection.work(&binding.session_id).ok_or_else(detached)?;
+        if let Action::CancelWork { kind, id } = action {
+            crate::work::cancel(&work, v2, &binding.session_id.into(), kind, &id).await?;
+            let item = work
+                .lock()
+                .unwrap()
+                .items()?
+                .into_iter()
+                .find(|item| item.kind == kind && item.id == id)
+                .ok_or_else(|| {
+                    TalosError::new(
+                        ErrorCode::ResourceExpired,
+                        "Native work is no longer available",
+                    )
+                })?;
+            return Ok(Response::CancelWork { item });
+        }
+        let items = work.lock().unwrap().items()?;
+        Ok(Response::BackgroundWork { items })
+    }
+
+    async fn fork(&self, target: &AgentSessionContext, at_turn_id: &str) -> AgentResult<()> {
+        let connection = self.provider.handle().await?;
+        if !connection.can_fork() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "ACP Agent does not support session/fork",
+            ));
+        }
+        let _exclusive = self.detach_for_replay().await?;
+        let target = binding::path(
+            &self.provider.state_root,
+            &self.provider.provider_id,
+            target,
+        );
+        crate::native::fork(&connection, &self.binding_file, &target, at_turn_id).await
+    }
+
+    async fn turn(&self, mut turn: SessionTurnParams) -> AgentResult<SessionTurnResult> {
+        if turn.context.session != self.context {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "ACP Turn targets another bound Session",
+            ));
+        }
+        if turn.continuation.is_none()
+            && (turn.control.cancellation().is_requested()
+                || self.control.cancellation().is_requested())
+        {
+            return Err(crate::cancelled());
+        }
+        // Reuse Workspace bootstrap before the native Session receives its cwd.
+        let workspace_context = if turn.continuation.is_none() {
+            Some(
+                input::workspace_context(&turn.context, self.provider.memory_reader.as_ref())
+                    .await?,
+            )
+        } else {
+            None
+        };
+        let mut state = self.live.lock().await;
+        LiveSession::discard_disconnected(&mut state);
+        // Another Worker sharing this home may have cleared or advanced the
+        // binding while we did not own the Session.
+        let mut binding = Binding::load(&self.binding_file)?;
+        if let Some(live) = state.as_mut() {
+            if let Some(current) = binding.take_if(|b| b.session_id == live.binding.session_id) {
+                live.binding = current;
+            } else {
+                let _ = live.native.session.close().await;
+                state.take();
+            }
+        }
+        if state.is_none() {
+            if turn.continuation.is_some() {
+                return Err(TalosError::new(
+                    ErrorCode::ResourceExpired,
+                    "ACP interaction continuation is no longer live",
+                ));
+            }
+            *state = Some(self.ensure_native(&turn, binding).await?);
+        }
+        let live = state.as_mut().expect("native Session");
+        let cwd = turn
+            .context
+            .working_directory
+            .as_deref()
+            .unwrap_or(&self.context.workspace.root);
+        let mut foreground = if let Some(continuation) = &turn.continuation {
+            let pending = live.pending.as_ref().ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::ResourceExpired,
+                    "ACP interaction continuation is no longer live",
+                )
+            })?;
+            if continuation.opaque_id != pending.action_id {
+                return Err(TalosError::new(
+                    ErrorCode::Conflict,
+                    "ACP continuation targets another pending action",
+                ));
+            }
+            if let Err(error) = live.resume_interaction(&turn, cwd, &self.control) {
+                // Harness settles an admitted reply failure as terminal. Preserve
+                // that error even if the native connection also fails to cancel.
+                let _ = live.cancel_foreground(&turn.control).await;
+                return Err(error);
+            }
+            live.foreground.take().expect("resumed foreground")
+        } else {
+            if live.foreground.is_some() || live.pending.is_some() {
+                return Err(TalosError::new(
+                    ErrorCode::ActiveTurnRunning,
+                    "ACP Session is waiting for its pending Turn input",
+                ));
+            }
+            live.require_idle_prompt()?;
+            live.binding.require_cwd(cwd)?;
+            configuration::apply(
+                &live.native,
+                &turn.context.model_selection,
+                &self.provider.provider_id,
+            )
+            .await?;
+            let mut prompt = input::prompt(
+                &turn.initial_input,
+                || (self.provider.attachment_reader)(&self.context),
+                &file_scope(&turn),
+                &live.connection.prompt_capabilities(),
+            )
+            .await?;
+            prompt.insert(0, workspace_context.expect("new Turn Workspace context"));
+            // Session setup and configuration responses use SDK ordered callbacks.
+            // All preceding replay/state updates are already queued here; discard
+            // that prefix before publishing this Turn's prompt, not after its echo.
+            while let Ok(incoming) = live.native.incoming.try_recv() {
+                if let Incoming::Interaction(interaction) = incoming {
+                    interaction.cancel().map_err(crate::sdk_error)?;
+                    return Err(TalosError::new(
+                        ErrorCode::ResourceExpired,
+                        "ACP resumed an interaction without a live Talos continuation",
+                    ));
+                }
+            }
+            if turn.control.cancellation().is_requested()
+                || self.control.cancellation().is_requested()
+            {
+                return Err(crate::cancelled());
+            }
+            live.submit(prompt)?;
+            Foreground {
+                output: TurnOutput::new(turn.events.clone()),
+                boundary: Default::default(),
+                delivery: None,
+                latest_message: None,
+                echoes: BTreeSet::new(),
+                completion: None,
+            }
+        };
+        let mut cancel_guard = CancelOnDrop {
+            session: live.native.session.clone(),
+            armed: true,
+        };
+        let result = self.execute(live, &mut foreground, &mut turn).await;
+        cancel_guard.armed = live.prompt != PromptState::Idle;
+        match &result {
+            Ok(SessionTurnResult::WaitingForInput { .. }) => {
+                foreground.output.suspend();
+                live.foreground = Some(foreground);
+                cancel_guard.armed = false;
+            }
+            Ok(SessionTurnResult::Completed { .. }) => {
+                foreground
+                    .output
+                    .finish(AgentMessageStatus::Completed)
+                    .await?;
+                if live.connection.can_fork() {
+                    foreground.boundary.record(
+                        &mut live.binding,
+                        &self.binding_file,
+                        &turn.context.turn_id,
+                    )?;
+                }
+                cancel_guard.armed = false;
+            }
+            Err(error) => {
+                foreground
+                    .output
+                    .finish(if error.is_code(ErrorCode::Cancelled) {
+                        AgentMessageStatus::Cancelled
+                    } else {
+                        AgentMessageStatus::Failed
+                    })
+                    .await?;
+            }
+        }
+        result
+    }
+
+    async fn compact(
+        &self,
+        _params: SessionCompactionParams,
+    ) -> AgentResult<SessionCompactionResult> {
+        Err(TalosError::new(
+            ErrorCode::InvalidRequest,
+            "This ACP Agent does not support explicit context compaction",
+        ))
+    }
+
+    async fn cancel_waiting(
+        &self,
+        continuation: AgentContinuationRef,
+        control: AgentOperationControl,
+    ) -> AgentResult<()> {
+        let cancellation = control.cancellation();
+        if cancellation.is_requested() {
+            return Err(crate::cancelled());
+        }
+        let mut state = self.live.lock().await;
+        LiveSession::discard_disconnected(&mut state);
+        let live = state.as_mut().ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::ResourceExpired,
+                "ACP waiting continuation is no longer live",
+            )
+        })?;
+        let pending = live.pending.as_ref().ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::ResourceExpired,
+                "ACP interaction continuation is no longer live",
+            )
+        })?;
+        if pending.action_id != continuation.opaque_id {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "ACP cancellation targets another pending action",
+            ));
+        }
+        live.cancel_foreground(&control).await
+    }
+
+    async fn clear(&self, control: AgentOperationControl) -> AgentResult<()> {
+        self.close(control).await?;
+        talos_fs::remove_file(&self.binding_file)
+    }
+
+    async fn close(&self, control: AgentOperationControl) -> AgentResult<()> {
+        let mut state = self.live.lock().await;
+        LiveSession::discard_disconnected(&mut state);
+        if let Some(live) = state.as_mut() {
+            // Without a native close barrier, the V1 prompt result still targets
+            // this Session ID. Keep its route until that result has been drained.
+            if matches!(&live.connection.peer, Peer::V1(peer) if !peer.can_close()) {
+                live.require_idle_prompt()?;
+            }
+            let cancellation = control.cancellation();
+            tokio::select! {
+                result = live.native.session.close() => { result.map_err(crate::sdk_error)?; },
+                _ = cancellation.requested() => return Err(crate::cancelled()),
+            }
+            state.take();
+        }
+        Ok(())
+    }
+}
+
+fn file_scope(turn: &SessionTurnParams) -> TurnFileScope {
+    TurnFileScope {
+        owner_user_id: turn.context.session.workspace.user_id.clone(),
+        project_id: turn.context.project_id.clone(),
+    }
+}

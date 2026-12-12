@@ -31,7 +31,8 @@ impl CloudCall {
         // the attached local Worker. Their AgentRef must keep its public identity.
         if matches!(
             request.params,
-            talos_app_protocol::requests::ClientRequestParams::AgentList(_)
+            talos_app_protocol::requests::ClientRequestParams::AgentProviderList(_)
+                | talos_app_protocol::requests::ClientRequestParams::AgentList(_)
                 | talos_app_protocol::requests::ClientRequestParams::AgentRead(_)
                 | talos_app_protocol::requests::ClientRequestParams::AgentCreate(_)
                 | talos_app_protocol::requests::ClientRequestParams::AgentUpdate(_)

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use talos_agent::{AgentHarness, AgentResult};
+use agent_protocol::{AgentHarness, AgentResult};
 use talos_error::TalosError;
 use tokio::sync::RwLock;
 

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use talos_agent::AgentHarness;
+use agent_protocol::AgentHarness;
 
 use super::WorkerRegistry;
 use crate::test_support::{harness_factory, TestHarness};

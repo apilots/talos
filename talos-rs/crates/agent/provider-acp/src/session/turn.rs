@@ -1,0 +1,399 @@
+//! Native prompt submission, ordered updates and foreground acknowledgements.
+use super::*;
+use crate::interaction::{self, PermissionResponder};
+use std::future::pending;
+use talos_agent_api::AgentPendingInput;
+use talos_types::{PendingUserAction, UserActionParams, UserActionState};
+
+impl LiveSession {
+    // A lost process invalidates the attachment, never the durable binding.
+    // Only a new explicit Turn may resume it. Never resubmit a failed prompt.
+    pub(super) fn discard_disconnected(state: &mut Option<Self>) {
+        state.take_if(|live| live.native.incoming.is_closed());
+    }
+
+    /// A locally failed or dropped Turn can still receive updates. A rejected
+    /// V2 submission has no foreground work and need not send an idle update.
+    pub(super) fn require_idle_prompt(&mut self) -> AgentResult<()> {
+        use std::task::{Context, Poll, Waker};
+        while self.prompt != PromptState::Idle {
+            match self.native.incoming.try_recv() {
+                Ok(incoming) => self.discard(incoming)?,
+                Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
+                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
+                    return Err(crate::connection::disconnected())
+                }
+            }
+        }
+        if self.prompt == PromptState::Submitted {
+            let mut cx = Context::from_waker(Waker::noop());
+            if let Some(Poll::Ready(result)) =
+                self.response.as_mut().map(|r| r.as_mut().poll(&mut cx))
+            {
+                self.response = None;
+                if result.is_err() {
+                    self.prompt = PromptState::Idle;
+                }
+            }
+        }
+        if self.prompt != PromptState::Idle {
+            return Err(busy());
+        }
+        self.response = None;
+        Ok(())
+    }
+
+    // Ignore background-only idle updates until this foreground became active.
+    fn observe_prompt(&mut self, incoming: &Incoming) -> bool {
+        match incoming {
+            Incoming::V1End(_) => self.prompt = PromptState::Idle,
+            Incoming::Update(update) => match update.as_ref() {
+                schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(_)) => {
+                    if self.prompt != PromptState::Active {
+                        return false;
+                    }
+                    self.prompt = PromptState::Idle;
+                }
+                schema::SessionUpdate::StateUpdate(
+                    schema::StateUpdate::Running(_) | schema::StateUpdate::RequiresAction(_),
+                ) => self.prompt = PromptState::Active,
+                _ => {}
+            },
+            Incoming::Interaction(_) => self.prompt = PromptState::Active,
+        }
+        true
+    }
+
+    fn discard(&mut self, incoming: Incoming) -> AgentResult<()> {
+        self.observe_prompt(&incoming);
+        if let Incoming::Interaction(interaction) = incoming {
+            interaction.cancel().map_err(crate::sdk_error)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn submit(&mut self, prompt: Vec<schema::ContentBlock>) -> AgentResult<()> {
+        match &self.native.session {
+            Session::V2(session) => {
+                self.response = Some(Box::pin(session.send_prompt_blocks(prompt).block_task()));
+                if self.prompt == PromptState::Idle {
+                    self.prompt = PromptState::Submitted;
+                }
+            }
+            Session::V1(session) => {
+                session.submit(prompt).map_err(crate::sdk_error)?;
+                self.prompt = PromptState::Active;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn resume_interaction(
+        &mut self,
+        turn: &SessionTurnParams,
+        cwd: &std::path::Path,
+        session_control: &AgentOperationControl,
+    ) -> AgentResult<()> {
+        if turn.control.cancellation().is_requested()
+            || session_control.cancellation().is_requested()
+        {
+            return Err(crate::cancelled());
+        }
+        self.binding.require_cwd(cwd)?;
+        let foreground = self.foreground.as_mut().ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::ResourceExpired,
+                "ACP foreground continuation is no longer live",
+            )
+        })?;
+        foreground.output.rebind(turn.events.clone())?;
+        let pending = self.pending.as_ref().expect("validated interaction");
+        if pending.interaction.cancelled() {
+            return Err(TalosError::new(
+                ErrorCode::ResourceExpired,
+                "ACP Agent cancelled the pending interaction",
+            ));
+        }
+        let response = pending
+            .interaction
+            .response(&pending.action_id, &turn.initial_input)?;
+        self.pending
+            .take()
+            .expect("validated interaction")
+            .interaction
+            .respond(response)
+            .map_err(crate::sdk_error)
+    }
+
+    pub(super) async fn cancel_foreground(
+        &mut self,
+        control: &AgentOperationControl,
+    ) -> AgentResult<()> {
+        // Cancel only this native Session's foreground work. The exact interaction
+        // belongs to that work; closing the Session would also discard resources
+        // that must remain usable by the next Turn.
+        let cancelled = self.native.session.cancel_active_work();
+        self.response = None;
+        if let Some(delivery) = self.foreground.take().and_then(|fg| fg.delivery) {
+            delivery.reject(crate::cancelled());
+        }
+        if let Some(pending) = self.pending.take() {
+            pending.interaction.cancel().map_err(crate::sdk_error)?;
+        }
+        cancelled.map_err(crate::sdk_error)?;
+        let cancellation = control.cancellation();
+        // Waiting ended the old event pipeline. Harness owns its canonical
+        // cancellation settlement; consume native cleanup updates without writing
+        // them through that closed sink, until the Agent confirms idle.
+        while self.prompt != PromptState::Idle {
+            tokio::select! {
+                incoming = self.native.incoming.recv() => self.discard(incoming.ok_or_else(crate::connection::disconnected)?)?,
+                _ = cancellation.requested() => return Err(crate::cancelled()),
+            }
+        }
+        Ok(())
+    }
+}
+
+impl AcpSession {
+    pub(super) async fn execute(
+        &self,
+        live: &mut LiveSession,
+        foreground: &mut Foreground,
+        turn: &mut SessionTurnParams,
+    ) -> AgentResult<SessionTurnResult> {
+        let cancellation = turn.control.cancellation();
+        let session_cancellation = self.control.cancellation();
+        let mut cancel_sent = false;
+        let mut input_open = true;
+        loop {
+            if let Some(result) = foreground.completed(live) {
+                return Ok(result);
+            }
+            let accept_input = input_open && !cancel_sent && live.response.is_none();
+            let response = async {
+                match live.response.as_mut() {
+                    Some(response) => response.as_mut().await,
+                    None => pending().await,
+                }
+            };
+            tokio::select! {
+                result = response => {
+                    live.response = None;
+                    foreground.acknowledge(live, result)?;
+                }
+                incoming = live.native.incoming.recv() => {
+                    let incoming = incoming.ok_or_else(crate::connection::disconnected)?;
+                    if let Some(result) = self.receive(live, foreground, turn, incoming).await? {
+                        return Ok(result);
+                    }
+                }
+                delivery = turn.input.receive(), if accept_input => {
+                    if let Some(delivery) = delivery {
+                        if matches!(live.native.session, Session::V1(_)) {
+                            delivery.reject(TalosError::new(ErrorCode::InvalidRequest, "This ACP Agent does not support mid-Turn input"));
+                            continue;
+                        }
+                        let scope = file_scope(turn);
+                        match input::prompt(
+                            delivery.input(),
+                            || (self.provider.attachment_reader)(&self.context),
+                            &scope,
+                            &live.connection.prompt_capabilities(),
+                        ).await {
+                            Ok(prompt) => {
+                                foreground.completion = None;
+                                if cancellation.is_requested() || session_cancellation.is_requested() {
+                                    delivery.reject(crate::cancelled());
+                                    continue;
+                                }
+                                live.submit(prompt)?;
+                                foreground.delivery = Some(delivery);
+                            }
+                            Err(error) => delivery.reject(error),
+                        }
+                    } else {
+                        input_open = false;
+                    }
+                }
+                _ = cancellation.requested(), if !cancel_sent => {
+                    live.native.session.cancel_active_work().map_err(crate::sdk_error)?;
+                    cancel_sent = true;
+                }
+                _ = session_cancellation.requested(), if !cancel_sent => {
+                    live.native.session.cancel_active_work().map_err(crate::sdk_error)?;
+                    cancel_sent = true;
+                }
+            }
+        }
+    }
+
+    async fn receive(
+        &self,
+        live: &mut LiveSession,
+        foreground: &mut Foreground,
+        turn: &SessionTurnParams,
+        incoming: Incoming,
+    ) -> AgentResult<Option<SessionTurnResult>> {
+        if !live.observe_prompt(&incoming) {
+            return Ok(None);
+        }
+        match incoming {
+            Incoming::V1End(result) => {
+                let idle = result.map_err(crate::sdk_error)?;
+                return foreground
+                    .output
+                    .update(
+                        None,
+                        schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(idle)),
+                    )
+                    .await;
+            }
+            Incoming::Update(update) => {
+                let update = *update;
+                foreground.boundary.observe(&update);
+                let echoed = match &update {
+                    schema::SessionUpdate::UserMessage(message) => {
+                        Some(message.message_id.to_string())
+                    }
+                    schema::SessionUpdate::UserMessageChunk(chunk) => {
+                        Some(chunk.message_id.to_string())
+                    }
+                    _ => None,
+                };
+                if let Some(id) = echoed {
+                    foreground.echoes.insert(id);
+                }
+                if live.prompt == PromptState::Active {
+                    foreground.completion = None;
+                }
+                if let Some(result) = foreground
+                    .output
+                    .update(Some((&self.provider, &self.context)), update)
+                    .await?
+                {
+                    foreground.completion = Some(result);
+                }
+            }
+            Incoming::Interaction(interaction) => {
+                let interaction = *interaction;
+                if turn.control.cancellation().is_requested()
+                    || self.control.cancellation().is_requested()
+                    || interaction.cancelled()
+                {
+                    interaction.cancel().map_err(crate::sdk_error)?;
+                    return Ok(None);
+                }
+                let (id, call_id, params, update) = match &interaction {
+                    Interaction::Permission { request, responder } => {
+                        let (call_id, update) = match &request.subject {
+                            Some(schema::RequestPermissionSubject::ToolCall(subject)) => (
+                                Some(subject.tool_call.tool_call_id.to_string()),
+                                // Only V2 defines the permission subject as a tool update.
+                                // V1 may request approval without ever starting a tool.
+                                matches!(responder, PermissionResponder::V2(_)).then(|| {
+                                    schema::SessionUpdate::ToolCallUpdate(subject.tool_call.clone())
+                                }),
+                            ),
+                            _ => (None, None),
+                        };
+                        (
+                            responder.id(),
+                            call_id,
+                            UserActionParams::ExternalPermission(interaction::request_params(
+                                request,
+                            )),
+                            update,
+                        )
+                    }
+                    Interaction::Form {
+                        question,
+                        call_id,
+                        responder,
+                        ..
+                    } => (
+                        responder.id().to_string(),
+                        call_id.clone(),
+                        UserActionParams::Question(question.clone()),
+                        None,
+                    ),
+                };
+                if let Some(update) = update {
+                    foreground.boundary.observe(&update);
+                    foreground.output.update(None, update).await?;
+                }
+                // An admitted input must settle before Harness can suspend this Turn.
+                if foreground.delivery.is_some() {
+                    let response = live.response.take().expect("submitted delivery");
+                    let cancellation = turn.control.cancellation();
+                    let accepted = tokio::select! {
+                        result = response => foreground.acknowledge(live, result),
+                        _ = cancellation.requested() => Err(crate::cancelled()),
+                    };
+                    if let Err(error) = accepted {
+                        let _ = interaction.cancel();
+                        return Err(error);
+                    }
+                }
+                let action_id = format!("acp:{}:{}", turn.context.turn_id, id);
+                let call_id = call_id.unwrap_or_else(|| action_id.clone());
+                live.pending = Some(PendingInteraction {
+                    action_id: action_id.clone(),
+                    interaction,
+                });
+                return Ok(Some(SessionTurnResult::WaitingForInput {
+                    pending: Box::new(AgentPendingInput::UserAction {
+                        action: PendingUserAction {
+                            action_id: action_id.clone(),
+                            call_id,
+                            item_id: None,
+                            state: UserActionState::Pending,
+                            params,
+                        },
+                    }),
+                    continuation: AgentContinuationRef {
+                        opaque_id: action_id,
+                    },
+                }));
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl Foreground {
+    fn acknowledge(
+        &mut self,
+        live: &mut LiveSession,
+        result: Result<schema::PromptResponse, Error>,
+    ) -> AgentResult<()> {
+        match result {
+            Ok(accepted) => {
+                let id = accepted.message_id.to_string();
+                self.latest_message = Some(id);
+                if let Some(delivery) = self.delivery.take() {
+                    delivery.accept();
+                }
+            }
+            Err(error) => {
+                if live.prompt == PromptState::Submitted {
+                    live.prompt = PromptState::Idle;
+                }
+                let error = crate::sdk_error(error);
+                if let Some(delivery) = self.delivery.take() {
+                    delivery.reject(error.clone());
+                }
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    fn completed(&self, live: &LiveSession) -> Option<SessionTurnResult> {
+        if live.response.is_some() || live.prompt != PromptState::Idle {
+            return None;
+        }
+        self.echoes.get(self.latest_message.as_ref()?)?;
+        self.completion.clone()
+    }
+}

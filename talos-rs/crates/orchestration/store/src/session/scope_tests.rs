@@ -134,6 +134,7 @@ async fn test_insert_and_get_session_record_roundtrip() {
     record.execution_node_id = "laptop-1".to_string();
     record.conf = SessionConf {
         model_selection: Some(ModelSelection {
+            agent_options: None,
             model_ref: ModelRef {
                 provider: "deepseek".to_string(),
                 id: "deepseek-v4-flash".to_string(),

@@ -5,7 +5,7 @@ use crate::test_support::{
     TestWorkerEvents,
 };
 use agent_protocol::SessionExecutionState;
-use talos_agent::{
+use agent_protocol::{
     AgentAdmission, AgentInputParams, AgentInterruptParams, AgentRunExecution, AgentRunParams,
 };
 use talos_agent_api::AgentInterruptOutcome;

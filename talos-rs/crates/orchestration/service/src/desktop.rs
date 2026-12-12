@@ -29,5 +29,5 @@ pub trait DesktopIngress: Send + Sync {
         node_id: String,
         stream_id: String,
         ticket: String,
-    ) -> AgentFuture<'a, TalosResult<talos_browser::DesktopTransport>>;
+    ) -> AgentFuture<'a, TalosResult<agent_protocol::DesktopTransport>>;
 }

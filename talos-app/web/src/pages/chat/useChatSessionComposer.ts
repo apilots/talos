@@ -7,6 +7,8 @@ import { getTalosClient } from "@/shared/api/client";
 import type { ModelListResponse, ModelRef, SessionInfo } from "@talos/sdk-browser";
 
 import {
+  agentModelName,
+  agentModelSelection,
   modelInfoForRef,
   modelPickerOptions,
   modelRefForKey,
@@ -96,7 +98,13 @@ export function useChatSessionComposer({
     sessionProjectId: session?.projectId,
   });
   const composerModels = modelPickerOptions(models);
-  const currentModelLabel = composerModels.find((model) => model.id === currentModel)?.name
+  const nativeSelection = agentModelSelection(modelCatalog, activeSessionModelSelection);
+  const canSetPermissionMode = !nativeSelection && (!session?.agentId || Boolean(modelCatalog));
+  const agentOptions = modelCatalog?.agentOptions ?? [];
+  const nativeName = nativeSelection
+    ? agentModelName({ options: agentOptions, selection: nativeSelection }) ?? nativeSelection.modelRef.provider
+    : undefined;
+  const currentModelLabel = nativeName ?? composerModels.find((model) => model.id === currentModel)?.name
     ?? currentModel
     ?? "Unknown";
 
@@ -141,6 +149,19 @@ export function useChatSessionComposer({
       },
     },
     models: composerModels,
+    agentControls: nativeSelection ? {
+      selection: nativeSelection,
+      defaultSelection: modelCatalog?.defaultModelSelection,
+      options: agentOptions,
+      onChange: next => {
+        if (sessionCommands.compactionStage) return;
+        const label = agentModelName({ options: agentOptions, selection: next }) ?? next.modelRef.provider;
+        updateSessionModel(next, {
+          onError: error => sessionCommands.showModelChangeFailed(label, error),
+          onSuccess: () => sessionCommands.showModelChanged(label),
+        });
+      },
+    } : undefined,
     onCancel: () => void chat.stopResponse(),
     onCommand: sessionCommands.execute,
     onDismissCommandResponse: sessionCommands.dismissResponse,
@@ -174,7 +195,7 @@ export function useChatSessionComposer({
         });
       }
     },
-    onPermissionModeChange: permissionMode.onChange,
+    onPermissionModeChange: canSetPermissionMode ? permissionMode.onChange : undefined,
     onProjectChange: (projectId) => {
       if (sessionCommands.compactionStage) {
         return;
@@ -227,7 +248,7 @@ export function useChatSessionComposer({
           modelSelection: modelSelectionForRef(models, currentModelRef, currentReasoningLevel),
           nodeId,
           project: selectedProject,
-          userPermissionMode: permissionMode.value,
+          userPermissionMode: canSetPermissionMode ? permissionMode.value : undefined,
           ...fileOptions,
         };
         if (prepared.prompt !== text) await chat.sendTurn(options, prepared.prompt);
@@ -245,7 +266,7 @@ export function useChatSessionComposer({
     sessionTotalTokens: session?.usage?.tokens.total_tokens,
     showProjectSelector: false,
     // Staged files are checked against the selected model again before sending.
-    supportedAttachmentKinds: stageOfflineAttachments && !modelCatalog ? ["image", "file"] : supportedAttachmentKinds(currentModelInfo),
+    supportedAttachmentKinds: stageOfflineAttachments && !modelCatalog ? ["image", "file"] : supportedAttachmentKinds(modelCatalog?.agentInput ?? currentModelInfo?.input),
   };
 
   return {

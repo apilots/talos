@@ -10,9 +10,34 @@ message WorkspaceInfo {
   string root_prefix = 2;
   string user_workspace_dir = 3;
 }
+message ModelListParams { optional string agent_id = 1; }
+message AgentConfigChoice {
+  string value = 1;
+  string name = 2;
+  optional string description = 3;
+  optional string group_id = 4;
+  optional string group = 5;
+}
+message AgentConfigOption {
+  string id = 1;
+  string name = 2;
+  optional string description = 3;
+  optional string category = 4;
+  AgentConfigValue current = 5;
+  repeated AgentConfigChoice choices = 6;
+}
+message AgentSessionCapabilities {
+  bool dynamic_input = 1;
+  bool background_work = 2;
+  bool native_history = 3;
+  bool account_status = 4;
+}
 message ModelCatalog {
   repeated ModelInfo models = 1;
   ModelSelection default_model_selection = 2;
+  repeated AgentConfigOption agent_options = 3;
+  repeated ModelInputKind agent_input = 4;
+  AgentSessionCapabilities agent_capabilities = 5;
 }
 message PreviewOpenParams { string root = 1; string path = 2; int64 expires_at = 3; }
 message PreviewReadParams { string handle = 1; string path = 2; uint64 offset = 3; uint32 limit = 4; }

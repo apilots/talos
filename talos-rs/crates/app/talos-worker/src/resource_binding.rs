@@ -65,15 +65,19 @@ impl ResourceBindings {
             remote: Arc::default(),
         }
     }
+
+    fn bound(&self, context: &AgentSessionContext) -> Option<BoundResources> {
+        self.active
+            .read()
+            .expect("Worker resource lock poisoned")
+            .get(&(context.agent_id.clone(), context.session_id.clone()))
+            .cloned()
+    }
+
     pub(crate) fn resolver(&self, tools: Arc<talos_tools::ToolRegistry>) -> KernelResourceResolver {
         let bindings = self.clone();
         Arc::new(move |context| {
-            let resources = bindings
-                .active
-                .read()
-                .expect("Worker resource lock poisoned")
-                .get(&(context.agent_id.clone(), context.session_id.clone()))
-                .cloned();
+            let resources = bindings.bound(context);
             Ok(resources.map(|resources| KernelExecutionResources {
                 session_history_reader: Arc::new(InvocationHistory {
                     history: bindings.history.clone(),
@@ -90,6 +94,7 @@ impl ResourceBindings {
             }))
         })
     }
+
     async fn bind(
         &self,
         auth: &NodeAuth,
@@ -142,6 +147,61 @@ impl ResourceBindings {
         }))
     }
 }
+
+#[cfg(any(
+    feature = "acp-codex",
+    feature = "acp-pi",
+    feature = "acp-antigravity",
+    feature = "acp-claude"
+))]
+impl ResourceBindings {
+    pub(crate) fn file_resources(
+        &self,
+        context: &AgentSessionContext,
+    ) -> TalosResult<TalosWorkerResources> {
+        self.bound(context)
+            .map(|bound| bound.product)
+            .ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::PermissionDenied,
+                    "No active Session file authorization.",
+                )
+            })
+    }
+
+    pub(crate) async fn save_tool_file(
+        &self,
+        context: &AgentSessionContext,
+        file: talos_types::ToolOutputFile,
+        mime: String,
+    ) -> TalosResult<talos_types::FileInfo> {
+        use talos_llm_provider::{Attachment, AttachmentKind};
+        let store = self.file_resources(context)?.tool_image_store;
+        let owner = &context.workspace.user_id;
+        let mut files = if mime.starts_with("image/") {
+            store
+                .save(
+                    owner,
+                    vec![Attachment::new(
+                        AttachmentKind::Image,
+                        file.filename,
+                        mime,
+                        file.bytes,
+                    )],
+                )
+                .await?
+        } else {
+            store.save_files(owner, vec![file]).await?
+        };
+        if files.len() != 1 {
+            return Err(TalosError::internal(
+                "Tool file Store returned an invalid result count",
+            ));
+        }
+        Ok(files.remove(0))
+    }
+}
+
 struct ResourceGuard {
     active: Arc<RwLock<HashMap<Key, BoundResources>>>,
     key: Key,
@@ -181,7 +241,7 @@ impl TalosWorker {
         })
     }
 
-    pub(crate) fn resource_binder(&self) -> talos_agent::AgentInvocationResourceBinder {
+    pub(crate) fn resource_binder(&self) -> crate::ingress::AgentInvocationResourceBinder {
         let resources = self.resource_bindings.clone();
         let namespace = self.execution_namespace.clone();
         Arc::new(move |auth, session, caller| {
@@ -220,7 +280,7 @@ impl TalosWorker {
     }
 }
 fn client_resources(client: AgentSessionDataClient) -> TalosWorkerResources {
-    let shared = Arc::new(client.clone());
+    let shared = Arc::new(crate::ingress::WorkerSessionResources::new(client));
     TalosWorkerResources {
         attachment_reader: shared.clone(),
         tool_image_store: shared.clone(),
@@ -240,11 +300,9 @@ mod tests {
     async fn bound_sources_resolve_their_identity_and_share_evolving_worker_history() {
         let directory = tempfile::tempdir().unwrap();
         let store = Arc::new(
-            talos_store::execution::WorkerExecutionStore::open(
-                &directory.path().join("worker.sqlite"),
-            )
-            .await
-            .unwrap(),
+            talos_agent_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+                .await
+                .unwrap(),
         );
         let context = scope();
         admit_turn(&store, &context, 0, 16, true).await;

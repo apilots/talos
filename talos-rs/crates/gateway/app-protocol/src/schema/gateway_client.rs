@@ -21,6 +21,7 @@ fn ts_type_name<T: TS + 'static>(imports: &mut BTreeSet<String>) -> String {
 // Groups whose SDK methods have the same names and arguments as the wire methods.
 const RPC_GROUPS: &[&str] = &[
     "agent",
+    "agentProvider",
     "automation",
     "builtinJob",
     "computer",

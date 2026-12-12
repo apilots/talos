@@ -1,8 +1,8 @@
 //! In-process boundary lifecycle for an existing Worker runtime.
 
+use crate::ingress::{AgentHarnessRpcAdapter, AgentInvocationResourceBinder, WorkerExecution};
 use agent_protocol::NodeAuth;
 use std::sync::Arc;
-use talos_agent::{AgentHarnessRpcAdapter, AgentInvocationResourceBinder, WorkerExecution};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio_util::sync::CancellationToken;
 
@@ -11,7 +11,6 @@ pub(crate) struct WorkerBoundary {
     auth: NodeAuth,
     node_id: String,
     kind: talos_error::SessionOwnerKind,
-    scan_scope: talos_agent::SessionScanScope,
 }
 
 /// Local and remote entries share one execution owner and its resource ports.
@@ -22,11 +21,11 @@ pub struct WorkerRpcHost {
 }
 
 impl WorkerRpcHost {
-    pub fn session_owner(&self) -> talos_agent::SessionOwner {
+    pub fn session_owner(&self) -> talos_run_control::SessionOwner {
         self.execution.session_owner()
     }
 
-    pub(crate) fn local_resources(&self) -> talos_agent::LocalResourceBinder {
+    pub(crate) fn local_resources(&self) -> crate::ingress::LocalResourceBinder {
         let bind = self.binder.clone();
         Arc::new(move |auth, session| bind(auth, session, None))
     }
@@ -67,12 +66,10 @@ impl crate::TalosWorker {
     pub async fn start_local(
         &self,
         session_kind: talos_error::SessionOwnerKind,
-        scan_scope: talos_agent::SessionScanScope,
     ) -> TalosResult<(Arc<WorkerRpcHost>, NodeAuth)> {
-        self.execution_host("embedded", session_kind, scan_scope, || {
+        self.execution_host("embedded", session_kind, || {
             WorkerExecution::new("embedded".into(), self.config(), vec![])
-                .with_environment(self.environment())
-                .with_session_policy(session_kind, scan_scope)
+                .with_session_policy(session_kind)
                 .with_registration_revocation_hook({
                     let plugins = self.plugin_manager();
                     Arc::new(move || plugins.cancel_remote_mcp_authorizations())
@@ -84,7 +81,6 @@ impl crate::TalosWorker {
         &self,
         node_id: &str,
         kind: talos_error::SessionOwnerKind,
-        scan_scope: talos_agent::SessionScanScope,
         build: impl FnOnce() -> WorkerExecution,
     ) -> TalosResult<(Arc<WorkerRpcHost>, NodeAuth)> {
         let mut boundary = self
@@ -92,10 +88,7 @@ impl crate::TalosWorker {
             .lock()
             .expect("Worker boundary lock");
         if let Some(existing) = boundary.as_ref() {
-            if existing.node_id != node_id
-                || existing.kind != kind
-                || existing.scan_scope != scan_scope
-            {
+            if existing.node_id != node_id || existing.kind != kind {
                 return Err(TalosError::new(
                     ErrorCode::Conflict,
                     "Worker execution entry policy is already fixed.",
@@ -109,7 +102,10 @@ impl crate::TalosWorker {
             }
             return Ok((existing.host.clone(), existing.auth.clone()));
         }
-        let execution = build()
+        let execution = build();
+        let manager = self.build_manager(Some(execution.session_owner()));
+        let execution = execution
+            .with_environment(Arc::new(manager))
             .with_router(self.router.clone())
             .with_execution_store(self.execution_store.clone());
         let auth = NodeAuth {
@@ -131,7 +127,6 @@ impl crate::TalosWorker {
             auth: auth.clone(),
             node_id: node_id.into(),
             kind,
-            scan_scope,
         });
         Ok((host, auth))
     }
@@ -182,12 +177,12 @@ pub(crate) mod tests {
     use super::*;
     use talos_fs::FileSystem;
     pub(crate) struct UnusedFiles;
-    impl talos_agent::AttachmentReader for UnusedFiles {
+    impl agent_protocol::AttachmentReader for UnusedFiles {
         fn read<'a>(
             &'a self,
-            _: &'a talos_agent::TurnFileScope,
+            _: &'a agent_protocol::TurnFileScope,
             _: &'a [String],
-        ) -> talos_agent::AgentFuture<'a, TalosResult<Vec<talos_agent::ResolvedAttachment>>>
+        ) -> talos_agent::AgentFuture<'a, TalosResult<Vec<agent_protocol::ResolvedAttachment>>>
         {
             Box::pin(async { Ok(vec![]) })
         }
@@ -228,27 +223,18 @@ pub(crate) mod tests {
         .await
         .unwrap();
         let (first, auth) = worker
-            .start_local(
-                talos_error::SessionOwnerKind::Server,
-                talos_agent::SessionScanScope::All,
-            )
+            .start_local(talos_error::SessionOwnerKind::Server)
             .await
             .unwrap();
         let (second, second_auth) = worker
             .clone()
-            .start_local(
-                talos_error::SessionOwnerKind::Server,
-                talos_agent::SessionScanScope::All,
-            )
+            .start_local(talos_error::SessionOwnerKind::Server)
             .await
             .unwrap();
         assert!(Arc::ptr_eq(&first, &second));
         assert!(auth.node_id == second_auth.node_id && auth.token == second_auth.token);
         assert!(worker
-            .start_local(
-                talos_error::SessionOwnerKind::Tui,
-                talos_agent::SessionScanScope::Selected
-            )
+            .start_local(talos_error::SessionOwnerKind::Tui)
             .await
             .err()
             .unwrap()

@@ -2,15 +2,17 @@
 use super::runtime::WorkerSkillRootsResolver;
 use crate::manager::plugins::PluginManagerService;
 use crate::workspace::{MemoryService, UserWorkspaceMemoryService};
+use agent_protocol::AttachmentReader;
 use std::sync::{Arc, RwLock};
-use talos_agent::{create_agent_harness, AgentUserContentKind, AttachmentReader};
+use talos_agent::{create_agent_harness, AgentDefinition, AgentProvider, AgentUserContentKind};
 use talos_agent_provider_kernel::{
     FileKernelSessionArtifactStore, KernelAgentProvider, KernelAgentProviderParams,
 };
-use talos_config::{AgentKernelConfig, AgentProviderConfig, Config};
-use talos_error::TalosResult;
+use talos_config::{AgentKernelConfig, AgentProviderConfig, Config, ExternalAgentLaunchConfig};
+use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_llm_provider::LlmProviderRouter;
 use talos_tools::ToolRegistry;
+use talos_types::AgentProviderKind;
 
 #[derive(Clone)]
 pub(crate) struct DefinitionFactory {
@@ -18,7 +20,7 @@ pub(crate) struct DefinitionFactory {
     pub llm_provider_router: Arc<dyn LlmProviderRouter>,
     pub tool_registry: Arc<ToolRegistry>,
     pub plugin_manager: PluginManagerService,
-    pub execution_store: Arc<talos_store::execution::WorkerExecutionStore>,
+    pub execution_store: Arc<talos_agent_store::WorkerExecutionStore>,
     pub resource_bindings: crate::resource_binding::ResourceBindings,
     pub memory_service: MemoryService,
     pub user_workspace_memory: Arc<UserWorkspaceMemoryService>,
@@ -32,6 +34,98 @@ impl DefinitionFactory {
         definition: talos_agent::AgentDefinition,
         config: &Config,
     ) -> TalosResult<crate::definitions::AgentRuntime> {
+        let Some(launch) = external_launch(&definition.provider) else {
+            return self.prepare_kernel(definition, config);
+        };
+        let kind = definition.provider_kind();
+        let prepare_config = external_config_prepare(kind, launch.clone());
+        #[cfg(any(
+            feature = "acp-codex",
+            feature = "acp-antigravity",
+            feature = "acp-pi",
+            feature = "acp-claude"
+        ))]
+        if let Some(provider) = self.prepare_acp(config, kind, launch)? {
+            return Ok(self.assemble(definition, provider, prepare_config));
+        }
+
+        // Keep definitions for omitted Providers manageable without a callable route.
+        Ok(crate::definitions::AgentRuntime {
+            agent_id: definition.id.clone(),
+            harness: None,
+            definition: Arc::new(RwLock::new(definition)),
+            admission_gate: Arc::new(tokio::sync::RwLock::new(true)),
+            prepare_config,
+        })
+    }
+
+    #[cfg(any(
+        feature = "acp-codex",
+        feature = "acp-antigravity",
+        feature = "acp-pi",
+        feature = "acp-claude"
+    ))]
+    fn prepare_acp(
+        &self,
+        config: &Config,
+        kind: AgentProviderKind,
+        launch: &ExternalAgentLaunchConfig,
+    ) -> TalosResult<Option<talos_agent_provider_acp::AcpProvider>> {
+        use talos_agent_provider_acp::{AcpProvider, AcpProviderParams};
+
+        type Create = fn(AcpProviderParams) -> TalosResult<AcpProvider>;
+        let (provider_id, create): (&str, Create) = match kind {
+            #[cfg(feature = "acp-codex")]
+            AgentProviderKind::Codex => ("codex", talos_agent_provider_codex::create),
+            #[cfg(feature = "acp-antigravity")]
+            AgentProviderKind::Antigravity => {
+                ("antigravity", talos_agent_provider_antigravity::create)
+            }
+            #[cfg(feature = "acp-pi")]
+            AgentProviderKind::Pi => ("pi", talos_agent_provider_pi::create),
+            #[cfg(feature = "acp-claude")]
+            AgentProviderKind::Claude => ("claude", talos_agent_provider_claude::create),
+            _ => return Ok(None),
+        };
+        if launch
+            .command
+            .as_ref()
+            .is_some_and(|command| command.as_os_str().is_empty())
+        {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "External Agent command must not be empty when configured.",
+            ));
+        }
+        create(AcpProviderParams {
+            provider_id: provider_id.into(),
+            command: launch.command.clone().unwrap_or_default(),
+            args: launch.args.clone(),
+            env: launch.env.clone(),
+            state_root: config.talos_paths().data_dir.join("acp"),
+            file_limits: config.storage.files.limits.clone(),
+            save_file: Arc::new({
+                let bindings = self.resource_bindings.clone();
+                move |context, file, mime| {
+                    let bindings = bindings.clone();
+                    let context = context.clone();
+                    Box::pin(async move { bindings.save_tool_file(&context, file, mime).await })
+                }
+            }),
+            attachment_reader: Arc::new({
+                let bindings = self.resource_bindings.clone();
+                move |context| Ok(bindings.file_resources(context)?.attachment_reader)
+            }),
+            memory_reader: self.user_workspace_memory.clone(),
+        })
+        .map(Some)
+    }
+
+    fn prepare_kernel(
+        &self,
+        definition: AgentDefinition,
+        config: &Config,
+    ) -> TalosResult<crate::definitions::AgentRuntime> {
         let active_config = &self.config;
         let llm_provider_router = &self.llm_provider_router;
         let tool_registry = &self.tool_registry;
@@ -40,8 +134,6 @@ impl DefinitionFactory {
         let resource_bindings = &self.resource_bindings;
         let memory_service = &self.memory_service;
         let user_workspace_memory = &self.user_workspace_memory;
-        let worktrees = &self.worktrees;
-        let browser = &self.browser;
         let skill_roots_resolver = Arc::new(WorkerSkillRootsResolver {
             plugins: plugin_manager.clone(),
         });
@@ -83,96 +175,150 @@ impl DefinitionFactory {
                 )
             }
         }));
+        let prepare_config = Arc::new({
+            let provider = provider.clone();
+            move |config: &Config, definition: &AgentDefinition| {
+                let kernel = kernel_config(config, definition)?;
+                let provider = provider.clone();
+                Ok(crate::config::ConfigReloadPlan::new(move || {
+                    provider.reload_kernel_config(kernel);
+                }))
+            }
+        });
+        Ok(self.assemble(definition, provider, prepare_config))
+    }
+
+    fn assemble<P: AgentProvider>(
+        &self,
+        definition: AgentDefinition,
+        provider: P,
+        prepare_config: Arc<crate::definitions::ProviderConfigPrepare>,
+    ) -> crate::definitions::AgentRuntime {
         let agent_id = definition.id.clone();
+        let kernel = definition.provider_kind() == AgentProviderKind::Kernel;
         let definition = Arc::new(RwLock::new(definition));
         let admission_gate = Arc::new(tokio::sync::RwLock::new(true));
-        let title_requests = Arc::new(agent_protocol::NodeAdmissionGates::default());
+        let mut services = talos_agent::AgentHarnessServices {
+            binding: Some(talos_agent::AgentHarnessBinding {
+                definition: definition.clone(),
+                config: self.config.clone(),
+            }),
+            execution_gate: Some(self.plugin_manager.execution_gate()),
+            admission_gate: Some(admission_gate.clone()),
+            workspace_lock: Some(Arc::new({
+                let worktrees = self.worktrees.clone();
+                move || {
+                    let worktrees = worktrees.clone();
+                    Box::pin(async move { worktrees.execution_guard().await })
+                }
+            })),
+            prepare_workspace: Some(Arc::new({
+                let worktrees = self.worktrees.clone();
+                move |context| {
+                    let worktrees = worktrees.clone();
+                    Box::pin(async move { worktrees.prepare_admission(&context).await })
+                }
+            })),
+            finish_turn: Some(Arc::new({
+                let browser = self.browser.clone();
+                move |identity| browser.finish_turn(&identity.session_id, &identity.turn_id)
+            })),
+            workspace_memory_reader: Some(self.user_workspace_memory.clone()),
+            workspace_memory_writer: Some(self.user_workspace_memory.clone()),
+            ..Default::default()
+        };
+        // Never send a native Agent's transcript to the Worker's built-in LLM.
+        if kernel {
+            services.terminal_observer = Some(Arc::new({
+                let reflection = crate::memory_reflection::UserWorkspaceMemoryReflection {
+                    config: self.config.clone(),
+                    provider: self.llm_provider_router.clone(),
+                    history: self.execution_store.clone(),
+                    memory: self.user_workspace_memory.clone(),
+                };
+                move |context, event| {
+                    let reflection = reflection.clone();
+                    Box::pin(async move { reflection.reflect(&context, &event).await })
+                }
+            }));
+            let title_requests = Arc::new(agent_protocol::NodeAdmissionGates::default());
+            services.generate_title = Some(Arc::new({
+                let config = self.config.clone();
+                let router = self.llm_provider_router.clone();
+                let history = self.execution_store.clone();
+                move |params| {
+                    let config = config.clone();
+                    let router = router.clone();
+                    let history = history.clone();
+                    let requests = title_requests.clone();
+                    Box::pin(async move {
+                        crate::session_title::generate_title(
+                            &config, &router, &history, &requests, params,
+                        )
+                        .await
+                    })
+                }
+            }));
+        }
         let harness = create_agent_harness(
             agent_id.clone(),
-            provider.clone(),
-            execution_store.clone(),
-            talos_agent::AgentHarnessServices {
-                binding: Some(talos_agent::AgentHarnessBinding {
-                    definition: definition.clone(),
-                    config: active_config.clone(),
-                }),
-                execution_gate: Some(plugin_manager.execution_gate()),
-                admission_gate: Some(admission_gate.clone()),
-                workspace_lock: Some(Arc::new({
-                    let worktrees = worktrees.clone();
-                    move || {
-                        let worktrees = worktrees.clone();
-                        Box::pin(async move { worktrees.execution_guard().await })
-                    }
-                })),
-                prepare_workspace: Some(Arc::new({
-                    let worktrees = worktrees.clone();
-                    move |context| {
-                        let worktrees = worktrees.clone();
-                        Box::pin(async move { worktrees.prepare_admission(&context).await })
-                    }
-                })),
-                finish_turn: Some(Arc::new({
-                    let browser = browser.clone();
-                    move |identity| browser.finish_turn(&identity.session_id, &identity.turn_id)
-                })),
-                terminal_observer: Some(Arc::new({
-                    let reflection = crate::memory_reflection::UserWorkspaceMemoryReflection {
-                        config: active_config.clone(),
-                        provider: llm_provider_router.clone(),
-                        history: execution_store.clone(),
-                        memory: user_workspace_memory.clone(),
-                    };
-                    move |context, event| {
-                        let reflection = reflection.clone();
-                        Box::pin(async move { reflection.reflect(&context, &event).await })
-                    }
-                })),
-                generate_title: Some(Arc::new({
-                    let config = active_config.clone();
-                    let router = llm_provider_router.clone();
-                    let history = execution_store.clone();
-                    move |params| {
-                        let config = config.clone();
-                        let router = router.clone();
-                        let history = history.clone();
-                        let requests = title_requests.clone();
-                        Box::pin(async move {
-                            crate::session_title::generate_title(
-                                &config, &router, &history, &requests, params,
-                            )
-                            .await
-                        })
-                    }
-                })),
-                workspace_memory_reader: Some(user_workspace_memory.clone()),
-                workspace_memory_writer: Some(user_workspace_memory.clone()),
-            },
+            provider,
+            self.execution_store.clone(),
+            services,
         );
-        Ok(crate::definitions::AgentRuntime {
+        crate::definitions::AgentRuntime {
             agent_id,
-            harness,
+            harness: Some(harness),
             definition,
             admission_gate,
-            prepare_config: Arc::new({
-                let provider = provider.clone();
-                move |config, definition| {
-                    let kernel = kernel_config(config, definition)?;
-                    let provider = provider.clone();
-                    Ok(crate::config::ConfigReloadPlan::new(move || {
-                        provider.reload_kernel_config(kernel);
-                    }))
-                }
-            }),
-        })
+            prepare_config,
+        }
     }
+}
+
+fn external_launch(provider: &AgentProviderConfig) -> Option<&ExternalAgentLaunchConfig> {
+    match provider {
+        AgentProviderConfig::Kernel { .. } => None,
+        AgentProviderConfig::Codex { launch }
+        | AgentProviderConfig::Antigravity { launch }
+        | AgentProviderConfig::Claude { launch }
+        | AgentProviderConfig::Pi { launch } => Some(launch),
+    }
+}
+
+fn external_config_prepare(
+    provider_kind: AgentProviderKind,
+    launch: ExternalAgentLaunchConfig,
+) -> Arc<crate::definitions::ProviderConfigPrepare> {
+    Arc::new(move |_, definition| {
+        if definition.provider_kind() != provider_kind {
+            return Err(immutable_provider());
+        }
+        if external_launch(&definition.provider) != Some(&launch) {
+            return Err(TalosError::new(
+                ErrorCode::Conflict,
+                "Restart the Worker to apply external Agent launch changes.",
+            ));
+        }
+        Ok(crate::config::ConfigReloadPlan::new(|| {}))
+    })
+}
+
+fn immutable_provider() -> TalosError {
+    TalosError::new(
+        ErrorCode::Conflict,
+        "Agent Provider binding is immutable; create a new Agent to change it.",
+    )
 }
 
 fn kernel_config(
     config: &Config,
     definition: &talos_agent::AgentDefinition,
 ) -> TalosResult<AgentKernelConfig> {
-    let AgentProviderConfig::Kernel { mut kernel } = definition.provider.clone();
+    let AgentProviderConfig::Kernel { kernel } = &definition.provider else {
+        return Err(immutable_provider());
+    };
+    let mut kernel = kernel.as_ref().clone();
     if definition.conversation_session_id.is_some() {
         kernel.prompt.agent_name = Some(definition.name.clone());
     }

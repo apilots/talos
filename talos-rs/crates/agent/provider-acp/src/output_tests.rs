@@ -1,0 +1,426 @@
+use super::*;
+use talos_agent::{AgentEventPipeline, AgentEventReducer};
+use talos_agent_api::{AgentEventPayload, AgentTurnRef, AgentTurnStarted};
+
+#[tokio::test]
+async fn ordered_chunks_and_authoritative_replacement_replay_to_the_same_canonical_messages() {
+    let identity = AgentTurnRef::new("session", "turn");
+    let (pipeline, events, mut receiver) = AgentEventPipeline::fresh(identity.clone());
+    let admission = pipeline
+        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
+        .await
+        .unwrap();
+    let mut output = TurnOutput::new(events);
+    let anonymous = |text: &'static str| {
+        schema::SessionUpdate::AgentMessageChunk(schema::ContentChunk::new(
+            schema::ContentBlock::from(text),
+            "",
+        ))
+    };
+    for update in [
+        schema::SessionUpdate::AgentMessageChunk(schema::ContentChunk::new(
+            schema::ContentBlock::from("stale"),
+            "message",
+        )),
+        schema::SessionUpdate::AgentThoughtChunk(schema::ContentChunk::new(
+            schema::ContentBlock::from("thinking"),
+            "message",
+        )),
+        schema::SessionUpdate::AgentMessage(schema::AgentMessage::new("message").content(vec![
+            schema::ContentBlock::Resource(schema::EmbeddedResource::new(
+                schema::EmbeddedResourceResource::TextResourceContents(
+                    schema::TextResourceContents::new("answer", "file:///answer.txt"),
+                ),
+            )),
+        ])),
+        schema::SessionUpdate::AgentMessageChunk(schema::ContentChunk::new(
+            schema::ContentBlock::from("!"),
+            "message",
+        )),
+        anonymous("before"),
+        schema::SessionUpdate::ToolCallUpdate(
+            schema::ToolCallUpdate::new("tool").status(schema::ToolCallStatus::Completed),
+        ),
+        anonymous("after"),
+        anonymous("!"),
+    ] {
+        assert_eq!(output.update(None, update).await.unwrap(), None);
+    }
+    for reason in [None, Some(schema::StopReason::EndTurn)] {
+        assert_eq!(
+            output
+                .update(
+                    None,
+                    schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(
+                        schema::IdleStateUpdate::new().stop_reason(reason),
+                    ))
+                )
+                .await
+                .unwrap(),
+            Some(SessionTurnResult::Completed {
+                stop_reason: AgentStopReason::EndTurn
+            })
+        );
+    }
+    output.finish(AgentMessageStatus::Completed).await.unwrap();
+    let checkpoint = pipeline.checkpoint().await;
+    assert_eq!(checkpoint.messages.len(), 5);
+    assert_eq!(
+        checkpoint.messages[0].blocks[0].content,
+        AgentMessageBlockContent::AssistantText(AgentAssistantText {
+            phase: AgentAssistantTextPhase::FinalAnswer,
+            text: "answer!".into(),
+        })
+    );
+    assert_eq!(
+        checkpoint.messages[1].blocks[0].content,
+        AgentMessageBlockContent::Reasoning(AgentReasoning {
+            text: "thinking".into()
+        })
+    );
+    for (index, expected) in [(2, "before"), (4, "after!")] {
+        assert!(matches!(
+            &checkpoint.messages[index].blocks[0].content,
+            AgentMessageBlockContent::AssistantText(text) if text.text == expected
+        ));
+    }
+    assert!(matches!(
+        &checkpoint.messages[3].blocks[0].content,
+        AgentMessageBlockContent::ToolCall(_)
+    ));
+    let mut replay = AgentEventReducer::new(identity);
+    replay.apply(admission).unwrap();
+    let mut snapshots = 0;
+    while let Ok(event) = receiver.try_recv() {
+        if matches!(event.payload, AgentEventPayload::MessageSnapshot(_)) {
+            snapshots += 1;
+        }
+        replay.apply(event).unwrap();
+    }
+    assert_eq!(snapshots, 2);
+    assert_eq!(replay.checkpoint(), checkpoint);
+}
+
+#[tokio::test]
+async fn snapshot_clear_and_completed_tool_survive_later_turn_failure() {
+    let (pipeline, events, _receiver) =
+        AgentEventPipeline::fresh(AgentTurnRef::new("session", "turn"));
+    pipeline
+        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
+        .await
+        .unwrap();
+    let mut output = TurnOutput::new(events);
+    output
+        .update(
+            None,
+            schema::SessionUpdate::AgentMessageChunk(schema::ContentChunk::new(
+                schema::ContentBlock::from("clear me"),
+                "answer",
+            )),
+        )
+        .await
+        .unwrap();
+    output
+        .update(
+            None,
+            schema::SessionUpdate::AgentMessage(
+                schema::AgentMessage::new("answer").content(MaybeUndefined::Null),
+            ),
+        )
+        .await
+        .unwrap();
+    output
+        .update(
+            None,
+            schema::SessionUpdate::ToolCallUpdate(
+                schema::ToolCallUpdate::new("tool")
+                    .name("read")
+                    .raw_input(serde_json::json!({"path":"fixture"}))
+                    .status(schema::ToolCallStatus::InProgress),
+            ),
+        )
+        .await
+        .unwrap();
+    output
+        .update(
+            None,
+            schema::SessionUpdate::ToolCallUpdate(
+                schema::ToolCallUpdate::new("tool")
+                    .status(schema::ToolCallStatus::Completed)
+                    .content(vec![schema::ToolCallContent::Content(Box::new(
+                        schema::Content::new(schema::ContentBlock::from("result")),
+                    ))]),
+            ),
+        )
+        .await
+        .unwrap();
+    output
+        .update(
+            None,
+            schema::SessionUpdate::ToolCallUpdate(
+                schema::ToolCallUpdate::new("second").status(schema::ToolCallStatus::Failed),
+            ),
+        )
+        .await
+        .unwrap();
+    output
+        .update(
+            None,
+            schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(
+                schema::IdleStateUpdate::new()
+                    .stop_reason(schema::StopReason::Error(schema::ErrorStopReason::new())),
+            )),
+        )
+        .await
+        .unwrap_err();
+    output.finish(AgentMessageStatus::Failed).await.unwrap();
+    let checkpoint = pipeline.checkpoint().await;
+    assert_eq!(
+        checkpoint.metrics,
+        talos_agent_api::AgentRunMetrics {
+            tool_calls: 2,
+            tool_successes: 1,
+            tool_errors: 1,
+            ..Default::default()
+        }
+    );
+    assert!(checkpoint.messages[0].blocks.is_empty());
+    assert_eq!(checkpoint.messages[0].status, AgentMessageStatus::Failed);
+    assert_eq!(checkpoint.messages[1].status, AgentMessageStatus::Completed);
+    assert!(checkpoint.messages[1]
+        .blocks
+        .iter()
+        .all(|block| block.status == AgentMessageBlockStatus::Completed));
+    let AgentMessageBlockContent::ToolCall(call) = &checkpoint.messages[1].blocks[0].content else {
+        panic!("Tool call snapshot")
+    };
+    assert_eq!(call.name, "read");
+    assert_eq!(
+        call.arguments,
+        AgentToolCallArguments::Complete {
+            value: ToolArguments::from(serde_json::json!({"path":"fixture"}))
+        }
+    );
+    let AgentMessageBlockContent::ToolResult(result) = &checkpoint.messages[1].blocks[1].content
+    else {
+        panic!("Tool result snapshot")
+    };
+    assert_eq!(
+        result.content,
+        vec![TalosContentItem::Text {
+            text: "result".into()
+        }]
+    );
+}
+
+#[tokio::test]
+async fn waiting_checkpoint_rebinds_open_output_handles_before_continued_chunks() {
+    let identity = AgentTurnRef::new("session", "turn");
+    let (pipeline, events, mut receiver) = AgentEventPipeline::fresh(identity.clone());
+    pipeline
+        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
+        .await
+        .unwrap();
+    let mut output = TurnOutput::new(events);
+    output
+        .update(
+            None,
+            schema::SessionUpdate::AgentMessageChunk(schema::ContentChunk::new(
+                schema::ContentBlock::from("before "),
+                "answer",
+            )),
+        )
+        .await
+        .unwrap();
+    let checkpoint = pipeline.checkpoint().await;
+    output.suspend();
+    drop(pipeline);
+    while receiver.try_recv().is_ok() {}
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(1), receiver.recv())
+            .await
+            .expect("suspended output must release the prior progress stream")
+            .is_none()
+    );
+    let (resumed, events, _receiver) = AgentEventPipeline::resumed(identity, checkpoint).unwrap();
+    output.rebind(events).unwrap();
+    output
+        .update(
+            None,
+            schema::SessionUpdate::AgentMessageChunk(schema::ContentChunk::new(
+                schema::ContentBlock::from("reply"),
+                "answer",
+            )),
+        )
+        .await
+        .unwrap();
+    output.finish(AgentMessageStatus::Completed).await.unwrap();
+    assert_eq!(
+        resumed.checkpoint().await.messages[0].blocks[0].content,
+        AgentMessageBlockContent::AssistantText(AgentAssistantText {
+            phase: AgentAssistantTextPhase::FinalAnswer,
+            text: "before reply".into(),
+        })
+    );
+}
+
+#[tokio::test]
+async fn terminal_replacement_and_chunks_preserve_diff_and_report_only_end_turn_usage() {
+    use schema::SessionUpdate::*;
+    let (pipeline, events, _receiver) =
+        AgentEventPipeline::fresh(AgentTurnRef::new("session", "turn"));
+    pipeline
+        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
+        .await
+        .unwrap();
+    let mut output = TurnOutput::new(events);
+    for update in [
+        UsageUpdate(schema::UsageUpdate::new().used(700_u64)),
+        TerminalOutputChunk(schema::TerminalOutputChunk::new("term", "c3RhbGU=")),
+        ToolCallUpdate(
+            schema::ToolCallUpdate::new("tool")
+                .content(vec![
+                    schema::Terminal::new("term").into(),
+                    schema::Diff::patch(
+                        "patch",
+                        vec![schema::DiffChange::move_file("/before", "/after")],
+                    )
+                    .into(),
+                ])
+                .status(schema::ToolCallStatus::Completed),
+        ),
+        TerminalUpdate(
+            schema::TerminalUpdate::new("term").output(schema::TerminalOutput::new("4g==")),
+        ),
+        TerminalOutputChunk(schema::TerminalOutputChunk::new("term", "gqw=")),
+        TerminalUpdate(
+            schema::TerminalUpdate::new("term")
+                .exit_status(schema::TerminalExitStatus::new().exit_code(0_i64)),
+        ),
+    ] {
+        output.update(None, update).await.unwrap();
+    }
+    assert_eq!(
+        pipeline.checkpoint().await.metrics.usage,
+        TokenUsage::default()
+    );
+    output
+        .update(
+            None,
+            StateUpdate(schema::StateUpdate::Idle(
+                schema::IdleStateUpdate::new().usage(
+                    schema::Usage::new(11, 7, 4)
+                        .thought_tokens(1_u64)
+                        .cached_read_tokens(0_u64),
+                ),
+            )),
+        )
+        .await
+        .unwrap();
+    output.finish(AgentMessageStatus::Completed).await.unwrap();
+    let checkpoint = pipeline.checkpoint().await;
+    assert_eq!(checkpoint.metrics.tool_calls, 1);
+    assert_eq!(checkpoint.metrics.tool_successes, 1);
+    assert_eq!(
+        checkpoint.metrics.usage,
+        TokenUsage {
+            input_tokens: 7,
+            output_tokens: 4,
+            total_tokens: 11,
+            reasoning_tokens: Some(1),
+            cache_read_input_tokens: Some(0),
+            cache_creation_input_tokens: None,
+        }
+    );
+    let AgentMessageBlockContent::ToolResult(result) = &checkpoint.messages[0].blocks[1].content
+    else {
+        panic!("missing Tool output");
+    };
+    assert!(
+        matches!(&result.content[0], TalosContentItem::BashOutput { stdout, exit_code: Some(0), truncated:false, .. } if stdout == "€")
+    );
+    assert!(
+        matches!(&result.content[1], TalosContentItem::Diff { files } if files[0].path == "/after" && files[0].old_path.as_deref() == Some("/before"))
+    );
+    assert_eq!(
+        result.content[2],
+        TalosContentItem::Text {
+            text: "patch".into()
+        }
+    );
+}
+
+#[test]
+fn session_work_keeps_final_output_and_rechecks_item_capabilities_across_turns() {
+    use schema::SessionUpdate::*;
+    use talos_types::{AgentWorkKind as Kind, TalosToolTaskStatus as Status};
+    let mut work = crate::work::Work::default();
+    let background = vec![
+        schema::BackgroundWork::Terminal(schema::BackgroundTerminal::new("id")),
+        schema::BackgroundWork::ToolCall(schema::BackgroundToolCall::new("id")),
+        schema::BackgroundWork::Subagent(schema::BackgroundSubagent::new("child")),
+    ];
+    assert!(!work.observe(&TerminalUpdate(
+        schema::TerminalUpdate::new("id").capabilities(
+            schema::TerminalCapabilities::new().cancel(schema::TerminalCancelCapabilities::new())
+        )
+    )));
+    assert!(!work.observe(&StateUpdate(schema::StateUpdate::Idle(
+        schema::IdleStateUpdate::new().background(background.clone())
+    ))));
+    assert!(work.has_active());
+    let idle = StateUpdate(schema::StateUpdate::Idle(schema::IdleStateUpdate::new()));
+    assert!(work.observe(&idle));
+    assert!(work.has_active());
+    work.permission();
+    assert!(!work.observe(&idle));
+    assert!(work.observe(&ToolCallUpdate(
+        schema::ToolCallUpdate::new("id").capabilities(
+            schema::ToolCallCapabilities::new().cancel(schema::ToolCallCancelCapabilities::new())
+        )
+    )));
+    assert!(work.observe(&SubagentUpdate(
+        schema::SubagentUpdate::new("child").capabilities(
+            schema::SubagentSessionCapabilities::new()
+                .cancel(schema::SessionCancelCapabilities::new())
+        )
+    )));
+    assert!(
+        work.observe(&TerminalOutputChunk(schema::TerminalOutputChunk::new(
+            "id", "YQ=="
+        )))
+    );
+    let items = work.items().unwrap();
+    assert_eq!(items.len(), 3);
+    assert!(items.iter().all(|item| item.cancellable));
+    assert!(!work.observe(&StateUpdate(schema::StateUpdate::Running(
+        schema::RunningStateUpdate::new().background(background)
+    ))));
+    assert!(work.observe(&TerminalUpdate(
+        schema::TerminalUpdate::new("id").capabilities(MaybeUndefined::Null)
+    )));
+    assert!(work.observe(&SubagentUpdate(
+        schema::SubagentUpdate::new("child")
+            .capabilities(schema::SubagentSessionCapabilities::new())
+    )));
+    assert!(work.observe(&ToolCallUpdate(
+        schema::ToolCallUpdate::new("id").status(schema::ToolCallStatus::Completed)
+    )));
+    assert!(work.items().unwrap().iter().all(|item| !item.cancellable));
+    assert!(!work.observe(&StateUpdate(schema::StateUpdate::Running(
+        schema::RunningStateUpdate::new().background(Vec::new())
+    ))));
+    assert!(!work.has_active());
+    assert!(work.observe(&TerminalUpdate(
+        schema::TerminalUpdate::new("id")
+            .exit_status(schema::TerminalExitStatus::new().exit_code(1_i64))
+    )));
+    let items = work.items().unwrap();
+    let term = items
+        .iter()
+        .find(|item| item.kind == Kind::Terminal)
+        .unwrap();
+    assert_eq!(term.status, Some(Status::Failed));
+    assert!(matches!(&term.output[0], TalosContentItem::BashOutput {stdout, ..} if stdout == "a"));
+    assert!(!work.observe(&ToolCallUpdate(schema::ToolCallUpdate::new("fresh"))));
+}

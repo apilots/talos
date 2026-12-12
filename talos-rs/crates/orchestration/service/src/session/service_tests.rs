@@ -1,8 +1,8 @@
 use crate::test_support::test_session_record;
 use std::sync::{Arc, Mutex};
 
+use agent_protocol::{AgentContext, AgentSessionContext};
 use async_trait::async_trait;
-use talos_agent::{AgentContext, AgentSessionContext};
 use talos_agent_api::AgentTurnRef;
 use talos_error::TalosResult;
 use talos_store::project::{ProjectRecord, ProjectStore, StorageProjectStore};
@@ -130,7 +130,7 @@ async fn agent_context_is_built_once_from_session_authorities() {
         environment: session.environment.clone(),
         model: None,
         model_selection,
-        permission_mode: UserPermissionMode::FullAccess,
+        permission_mode: None,
     };
 
     assert_eq!(
@@ -591,6 +591,43 @@ async fn session_with_usage(
     let session = service.load_record(&record.id).await.unwrap().unwrap();
     assert_eq!(session.usage, record.usage);
     (service, session)
+}
+
+#[tokio::test]
+async fn provider_managed_session_rejects_permission_override_without_changing_settings() {
+    let service = isolated_session_service(config_with_model("anthropic", "model")).await;
+    let mut record = test_session_record("provider-permissions");
+    record.conf.model_selection = Some(ModelSelection {
+        model_ref: ModelRef {
+            provider: "external".into(),
+            id: String::new(),
+        },
+        reasoning_effort: None,
+        agent_options: Some(Default::default()),
+    });
+    service
+        .session_store
+        .insert_session_record(&record)
+        .await
+        .unwrap();
+    let error = service
+        .patch_session(
+            record.clone(),
+            SessionPatch {
+                conf: Some(SessionConf {
+                    user_permission_mode: Some(UserPermissionMode::FullAccess),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
+    assert_eq!(
+        service.load_record(&record.id).await.unwrap().unwrap().conf,
+        record.conf
+    );
 }
 
 #[tokio::test]

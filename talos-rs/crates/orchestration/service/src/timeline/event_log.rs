@@ -105,7 +105,7 @@ impl TimelineEventService {
         &self,
         identity: &AgentTurnRef,
         through_event_seq: i64,
-    ) -> TalosResult<talos_agent::AgentRunCheckpoint> {
+    ) -> TalosResult<agent_protocol::AgentRunCheckpoint> {
         Ok(self
             .turn_checkpoint_with_pending(identity, through_event_seq)
             .await?
@@ -117,11 +117,11 @@ impl TimelineEventService {
         identity: &AgentTurnRef,
         through_event_seq: i64,
     ) -> TalosResult<(
-        talos_agent::AgentRunCheckpoint,
+        agent_protocol::AgentRunCheckpoint,
         Option<talos_agent_api::AgentPendingInput>,
     )> {
         let mut pending_input = None;
-        let mut reducer = talos_agent::AgentEventReducer::new(identity.clone());
+        let mut reducer = agent_protocol::AgentEventReducer::new(identity.clone());
         super::turn_events::scan_turn_events_through(
             self.execution_store.as_ref(),
             identity,

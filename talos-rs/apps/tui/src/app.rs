@@ -50,6 +50,8 @@ impl TuiApp {
             available_model_info: vec![],
             available_models: vec![],
             session_id: None,
+            resumed_session: false,
+            native_model_request: None,
             connection_status: "disconnected".to_string(),
             right_panel_events: vec![],
             rendered_chat_lines: vec![],
@@ -145,6 +147,7 @@ impl TuiApp {
             id: model.model.id.clone(),
         };
         Some(ModelSelection {
+            agent_options: None,
             model_ref,
             reasoning_effort: self.reasoning_effort_override.filter(|_| {
                 model.selection_capabilities.reasoning != talos_sdk::ReasoningControl::None

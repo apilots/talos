@@ -3,15 +3,15 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, RwLock};
 
+use talos_agent_store::memory::{
+    DreamMemorySourceReplace, MemoryRecord, MemorySearchQuery, MemorySearchRecord, MemoryStore,
+};
 use talos_config::{parse_timezone, validate_user_workspace_segment, TalosTimezone};
 use talos_error::{TalosError, TalosResult};
 use talos_memory::{
     DreamMemoryDate, DreamMemoryDayRevision, DreamMemoryDaySnapshot, DreamMemoryDocument,
     DreamMemoryDocumentContext, DreamMemoryFormationStore, DreamMemoryWriteRequest, MemoryAgentId,
     MemoryReader, MemoryScope, MemoryTimezone, MemoryUserId,
-};
-use talos_store::memory::{
-    DreamMemorySourceReplace, MemoryRecord, MemorySearchQuery, MemorySearchRecord, MemoryStore,
 };
 use talos_types::{
     DocUpdateRequest, ExpectedFileVersion, MemoryFileDetail, MemoryFileListRequest,

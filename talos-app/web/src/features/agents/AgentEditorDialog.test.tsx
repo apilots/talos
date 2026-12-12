@@ -2,20 +2,28 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { AppProtocol } from "@talos/sdk-core";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentEditorDialog } from "./AgentEditorDialog";
 
-const api = vi.hoisted(() => ({ agents: { create: vi.fn(), update: vi.fn() }, workspaceDocs: { get: vi.fn(), put: vi.fn() } }));
+const api = vi.hoisted(() => ({ agents: { create: vi.fn(), update: vi.fn() }, agentProviders: { list: vi.fn() }, workspaceDocs: { get: vi.fn(), put: vi.fn() } }));
+const models = vi.hoisted(() => ({ query: vi.fn() }));
 vi.mock("@/shared/api/client", () => ({ getTalosClient: () => api }));
 vi.mock("../computers/hooks", () => ({
   useProductScope: () => "test",
   useEnvironmentKey: () => "test",
   useComputers: () => ({ localNode: { nodeId: "worker" }, nodes: [{ nodeId: "worker", displayName: "Worker", available: true }] }),
 }));
-vi.mock("../chat", () => ({ useModelsQuery: () => ({ data: undefined }) }));
+vi.mock("../chat", () => ({ useModelsQuery: models.query }));
 vi.mock("../chat/api", () => ({ generateSessionId: () => "new-agent" }));
-vi.mock("../chat/components/ComposerModelPicker", () => ({ ComposerModelPicker: () => null }));
+
 vi.mock("./AgentAvatar", () => ({ AgentAvatar: () => null }));
+beforeEach(() => {
+  api.agentProviders.list.mockResolvedValue({ data: [
+    { providerKind: "kernel", available: true }, { providerKind: "codex", available: true },
+    { providerKind: "antigravity", available: false }, { providerKind: "pi", available: false }, { providerKind: "claude", available: false },
+  ] });
+  models.query.mockReturnValue({ data: undefined });
+});
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 const source: AppProtocol.PersonalAgentInfo = {
@@ -23,6 +31,85 @@ const source: AppProtocol.PersonalAgentInfo = {
     providerKind: "kernel", available: true, definitionRevision: 3, conversationSessionId: "s1", system: false, activity: null, metadata: null },
   definition: { agentId: "source", name: "Reviewer", enabled: true, description: "", providerKind: "kernel", definitionRevision: 3, conversationSessionId: "s1", system: false },
 };
+
+it("uses Worker availability for Provider options and clears the old model when switching", async () => {
+  const scroll = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
+  Element.prototype.scrollIntoView = vi.fn();
+  const modelSelection = { modelRef: { provider: "openai", id: "old-model" }, reasoningEffort: "high" as const };
+  models.query.mockReturnValue({ data: { models: [{ provider: "openai", id: "old-model", name: "Existing" }], defaultModelSelection: modelSelection } });
+  const original = { ...source, summary: { ...source.summary, metadata: {
+    agentRef: source.summary.agentRef, avatar: { type: "preset" as const, shape: "orbit" as const, color: "ink" as const },
+    modelSelection, metadataRevision: 1, createdAt: 1, updatedAt: 1,
+  } } };
+  api.workspaceDocs.get.mockResolvedValue({ doc: { content: "# Identity", version_token: "v1" } });
+  api.workspaceDocs.put.mockResolvedValue({});
+  api.agents.create.mockResolvedValue(source);
+  const cache = new QueryClient();
+  try {
+    render(<QueryClientProvider client={cache}><AgentEditorDialog value={original} duplicate onSaved={() => {}} onClose={() => {}} /></QueryClientProvider>);
+    await screen.findByDisplayValue("# Identity");
+    expect(screen.getByRole("button", { name: /Existing/ })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Agent Provider" }), { key: "ArrowDown" });
+    const codex = await screen.findByRole("option", { name: "Codex" });
+    expect(codex.getAttribute("aria-disabled")).not.toBe("true");
+    expect(screen.getByRole("option", { name: "Antigravity" }).getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(codex);
+    expect(screen.getByRole("button", { name: "Provider default" })).toHaveProperty("disabled", true);
+    expect(models.query).toHaveBeenLastCalledWith("", undefined);
+    fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+    await waitFor(() => expect(api.agents.create).toHaveBeenCalledWith(expect.objectContaining({ providerKind: "codex", modelSelection: null })));
+  } finally {
+    cleanup();
+    cache.clear();
+    if (scroll) Object.defineProperty(Element.prototype, "scrollIntoView", scroll);
+    else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  }
+});
+
+it("edits native choices on the assembled Agent without changing Provider", async () => {
+  const original: AppProtocol.PersonalAgentInfo = {
+    ...source, summary: { ...source.summary, providerKind: "codex" }, definition: { ...source.definition, providerKind: "codex" },
+  };
+  const selection = { modelRef: { provider: "fixture", id: "" }, reasoningEffort: null, agentOptions: {} };
+  models.query.mockReturnValue({ data: { models: [], defaultModelSelection: selection,
+    agentOptions: [{ id: "fast", name: "Fast", current: false, choices: [] }] } });
+  api.workspaceDocs.get.mockResolvedValue({ doc: { content: "# Identity", version_token: "v1" } });
+  api.agents.update.mockResolvedValue(original);
+  const cache = new QueryClient();
+  render(<QueryClientProvider client={cache}><AgentEditorDialog value={original} onSaved={() => {}} onClose={() => {}} /></QueryClientProvider>);
+  await screen.findByDisplayValue("# Identity");
+  await waitFor(() => expect(models.query).toHaveBeenCalledWith("worker", "source"));
+  const trigger = screen.getByRole("button", { name: "Provider default" });
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("button", { name: "Fast Off" }));
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(api.agents.update).toHaveBeenCalledWith(expect.objectContaining({
+    modelSelection: { ...selection, agentOptions: { fast: true } },
+  })));
+  cache.clear();
+});
+
+it("edits an unavailable Provider definition without changing its binding", async () => {
+  api.agentProviders.list.mockResolvedValue({ data: [{ providerKind: "kernel", available: true }, { providerKind: "codex", available: false }] });
+  api.workspaceDocs.get.mockResolvedValue({ doc: { content: "# Identity", version_token: "v1" } });
+  const original: AppProtocol.PersonalAgentInfo = {
+    ...source, summary: { ...source.summary, providerKind: "codex", available: false }, definition: { ...source.definition, providerKind: "codex" },
+  };
+  api.agents.update.mockResolvedValue(original);
+  const cache = new QueryClient();
+  render(<QueryClientProvider client={cache}><AgentEditorDialog value={original} onSaved={() => {}} onClose={() => {}} /></QueryClientProvider>);
+  await screen.findByDisplayValue("# Identity");
+  await waitFor(() => expect(api.agentProviders.list).toHaveBeenCalledWith({ nodeId: "worker" }));
+  const provider = screen.getByRole("combobox", { name: "Agent Provider" });
+  expect(provider.textContent).toBe("Codex");
+  expect(provider).toHaveProperty("disabled", true);
+  expect(screen.getByRole("button", { name: "Save" })).toHaveProperty("disabled", false);
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Maintainer" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(api.agents.update).toHaveBeenCalledWith(expect.objectContaining({ name: "Maintainer", expectedDefinitionRevision: 3 })));
+  cache.clear();
+});
 
 it.each(["create", "edit", "copy"] as const)("%s saves identity through the shared document API", async mode => {
   const created = { ...source, summary: { ...source.summary, agentRef: { nodeId: "worker", agentId: "new-agent" } }, definition: { ...source.definition, agentId: "new-agent" } };
@@ -44,6 +131,7 @@ it.each(["create", "edit", "copy"] as const)("%s saves identity through the shar
   expect(screen.getByRole("heading", { name: mode === "copy" ? "Source identity" : "New identity" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   expect(screen.getByLabelText("Identity")).toHaveProperty("value", mode === "copy" ? "# Source identity" : "# New identity");
+  await waitFor(() => expect(screen.getByRole("button", { name: mode === "edit" ? "Save" : "Create agent" })).toHaveProperty("disabled", false));
   fireEvent.click(screen.getByRole("button", { name: mode === "edit" ? "Save" : "Create agent" }));
   await waitFor(() => expect(saved.mock.calls[0]?.[0]).toEqual(mode === "edit" ? source : created));
   expect(api.workspaceDocs.put).toHaveBeenCalledWith("identity", {

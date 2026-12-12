@@ -5,6 +5,9 @@ use talos_config::{Config, TalosPaths};
 #[path = "harness_personal_session_tests.rs"]
 mod personal_sessions;
 
+#[path = "definitions_acp_tests.rs"]
+mod acp;
+
 fn context() -> WorkerEnvironmentContext {
     WorkerEnvironmentContext {
         user_id: "owner".into(),
@@ -64,7 +67,7 @@ async fn definition_reads_wait_for_an_admitted_publication() {
     let params = create();
     let publication = definitions.factory.plugin_manager.begin_publication().await;
     let mut create = definitions.create(context(), params.clone());
-    let mut list = definitions.list(context(), AgentDefinitionListParams {});
+    let mut list = definitions.list(context());
     let mut read = definitions.read(
         context(),
         AgentDefinitionReadParams {
@@ -369,7 +372,7 @@ async fn session_maintenance_uses_the_worker_binding_and_preserves_identity_chec
         .create(context(), create())
         .await
         .unwrap();
-    let harness = worker.agent_definitions().harness("default").unwrap();
+    let harness = worker.router.harness("default").unwrap();
     let params = run(&worker, "default", "maintenance");
     let session = params.context.session.clone();
     let mut unstarted = session.clone();
@@ -454,6 +457,14 @@ async fn disabled_definition_cannot_admit_a_new_session() {
         .create(context(), definition)
         .await
         .unwrap();
+    let inventory = worker.agent_definitions().list(context()).await.unwrap();
+    let observed = inventory
+        .data
+        .iter()
+        .find(|observed| observed.agent_id == "agent-id")
+        .unwrap();
+    assert!(!observed.enabled);
+    assert!(observed.provider_available);
     let (_, harness) = worker
         .harnesses()
         .into_iter()
@@ -471,10 +482,7 @@ async fn definition_publication_updates_an_existing_execution_entry() {
     let home = tempfile::tempdir().unwrap();
     let worker = build_worker(home.path()).await;
     let (host, auth) = worker
-        .start_local(
-            talos_error::SessionOwnerKind::Server,
-            talos_agent::SessionScanScope::All,
-        )
+        .start_local(talos_error::SessionOwnerKind::Server)
         .await
         .unwrap();
     let coordinator = uuid::Uuid::new_v4().to_string();
@@ -518,7 +526,7 @@ async fn old_harness_cleanup_preserves_a_published_replacement() {
     let original = worker.router.harness("default").unwrap();
     let replacement = worker.router.harness("agent-id").unwrap();
     let routes = crate::agent::AgentRouter::new(vec![("route".into(), original.clone())]);
-    routes.replace(vec![("route".into(), replacement.clone())]);
+    routes.replace(vec![("route".into(), Some(replacement.clone()))]);
     routes.remove_if_same("route", &original);
     assert!(Arc::ptr_eq(&routes.harness("route").unwrap(), &replacement));
     routes.remove_if_same("route", &replacement);

@@ -65,19 +65,14 @@ async fn manager_restart_observes_running_worker_without_interrupting_or_resubmi
 
 #[tokio::test]
 async fn recover_active_turn_returns_session_held_without_projecting_foreign_worker_events() {
-    use talos_agent::{SessionOwner, SessionScanScope};
     use talos_error::{ErrorCode, SessionOwnerKind};
+    use talos_run_control::SessionOwner;
 
     let execution = Arc::new(RecordingAgentExecution::default());
     let (service, _, store, _) = test_service(execution.clone()).await;
     create_test_session_record(store.clone()).await;
     let locks = tempfile::tempdir().unwrap();
-    let tui = SessionOwner::new(
-        locks.path(),
-        SessionOwnerKind::Tui,
-        SessionScanScope::Selected,
-    );
-    tui.select_for_scan("s1");
+    let tui = SessionOwner::new(locks.path(), SessionOwnerKind::Tui);
     let _lease = tui.pin("s1").unwrap();
     let identity = AgentTurnRef::new("s1", "foreign-turn");
     let input =
@@ -94,11 +89,7 @@ async fn recover_active_turn_returns_session_held_without_projecting_foreign_wor
     let projected = store.worker_event_cursor("s1").await.unwrap().unwrap();
     // Leave a terminal in the Worker journal, beyond the product's active-turn cursor.
     fail_worker_fixture(execution.as_ref(), ErrorCode::InternalError).await;
-    service.set_session_owner(SessionOwner::new(
-        locks.path(),
-        SessionOwnerKind::Desktop,
-        SessionScanScope::All,
-    ));
+    service.set_session_owner(SessionOwner::new(locks.path(), SessionOwnerKind::Desktop));
 
     let failure = service
         .recover_active_turn(test_session(), active.clone(), /*dispatch*/ true)
@@ -169,10 +160,9 @@ async fn released_node_type_lock_does_not_terminate_a_running_worker() {
         service.execution.sessions.clone(),
     );
     let directory = tempfile::tempdir().unwrap();
-    service.set_session_owner(talos_agent::SessionOwner::new(
+    service.set_session_owner(talos_run_control::SessionOwner::new(
         directory.path(),
         talos_error::SessionOwnerKind::Tui,
-        talos_agent::SessionScanScope::Selected,
     ));
     service
         .recover_active_turn(test_session(), active, /*dispatch*/ true)

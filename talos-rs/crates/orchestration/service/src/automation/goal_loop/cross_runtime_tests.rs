@@ -88,7 +88,7 @@ fn due_loop(id: &str, session: &str, next_due_at: Option<i64>, now: i64) -> Sess
 }
 
 #[tokio::test]
-async fn a_process_that_holds_the_session_claims_its_due_loop() {
+async fn scan_scope_limits_due_loop_dispatch_to_the_selected_session() {
     let (service, store) = fixture().await;
     let now = chrono::Utc::now().timestamp();
     let due = now - 1;
@@ -98,13 +98,37 @@ async fn a_process_that_holds_the_session_claims_its_due_loop() {
         .await
         .unwrap();
     let locks = tempfile::tempdir().unwrap();
-    let owner = talos_agent::SessionOwner::new(
-        locks.path(),
-        talos_error::SessionOwnerKind::Cli,
-        talos_agent::SessionScanScope::Selected,
-    );
-    owner.select_for_scan("alice");
+    let owner =
+        talos_run_control::SessionOwner::new(locks.path(), talos_error::SessionOwnerKind::Cli);
     service.set_session_owner(owner);
+    for scope in [
+        agent_protocol::SessionScanScope::Disabled,
+        agent_protocol::SessionScanScope::Selected,
+    ] {
+        service.set_session_scan_scope(scope);
+        service.scan_session_loops(now).await.unwrap();
+        assert_eq!(
+            store
+                .automation_store()
+                .loop_task("owned")
+                .await
+                .unwrap()
+                .next_due_at,
+            Some(due)
+        );
+    }
+    service.turns.select_session_for_scan("bob");
+    service.scan_session_loops(now).await.unwrap();
+    assert_eq!(
+        store
+            .automation_store()
+            .loop_task("owned")
+            .await
+            .unwrap()
+            .next_due_at,
+        Some(due)
+    );
+    service.turns.select_session_for_scan("alice");
     service.scan_session_loops(now).await.unwrap();
     assert_eq!(
         store
@@ -128,16 +152,12 @@ async fn a_turn_scan_skips_a_due_loop_held_by_another_process() {
         .await
         .unwrap();
     let locks = tempfile::tempdir().unwrap();
-    let holder = talos_agent::SessionOwner::new(
-        locks.path(),
-        talos_error::SessionOwnerKind::Exec,
-        talos_agent::SessionScanScope::Disabled,
-    );
+    let holder =
+        talos_run_control::SessionOwner::new(locks.path(), talos_error::SessionOwnerKind::Exec);
     let _turn = holder.pin("alice").unwrap();
-    service.set_session_owner(talos_agent::SessionOwner::new(
+    service.set_session_owner(talos_run_control::SessionOwner::new(
         locks.path(),
         talos_error::SessionOwnerKind::Server,
-        talos_agent::SessionScanScope::All,
     ));
     service.scan_session_loops(now).await.unwrap();
     assert_eq!(
@@ -161,12 +181,21 @@ async fn a_held_stuck_loop_is_rescheduled_without_replaying() {
         .await
         .unwrap();
     let locks = tempfile::tempdir().unwrap();
-    let owner = talos_agent::SessionOwner::new(
-        locks.path(),
-        talos_error::SessionOwnerKind::Server,
-        talos_agent::SessionScanScope::All,
-    );
+    let owner =
+        talos_run_control::SessionOwner::new(locks.path(), talos_error::SessionOwnerKind::Server);
+    let admission = owner.pin("alice").unwrap();
     service.set_session_owner(owner);
+    service.scan_session_loops(now).await.unwrap();
+    assert_eq!(
+        store
+            .automation_store()
+            .loop_task("stuck")
+            .await
+            .unwrap()
+            .next_due_at,
+        None
+    );
+    drop(admission);
     service.scan_session_loops(now).await.unwrap();
     assert_eq!(
         store

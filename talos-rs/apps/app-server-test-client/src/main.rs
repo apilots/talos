@@ -208,7 +208,7 @@ async fn new_session_id(client: &mut AppServerClient) -> Result<String> {
 async fn list_models(
     client: &mut AppServerClient,
 ) -> talos_sdk::TalosResult<talos_sdk::ModelListResponse> {
-    GatewayClient::list_models(client, ModelListRequest { node_id: None }).await
+    GatewayClient::list_models(client, ModelListRequest::default()).await
 }
 
 async fn get_config(

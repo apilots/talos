@@ -55,17 +55,19 @@ impl TalosService {
     pub(super) async fn active_agent_environment(
         &self,
         actor: &Actor,
-        computer_id: &str,
-        metadata_node_id: &str,
+        node_id: &str,
     ) -> TalosResult<(
         Option<OwnedRwLockReadGuard<()>>,
         OwnedRwLockWriteGuard<()>,
         Arc<dyn WorkerEnvironment>,
     )> {
-        let node = self.connect_selected_computer(actor, computer_id).await?;
-        let admission = self.nodes.acquire_managed_worker(actor, &node).await?;
-        let inventory = self.lock_agent_inventory(metadata_node_id).await;
-        let environment = self.access.worker_environment(actor, &node).await?;
+        let admission = self.nodes.acquire_managed_worker(actor, node_id).await?;
+        let inventory = self.lock_agent_inventory(node_id).await;
+        let environment = self
+            .access
+            .coordinator()
+            .worker_environment(node_id, &actor.user_id)
+            .await?;
         Ok((admission, inventory, environment))
     }
 }

@@ -188,10 +188,27 @@ async fn execute_turn(
     observation: &mut ExecObservation,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let message = cmd.message.join(" ");
+    let session = if let Some(id) = &cmd.session {
+        match client.get_session(id).await {
+            Ok(session) => Some(session),
+            Err(error) if error.is_code(ErrorCode::ResourceNotFound) => None,
+            Err(error) => return Err(error.into()),
+        }
+    } else {
+        None
+    };
     let session_id = cmd
         .session
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let model_selection = if let Some(model) = cmd.model.as_deref() {
+        if session
+            .as_ref()
+            .is_some_and(|info| info.model_selection.agent_options.is_some())
+        {
+            return Err(
+                "This Agent manages its own models. Omit --model to resume the session.".into(),
+            );
+        }
         Some(resolve_cli_model_selection(client.as_ref(), model).await?)
     } else {
         None
@@ -202,7 +219,12 @@ async fn execute_turn(
         skills: Vec::new(),
         file_ids: Vec::new(),
         model_selection,
-        current_directory: current_terminal_directory(),
+        // Preserve the original directory for retries, including an unbound Agent Session.
+        current_directory: session
+            .as_ref()
+            .map_or_else(current_terminal_directory, |info| {
+                info.current_directory.clone()
+            }),
         project_id: None,
         client_request_id: Some(match cmd.request_id.as_deref() {
             Some(request_id) if !request_id.trim().is_empty() => request_id.to_owned(),
@@ -221,19 +243,12 @@ async fn execute_turn(
         eprintln!(
             "WARNING: Saving Full Access for this session. Use only in disposable environments."
         );
-        match client.get_session(&request.session_id).await {
-            Ok(_) => {
-                client
-                    .update_session_permission_mode(
-                        &request.session_id,
-                        UserPermissionMode::FullAccess,
-                    )
-                    .await?;
-            }
-            Err(error) if error.is_code(ErrorCode::ResourceNotFound) => {
-                request.user_permission_mode = Some(UserPermissionMode::FullAccess);
-            }
-            Err(error) => return Err(error.into()),
+        if session.is_some() {
+            client
+                .update_session_permission_mode(&request.session_id, UserPermissionMode::FullAccess)
+                .await?;
+        } else {
+            request.user_permission_mode = Some(UserPermissionMode::FullAccess);
         }
     }
     let session_id = request.session_id.clone();
@@ -248,7 +263,7 @@ async fn resolve_cli_model_selection(
     client: &dyn TerminalGatewayClient,
     model_key: &str,
 ) -> Result<ModelSelection, Box<dyn std::error::Error>> {
-    let models = client.list_models().await?.models;
+    let models = client.list_models(Default::default()).await?.models;
     selection_for_key(&models, model_key, /*reasoning_effort*/ None).ok_or_else(|| {
         format!("model '{model_key}' is not available in the current model catalog").into()
     })
@@ -258,7 +273,7 @@ async fn execute_models_command(
     client: Arc<dyn TerminalGatewayClient>,
     cmd: ModelsCmd,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let models = client.list_models().await?.models;
+    let models = client.list_models(Default::default()).await?.models;
     if cmd.format == "json" {
         println!("{}", serde_json::to_string_pretty(&models)?);
     } else {
@@ -319,7 +334,7 @@ async fn execute_status_command(
     client: Arc<dyn TerminalGatewayClient>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let sessions = client.list_sessions().await?;
-    let models = client.list_models().await?.models;
+    let models = client.list_models(Default::default()).await?.models;
     println!("Status: Talos runtime accessible");
     println!("Active sessions: {}", sessions.len());
     println!("Available models: {}", models.len());
@@ -410,6 +425,7 @@ fn waiting_input_line(session_id: &str, turn_id: &str, pending: &AgentPendingInp
                 UserActionParams::SandboxApproval(params) => {
                     ("approval", params.tool_name.as_str())
                 }
+                UserActionParams::ExternalPermission(params) => ("external_permission", params.title.as_str()),
                 UserActionParams::Question(_) => ("question", "AskUserQuestion"),
                 UserActionParams::DynamicToolResult(params) => {
                     ("user_action", params.tool_name.as_str())
@@ -460,6 +476,15 @@ fn render_event(
         }
     };
     match &event.payload {
+        AgentEventPayload::MessageSnapshot(message) => {
+            for block in &message.blocks {
+                if let AgentMessageBlockContent::AssistantText(assistant) = &block.content {
+                    item_phases.insert(block.block_id.clone(), assistant.phase);
+                    item_texts.insert(block.block_id.clone(), assistant.text.clone());
+                }
+                render_started_block(block);
+            }
+        }
         AgentEventPayload::MessageBlockStarted(payload) => {
             if let AgentMessageBlockContent::AssistantText(assistant) = &payload.block.content {
                 item_phases.insert(payload.block.block_id.clone(), assistant.phase);

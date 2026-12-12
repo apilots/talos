@@ -14,7 +14,7 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
         ));
     crate::test_support::configure_model(&mut config);
     // Lazy ports deliberately have no server: a journal lookup must not use them.
-    let resources = Arc::new(
+    let resources = Arc::new(crate::WorkerSessionResources::new(
         agent_client::AgentSessionDataClient::connect(
             "https://127.0.0.1:1",
             agent_client::AgentTlsTrust::SystemRoots,
@@ -25,7 +25,7 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
         )
         .await
         .unwrap(),
-    );
+    ));
     let worker = TalosWorker::build(
         config.clone(),
         TalosWorkerResources {
@@ -48,7 +48,7 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
     params
         .context
         .model_selection
-        .resolve_reasoning(params.context.effective_model().unwrap())
+        .resolve_reasoning(params.context.configured_model().unwrap())
         .unwrap();
     let store = worker.execution_store();
     store

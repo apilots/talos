@@ -1,5 +1,6 @@
 import type {
   ModelInfo,
+  ModelListResponse,
   ModelRef,
   ModelSelection,
   ReasoningEffort,
@@ -8,6 +9,32 @@ import type {
 import type { ReasoningLevel } from "@/shared/types/ui";
 
 export type SupportedAttachmentKind = "image" | "file";
+
+export interface AgentModelControls {
+  options: NonNullable<ModelListResponse["agentOptions"]>;
+  selection?: ModelSelection;
+  defaultSelection?: ModelSelection;
+  onChange: (selection: ModelSelection) => void;
+}
+
+export function canResetAgentModel({ selection, defaultSelection }: AgentModelControls) {
+  return Boolean(selection && defaultSelection?.agentOptions &&
+    (selection.modelRef.id !== defaultSelection.modelRef.id || Object.keys(selection.agentOptions ?? {}).length));
+}
+
+export function agentModelSelection(catalog?: ModelListResponse, saved?: ModelSelection) {
+  const fallback = catalog?.defaultModelSelection;
+  if (!fallback) return saved?.agentOptions ? saved : undefined;
+  if (!fallback.agentOptions) return undefined;
+  if (!saved?.agentOptions || saved.modelRef.provider !== fallback.modelRef.provider) return fallback;
+  if (!saved.modelRef.id && fallback.modelRef.id) return { ...saved, modelRef: fallback.modelRef };
+  return saved;
+}
+
+export function agentModelName({ options, selection }: Pick<AgentModelControls, "options" | "selection">) {
+  const id = selection?.modelRef.id;
+  return id ? options.find(option => option.category === "model")?.choices.find(choice => choice.value === id)?.name ?? id : undefined;
+}
 
 export interface ComposerModelOption {
   id: string;
@@ -20,9 +47,9 @@ export interface ComposerModelOption {
 }
 
 export function supportedAttachmentKinds(
-  model: ModelInfo | undefined,
+  input: ModelInfo["input"] | undefined,
 ): SupportedAttachmentKind[] {
-  return (model?.input ?? []).filter(
+  return (input ?? []).filter(
     (kind): kind is SupportedAttachmentKind => kind === "image" || kind === "file",
   );
 }

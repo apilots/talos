@@ -48,7 +48,14 @@ enum ReasoningReplay { REASONING_REPLAY_PROTOCOL_DEFAULT = 0; REASONING_REPLAY_O
 
 message Empty {}
 message OptionalStringMap { map<string, string> values = 1; }
-message ModelSelection { string provider = 1; string model_id = 2; optional ReasoningEffort reasoning_effort = 3; }
+message AgentConfigValue { oneof value { string id = 1; bool boolean = 2; } }
+message AgentConfigValues { map<string, AgentConfigValue> values = 1; }
+message ModelSelection {
+  string provider = 1;
+  string model_id = 2;
+  optional ReasoningEffort reasoning_effort = 3;
+  AgentConfigValues agent_options = 4;
+}
 message ModelCost { double input = 1; double output = 2; double cache_read = 3; double cache_write = 4; }
 message ReasoningEfforts { repeated ReasoningEffort values = 1; }
 message ModelInfo {

@@ -1,0 +1,367 @@
+use super::context::{guard_admission, guard_execution};
+use super::Harness;
+use crate::{AgentProvider, AgentSession};
+use agent_protocol::*;
+use std::time::Duration;
+use talos_error::{ErrorCode, TalosError};
+impl<P: AgentProvider> AgentHarness for Harness<P> {
+    fn capabilities(&self) -> Option<&AgentCapabilities> {
+        Some(&self.inner.capabilities)
+    }
+
+    fn session_activity(
+        &self,
+        session: AgentSessionContext,
+        action: talos_types::SessionActivityAction,
+    ) -> AgentFuture<'_, AgentResult<talos_types::SessionActivityResponse>> {
+        Box::pin(async move {
+            let _permit = self.execution_permit().await?;
+            self.validate_agent_id(&session.agent_id)?;
+            let saved = self.saved_session(&session).await?.ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::ResourceNotFound,
+                    "No admitted Session for this Agent.",
+                )
+            })?;
+            let _replay = if action == talos_types::SessionActivityAction::NativeHistory {
+                Some(self.reserve_native_replay(&saved).await?)
+            } else {
+                None
+            };
+            let handle = self.session(saved, &self.inner.provider_control).await?;
+            handle.session.activity(action).await
+        })
+    }
+
+    fn model_catalog(
+        &self,
+        workspace: talos_config::EffectiveWorkspace,
+    ) -> AgentFuture<'_, AgentResult<Option<talos_types::ModelListResponse>>> {
+        Box::pin(async move {
+            let _permit = self.execution_permit().await?;
+            if !self.inner.capabilities.native_sessions {
+                return Ok(None);
+            }
+            let session_id = self
+                .enabled_definition()?
+                .and_then(|definition| definition.conversation_session_id.clone());
+            self.start_provider().await?;
+            self.inner
+                .provider
+                .model_catalog(&workspace, &self.inner.agent_id, session_id.as_deref())
+                .await
+        })
+    }
+
+    fn form_dream_memory(
+        &self,
+        params: agent_protocol::DreamMemoryParams,
+    ) -> AgentFuture<'_, AgentResult<agent_protocol::DreamMemoryResult>> {
+        Box::pin(async move {
+            let _guard = self.execution_permit().await?;
+            let mut params = params;
+            params.session = self.resolve_session(params.session).await?;
+            Harness::form_dream_memory(self, params).await
+        })
+    }
+
+    fn read_session_execution_state(
+        &self,
+        session: AgentSessionContext,
+    ) -> AgentFuture<'_, AgentResult<Option<SessionExecutionState>>> {
+        Box::pin(async move {
+            if self.unadmitted_personal_child(&session)
+                && self.saved_session(&session).await?.is_none()
+            {
+                return Ok(None);
+            }
+            let session = self.resolve_session(session).await?;
+            Ok(Some(
+                self.inner
+                    .execution_store
+                    .execution_state(&session)
+                    .await?
+                    .unwrap_or(SessionExecutionState {
+                        history_cursor: Default::default(),
+                        active_turn: None,
+                        coordinator_id: None,
+                        handoff_ready: true,
+                    }),
+            ))
+        })
+    }
+
+    fn read_execution_payload(
+        &self,
+        mut params: AgentExecutionPayloadParams,
+    ) -> AgentFuture<'_, AgentResult<AgentExecutionPayloadResult>> {
+        Box::pin(async move {
+            params.session = self.resolve_session(params.session).await?;
+            self.inner.execution_store.read_payload(params).await
+        })
+    }
+    fn read_session_events(
+        &self,
+        mut params: AgentSessionEventsParams,
+    ) -> AgentFuture<'_, AgentResult<AgentSessionEventsResult>> {
+        Box::pin(async move {
+            params.session = self.resolve_session(params.session).await?;
+            self.inner.execution_store.read_events(params).await
+        })
+    }
+    fn replay_admitted_run(
+        &self,
+        mut params: AgentRunParams,
+    ) -> AgentFuture<'_, AgentResult<Option<AgentRunExecution>>> {
+        Box::pin(async move {
+            self.resolve_context(&mut params.context).await?;
+            match self.admitted_run(&params).await? {
+                Some(events) => self.replay(params.context.session, events).await.map(Some),
+                None => Ok(None),
+            }
+        })
+    }
+    fn start(&self, mut params: AgentRunParams) -> AgentFuture<'_, AgentResult<AgentRunExecution>> {
+        Box::pin(async move {
+            let guard = self.execution_permit().await?;
+            self.enabled_definition()?;
+            let workspace_guard = self.workspace_guard().await?;
+            self.resolve_context(&mut params.context).await?;
+            if let Some(prepare) = &self.inner.services.prepare_workspace {
+                prepare(params.context.clone()).await?;
+            }
+            let finish = self
+                .inner
+                .services
+                .finish_turn
+                .clone()
+                .map(|finish| (finish, params.context.identity()));
+            match Harness::start(self, params).await {
+                Ok(execution) => Ok(guard_execution(
+                    guard_admission(execution, workspace_guard),
+                    guard,
+                    finish,
+                )),
+                Err(error) => {
+                    if let Some((finish, identity)) = finish {
+                        finish(identity);
+                    }
+                    Err(error)
+                }
+            }
+        })
+    }
+    fn submit_input(
+        &self,
+        params: AgentInputParams,
+    ) -> AgentFuture<'_, AgentResult<AgentAdmission>> {
+        Box::pin(Harness::submit_input(self, params))
+    }
+    fn compact_session(
+        &self,
+        mut context: AgentContext,
+    ) -> AgentFuture<'_, AgentResult<AgentRunExecution>> {
+        Box::pin(async move {
+            let guard = self.execution_permit().await?;
+            self.resolve_context(&mut context).await?;
+            let execution = Harness::compact_session(self, context).await?;
+            Ok(guard_execution(execution, guard, None))
+        })
+    }
+    fn interrupt(
+        &self,
+        params: AgentInterruptParams,
+    ) -> AgentFuture<'_, AgentResult<talos_agent_api::AgentInterruptOutcome>> {
+        Box::pin(Harness::interrupt(self, params))
+    }
+    fn clear_session(
+        &self,
+        session: AgentSessionContext,
+        expected: talos_types::SessionHistoryCursor,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(async move {
+            let session = self.maintenance_scope(session).await?;
+            if let Some(state) = self.inner.execution_store.execution_state(&session).await? {
+                if expected.history_generation.checked_add(1)
+                    == Some(state.history_cursor.history_generation)
+                    && state.history_cursor.completed_turn_id.is_none()
+                    && state.history_cursor.completed_event_sequence == 0
+                    && state.active_turn.is_none()
+                {
+                    return self
+                        .inner
+                        .execution_store
+                        .reclaim_cleared_log(&session)
+                        .await;
+                }
+                if state.history_cursor.history_generation != expected.history_generation {
+                    return Err(TalosError::new(
+                        ErrorCode::EventCursorExpired,
+                        "Worker clear targets another Session generation.",
+                    ));
+                }
+            }
+            let generation = expected.history_generation;
+            Harness::clear_session(self, session.clone()).await?;
+            self.inner.execution_store.clear(&session, generation).await
+        })
+    }
+    fn retire_session(
+        &self,
+        session: AgentSessionContext,
+        _expected: talos_types::SessionHistoryCursor,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(async move {
+            let _workspace_guard = self.workspace_guard().await?;
+            let session = self.maintenance_scope(session).await?;
+            if self
+                .inner
+                .execution_store
+                .is_retired(&session.session_id)
+                .await?
+            {
+                return self
+                    .inner
+                    .execution_store
+                    .reclaim_cleared_log(&session)
+                    .await;
+            }
+            Harness::clear_session(self, session.clone()).await?;
+            Harness::close_session(self, session.clone()).await?;
+            self.inner.execution_store.retire(&session).await
+        })
+    }
+    fn close_session(
+        &self,
+        session: AgentSessionContext,
+        _expected: talos_types::SessionHistoryCursor,
+    ) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(async move {
+            let session = self.maintenance_scope(session).await?;
+            Harness::close_session(self, session).await
+        })
+    }
+    fn stop_execution(&self, timeout: Duration) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(Harness::stop_execution(self, timeout))
+    }
+    fn shutdown(&self, timeout: Duration) -> AgentFuture<'_, AgentResult<()>> {
+        Box::pin(Harness::shutdown(self, timeout))
+    }
+    fn fork_session_history(
+        &self,
+        params: agent_protocol::AgentSessionForkParams,
+    ) -> AgentFuture<'_, AgentResult<i64>> {
+        Box::pin(async move {
+            let _admission = self.execution_permit().await?;
+            let source = self.resolve_session(params.source).await?;
+            let mut target = self.resolve_session(params.target).await?;
+            if target.agent_id != source.agent_id
+                || target.workspace.user_id != source.workspace.user_id
+                || target.workspace.workspace_id != source.workspace.workspace_id
+            {
+                return Err(talos_error::TalosError::authorization_denied());
+            }
+            target.definition = source.definition.clone();
+            target.workspace = source.workspace.clone();
+            let _replay = if self.inner.capabilities.native_sessions {
+                Some(self.reserve_native_replay(&source).await?)
+            } else {
+                None
+            };
+            self.inner
+                .execution_store
+                .fork_session_history(&source, &target, &params.at_turn_id, async {
+                    if self.inner.capabilities.native_sessions {
+                        let cached = self
+                            .session(source.clone(), &self.inner.provider_control)
+                            .await?;
+                        cached.session.fork(&target, &params.at_turn_id).await?;
+                    }
+                    Ok(())
+                })
+                .await
+        })
+    }
+
+    fn read_workspace_memory(
+        &self,
+        context: AgentSessionContext,
+    ) -> AgentFuture<'_, AgentResult<talos_memory::UserWorkspaceMemorySnapshot>> {
+        Box::pin(async move {
+            self.inner
+                .services
+                .workspace_memory_reader
+                .as_ref()
+                .ok_or_else(|| {
+                    TalosError::new(
+                        ErrorCode::InvalidRequest,
+                        "Workspace Memory is unavailable.",
+                    )
+                })?
+                .read(&scope(self.resolve_session(context).await?))
+                .await
+        })
+    }
+    fn update_workspace_memory(
+        &self,
+        context: AgentSessionContext,
+        update: talos_memory::UserWorkspaceMemoryUpdate,
+    ) -> AgentFuture<'_, AgentResult<talos_memory::UserWorkspaceMemorySnapshot>> {
+        Box::pin(async move {
+            let memory = self
+                .inner
+                .services
+                .workspace_memory_writer
+                .as_ref()
+                .ok_or_else(|| {
+                    TalosError::new(
+                        ErrorCode::InvalidRequest,
+                        "Workspace Memory is unavailable.",
+                    )
+                })?;
+            let scope = scope(self.resolve_session(context).await?);
+            match update {
+                talos_memory::UserWorkspaceMemoryUpdate::CreateEntry { entry } => {
+                    memory.create_entry(&scope, entry).await
+                }
+                talos_memory::UserWorkspaceMemoryUpdate::UpdateEntry { key, update } => {
+                    memory.update_entry(&scope, &key, update).await
+                }
+                talos_memory::UserWorkspaceMemoryUpdate::UpsertEntry { entry } => {
+                    memory.upsert_entry(&scope, entry).await
+                }
+                talos_memory::UserWorkspaceMemoryUpdate::ReplaceEntry { entry } => {
+                    memory.replace_entry(&scope, entry).await
+                }
+                talos_memory::UserWorkspaceMemoryUpdate::RemoveEntry { key } => {
+                    memory.remove_entry(&scope, &key).await
+                }
+                talos_memory::UserWorkspaceMemoryUpdate::ReplaceDocument {
+                    content,
+                    base_version,
+                } => memory.replace_document(&scope, content, base_version).await,
+            }
+        })
+    }
+    fn generate_session_title(
+        &self,
+        mut params: AgentSessionTitleParams,
+    ) -> AgentFuture<'_, AgentResult<Option<AgentSessionTitleResult>>> {
+        Box::pin(async move {
+            params.session = self.resolve_session(params.session).await?;
+            let _guard = self.execution_permit().await?;
+            match &self.inner.services.generate_title {
+                Some(generate) => generate(params).await,
+                None => Ok(None),
+            }
+        })
+    }
+}
+
+fn scope(context: AgentSessionContext) -> talos_memory::MemoryScope {
+    talos_memory::MemoryScope {
+        workspace_id: context.workspace.workspace_id,
+        user_id: context.workspace.user_id,
+        workspace_root: context.workspace.root,
+    }
+}

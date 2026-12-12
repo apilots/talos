@@ -17,7 +17,7 @@ use tokio::sync::Notify;
 #[derive(Default)]
 pub(crate) struct RecordingAgentExecution {
     pub(crate) extra_rich_input: Vec<agent_protocol::AgentUserContentKind>,
-    pub(crate) worker_store: Mutex<Option<Arc<talos_store::execution::WorkerExecutionStore>>>,
+    pub(crate) worker_store: Mutex<Option<Arc<talos_agent_store::WorkerExecutionStore>>>,
     pub(crate) stream_requests: Mutex<Vec<AgentRunParams>>,
     pub(crate) stream_request_received: Notify,
     pub(crate) input_delivery_error: Mutex<Option<talos_error::TalosError>>,
@@ -152,6 +152,7 @@ impl RecordingProvider {
                     agent_protocol::AgentUserActionKind::SandboxApproval,
                 ],
                 context_compaction: false,
+                native_sessions: false,
             },
         }
     }

@@ -1,4 +1,4 @@
-export type { AgentRef, AgentProviderKind, AgentAvatarShape, AgentAvatarColor, AgentAvatar, AgentDefinitionInfo, AgentMetadata, AgentSummary, PersonalAgentInfo, AgentCreateRequest, AgentUpdateRequest, AgentReadRequest, AgentDeleteRequest, AgentDeleteResponse, AgentListRequest, AgentListResponse } from "./generated/app-protocol";
+export type { AgentRef, AgentProviderKind, AgentProviderAvailability, AgentProviderListResponse, AgentAvatarShape, AgentAvatarColor, AgentAvatar, AgentDefinitionInfo, AgentMetadata, AgentSummary, PersonalAgentInfo, AgentCreateRequest, AgentUpdateRequest, AgentReadRequest, AgentDeleteRequest, AgentDeleteResponse, AgentListRequest, AgentListResponse } from "./generated/app-protocol";
 export type { PayloadRef, TrajectoryCapabilitiesResponse, TrajectoryReadTurnRequest, ClockSegment, ClockRelation, ToolExecutionMetrics, LlmCallMetrics, ModelCallState, ModelCallRecord, ModelRequestPurpose, ModelRequestTrace, TrajectoryTool, TrajectoryEntry, TrajectoryReadTurnResponse, TrajectoryReadModelRequestRequest, ModelCallOutput, TrajectoryReadModelRequestResponse, TrajectoryReadToolRequest, ToolInputUsageKind, ToolInputUsage, TrajectoryReadToolResponse, SnapshotAttachmentKind, SnapshotAvailability, SnapshotAttachment, SnapshotCacheControl, SnapshotToolCall, SnapshotInputKind, SnapshotInputSource, SnapshotInputAdmission, SnapshotInputOrigin, SnapshotRole, SnapshotMessage, SnapshotToolDefinition, SnapshotToolChoice, NormalizedRequestOptions, ResponsePart, TrajectoryPayload, TrajectoryReadPayloadRequest, TrajectoryReadPayloadResponse, TrajectoryPayloadEncoding } from "./generated/app-protocol";
 export type {
   FilePreviewDocument, FilePreviewDocumentUnavailable, FilePreviewSource, FilePreviewMetadata, FilePreviewPrepareRequest, FilePreviewDescriptor, FilePreviewReadRequest, FilePreviewContent, FilePreviewCloseRequest, FilePreviewCloseResponse,
@@ -74,6 +74,11 @@ export type {
   SubscriptionTerminatedReason,
   TimelineCursorStatus,
   PendingUserAction,
+  ExternalPermissionParams,
+  ExternalPermissionSubject,
+  ExternalPermissionOption,
+  ExternalPermissionOptionKind,
+  ExternalPermissionResponse,
   QuestionAnswer,
   SandboxApprovalDecision,
   SubmitTurnInput,
@@ -291,6 +296,12 @@ export type {
   SessionCompactResponse,
   SessionDeleteRequest,
   SessionDeleteResponse,
+  AgentWorkItem,
+  AgentWorkKind,
+  NativeHistoryMessage,
+  SessionActivityAction,
+  SessionActivityParams,
+  SessionActivityResponse,
   SessionGetRequest,
   SessionGetResponse,
   SessionInfo,

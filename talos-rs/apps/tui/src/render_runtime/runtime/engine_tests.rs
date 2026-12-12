@@ -102,3 +102,47 @@ fn canonical_turn_failure_adds_one_system_notice() {
 
     assert_eq!(pending_plain_text(&engine), vec!["Stream error: boom"]);
 }
+
+#[test]
+fn authoritative_message_snapshot_replaces_and_clears_live_content() {
+    let mut engine = RenderRuntimeEngine::default();
+    let message = |text: Option<&str>| talos_sdk::AgentMessage {
+        message_id: "native-message".into(),
+        turn_id: "turn-1".into(),
+        role: talos_sdk::AgentMessageRole::Agent,
+        status: talos_sdk::AgentMessageStatus::InProgress,
+        created_at: 1,
+        completed_at: None,
+        blocks: text
+            .into_iter()
+            .map(|text| AgentMessageBlock {
+                block_id: format!("block-{text}"),
+                status: AgentMessageBlockStatus::Running,
+                started_at: 1,
+                completed_at: None,
+                content: AgentMessageBlockContent::AssistantText(AgentAssistantText {
+                    phase: AgentAssistantTextPhase::Pending,
+                    text: text.into(),
+                }),
+            })
+            .collect(),
+    };
+    engine.apply_agent_event_payload(AgentEventPayload::MessageSnapshot(message(Some(
+        "provisional",
+    ))));
+    engine.apply_agent_event_payload(AgentEventPayload::MessageSnapshot(message(Some(
+        "authoritative",
+    ))));
+    let lines = || {
+        engine
+            .interactive_projection_lines()
+            .into_iter()
+            .map(|line| line.plain_text())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert!(lines().contains("authoritative"));
+    assert!(!lines().contains("provisional"));
+    engine.apply_agent_event_payload(AgentEventPayload::MessageSnapshot(message(None)));
+    assert!(engine.interactive_projection_lines().is_empty());
+}

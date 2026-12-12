@@ -3,11 +3,79 @@ package talos.agent.v1;
 import "common/agent_definition.proto";
 import "common/primitives.proto";
 import "fs.proto";
+import "common/execution_types.proto";
+
+enum AgentWorkKind {
+  AGENT_WORK_KIND_UNSPECIFIED = 0;
+  AGENT_WORK_KIND_TOOL = 1;
+  AGENT_WORK_KIND_TERMINAL = 2;
+  AGENT_WORK_KIND_SUBAGENT = 3;
+}
+message CancelWork { AgentWorkKind kind = 1; string id = 2; }
+message SessionActivityParams {
+  string agent_id = 1;
+  string session_id = 2;
+  oneof action {
+    Empty native_history = 3;
+    Empty background_work = 4;
+    CancelWork cancel_work = 5;
+    Empty account_status = 6;
+  }
+}
+message NativeHistoryMessage { string id = 1; string role = 2; string text = 3; }
+message NativeHistory { repeated NativeHistoryMessage messages = 1; }
+message AgentWorkItem {
+  AgentWorkKind kind = 1;
+  string id = 2;
+  optional string title = 3;
+  optional TaskStatus status = 4;
+  bool cancellable = 5;
+  repeated ToolContent output = 6;
+}
+message BackgroundWork { repeated AgentWorkItem items = 1; }
+enum AgentAuthenticationState {
+  AGENT_AUTHENTICATION_STATE_UNKNOWN = 0;
+  AGENT_AUTHENTICATION_STATE_AUTHENTICATED = 1;
+  AGENT_AUTHENTICATION_STATE_UNAUTHENTICATED = 2;
+  AGENT_AUTHENTICATION_STATE_NOT_REQUIRED = 3;
+}
+message AgentAccountStatus {
+  optional AgentAuthenticationState authentication = 1;
+  AgentQuota quota = 2;
+}
+message AgentQuota { repeated AgentQuotaPool pools = 1; }
+enum AgentQuotaPoolState {
+  AGENT_QUOTA_POOL_STATE_UNKNOWN = 0;
+  AGENT_QUOTA_POOL_STATE_AVAILABLE = 1;
+  AGENT_QUOTA_POOL_STATE_EXHAUSTED = 2;
+  AGENT_QUOTA_POOL_STATE_UNAVAILABLE = 3;
+}
+message AgentQuotaPool {
+  optional AgentQuotaPoolState state = 1;
+  repeated AgentQuotaMeter meters = 2;
+}
+message AgentQuotaMeter {
+  optional double used_percent = 1;
+  optional string window = 2;
+  optional string resets_at = 3;
+  optional double used = 4;
+  optional double limit = 5;
+  optional double remaining = 6;
+  optional string unit = 7;
+}
+message SessionActivityResult {
+  oneof activity {
+    NativeHistory native_history = 1;
+    BackgroundWork background_work = 2;
+    AgentWorkItem cancel_work = 3;
+    AgentAccountStatus account_status = 4;
+  }
+}
 
 message EnvironmentCommand {
   oneof command {
     Empty workspace_info = 30;
-    Empty list_models = 31;
+    ModelListParams list_models = 31;
     DirectoryReadParams read_directory = 32;
     DirectoryCreateParams create_directory = 33;
     ProjectDirectoryParams project_status = 34;
@@ -17,11 +85,13 @@ message EnvironmentCommand {
     WorkspaceDocWriteParams write_workspace_doc = 38;
     PreviewOperation preview_resource = 122;
     ProjectDirectoryParams git_checkout = 132;
-    AgentDefinitionListParams list_agent_definitions = 201;
+    Empty list_agent_definitions = 201;
     AgentDefinitionReadParams read_agent_definition = 202;
     AgentDefinitionCreateParams create_agent_definition = 203;
     AgentDefinitionUpdateParams update_agent_definition = 204;
     AgentDefinitionDeleteParams delete_agent_definition = 205;
+    Empty list_agent_providers = 206;
+    SessionActivityParams session_activity = 207;
   }
 }
 
@@ -43,5 +113,7 @@ message EnvironmentReply {
     AgentDefinitionInfo create_agent_definition = 203;
     AgentDefinitionInfo update_agent_definition = 204;
     Empty delete_agent_definition = 205;
+    AgentProviderList list_agent_providers = 206;
+    SessionActivityResult session_activity = 207;
   }
 }

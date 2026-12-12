@@ -122,6 +122,7 @@ fn auto_dispatch_session_from_event(event: &AgentEvent) -> Option<String> {
         | AgentEventPayload::MessageBlockStarted(_)
         | AgentEventPayload::MessageBlockDelta(_)
         | AgentEventPayload::MessageBlockCompleted(_)
+        | AgentEventPayload::MessageSnapshot(_)
         | AgentEventPayload::MessageCompleted(_)
         | AgentEventPayload::MetricsUpdated(_) => None,
     }

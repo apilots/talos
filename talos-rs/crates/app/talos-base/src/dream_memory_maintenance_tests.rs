@@ -164,7 +164,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         enabled: true,
         description: None,
         provider: Some(talos_config::AgentProviderConfig::Kernel {
-            kernel: agent_kernel.clone(),
+            kernel: Box::new(agent_kernel.clone()),
         }),
     }];
     config.llm.provider = "anthropic".to_string();
@@ -344,10 +344,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
         .await;
     }
     let (worker_api, worker_auth) = worker
-        .start_local(
-            talos_error::SessionOwnerKind::Server,
-            talos_agent::SessionScanScope::All,
-        )
+        .start_local(talos_error::SessionOwnerKind::Server)
         .await
         .unwrap();
     let environment = worker

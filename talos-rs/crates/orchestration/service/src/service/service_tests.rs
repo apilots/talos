@@ -1,6 +1,10 @@
 use super::*;
 use crate::access::CreateSessionRequest;
 use crate::test_support::{run_test_migrations, start_turn_request};
+use agent_protocol::{
+    AgentAdmission, AgentContext, AgentInputParams, AgentInterruptParams, AgentRunExecution,
+    AgentRunParams, AgentSessionContext,
+};
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures_util::stream;
@@ -8,10 +12,6 @@ use opendal::{services::Memory, Operator};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use talos_agent::{
-    AgentAdmission, AgentContext, AgentInputParams, AgentInterruptParams, AgentRunExecution,
-    AgentRunParams, AgentSessionContext,
-};
 use talos_agent_api::{
     AgentContextCompaction, AgentContextCompactionDelta, AgentEvent as CanonicalAgentEvent,
     AgentEventPayload as CanonicalAgentEventPayload, AgentInterruptOutcome,
@@ -96,8 +96,8 @@ impl TestAgentExecution {
     }
 }
 
-static TEST_AGENT_CAPABILITIES: std::sync::LazyLock<talos_agent::AgentCapabilities> =
-    std::sync::LazyLock::new(|| talos_agent::AgentCapabilities {
+static TEST_AGENT_CAPABILITIES: std::sync::LazyLock<agent_protocol::AgentCapabilities> =
+    std::sync::LazyLock::new(|| agent_protocol::AgentCapabilities {
         rich_input: vec![
             agent_protocol::AgentUserContentKind::File,
             agent_protocol::AgentUserContentKind::SkillSelection,
@@ -106,6 +106,7 @@ static TEST_AGENT_CAPABILITIES: std::sync::LazyLock<talos_agent::AgentCapabiliti
         user_actions: Vec::new(),
         durable_continuation: true,
         context_compaction: true,
+        native_sessions: false,
     });
 
 pub(super) struct TestAgentSession {
@@ -115,7 +116,7 @@ pub(super) struct TestAgentSession {
 impl talos_agent::AgentProvider for TestAgentExecution {
     type Session = TestAgentSession;
 
-    fn capabilities(&self) -> &talos_agent::AgentCapabilities {
+    fn capabilities(&self) -> &agent_protocol::AgentCapabilities {
         &TEST_AGENT_CAPABILITIES
     }
 
@@ -343,7 +344,7 @@ crate::test_support::impl_delegate_agent_coordinator!(WorkerStateFaultCoordinato
     async fn session_harness(
         &self,
         context: &AgentSessionContext,
-    ) -> TalosResult<Arc<dyn talos_agent::AgentHarness>> {
+    ) -> TalosResult<Arc<dyn agent_protocol::AgentHarness>> {
         self.delegate.session_harness(context).await
     }
 
@@ -472,7 +473,7 @@ async fn test_application_with_worker(
 ) -> (
     TalosService,
     Arc<DatabaseSessionStore>,
-    Arc<talos_store::execution::WorkerExecutionStore>,
+    Arc<talos_agent_store::WorkerExecutionStore>,
 ) {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     test_application_with_worker_storage(agent_execution, coordinator, config, None, storage, None)
@@ -489,7 +490,7 @@ async fn test_application_with_worker_storage(
 ) -> (
     TalosService,
     Arc<DatabaseSessionStore>,
-    Arc<talos_store::execution::WorkerExecutionStore>,
+    Arc<talos_agent_store::WorkerExecutionStore>,
 ) {
     run_test_migrations(storage.pool()).await;
     let profile_store: Arc<dyn ProfileStore> = Arc::new(DatabaseProfileStore::new(&storage));
@@ -945,7 +946,7 @@ mod mcp_callback_tests;
 async fn seed_worker_fixture(
     service: &TalosService,
     product: &DatabaseSessionStore,
-    journal: &talos_store::execution::WorkerExecutionStore,
+    journal: &talos_agent_store::WorkerExecutionStore,
     events: Vec<talos_agent_api::AgentEvent>,
     continuation: Option<talos_agent_api::AgentContinuationRef>,
 ) {

@@ -17,6 +17,12 @@ Talos 默认由 AI Coding Agent 实现代码。人提供产品目标、设计方
 
 [Development workflow](docs/development/DEVELOPMENT.md) · [Pull request template](.github/PULL_REQUEST_TEMPLATE.md)
 
+## 合并后收尾
+
+确认 PR 已合并后，删除其本地 worktree，包括忽略的计划、报告、截图、测试数据和构建产物；
+删除对应本地、远端主题分支，并清理失效的 worktree 注册。不为已完成 PR 保留备份分支、stash、
+复制的工作树或本地归档。保留无关或尚未合并的工作，核对清理结果后再报告任务完成。
+
 ## CI 与外部贡献
 
 - Fork PR 的工作流必须先经维护者批准才运行。在 **Settings → Actions → General** 中，

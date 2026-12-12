@@ -43,6 +43,7 @@ pub enum UserActionParams {
     DynamicToolResult(DynamicToolResultParams),
     Question(QuestionParams),
     SandboxApproval(SandboxApprovalParams),
+    ExternalPermission(ExternalPermissionParams),
 }
 
 /// Typed response accepted by the user-action service.
@@ -52,6 +53,86 @@ pub enum UserActionResponse {
     DynamicToolResult(DynamicToolResult),
     Question(QuestionAnswer),
     SandboxApproval(SandboxApprovalDecision),
+    ExternalPermission(ExternalPermissionResponse),
+}
+
+/// A native permission decision requested by an external Agent.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExternalPermissionParams {
+    pub title: String,
+    pub description: Option<String>,
+    pub subject: Option<Box<ExternalPermissionSubject>>,
+    pub options: Vec<ExternalPermissionOption>,
+}
+
+/// Displayable facts supplied by the external Agent, without a Talos sandbox grant.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(tag = "type", rename_all = "camelCase")]
+pub enum ExternalPermissionSubject {
+    ToolCall {
+        #[schemars(rename = "callId")]
+        #[ts(rename = "callId")]
+        call_id: String,
+        title: Option<String>,
+    },
+    Command {
+        command: String,
+        cwd: String,
+        #[schemars(rename = "toolCallId")]
+        #[ts(rename = "toolCallId")]
+        tool_call_id: Option<String>,
+        #[schemars(rename = "terminalId")]
+        #[ts(rename = "terminalId")]
+        terminal_id: Option<String>,
+    },
+    Other {
+        kind: String,
+    },
+}
+
+/// Original native option identity and presentation.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExternalPermissionOption {
+    pub id: String,
+    pub label: String,
+    pub kind: ExternalPermissionOptionKind,
+}
+
+/// Unknown native options retain their identity without implying approval semantics.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ExternalPermissionOptionKind {
+    AllowOnce,
+    AllowAlways,
+    RejectOnce,
+    RejectAlways,
+    Unknown,
+}
+
+/// Permission responses preserve the native selection and cannot contain free-form text.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+#[ts(tag = "type", rename_all = "camelCase")]
+pub enum ExternalPermissionResponse {
+    SelectedOption {
+        #[schemars(rename = "optionId")]
+        #[ts(rename = "optionId")]
+        option_id: String,
+    },
+    Cancelled,
 }
 
 /// Durable lifecycle state of a user action.
@@ -219,6 +300,20 @@ impl UserActionParams {
                 }
                 Ok(())
             }
+            (
+                Self::ExternalPermission(params),
+                UserActionResponse::ExternalPermission(response),
+            ) => {
+                if let ExternalPermissionResponse::SelectedOption { option_id } = response {
+                    if !params.options.iter().any(|option| option.id == *option_id) {
+                        return Err(TalosError::new(
+                            talos_error::ErrorCode::InvalidRequest,
+                            format!("external permission option `{option_id}` does not exist"),
+                        ));
+                    }
+                }
+                Ok(())
+            }
             _ => Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
                 "user action response variant does not match its parameters",
@@ -226,3 +321,7 @@ impl UserActionParams {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "user_action_tests.rs"]
+mod tests;

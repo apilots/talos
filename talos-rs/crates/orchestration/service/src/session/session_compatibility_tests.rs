@@ -37,6 +37,7 @@ async fn session_projection_preserves_ordinary_wire_and_retired_personal_identit
                 name: "Personal Agent".into(),
                 enabled: true,
                 provider_kind: AgentProviderKind::Kernel,
+                provider_available: true,
                 definition_revision: 1,
                 system: false,
             }],

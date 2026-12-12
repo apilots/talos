@@ -1,4 +1,6 @@
+use std::collections::BTreeMap;
 use std::num::{NonZeroU32, NonZeroUsize};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -77,14 +79,39 @@ impl Default for MessageQueueConfig {
 pub enum AgentProviderConfig {
     Kernel {
         #[serde(default)]
-        kernel: AgentKernelConfig,
+        kernel: Box<AgentKernelConfig>,
     },
+    Codex {
+        #[serde(default)]
+        launch: ExternalAgentLaunchConfig,
+    },
+    Antigravity {
+        #[serde(default)]
+        launch: ExternalAgentLaunchConfig,
+    },
+    Claude {
+        #[serde(default)]
+        launch: ExternalAgentLaunchConfig,
+    },
+    Pi {
+        #[serde(default)]
+        launch: ExternalAgentLaunchConfig,
+    },
+}
+
+/// Process settings for an external Agent; omitted commands use its launch profile.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct ExternalAgentLaunchConfig {
+    pub command: Option<PathBuf>,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
 }
 
 impl Default for AgentProviderConfig {
     fn default() -> Self {
         Self::Kernel {
-            kernel: AgentKernelConfig::default(),
+            kernel: Box::default(),
         }
     }
 }

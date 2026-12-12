@@ -6,8 +6,8 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use talos_agent_store::{WorkerExecutionStore, WorktreeOperationRecord, WorktreeRemoval};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_store::execution::{WorkerExecutionStore, WorktreeOperationRecord, WorktreeRemoval};
 use talos_types::*;
 use tokio::sync::{mpsc, Mutex};
 

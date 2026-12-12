@@ -23,7 +23,7 @@ async fn caller_authorization_observes_worker_admission_before_live_projection()
     )
     .unwrap();
     let events = canonical_user_admission(caller.turn_ref(), input.clone(), 1, true);
-    let mut reducer = talos_agent::AgentEventReducer::new(caller.turn_ref());
+    let mut reducer = agent_protocol::AgentEventReducer::new(caller.turn_ref());
     for event in &events {
         reducer.apply(event.clone()).unwrap();
     }
@@ -108,7 +108,7 @@ async fn caller_authorization_rejects_worker_terminal_before_live_projection() {
         }),
     );
     let mut reducer =
-        talos_agent::AgentEventReducer::from_checkpoint(caller.turn_ref(), checkpoint).unwrap();
+        agent_protocol::AgentEventReducer::from_checkpoint(caller.turn_ref(), checkpoint).unwrap();
     reducer.apply(event.clone()).unwrap();
     services
         .journal

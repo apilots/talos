@@ -162,6 +162,13 @@ impl LiveReducer {
         }
     }
 
+    /// Remove a superseded native message block without finalizing its provisional content.
+    pub(crate) fn discard(&mut self, item_id: &str) {
+        self.text_blocks.remove(item_id);
+        self.tool_blocks.remove(item_id);
+        self.remove_item_order(item_id);
+    }
+
     pub(crate) fn replace_text(&mut self, item_id: &str, text: impl Into<String>) {
         if let Some(block) = self.text_blocks.get_mut(item_id) {
             block.text = text.into();

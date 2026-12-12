@@ -107,6 +107,8 @@ import type {
   SessionGetResponse,
   SessionActiveTurnResponse,
   SessionActiveTurnChangedNotification,
+  SessionActivityParams,
+  SessionActivityResponse,
   SessionSubagentsRequest,
   SessionSubagentsResponse,
   SessionHistoryRequest,
@@ -419,6 +421,8 @@ export class TalosClient {
       this.getJson(`/v1/sessions/${request.sessionId}/active-turn`),
     activeTurnById: (sessionId: string): Promise<SessionActiveTurnResponse> =>
       this.sessions.activeTurn({ sessionId }),
+    activity: ({ sessionId, action }: SessionActivityParams): Promise<SessionActivityResponse> =>
+      this.jsonRequest("POST", `/v1/sessions/${encodeURIComponent(sessionId)}/activity`, action),
     subagents: (request: SessionSubagentsRequest): Promise<SessionSubagentsResponse> =>
       this.getQueryJson(`/v1/sessions/${encodeURIComponent(request.sessionId)}/subagents`, {
         cursor: request.cursor ?? undefined,
@@ -459,6 +463,11 @@ export class TalosClient {
       body,
     ).then(decodeManagedWorkerResponse);
   }
+
+  agentProviders = {
+    list: ({ nodeId }: GetNodeRequest): Promise<TrajectoryAPI.AgentProviderListResponse> =>
+      (this.routeRoot ?? this).getJson(`/v1/computers/${encodeURIComponent(nodeId)}/agent-providers`),
+  };
 
   agents = {
     list: (

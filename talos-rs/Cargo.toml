@@ -15,7 +15,11 @@ members = [
     "crates/common/knowledge-format",
     "crates/common/prompt",
     "crates/common/types",
+    "crates/common/agent-api",
     "crates/common/agent-pb",
+    "crates/common/agent-client",
+    "crates/common/agent-protocol",
+    "crates/common/run-control",
     # Infra
     "crates/infra/error",
     "crates/infra/config",
@@ -41,14 +45,17 @@ members = [
     "crates/action/macos-sandbox",
     "crates/action/linux-sandbox",
     "crates/action/windows-sandbox",
+    # Agent execution
+    "crates/agent/provider-acp",
+    "crates/agent/provider-codex",
+    "crates/agent/provider-antigravity",
+    "crates/agent/provider-pi",
+    "crates/agent/provider-claude",
+    "crates/agent/store",
+    "crates/agent/kernel",
+    "crates/agent/provider-kernel",
+    "crates/agent/harness",
     # Orchestration
-    "crates/orchestration/agent-api",
-    "crates/orchestration/agent-client",
-    "crates/orchestration/agent-protocol",
-    "crates/orchestration/run-control",
-    "crates/orchestration/agent-kernel",
-    "crates/orchestration/agent-provider-kernel",
-    "crates/orchestration/agent",
     "crates/orchestration/store",
     "crates/orchestration/service",
     "crates/orchestration/router",
@@ -84,6 +91,7 @@ repository = "https://github.com/xiliu/talos"
 description = "Talos - AI Agent Framework"
 
 [workspace.dependencies]
+agent-client-protocol = { version = "=5.9.0", default-features = false, features = ["process", "unstable_protocol_v2", "unstable_session_options", "unstable_session_fork", "unstable_session_cursors", "unstable_end_turn_token_usage"] }
 talos-file-preview = { path = "crates/common/file-preview" }
 # Async
 wgpu = { version = "30.0.1", default-features = false, features = ["std", "metal", "vulkan"] }
@@ -176,14 +184,20 @@ talos-automation = { path = "crates/infra/automation" }
 talos-gateway = { path = "crates/gateway/core" }
 talos-app-protocol = { path = "crates/gateway/app-protocol" }
 talos-app-server = { path = "crates/gateway/app-server" }
-talos-agent-kernel = { path = "crates/orchestration/agent-kernel" }
-talos-agent-provider-kernel = { path = "crates/orchestration/agent-provider-kernel" }
-talos-agent-api = { path = "crates/orchestration/agent-api" }
+talos-agent-kernel = { path = "crates/agent/kernel" }
+talos-agent-provider-kernel = { path = "crates/agent/provider-kernel" }
+talos-agent-api = { path = "crates/common/agent-api" }
 agent-pb = { path = "crates/common/agent-pb" }
-agent-client = { path = "crates/orchestration/agent-client" }
-agent-protocol = { path = "crates/orchestration/agent-protocol" }
-talos-agent = { path = "crates/orchestration/agent" }
-talos-run-control = { path = "crates/orchestration/run-control" }
+agent-client = { path = "crates/common/agent-client" }
+agent-protocol = { path = "crates/common/agent-protocol" }
+talos-agent = { path = "crates/agent/harness" }
+talos-agent-store = { path = "crates/agent/store" }
+talos-agent-provider-acp = { path = "crates/agent/provider-acp" }
+talos-agent-provider-codex = { path = "crates/agent/provider-codex" }
+talos-agent-provider-antigravity = { path = "crates/agent/provider-antigravity" }
+talos-agent-provider-pi = { path = "crates/agent/provider-pi" }
+talos-agent-provider-claude = { path = "crates/agent/provider-claude" }
+talos-run-control = { path = "crates/common/run-control" }
 talos-store = { path = "crates/orchestration/store", default-features = false }
 talos-service = { path = "crates/orchestration/service", default-features = false }
 talos-control-plane = { path = "crates/orchestration/control-plane" }

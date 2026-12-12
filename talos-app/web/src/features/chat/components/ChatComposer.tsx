@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { cn } from "@/shared/lib/cn";
 import { Panel } from "@/shared/ui/Panel";
-import { reasoningLevelForEffort } from "../model-selection";
+import { canResetAgentModel, reasoningLevelForEffort } from "../model-selection";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerAttachments } from "./ComposerAttachments";
 import { ComposerCompactContext } from "./ComposerCompactContext";
@@ -44,9 +44,7 @@ export function ChatComposer({
   isCancelling = false,
   contextUsage,
   sessionTotalTokens,
-  models,
-  selectedModel,
-  onModelChange,
+  models, selectedModel, onModelChange, agentControls,
   projects,
   activeProjectId,
   onProjectChange,
@@ -77,13 +75,13 @@ export function ChatComposer({
   const attachmentDraft = useChatComposerAttachmentDraft({
     nodeId, activeProjectId, initialFileIds, onChange: onInputChange,
     supportedKinds: supportedAttachmentKinds,
-    });
+  });
   const commandIds = useMemo(
     () => [...availableComposerCommands({
-      hasModels: !isBusy && models.length > 0 && Boolean(onModelChange),
+      hasModels: !isBusy && (agentControls ? agentControls.options.length > 0 || canResetAgentModel(agentControls) : models.length > 0 && Boolean(onModelChange)),
       hasSessionCommands: Boolean(onCommand) && !isBusy,
     }), ...((automationCommands ?? automation?.commands)?.map((entry) => entry.mode) ?? [])],
-    [isBusy, models.length, onCommand, onModelChange, automation?.commands, automationCommands],
+    [isBusy, agentControls, models.length, onCommand, onModelChange, automation?.commands, automationCommands],
   );
   const composerSuggestions = useComposerSuggestions({
     commands: commandIds,
@@ -153,7 +151,7 @@ export function ChatComposer({
       <Panel className="overflow-visible rounded-[22px] border-border bg-card p-0 shadow-none">
         {messageQueue || automation ? <WaitingMessages controller={messageQueue} automation={automation} /> : null}
         {sendError ? <p role="alert" className="px-5 pt-3 text-xs text-danger">{apiErrorMessage(sendError)}</p> : null}
-        {showProjectSelector && compact ? <ComposerCompactContext {...{ disabled, isBusy, modelTriggerRef, models, onModelChange, setModelPickerOpen, onReasoningLevelChange, reasoningLevel, selectedModel, onProjectChange, activeProjectId, projects }} /> : null}
+        {showProjectSelector && compact ? <ComposerCompactContext {...{ disabled, isBusy, modelTriggerRef, agentControls, models, onModelChange, setModelPickerOpen, onReasoningLevelChange, reasoningLevel, selectedModel, onProjectChange, activeProjectId, projects }} /> : null}
 
         <ComposerAttachmentTray
           disabled={Boolean(attachmentsDisabled)}
@@ -228,11 +226,11 @@ export function ChatComposer({
             supportedKinds={supportedAttachmentKinds}
           />
 
-          <ComposerPermissionModeSelect
+          {onPermissionModeChange && <ComposerPermissionModeSelect
             disabled={permissionModeDisabled}
             onChange={onPermissionModeChange}
             value={permissionMode}
-          />
+          />}
 
           {pendingMode ? <ComposerAutomationMode mode={pendingMode} onClear={() => editMode(undefined)} /> : null}
           <ComposerRunControls
@@ -243,6 +241,7 @@ export function ChatComposer({
             isBusy={isBusy}
             isCancelling={isCancelling}
             modelTriggerRef={modelTriggerRef}
+            agentControls={agentControls}
             models={models}
             onCancel={onCancel}
             onModelChange={onModelChange}

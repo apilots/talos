@@ -47,6 +47,9 @@ fn test_model_catalog_uses_explicit_default_instead_of_first_entry() {
     let default = mock_model_info("qwen3.6-flash", 128_000);
 
     app.apply_model_catalog(talos_sdk::ModelListResponse {
+        agent_capabilities: None,
+        agent_input: vec![],
+        agent_options: vec![],
         models: vec![first, default],
         default_model_selection: talos_sdk::ModelSelection::without_reasoning(
             talos_sdk::ModelRef {
@@ -304,6 +307,31 @@ async fn test_submit_input_sends_model_and_directory_after_first_turn() {
         request.current_directory.as_deref(),
         Some(std::path::Path::new("/tmp/talos-tui"))
     );
+}
+
+#[tokio::test]
+async fn resumed_session_inherits_its_workspace_and_model() {
+    let client = Arc::new(MockGatewayClient::new());
+    let mut app = TuiApp::new_with_gateway_client(client.clone());
+    app.initialize_session().await;
+    let mut session = client.get_session("sess-test").await.unwrap();
+    session.agent_id = Some("reviewer".into());
+    session.model_selection.agent_options = Some(Default::default());
+    app.current_project_id = Some("unrelated".into());
+    app.load_session_history(session);
+    app.input_buffer = "/model".into();
+    app.submit_input().await.unwrap();
+    assert!(app.model_picker.is_none());
+    app.input_buffer = "continue".into();
+    app.submit_input().await.unwrap();
+    tokio::task::yield_now().await;
+
+    let state = client.state.lock().unwrap();
+    let request = state.sent_requests.last().unwrap();
+    assert_eq!(request.session_id, state.session_id);
+    assert_eq!(request.current_directory, None);
+    assert_eq!(request.project_id, None);
+    assert_eq!(request.model_selection, None);
 }
 
 #[tokio::test]

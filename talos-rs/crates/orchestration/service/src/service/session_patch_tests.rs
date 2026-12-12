@@ -27,6 +27,7 @@ async fn personal_conversation_rejects_directory_writes_before_persistence() {
                 name: "Personal Agent".into(),
                 enabled: true,
                 provider_kind: talos_types::AgentProviderKind::Kernel,
+                provider_available: true,
                 definition_revision: 1,
                 system: false,
             }],

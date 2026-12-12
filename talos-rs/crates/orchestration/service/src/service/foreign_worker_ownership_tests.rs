@@ -1,8 +1,8 @@
 //! A foreign owner protects both unread Worker events and already-projected settlements.
 use super::*;
 use agent_protocol::AgentSessionEventCursor;
-use talos_agent::{SessionLease, SessionOwner, SessionScanScope};
 use talos_error::SessionOwnerKind;
+use talos_run_control::{SessionLease, SessionOwner};
 
 const A: &str = "session-a";
 
@@ -39,13 +39,8 @@ async fn assert_backlog_untouched(fixture: &Fixture, projected: &AgentSessionEve
 }
 
 fn hold_a(service: &TalosService, locks: &std::path::Path) -> SessionLease {
-    let tui = SessionOwner::new(locks, SessionOwnerKind::Tui, SessionScanScope::Selected);
-    tui.select_for_scan(A);
-    service.set_session_owner(SessionOwner::new(
-        locks,
-        SessionOwnerKind::Desktop,
-        SessionScanScope::All,
-    ));
+    let tui = SessionOwner::new(locks, SessionOwnerKind::Tui);
+    service.set_session_owner(SessionOwner::new(locks, SessionOwnerKind::Desktop));
     tui.pin(A).unwrap()
 }
 

@@ -4,7 +4,7 @@
 //! lifecycle state and reuses the Agent reducer instead of maintaining an item
 //! delta reducer or reading Provider artifacts.
 
-use talos_agent::AgentEventReducer;
+use agent_protocol::AgentEventReducer;
 use talos_agent_api::{
     ActiveTurnState, AgentAssistantTextPhase, AgentEventPayload, AgentMessage,
     AgentMessageBlockContent, TimelineActiveTurn,

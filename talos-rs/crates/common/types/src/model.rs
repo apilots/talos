@@ -16,13 +16,66 @@ pub struct ModelListRequest {
     #[serde(default, rename = "nodeId")]
     #[ts(rename = "nodeId", optional)]
     pub node_id: Option<String>,
+    /// A bound Agent may expose its own selectors instead of the configured LLM catalog.
+    #[serde(default, rename = "agentId", skip_serializing_if = "Option::is_none")]
+    #[ts(rename = "agentId", optional)]
+    pub agent_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelListResponse {
+    /// Negotiated operations for an Agent-owned Session, independent of model choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent_capabilities: Option<AgentSessionCapabilities>,
+    /// Input kinds advertised by a Provider that manages its own model catalog.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<ModelInputKind>>", optional)]
+    pub agent_input: Vec<ModelInputKind>,
     pub models: Vec<ModelInfo>,
     pub default_model_selection: ModelSelection,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<AgentConfigOption>>", optional)]
+    pub agent_options: Vec<AgentConfigOption>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSessionCapabilities {
+    pub dynamic_input: bool,
+    pub background_work: bool,
+    pub native_history: bool,
+    pub account_status: bool,
+}
+
+/// Opaque identifiers and booleans are distinct, including identifiers like "false".
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum AgentConfigValue {
+    Id(String),
+    Boolean(bool),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentConfigChoice {
+    pub value: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub group_id: Option<String>,
+    pub group: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentConfigOption {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub category: Option<String>,
+    pub current: AgentConfigValue,
+    pub choices: Vec<AgentConfigChoice>,
 }
 
 /// Selects a model and the reasoning policy applied to requests using it.
@@ -31,11 +84,17 @@ pub struct ModelListResponse {
 pub struct ModelSelection {
     pub model_ref: ModelRef,
     pub reasoning_effort: Option<ReasoningEffort>,
+    /// Present only for Provider-managed choices. An empty model ID delegates
+    /// selection to the Provider when it has not advertised a model selector.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent_options: Option<std::collections::BTreeMap<String, AgentConfigValue>>,
 }
 
 impl ModelSelection {
     pub fn new(model_ref: ModelRef, reasoning_effort: Option<ReasoningEffort>) -> Self {
         Self {
+            agent_options: None,
             model_ref,
             reasoning_effort,
         }
@@ -49,6 +108,7 @@ impl ModelSelection {
     pub fn from_model(model_ref: ModelRef, model: &ProviderModelConfig) -> Self {
         let capabilities = model.selection_capabilities();
         Self {
+            agent_options: None,
             model_ref,
             reasoning_effort: capabilities.default_reasoning_effort,
         }
@@ -76,7 +136,10 @@ impl ModelSelection {
         &self,
         model: &ModelInfo,
     ) -> crate::TalosResult<Option<ReasoningEffort>> {
-        if self.model_ref.provider != model.provider || self.model_ref.id != model.model.id {
+        if self.agent_options.is_some()
+            || self.model_ref.provider != model.provider
+            || self.model_ref.id != model.model.id
+        {
             return Err(crate::TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
                 format!(

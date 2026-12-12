@@ -101,7 +101,7 @@ async fn test_worker_coordinator(
     store: Arc<DatabaseSessionStore>,
     agent_id: &str,
     harness: Arc<dyn AgentHarness>,
-    journal: Arc<talos_store::execution::WorkerExecutionStore>,
+    journal: Arc<talos_agent_store::WorkerExecutionStore>,
 ) -> Arc<CoordinatorImpl> {
     let nodes = Arc::new(talos_store::node::DatabaseAgentNodeStore::new(storage));
     talos_service::AgentNodeService::new(nodes.clone())
@@ -208,7 +208,7 @@ async fn test_gateway() -> ServiceGateway {
     let (storage, store) = test_session_storage().await;
     let directory = tempfile::tempdir().unwrap();
     let journal = Arc::new(
-        talos_store::execution::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        talos_agent_store::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
             .await
             .unwrap(),
     );

@@ -1,13 +1,11 @@
-use talos_store::execution::test_fixtures::{
-    checkpoint, command, event, history_supplement, session,
-};
+use talos_agent_store::test_fixtures::{checkpoint, command, event, history_supplement, session};
 
 use super::*;
 use agent_protocol::{AgentExecutionCommand, AgentExecutionSettlement, AgentSessionEventsParams};
 use sqlx::sqlite::SqlitePoolOptions;
 use talos_agent_api::{AgentEventPayload, AgentRunMetrics, AgentTurnRef, AgentTurnStarted};
+use talos_agent_store::WorkerExecutionStore;
 use talos_error::ErrorCode;
-use talos_store::execution::WorkerExecutionStore;
 
 #[tokio::test]
 async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
@@ -83,7 +81,7 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
                     id: "model".into(),
                 },
             ),
-            permission_mode: talos_types::UserPermissionMode::FullAccess,
+            permission_mode: Some(talos_types::UserPermissionMode::FullAccess),
         },
         input: input.input,
         intent: AgentRunIntent::Start,
@@ -177,6 +175,8 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
             "continuation".into(),
             serde_json::to_value(continuation).unwrap(),
         );
+        // Keep legacy key order distinct even when the ACP SDK enables serde_json/preserve_order.
+        legacy.sort_all_objects();
         sqlx::query("INSERT INTO worker_admissions(session_id,generation,turn_id,input_id,request_json,first_offset,last_offset) VALUES ('session',0,'turn',?,?,?,?)")
             .bind(input_id).bind(legacy.to_string()).bind(offset).bind(offset).execute(&pool).await.unwrap();
     }
