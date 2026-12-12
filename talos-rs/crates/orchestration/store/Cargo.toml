@@ -6,10 +6,9 @@ authors.workspace = true
 license.workspace = true
 
 [features]
-test-support = ["dep:talos-config"]
+test-support = []
 
 [dependencies]
-talos-config = { workspace = true, optional = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
@@ -25,7 +24,6 @@ tokio = { workspace = true, features = ["fs", "io-util"] }
 uuid = { workspace = true, features = ["v4", "v7"] }
 
 [dev-dependencies]
-talos-config.workspace = true
 talos-auth.workspace = true
 tempfile = "3.8"
 
