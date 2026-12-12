@@ -309,7 +309,12 @@ impl WorkerExecution {
                 || !self.session_owner.holds_turn(&params.identity),
             )?;
             // The local journal owns waiting/restarted execution settlement.
-            self.harness(&params.agent_id)?.interrupt(params).await
+            let identity = params.identity.clone();
+            let outcome = self.harness(&params.agent_id)?.interrupt(params).await?;
+            if outcome == talos_agent_api::AgentInterruptOutcome::Cancelled {
+                self.session_owner.release_turn(&identity);
+            }
+            Ok(outcome)
         }
     }
 

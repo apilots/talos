@@ -43,6 +43,17 @@ impl WorkerEnvironment for Manager {
             let agents = self.agents()?;
             let harness = agents.router().harness(&params.agent_id)?;
             let workspace = agents.workspace(&context, &params.agent_id)?;
+            let _source = if params.action == SessionActivityAction::NativeHistory {
+                let owner = self.session_owner.as_ref().ok_or_else(|| {
+                    TalosError::new(
+                        ErrorCode::ServiceUnavailable,
+                        "Worker execution is unavailable.",
+                    )
+                })?;
+                Some(owner.pin(&params.session_id)?)
+            } else {
+                None
+            };
             harness
                 .session_activity(
                     agent_protocol::AgentSessionContext {
@@ -60,7 +71,6 @@ impl WorkerEnvironment for Manager {
     fn list_agent_providers(
         &self,
         context: WorkerEnvironmentContext,
-        _params: agent_protocol::AgentProviderListParams,
     ) -> AgentFuture<'_, TalosResult<AgentProviderListResponse>> {
         Box::pin(async move {
             actor(&context)?;
@@ -113,12 +123,11 @@ impl WorkerEnvironment for Manager {
     fn list_agent_definitions(
         &self,
         context: WorkerEnvironmentContext,
-        params: agent_protocol::AgentDefinitionListParams,
     ) -> AgentFuture<'_, TalosResult<agent_protocol::AgentDefinitionListResult>> {
         Box::pin(async move {
             actor(&context)?;
             let definitions = self.agents()?;
-            definitions.list(context, params).await
+            definitions.list(context).await
         })
     }
 
@@ -364,35 +373,39 @@ impl WorkerEnvironment for Manager {
         context: WorkerEnvironmentContext,
         params: SkillsListRequest,
     ) -> AgentFuture<'_, TalosResult<SkillsListResponse>> {
-        self.workspace.list_skills(context, params)
+        Box::pin(async move { self.skills(&context)?.list_with_request(params) })
     }
     fn refresh_skills(
         &self,
         context: WorkerEnvironmentContext,
         params: SkillsRefreshRequest,
     ) -> AgentFuture<'_, TalosResult<SkillsListResponse>> {
-        self.workspace.refresh_skills(context, params)
+        Box::pin(async move { self.skills(&context)?.refresh_with_request(params) })
     }
     fn suggest_skills(
         &self,
         context: WorkerEnvironmentContext,
         params: SkillsSuggestRequest,
     ) -> AgentFuture<'_, TalosResult<SkillsSuggestResponse>> {
-        self.workspace.suggest_skills(context, params)
+        Box::pin(async move { self.skills(&context)?.suggest_with_request(params) })
     }
     fn read_skill(
         &self,
         context: WorkerEnvironmentContext,
         params: SkillsReadRequest,
     ) -> AgentFuture<'_, TalosResult<SkillsReadResponse>> {
-        self.workspace.read_skill(context, params)
+        Box::pin(async move {
+            Ok(SkillsReadResponse {
+                document: self.skills(&context)?.read_with_request(params)?,
+            })
+        })
     }
     fn resolve_skills(
         &self,
         context: WorkerEnvironmentContext,
         params: SkillsResolveRequest,
     ) -> AgentFuture<'_, TalosResult<SkillsResolveResponse>> {
-        self.workspace.resolve_skills(context, params)
+        Box::pin(async move { self.skills(&context)?.resolve_with_request(params) })
     }
 
     fn list_workspace_docs(

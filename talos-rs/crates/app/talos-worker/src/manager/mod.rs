@@ -13,6 +13,7 @@ mod environment;
 mod history;
 
 pub struct Manager {
+    session_owner: Option<talos_run_control::SessionOwner>,
     history: Option<Arc<talos_agent_store::WorkerExecutionStore>>,
     definitions: Option<crate::definitions::AgentDefinitions>,
     workspace: crate::workspace::Workspace,
@@ -26,6 +27,7 @@ impl Manager {
     /// The Worker passes its live configuration and host home at composition.
     pub fn new(config: Arc<RwLock<Config>>, home: Option<PathBuf>) -> Self {
         Self {
+            session_owner: None,
             history: None,
             definitions: None,
             workspace: crate::workspace::Workspace::new(config.clone(), home),
@@ -35,6 +37,14 @@ impl Manager {
             browser: None,
         }
     }
+    pub(crate) fn with_session_owner(
+        mut self,
+        owner: Option<talos_run_control::SessionOwner>,
+    ) -> Self {
+        self.session_owner = owner;
+        self
+    }
+
     #[must_use]
     pub fn with_execution_history(
         mut self,
@@ -45,7 +55,7 @@ impl Manager {
     }
 
     #[must_use]
-    pub fn with_agent_definitions(
+    pub(crate) fn with_agent_definitions(
         mut self,
         definitions: crate::definitions::AgentDefinitions,
     ) -> Self {
@@ -57,25 +67,24 @@ impl Manager {
         mut self,
         worktrees: Arc<crate::workspace::WorkerWorktreeService>,
     ) -> Self {
-        self.workspace.worktrees = Some(worktrees);
+        self.workspace.set_worktrees(worktrees);
         self
     }
     #[must_use]
-    pub fn with_user_workspace_memory(
+    pub(crate) fn with_user_workspace_memory(
         mut self,
         memory: Arc<crate::workspace::UserWorkspaceMemoryService>,
     ) -> Self {
-        self.workspace.workspace_memory = memory;
+        self.workspace.set_workspace_memory(memory);
         self
     }
     #[must_use]
     pub fn with_memory_service(mut self, memory: crate::workspace::MemoryService) -> Self {
-        self.workspace.memory_service = Some(memory);
+        self.workspace.set_memory_service(memory);
         self
     }
     #[must_use]
     pub fn with_plugin_manager(mut self, plugins: plugins::PluginManagerService) -> Self {
-        self.workspace.plugins = Some(plugins.clone());
         self.plugins = Some(plugins);
         self
     }
@@ -84,7 +93,7 @@ impl Manager {
         self
     }
 
-    pub fn with_browser(mut self, browser: Arc<talos_browser::BrowserRuntime>) -> Self {
+    pub(crate) fn with_browser(mut self, browser: Arc<talos_browser::BrowserRuntime>) -> Self {
         self.browser = Some(browser);
         self
     }
@@ -107,8 +116,15 @@ impl Manager {
         })
     }
 
-    pub fn workspace(&self) -> &crate::workspace::Workspace {
-        &self.workspace
+    fn skills(
+        &self,
+        context: &WorkerEnvironmentContext,
+    ) -> TalosResult<crate::workspace::SkillsService> {
+        actor(context)?;
+        Ok(crate::workspace::SkillsService::new(
+            self.snapshot().agent.kernel.skills,
+            self.plugins()?.clone(),
+        ))
     }
 
     fn workspace_docs(
@@ -143,10 +159,6 @@ impl Manager {
         self.plugins()?
             .start_mcp_authentication_with_callback(params, Some(context.user_id))
             .await
-    }
-
-    pub fn mcp(&self) -> TalosResult<&plugins::PluginManagerService> {
-        self.plugins()
     }
 
     pub fn plugins(&self) -> TalosResult<&plugins::PluginManagerService> {

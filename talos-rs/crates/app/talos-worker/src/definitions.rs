@@ -223,7 +223,6 @@ impl AgentDefinitions {
     pub fn list(
         &self,
         _context: WorkerEnvironmentContext,
-        _params: AgentDefinitionListParams,
     ) -> AgentFuture<'_, TalosResult<AgentDefinitionListResult>> {
         Box::pin(async move {
             let _publication = self.factory.plugin_manager.begin_publication().await;

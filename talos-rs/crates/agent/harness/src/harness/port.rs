@@ -5,6 +5,10 @@ use agent_protocol::*;
 use std::time::Duration;
 use talos_error::{ErrorCode, TalosError};
 impl<P: AgentProvider> AgentHarness for Harness<P> {
+    fn capabilities(&self) -> Option<&AgentCapabilities> {
+        Some(&self.inner.capabilities)
+    }
+
     fn session_activity(
         &self,
         session: AgentSessionContext,

@@ -18,6 +18,11 @@ pub type AgentFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// bounded Provider lifecycle. They must not own product persistence, queues,
 /// complete Session aggregates, transport DTOs, or Provider-native APIs.
 pub trait AgentHarness: Send + Sync {
+    /// The local execution owner uses the bound capabilities for Session fencing.
+    fn capabilities(&self) -> Option<&crate::AgentCapabilities> {
+        None
+    }
+
     /// Local execution-owner operation. WorkerEnvironment carries authorized remote requests.
     fn session_activity(
         &self,

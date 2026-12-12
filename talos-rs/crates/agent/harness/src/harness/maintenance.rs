@@ -9,7 +9,7 @@ use talos_run_control::{
 };
 use uuid::Uuid;
 
-use super::execution::PausedExecution;
+use super::execution::{cancelled_before_start, PausedExecution};
 use super::settlement::{
     cleanup_confirmed, cleanup_error, settle_completed, settle_failure, spawn_error,
 };
@@ -290,95 +290,89 @@ where
         Ok(())
     }
 
-    async fn drive_compaction(self, paused: PausedExecution, context: AgentContext) {
+    async fn drive_compaction(self, mut paused: PausedExecution, context: AgentContext) {
         let identity = context.identity();
+        if let Err(error) = paused.wait_for_start().await {
+            let _ = paused.settlement_tx.send(Err(error));
+            self.remove_exact(&identity);
+            return;
+        }
         let PausedExecution {
             control,
             pipeline,
-            provider_sink: sink,
-            start_rx,
+            provider_sink,
             settlement_tx,
+            ..
         } = paused;
-        tokio::select! {
-            biased;
-            () = control.cancellation().requested() => {
-                let _ = settlement_tx.send(Err(TalosError::new(
-                    talos_error::ErrorCode::Cancelled,
-                    "Agent compaction was cancelled before Provider start",
-                )));
-                self.remove_exact(&identity);
-                return;
+        let compaction = async {
+            if control.cancellation().is_requested() {
+                return Err(cancelled_before_start());
             }
-            start = start_rx => {
-                if start.is_err() {
-                    let _ = settlement_tx.send(Err(TalosError::new(talos_error::ErrorCode::ResourceNotFound,
-                        "Agent compaction start permit was dropped",
-                    )));
-                    self.remove_exact(&identity);
-                    return;
-                }
-            }
+            let session = self
+                .session(context.session.clone(), &control)
+                .await?
+                .session;
+            let params = SessionCompactionParams {
+                context,
+                events: provider_sink.clone(),
+                control: AgentOperationControl::from_run_control(&control),
+            };
+            control
+                .tasks()
+                .spawn(move |_cancellation| async move {
+                    RunTaskCompletion::Confirmed(session.compact(params).await)
+                })
+                .map_err(spawn_error)?
+                .await
+                .map_err(|error| {
+                    TalosError::from_source(
+                        talos_error::ErrorCode::InternalError,
+                        "Agent Provider compaction task stopped",
+                        error,
+                    )
+                })?
         }
-        let session = match self.session(context.session.clone(), &control).await {
-            Ok(session) => session.session,
-            Err(error) => {
-                let _ = settlement_tx.send(Err(error));
-                self.remove_exact(&identity);
-                return;
-            }
-        };
-        let provider_sink = sink.clone();
-        let params = SessionCompactionParams {
-            context,
-            events: sink,
-            control: AgentOperationControl::from_run_control(&control),
-        };
-        let task = match control.tasks().spawn(move |_cancellation| async move {
-            RunTaskCompletion::Confirmed(session.compact(params).await)
-        }) {
-            Ok(task) => task,
-            Err(error) => {
-                let _ = settlement_tx.send(Err(spawn_error(error)));
-                self.remove_exact(&identity);
-                return;
-            }
-        };
-        let provider_result = task.await;
+        .await;
         let lifecycle = control
             .settle(RunTermination::Completed {
                 timeout: RUN_COMPLETION_TIMEOUT,
             })
             .await;
         if !cleanup_confirmed(&lifecycle) {
-            match provider_result {
-                Ok(Err(error)) => talos_logging::report_error(&error),
-                Err(error) => {
-                    talos_logging::report_error(&talos_error::TalosError::internal_with_source(
-                        "Agent Provider compaction stopped before cleanup confirmation",
-                        error,
-                    ))
-                }
-                Ok(Ok(_)) => {}
+            if let Err(error) = compaction {
+                talos_logging::report_error(&error);
             }
             self.mark_cleanup_pending(&identity, control, &lifecycle);
             let _ = settlement_tx.send(Err(cleanup_error(&lifecycle)));
             return;
         }
-        let result = match provider_result {
-            Ok(Ok(compaction)) => {
+        let result = match compaction {
+            Err(error) if error.is_code(talos_error::ErrorCode::RunCleanupUnconfirmed) => {
+                Err(error)
+            }
+            _ if matches!(
+                lifecycle.kind,
+                talos_run_control::SettlementKind::Cancelled(_)
+            ) =>
+            {
+                settle_failure(
+                    &pipeline,
+                    TalosError::new(
+                        talos_error::ErrorCode::Cancelled,
+                        "Agent compaction was interrupted",
+                    ),
+                )
+                .await
+            }
+            Ok(compaction) => {
                 let mut metrics = pipeline.checkpoint().await.metrics;
                 metrics.usage = compaction.usage;
                 match provider_sink.update_metrics(metrics).await {
                     Ok(()) => settle_completed(&pipeline, AgentStopReason::EndTurn).await,
-                    Err(error) => Err(error),
+                    Err(error) => settle_failure(&pipeline, error).await,
                 }
             }
-            Ok(Err(error)) => settle_failure(&pipeline, error).await,
-            Err(error) => Err(TalosError::from_source(
-                talos_error::ErrorCode::InternalError,
-                "Agent Provider compaction task stopped",
-                error,
-            )),
+            Err(error) => settle_failure(&pipeline, error).await,
         };
         let _ = settlement_tx.send(result);
         self.remove_exact(&identity);

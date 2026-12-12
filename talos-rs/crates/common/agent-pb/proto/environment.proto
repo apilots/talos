@@ -85,12 +85,12 @@ message EnvironmentCommand {
     WorkspaceDocWriteParams write_workspace_doc = 38;
     PreviewOperation preview_resource = 122;
     ProjectDirectoryParams git_checkout = 132;
-    AgentDefinitionListParams list_agent_definitions = 201;
+    Empty list_agent_definitions = 201;
     AgentDefinitionReadParams read_agent_definition = 202;
     AgentDefinitionCreateParams create_agent_definition = 203;
     AgentDefinitionUpdateParams update_agent_definition = 204;
     AgentDefinitionDeleteParams delete_agent_definition = 205;
-    AgentProviderListParams list_agent_providers = 206;
+    Empty list_agent_providers = 206;
     SessionActivityParams session_activity = 207;
   }
 }

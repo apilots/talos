@@ -41,10 +41,7 @@ async fn omitted_provider_definitions_remain_manageable_without_rewriting_yaml()
         .unwrap()
         .is_code(ErrorCode::ProviderUnavailable));
     let environment = worker.environment();
-    let inventory = environment
-        .list_agent_definitions(context(), AgentDefinitionListParams {})
-        .await
-        .unwrap();
+    let inventory = environment.list_agent_definitions(context()).await.unwrap();
     let observed = inventory
         .data
         .iter()
@@ -52,10 +49,7 @@ async fn omitted_provider_definitions_remain_manageable_without_rewriting_yaml()
         .unwrap();
     assert!(observed.enabled);
     assert!(!observed.provider_available);
-    let providers = environment
-        .list_agent_providers(context(), AgentProviderListParams {})
-        .await
-        .unwrap();
+    let providers = environment.list_agent_providers(context()).await.unwrap();
     assert!(providers.data.iter().any(|provider| {
         provider.provider_kind == AgentProviderKind::Codex && !provider.available
     }));
@@ -289,6 +283,38 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
             };
             result.unwrap();
         }
+        // Another process can own an otherwise idle Session during handoff.
+        let peer = talos_run_control::SessionOwner::new(
+            host.session_owner().root(),
+            talos_error::SessionOwnerKind::Tui,
+        );
+        let source = params.context.session.clone();
+        let lease = peer.pin(&source.session_id).unwrap();
+        assert!(environment
+            .session_activity(
+                context(),
+                talos_types::SessionActivityRequest {
+                    agent_id: id.into(),
+                    session_id: source.session_id.clone(),
+                    action: talos_types::SessionActivityAction::NativeHistory,
+                }
+            )
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::SessionHeld));
+        assert!(harness
+            .fork_session_history(agent_protocol::AgentSessionForkParams {
+                target: agent_protocol::AgentSessionContext {
+                    session_id: format!("{id}-fork"),
+                    ..source.clone()
+                },
+                source,
+                at_turn_id: params.context.turn_id.clone(),
+            })
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::SessionHeld));
+        drop(lease);
         let current = environment
             .list_models(context(), Some(id.to_owned()))
             .await

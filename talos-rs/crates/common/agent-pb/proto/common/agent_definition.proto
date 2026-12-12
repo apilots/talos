@@ -5,7 +5,6 @@ enum AgentProviderKind { AGENT_PROVIDER_KIND_UNSPECIFIED = 0; AGENT_PROVIDER_KIN
 message AgentDefinitionInfo { string agent_id = 1; string name = 2; bool enabled = 3; string description = 4; reserved 5; AgentProviderKind provider_kind = 6; uint64 definition_revision = 7; bool system = 8; optional string conversation_session_id = 9; optional bool provider_available = 10; }
 message AgentDefinitionObservation { string agent_id = 1; string name = 2; bool enabled = 3; AgentProviderKind provider_kind = 4; uint64 definition_revision = 5; bool system = 6; optional string conversation_session_id = 7; optional bool provider_available = 8; }
 message AgentDefinitions { repeated AgentDefinitionObservation data = 1; }
-message AgentDefinitionListParams {}
 message AgentDefinitionReadParams { string agent_id = 1; }
 message AgentDefinitionCreateParams { string agent_id = 1; string name = 2; bool enabled = 3; string description = 4; reserved 5; AgentProviderKind provider_kind = 6; }
 message AgentDefinitionUpdateParams { string agent_id = 1; uint64 expected_definition_revision = 2; string name = 3; bool enabled = 4; string description = 5; reserved 6; }
@@ -13,4 +12,3 @@ message AgentDefinitionDeleteParams { string agent_id = 1; uint64 expected_defin
 
 message AgentProviderAvailability { AgentProviderKind provider_kind = 1; bool available = 2; }
 message AgentProviderList { repeated AgentProviderAvailability data = 1; }
-message AgentProviderListParams {}

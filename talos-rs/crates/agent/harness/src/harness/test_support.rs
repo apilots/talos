@@ -33,6 +33,7 @@ pub enum FakeMode {
     PendingInput,
     RejectInput,
     Waiting,
+    LiveWaiting,
     WaitingOnInterrupt,
     OpenThenFail,
     FailAcquisition,
@@ -73,7 +74,10 @@ impl FakeProvider {
             capabilities: AgentCapabilities {
                 rich_input: Vec::new(),
                 dynamic_input: true,
-                user_actions: if matches!(mode, FakeMode::Waiting | FakeMode::WaitingOnInterrupt) {
+                user_actions: if matches!(
+                    mode,
+                    FakeMode::Waiting | FakeMode::LiveWaiting | FakeMode::WaitingOnInterrupt
+                ) {
                     vec![
                         crate::AgentUserActionKind::Question,
                         crate::AgentUserActionKind::SandboxApproval,
@@ -81,7 +85,7 @@ impl FakeProvider {
                 } else {
                     Vec::new()
                 },
-                durable_continuation: true,
+                durable_continuation: !matches!(mode, FakeMode::LiveWaiting),
                 context_compaction: true,
                 native_sessions: false,
             },
@@ -302,7 +306,7 @@ impl AgentSession for FakeSession {
                 turn.control.cancellation().requested().await;
                 interrupted()
             }
-            FakeMode::Waiting | FakeMode::WaitingOnInterrupt => {
+            FakeMode::Waiting | FakeMode::LiveWaiting | FakeMode::WaitingOnInterrupt => {
                 turn.events
                     .update_metrics(talos_agent_api::AgentRunMetrics {
                         usage: TokenUsage {
@@ -362,6 +366,12 @@ impl AgentSession for FakeSession {
                 unreachable!("failed acquisition cannot execute a Turn")
             }
         }
+    }
+
+    fn has_live_continuation(&self, continuation: &AgentContinuationRef) -> AgentResult<bool> {
+        Ok(matches!(self.provider.mode, FakeMode::LiveWaiting)
+            && continuation.opaque_id == "continuation-1"
+            && !self.provider.waiting_cancelled.load(Ordering::Acquire))
     }
 
     async fn cancel_waiting(

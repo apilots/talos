@@ -67,7 +67,7 @@ async fn definition_reads_wait_for_an_admitted_publication() {
     let params = create();
     let publication = definitions.factory.plugin_manager.begin_publication().await;
     let mut create = definitions.create(context(), params.clone());
-    let mut list = definitions.list(context(), AgentDefinitionListParams {});
+    let mut list = definitions.list(context());
     let mut read = definitions.read(
         context(),
         AgentDefinitionReadParams {
@@ -457,11 +457,7 @@ async fn disabled_definition_cannot_admit_a_new_session() {
         .create(context(), definition)
         .await
         .unwrap();
-    let inventory = worker
-        .agent_definitions()
-        .list(context(), AgentDefinitionListParams {})
-        .await
-        .unwrap();
+    let inventory = worker.agent_definitions().list(context()).await.unwrap();
     let observed = inventory
         .data
         .iter()

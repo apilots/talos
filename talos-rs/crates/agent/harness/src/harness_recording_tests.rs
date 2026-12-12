@@ -355,6 +355,68 @@ async fn waiting_worker_rejects_wrong_action_and_typed_response_before_provider_
 }
 
 #[tokio::test]
+async fn failed_waiting_checkpoint_revokes_the_live_action() {
+    let (directory, _store, harness, provider) = fixture(FakeMode::LiveWaiting).await;
+    let pool = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new().filename(directory.path().join("worker.sqlite")),
+    )
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER reject_wait BEFORE UPDATE OF provider_continuation_json ON turn_checkpoints
+         WHEN NEW.provider_continuation_json IS NOT NULL
+         BEGIN SELECT RAISE(ABORT, 'rejected checkpoint'); END",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let identity = AgentTurnRef::new("session-1", "waiting");
+    let run = harness
+        .start(run_params(identity, "question"))
+        .await
+        .unwrap();
+    run.admission.permit.consume().await.unwrap();
+    assert!(run.settlement.recv().await.is_err());
+    assert!(provider
+        .waiting_cancelled
+        .load(std::sync::atomic::Ordering::Acquire));
+}
+
+#[tokio::test]
+async fn only_a_committed_reply_owns_the_live_action_on_cancellation() {
+    let (_directory, store, harness, provider) = fixture(FakeMode::LiveWaiting).await;
+    let identity = AgentTurnRef::new("session-1", "approval");
+    let run = harness
+        .start(run_params(identity.clone(), "question"))
+        .await
+        .unwrap();
+    settle_without_progress(run).await;
+    let reply = super::test_support::response_params(identity.clone(), "answer", "action-1");
+    let paused = harness.start(reply.clone()).await.unwrap();
+    drop(paused.admission);
+    paused.settlement.recv().await.unwrap();
+    assert!(!provider
+        .waiting_cancelled
+        .load(std::sync::atomic::Ordering::Acquire));
+    let run = harness.start(reply).await.unwrap();
+    run.admission.permit.consume().await.unwrap();
+    harness
+        .interrupt(interrupt_params(identity.clone()))
+        .await
+        .unwrap();
+    assert!(
+        matches!(run.settlement.recv().await.unwrap(), AgentRunSettlement::Finished { result: Err(error), .. } if error.is_code(ErrorCode::Cancelled))
+    );
+    assert!(provider
+        .waiting_cancelled
+        .load(std::sync::atomic::Ordering::Acquire));
+    assert!(matches!(
+        store.settlement(&identity).await.unwrap(),
+        Some((_, agent_protocol::AgentExecutionSettlement::Finished { .. }))
+    ));
+}
+
+#[tokio::test]
 async fn waiting_worker_requires_its_local_checkpoint_before_provider_execution() {
     let (directory, _store, harness, provider) = fixture(FakeMode::Waiting).await;
     let identity = AgentTurnRef::new("session-1", "turn-waiting");

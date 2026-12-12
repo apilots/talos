@@ -25,10 +25,7 @@ impl TalosService {
             .coordinator()
             .worker_environment(&node_id, &actor.user_id)
             .await?
-            .list_agent_providers(
-                crate::access::worker_environment_context(actor),
-                Default::default(),
-            )
+            .list_agent_providers(crate::access::worker_environment_context(actor))
             .await
     }
 

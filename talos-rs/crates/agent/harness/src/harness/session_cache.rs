@@ -2,6 +2,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use dashmap::mapref::entry::Entry;
+use talos_agent_api::{AgentContinuationRef, AgentTurnRef};
 use talos_error::TalosError;
 use talos_run_control::{
     ActiveRunControl, CancellationPolicy, RunControlScope, RunTaskCompletion, RunTermination,
@@ -204,6 +205,55 @@ where
             });
             self.inner.active_changed.notify_waiters();
         }
+    }
+
+    pub(super) fn has_live_continuation(
+        &self,
+        session_id: &str,
+        pending: &AgentContinuationRef,
+    ) -> AgentResult<bool> {
+        self.inner
+            .sessions
+            .get(session_id)
+            .map_or(Ok(false), |cached| {
+                cached.session.has_live_continuation(pending)
+            })
+    }
+
+    // The admitted Turn already owns this Session. Drop the cache guard before awaiting cleanup.
+    pub(super) async fn cancel_abandoned_waiting(
+        &self,
+        identity: &AgentTurnRef,
+        continuation: AgentContinuationRef,
+    ) -> AgentResult<()> {
+        let Some(session) = self
+            .inner
+            .sessions
+            .get(&identity.session_id)
+            .map(|entry| entry.session.clone())
+        else {
+            return Ok(());
+        };
+        let cleanup = Arc::new(ActiveRunControl::new(RunControlScope::SessionOperation {
+            session_id: identity.session_id.clone(),
+            operation_id: format!("cancel_waiting_{}", Uuid::new_v4().simple()),
+        }));
+        let outcome = self
+            .execute_session_operation(
+                session,
+                SessionOperationKind::CancelWaiting(continuation),
+                cleanup.clone(),
+                tokio::time::Instant::now() + RUN_COMPLETION_TIMEOUT,
+            )
+            .await;
+        if !cleanup_confirmed(&outcome.settlement) {
+            self.mark_cleanup_pending(identity, cleanup, &outcome.settlement);
+            return Err(cleanup_error(&outcome.settlement));
+        }
+        if let Err(error) = outcome.result {
+            talos_logging::report_error(&error);
+        }
+        Ok(())
     }
 
     pub(super) async fn execute_session_operation(

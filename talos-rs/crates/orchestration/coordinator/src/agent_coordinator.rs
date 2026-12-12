@@ -237,10 +237,7 @@ impl AgentCoordinator for CoordinatorImpl {
         context: agent_protocol::WorkerEnvironmentContext,
     ) -> TalosResult<Vec<agent_protocol::AgentDefinitionObservation>> {
         let environment = self.registry.environment(node_id).await?;
-        let inventory = environment
-            .list_agent_definitions(context, agent_protocol::AgentDefinitionListParams {})
-            .await?
-            .data;
+        let inventory = environment.list_agent_definitions(context).await?.data;
         self.registry
             .update_deployments(
                 node_id,

@@ -18,11 +18,11 @@ impl WorkerExecution {
     pub(super) async fn finish_disconnected(
         &self,
         harness: &Arc<dyn AgentHarness>,
-        agent_id: &str,
+        session: &agent_protocol::AgentSessionContext,
         identity: &talos_agent_api::AgentTurnRef,
         settlement: impl Future<Output = TalosResult<agent_protocol::AgentRunSettlement>>,
     ) {
-        let receipt = match interrupt_disconnected(harness, agent_id, identity).await {
+        let receipt = match interrupt_disconnected(harness, &session.agent_id, identity).await {
             // Provider effects can stop before the recorder commits the settlement.
             Ok(()) => settlement.await,
             Err(error) if error.is_code(ErrorCode::ResourceNotFound) => {
@@ -35,17 +35,17 @@ impl WorkerExecution {
             }
             Err(error) => Err(error),
         };
-        let cleanup = receipt.and_then(|receipt| {
-            if !confirms_cleanup(&receipt) {
-                return Err(TalosError::new(
-                    ErrorCode::RunCleanupUnconfirmed,
-                    "Disconnected Agent Turn settlement could not confirm cleanup",
-                ));
+        let cleanup = match receipt {
+            Ok(receipt) if confirms_cleanup(&receipt) => {
+                self.finish_settlement(harness.as_ref(), session, identity, &receipt)
+                    .await
             }
-            self.session_gate.cleaned(identity)?;
-            self.session_owner.release_turn(identity);
-            Ok(())
-        });
+            Ok(_) => Err(TalosError::new(
+                ErrorCode::RunCleanupUnconfirmed,
+                "Disconnected Agent Turn settlement could not confirm cleanup",
+            )),
+            Err(error) => Err(error),
+        };
         if let Err(error) = cleanup {
             talos_logging::report_error(&error);
             self.cleanup_failure
@@ -53,6 +53,41 @@ impl WorkerExecution {
                 .expect("Agent cleanup lock poisoned")
                 .get_or_insert(error);
         }
+    }
+
+    async fn finish_settlement(
+        &self,
+        harness: &dyn AgentHarness,
+        session: &agent_protocol::AgentSessionContext,
+        identity: &talos_agent_api::AgentTurnRef,
+        settlement: &agent_protocol::AgentRunSettlement,
+    ) -> TalosResult<()> {
+        self.session_gate.cleaned(identity)?;
+        let finished = matches!(
+            settlement,
+            agent_protocol::AgentRunSettlement::Finished { .. }
+        );
+        if finished
+            || !harness
+                .capabilities()
+                .is_some_and(|caps| caps.durable_continuation)
+        {
+            // An interrupt may have already closed an undelivered waiting receipt.
+            // Otherwise the live approval must remain with this process.
+            match harness
+                .read_session_execution_state(session.clone())
+                .await?
+            {
+                Some(state) if state.active_turn.is_none() => {
+                    self.session_gate
+                        .settled(session, identity, state.history_cursor)?;
+                }
+                _ if !finished => return Ok(()),
+                _ => {}
+            }
+        }
+        self.session_owner.release_turn(identity);
+        Ok(())
     }
 
     // Both the library handle and RPC projection use this same admission and
@@ -169,7 +204,7 @@ impl WorkerExecution {
                 }
                 None => {
                     drop(events);
-                    host.finish_disconnected(&harness, &agent_id, &identity, settlement.recv())
+                    host.finish_disconnected(&harness, &session, &identity, settlement.recv())
                         .await;
                     host.active
                         .lock()
@@ -200,19 +235,7 @@ impl WorkerExecution {
                     result = &mut settlement, if !events_open => {
                         let result = match result {
                             Ok(settlement) if confirms_cleanup(&settlement) => {
-                                let confirmed = host.session_gate.cleaned(&identity);
-                                let confirmed = match (&settlement, confirmed) {
-                                    (agent_protocol::AgentRunSettlement::Finished { .. }, Ok(())) => match harness.read_session_execution_state(session.clone()).await {
-                                        Ok(Some(state)) if state.active_turn.is_none() => host.session_gate.settled(&session, &identity, state.history_cursor),
-                                        Ok(_) => Ok(()),
-                                        Err(error) => Err(error),
-                                    },
-                                    (_, result) => result,
-                                };
-                                confirmed.map(|()| {
-                                    host.session_owner.release_turn(&identity);
-                                    settlement
-                                })
+                                host.finish_settlement(harness.as_ref(), &session, &identity, &settlement).await.map(|()| settlement)
                             }
                             result => result,
                         };
@@ -226,7 +249,7 @@ impl WorkerExecution {
                 }
             }
             drop(events);
-            host.finish_disconnected(&harness, &agent_id, &identity, settlement.as_mut())
+            host.finish_disconnected(&harness, &session, &identity, settlement.as_mut())
                 .await;
             host.active
                 .lock()

@@ -115,6 +115,49 @@ async fn waiting_settlement_returns_usage_and_releases_live_slot() {
 }
 
 #[tokio::test]
+async fn admitted_compaction_failure_and_cancellation_close_the_journal() {
+    for cancelled in [false, true] {
+        let provider = if cancelled {
+            FakeProvider::new(FakeMode::Release).with_blocked_session_acquisition()
+        } else {
+            FakeProvider::new(FakeMode::FailAcquisition)
+        };
+        let (_directory, harness) = harness_fixture(provider.clone()).await;
+        let identity = AgentTurnRef::new("session-1", "compact");
+        let run = harness
+            .compact_session(context(identity.clone()))
+            .await
+            .unwrap();
+        run.admission.permit.consume().await.unwrap();
+        let expected = if cancelled {
+            provider.wait_session_requested().await;
+            harness
+                .interrupt(interrupt_params(identity.clone()))
+                .await
+                .unwrap();
+            talos_error::ErrorCode::Cancelled
+        } else {
+            talos_error::ErrorCode::InternalError
+        };
+        assert!(
+            matches!(run.settlement.recv().await.unwrap(), AgentRunSettlement::Finished { result: Err(error), .. } if error.is_code(expected))
+        );
+        let state = harness
+            .inner
+            .execution_store
+            .execution_state(&session_params())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(state.active_turn, None);
+        assert_eq!(
+            state.history_cursor.completed_turn_id,
+            Some(identity.turn_id)
+        );
+    }
+}
+
+#[tokio::test]
 async fn compaction_reuses_run_execution_and_returns_usage_in_metrics() {
     let (_journal_directory, harness) = harness_fixture(FakeProvider::new(FakeMode::Release)).await;
     let mut execution = harness

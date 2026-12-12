@@ -409,7 +409,6 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
     StructSpec::new("MemorySearchHit", "talos_types::MemorySearchHit", ENV_INV, true, true),
     StructSpec::new("MemorySearchHits", "talos_types::MemorySearchResponse", ENV_INV, true, true),
     // Agent definitions and native Session activity
-    StructSpec::new("AgentProviderListParams", "crate::AgentProviderListParams", ENV_INV, false, true),
     StructSpec::new("AgentProviderAvailability", "talos_types::AgentProviderAvailability", ENV_INV, false, true),
     StructSpec::new("AgentProviderList", "talos_types::AgentProviderListResponse", ENV_INV, false, true),
     StructSpec::new("SessionActivityParams", "talos_types::SessionActivityRequest", ENV_INV, false, true),
@@ -425,7 +424,6 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
     StructSpec::new("AgentDefinitionInfo", "talos_types::AgentDefinitionInfo", ENV_INV, false, true).rules(PROVIDER_AVAILABILITY),
     StructSpec::new("AgentDefinitionObservation", "crate::AgentDefinitionObservation", ENV_INV, false, true).rules(PROVIDER_AVAILABILITY),
     StructSpec::new("AgentDefinitions", "crate::AgentDefinitionListResult", ENV_INV, false, true),
-    StructSpec::new("AgentDefinitionListParams", "crate::AgentDefinitionListParams", ENV_INV, false, true),
     StructSpec::new("AgentDefinitionCreateParams", "crate::AgentDefinitionCreateParams", ENV_INV, false, true),
     // Docs (environment_docs_pb.rs)
     StructSpec::new("WorkspaceDocReadParams", "talos_types::WorkspaceDocReadRequest", ENV_INV, true, true).extra(&[("node_id", "None")]),

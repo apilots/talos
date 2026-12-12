@@ -146,6 +146,11 @@ impl WorkerExecution {
         peer: &str,
     ) -> TalosResult<i64> {
         let harness = self.harness(&params.source.agent_id)?;
+        let _source = harness
+            .capabilities()
+            .is_some_and(|capabilities| capabilities.native_sessions)
+            .then(|| self.session_owner.pin(&params.source.session_id))
+            .transpose()?;
         let _owner = self.session_owner.pin(&params.target.session_id)?;
         let _reservation = self.session_gate.fork_target(&params.target, peer)?;
         harness.fork_session_history(params).await

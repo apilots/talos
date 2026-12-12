@@ -1,45 +1,32 @@
 use agent_protocol::AgentRunFailure;
 use talos_agent_api::{
-    AgentEvent, AgentEventPayload, AgentInterruptOutcome, AgentMessageBlockStatus,
-    AgentMessageStatus, AgentStopReason, AgentTurnCompleted, AgentTurnFailed,
+    AgentContinuationRef, AgentEvent, AgentEventPayload, AgentInterruptOutcome,
+    AgentMessageBlockStatus, AgentMessageStatus, AgentPendingInput, AgentStopReason,
+    AgentTurnCompleted, AgentTurnFailed,
 };
 use talos_run_control::{CleanupReport, Settlement, SettlementKind, SpawnError};
 
-use crate::{event_sink::AgentEventPipeline, AgentResult, AgentRunSettlement, SessionTurnResult};
+use crate::{event_sink::AgentEventPipeline, AgentResult, AgentRunSettlement};
 
-pub(super) async fn settle_provider_completion(
+pub(super) async fn settle_waiting(
     pipeline: &AgentEventPipeline,
-    completion: SessionTurnResult,
+    pending: AgentPendingInput,
+    continuation: &AgentContinuationRef,
     execution_store: &talos_agent_store::WorkerExecutionStore,
     session: &crate::AgentSessionContext,
 ) -> AgentResult<AgentRunSettlement> {
-    match completion {
-        SessionTurnResult::Completed { stop_reason } => {
-            settle_completed(pipeline, stop_reason).await
-        }
-        SessionTurnResult::WaitingForInput {
-            pending,
-            continuation,
-        } => {
-            let event = pipeline
-                .record(AgentEventPayload::WaitingForInput(*pending))
-                .await?;
-            execution_store
-                .record_waiting_continuation(
-                    session,
-                    &event.identity,
-                    event.sequence,
-                    &continuation,
-                )
-                .await?;
-            let result = AgentRunSettlement::WaitingForInput {
-                event,
-                metrics: pipeline.metrics().await,
-            };
-            pipeline.persist_settlement(&result).await?;
-            Ok(result)
-        }
-    }
+    let event = pipeline
+        .record(AgentEventPayload::WaitingForInput(pending))
+        .await?;
+    execution_store
+        .record_waiting_continuation(session, &event.identity, event.sequence, continuation)
+        .await?;
+    let result = AgentRunSettlement::WaitingForInput {
+        event,
+        metrics: pipeline.metrics().await,
+    };
+    pipeline.persist_settlement(&result).await?;
+    Ok(result)
 }
 
 pub(super) async fn settle_completed(

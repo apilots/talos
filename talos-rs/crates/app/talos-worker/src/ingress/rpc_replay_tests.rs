@@ -42,6 +42,38 @@ fn counted_binder() -> (Arc<ResourceCounts>, AgentInvocationResourceBinder) {
 }
 
 #[tokio::test]
+async fn live_approval_holds_the_session_until_cancelled() {
+    let (home, _, _, owner) = library_client(FakeMode::LiveWaiting).await;
+    let (_, _, peer) = library_client_in(home.path(), FakeMode::LiveWaiting, None).await;
+    let identity = AgentTurnRef::new("session-1", "approval");
+    waiting(
+        owner
+            .start(run_params(identity.clone(), "question"))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let interrupt = interrupt_params(identity);
+    assert!(peer
+        .interrupt(interrupt.clone())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::SessionHeld));
+    assert_eq!(
+        owner.interrupt(interrupt).await.unwrap(),
+        AgentInterruptOutcome::Cancelled
+    );
+    let state = execution_state(peer.as_ref()).await;
+    assert!(state.active_turn.is_none() && state.handoff_ready);
+    waiting(
+        peer.start(run_params(AgentTurnRef::new("session-1", "next"), "next"))
+            .await
+            .unwrap(),
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn waiting_turn_rejects_new_work_and_allows_a_peer_to_resume() {
     let home = tempfile::tempdir().unwrap();
     let store = open_journal(home.path()).await;
@@ -171,7 +203,10 @@ async fn assert_continuation_resources(client: Arc<dyn AgentHarness>, counts: Ar
         "an exact committed command replay must not replace resource bindings"
     );
     assert_eq!(counts.released.load(Ordering::SeqCst), 2);
-    client.interrupt(interrupt_params(identity)).await.unwrap();
+    assert_eq!(
+        client.interrupt(interrupt_params(identity)).await.unwrap(),
+        AgentInterruptOutcome::Cancelled
+    );
     client.shutdown(Duration::from_secs(2)).await.unwrap();
 }
 
@@ -271,19 +306,4 @@ async fn waiting_rpc_cancellation_and_failed_continuation_keep_the_original_boun
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
     server.close().await;
-}
-
-#[tokio::test]
-async fn library_waiting_continuation_and_cancel_keep_the_original_boundary() {
-    let (_home, _provider, _adapter, client) = library_client(FakeMode::Waiting).await;
-    let identity = AgentTurnRef::new("session-1", "local-waiting");
-    let command = run_params(identity.clone(), "question");
-    waiting(client.start(command).await.unwrap()).await;
-    let resume = response_params(identity.clone(), "answer", "action-1");
-    waiting(client.start(resume).await.unwrap()).await;
-    assert_eq!(
-        client.interrupt(interrupt_params(identity)).await.unwrap(),
-        AgentInterruptOutcome::Cancelled
-    );
-    client.shutdown(Duration::from_secs(2)).await.unwrap();
 }

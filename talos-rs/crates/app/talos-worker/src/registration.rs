@@ -270,7 +270,6 @@ pub(crate) async fn prepare_registered_worker(
     let browser_owner = worker.browser();
     let execution =
         crate::ingress::WorkerExecution::new(runner.node_id.clone(), worker.config(), vec![])
-            .with_environment(worker.environment())
             .with_managed_desktop_admission({
                 let browser = worker.browser();
                 Arc::new(move |admission, registration| {

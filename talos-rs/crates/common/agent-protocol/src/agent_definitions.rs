@@ -1,12 +1,6 @@
 //! Worker-owned durable definition management; no product metadata or launch secrets.
 use talos_types::AgentProviderKind;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AgentProviderListParams {}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct AgentDefinitionListParams {}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentDefinitionListResult {
     pub data: Vec<crate::AgentDefinitionObservation>,

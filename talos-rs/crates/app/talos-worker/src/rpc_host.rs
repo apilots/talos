@@ -69,7 +69,6 @@ impl crate::TalosWorker {
     ) -> TalosResult<(Arc<WorkerRpcHost>, NodeAuth)> {
         self.execution_host("embedded", session_kind, || {
             WorkerExecution::new("embedded".into(), self.config(), vec![])
-                .with_environment(self.environment())
                 .with_session_policy(session_kind)
                 .with_registration_revocation_hook({
                     let plugins = self.plugin_manager();
@@ -103,7 +102,10 @@ impl crate::TalosWorker {
             }
             return Ok((existing.host.clone(), existing.auth.clone()));
         }
-        let execution = build()
+        let execution = build();
+        let manager = self.build_manager(Some(execution.session_owner()));
+        let execution = execution
+            .with_environment(Arc::new(manager))
             .with_router(self.router.clone())
             .with_execution_store(self.execution_store.clone());
         let auth = NodeAuth {

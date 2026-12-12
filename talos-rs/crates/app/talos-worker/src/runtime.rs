@@ -315,16 +315,31 @@ impl TalosWorker {
         self.execution_store.clone()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn environment(&self) -> Arc<dyn agent_protocol::WorkerEnvironment> {
         Arc::new(self.manager())
     }
 
-    /// Concrete node-local management entry shared by in-process and RPC hosts.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn manager(&self) -> crate::manager::Manager {
+        let owner = self
+            .execution_boundary
+            .lock()
+            .expect("Worker boundary lock")
+            .as_ref()
+            .map(|boundary| boundary.host.session_owner());
+        self.build_manager(owner)
+    }
+
+    pub(crate) fn build_manager(
+        &self,
+        owner: Option<talos_run_control::SessionOwner>,
+    ) -> crate::manager::Manager {
         crate::manager::Manager::new(
             self.config.clone(),
             std::env::var_os("HOME").map(std::path::PathBuf::from),
         )
+        .with_session_owner(owner)
         .with_execution_history(self.execution_store.clone())
         .with_agent_definitions(self.agent_definitions())
         .with_worktrees(self.worktrees.clone())

@@ -233,7 +233,6 @@ impl<P: AgentProvider> Harness<P> {
         command: &AgentExecutionCommand,
         events: Vec<AgentEvent>,
     ) -> AgentResult<()> {
-        let _gate = self.inner.admission_gate.lock().await;
         if !self
             .inner
             .accepting
