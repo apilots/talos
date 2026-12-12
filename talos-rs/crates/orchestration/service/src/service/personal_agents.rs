@@ -3,7 +3,7 @@ use super::TalosService;
 use crate::Actor;
 use agent_protocol::{
     AgentDefinitionCreateParams, AgentDefinitionDeleteParams, AgentDefinitionObservation,
-    AgentDefinitionReadParams, AgentDefinitionUpdateParams,
+    AgentDefinitionReadParams, AgentDefinitionUpdateParams, WorkerEnvironment,
 };
 use std::sync::Arc;
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -11,6 +11,27 @@ use talos_store::personal_agent::{AgentNameClaim, StorageAgentMetadataStore};
 use talos_types::*;
 
 impl TalosService {
+    pub async fn list_agent_providers(
+        &self,
+        actor: &Actor,
+        request: GetNodeRequest,
+    ) -> TalosResult<AgentProviderListResponse> {
+        let (node_id, _) = self
+            .read_computer_with_metadata_node(actor, &request.node_id)
+            .await?;
+        self.ensure_agent_definition_management(actor, &node_id)
+            .await?;
+        self.access
+            .coordinator()
+            .worker_environment(&node_id, &actor.user_id)
+            .await?
+            .list_agent_providers(
+                crate::access::worker_environment_context(actor),
+                Default::default(),
+            )
+            .await
+    }
+
     /// Install the presentation and inventory projection for Agent management.
     pub fn with_agent_management(mut self, store: Arc<StorageAgentMetadataStore>) -> Self {
         self.agent_metadata = Some(store);
@@ -70,9 +91,14 @@ impl TalosService {
         request: AgentReadRequest,
     ) -> TalosResult<PersonalAgentInfo> {
         let local = self.agent_target(actor, &request.agent_ref).await?;
-        let definition = self
-            .worker_environment(actor, Some(&request.agent_ref.node_id))
-            .await?
+        self.ensure_agent_definition_management(actor, &local.node_id)
+            .await?;
+        let environment = self
+            .access
+            .coordinator()
+            .worker_environment(&local.node_id, &actor.user_id)
+            .await?;
+        let definition = environment
             .read_agent_definition(
                 crate::access::worker_environment_context(actor),
                 AgentDefinitionReadParams {
@@ -80,16 +106,18 @@ impl TalosService {
                 },
             )
             .await?;
-        if !definition.system {
-            self.ensure_agent_definition_management(actor, &local.node_id)
-                .await?;
-        }
         let metadata = self
             .agent_metadata_store()?
             .read(&actor.user_id, &local)
             .await?
             .map(|record| record.metadata);
-        Ok(agent_info(request.agent_ref, definition, metadata))
+        let providers = available_agent_providers(environment.as_ref(), actor).await?;
+        Ok(agent_info(
+            request.agent_ref,
+            definition,
+            metadata,
+            &providers,
+        ))
     }
     /// Returns the confirmed Worker definition and product metadata.
     /// Retry uncertain creates with the same immutable Agent ID.
@@ -105,6 +133,7 @@ impl TalosService {
         let (_admission, _inventory, environment) = self
             .active_agent_environment(actor, &request.agent_ref.node_id, &local.node_id)
             .await?;
+        let providers = available_agent_providers(environment.as_ref(), actor).await?;
         let catalog = self.agent_metadata_store()?;
         if let Some(record) = catalog.read(&actor.user_id, &local).await? {
             let definition = environment
@@ -126,6 +155,7 @@ impl TalosService {
                     request.agent_ref,
                     definition,
                     Some(record.metadata),
+                    &providers,
                 ));
             }
             return Err(TalosError::new(
@@ -153,13 +183,21 @@ impl TalosService {
             .save_agent_metadata(
                 actor,
                 &local,
-                &definition,
+                &AgentDefinitionObservation {
+                    provider_available: providers.contains(&definition.provider_kind),
+                    ..AgentDefinitionObservation::from(&definition)
+                },
                 None,
                 request.avatar,
                 request.model_selection,
             )
             .await?;
-        Ok(agent_info(request.agent_ref, definition, Some(metadata)))
+        Ok(agent_info(
+            request.agent_ref,
+            definition,
+            Some(metadata),
+            &providers,
+        ))
     }
     /// Returns the confirmed Worker definition and product metadata.
     pub async fn update_agent(
@@ -174,6 +212,7 @@ impl TalosService {
         let (_admission, _inventory, environment) = self
             .active_agent_environment(actor, &request.agent_ref.node_id, &local.node_id)
             .await?;
+        let providers = available_agent_providers(environment.as_ref(), actor).await?;
         let catalog = self.agent_metadata_store()?;
         let previous = catalog.read(&actor.user_id, &local).await?;
         if previous
@@ -204,6 +243,7 @@ impl TalosService {
                         request.agent_ref,
                         definition,
                         Some(record.metadata),
+                        &providers,
                     ));
                 }
             }
@@ -232,19 +272,27 @@ impl TalosService {
             .save_agent_metadata(
                 actor,
                 &local,
-                &definition,
+                &AgentDefinitionObservation {
+                    provider_available: providers.contains(&definition.provider_kind),
+                    ..AgentDefinitionObservation::from(&definition)
+                },
                 request.expected_metadata_revision,
                 request.avatar,
                 request.model_selection,
             )
             .await?;
-        Ok(agent_info(request.agent_ref, definition, Some(metadata)))
+        Ok(agent_info(
+            request.agent_ref,
+            definition,
+            Some(metadata),
+            &providers,
+        ))
     }
     async fn save_agent_metadata(
         &self,
         actor: &Actor,
         local: &AgentRef,
-        definition: &AgentDefinitionInfo,
+        definition: &AgentDefinitionObservation,
         expected_metadata_revision: Option<u64>,
         avatar: AgentAvatar,
         model_selection: Option<talos_types::ModelSelection>,
@@ -254,7 +302,7 @@ impl TalosService {
             .save_definition(
                 &actor.user_id,
                 local,
-                &AgentDefinitionObservation::from(definition),
+                definition,
                 expected_metadata_revision,
                 avatar,
                 model_selection,
@@ -322,6 +370,7 @@ fn agent_info(
     target: AgentRef,
     definition: AgentDefinitionInfo,
     mut metadata: Option<AgentMetadata>,
+    available_providers: &[AgentProviderKind],
 ) -> PersonalAgentInfo {
     if let Some(metadata) = &mut metadata {
         metadata.agent_ref = target.clone();
@@ -337,8 +386,26 @@ fn agent_info(
             definition_revision: definition.definition_revision,
             system: definition.system,
             metadata,
-            available: definition.enabled,
+            available: definition.enabled
+                && available_providers.contains(&definition.provider_kind),
         },
         definition,
     }
+}
+
+async fn available_agent_providers(
+    environment: &dyn WorkerEnvironment,
+    actor: &Actor,
+) -> TalosResult<Vec<AgentProviderKind>> {
+    Ok(environment
+        .list_agent_providers(
+            crate::access::worker_environment_context(actor),
+            Default::default(),
+        )
+        .await?
+        .data
+        .into_iter()
+        .filter(|provider| provider.available)
+        .map(|provider| provider.provider_kind)
+        .collect())
 }

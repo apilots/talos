@@ -107,6 +107,7 @@ message WorkerRpcCall {
     UpdateAgentDefinitionRequest update_agent_definition = 204;
     CreateAgentDefinitionRequest create_agent_definition = 203;
     ReadAgentDefinitionRequest read_agent_definition = 202;
+    ListAgentProvidersRequest list_agent_providers = 206;
     ListAgentDefinitionsRequest list_agent_definitions = 201;
     ListWorkerModelsRequest list_models = 31;
     PreviewResourceRequest preview_resource = 122;
@@ -191,6 +192,7 @@ message WorkerRpcResult {
     UpdateAgentDefinitionResponse update_agent_definition = 204;
     CreateAgentDefinitionResponse create_agent_definition = 203;
     ReadAgentDefinitionResponse read_agent_definition = 202;
+    ListAgentProvidersResponse list_agent_providers = 206;
     ListAgentDefinitionsResponse list_agent_definitions = 201;
     ListWorkerModelsResponse list_models = 31;
     PreviewResourceResponse preview_resource = 122;

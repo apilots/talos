@@ -7,11 +7,17 @@ use talos_types::{AgentDefinitionInfo, AgentProviderKind};
 pub fn encode_agent_provider(value: AgentProviderKind) -> i32 {
     match value {
         AgentProviderKind::Kernel => 1,
+        AgentProviderKind::Codex => 2,
+        AgentProviderKind::Antigravity => 3,
+        AgentProviderKind::Pi => 4,
     }
 }
 pub fn decode_agent_provider(value: i32) -> TalosResult<AgentProviderKind> {
     match value {
         1 => Ok(AgentProviderKind::Kernel),
+        2 => Ok(AgentProviderKind::Codex),
+        3 => Ok(AgentProviderKind::Antigravity),
+        4 => Ok(AgentProviderKind::Pi),
         _ => Err(invalid()),
     }
 }
@@ -69,6 +75,7 @@ pub fn encode_list_agent_definitions_result(
                 name: value.name,
                 enabled: value.enabled,
                 provider_kind: encode_agent_provider(value.provider_kind),
+                provider_available: value.provider_available,
                 definition_revision: value.definition_revision,
                 system: value.system,
                 conversation_session_id: value.conversation_session_id,
@@ -89,6 +96,7 @@ pub fn decode_list_agent_definitions_result(
                     name: value.name,
                     enabled: value.enabled,
                     provider_kind: decode_agent_provider(value.provider_kind)?,
+                    provider_available: value.provider_available,
                     definition_revision: value.definition_revision,
                     system: value.system,
                     conversation_session_id: value.conversation_session_id,
@@ -191,3 +199,45 @@ pub fn decode_delete_agent_definition_result(_value: pb::Empty) -> TalosResult<(
 #[cfg(test)]
 #[path = "environment_agents_pb_tests.rs"]
 mod tests;
+
+pub fn encode_list_agent_providers_params(
+    _: AgentProviderListParams,
+) -> TalosResult<pb::AgentProviderListParams> {
+    Ok(pb::AgentProviderListParams {})
+}
+pub fn decode_list_agent_providers_params(
+    value: Option<pb::AgentProviderListParams>,
+) -> TalosResult<AgentProviderListParams> {
+    value.ok_or_else(invalid)?;
+    Ok(AgentProviderListParams {})
+}
+pub fn encode_list_agent_providers_result(
+    value: talos_types::AgentProviderListResponse,
+) -> TalosResult<pb::AgentProviderList> {
+    Ok(pb::AgentProviderList {
+        data: value
+            .data
+            .into_iter()
+            .map(|item| pb::AgentProviderAvailability {
+                provider_kind: encode_agent_provider(item.provider_kind),
+                available: item.available,
+            })
+            .collect(),
+    })
+}
+pub fn decode_list_agent_providers_result(
+    value: pb::AgentProviderList,
+) -> TalosResult<talos_types::AgentProviderListResponse> {
+    Ok(talos_types::AgentProviderListResponse {
+        data: value
+            .data
+            .into_iter()
+            .map(|item| {
+                Ok(talos_types::AgentProviderAvailability {
+                    provider_kind: decode_agent_provider(item.provider_kind)?,
+                    available: item.available,
+                })
+            })
+            .collect::<TalosResult<_>>()?,
+    })
+}

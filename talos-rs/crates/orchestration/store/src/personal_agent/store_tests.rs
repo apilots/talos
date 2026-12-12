@@ -179,6 +179,8 @@ async fn catalog_reads_join_metadata_and_page_without_crossing_owner_scope() {
         .observe("node-a", &[observation(&first), observation(&second)])
         .await
         .unwrap();
+    let mut first_observation = observation(&first);
+    first_observation.provider_available = false;
     store
         .save_definition(
             "user-a",
@@ -186,7 +188,7 @@ async fn catalog_reads_join_metadata_and_page_without_crossing_owner_scope() {
                 node_id: "node-a".into(),
                 agent_id: "alpha".into(),
             },
-            &observation(&first),
+            &first_observation,
             None,
             avatar(AgentAvatarColor::Blue),
             None,
@@ -220,6 +222,7 @@ async fn catalog_reads_join_metadata_and_page_without_crossing_owner_scope() {
     assert!(page.next_cursor.is_some());
 
     let first = store.query_catalog(params(None)).await.unwrap();
+    assert!(!first.data[0].available);
     assert_eq!(
         first.data[0].metadata.as_ref().unwrap().avatar,
         avatar(AgentAvatarColor::Blue)
@@ -229,6 +232,7 @@ async fn catalog_reads_join_metadata_and_page_without_crossing_owner_scope() {
         .await
         .unwrap();
     assert_eq!(second.data[0].agent_ref.agent_id, "beta");
+    assert!(second.data[0].available);
     let mut other_user = params(None);
     other_user.user_id = "user-b".into();
     let other = store.query_catalog(other_user).await.unwrap();

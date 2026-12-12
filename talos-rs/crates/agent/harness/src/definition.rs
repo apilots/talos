@@ -74,7 +74,7 @@ fn synthesized_default_definition(config: &AgentConfig) -> AgentDefinition {
         revision: 1,
         workspace_scope: talos_config::AgentWorkspaceScope::User,
         provider: AgentProviderConfig::Kernel {
-            kernel: config.kernel.clone(),
+            kernel: Box::new(config.kernel.clone()),
         },
     }
 }
@@ -97,7 +97,7 @@ fn definition_from_config(
         .provider
         .clone()
         .unwrap_or_else(|| AgentProviderConfig::Kernel {
-            kernel: config.kernel.clone(),
+            kernel: Box::new(config.kernel.clone()),
         });
 
     Ok(AgentDefinition {
@@ -126,6 +126,15 @@ fn non_empty_or(value: &str, fallback: &str) -> String {
 mod tests;
 
 impl AgentDefinition {
+    pub fn provider_kind(&self) -> talos_types::AgentProviderKind {
+        match self.provider {
+            AgentProviderConfig::Kernel { .. } => talos_types::AgentProviderKind::Kernel,
+            AgentProviderConfig::Codex { .. } => talos_types::AgentProviderKind::Codex,
+            AgentProviderConfig::Antigravity { .. } => talos_types::AgentProviderKind::Antigravity,
+            AgentProviderConfig::Pi { .. } => talos_types::AgentProviderKind::Pi,
+        }
+    }
+
     pub fn info(&self) -> AgentDefinitionInfo {
         AgentDefinitionInfo {
             system: matches!(self.id.as_str(), "default" | "system"),
@@ -134,11 +143,7 @@ impl AgentDefinition {
             name: self.name.clone(),
             enabled: self.enabled,
             description: self.description.clone(),
-            provider_kind: match self.provider {
-                talos_config::AgentProviderConfig::Kernel { .. } => {
-                    talos_types::AgentProviderKind::Kernel
-                }
-            },
+            provider_kind: self.provider_kind(),
             definition_revision: self.revision,
         }
     }

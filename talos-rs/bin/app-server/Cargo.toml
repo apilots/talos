@@ -12,6 +12,10 @@ path = "src/main.rs"
 [features]
 default = ["relay-client"]
 relay-client = ["talos-base/relay-client"]
+acp = ["acp-codex", "acp-antigravity", "acp-pi"]
+acp-codex = ["talos-base/acp-codex"]
+acp-antigravity = ["talos-base/acp-antigravity"]
+acp-pi = ["talos-base/acp-pi"]
 
 [dependencies]
 talos-base = { workspace = true }

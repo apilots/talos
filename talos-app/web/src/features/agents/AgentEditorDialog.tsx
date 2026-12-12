@@ -21,6 +21,7 @@ import { AgentAvatar } from "./AgentAvatar";
 import { AgentAvatarEditor } from "./AgentAvatarEditor";
 import { AgentProviderLogo, agentProviderOptions } from "./AgentProviderLogo";
 import { defaultAgentAvatar } from "./avatar-options";
+import { useAgentProviders } from "./queries";
 
 export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onSaved, onClose, onCopy, onDelete }: {
   value?: AppProtocol.PersonalAgentInfo;
@@ -49,18 +50,20 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
   const [avatar, setAvatar] = useState(value?.summary.metadata?.avatar ?? defaultAgentAvatar);
   const [avatarEditor, setAvatarEditor] = useState(false);
   const [provider, setProvider] = useState<AppProtocol.AgentProviderKind>(value?.definition.providerKind ?? "kernel");
-  const catalog = useModelsQuery(nodeId || undefined);
-  const [model, setModel] = useState(value?.summary.metadata?.modelSelection?.modelRef);
-  const [effort, setEffort] = useState<ReasoningLevel>(reasoningLevelForEffort(value?.summary.metadata?.modelSelection?.reasoningEffort ?? null));
-  useEffect(() => { if (!model && catalog.data?.defaultModelSelection) { setModel(catalog.data.defaultModelSelection.modelRef); setEffort(reasoningLevelForEffort(catalog.data.defaultModelSelection.reasoningEffort)); } }, [catalog.data, model]);
   const bindingFixed = Boolean(editing);
   const selectedComputer = computers.nodes.find(computer => computer.nodeId === nodeId);
   const available = selectedComputer?.available ?? false;
+  const providers = useAgentProviders(nodeId || undefined, available);
+  const providerAvailable = available && providers.isSuccess && providers.data.data.some(item => item.providerKind === provider && item.available);
+  const catalog = useModelsQuery(provider === "kernel" && available ? nodeId : "");
+  const [model, setModel] = useState(value?.summary.metadata?.modelSelection?.modelRef);
+  const [effort, setEffort] = useState<ReasoningLevel>(reasoningLevelForEffort(value?.summary.metadata?.modelSelection?.reasoningEffort ?? null));
+  useEffect(() => { if (provider === "kernel" && !model && catalog.data?.defaultModelSelection) { setModel(catalog.data.defaultModelSelection.modelRef); setEffort(reasoningLevelForEffort(catalog.data.defaultModelSelection.reasoningEffort)); } }, [catalog.data, model, provider]);
   const save = useMutation({
     mutationFn: async () => {
       const client = await getTalosClient({ service: "server" });
       const api = client.agents;
-      const fields = { agentRef: { nodeId, agentId: id }, name: name.trim(), enabled: initial?.definition.enabled ?? true, description: initial?.definition.description ?? "", avatar, modelSelection: modelSelectionForRef(catalog.data?.models, model, effort) ?? null };
+      const fields = { agentRef: { nodeId, agentId: id }, name: name.trim(), enabled: initial?.definition.enabled ?? true, description: initial?.definition.description ?? "", avatar, modelSelection: provider === "kernel" ? modelSelectionForRef(catalog.data?.models, model, effort) ?? null : editing?.summary.metadata?.modelSelection ?? null };
       const saved = editing
         ? api.update({ ...fields, expectedDefinitionRevision: editing.definition.definitionRevision, expectedMetadataRevision: editing.summary.metadata?.metadataRevision ?? null })
         : api.create({ ...fields, providerKind: provider });
@@ -85,6 +88,7 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
     },
     onSuccess: onSaved,
   });
+  const error = save.error ?? identityDoc.error ?? (!bindingFixed ? providers.error : null);
   function submit(event: FormEvent) { event.preventDefault(); save.mutate(); }
   return <Dialog open onOpenChange={open => { if (!open && !save.isPending) onClose(); }}><DialogContent aria-describedby={undefined} className="agent-editor-dialog max-w-[520px] max-h-[calc(100dvh-3rem)] overflow-y-auto" onCloseAutoFocus={restoreFocus}>
     <div className="flex items-center justify-between"><DialogTitle className="text-[23px] font-semibold leading-tight">{t(bindingFixed ? "edit" : "newAgent")}</DialogTitle><button aria-label={t("close")} className="agent-control" disabled={save.isPending} onClick={onClose} type="button"><X aria-hidden size={17} /></button></div>
@@ -94,12 +98,12 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
       <div className="agent-field"><div className="flex items-center justify-between gap-3"><label htmlFor="agent-identity">{t("identity")}</label><EditorModeSwitch mode={identityMode} setMode={setIdentityMode} /></div>{identityMode === "edit" ? <Textarea id="agent-identity" className="min-h-[94px] max-h-40 sm:max-h-56 resize-y" onChange={event => setIdentity(event.target.value)} placeholder={t("instructionsPlaceholder")} value={identityContent} /> : <MarkdownPreview className="mt-0 min-h-[94px] max-h-40 sm:max-h-56 overflow-y-auto rounded-[10px] p-3 font-normal" emptyText={t("workspaceDocs:emptyPreview")} text={identityContent} />}</div>
       <div className="agents-form-grid">
         <div className="agent-field"><label id="agent-computer-label">{t("computer")}</label><Select aria-label={t("computer")} disabled={bindingFixed} onValueChange={next => { setNodeId(next); setModel(undefined); }} options={computers.nodes.map(computer => ({ value: computer.nodeId, label: computer.displayName }))} value={nodeId} /></div>
-        <div className="agent-field"><label>{t("provider")}</label><Select aria-label={t("provider")} disabled={bindingFixed} onValueChange={value => setProvider(value as AppProtocol.AgentProviderKind)} options={agentProviderOptions.map(item => ({ value: item.kind, label: item.name, icon: <AgentProviderLogo provider={item.kind} />, disabled: item.reserved }))} value={provider} /></div>
+        <div className="agent-field"><label>{t("provider")}</label><Select aria-label={t("provider")} disabled={bindingFixed} onValueChange={value => { setProvider(value as AppProtocol.AgentProviderKind); setModel(undefined); setEffort("none"); }} options={agentProviderOptions.map(item => ({ value: item.kind, label: item.name, icon: <AgentProviderLogo provider={item.kind} />, disabled: !available || !providers.isSuccess || !providers.data.data.some(provider => provider.providerKind === item.kind && provider.available) }))} value={provider} /></div>
       </div>
-      <div className="agent-model-field"><span>{t("model")}</span><ComposerModelPicker models={modelPickerOptions(catalog.data?.models)} selectedModel={model ? modelRefKey(model) : undefined} reasoningLevel={effort} onModelChange={key => { const ref = modelRefForKey(key); setModel(ref); setEffort(reasoningLevelForModel(catalog.data?.models, ref)); }} onReasoningLevelChange={setEffort} disabled={!available} /></div>
+      <div className="agent-model-field"><span>{t("model")}</span><ComposerModelPicker models={modelPickerOptions(catalog.data?.models)} selectedModel={model ? modelRefKey(model) : undefined} reasoningLevel={effort} onModelChange={key => { const ref = modelRefForKey(key); setModel(ref); setEffort(reasoningLevelForModel(catalog.data?.models, ref)); }} onReasoningLevelChange={setEffort} disabled={!providerAvailable || provider !== "kernel"} /></div>
       {nodeId && !available ? <p className="text-xs text-muted">{t("offline")}</p> : null}
-      {save.error || identityDoc.error ? <p className="mt-3 text-sm text-danger" role="alert">{userVisibleErrorMessage(save.error ?? identityDoc.error, t("saveFailed"))}</p> : null}
-      <div className="agent-form-footer"><div className="flex gap-2">{onCopy ? <Button disabled={save.isPending} onClick={onCopy} type="button" variant="ghost"><Copy aria-hidden size={14} />{t("copy")}</Button> : null}{onDelete ? <Button className="text-danger" disabled={save.isPending} onClick={onDelete} type="button" variant="ghost">{t("delete")}</Button> : null}</div><div className="flex gap-2"><Button disabled={save.isPending} onClick={onClose} type="button" variant="ghost">{t("cancel")}</Button><Button disabled={save.isPending || !nodeId || !name.trim() || !available || Boolean((confirmed ?? value) && !identityDoc.data)} type="submit">{t(save.isPending ? "loading" : bindingFixed ? "save" : "create")}</Button></div></div>
+      {error ? <p className="mt-3 text-sm text-danger" role="alert">{userVisibleErrorMessage(error, t("saveFailed"))}</p> : null}
+      <div className="agent-form-footer"><div className="flex gap-2">{onCopy ? <Button disabled={save.isPending} onClick={onCopy} type="button" variant="ghost"><Copy aria-hidden size={14} />{t("copy")}</Button> : null}{onDelete ? <Button className="text-danger" disabled={save.isPending} onClick={onDelete} type="button" variant="ghost">{t("delete")}</Button> : null}</div><div className="flex gap-2"><Button disabled={save.isPending} onClick={onClose} type="button" variant="ghost">{t("cancel")}</Button><Button disabled={save.isPending || !nodeId || !name.trim() || !available || (!bindingFixed && !providerAvailable) || Boolean((confirmed ?? value) && !identityDoc.data)} type="submit">{t(save.isPending ? "loading" : bindingFixed ? "save" : "create")}</Button></div></div>
     </form>
     {avatarEditor ? <AgentAvatarEditor nodeId={nodeId || undefined} onClose={() => setAvatarEditor(false)} onSave={next => { setAvatar(next); setAvatarEditor(false); }} value={avatar} /> : null}
   </DialogContent></Dialog>;

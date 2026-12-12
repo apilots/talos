@@ -1,0 +1,215 @@
+use super::*;
+
+#[cfg(not(feature = "acp-codex"))]
+#[tokio::test]
+async fn omitted_provider_definitions_remain_manageable_without_rewriting_yaml() {
+    let home = tempfile::tempdir().unwrap();
+    let worker = build_worker(home.path()).await;
+    let definitions = worker.agent_definitions();
+    let store = definitions.definition_store();
+    let definition = AgentDefinitionConfig {
+        id: "external".into(),
+        name: "External".into(),
+        workspace_scope: AgentWorkspaceScope::Agent,
+        conversation_session_id: Some("external-session".into()),
+        provider: Some(AgentProviderConfig::Codex {
+            launch: Default::default(),
+        }),
+        ..Default::default()
+    };
+    store
+        .save_agent_definition(&[], 0, Some(&definition))
+        .unwrap();
+    let config_path = worker.config().read().unwrap().source_path().to_owned();
+    let original = std::fs::read(&config_path).unwrap();
+    worker.shutdown().await.unwrap();
+    drop(definitions);
+    drop(worker);
+
+    let worker = build_worker(home.path()).await;
+    let definition = worker
+        .agent_definitions()
+        .read_definition("external")
+        .unwrap();
+    assert_eq!(definition.provider_kind, AgentProviderKind::Codex);
+    assert_eq!(std::fs::read(config_path).unwrap(), original);
+    assert!(worker
+        .router
+        .harness("external")
+        .err()
+        .unwrap()
+        .is_code(ErrorCode::ProviderUnavailable));
+    let environment = worker.environment();
+    let inventory = environment
+        .list_agent_definitions(context(), AgentDefinitionListParams {})
+        .await
+        .unwrap();
+    let observed = inventory
+        .data
+        .iter()
+        .find(|observed| observed.agent_id == "external")
+        .unwrap();
+    assert!(observed.enabled);
+    assert!(!observed.provider_available);
+    let providers = environment
+        .list_agent_providers(context(), AgentProviderListParams {})
+        .await
+        .unwrap();
+    assert!(providers.data.iter().any(|provider| {
+        provider.provider_kind == AgentProviderKind::Codex && !provider.available
+    }));
+    let mut create = create();
+    create.provider_kind = AgentProviderKind::Codex;
+    assert!(environment
+        .create_agent_definition(context(), create)
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::ProviderUnavailable));
+    environment
+        .delete_agent_definition(
+            context(),
+            AgentDefinitionDeleteParams {
+                agent_id: definition.agent_id,
+                expected_definition_revision: definition.definition_revision,
+            },
+        )
+        .await
+        .unwrap();
+    worker.shutdown().await.unwrap();
+}
+
+#[cfg(any(feature = "acp-codex", feature = "acp-antigravity", feature = "acp-pi"))]
+#[tokio::test]
+async fn external_definitions_share_worker_admission_and_keep_their_native_session() {
+    use talos_agent_api::AgentMessageBlockContent;
+
+    let home = tempfile::tempdir().unwrap();
+    let worker = build_worker(home.path()).await;
+    let mut config = worker.config().read().unwrap().clone();
+    config.llm.model = "opaque-small".into();
+    config.llm.anthropic.models[0].id = "opaque-small".into();
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../agent/provider-acp/tests/fixtures/agent.py");
+    let providers = [
+        ("codex", AgentProviderKind::Codex),
+        ("antigravity", AgentProviderKind::Antigravity),
+        ("pi", AgentProviderKind::Pi),
+    ];
+    for (id, kind) in providers {
+        if !provider_available(kind) {
+            continue;
+        }
+        let mut create = create();
+        create.agent_id = id.into();
+        create.provider_kind = kind;
+        worker
+            .agent_definitions()
+            .create(context(), create)
+            .await
+            .unwrap();
+    }
+    config.agent.agents = worker.config().read().unwrap().agent.agents.clone();
+    for definition in &mut config.agent.agents {
+        let launch = talos_config::ExternalAgentLaunchConfig {
+            command: Some("python3".into()),
+            args: vec![
+                script.to_string_lossy().into_owned(),
+                home.path()
+                    .join(format!("{}.jsonl", definition.id))
+                    .to_string_lossy()
+                    .into_owned(),
+            ],
+            env: Default::default(),
+        };
+        match definition.provider.as_mut().unwrap() {
+            AgentProviderConfig::Codex { launch: current }
+            | AgentProviderConfig::Antigravity { launch: current }
+            | AgentProviderConfig::Pi { launch: current } => *current = launch,
+            AgentProviderConfig::Kernel { .. } => panic!("expected external Provider"),
+        }
+    }
+    worker.shutdown().await.unwrap();
+    let mut stored = serde_json::to_value(&config).unwrap();
+    stored["logging"].as_object_mut().unwrap().remove("file");
+    stored["storage"]
+        .as_object_mut()
+        .unwrap()
+        .remove("connection_string");
+    std::fs::write(config.source_path(), serde_json::to_vec(&stored).unwrap()).unwrap();
+    drop(worker);
+
+    let worker = build_worker(home.path()).await;
+    for (id, kind) in providers {
+        if !provider_available(kind) {
+            continue;
+        }
+        let harness = worker.router.harness(id).unwrap();
+        let mut params = run(&worker, id, "ignored-personal-session");
+        for index in 1..=2 {
+            params.context.turn_id = format!("turn-{index}");
+            params.input.turn_id = params.context.turn_id.clone();
+            params.input.message_id = format!("message-{index}");
+            params.input.blocks[0].block_id = format!("text-{index}");
+            params.input.blocks[0].content =
+                AgentMessageBlockContent::UserContent(talos_types::AgentUserContent::Text {
+                    text: "snapshot".into(),
+                });
+            let mut execution = harness.start(params.clone()).await.unwrap();
+            execution.admission.permit.consume().await.unwrap();
+            while execution.events.recv().await.is_some() {}
+            let AgentRunSettlement::Finished { result, .. } =
+                execution.settlement.recv().await.unwrap()
+            else {
+                panic!("expected completed Turn");
+            };
+            result.unwrap();
+        }
+        let calls = std::fs::read_to_string(home.path().join(format!("{id}.jsonl")))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| call["method"] == "session/new")
+                .count(),
+            1
+        );
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| call["method"] == "session/prompt")
+                .count(),
+            2
+        );
+        let session = worker
+            .execution_store()
+            .session_scope(&params.context.session.session_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(session
+            .workspace
+            .root
+            .ends_with(format!("owner/agents/{id}")));
+    }
+    assert!(std::fs::read_dir(home.path().join("data/acp"))
+        .unwrap()
+        .next()
+        .is_some());
+    let mut candidate = worker.config().read().unwrap().clone();
+    match candidate.agent.agents[0].provider.as_mut().unwrap() {
+        AgentProviderConfig::Codex { launch }
+        | AgentProviderConfig::Antigravity { launch }
+        | AgentProviderConfig::Pi { launch } => launch.args.push("changed".into()),
+        AgentProviderConfig::Kernel { .. } => panic!("expected external Provider"),
+    }
+    assert!(worker
+        .agent_definitions()
+        .prepare_config(candidate)
+        .err()
+        .unwrap()
+        .is_code(ErrorCode::Conflict));
+    worker.shutdown().await.unwrap();
+}

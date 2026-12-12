@@ -16,8 +16,22 @@ use talos_types::*;
 
 pub(super) fn routes() -> axum::Router<Arc<HttpApiState>> {
     axum::Router::new()
+        .route("/v1/computers/:node_id/agent-providers", get(providers))
         .route("/v1/agents", get(list).post(create))
         .route("/v1/agents/:agent_id", get(read).put(update).delete(delete))
+}
+
+async fn providers(
+    State(state): State<Arc<HttpApiState>>,
+    Extension(identity): Extension<RequestIdentity>,
+    Path(node_id): Path<String>,
+) -> Result<JsonResponse<AgentProviderListResponse>, ApiError> {
+    state
+        .gateway
+        .list_agent_providers(&shared_actor(&identity), GetNodeRequest { node_id })
+        .await
+        .map(api_success)
+        .map_err(ApiError::from_talos_error)
 }
 
 async fn list(

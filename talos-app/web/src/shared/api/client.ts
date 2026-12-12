@@ -18,6 +18,7 @@ type Methods<T, K extends keyof T> = Pick<T, K>;
 export type TalosWebClient = {
   capabilities: BrowserTalosClient["capabilities"];
   agents: BrowserTalosClient["agents"];
+  agentProviders: BrowserTalosClient["agentProviders"];
   forComputer?: (computerId: string) => TalosWebClient;
   trajectory: BrowserTalosClient["trajectory"];
   automation: BrowserTalosClient["automation"];

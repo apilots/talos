@@ -383,6 +383,8 @@ message CompleteMcpAuthenticationRequest {
 message CompleteMcpAuthenticationResponse {
   oneof result { McpAuthenticationResult value = 1; Failure failure = 2; }
 }
+message ListAgentProvidersRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; AgentProviderListParams params = 3; }
+message ListAgentProvidersResponse { oneof result { AgentProviderList value = 1; Failure failure = 2; } }
 message ListAgentDefinitionsRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; AgentDefinitionListParams params = 3; }
 message ListAgentDefinitionsResponse { oneof result { AgentDefinitions value = 1; Failure failure = 2; } }
 message ReadAgentDefinitionRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; AgentDefinitionReadParams params = 3; }
@@ -395,6 +397,7 @@ message DeleteAgentDefinitionRequest { NodeAuth auth = 1; WorkerEnvironmentConte
 message DeleteAgentDefinitionResponse { oneof result { Empty value = 1; Failure failure = 2; } }
 
 service WorkerEnvironmentRpc {
+  rpc ListAgentProviders(ListAgentProvidersRequest) returns (ListAgentProvidersResponse);
   rpc ListAgentDefinitions(ListAgentDefinitionsRequest) returns (ListAgentDefinitionsResponse);
   rpc ReadAgentDefinition(ReadAgentDefinitionRequest) returns (ReadAgentDefinitionResponse);
   rpc CreateAgentDefinition(CreateAgentDefinitionRequest) returns (CreateAgentDefinitionResponse);

@@ -341,6 +341,15 @@ impl AgentSession for AcpSession {
         {
             return Err(crate::cancelled());
         }
+        // Reuse Workspace bootstrap before the native Session receives its cwd.
+        let workspace_context = if turn.continuation.is_none() {
+            Some(
+                input::workspace_context(&turn.context, self.provider.memory_reader.as_ref())
+                    .await?,
+            )
+        } else {
+            None
+        };
         let mut state = self.live.lock().await;
         if state.is_none() {
             *state = Some(self.ensure_native(&turn).await?);
@@ -407,11 +416,7 @@ impl AgentSession for AcpSession {
                 &self.prompt_capabilities(),
             )
             .await?;
-            prompt.insert(
-                0,
-                input::workspace_context(&turn.context, self.provider.memory_reader.as_ref())
-                    .await?,
-            );
+            prompt.insert(0, workspace_context.expect("new Turn Workspace context"));
             // Session setup and configuration responses use SDK ordered callbacks.
             // All preceding replay/state updates are already queued here; discard
             // that prefix before publishing this Turn's prompt, not after its echo.

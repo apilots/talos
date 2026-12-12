@@ -40,6 +40,8 @@ pub struct ManagedWorkerParams {}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
 #[serde(tag = "method", content = "params", rename_all = "snake_case")]
 pub enum ClientRequestParams {
+    #[serde(rename = "agentProvider/list")]
+    AgentProviderList(talos_types::GetNodeRequest),
     #[serde(rename = "agent/list")]
     AgentList(talos_types::AgentListRequest),
     #[serde(rename = "agent/read")]
@@ -384,6 +386,7 @@ impl ClientRequestParams {
     /// Preserve the single typed method contract across product transports.
     pub fn method(&self) -> ClientMethod {
         match self {
+            Self::AgentProviderList(..) => ClientMethod::AgentProviderList,
             Self::AgentList(..) => ClientMethod::AgentList,
             Self::AgentRead(..) => ClientMethod::AgentRead,
             Self::AgentCreate(..) => ClientMethod::AgentCreate,

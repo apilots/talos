@@ -33,6 +33,30 @@ macro_rules! plugin_environment_method {
     };
 }
 impl WorkerEnvironment for Manager {
+    fn list_agent_providers(
+        &self,
+        context: WorkerEnvironmentContext,
+        _params: agent_protocol::AgentProviderListParams,
+    ) -> AgentFuture<'_, TalosResult<AgentProviderListResponse>> {
+        Box::pin(async move {
+            actor(&context)?;
+            Ok(AgentProviderListResponse {
+                data: [
+                    AgentProviderKind::Kernel,
+                    AgentProviderKind::Codex,
+                    AgentProviderKind::Antigravity,
+                    AgentProviderKind::Pi,
+                ]
+                .into_iter()
+                .map(|provider_kind| AgentProviderAvailability {
+                    provider_kind,
+                    available: crate::definitions::provider_available(provider_kind),
+                })
+                .collect(),
+            })
+        })
+    }
+
     fn read_session_events(
         &self,
         mut params: agent_protocol::AgentSessionEventsParams,

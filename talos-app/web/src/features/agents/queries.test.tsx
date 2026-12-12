@@ -4,12 +4,42 @@ import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-
 import { AppProtocol, TalosApiError } from "@talos/sdk-core";
 import type { PropsWithChildren } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { useAgent, useAgents } from "./queries";
+import { useAgent, useAgents, useAgentProviders } from "./queries";
 
-const mocks = vi.hoisted(() => ({ read: vi.fn(), list: vi.fn() }));
+const mocks = vi.hoisted(() => ({ read: vi.fn(), list: vi.fn(), providers: vi.fn(), client: vi.fn() }));
 vi.mock("../computers/hooks", () => ({ useProductScope: () => "review" }));
-vi.mock("@/shared/api/client", () => ({ getTalosClient: () => ({ agents: mocks }) }));
+vi.mock("@/shared/api/client", () => ({ getTalosClient: (target: unknown) => { mocks.client(target); return { agents: mocks, agentProviders: { list: mocks.providers } }; } }));
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks(); });
+
+it("queries Provider availability once per addressed Computer and waits while offline", async () => {
+  vi.useFakeTimers();
+  mocks.providers.mockImplementation(({ nodeId }: AppProtocol.GetNodeRequest) => Promise.resolve({ data: [
+    { providerKind: "kernel", available: true },
+    { providerKind: "codex", available: nodeId === "worker-a" },
+  ] }));
+  const cache = new QueryClient();
+  const wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>;
+  const { result, rerender, unmount } = renderHook(({ nodeId, online }) => useAgentProviders(nodeId, online), {
+    wrapper, initialProps: { nodeId: "worker-a", online: false },
+  });
+  try {
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(mocks.providers).not.toHaveBeenCalled();
+    rerender({ nodeId: "worker-a", online: true });
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(result.current.data?.data[1]?.available).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(mocks.providers).toHaveBeenCalledExactlyOnceWith({ nodeId: "worker-a" });
+    rerender({ nodeId: "worker-b", online: true });
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(result.current.data?.data[1]?.available).toBe(false);
+    expect(mocks.providers.mock.calls).toEqual([[{ nodeId: "worker-a" }], [{ nodeId: "worker-b" }]]);
+    expect(mocks.client.mock.calls).toEqual([[{ service: "server" }], [{ service: "server" }]]);
+  } finally {
+    unmount();
+    cache.clear();
+  }
+});
 
 it("recovers the selected definition after its Worker reconnects without remounting", async () => {
   vi.useFakeTimers();

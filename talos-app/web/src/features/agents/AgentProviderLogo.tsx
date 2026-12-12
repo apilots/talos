@@ -4,10 +4,10 @@ import pi from "./assets/pi.svg";
 import { AppIcon } from "@/shared/app-icons/AppIcon";
 
 export const agentProviderOptions = [
-  { kind: "kernel", name: "Talos", reserved: false },
-  { kind: "codex", name: "Codex", reserved: true },
-  { kind: "antigravity", name: "Antigravity", reserved: true },
-  { kind: "pi", name: "Pi", reserved: true },
+  { kind: "kernel", name: "Talos" },
+  { kind: "codex", name: "Codex" },
+  { kind: "antigravity", name: "Antigravity" },
+  { kind: "pi", name: "Pi" },
 ] as const;
 
 export type AgentProviderBrand = typeof agentProviderOptions[number]["kind"];

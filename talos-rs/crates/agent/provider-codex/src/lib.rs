@@ -1,0 +1,16 @@
+//! Codex launch defaults for the shared ACP Provider.
+
+use talos_agent_provider_acp::{AcpProvider, AcpProviderParams};
+use talos_error::TalosResult;
+
+/// Prepare Codex without starting its process.
+///
+/// An omitted command uses `codex-acp` from the maintained
+/// [`@agentclientprotocol/codex-acp`](https://github.com/agentclientprotocol/codex-acp)
+/// adapter. Explicit launch configuration and Provider identity are preserved.
+pub fn create(mut params: AcpProviderParams) -> TalosResult<AcpProvider> {
+    if params.command.as_os_str().is_empty() {
+        params.command = "codex-acp".into();
+    }
+    AcpProvider::new(params)
+}

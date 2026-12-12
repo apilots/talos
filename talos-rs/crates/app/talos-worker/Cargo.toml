@@ -7,6 +7,11 @@ license.workspace = true
 description = "Talos Agent execution runtime for embedded and standalone hosts"
 
 [features]
+# Optional third-party execution for personal-computer Workers.
+acp = ["acp-codex", "acp-antigravity", "acp-pi"]
+acp-codex = ["dep:talos-agent-provider-acp", "dep:talos-agent-provider-codex"]
+acp-antigravity = ["dep:talos-agent-provider-acp", "dep:talos-agent-provider-antigravity"]
+acp-pi = ["dep:talos-agent-provider-acp", "dep:talos-agent-provider-pi"]
 # Runtime inspection used by cross-crate integration tests only.
 test-support = []
 
@@ -39,6 +44,10 @@ async-trait = { workspace = true }
 talos-agent-api = { workspace = true }
 talos-agent = { workspace = true }
 talos-agent-provider-kernel = { workspace = true }
+talos-agent-provider-acp = { workspace = true, optional = true }
+talos-agent-provider-codex = { workspace = true, optional = true }
+talos-agent-provider-antigravity = { workspace = true, optional = true }
+talos-agent-provider-pi = { workspace = true, optional = true }
 talos-config = { workspace = true }
 talos-upgrade = { workspace = true }
 talos-error = { workspace = true }

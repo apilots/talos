@@ -435,6 +435,11 @@ export class AppServerClient {
     readTool: (request: AppProtocol.TrajectoryReadToolRequest): Promise<AppProtocol.TrajectoryReadToolResponse> => this.transport.request("trajectory/readTool", request),
     readPayload: (request: AppProtocol.TrajectoryReadPayloadRequest): Promise<AppProtocol.TrajectoryReadPayloadResponse> => this.transport.request("trajectory/readPayload", request),
   });
+  agentProviders = {
+    list: (request: AppProtocol.GetNodeRequest): Promise<AppProtocol.AgentProviderListResponse> =>
+      this.transport.request("agentProvider/list", request),
+  };
+
   agents = {
     list: (request: AppProtocol.AgentListRequest = {}): Promise<AppProtocol.AgentListResponse> => this.transport.request("agent/list",request),
     read: (request: AppProtocol.AgentReadRequest): Promise<AppProtocol.PersonalAgentInfo> => this.transport.request("agent/read",request),

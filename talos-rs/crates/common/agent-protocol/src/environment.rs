@@ -64,6 +64,20 @@ pub trait WorkerEnvironment: Send + Sync {
         })
     }
 
+    /// Read Provider execution support from the selected Worker.
+    fn list_agent_providers(
+        &self,
+        _context: WorkerEnvironmentContext,
+        _params: crate::AgentProviderListParams,
+    ) -> AgentFuture<'_, AgentResult<talos_types::AgentProviderListResponse>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Worker Agent Provider information is unavailable.",
+            ))
+        })
+    }
+
     /// Return the committed Worker inventory. Connect observes earlier definition
     /// writes on the same stream even when the caller did not receive their replies.
     fn list_agent_definitions(

@@ -252,7 +252,7 @@ async fn application_runtime_registers_configured_default_agent() {
         enabled: true,
         description: Some("Review agent".to_string()),
         provider: Some(AgentProviderConfig::Kernel {
-            kernel: config.agent.kernel.clone(),
+            kernel: Box::new(config.agent.kernel.clone()),
         }),
     }];
 
@@ -297,7 +297,7 @@ async fn application_runtime_routes_new_sessions_to_enabled_agent_and_keeps_disa
             enabled: true,
             description: None,
             provider: Some(AgentProviderConfig::Kernel {
-                kernel: config.agent.kernel.clone(),
+                kernel: Box::new(config.agent.kernel.clone()),
             }),
         },
     ];

@@ -22,6 +22,25 @@ pub struct AgentRef {
 #[ts(rename_all = "camelCase")]
 pub enum AgentProviderKind {
     Kernel,
+    Codex,
+    Antigravity,
+    Pi,
+}
+
+/// Provider execution support on the selected Worker, independent of account state.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct AgentProviderAvailability {
+    pub provider_kind: AgentProviderKind,
+    pub available: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(rename_all = "camelCase")]
+pub struct AgentProviderListResponse {
+    pub data: Vec<AgentProviderAvailability>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]

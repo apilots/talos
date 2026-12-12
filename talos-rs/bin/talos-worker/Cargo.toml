@@ -9,6 +9,12 @@ license.workspace = true
 name = "talos-worker"
 path = "src/main.rs"
 
+[features]
+acp = ["acp-codex", "acp-antigravity", "acp-pi"]
+acp-codex = ["talos-worker/acp-codex"]
+acp-antigravity = ["talos-worker/acp-antigravity"]
+acp-pi = ["talos-worker/acp-pi"]
+
 [dependencies]
 talos-worker = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread"] }

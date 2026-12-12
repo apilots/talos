@@ -20,6 +20,7 @@ pub struct AgentObservationRecord {
     pub name: String,
     pub enabled: bool,
     pub provider_kind: AgentProviderKind,
+    pub provider_available: bool,
     pub definition_revision: u64,
     pub system: bool,
     pub created_at: i64,
@@ -168,12 +169,12 @@ async fn upsert_observation(
 ) -> TalosResult<()> {
     transaction
         .execute(
-            "INSERT INTO agent_definition_observations(node_id,agent_id,conversation_session_id,name,enabled,provider_kind,definition_revision,system,retired,created_at,observed_at)
-             VALUES(?,?,?,?,?,?,?,?,0,?,?)
+            "INSERT INTO agent_definition_observations(node_id,agent_id,conversation_session_id,name,enabled,provider_kind,provider_available,definition_revision,system,retired,created_at,observed_at)
+             VALUES(?,?,?,?,?,?,?,?,?,0,?,?)
              ON CONFLICT(node_id,agent_id) DO UPDATE SET conversation_session_id=excluded.conversation_session_id,
-               name=excluded.name,enabled=excluded.enabled,provider_kind=excluded.provider_kind,
+               name=excluded.name,enabled=excluded.enabled,provider_kind=excluded.provider_kind,provider_available=excluded.provider_available,
                definition_revision=excluded.definition_revision,system=excluded.system,retired=0,observed_at=excluded.observed_at",
-            &[node_id,&value.agent_id,value.conversation_session_id.as_deref().unwrap_or(""),&value.name,if value.enabled {"1"} else {"0"},&enum_name(&value.provider_kind)?,&value.definition_revision.to_string(),if value.system {"1"} else {"0"},now,now],
+            &[node_id,&value.agent_id,value.conversation_session_id.as_deref().unwrap_or(""),&value.name,if value.enabled {"1"} else {"0"},&enum_name(&value.provider_kind)?,if value.provider_available {"1"} else {"0"},&value.definition_revision.to_string(),if value.system {"1"} else {"0"},now,now],
         )
         .await?;
     Ok(())
@@ -249,6 +250,7 @@ fn parse_observation(row: &Row) -> TalosResult<AgentObservationRecord> {
         name: text(row, "name")?,
         enabled: number(row, "enabled")? != 0,
         provider_kind: enum_value(text(row, "provider_kind")?)?,
+        provider_available: number(row, "provider_available")? != 0,
         definition_revision: revision(row, "definition_revision")?,
         system: number(row, "system")? != 0,
         created_at: number(row, "created_at")?,

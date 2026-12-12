@@ -49,6 +49,17 @@ use talos_types::{
 
 #[async_trait]
 pub trait Gateway: Send + Sync {
+    async fn list_agent_providers(
+        &self,
+        _actor: &Actor,
+        _request: talos_types::GetNodeRequest,
+    ) -> TalosResult<talos_types::AgentProviderListResponse> {
+        Err(TalosError::new(
+            talos_error::ErrorCode::ServiceUnavailable,
+            "Agent Provider management is unavailable.",
+        ))
+    }
+
     async fn list_agents(
         &self,
         actor: &Actor,

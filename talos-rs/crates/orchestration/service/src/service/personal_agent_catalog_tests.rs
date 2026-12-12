@@ -3,7 +3,8 @@ use super::*;
 use agent_protocol::{Deployment, NodeAuth, RegisterParams};
 use talos_store::personal_agent::StorageAgentMetadataStore;
 use talos_types::{
-    AgentDefinitionInfo, AgentListRequest, AgentProviderKind, CreateNodeRequest, NodeType,
+    AgentAvatar, AgentAvatarColor, AgentAvatarShape, AgentDefinitionInfo, AgentListRequest,
+    AgentProviderKind, AgentRef, CreateNodeRequest, GetNodeRequest, NodeType,
 };
 
 #[tokio::test]
@@ -26,7 +27,12 @@ async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_rout
     service.nodes = nodes.clone().into();
     service = service.with_agent_management(catalog.clone());
     let actor = Actor::regular("user-1").with_access_token("user-1");
+    let avatar = AgentAvatar::Preset {
+        shape: AgentAvatarShape::Orbit,
+        color: AgentAvatarColor::Blue,
+    };
     let mut expected_online = None;
+    let mut expected_provider_availability = std::collections::HashMap::new();
     for online in [true, false] {
         let created = nodes
             .create_node(
@@ -54,13 +60,35 @@ async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_rout
         let mut system = personal.clone();
         system.agent_id = "talos".into();
         system.system = true;
+        let mut external = personal.clone();
+        external.agent_id = "external".into();
+        external.name = "External".into();
+        external.provider_kind = AgentProviderKind::Codex;
+        let mut external_observation = agent_protocol::AgentDefinitionObservation::from(&external);
+        external_observation.provider_available = false;
+        let observations = [
+            agent_protocol::AgentDefinitionObservation::from(&personal),
+            agent_protocol::AgentDefinitionObservation::from(&system),
+            external_observation.clone(),
+        ];
+        for observed in &observations {
+            expected_provider_availability.insert(
+                (node_id.clone(), observed.agent_id.clone()),
+                observed.provider_available,
+            );
+        }
+        catalog.observe(&node_id, &observations).await.unwrap();
         catalog
-            .observe(
-                &node_id,
-                &[
-                    agent_protocol::AgentDefinitionObservation::from(&personal),
-                    agent_protocol::AgentDefinitionObservation::from(&system),
-                ],
+            .save_definition(
+                &actor.user_id,
+                &AgentRef {
+                    node_id: node_id.clone(),
+                    agent_id: external.agent_id.clone(),
+                },
+                &external_observation,
+                None,
+                avatar.clone(),
+                None,
             )
             .await
             .unwrap();
@@ -97,6 +125,19 @@ async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_rout
             expected_online = Some(node_id);
         }
     }
+    let online_node = expected_online.unwrap();
+    let providers = service
+        .list_agent_providers(
+            &actor,
+            GetNodeRequest {
+                node_id: online_node.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(providers.data.iter().any(|provider| {
+        provider.provider_kind == AgentProviderKind::Kernel && provider.available
+    }));
     let page = service
         .list_agents(
             &actor,
@@ -110,12 +151,18 @@ async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_rout
         )
         .await
         .unwrap();
-    assert_eq!(page.data.len(), 2);
-    let online = page
-        .data
-        .iter()
-        .filter(|agent| agent.available)
-        .map(|agent| agent.agent_ref.node_id.clone())
-        .collect::<Vec<_>>();
-    assert_eq!(online, vec![expected_online.unwrap()]);
+    assert_eq!(page.data.len(), 4);
+    for agent in page.data {
+        assert_eq!(
+            agent.available,
+            agent.agent_ref.node_id == online_node
+                && expected_provider_availability[&(
+                    agent.agent_ref.node_id.clone(),
+                    agent.agent_ref.agent_id.clone(),
+                )]
+        );
+        if agent.agent_ref.agent_id == "external" {
+            assert_eq!(agent.metadata.unwrap().avatar, avatar);
+        }
+    }
 }

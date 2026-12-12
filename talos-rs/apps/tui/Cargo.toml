@@ -14,6 +14,10 @@ path = "src/main.rs"
 [features]
 default = ["relay-client"]
 relay-client = ["talos-base/relay-client", "talos-sdk-embedded/relay-client"]
+acp = ["acp-codex", "acp-antigravity", "acp-pi"]
+acp-codex = ["talos-base/acp-codex", "talos-sdk-embedded/acp-codex"]
+acp-antigravity = ["talos-base/acp-antigravity", "talos-sdk-embedded/acp-antigravity"]
+acp-pi = ["talos-base/acp-pi", "talos-sdk-embedded/acp-pi"]
 
 [dependencies]
 ratatui = "0.28"

@@ -1369,11 +1369,46 @@
         }
       ]
     },
+    "AgentProviderAvailability": {
+      "additionalProperties": false,
+      "description": "Provider execution support on the selected Worker, independent of account state.",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "providerKind": {
+          "$ref": "#/definitions/AgentProviderKind"
+        }
+      },
+      "required": [
+        "available",
+        "providerKind"
+      ],
+      "type": "object"
+    },
     "AgentProviderKind": {
       "enum": [
-        "kernel"
+        "kernel",
+        "codex",
+        "antigravity",
+        "pi"
       ],
       "type": "string"
+    },
+    "AgentProviderListResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "items": {
+            "$ref": "#/definitions/AgentProviderAvailability"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "type": "object"
     },
     "AgentReadRequest": {
       "additionalProperties": false,
@@ -4289,6 +4324,24 @@
     },
     "ClientRequestParams": {
       "oneOf": [
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "agentProvider/list"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/GetNodeRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
         {
           "properties": {
             "method": {
@@ -17973,6 +18026,9 @@
     "agent_list_response": {
       "$ref": "#/definitions/AgentListResponse"
     },
+    "agent_provider_list_response": {
+      "$ref": "#/definitions/AgentProviderListResponse"
+    },
     "auth_logout_response": {
       "$ref": "#/definitions/AuthLogoutResponse"
     },
@@ -18319,6 +18375,7 @@
   "required": [
     "agent_delete_response",
     "agent_list_response",
+    "agent_provider_list_response",
     "auth_logout_response",
     "auth_session_clear_response",
     "auth_session_read_response",

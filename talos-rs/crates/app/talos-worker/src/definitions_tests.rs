@@ -5,6 +5,9 @@ use talos_config::{Config, TalosPaths};
 #[path = "harness_personal_session_tests.rs"]
 mod personal_sessions;
 
+#[path = "definitions_acp_tests.rs"]
+mod acp;
+
 fn context() -> WorkerEnvironmentContext {
     WorkerEnvironmentContext {
         user_id: "owner".into(),
@@ -498,6 +501,18 @@ async fn disabled_definition_cannot_admit_a_new_session() {
         .create(context(), definition)
         .await
         .unwrap();
+    let inventory = worker
+        .agent_definitions()
+        .list(context(), AgentDefinitionListParams {})
+        .await
+        .unwrap();
+    let observed = inventory
+        .data
+        .iter()
+        .find(|observed| observed.agent_id == "agent-id")
+        .unwrap();
+    assert!(!observed.enabled);
+    assert!(observed.provider_available);
     let (_, harness) = worker
         .harnesses()
         .into_iter()
@@ -559,7 +574,7 @@ async fn old_harness_cleanup_preserves_a_published_replacement() {
     let original = worker.router.harness("default").unwrap();
     let replacement = worker.router.harness("agent-id").unwrap();
     let routes = crate::agent::AgentRouter::new(vec![("route".into(), original.clone())]);
-    routes.replace(vec![("route".into(), replacement.clone())]);
+    routes.replace(vec![("route".into(), Some(replacement.clone()))]);
     routes.remove_if_same("route", &original);
     assert!(Arc::ptr_eq(&routes.harness("route").unwrap(), &replacement));
     routes.remove_if_same("route", &replacement);

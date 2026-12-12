@@ -63,7 +63,7 @@ fn agent_definitions_do_not_change_user_workspace_resolution() {
         enabled: true,
         description: None,
         provider: Some(talos_config::AgentProviderConfig::Kernel {
-            kernel: agent_kernel,
+            kernel: Box::new(agent_kernel),
         }),
     }];
 

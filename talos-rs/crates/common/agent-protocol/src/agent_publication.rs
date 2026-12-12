@@ -8,9 +8,12 @@ pub struct AgentDefinitionObservation {
     pub name: String,
     pub enabled: bool,
     pub provider_kind: AgentProviderKind,
+    pub provider_available: bool,
     pub definition_revision: u64,
     pub system: bool,
 }
+/// Assumes a callable Provider. Production callers must replace `provider_available`
+/// with confirmed Worker capability; Worker snapshots publish their runtime fact.
 impl From<&AgentDefinitionInfo> for AgentDefinitionObservation {
     fn from(value: &AgentDefinitionInfo) -> Self {
         Self {
@@ -19,6 +22,7 @@ impl From<&AgentDefinitionInfo> for AgentDefinitionObservation {
             name: value.name.clone(),
             enabled: value.enabled,
             provider_kind: value.provider_kind,
+            provider_available: true,
             definition_revision: value.definition_revision,
             system: value.system,
         }

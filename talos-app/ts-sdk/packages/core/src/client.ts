@@ -519,6 +519,13 @@ export class TalosClient {
     ).then(decodeManagedWorkerResponse);
   }
 
+  agentProviders = {
+    list: (request: GetNodeRequest): Promise<TrajectoryAPI.AgentProviderListResponse> => {
+      const root = this.routeRoot ?? this;
+      return root.http.request(root.url(`/v1/computers/${encodeURIComponent(request.nodeId)}/agent-providers`));
+    },
+  };
+
   agents = {
     list: (request: TrajectoryAPI.AgentListRequest = {}, signal?: AbortSignal): Promise<TrajectoryAPI.AgentListResponse> => {
       const query = new URLSearchParams();

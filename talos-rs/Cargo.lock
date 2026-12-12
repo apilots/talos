@@ -6215,6 +6215,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "talos-agent-provider-antigravity"
+version = "0.1.21-SNAPSHOT"
+dependencies = [
+ "talos-agent-provider-acp",
+ "talos-error",
+]
+
+[[package]]
+name = "talos-agent-provider-codex"
+version = "0.1.21-SNAPSHOT"
+dependencies = [
+ "talos-agent-provider-acp",
+ "talos-error",
+]
+
+[[package]]
 name = "talos-agent-provider-kernel"
 version = "0.1.21-SNAPSHOT"
 dependencies = [
@@ -6241,6 +6257,14 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "talos-agent-provider-pi"
+version = "0.1.21-SNAPSHOT"
+dependencies = [
+ "talos-agent-provider-acp",
+ "talos-error",
 ]
 
 [[package]]
@@ -7308,7 +7332,10 @@ dependencies = [
  "talos-agent-api",
  "talos-agent-kernel",
  "talos-agent-provider-acp",
+ "talos-agent-provider-antigravity",
+ "talos-agent-provider-codex",
  "talos-agent-provider-kernel",
+ "talos-agent-provider-pi",
  "talos-agent-store",
  "talos-auth",
  "talos-browser",

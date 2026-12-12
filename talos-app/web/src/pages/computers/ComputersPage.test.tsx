@@ -7,6 +7,24 @@ import { useAppStore } from "@/shared/store/app-store";
 import { computerResources } from "@/shared/i18n/computerResources";
 import { topologyNodes } from "@/shared/test/computer-topology.fixture";
 
+it("shows the inspected Computer's actual Agent Provider availability", async () => {
+  mocks.read.mockImplementation((id: string) => ({ data: { ...topologyNodes.find(node => node.nodeId === id)!, available: true }, error: null }));
+  mocks.fetch.mockImplementation((input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    return Promise.resolve(url.endsWith("/v1/computers/worker-b/agent-providers")
+      ? Response.json({ status: "success", data: { data: [
+        { providerKind: "kernel", available: true }, { providerKind: "codex", available: true },
+        { providerKind: "antigravity", available: false }, { providerKind: "pi", available: false },
+      ] } })
+      : new Response(null, { status: 503 }));
+  });
+  await show();
+  fireEvent.click(screen.getByRole("button", { name: "Inspect Build Worker" }));
+  await waitFor(() => expect(screen.getByText("Codex").parentElement).not.toHaveAttribute("aria-disabled"));
+  expect(screen.getByText("Antigravity").parentElement).toHaveAttribute("aria-disabled", "true");
+  expect(screen.getByText("Pi").parentElement).toHaveAttribute("aria-disabled", "true");
+});
+
 it("keeps inspection across topology/list and changes execution selection only when opening", async () => {
   await show();
   fireEvent.click(screen.getByRole("button", { name: "Inspect Build Worker" }));

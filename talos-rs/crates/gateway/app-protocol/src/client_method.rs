@@ -7,6 +7,8 @@ use crate::errors::AppServerErrorBody;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 pub enum ClientMethod {
+    #[serde(rename = "agentProvider/list")]
+    AgentProviderList,
     #[serde(rename = "agent/list")]
     AgentList,
     #[serde(rename = "agent/read")]
@@ -262,6 +264,7 @@ pub enum ClientMethod {
 impl ClientMethod {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::AgentProviderList => "agentProvider/list",
             Self::AgentList => "agent/list",
             Self::AgentRead => "agent/read",
             Self::AgentCreate => "agent/create",
@@ -403,6 +406,7 @@ impl FromStr for ClientMethod {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
+            "agentProvider/list" => Ok(Self::AgentProviderList),
             "agent/list" => Ok(Self::AgentList),
             "agent/read" => Ok(Self::AgentRead),
             "agent/create" => Ok(Self::AgentCreate),

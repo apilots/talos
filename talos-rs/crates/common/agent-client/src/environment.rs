@@ -125,6 +125,17 @@ impl WorkerEnvironment for AgentEnvironmentClient {
         self.history_state(session)
     }
     environment_method!(
+        list_agent_providers,
+        agent_protocol::AgentProviderListParams,
+        talos_types::AgentProviderListResponse,
+        ListAgentProvidersRequest,
+        ListAgentProviders,
+        list_agent_providers_response,
+        Value,
+        encode_list_agent_providers_params,
+        decode_list_agent_providers_result
+    );
+    environment_method!(
         list_agent_definitions,
         agent_protocol::AgentDefinitionListParams,
         agent_protocol::AgentDefinitionListResult,

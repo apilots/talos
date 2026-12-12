@@ -10,13 +10,13 @@ use talos_config::{
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_types::{AgentDefinitionInfo, AgentProviderKind};
 
-type ProviderConfigPrepare =
+pub(crate) type ProviderConfigPrepare =
     dyn Fn(&talos_config::Config, &AgentDefinition) -> TalosResult<ConfigReloadPlan> + Send + Sync;
 
 #[derive(Clone)]
 pub(crate) struct AgentRuntime {
     pub(crate) agent_id: String,
-    pub(crate) harness: Arc<dyn AgentHarness>,
+    pub(crate) harness: Option<Arc<dyn AgentHarness>>,
     pub(crate) definition: Arc<RwLock<AgentDefinition>>,
     pub(crate) admission_gate: Arc<tokio::sync::RwLock<bool>>,
     pub(crate) prepare_config: Arc<ProviderConfigPrepare>,
@@ -56,6 +56,9 @@ impl AgentDefinitions {
 
     pub(crate) fn harnesses(&self) -> Vec<(String, Arc<dyn AgentHarness>)> {
         routes(&self.definitions.read().expect("Worker definitions lock"))
+            .into_iter()
+            .filter_map(|(id, harness)| harness.map(|harness| (id, harness)))
+            .collect()
     }
 
     fn definition_observations(&self) -> Vec<AgentDefinitionObservation> {
@@ -71,7 +74,8 @@ impl AgentDefinitions {
                     conversation_session_id: definition.conversation_session_id.clone(),
                     name: definition.name.clone(),
                     enabled: definition.enabled,
-                    provider_kind: provider_kind(&definition),
+                    provider_kind: definition.provider_kind(),
+                    provider_available: runtime.harness.is_some(),
                     definition_revision: definition.revision,
                 }
             })
@@ -94,7 +98,7 @@ impl AgentDefinitions {
 
     #[cfg(test)]
     fn harness(&self, id: &str) -> Option<Arc<dyn AgentHarness>> {
-        self.runtime(id).map(|runtime| runtime.harness)
+        self.runtime(id).and_then(|runtime| runtime.harness)
     }
 
     pub(crate) fn workspace(
@@ -255,6 +259,12 @@ impl AgentDefinitions {
                 ));
             }
             validate_fields(&params.name)?;
+            if !provider_available(params.provider_kind) {
+                return Err(TalosError::new(
+                    ErrorCode::ProviderUnavailable,
+                    "Agent Provider is unavailable on this Worker.",
+                ));
+            }
             let _publication = self.factory.plugin_manager.begin_publication().await;
             let store = self.definition_store();
             let previous = store.load_agent_definitions_raw()?;
@@ -280,6 +290,15 @@ impl AgentDefinitions {
                 conversation_session_id: Some(uuid::Uuid::new_v4().to_string()),
                 provider: match params.provider_kind {
                     AgentProviderKind::Kernel => None,
+                    AgentProviderKind::Codex => Some(AgentProviderConfig::Codex {
+                        launch: Default::default(),
+                    }),
+                    AgentProviderKind::Antigravity => Some(AgentProviderConfig::Antigravity {
+                        launch: Default::default(),
+                    }),
+                    AgentProviderKind::Pi => Some(AgentProviderConfig::Pi {
+                        launch: Default::default(),
+                    }),
                 },
             };
             next.push(definition);
@@ -395,16 +414,15 @@ impl AgentDefinitions {
             drop(admission);
             drop(publication);
             // Provider resources close after the durable removal. Canonical history and files stay intact.
-            removed
-                .harness
-                .shutdown(std::time::Duration::from_secs(5))
-                .await?;
+            if let Some(harness) = removed.harness {
+                harness.shutdown(std::time::Duration::from_secs(5)).await?;
+            }
             Ok(())
         })
     }
 }
 
-fn routes(runtimes: &[AgentRuntime]) -> Vec<(String, Arc<dyn AgentHarness>)> {
+fn routes(runtimes: &[AgentRuntime]) -> Vec<(String, Option<Arc<dyn AgentHarness>>)> {
     let mut routes = runtimes
         .iter()
         .map(|runtime| {
@@ -415,10 +433,7 @@ fn routes(runtimes: &[AgentRuntime]) -> Vec<(String, Arc<dyn AgentHarness>)> {
                 .enabled;
             (
                 disabled,
-                (
-                    runtime.agent_id.clone(),
-                    runtime.harness.clone() as Arc<dyn AgentHarness>,
-                ),
+                (runtime.agent_id.clone(), runtime.harness.clone()),
             )
         })
         .collect::<Vec<_>>();
@@ -429,9 +444,12 @@ fn routes(runtimes: &[AgentRuntime]) -> Vec<(String, Arc<dyn AgentHarness>)> {
 pub(crate) fn info(definition: &AgentDefinition) -> AgentDefinitionInfo {
     definition.info()
 }
-fn provider_kind(definition: &AgentDefinition) -> AgentProviderKind {
-    match definition.provider {
-        AgentProviderConfig::Kernel { .. } => AgentProviderKind::Kernel,
+pub(crate) fn provider_available(provider_kind: AgentProviderKind) -> bool {
+    match provider_kind {
+        AgentProviderKind::Kernel => true,
+        AgentProviderKind::Codex => cfg!(feature = "acp-codex"),
+        AgentProviderKind::Antigravity => cfg!(feature = "acp-antigravity"),
+        AgentProviderKind::Pi => cfg!(feature = "acp-pi"),
     }
 }
 fn is_system_agent(id: &str) -> bool {

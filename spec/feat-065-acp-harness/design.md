@@ -1,8 +1,8 @@
 # Third-party Agent Providers through ACP
 
-Status: in progress. The execution foundation passed isolated acceptance. The
-shared SDK-backed Provider and canonical event mappings are in integration
-verification. See the local implementation plan for current evidence.
+Status: in progress. The execution foundation and shared SDK-backed execution
+passed isolated acceptance. Vendor assembly, optional builds and management
+integration are under verification. See the local implementation plan for evidence.
 
 ## Outcome and deployment
 
@@ -207,6 +207,19 @@ reported through existing Worker management contracts; creation/use of an omitte
 Provider returns a typed unavailable result. No Kernel fallback, replacement Agent
 or silent YAML rewrite. A Server without local ACP still routes remote Agent calls
 using the owning Worker's capabilities. No new build-control RPC or UI interaction.
+
+Provider availability queries belong to Agent management. Resolve the public
+Computer identity and ownership first, retain embedded configuration-management
+authorization, and call the existing Coordinator/Worker management port. This
+does not relax the Personal product-content boundary or its Relay requirement.
+The existing definition observation carries the Worker's Provider availability
+fact independently of the definition's enabled flag. The directory overlays that
+observation with current node publication; it does not fan out capability RPCs
+on every list request or introduce another Provider registry.
+
+The earlier Kernel-only storage constraint was valid for the first delivery.
+Expand it with a forward migration for ACP identifiers and the observation fact;
+preserve applied migration checksums, existing metadata and historical definitions.
 
 ## SDK, lifecycle and persistence
 

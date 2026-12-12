@@ -8,33 +8,43 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 
 #[derive(Clone, Default)]
 pub struct AgentRouter {
-    routes: Arc<RwLock<HashMap<String, Arc<dyn AgentHarness>>>>,
+    routes: Arc<RwLock<HashMap<String, Option<Arc<dyn AgentHarness>>>>>,
 }
 
 impl AgentRouter {
     pub fn new(harnesses: Vec<(String, Arc<dyn AgentHarness>)>) -> Self {
         Self {
-            routes: Arc::new(RwLock::new(harnesses.into_iter().collect())),
+            routes: Arc::new(RwLock::new(
+                harnesses
+                    .into_iter()
+                    .map(|(id, harness)| (id, Some(harness)))
+                    .collect(),
+            )),
         }
     }
 
     /// Publish callable routes without replacing active Harness instances.
-    pub fn replace(&self, harnesses: Vec<(String, Arc<dyn AgentHarness>)>) {
+    pub fn replace(&self, harnesses: Vec<(String, Option<Arc<dyn AgentHarness>>)>) {
         *self.routes.write().expect("Agent routes lock poisoned") = harnesses.into_iter().collect();
     }
 
     pub fn harness(&self, agent_id: &str) -> TalosResult<Arc<dyn AgentHarness>> {
-        self.routes
+        match self
+            .routes
             .read()
             .expect("Agent routes lock poisoned")
             .get(agent_id)
-            .cloned()
-            .ok_or_else(|| {
-                TalosError::new(
-                    ErrorCode::ResourceNotFound,
-                    "Agent Harness is not registered",
-                )
-            })
+        {
+            Some(Some(harness)) => Ok(harness.clone()),
+            Some(None) => Err(TalosError::new(
+                ErrorCode::ProviderUnavailable,
+                "Agent Provider is unavailable on this Worker",
+            )),
+            None => Err(TalosError::new(
+                ErrorCode::ResourceNotFound,
+                "Agent Harness is not registered",
+            )),
+        }
     }
 
     /// A completed shutdown must not remove a newly published replacement.
@@ -42,6 +52,7 @@ impl AgentRouter {
         let mut routes = self.routes.write().expect("Agent routes lock poisoned");
         if routes
             .get(agent_id)
+            .and_then(Option::as_ref)
             .is_some_and(|current| Arc::ptr_eq(current, harness))
         {
             routes.remove(agent_id);

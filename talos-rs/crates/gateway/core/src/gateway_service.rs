@@ -17,6 +17,7 @@ pub use crate::ServiceGateway;
 mod forwarding;
 
 gateway_implementation! {
+    list_agent_providers(GetNodeRequest) -> AgentProviderListResponse;
     list_agents(AgentListRequest) -> AgentListResponse;
     read_agent(AgentReadRequest) -> PersonalAgentInfo;
     create_agent(AgentCreateRequest) -> PersonalAgentInfo;

@@ -47,6 +47,9 @@ members = [
     "crates/action/windows-sandbox",
     # Agent execution
     "crates/agent/provider-acp",
+    "crates/agent/provider-codex",
+    "crates/agent/provider-antigravity",
+    "crates/agent/provider-pi",
     "crates/agent/store",
     "crates/agent/kernel",
     "crates/agent/provider-kernel",
@@ -188,6 +191,9 @@ agent-protocol = { path = "crates/common/agent-protocol" }
 talos-agent = { path = "crates/agent/harness" }
 talos-agent-store = { path = "crates/agent/store" }
 talos-agent-provider-acp = { path = "crates/agent/provider-acp" }
+talos-agent-provider-codex = { path = "crates/agent/provider-codex" }
+talos-agent-provider-antigravity = { path = "crates/agent/provider-antigravity" }
+talos-agent-provider-pi = { path = "crates/agent/provider-pi" }
 talos-run-control = { path = "crates/common/run-control" }
 talos-store = { path = "crates/orchestration/store", default-features = false }
 talos-service = { path = "crates/orchestration/service", default-features = false }

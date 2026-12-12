@@ -11,6 +11,10 @@ default = ["relay-client"]
 server = ["dep:talos-control-plane", "dep:talos-worker-runtime", "dep:talos-channel", "dep:axum-ws", "dep:axum-server", "talos-service/control-plane"]
 relay = ["server", "dep:talos-relay-server"]
 relay-client = ["dep:tower", "dep:tungstenite"]
+acp = ["acp-codex", "acp-antigravity", "acp-pi"]
+acp-codex = ["talos-worker/acp-codex"]
+acp-antigravity = ["talos-worker/acp-antigravity"]
+acp-pi = ["talos-worker/acp-pi"]
 
 [dependencies]
 tower = { version = "0.4", features = ["util"], optional = true }

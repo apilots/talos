@@ -290,6 +290,27 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
             .unwrap()
     );
     verify_memory_and_skills(&context, [&*environment, &direct, &*outbound]).await;
+    let providers = environment
+        .list_agent_providers(context.clone(), Default::default())
+        .await
+        .unwrap();
+    assert!(providers.data.iter().any(|provider| provider.provider_kind
+        == talos_types::AgentProviderKind::Kernel
+        && provider.available));
+    assert_eq!(
+        direct
+            .list_agent_providers(context.clone(), Default::default())
+            .await
+            .unwrap(),
+        providers
+    );
+    assert_eq!(
+        outbound
+            .list_agent_providers(context.clone(), Default::default())
+            .await
+            .unwrap(),
+        providers
+    );
     let catalog = environment.list_models(context.clone()).await.unwrap();
     assert_eq!(direct.list_models(context.clone()).await.unwrap(), catalog);
     assert_eq!(

@@ -2,6 +2,9 @@
 use talos_types::AgentProviderKind;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AgentProviderListParams {}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AgentDefinitionListParams {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
