@@ -1,14 +1,18 @@
 # Third-party Agent Providers through ACP
 
-Status: implemented for isolated acceptance. SDK simulation and real adapter
-compatibility are separate gates. Deployment requires a V2-capable adapter.
+Status: the shared Provider runs V2 and supports SDK-negotiated V1 for
+Antigravity and Pi. The real Agy probe verified negotiation only. Pi completed
+V1 Turns through the community adapter with both a loopback stub and DeepSeek Flash. Codex and
+Claude Code have completed V2 Turns.
 
 ## Outcome and deployment
 
-Run Codex, Antigravity and Pi through one ACP Provider wrapping the ACP V2 Rust
-SDK. Reuse Personal Agent management, immutable Provider binding, fixed Sessions,
-model selection, Workspace documents, history and Library. Accounts are already
-logged in. Do not introduce another Agent product or execution framework.
+Use one ACP Provider built on the official Rust SDK. Prefer V2. Allow V1 only
+for the Antigravity and Pi launch profiles when the SDK negotiates it.
+Users define Agents in the Agents view. Each definition binds an Agent
+Provider at creation. Reuse existing model selection, Workspace documents,
+history and Library. Accounts are already signed in. Invoking an Agent by
+mention from another conversation is outside this change.
 
 Third-party Agent hosting is supported only on personal-computer Workers. Cloud
 Server and cloud Worker builds do not enable ACP execution. Server may manage and
@@ -34,7 +38,7 @@ flowchart TB
     Harness --> Provider[AgentProvider / AgentSession]
     Provider --> Kernel[Kernel Provider]
     Provider --> ACP[Shared ACP Provider]
-    ACP --> SDK[ACP V2 Rust SDK]
+    ACP --> SDK[Official ACP Rust SDK]
 ```
 
 | Module | Responsibility |
@@ -84,6 +88,7 @@ talos-rs/crates/
     provider-codex/
     provider-antigravity/
     provider-pi/
+    provider-claude/
   orchestration/
     service/                   # Server/product use cases
     coordinator/
@@ -136,7 +141,8 @@ only to preserve old imports.
 ```text
 agent/provider-acp/src/
   lib.rs                  # AcpProvider and construction parameters
-  connection.rs           # SDK connection/process ownership
+  connection.rs           # SDK negotiation, process ownership and Session routing
+  v1.rs                   # V1 client, typed field conversion and prompt completion
   session.rs              # existing AgentSession SPI and native bindings
   configuration.rs        # native models/options/capabilities
   input.rs                # trusted context and rich input mapping
@@ -146,7 +152,7 @@ agent/provider-acp/src/
   native.rs               # explicit replay and fork
   work.rs                 # task and terminal snapshots, targeted cancellation
   account.rs              # declared authentication and quota facts
-agent/provider-{codex,antigravity,pi}/src/lib.rs
+agent/provider-{codex,antigravity,pi,claude}/src/lib.rs
                           # construction and actual vendor differences
 ```
 
@@ -158,6 +164,7 @@ implements the existing SPI once. Illustrative signatures, not a new SPI:
 pub struct AcpProvider { /* private SDK/session state */ }
 impl AcpProvider {
     pub fn new(params: AcpProviderParams) -> AgentResult<Self>;
+    pub fn with_v1_fallback(params: AcpProviderParams) -> AgentResult<Self>;
 }
 impl AgentProvider for AcpProvider {
     type Session = AcpSession;
@@ -185,6 +192,30 @@ Harness with its execution store. Publish the prepared instance into the existin
 Router. Do not add a second factory framework or another Agent index. Running a
 Turn only looks up that instance; it does not reread YAML or select a Provider.
 
+### Entrypoints
+
+- Antigravity uses Google's built-in [`agy acp`](https://antigravity.google/docs/cli/acp/).
+- Codex uses [`codex-acp`](https://github.com/agentclientprotocol/codex-acp),
+  maintained under the ACP project and backed by the Codex App Server.
+- Claude Code uses [`claude-agent-acp`](https://github.com/agentclientprotocol/claude-agent-acp)
+  maintained by the ACP project. The definition, wire ID and feature use
+  `claude`, protobuf value 5 and `acp-claude`. The launcher only supplies a
+  default executable. Credentials, upstream model routing and CLI configuration
+  remain outside Talos. The isolated DeepSeek check is not a product default.
+- Pi's [native RPC](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md)
+  runs behind the [community adapter](https://github.com/svkozak/pi-acp)
+  listed in the [ACP registry](https://github.com/agentclientprotocol/registry/blob/main/pi-acp/agent.json).
+  The default command `pi-acp` requires `pi` on PATH. Version 0.0.36 advertises
+  no pre-session options. Let Pi choose the first model, then use the live
+  `model` and `thought_level` selectors from `configOptions`. A saved empty
+  model ID may inherit the current model from the same Provider.
+  Pi manages its settings, credentials and sessions. Switching the model left
+  the isolated Pi 1.10.0 settings file unchanged. The adapter stores its own
+  session map. [Pi tools](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md)
+  inherit process permissions. The working directory does not confine them.
+  An isolated write ran without an ACP permission request. Talos can handle
+  approval requests only when an adapter actually issues them.
+
 ## Optional compilation and availability
 
 ACP execution is opt-in at Cargo build time. The Worker library has optional
@@ -193,10 +224,11 @@ alone depends on the ACP SDK. Illustrative Worker features:
 
 ```toml
 [features]
-acp = ["acp-codex", "acp-antigravity", "acp-pi"]
-acp-codex = ["dep:talos-agent-provider-codex"]
-acp-antigravity = ["dep:talos-agent-provider-antigravity"]
-acp-pi = ["dep:talos-agent-provider-pi"]
+acp = ["acp-codex", "acp-antigravity", "acp-pi", "acp-claude"]
+acp-codex = ["dep:talos-agent-provider-acp", "dep:talos-agent-provider-codex"]
+acp-antigravity = ["dep:talos-agent-provider-acp", "dep:talos-agent-provider-antigravity"]
+acp-pi = ["dep:talos-agent-provider-acp", "dep:talos-agent-provider-pi"]
+acp-claude = ["dep:talos-agent-provider-acp", "dep:talos-agent-provider-claude"]
 # Corresponding dependencies are optional; ACP is absent from default features.
 ```
 
@@ -228,14 +260,22 @@ preserve applied migration checksums, existing metadata and historical definitio
 
 ## SDK, lifecycle and persistence
 
-Use the V2 API of `agent-client-protocol` 5.9.0 with the locked schema
-1.25.0. The SDK marks this API as preview (`unstable_protocol_v2`). Protocol negotiation, compatibility, framing and process
-communication belong to the SDK, not to Talos version branches or fallback code.
-Map SDK failures through existing typed errors; do not infer support from version
-strings. Model discovery must not silently send a prompt or start a conversation.
+Use `agent-client-protocol` 5.9.0 with schema 1.25.0. V2 is a preview API.
+`Client.v2()` reports `LowerVersion` without activating a V1 client. For
+Antigravity and Pi, register V2 and V1 implementations with the SDK's
+[`Client.protocol_connector()`](https://github.com/agentclientprotocol/rust-sdk/blob/ba6ead7e57b622fa7bc8ceb07c9c7a93dec3ddd0/src/agent-client-protocol/src/role/acp.rs#L77-L151).
+The SDK owns negotiation, reconnection and framing. Only a valid V1 selection
+permits fallback. Never retry a prompt, authentication error or invalid V2
+response on another protocol.
 
-One question is one Turn; a Personal Agent's subsequent input uses its fixed
-Session. Harness passes existing Session/Turn context, input, events and scoped
+The shared Provider maps the selected client's actual operations to the existing
+Session API. V1 returns a stop reason from the prompt. V2 acknowledges a user
+message ID and reports completion separately. Keep these differences local to
+the Provider. Expose only supported capabilities. Model discovery must not send
+a prompt or start a conversation.
+
+One question is one Turn. Direct messages to a user-defined Agent reuse its
+fixed Session. Harness passes existing Session/Turn context, input, events and scoped
 control. Provider creates/resumes the native Session, calls SDK operations and
 maps their output. Required admission persistence precedes execution startup.
 Keep the admission/events/settlement contract intact.
@@ -270,20 +310,32 @@ must not fabricate canonical Talos provenance.
 - `agentProvider/list` and `GET /v1/computers/:node_id/agent-providers` expose
   Providers compiled into the selected Worker. This check does not run executables
   or certify installation, negotiation, account status or model availability.
-- `model/list` scopes discovery to a Computer and Agent, optionally a Session.
-  A live native option set takes precedence over SDK discovery. The client uses
+- `model/list` scopes discovery to a Computer and Agent. Worker resolves the
+  definition's conversation Session. Live options take precedence over SDK
+  discovery. Without advertised `session/options`, use the native default
+  until Session creation or reattachment returns actual configuration. The client uses
   the same selector for typed choices and switches. `ModelSelection.agentOptions`
   retains opaque IDs and typed values. An empty map requests native defaults.
   No synthetic LLM entry is required. `agentInput` declares supported attachments
   independently. Native Sessions use their advertised settings for permissions.
+- Optional `model/list.agentCapabilities` projects negotiated operations onto
+  the existing model catalog. `dynamicInput` controls steering versus queueing.
+  `backgroundWork`, `accountStatus` and `nativeHistory` gate Session controls.
+  The Worker still checks the requested action and exact work item. A supported
+  operation says nothing about account health or whether work currently exists.
+  The Web client refreshes the Agent catalog after streaming finishes.
 - `session/activity` and `POST /v1/sessions/:session_id/activity` use the existing
   authorized Session route. The action is one of `backgroundWork`, `cancelWork`
   (kind and exact ID), `nativeHistory` or `accountStatus`. The caller cannot
   supply an arbitrary native Session ID. The UI reads private history and account
   facts on demand. Activity previews are bounded and do not replace the journal.
-- Personal Agents retain one fixed Session without a project binding. Fork applies
-  to eligible ordinary Sessions only. It needs the native capability and a verified
-  end-of-Turn cursor. Explicit replay requires an idle Session and does not import
+- Direct conversations in Agents have no project binding. Fork applies to
+  eligible ordinary Sessions only. It needs the native capability and a verified
+  end-of-Turn cursor. V1 and V2 retain the final identified assistant message
+  only after a completed Turn. Explicit replay must advertise a forkable cursor
+  immediately after that message. An anonymous boundary, missing cursor or
+  revoked capability fails without forking at the latest position.
+  Explicit replay requires an idle Session and does not import
   messages into canonical history. Private bindings under `$TALOS_HOME/data/acp`
   contain native coordinates, cwd and anchors. No credentials or transcripts.
 
@@ -293,16 +345,34 @@ Map every existing upper-level operation through its owning API. Extend a shared
 contract only for a concrete missing business operation with a real caller. Reuse
 domain types; no independent native RPC suite or JSON-encoded model selectors.
 
-| Area | Mapping and limits |
-| --- | --- |
-| Models/configuration | One client interaction; normalize discovered options, selected model and applied values in Provider |
-| Sessions | Create, resume, close, clear and native Fork where supported |
-| History/artifacts | Canonical history, explicit native history, authorized resources and shared Library |
-| Input/output | Negotiated file, image and audio input. Ordered chunks, replacements, diffs, embedded text and resource references. No video input or binary output import |
-| Interactions | Native option IDs and single-field text, choice or boolean forms. Unsupported constraints and multi-field forms are rejected |
-| Work/terminals | Observe tools, terminals and child Sessions. Cancel only an advertised, active item. No general host shell API |
-| Usage/account | Reported token usage, authentication and quota meters. Omit private identity, raw diagnostics and inferred subscription information |
-| Auxiliary operations | No explicit compaction, Kernel skill selection or Dream formation through ACP. Reuse Workspace Memory reads. Worker assembly reserves built-in title generation and automatic Memory reflection for Kernel to avoid sending external transcripts to another LLM |
+These are adapter mappings, not guarantees about an installed binary.
+
+| Talos operation | ACP V2 | Negotiated V1 |
+| --- | --- | --- |
+| Model and configuration | Advertised discovery, live updates, typed selects and switches | Same for config options. Legacy mode-only controls are not mapped |
+| Start and settle | Prompt acceptance, matching echo and idle | Stream updates until the prompt result supplies a stop reason. No synthetic acknowledgement |
+| Input and approval | Mid-Turn input, native permission IDs and single-field forms | Native permissions and cancellation. No mid-Turn prompt or form mapping |
+| Recovery | Reattach the binding. A pending approval needs a live responder | Resume when advertised, otherwise load and drain history. Never silently replace a lost Session |
+| Native history and fork | Explicit replay and an exact end-of-Turn cursor for eligible forks | Explicit load and exact fork when both are advertised. Anonymous chunks receive display-only IDs |
+| Tools and work | Tool updates, terminal output, child Sessions and targeted cancellation where advertised | Foreground tool updates and whole-prompt cancellation only |
+| Account and usage | Advertised authentication and quota, reported idle usage | Reported prompt usage and advertised auth status. No quota mapping |
+| Common inputs and output | Negotiated file, image and audio input. Inline Tool images and PDF resources | Same file checks. No video input or standalone binary assistant blocks |
+| Kernel-specific operations | No explicit compaction, Kernel skill selection, automatic titles, reflection or Dream | Same boundary |
+
+Both mappings use the Talos journal, Workspace document and Memory reads,
+authorized resources and Library. A native reference alone is not a Library
+artifact. Foreground Tool output can supply inline PNG, JPEG, WebP or embedded
+PDF bytes. Provider checks the declared MIME type against detected bytes and
+applies file count and byte limits. The active Session's authorized storage
+saves each distinct file once per Turn. Canonical Tool results retain the
+returned file IDs, never inline bytes. Native links and paths confer no read
+access. Neither replay nor background previews import files. After local V1
+failure, the Session drains updates through the outstanding prompt result
+before allowing reuse.
+
+Closing releases the attachment. Clearing removes the local binding
+without claiming deletion of the vendor's history. Native approvals are live
+interactions, not durable Kernel continuations.
 
 For each Provider, record supported, explicitly unsupported and unverified
 separately. Unsupported operations return the existing typed result, never Kernel
