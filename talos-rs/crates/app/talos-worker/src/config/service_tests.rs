@@ -30,17 +30,9 @@ fn test_service() -> ConfigService {
         ..Default::default()
     };
     llm.anthropic.models = vec![talos_config::ProviderModelConfig {
-        reasoning_replay: Default::default(),
-        reasoning_efforts: None,
-        request_parameters: Default::default(),
-        id: "qwen-plus".to_string(),
         name: "Qwen Plus".to_string(),
         context_window: 32_768,
-        reasoning: false,
-        reasoning_effort: Default::default(),
-        speed: Default::default(),
-        input: Vec::new(),
-        cost: Default::default(),
+        ..talos_config::ProviderModelConfig::new("qwen-plus")
     }];
     new_service(Arc::new(InMemoryLlmConfigStore::new(llm)))
 }

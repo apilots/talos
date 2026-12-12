@@ -34,14 +34,7 @@ fn assert_code<T>(result: TalosResult<T>, code: ErrorCode) {
 }
 
 async fn storage() -> Arc<SqliteStorage> {
-    let storage = Arc::new(
-        SqliteStorage::new_with_max_connections(":memory:", 1)
-            .await
-            .unwrap(),
-    );
-    talos_store::migration::run_migrations(storage.pool(), &migrations())
-        .await
-        .unwrap();
+    let storage = talos_store::in_memory_storage().await.unwrap();
     storage
 }
 
@@ -145,29 +138,11 @@ impl HostFixture {
         config.agent.kernel.tools.enable_mcp_tools = false;
         config.automation.dream_memory_maintenance.cron = CRON.into();
         config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
-            id: config.llm.model.clone(),
             name: "Native control fixture".into(),
             context_window: 32768,
-            reasoning: false,
-            reasoning_efforts: None,
-            reasoning_effort: Default::default(),
-            reasoning_replay: Default::default(),
-            request_parameters: Default::default(),
-            speed: Default::default(),
-            input: Vec::new(),
-            cost: Default::default(),
+            ..talos_config::ProviderModelConfig::new(config.llm.model.clone())
         }];
-        let mut persisted = serde_json::to_value(&config).unwrap();
-        persisted["logging"].as_object_mut().unwrap().remove("file");
-        persisted["storage"]
-            .as_object_mut()
-            .unwrap()
-            .remove("connection_string");
-        std::fs::write(
-            config.source_path(),
-            serde_json::to_vec(&persisted).unwrap(),
-        )
-        .unwrap();
+        crate::tests::persist_fixture_config(&config);
         let runtime = crate::build_application_runtime_with_migration_dir(config, &migrations())
             .await
             .unwrap();

@@ -2,25 +2,16 @@
 import {
   act,
   fireEvent,
-  render,
   screen,
   waitFor,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { installTracingDom, cleanupTracingDom } from "./tracing.test-utils";
+import { renderWithQueryClient } from "@/shared/test/query-wrapper";
+import { beforeEach, expect, it, vi } from "vitest";
+import { installTracingDom, trajectory as mocks } from "./tracing.test-utils";
 import { i18n } from "@/shared/i18n/setup";
 import { SessionTracingPanel } from "./components/SessionTracingPanel";
 import { history, identity, request } from "./tracing.fixtures";
 
-const mocks = vi.hoisted(() => ({
-  capabilities: vi.fn(),
-  readTurn: vi.fn(),
-  readRequest: vi.fn(),
-}));
-vi.mock("@/shared/api/client", () => ({
-  getTalosClient: () => ({ trajectory: mocks }),
-}));
 vi.mock("@/features/chat", () => ({
   useConnectionKey: () => "layout-connection",
 }));
@@ -29,15 +20,7 @@ function resize(root: HTMLElement, width: number) {
   act(() => resizeCallbacks.get(root)!(width));
 }
 function mount(savedHistory = history) {
-  render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
-      <SessionTracingPanel sessionId="s" visible history={savedHistory} />
-    </QueryClientProvider>,
-  );
+  renderWithQueryClient(<SessionTracingPanel sessionId="s" visible history={savedHistory} />);
   return screen.getByRole("region", { name: "Execution trace" });
 }
 
@@ -97,9 +80,6 @@ beforeEach(async () => {
     parameters: missing,
     outputs: [],
   });
-});
-afterEach(() => {
-  cleanupTracingDom();
 });
 
 it("uses a 320px container inside a wide viewport and opens narrow details only after a click", async () => {

@@ -1,5 +1,24 @@
 use super::*;
 
+fn bash_invocation() -> (tempfile::TempDir, ToolContext) {
+    let workspace = tempfile::tempdir().unwrap();
+    let config = talos_config::AgentKernelConfig {
+        workspace_dir: workspace.path().to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    let mut context = crate::test_support::full_access_process_context(
+        ToolContext::new_with_kernel_config(
+            "test-session",
+            "test-user",
+            Some(std::sync::Arc::new(config)),
+        )
+        .with_turn_id("test-turn")
+        .with_project_root(std::env::current_dir().expect("cwd should exist")),
+    );
+    context.bind_current_call_id("test-bash-call");
+    (workspace, context)
+}
+
 #[tokio::test]
 async fn insufficient_result_budget_is_rejected_before_starting_the_command() {
     let workspace = tempfile::tempdir().unwrap();
@@ -97,21 +116,7 @@ fn validate_input_rejects_missing_command() {
 #[tokio::test]
 async fn execute_payload_uses_truncated_output_chunk_for_typed_result() {
     let tool = BashTool;
-    let workspace = tempfile::tempdir().unwrap();
-    let config = talos_config::AgentKernelConfig {
-        workspace_dir: workspace.path().to_string_lossy().into_owned(),
-        ..Default::default()
-    };
-    let mut context = crate::test_support::full_access_process_context(
-        ToolContext::new_with_kernel_config(
-            "test-session",
-            "test-user",
-            Some(std::sync::Arc::new(config)),
-        )
-        .with_turn_id("test-turn")
-        .with_project_root(std::env::current_dir().expect("cwd should exist")),
-    );
-    context.bind_current_call_id("test-bash-call");
+    let (_workspace, context) = bash_invocation();
     let payload = tool
         .execute_payload(
             serde_json::json!({
@@ -149,21 +154,7 @@ async fn execute_payload_uses_truncated_output_chunk_for_typed_result() {
 #[tokio::test]
 async fn execute_payload_returns_timeout_without_running_session() {
     let tool = BashTool;
-    let workspace = tempfile::tempdir().unwrap();
-    let config = talos_config::AgentKernelConfig {
-        workspace_dir: workspace.path().to_string_lossy().into_owned(),
-        ..Default::default()
-    };
-    let mut context = crate::test_support::full_access_process_context(
-        ToolContext::new_with_kernel_config(
-            "test-session",
-            "test-user",
-            Some(std::sync::Arc::new(config)),
-        )
-        .with_turn_id("test-turn")
-        .with_project_root(std::env::current_dir().expect("cwd should exist")),
-    );
-    context.bind_current_call_id("test-bash-call");
+    let (_workspace, context) = bash_invocation();
     let payload = tool
         .execute_payload(
             serde_json::json!({
@@ -197,21 +188,7 @@ async fn execute_payload_returns_timeout_without_running_session() {
 #[tokio::test]
 async fn execute_payload_marks_non_zero_exit_as_failure_and_preserves_bash_output() {
     let tool = BashTool;
-    let workspace = tempfile::tempdir().unwrap();
-    let config = talos_config::AgentKernelConfig {
-        workspace_dir: workspace.path().to_string_lossy().into_owned(),
-        ..Default::default()
-    };
-    let mut context = crate::test_support::full_access_process_context(
-        ToolContext::new_with_kernel_config(
-            "test-session",
-            "test-user",
-            Some(std::sync::Arc::new(config)),
-        )
-        .with_turn_id("test-turn")
-        .with_project_root(std::env::current_dir().expect("cwd should exist")),
-    );
-    context.bind_current_call_id("test-bash-call");
+    let (_workspace, context) = bash_invocation();
     let payload = tool
         .execute_payload(
             serde_json::json!({

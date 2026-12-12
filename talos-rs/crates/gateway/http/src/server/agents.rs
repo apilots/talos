@@ -1,7 +1,6 @@
 //! Server-coordinated Agent management preserves authoritative public identities.
 use super::{
-    access::shared_actor,
-    errors::{api_success, ApiError, JsonResponse},
+    errors::{ApiError, JsonResponse},
     state::HttpApiState,
 };
 use axum::{
@@ -14,23 +13,15 @@ use std::sync::Arc;
 use talos_auth::RequestIdentity;
 use talos_types::*;
 
+gateway_http_handlers! {
+    query pub(super) list => list_agents;
+    json pub(super) create => create_agent;
+}
+
 pub(super) fn routes() -> axum::Router<Arc<HttpApiState>> {
     axum::Router::new()
         .route("/v1/agents", get(list).post(create))
         .route("/v1/agents/:agent_id", get(read).put(update).delete(delete))
-}
-
-async fn list(
-    State(state): State<Arc<HttpApiState>>,
-    Extension(identity): Extension<RequestIdentity>,
-    Query(request): Query<AgentListRequest>,
-) -> Result<JsonResponse<AgentListResponse>, ApiError> {
-    state
-        .gateway
-        .list_agents(&shared_actor(&identity), request)
-        .await
-        .map(api_success)
-        .map_err(ApiError::from_talos_error)
 }
 
 #[derive(Deserialize)]
@@ -40,7 +31,7 @@ struct ReadQuery {
 }
 async fn read(
     State(state): State<Arc<HttpApiState>>,
-    Extension(identity): Extension<RequestIdentity>,
+    actor: Extension<RequestIdentity>,
     Path(agent_id): Path<String>,
     Query(query): Query<ReadQuery>,
 ) -> Result<JsonResponse<PersonalAgentInfo>, ApiError> {
@@ -50,52 +41,25 @@ async fn read(
             agent_id,
         },
     };
-    state
-        .gateway
-        .read_agent(&shared_actor(&identity), request)
-        .await
-        .map(api_success)
-        .map_err(ApiError::from_talos_error)
-}
-async fn create(
-    State(state): State<Arc<HttpApiState>>,
-    Extension(identity): Extension<RequestIdentity>,
-    Json(request): Json<AgentCreateRequest>,
-) -> Result<JsonResponse<PersonalAgentInfo>, ApiError> {
-    state
-        .gateway
-        .create_agent(&shared_actor(&identity), request)
-        .await
-        .map(api_success)
-        .map_err(ApiError::from_talos_error)
+    gateway_http_handler!(@respond state, actor, read_agent, request)
 }
 async fn update(
     State(state): State<Arc<HttpApiState>>,
-    Extension(identity): Extension<RequestIdentity>,
+    actor: Extension<RequestIdentity>,
     Path(agent_id): Path<String>,
     Json(request): Json<AgentUpdateRequest>,
 ) -> Result<JsonResponse<PersonalAgentInfo>, ApiError> {
     require_path(&agent_id, &request.agent_ref)?;
-    state
-        .gateway
-        .update_agent(&shared_actor(&identity), request)
-        .await
-        .map(api_success)
-        .map_err(ApiError::from_talos_error)
+    gateway_http_handler!(@respond state, actor, update_agent, request)
 }
 async fn delete(
     State(state): State<Arc<HttpApiState>>,
-    Extension(identity): Extension<RequestIdentity>,
+    actor: Extension<RequestIdentity>,
     Path(agent_id): Path<String>,
     Json(request): Json<AgentDeleteRequest>,
 ) -> Result<JsonResponse<AgentDeleteResponse>, ApiError> {
     require_path(&agent_id, &request.agent_ref)?;
-    state
-        .gateway
-        .delete_agent(&shared_actor(&identity), request)
-        .await
-        .map(api_success)
-        .map_err(ApiError::from_talos_error)
+    gateway_http_handler!(@respond state, actor, delete_agent, request)
 }
 fn require_path(agent_id: &str, target: &AgentRef) -> Result<(), ApiError> {
     if target.agent_id != agent_id {

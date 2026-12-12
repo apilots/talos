@@ -119,11 +119,14 @@ impl TalosService {
                     .await?;
                 _admission = admission;
                 let saved = self.sessions.build_agent_session_context(&session).await?;
-                let context = WorkerEnvironmentContext {
+                // Validate the saved Workspace even when a checkout overrides its root.
+                let mut context = WorkerEnvironmentContext {
                     user_id: saved.workspace.user_id,
-                    username: actor.username.clone(),
+                    username: None,
                     workspace_id: Some(saved.workspace.workspace_id),
                 };
+                let workspace = environment.workspace_info(context.clone()).await?;
+                context.username = actor.username.clone();
                 let path = std::path::PathBuf::from(path);
                 let binding = if path.is_absolute() {
                     self.sessions.worker_worktree_snapshot(&session).await?
@@ -139,7 +142,7 @@ impl TalosService {
                 } else {
                     SessionPreviewScope::Relative(binding)
                 };
-                let root = directory.unwrap_or(saved.workspace.root);
+                let root = directory.unwrap_or_else(|| workspace.user_workspace_dir.into());
                 let resource = environment
                     .preview_resource(
                         context.clone(),

@@ -27,9 +27,7 @@ async fn fixture_with_worker() -> (
     Arc<talos_store::execution::WorkerExecutionStore>,
 ) {
     let (service, store, journal) = test_application_with_worker(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
+        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )
@@ -247,7 +245,7 @@ async fn normal_end(
 ) -> CanonicalAgentEvent {
     let event = CanonicalAgentEvent {
         identity,
-        sequence: commit.events.last().unwrap().sequence + 1,
+        sequence: commit.events.last().unwrap().event.sequence + 1,
         occurred_at: chrono::Utc::now().timestamp(),
         payload: CanonicalAgentEventPayload::TurnCompleted(AgentTurnCompleted {
             stop_reason: talos_agent_api::AgentStopReason::EndTurn,
@@ -631,7 +629,7 @@ async fn committed_user_steer_retains_bound_definition_management() {
             crate::test_support::canonical_user_admission(
                 identity.clone(),
                 message,
-                commit.events.last().unwrap().sequence + 1,
+                commit.events.last().unwrap().event.sequence + 1,
                 false,
             ),
         ))

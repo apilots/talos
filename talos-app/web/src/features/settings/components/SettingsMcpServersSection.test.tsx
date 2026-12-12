@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
 import "@testing-library/jest-dom/vitest";
 import "@/shared/i18n/setup";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Plugin } from "@talos/sdk-browser";
-import type { PropsWithChildren } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SettingsMcpServersSection } from "./SettingsMcpServersSection";
@@ -27,20 +26,6 @@ vi.mock("@/features/plugins/api", () => ({
   listManagedMcpPlugins: apiMocks.listManagedMcpPlugins,
   uninstallPlugin: apiMocks.uninstallPlugin,
 }));
-
-function createWrapper() {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: false,
-      },
-    },
-  });
-
-  return function Wrapper({ children }: PropsWithChildren) {
-    return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
-  };
-}
 
 function mcpPlugin(enabled: boolean): Plugin {
   return {
@@ -97,7 +82,7 @@ describe("SettingsMcpServersSection", () => {
     const plugin = mcpPlugin(true); plugin.id = "plugin_db03ad38c5bfbfed8f9bdd34";
     if (plugin.definition.kind === "mcp_server") plugin.definition.plugin.server.display_name = "Browser";
     apiMocks.listManagedMcpPlugins.mockResolvedValue({ plugins: [plugin], warnings: [] });
-    render(<SettingsMcpServersSection />, { wrapper: createWrapper() });
+    render(<SettingsMcpServersSection />, { wrapper: createQueryWrapper() });
     await screen.findByText("Browser");
     expect(screen.queryByRole("button", { name: "Uninstall" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open MCP plugin" })).not.toBeInTheDocument();
@@ -115,7 +100,7 @@ describe("SettingsMcpServersSection", () => {
       nextCursor: null,
     });
 
-    render(<SettingsMcpServersSection />, { wrapper: createWrapper() });
+    render(<SettingsMcpServersSection />, { wrapper: createQueryWrapper() });
 
     await waitFor(() => {
       expect(screen.getByText("Playwright MCP")).toBeInTheDocument();
@@ -131,7 +116,7 @@ describe("SettingsMcpServersSection", () => {
       warnings: [],
     });
 
-    render(<SettingsMcpServersSection />, { wrapper: createWrapper() });
+    render(<SettingsMcpServersSection />, { wrapper: createQueryWrapper() });
 
     await waitFor(() => {
       expect(screen.getByText("No MCP server plugins are installed.")).toBeInTheDocument();
@@ -152,7 +137,7 @@ describe("SettingsMcpServersSection", () => {
       warnings: [],
     });
 
-    render(<SettingsMcpServersSection />, { wrapper: createWrapper() });
+    render(<SettingsMcpServersSection />, { wrapper: createQueryWrapper() });
 
     await waitFor(() => {
       expect(screen.getByText("Playwright MCP")).toBeInTheDocument();
@@ -174,7 +159,7 @@ describe("SettingsMcpServersSection", () => {
     });
     apiMocks.disablePlugin.mockResolvedValue({ plugin: mcpPlugin(false) });
 
-    render(<SettingsMcpServersSection />, { wrapper: createWrapper() });
+    render(<SettingsMcpServersSection />, { wrapper: createQueryWrapper() });
 
     await waitFor(() => {
       expect(screen.getByText("Playwright MCP")).toBeInTheDocument();

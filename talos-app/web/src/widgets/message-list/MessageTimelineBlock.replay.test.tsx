@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "@/shared/i18n/setup";
-import { MessageList } from "@/widgets/message-list/MessageList";
+import { singleTimelineView } from "./fixtures/timeline";
 
 describe("MessageTimelineBlock replay", () => {
   afterEach(() => {
@@ -37,39 +37,17 @@ describe("MessageTimelineBlock replay", () => {
       startedAtMs: 10,
     };
     const { container, rerender } = render(
-      <MessageList
-        blocks={[
-          {
-            id: "timeline-session-1-message-1",
-            kind: "timeline",
-            live: true,
-            items: [processItem, responseItem],
-          },
-        ]}
-        emptyDetail=""
-        emptyTitle=""
-      />,
+      singleTimelineView("timeline-session-1-message-1", true, [processItem, responseItem]),
     );
 
     const unknownItem = container.querySelector('[data-timeline-item-key="timeline-session-1-message-1:answer-1"]');
     expect(unknownItem?.getAttribute("data-timeline-role")).toBe("commentary");
 
     rerender(
-      <MessageList
-        blocks={[
-          {
-            id: "timeline-session-1-message-1",
-            kind: "timeline",
-            live: true,
-            items: [
-              processItem,
-              { ...responseItem, phase: "final_answer", replayFinalAnswer: true, status: "running" },
-            ],
-          },
-        ]}
-        emptyDetail=""
-        emptyTitle=""
-      />,
+      singleTimelineView("timeline-session-1-message-1", true, [
+        processItem,
+        { ...responseItem, phase: "final_answer", replayFinalAnswer: true, status: "running" },
+      ]),
     );
 
     const committedResponse = container.querySelector('[data-timeline-item-key="timeline-session-1-message-1:answer-1"]');
@@ -81,21 +59,10 @@ describe("MessageTimelineBlock replay", () => {
     });
 
     rerender(
-      <MessageList
-        blocks={[
-          {
-            id: "timeline-session-1-message-1",
-            kind: "timeline",
-            live: false,
-            items: [
-              processItem,
-              { ...responseItem, phase: "final_answer", status: "completed" },
-            ],
-          },
-        ]}
-        emptyDetail=""
-        emptyTitle=""
-      />,
+      singleTimelineView("timeline-session-1-message-1", false, [
+        processItem,
+        { ...responseItem, phase: "final_answer", status: "completed" },
+      ]),
     );
 
     expect(container.querySelector('[data-timeline-item-key="timeline-session-1-message-1:answer-1"]')).toBe(committedResponse);
@@ -118,39 +85,28 @@ describe("MessageTimelineBlock replay", () => {
 
   it("presents unknown assistant text followed by tool work as commentary", () => {
     const { container } = render(
-      <MessageList
-        blocks={[
-          {
-            id: "timeline-commentary-before-tool",
-            kind: "timeline",
-            live: true,
-            items: [
-              {
-                itemId: "commentary-1",
-                kind: "assistant_text",
-                phase: "pending",
-                status: "completed",
-                text: "I will inspect the implementation.",
-                startedAtMs: 1,
-                completedAtMs: 2,
-              },
-              {
-                itemId: "tool-1",
-                kind: "tool_call",
-                phase: "acting",
-                status: "running",
-                callId: "call-1",
-                toolName: "Read",
-                arguments: { path: "src/main.ts" },
-                progress: [],
-                startedAtMs: 3,
-              },
-            ],
-          },
-        ]}
-        emptyDetail=""
-        emptyTitle=""
-      />,
+      singleTimelineView("timeline-commentary-before-tool", true, [
+        {
+          itemId: "commentary-1",
+          kind: "assistant_text",
+          phase: "pending",
+          status: "completed",
+          text: "I will inspect the implementation.",
+          startedAtMs: 1,
+          completedAtMs: 2,
+        },
+        {
+          itemId: "tool-1",
+          kind: "tool_call",
+          phase: "acting",
+          status: "running",
+          callId: "call-1",
+          toolName: "Read",
+          arguments: { path: "src/main.ts" },
+          progress: [],
+          startedAtMs: 3,
+        },
+      ]),
     );
 
     expect(container.querySelector('[data-timeline-role="commentary"]')?.textContent).toContain(

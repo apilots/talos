@@ -81,10 +81,7 @@ impl Fixture {
             .is_none()
         {
             self.service
-                .create_session(
-                    &self.actor,
-                    create_session_params(session_id, request_source(), None),
-                )
+                .create_http_session(&self.actor, session_id)
                 .await
                 .unwrap();
         }

@@ -1,4 +1,4 @@
-use super::stream_tests::ScriptedModelBlockProvider;
+use super::stream_tests::{read_tool_provider, ScriptedModelBlockProvider};
 use super::*;
 use serde_json::Value;
 use talos_tools::{Tool, ToolContext, ToolOutputPayload};
@@ -340,14 +340,11 @@ async fn stream_round_emits_failed_serial_tool_result_after_done_before_next_too
 
 #[tokio::test]
 async fn test_stream_round_executes_tools_during_stream_and_emits_lifecycle_events() {
-    let workspace_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&workspace_dir).expect("workspace directory should exist");
+    let workspace_dir = test_workspace_dir();
     let file_path = workspace_dir.join("sample.txt");
     std::fs::write(&file_path, "streamed content").expect("sample file should exist");
 
-    let provider = Arc::new(StreamingToolExecutionProvider {
-        path: file_path.to_string_lossy().to_string(),
-    });
+    let provider = Arc::new(read_tool_provider(&file_path.to_string_lossy()));
     let request = ChatRequest::new_user("Read the sample file", "streaming-tool-execution");
     let registry = Arc::new(ToolRegistry::new());
     register_core_local_tools(registry.as_ref());

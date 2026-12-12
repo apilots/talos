@@ -156,9 +156,7 @@ impl NodeRpcServer {
         if let Some(adapter) = self.worker_adapter {
             routes = routes
                 .add_service(
-                    pb::worker_environment_rpc_server::WorkerEnvironmentRpcServer::new(
-                        adapter.clone(),
-                    ),
+                    pb::talos_server_service_server::TalosServerServiceServer::new(adapter.clone()),
                 )
                 .add_service(pb::agent_harness_rpc_server::AgentHarnessRpcServer::new(
                     adapter,
@@ -492,9 +490,7 @@ impl pb::agent_node_control_server::AgentNodeControl for NodeControlRpc {
         .await;
         Ok(Response::new(pb::HeartbeatResponse {
             result: Some(match result {
-                Ok(result) => {
-                    pb::heartbeat_response::Result::Accepted(node_pb::encode_heartbeat(result))
-                }
+                Ok(result) => pb::heartbeat_response::Result::Accepted(result),
                 Err(error) => pb::heartbeat_response::Result::Failure(failure(error)),
             }),
         }))
@@ -608,12 +604,7 @@ impl pb::agent_node_management_server::AgentNodeManagement for NodeManagementRpc
             result: Some(match result {
                 Ok(deployments) => {
                     pb::get_deployments_response::Result::Deployments(pb::NodeDeployments {
-                        deployments: deployments
-                            .into_iter()
-                            .map(|deployment| pb::Deployment {
-                                agent_id: deployment.agent_id,
-                            })
-                            .collect(),
+                        deployments,
                     })
                 }
                 Err(error) => pb::get_deployments_response::Result::Failure(failure(error)),

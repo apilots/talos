@@ -1,0 +1,47 @@
+syntax = "proto3";
+package talos.agent.v1;
+import "common/agent_definition.proto";
+import "common/primitives.proto";
+import "fs.proto";
+
+message EnvironmentCommand {
+  oneof command {
+    Empty workspace_info = 30;
+    Empty list_models = 31;
+    DirectoryReadParams read_directory = 32;
+    DirectoryCreateParams create_directory = 33;
+    ProjectDirectoryParams project_status = 34;
+    ProjectDirectoryParams validate_project_directory = 35;
+    WorkspaceDocListParams list_workspace_docs = 36;
+    WorkspaceDocReadParams read_workspace_doc = 37;
+    WorkspaceDocWriteParams write_workspace_doc = 38;
+    PreviewOperation preview_resource = 122;
+    ProjectDirectoryParams git_checkout = 132;
+    AgentDefinitionListParams list_agent_definitions = 201;
+    AgentDefinitionReadParams read_agent_definition = 202;
+    AgentDefinitionCreateParams create_agent_definition = 203;
+    AgentDefinitionUpdateParams update_agent_definition = 204;
+    AgentDefinitionDeleteParams delete_agent_definition = 205;
+  }
+}
+
+message EnvironmentReply {
+  oneof reply {
+    WorkspaceInfo workspace_info = 30;
+    ModelCatalog list_models = 31;
+    DirectorySnapshot read_directory = 32;
+    DirectoryCreated create_directory = 33;
+    ProjectDirectoryStatus project_status = 34;
+    ValidatedDirectory validate_project_directory = 35;
+    WorkspaceDocuments list_workspace_docs = 36;
+    WorkspaceDocument read_workspace_doc = 37;
+    WorkspaceDocument write_workspace_doc = 38;
+    PreviewResult preview_resource = 122;
+    GitCheckoutResult git_checkout = 132;
+    AgentDefinitions list_agent_definitions = 201;
+    AgentDefinitionInfo read_agent_definition = 202;
+    AgentDefinitionInfo create_agent_definition = 203;
+    AgentDefinitionInfo update_agent_definition = 204;
+    Empty delete_agent_definition = 205;
+  }
+}

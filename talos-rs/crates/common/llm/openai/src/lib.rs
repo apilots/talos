@@ -4,12 +4,12 @@ use async_trait::async_trait;
 use reqwest::{header, Client};
 use talos_error::TalosResult;
 use talos_llm_provider::http::{
-    ModelHttpContext, ModelHttpResponse, ProviderHttpClients, TlsVerification,
+    insert_talos_headers, ModelHttpContext, ModelHttpResponse, ProviderHttpClients,
 };
 use talos_llm_provider::{
-    protocols::responses as responses_protocol, validate_inline_attachments, Attachment,
-    AttachmentKind, AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProtocol,
-    LlmProvider, ModelBlockStream, ProviderHttpTimeouts, ReasoningEffort,
+    protocols::responses as responses_protocol, validate_standard_inline_attachments, Attachment,
+    AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProtocol, LlmProvider,
+    ModelBlockStream, ProviderHttpTimeouts, ReasoningEffort,
 };
 use tracing::info;
 
@@ -39,26 +39,6 @@ impl OpenAIConfig {
         self
     }
 
-    /// Use the shared HTTP policy when no explicit deadlines are supplied.
-    pub fn with_http_timeouts(mut self, timeouts: Option<ProviderHttpTimeouts>) -> Self {
-        self.http_timeouts = timeouts;
-        self
-    }
-
-    pub fn with_tls_insecure_skip_verify(mut self, skip: bool) -> Self {
-        self.tls_insecure_skip_verify = skip;
-        self
-    }
-
-    pub fn with_timeout(mut self, secs: u64) -> Self {
-        self.http_timeouts = Some(ProviderHttpTimeouts {
-            response_secs: secs,
-            stream_total_secs: secs,
-            ..ProviderHttpTimeouts::default()
-        });
-        self
-    }
-
     pub fn with_default_model(mut self, model: impl Into<String>) -> Self {
         self.default_model = model.into();
         self
@@ -71,46 +51,9 @@ pub struct OpenAIProvider {
     clients: ProviderHttpClients,
 }
 
+talos_llm_provider::impl_provider_http!(OpenAIProvider, OpenAIConfig, "openai", Client::builder);
+
 impl OpenAIProvider {
-    pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
-        self.clients = self.clients.with_upstream_request_id_logging(enabled);
-        self
-    }
-
-    pub fn new(config: OpenAIConfig) -> Self {
-        let clients = ProviderHttpClients::new(
-            Client::builder,
-            config.http_timeouts.as_ref(),
-            TlsVerification::for_provider("openai", config.tls_insecure_skip_verify),
-        )
-        .expect("Failed to build model HTTP clients");
-        Self { config, clients }
-    }
-
-    fn insert_header_value(
-        headers: &mut header::HeaderMap,
-        name: &'static str,
-        value: impl AsRef<str>,
-    ) {
-        if let Ok(header_value) = header::HeaderValue::from_str(value.as_ref()) {
-            headers.insert(name, header_value);
-        }
-    }
-
-    fn insert_talos_headers(headers: &mut header::HeaderMap) {
-        headers.insert(header::ACCEPT, header::HeaderValue::from_static("*/*"));
-        headers.insert("x-talos-client", header::HeaderValue::from_static("talos"));
-        headers.insert(
-            "x-talos-version",
-            header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
-        );
-        Self::insert_header_value(
-            headers,
-            header::USER_AGENT.as_str(),
-            format!("talos/{}", env!("CARGO_PKG_VERSION")),
-        );
-    }
-
     fn build_headers(&self) -> header::HeaderMap {
         let mut headers = header::HeaderMap::new();
         if !self.config.api_key.is_empty() {
@@ -123,7 +66,7 @@ impl OpenAIProvider {
             header::CONTENT_TYPE,
             header::HeaderValue::from_static("application/json"),
         );
-        Self::insert_talos_headers(&mut headers);
+        insert_talos_headers(&mut headers, env!("CARGO_PKG_VERSION"));
 
         headers
     }
@@ -233,22 +176,7 @@ impl LlmProvider for OpenAIProvider {
         _model: &str,
         attachments: &[Attachment],
     ) -> TalosResult<AttachmentUsage> {
-        validate_inline_attachments(attachments, |attachment| match attachment.kind {
-            AttachmentKind::Image => matches!(
-                attachment.media_type.as_str(),
-                "image/png" | "image/jpeg" | "image/webp"
-            ),
-            AttachmentKind::File => matches!(
-                attachment.media_type.as_str(),
-                "application/msword"
-                    | "application/pdf"
-                    | "application/vnd.ms-excel"
-                    | "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                    | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                    | "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                    | "text/csv"
-            ),
-        })
+        validate_standard_inline_attachments(attachments, false)
     }
 
     async fn chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {

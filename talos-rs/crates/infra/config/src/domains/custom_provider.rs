@@ -3,7 +3,9 @@ use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_error::TalosResult;
+
+use crate::validate::invalid;
 use ts_rs::TS;
 
 use super::network::{
@@ -162,10 +164,6 @@ pub fn custom_provider_key_env(id: &str) -> String {
         "TALOS_LLM_CUSTOM_{}_API_KEY",
         id.replace('-', "_").to_ascii_uppercase()
     )
-}
-
-fn invalid(message: &str) -> TalosError {
-    TalosError::new(ErrorCode::InvalidRequest, message)
 }
 
 #[cfg(test)]

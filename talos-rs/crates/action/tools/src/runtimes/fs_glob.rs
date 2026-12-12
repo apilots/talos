@@ -37,26 +37,22 @@ pub struct GlobFilesResponse {
     pub partial: bool,
 }
 
+impl GlobFilesRequest {
+    fn base_dir(&self, context: &ToolContext) -> TalosResult<std::path::PathBuf> {
+        match self.path.as_deref() {
+            Some(path) => resolve_tool_path(path, context),
+            None => crate::runtimes::resolve_base_dir(context),
+        }
+    }
+}
+
 pub fn requested_file_system_access(
     request: &GlobFilesRequest,
     context: &ToolContext,
 ) -> TalosResult<Vec<RequestedFileSystemAccess>> {
-    let base = if let Some(path) = request.path.as_deref() {
-        resolve_tool_path(path, context)?
-    } else {
-        crate::runtimes::resolve_base_dir(context)?
-    };
+    let base = request.base_dir(context)?;
     let base = normalize_existing_tool_path(&base)?;
-    Ok(vec![RequestedFileSystemAccess::new(
-        FileSystemOperation::Read,
-        vec![base],
-    )
-    .map_err(|error| {
-        TalosError::new(
-            talos_error::ErrorCode::ToolExecutionFailed,
-            error.to_string(),
-        )
-    })?])
+    crate::runtimes::requested_fs_access(FileSystemOperation::Read, base, "")
 }
 
 pub async fn run(
@@ -69,11 +65,7 @@ pub async fn run(
             "pattern must not be empty".to_string(),
         ));
     }
-    let base = if let Some(path) = request.path.as_deref() {
-        resolve_tool_path(path, context)?
-    } else {
-        crate::runtimes::resolve_base_dir(context)?
-    };
+    let base = request.base_dir(context)?;
     let matcher = Glob::new(&request.pattern)
         .map_err(|err| {
             TalosError::new(

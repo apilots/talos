@@ -78,7 +78,7 @@ database or bypass the current coordinator's admission.
 
 ## 2. Node control service
 
-The Worker control service and its RPC signatures are defined in [node.proto](../../talos-rs/crates/orchestration/agent-pb/proto/node.proto).
+The Worker control service and its RPC signatures are defined in [node.proto](../../talos-rs/crates/common/agent-pb/proto/node.proto).
 
 The first Worker frame is exactly one ConnectNodeRequest with the current lease. The control plane validates
 node status, lease and ownership, installs advertised clients, then returns ConnectNodeResponse.ready.
@@ -88,7 +88,7 @@ Registration credentials are only valid at Register, never at execution or resou
 is enforced by both the control-side client and the Worker. A stopped or unreachable Worker cannot postpone a client
 Timeout indefinitely; expiry cancels only that invocation through the existing call cancellation path.
 
-The request, result, cancellation and acknowledgement wire types are defined in [connection.proto](../../talos-rs/crates/orchestration/agent-pb/proto/connection.proto).
+The request, result, cancellation and acknowledgement wire types are defined in [connection.proto](../../talos-rs/crates/common/agent-pb/proto/connection.proto).
 
 The first call frame grants an eight-message response_window. Worker dispatch acquires one per-call credit before
 emitting each business response; the invocation consumer returns cumulative AcknowledgeWorkerRpcResult.sequence
@@ -175,7 +175,7 @@ WorkerEnvironmentRpc exposes the capability methods listed in the parent design,
 and response. The outbound carrier adds one typed request/response case for each method; it does not invoke a
 generic Execute(JSON) operation. Direct and outbound carriers dispatch to the same WorkerEnvironment owner.
 
-The stage 3.1 source contract is [environment.proto](../../talos-rs/crates/orchestration/agent-pb/proto/environment.proto).
+The stage 3.1 source contract is [environment.proto](../../talos-rs/crates/common/agent-pb/proto/environment.proto).
 The canonical Rust port is [WorkerEnvironment](../../talos-rs/crates/orchestration/agent-protocol/src/environment.rs);
 [AgentEnvironmentClient](../../talos-rs/crates/orchestration/agent-client/src/environment.rs) hides direct/Connect transport.
 TalosWorker composes WorkerEnvironmentService from its live configuration and node-local filesystem owners.
@@ -195,10 +195,10 @@ The control-plane TalosService does not assemble a directory filesystem service.
 | SearchMemory / GetMemory | Existing MemorySearchRequest filters / MemoryGetRequest.memory_id | Existing MemorySearchResponse / MemoryGetResponse |
 | ListSkills / RefreshSkills / SuggestSkills / ReadSkill / ResolveSkills | Existing Skills*Request fields and SkillSelector | Existing Skills*Response, preserving summaries, metadata, load errors and warnings |
 
-Stage 3.2 capability sources are [environment_memory.proto](../../talos-rs/crates/orchestration/agent-pb/proto/environment_memory.proto) and [environment_skills.proto](../../talos-rs/crates/orchestration/agent-pb/proto/environment_skills.proto); document projections and service envelopes stay in environment.proto.
+Stage 3.2 capability sources are [environment_memory.proto](../../talos-rs/crates/common/agent-pb/proto/environment_memory.proto) and [environment_skills.proto](../../talos-rs/crates/common/agent-pb/proto/environment_skills.proto); document projections and service envelopes stay in environment.proto.
 Enums reject unknown values; optional Memory kind filters preserve absent versus present-empty, and counts use checked integer conversions.
 
-Stage 3.3.1 uses [environment_config.proto](../../talos-rs/crates/orchestration/agent-pb/proto/environment_config.proto). Provider model metadata reuses the existing ModelInfo projection. HTTP config routes accept nodeId in the query and preserve their existing business bodies; JSON-RPC consumes it from the canonical request. POST /v1/config/reload provides the same explicit reload. Worker ConfigService has no SessionStore; the control plane queries existing active Turns by their Session node under a node admission gate. Actual Harness execution holds the Worker gate through settlement. The Worker also publishes the validated Kernel execution configuration to the existing Provider; cached Sessions share that owner and consume new configuration on subsequent invocations. Changing the enabled deployment ID set requires Worker restart and registration, and is rejected before runtime publication. Config commits fail Conflict while that gate is in use. The adapter and Harness resolve the live Worker configuration; stale startup snapshots cannot reject a newly reloaded Workspace. Memory tools and Dream formation retain the same live Worker configuration owner and MemoryStore.
+Stage 3.3.1 uses [environment_config.proto](../../talos-rs/crates/common/agent-pb/proto/environment_config.proto). Provider model metadata reuses the existing ModelInfo projection. HTTP config routes accept nodeId in the query and preserve their existing business bodies; JSON-RPC consumes it from the canonical request. POST /v1/config/reload provides the same explicit reload. Worker ConfigService has no SessionStore; the control plane queries existing active Turns by their Session node under a node admission gate. Actual Harness execution holds the Worker gate through settlement. The Worker also publishes the validated Kernel execution configuration to the existing Provider; cached Sessions share that owner and consume new configuration on subsequent invocations. Changing the enabled deployment ID set requires Worker restart and registration, and is rejected before runtime publication. Config commits fail Conflict while that gate is in use. The adapter and Harness resolve the live Worker configuration; stale startup snapshots cannot reject a newly reloaded Workspace. Memory tools and Dream formation retain the same live Worker configuration owner and MemoryStore.
 Each operation captures one configuration snapshot, including the Workspace timezone and Memory directory. Project
 status reads project metadata even when a Worker RPC expires, returning nodeUnavailable; authorization and business
 validation failures keep their original error codes.
@@ -252,7 +252,7 @@ its configured control plane, and uses that exact URI for authorization and toke
 | Worker CompleteMcpAuthentication | NodeAuth + trusted WorkerEnvironmentContext + McpAuthenticationCallbackParams -> existing McpAuthenticationResponse or Failure |
 | Product ReadMcpAuthentication | Existing server reference plus node target -> existing McpAuthenticationState; transport delivery is not proof of authentication |
 
-The callback target, typed provider outcome and Worker envelopes are defined in [environment.proto](../../talos-rs/crates/orchestration/agent-pb/proto/environment.proto).
+The callback target, typed provider outcome and Worker envelopes are defined in [environment.proto](../../talos-rs/crates/common/agent-pb/proto/environment.proto).
 
 McpDefinitionRef and McpAuthentication* PB messages project the existing canonical product objects.
 The Worker reconstructs the configured callback URL from these standard fields and delegates OAuth

@@ -5,8 +5,9 @@ impl TurnService {
     pub(super) async fn generate_worker_title(
         &self,
         session: &SessionRecord,
-        event: &talos_agent_api::AgentEvent,
+        fact: &talos_store::session::WorkerSettlementRecord,
     ) -> TalosResult<()> {
+        let event = &fact.record.event;
         let Some(session) = self.execution.sessions.load_record(&session.id).await? else {
             return Ok(());
         };
@@ -44,7 +45,9 @@ impl TurnService {
                         | talos_error::ErrorCode::InvalidRequest
                 ) =>
             {
-                self.execution.report_warning(&event.identity, error).await;
+                self.execution
+                    .report_settlement_warning(fact, error)
+                    .await?;
                 return Ok(());
             }
             Err(error) => return Err(error),
@@ -83,7 +86,9 @@ impl TurnService {
                     .await?;
             }
             agent_protocol::AgentSessionTitleOutcome::Failed { error } => {
-                self.execution.publish_warning(&event.identity, error).await
+                self.execution
+                    .publish_settlement_warning(fact, error)
+                    .await?;
             }
         }
         Ok(())

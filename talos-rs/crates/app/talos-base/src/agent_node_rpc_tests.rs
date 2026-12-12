@@ -1,5 +1,4 @@
 use crate::agent_node_resources_rpc::tests::{session_record, TestAttachments};
-use std::path::Path;
 
 use agent_client::{AgentNodeClient, AgentNodeRunner, AgentSessionDataClient};
 use agent_pb as pb;
@@ -10,7 +9,6 @@ use talos_auth::{RequestIdentity, UserRole};
 use talos_coordinator::AgentCoordinator;
 use talos_error::TalosResult;
 use talos_llm_provider::{Attachment, AttachmentKind};
-use talos_storage::SqliteStorage;
 use talos_store::node::{AgentNodeStore, DatabaseAgentNodeStore};
 use talos_store::session::{DatabaseSessionStore, SessionRecord, SessionStore};
 use talos_tools::{AgentControl, AgentControlFuture, ToolImageStore};
@@ -147,17 +145,7 @@ fn management_request<T>(token: &str, body: T) -> Request<T> {
 #[tokio::test]
 async fn rpc_adapter_enforces_user_owner_and_node_lease_boundaries() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-    let storage = Arc::new(
-        SqliteStorage::new_with_max_connections(":memory:", 1)
-            .await
-            .unwrap(),
-    );
-    talos_store::migration::run_migrations(
-        storage.pool(),
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite"),
-    )
-    .await
-    .unwrap();
+    let storage = talos_store::in_memory_storage().await.unwrap();
     let store = Arc::new(DatabaseAgentNodeStore::new(&storage));
     let nodes = AgentNodeService::new(store.clone());
     let coordinator = Arc::new(CoordinatorImpl::new(
@@ -318,17 +306,7 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
     let address = socket.local_addr().unwrap();
     drop(socket);
 
-    let storage = Arc::new(
-        SqliteStorage::new_with_max_connections(":memory:", 1)
-            .await
-            .unwrap(),
-    );
-    talos_store::migration::run_migrations(
-        storage.pool(),
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite"),
-    )
-    .await
-    .unwrap();
+    let storage = talos_store::in_memory_storage().await.unwrap();
     let store = Arc::new(DatabaseAgentNodeStore::new(&storage));
     let nodes = AgentNodeService::new(store.clone());
     let sessions = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
@@ -408,7 +386,7 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
     let resources_for_lease = resources.clone();
     let lease_events_for_observer = lease_events.clone();
     let worker_home = tempfile::tempdir().unwrap();
-    let adapter = agent_client::AgentHarnessRpcAdapter::new(
+    let adapter = agent_client::AgentHarnessRpcAdapter::new(talos_agent::WorkerExecution::new(
         node_id.clone(),
         Arc::new(std::sync::RwLock::new(
             talos_config::Config::default().with_runtime_paths(
@@ -416,7 +394,7 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
             ),
         )),
         Vec::new(),
-    );
+    ));
     let observed_adapter = adapter.clone();
     let stop_node = CancellationToken::new();
     let runner = AgentNodeRunner::new(

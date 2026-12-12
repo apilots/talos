@@ -5,7 +5,7 @@ import { AppProtocol } from "@talos/sdk-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "@/shared/i18n/setup";
-import { MessageList } from "@/widgets/message-list/MessageList";
+import { timelineView } from "./fixtures/timeline";
 
 describe("MessageTimelineBlock rendering", () => {
   afterEach(() => {
@@ -15,74 +15,70 @@ describe("MessageTimelineBlock rendering", () => {
 
   it("keeps a completed turn successful after a recovered tool failure and preserves its diagnostics", async () => {
     const { container, getAllByText, getByText } = render(
-      <MessageList
-        blocks={[
-          {
-            id: "timeline-1",
-            kind: "timeline",
-            metrics: {
-              state: "completed",
-              modelRounds: 2,
-              toolCalls: 1,
-              toolSuccesses: 0,
-              toolErrors: 1,
-              usage: {
-                input_tokens: 12,
-                output_tokens: 34,
-                total_tokens: 46,
-                cache_creation_input_tokens: null,
-                cache_read_input_tokens: null,
-              },
-              context: null,
-              durationMs: null,
+      timelineView([
+        {
+          id: "timeline-1",
+          kind: "timeline",
+          metrics: {
+            state: "completed",
+            modelRounds: 2,
+            toolCalls: 1,
+            toolSuccesses: 0,
+            toolErrors: 1,
+            usage: {
+              input_tokens: 12,
+              output_tokens: 34,
+              total_tokens: 46,
+              cache_creation_input_tokens: null,
+              cache_read_input_tokens: null,
             },
-            items: [
-              {
-                itemId: "thinking-1",
-                kind: "reasoning",
-                phase: "thinking",
-                status: "completed",
-                text: "Checking context",
-                startedAtMs: 10,
-                completedAtMs: 20,
-              },
-              {
-                itemId: "commentary-1",
-                kind: "assistant_text",
-                phase: "commentary",
-                status: "completed",
-                text: "I will inspect the workspace.",
-                startedAtMs: 21,
-                completedAtMs: 24,
-              },
-              {
-                itemId: "tool-1",
-                kind: "tool_call",
-                phase: "acting",
-                status: "failed",
-                callId: "call-1",
-                toolName: "Bash",
-                arguments: { cmd: "pnpm test" },
-                output: "Stale element reference",
-                progress: [{ kind: "stdout", message: "running" }],
-                startedAtMs: 25,
-                completedAtMs: 325,
-              },
-              {
-                itemId: "summary-1",
-                kind: "execution_summary",
-                phase: "system",
-                status: "completed",
-                text: "Validation completed.",
-                startedAtMs: 326,
-                completedAtMs: 330,
-              },
-            ],
+            context: null,
+            durationMs: null,
           },
-        ]}
-        emptyDetail=""
-        emptyTitle=""
-      />,
+          items: [
+            {
+              itemId: "thinking-1",
+              kind: "reasoning",
+              phase: "thinking",
+              status: "completed",
+              text: "Checking context",
+              startedAtMs: 10,
+              completedAtMs: 20,
+            },
+            {
+              itemId: "commentary-1",
+              kind: "assistant_text",
+              phase: "commentary",
+              status: "completed",
+              text: "I will inspect the workspace.",
+              startedAtMs: 21,
+              completedAtMs: 24,
+            },
+            {
+              itemId: "tool-1",
+              kind: "tool_call",
+              phase: "acting",
+              status: "failed",
+              callId: "call-1",
+              toolName: "Bash",
+              arguments: { cmd: "pnpm test" },
+              output: "Stale element reference",
+              progress: [{ kind: "stdout", message: "running" }],
+              startedAtMs: 25,
+              completedAtMs: 325,
+            },
+            {
+              itemId: "summary-1",
+              kind: "execution_summary",
+              phase: "system",
+              status: "completed",
+              text: "Validation completed.",
+              startedAtMs: 326,
+              completedAtMs: 330,
+            },
+          ],
+        },
+      ]),
     );
 
     expect(getByText("Worked for 320ms")).not.toBeNull();
@@ -120,61 +116,57 @@ describe("MessageTimelineBlock rendering", () => {
 
   it("renders turn metrics once below the final response and outside the process summary", () => {
     const { container } = render(
-      <MessageList
-        blocks={[
-          {
-            id: "timeline-metrics",
-            kind: "timeline",
-            metrics: {
-              state: "completed",
-              modelRounds: 11,
-              toolCalls: 16,
-              toolSuccesses: 16,
-              toolErrors: 0,
-              usage: {
-                input_tokens: 900_000,
-                output_tokens: 78_200,
-                total_tokens: 978_200,
-                cache_creation_input_tokens: null,
-                cache_read_input_tokens: null,
-              },
-              context: null,
-              durationMs: 30_000,
+      timelineView([
+        {
+          id: "timeline-metrics",
+          kind: "timeline",
+          metrics: {
+            state: "completed",
+            modelRounds: 11,
+            toolCalls: 16,
+            toolSuccesses: 16,
+            toolErrors: 0,
+            usage: {
+              input_tokens: 900_000,
+              output_tokens: 78_200,
+              total_tokens: 978_200,
+              cache_creation_input_tokens: null,
+              cache_read_input_tokens: null,
             },
-            items: [
-              {
-                itemId: "thinking-1",
-                kind: "reasoning",
-                phase: "thinking",
-                status: "completed",
-                text: "Checked the implementation.",
-                startedAtMs: 1,
-                completedAtMs: 2,
-              },
-              {
-                itemId: "progress-1",
-                kind: "assistant_text",
-                phase: "commentary",
-                status: "completed",
-                text: "Ready for final validation.",
-                startedAtMs: 2,
-                completedAtMs: 3,
-              },
-              {
-                itemId: "answer-1",
-                kind: "assistant_text",
-                phase: "final_answer",
-                status: "completed",
-                text: "The implementation is complete.",
-                startedAtMs: 3,
-                completedAtMs: 4,
-              },
-            ],
+            context: null,
+            durationMs: 30_000,
           },
-        ]}
-        emptyDetail=""
-        emptyTitle=""
-      />,
+          items: [
+            {
+              itemId: "thinking-1",
+              kind: "reasoning",
+              phase: "thinking",
+              status: "completed",
+              text: "Checked the implementation.",
+              startedAtMs: 1,
+              completedAtMs: 2,
+            },
+            {
+              itemId: "progress-1",
+              kind: "assistant_text",
+              phase: "commentary",
+              status: "completed",
+              text: "Ready for final validation.",
+              startedAtMs: 2,
+              completedAtMs: 3,
+            },
+            {
+              itemId: "answer-1",
+              kind: "assistant_text",
+              phase: "final_answer",
+              status: "completed",
+              text: "The implementation is complete.",
+              startedAtMs: 3,
+              completedAtMs: 4,
+            },
+          ],
+        },
+      ]),
     );
 
     const footers = container.querySelectorAll('[data-turn-metrics="true"]');
@@ -193,30 +185,26 @@ describe("MessageTimelineBlock rendering", () => {
 
   it("labels a cancelled turn and its tool as stopped without metrics", () => {
     render(
-      <MessageList
-        blocks={[
-          {
-            id: "timeline-cancelled",
-            kind: "timeline",
-            items: [
-              {
-                itemId: "tool-cancelled",
-                kind: "tool_call",
-                phase: "acting",
-                status: "cancelled",
-                callId: "call-cancelled",
-                toolName: "Bash",
-                arguments: { cmd: "sleep 30" },
-                progress: [],
-                startedAtMs: 1_000,
-                completedAtMs: 14_000,
-              },
-            ],
-          },
-        ]}
-        emptyDetail=""
-        emptyTitle=""
-      />,
+      timelineView([
+        {
+          id: "timeline-cancelled",
+          kind: "timeline",
+          items: [
+            {
+              itemId: "tool-cancelled",
+              kind: "tool_call",
+              phase: "acting",
+              status: "cancelled",
+              callId: "call-cancelled",
+              toolName: "Bash",
+              arguments: { cmd: "sleep 30" },
+              progress: [],
+              startedAtMs: 1_000,
+              completedAtMs: 14_000,
+            },
+          ],
+        },
+      ]),
     );
 
     expect(screen.getByText("Stopped after 13s")).not.toBeNull();
@@ -231,35 +219,31 @@ describe("MessageTimelineBlock rendering", () => {
     { turnFailed: true, heading: "Failed after 2s", absent: "Worked for 2s" },
   ])("shows $heading based on the turn outcome when metrics are unavailable", ({ turnFailed, heading, absent }) => {
     render(
-      <MessageList
-        blocks={[
-          {
-            id: "timeline-failed",
-            kind: "timeline",
-            error: turnFailed ? {
-              code: AppProtocol.ErrorCode.InternalError,
-              message: "The turn could not complete.",
-              localization: null,
-            } : undefined,
-            items: [
-              {
-                itemId: "tool-failed",
-                kind: "tool_call",
-                phase: "acting",
-                status: "failed",
-                callId: "call-failed",
-                toolName: "Bash",
-                arguments: { cmd: "exit 1" },
-                progress: [],
-                startedAtMs: 2_000,
-                completedAtMs: 4_000,
-              },
-            ],
-          },
-        ]}
-        emptyDetail=""
-        emptyTitle=""
-      />,
+      timelineView([
+        {
+          id: "timeline-failed",
+          kind: "timeline",
+          error: turnFailed ? {
+            code: AppProtocol.ErrorCode.InternalError,
+            message: "The turn could not complete.",
+            localization: null,
+          } : undefined,
+          items: [
+            {
+              itemId: "tool-failed",
+              kind: "tool_call",
+              phase: "acting",
+              status: "failed",
+              callId: "call-failed",
+              toolName: "Bash",
+              arguments: { cmd: "exit 1" },
+              progress: [],
+              startedAtMs: 2_000,
+              completedAtMs: 4_000,
+            },
+          ],
+        },
+      ]),
     );
 
     expect(screen.getByText(heading)).not.toBeNull();
@@ -271,37 +255,33 @@ describe("MessageTimelineBlock rendering", () => {
 
   it("preserves complete thinking sentences and model-provided line breaks", async () => {
     const { getByText } = render(
-      <MessageList
-        blocks={[
-          {
-            id: "timeline-2",
-            kind: "timeline",
-            items: [
-              {
-                itemId: "thinking-1",
-                kind: "reasoning",
-                phase: "thinking",
-                status: "running",
-                text: "First thought. Second thought.\nThird thought.",
-                startedAtMs: 10,
-              },
-              {
-                itemId: "tool-1",
-                kind: "tool_call",
-                phase: "acting",
-                status: "running",
-                callId: "call-1",
-                toolName: "Glob",
-                arguments: { pattern: "**/*.rs" },
-                progress: [],
-                startedAtMs: 20,
-              },
-            ],
-          },
-        ]}
-        emptyDetail=""
-        emptyTitle=""
-      />,
+      timelineView([
+        {
+          id: "timeline-2",
+          kind: "timeline",
+          items: [
+            {
+              itemId: "thinking-1",
+              kind: "reasoning",
+              phase: "thinking",
+              status: "running",
+              text: "First thought. Second thought.\nThird thought.",
+              startedAtMs: 10,
+            },
+            {
+              itemId: "tool-1",
+              kind: "tool_call",
+              phase: "acting",
+              status: "running",
+              callId: "call-1",
+              toolName: "Glob",
+              arguments: { pattern: "**/*.rs" },
+              progress: [],
+              startedAtMs: 20,
+            },
+          ],
+        },
+      ]),
     );
 
     expect(screen.queryByText(/First thought/)).toBeNull();

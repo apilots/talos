@@ -8,11 +8,7 @@ source "${SCRIPT_DIR}/../../scripts/common.sh"
 require_command curl
 require_command python3
 
-if ! has_real_llm_key; then
-  echo "CASE web_search_real_llm_precheck FAIL missing provider key in .env"
-  exit 1
-fi
-echo "CASE web_search_real_llm_precheck PASS key_detected=true"
+require_e2e_llm_key "web_search_real_llm_precheck"
 
 for key_name in \
   TALOS_WEB_SEARCH_FIRECRAWL_API_KEY \
@@ -27,52 +23,6 @@ done
 build_binaries
 trap stop_server EXIT
 base_config="${TALOS_TEST_CONFIG_TEMPLATE:-${REPO_ROOT}/conf/talos-dev.yaml}"
-
-build_session_start_defaults() {
-  python3 - <<'PY'
-import json
-import os
-
-payload = {
-    "modelSelection": {"modelRef": {"provider": os.environ["PRIMARY_PROVIDER"], "id": os.environ["PRIMARY_MODEL"]}, "reasoningEffort": None},
-}
-print(json.dumps(payload, ensure_ascii=False))
-PY
-}
-
-build_payload() {
-  local input_text="$1"
-  INPUT_TEXT="$input_text" python3 - <<'PY'
-import json
-import os
-
-payload = {
-    "input": {"content": [{"type": "text", "text": os.environ["INPUT_TEXT"]}]},
-}
-print(json.dumps(payload, ensure_ascii=False))
-PY
-}
-
-extract_output_text() {
-  local response_json="$1"
-  RESPONSE_JSON="${response_json}" python3 - <<'PY'
-import json
-import os
-
-raw = os.environ.get("RESPONSE_JSON", "")
-try:
-    data = json.loads(raw)
-except Exception:
-    print("")
-    raise SystemExit(0)
-
-for item in data.get("output", []):
-    if item.get("type") == "output_text":
-        print(item.get("text", ""))
-        raise SystemExit(0)
-print(data.get("output_text", ""))
-PY
-}
 
 create_provider_config() {
   local provider="$1"
@@ -117,33 +67,10 @@ run_provider() {
   TALOS_TEST_CONFIG_TEMPLATE="$(create_provider_config "${provider}")"
   start_server
 
-  local models_json
-  local primary_model
-  local primary_provider
-  models_json="$(curl -sS "${GATEWAY_URL}/v1/models")"
-  primary_model="$(select_e2e_model_from_json "${models_json}")"
-  primary_provider="$(select_e2e_model_provider_from_json "${models_json}" "${primary_model}")"
-  if [[ -z "${primary_model}" || -z "${primary_provider}" ]]; then
-    echo "CASE web_search_select_model FAIL provider=${provider}"
-    exit 1
-  fi
-  export PRIMARY_MODEL="${primary_model}"
-  export PRIMARY_PROVIDER="${primary_provider}"
-  echo "CASE web_search_select_model PASS provider=${provider} model=${primary_provider}:${primary_model}"
+  select_e2e_primary_model "web_search"
 
-  local session_payload
   local session_id
-  local session_json
-  session_payload="$(build_session_start_defaults)"
-  session_id="$(new_session_id)"
-  remember_session_start_defaults "${session_id}" "${session_payload}"
-  session_json="{\"id\":\"${session_id}\"}"
-  session_id="$(session_id_from_json "${session_json}")"
-  if [[ -z "${session_id}" ]]; then
-    echo "CASE web_search_session_id FAIL provider=${provider} response=${session_json}"
-    exit 1
-  fi
-  echo "CASE web_search_session_id PASS provider=${provider} session_id=${session_id}"
+  prepare_scenario_session session_id "web_search_session_id" "provider=${provider}"
 
   local activate_input
   local activate_payload

@@ -83,7 +83,7 @@ impl TurnService {
             .await?;
         Ok(!latest_terminal.is_some_and(|event| {
             matches!(
-                event.payload,
+                event.event.payload,
                 talos_agent_api::AgentEventPayload::TurnFailed(failed)
                     if failed.error.code == talos_error::ErrorCode::Cancelled
             )

@@ -1,15 +1,17 @@
 use schemars::schema::{InstanceType, Schema, SchemaObject};
-use schemars::{schema_for, JsonSchema};
+use schemars::{gen::SchemaGenerator, JsonSchema};
 use serde::Serialize;
 
 mod automation;
 mod browser;
 mod desktop;
 mod file_preview;
+mod gateway_client;
 mod subagents;
 pub use browser::generate_typescript as generate_browser_typescript;
 pub use desktop::generate_typescript as generate_desktop_typescript;
 pub use file_preview::generate_typescript as generate_file_preview_typescript;
+pub use gateway_client::generate_typescript as generate_gateway_client_typescript;
 pub use subagents::generate_typescript as generate_subagents_typescript;
 mod error_codes;
 use error_codes::{export_app_server_error_code, export_error_code_runtime_enum};
@@ -154,7 +156,9 @@ pub struct AppProtocolSchemaRoot {
 }
 
 pub fn generate_json_schema() -> String {
-    let schema = schema_for!(AppProtocolSchemaRoot);
+    let mut generator = SchemaGenerator::default();
+    generator.subschema_for::<gateway_client::GatewayRpcResults>();
+    let schema = generator.into_root_schema_for::<AppProtocolSchemaRoot>();
     let value = serde_json::to_value(schema).expect("schema should serialize");
     serde_json::to_string_pretty(&value).expect("schema should format")
 }

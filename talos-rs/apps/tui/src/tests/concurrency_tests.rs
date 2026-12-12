@@ -25,6 +25,87 @@ async fn refused_turn_is_submitted_once_and_keeps_the_draft() {
 }
 
 #[tokio::test]
+async fn subscription_failure_after_ack_replays_the_finished_turn_without_resubmission() {
+    assert_observation_retry(
+        talos_error::TalosError::internal("subscription lost after ACK"),
+        Some("ev_5".into()),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn expired_cursor_after_ack_replays_only_the_admitted_turn() {
+    assert_observation_retry(
+        talos_error::TalosError::new(talos_error::ErrorCode::EventCursorExpired, "old generation"),
+        None,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn cleared_turn_after_ack_exits_observation_without_resubmission() {
+    let client = Arc::new(MockGatewayClient::new());
+    client.state.lock().unwrap().next_observation_error = Some(talos_error::TalosError::new(
+        talos_error::ErrorCode::EventCursorExpired,
+        "cleared",
+    ));
+    let mut app = TuiApp::new_with_gateway_client(client.clone());
+    app.session_id = Some("sess-test".into());
+    app.session_event_cursor = Some("ev_5".into());
+    app.input_buffer = "once".into();
+    app.submit_input().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while app.in_flight {
+            app.on_tick().await;
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(app.session_history_expired);
+    assert!(app.session_event_cursor.is_none());
+    let state = client.state.lock().unwrap();
+    assert_eq!(state.sent_requests.len(), 1);
+    assert_eq!(state.observed_turn_ids, [Some("turn-test".into())]);
+}
+
+async fn assert_observation_retry(error: talos_error::TalosError, expected_cursor: Option<String>) {
+    let client = Arc::new(MockGatewayClient::with_active_reconnect_events(vec![
+        turn_completed_event("sess-test", 1),
+    ]));
+    let mut history = completed_history_response(Vec::new(), None).data;
+    history[0].identity.turn_id = "turn-test".into();
+    client.state.lock().unwrap().session_history_turns = history;
+    client.state.lock().unwrap().next_observation_error = Some(error);
+    let mut app = TuiApp::new_with_gateway_client(client.clone());
+    app.session_id = Some("sess-test".into());
+    app.session_event_cursor = Some("ev_5".into());
+    app.input_buffer = "once".into();
+    app.submit_input().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while app.in_flight {
+            app.on_tick().await;
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let state = client.state.lock().unwrap();
+    assert_eq!(state.sent_requests.len(), 1);
+    assert_eq!(
+        state.observed_turn_ids,
+        [Some("turn-test".into()), Some("turn-test".into())]
+    );
+    assert_eq!(state.reconnect_since_event_ids, [expected_cursor]);
+    assert!(state.active_turn_id.is_none());
+    assert!(app.input_buffer.is_empty());
+    assert!(app
+        .right_panel_events
+        .iter()
+        .any(|event| event.contains("stream completed")));
+}
+
+#[tokio::test]
 async fn quit_exits_observing_tui_while_another_process_owns_the_turn() {
     let client = Arc::new(MockGatewayClient::new());
     client.state.lock().unwrap().close_session_error = Some(talos_error::TalosError::new(
@@ -52,18 +133,12 @@ async fn quit_exits_observing_tui_while_another_process_owns_the_turn() {
 
 #[tokio::test]
 async fn test_escape_cancels_in_flight_turn() {
-    let client = Arc::new(MockGatewayClient::new());
-    let state = client.state.clone();
-    let gateway_client: Arc<dyn GatewayClient> = client;
-    let mut app = TuiApp::new_with_gateway_client(gateway_client);
+    let (mut app, state) = mock_app();
     app.session_id = Some("sess-test".to_string());
     app.in_flight = true;
     state.lock().unwrap().active_turn_id = Some("turn-test".to_string());
 
-    let _ = app
-        .handle_input(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    let _ = press(&mut app, KeyCode::Esc).await;
 
     tokio::time::timeout(Duration::from_secs(2), async {
         while app.pending_interrupt.is_some() {
@@ -110,7 +185,6 @@ async fn test_timeout_reconnects_active_stream_instead_of_retrying_turn() {
     app.initialize_session().await;
     app.session_id = Some("sess-test".to_string());
     app.in_flight = true;
-    app.active_message_raw = Some("slow request".to_string());
     app.last_stream_event_id = Some("ev_2".to_string());
     app.last_stream_event_at =
         Some(Instant::now() - STREAM_STALL_TIMEOUT - Duration::from_millis(1));
@@ -158,9 +232,7 @@ async fn escape_during_start_interrupts_the_acknowledged_turn() {
     app.cursor_index = app.input_buffer.len();
 
     tokio::time::timeout(Duration::from_secs(2), async {
-        app.handle_input(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-            .await
-            .unwrap();
+        press(&mut app, KeyCode::Enter).await;
         entered.notified().await;
         let session_id = app.session_id.clone().unwrap();
         assert!(client.get_active_turn(&session_id).await.unwrap().is_none());

@@ -1,0 +1,69 @@
+syntax = "proto3";
+package talos.agent.v1;
+import "common/primitives.proto";
+import "common/error.proto";
+import "common/auth.proto";
+import "common/execution_types.proto";
+
+// Node-to-product calls for attachments owned by the product layer.
+// Execution history and Memory progress remain exclusively inside the Worker.
+service AgentSessionDataRpc {
+  rpc ResolveAttachments(ResolveAttachmentsRequest) returns (stream ResolveAttachmentsResponse);
+}
+
+service AgentSubagentControlRpc {
+  rpc SpawnSubagent(SpawnSubagentRequest) returns (SpawnSubagentResponse);
+  rpc SendSubagentMessage(SendSubagentMessageRequest) returns (SendSubagentMessageResponse);
+  rpc WaitSubagent(WaitSubagentRequest) returns (SubagentSnapshotResponse);
+  rpc InterruptSubagent(InterruptSubagentRequest) returns (SubagentSnapshotResponse);
+  rpc FollowUpSubagent(FollowUpSubagentRequest) returns (SubagentSnapshotResponse);
+  rpc ListSubagents(ListSubagentsRequest) returns (ListSubagentsResponse);
+}
+
+service AgentToolImageRpc {
+  rpc SaveToolImage(stream SaveToolImageRequest) returns (SaveToolImageResponse);
+}
+
+message ResolveAttachmentsParams { optional string project_id = 1; repeated string file_ids = 2; }
+message ResolveAttachmentsRequest { NodeAuth auth = 1; ResolveAttachmentsParams params = 2; CoordinatorCallContext caller = 3; }
+message ResolvedAttachmentMetadata {
+  uint32 order = 1; string file_id = 2; string filename = 3; string media_type = 4; uint64 size_bytes = 5;
+}
+message ResolvedAttachmentChunk { uint32 order = 1; bytes data = 2; }
+message ResolveAttachmentsResponse {
+  oneof result { ResolvedAttachmentMetadata metadata = 1; ResolvedAttachmentChunk chunk = 2;
+                 Empty completed = 3; Failure failure = 4; }
+}
+
+message AgentTarget { oneof target { string direct_child_name = 1; string descendant_path = 2; } }
+message SpawnSubagentParams { AgentCaller caller = 1; string task_name = 2; string prompt = 3; ModelSelection model_selection = 4; }
+message SpawnSubagentRequest { NodeAuth auth = 1; SpawnSubagentParams params = 2; CoordinatorCallContext caller = 3; }
+message SpawnSubagentResponse { oneof result { SubagentSpawnResult spawned = 1; Failure failure = 2; } }
+message SendSubagentMessageParams { AgentCaller caller = 1; AgentTarget target = 2; string message = 3; }
+message SendSubagentMessageRequest { NodeAuth auth = 1; SendSubagentMessageParams params = 2; CoordinatorCallContext caller = 3; }
+message SendSubagentMessageResponse { oneof result { SendMessageResult sent = 1; Failure failure = 2; } }
+message WaitSubagentParams { AgentCaller caller = 1; AgentTarget target = 2; uint64 timeout_ms = 3; }
+message WaitSubagentRequest { NodeAuth auth = 1; WaitSubagentParams params = 2; CoordinatorCallContext caller = 3; }
+message InterruptSubagentParams { AgentCaller caller = 1; AgentTarget target = 2; }
+message InterruptSubagentRequest { NodeAuth auth = 1; InterruptSubagentParams params = 2; CoordinatorCallContext caller = 3; }
+message FollowUpSubagentParams { AgentCaller caller = 1; AgentTarget target = 2; string prompt = 3; }
+message FollowUpSubagentRequest { NodeAuth auth = 1; FollowUpSubagentParams params = 2; CoordinatorCallContext caller = 3; }
+message SubagentSnapshotResponse { oneof result { SubagentSnapshot snapshot = 1; Failure failure = 2; } }
+message ListSubagentsParams { AgentCaller caller = 1; }
+message ListSubagentsRequest { NodeAuth auth = 1; ListSubagentsParams params = 2; CoordinatorCallContext caller = 3; }
+message ListSubagentsResponse { oneof result { AgentTree tree = 1; Failure failure = 2; } }
+
+enum ToolFilePurpose { TOOL_FILE_PURPOSE_IMAGE = 0; TOOL_FILE_PURPOSE_BROWSER_DOWNLOAD = 1; }
+message SaveToolImageMetadata { string filename = 1; string media_type = 2; uint64 size_bytes = 3; ToolFilePurpose purpose = 4; }
+message SaveToolImageRequest {
+  NodeAuth auth = 1;
+  CoordinatorCallContext caller = 4;
+  oneof body { SaveToolImageMetadata metadata = 2; bytes chunk = 3; }
+}
+message ToolFileInfo {
+  string file_id = 1; string original_filename = 2; string mime_type = 3; uint64 size_bytes = 4;
+  repeated string tags = 5; map<string, string> metadata = 6; int64 created_at = 7; int64 updated_at = 8; FileScope scope = 9;
+}
+message SaveToolImageResponse { oneof result { ToolFileInfo file = 1; Failure failure = 2; } }
+
+message FileScope { oneof scope { Empty personal = 1; string project_id = 2; } }

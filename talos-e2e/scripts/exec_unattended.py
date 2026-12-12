@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import yaml
 
-from model_protocol_fixture import MODEL, chat_chunks, prepare
+from model_protocol_fixture import MODEL, chat_chunks, encode_chat_sse, prepare
 
 METRICS_PREFIX = "TALOS_EXEC_METRICS "
 PROVIDER = "chat-protocol-default"
@@ -109,7 +109,7 @@ class Fixture(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
-        self.wfile.write(("".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n").encode())
+        self.wfile.write(encode_chat_sse(chunks))
 
     def delegate_chunks(self, call, messages):
         results = {message.get("tool_call_id"): message for message in messages

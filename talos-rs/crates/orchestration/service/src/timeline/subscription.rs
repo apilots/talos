@@ -1,7 +1,7 @@
-use std::{sync::Arc, time::Duration};
+use std::{ops::ControlFlow, sync::Arc, time::Duration};
 
 use crate::{automation::goal_loop::SessionAutomationService, TimelineEventService};
-use talos_agent_api::TimelineEvent;
+use talos_agent_api::{TimelineEvent, TimelineReplay};
 use talos_error::TalosResult;
 use talos_types::{AutomationChangedNotification, MessageQueueChangedNotification};
 use tokio::sync::{broadcast, mpsc};
@@ -88,18 +88,12 @@ impl TimelineSubscriptionService {
         };
         let events = spawn_subscription_stream(SubscriptionStreamParams {
             subscriptions: self.clone(),
-            session_id: params.session_id.clone(),
-            turn_id: params.turn_id.clone(),
-            replay_events: replay.events.clone(),
-            replay_next_cursor: replay.next_cursor.clone(),
-            replay_limit: params.replay_limit,
-            high_water_mark_event_id: high_water_mark_event_id.clone(),
+            command: params.clone(),
+            replay: replay.clone(),
             last_consumed_seq,
             live_events,
             active_changes,
             has_live_turn,
-            close_when_idle: params.close_when_idle,
-            close_on_terminal: params.close_on_terminal,
             queue_changes,
             automation_changes,
             automation,
@@ -134,18 +128,12 @@ impl TimelineSubscriptionService {
 
 struct SubscriptionStreamParams {
     subscriptions: TimelineSubscriptionService,
-    session_id: String,
-    turn_id: Option<String>,
-    replay_events: Vec<TimelineEvent>,
-    replay_next_cursor: Option<String>,
-    replay_limit: usize,
-    high_water_mark_event_id: Option<TimelineEventId>,
+    command: TimelineSubscribeCommand,
+    replay: TimelineReplay,
     last_consumed_seq: i64,
     live_events: TimelineEventStream,
     active_changes: broadcast::Receiver<talos_agent_api::SessionActiveTurnChangedNotification>,
     has_live_turn: bool,
-    close_when_idle: bool,
-    close_on_terminal: bool,
     queue_changes: Option<broadcast::Receiver<MessageQueueChangedNotification>>,
     automation_changes: Option<broadcast::Receiver<AutomationChangedNotification>>,
     automation: Option<Arc<SessionAutomationService>>,
@@ -159,76 +147,33 @@ fn spawn_subscription_stream(
     tokio::spawn(async move {
         let SubscriptionStreamParams {
             subscriptions,
-            session_id,
-            turn_id,
-            replay_events,
-            replay_next_cursor,
-            replay_limit,
-            high_water_mark_event_id,
+            command,
+            replay,
             last_consumed_seq,
             mut live_events,
             mut active_changes,
             has_live_turn,
-            close_when_idle,
-            close_on_terminal,
             mut queue_changes,
             mut automation_changes,
             automation,
             mut automation_snapshot,
         } = params;
         let mut last_sent_seq = last_consumed_seq;
-        let mut replay_events = replay_events;
-        let mut replay_next_cursor = replay_next_cursor;
-        loop {
-            for record in replay_events {
-                if send_record(
-                    &tx,
-                    record,
-                    turn_id.as_deref(),
-                    close_on_terminal,
-                    &mut last_sent_seq,
-                )
-                .await
-                .is_break()
-                {
-                    return;
-                }
-            }
-
-            let Some(next_cursor) = replay_next_cursor.take() else {
-                break;
-            };
-            let cursor = TimelineEventId::from(next_cursor);
-            let next_page = match subscriptions
-                .replay_after_through(
-                    &session_id,
-                    Some(&cursor),
-                    replay_limit,
-                    high_water_mark_event_id.as_ref(),
-                )
-                .await
-            {
-                Ok(page) => page,
-                Err(error) => {
-                    tracing::error!(
-                        session_id = %session_id,
-                        error = %error,
-                        "timeline subscription could not drain replay backlog"
-                    );
-                    let _ = send_subscription_closed(
-                        &tx,
-                        TimelineSubscriptionCloseReason::ServerShutdown,
-                        "event subscription replay failed",
-                    )
-                    .await;
-                    return;
-                }
-            };
-            replay_events = next_page.events;
-            replay_next_cursor = next_page.next_cursor;
+        let session_id = command.session_id.as_str();
+        if send_replay(
+            &subscriptions,
+            &command,
+            &tx,
+            Ok(replay),
+            &mut last_sent_seq,
+        )
+        .await
+        .is_break()
+        {
+            return;
         }
 
-        if close_when_idle && !has_live_turn {
+        if command.close_when_idle && !has_live_turn {
             let _ = send_subscription_closed(
                 &tx,
                 TimelineSubscriptionCloseReason::Completed,
@@ -248,10 +193,10 @@ fn spawn_subscription_stream(
             _ = tx.closed() => return,
             _ = peer_commits.tick(), if subscriptions.shared_home => {
                 if let Some(service) = &automation {
-                    match service.snapshot(&session_id).await {
+                    match service.snapshot(session_id).await {
                         Ok(snapshot) if Some(&snapshot) != automation_snapshot.as_ref() => {
                             automation_snapshot = Some(snapshot);
-                            let change = AutomationChangedNotification { session_id: session_id.clone() };
+                            let change = AutomationChangedNotification { session_id: session_id.to_owned() };
                             if tx.send(TimelineSubscriptionMessage::AutomationChanged(change)).await.is_err() { return; }
                         }
                         Ok(_) => {}
@@ -259,7 +204,7 @@ fn spawn_subscription_stream(
                     }
                 }
                 const PAGE: usize = 128;
-                let records = match subscriptions.inner.committed_events_after(&session_id, last_sent_seq, PAGE).await {
+                let records = match subscriptions.inner.committed_events_after(session_id, last_sent_seq, PAGE).await {
                     Ok(records) if records.is_empty() => continue,
                     Ok(records) => records,
                     Err(error) => {
@@ -272,9 +217,9 @@ fn spawn_subscription_stream(
                     peer_commits.reset_immediately();
                 }
                 for record in records {
-                    if send_record(&tx, record, turn_id.as_deref(), close_on_terminal, &mut last_sent_seq).await.is_break() { return; }
+                    if send_record(&tx, record, &command, &mut last_sent_seq).await.is_break() { return; }
                 }
-                match subscriptions.inner.active_turn_change(&session_id).await {
+                match subscriptions.inner.active_turn_change(session_id).await {
                     Ok(change) => {
                         if tx.send(TimelineSubscriptionMessage::ActiveTurnChanged(Box::new(change))).await.is_err() { return; }
                     }
@@ -303,26 +248,14 @@ fn spawn_subscription_stream(
                         continue;
                     }
                     if record.event_seq == last_sent_seq + 1 {
-                        if send_record(&tx, record, turn_id.as_deref(), close_on_terminal, &mut last_sent_seq).await.is_break() { return; }
+                        if send_record(&tx, record, &command, &mut last_sent_seq).await.is_break() { return; }
                         continue;
                     }
                     // Independent product writers may publish out of order; the durable log owns order.
                     let through = TimelineEventId::from(record.event_id);
-                    loop {
-                        let after = (last_sent_seq > 0).then(|| TimelineEventId::from_seq(last_sent_seq));
-                        let page = match subscriptions.replay_after_through(&session_id, after.as_ref(), replay_limit, Some(&through)).await {
-                            Ok(page) => page,
-                            Err(error) => {
-                                talos_logging::report_error(&error);
-                                let _ = send_subscription_closed(&tx, TimelineSubscriptionCloseReason::ServerShutdown, "event subscription replay failed").await;
-                                return;
-                            }
-                        };
-                        for record in page.events {
-                            if send_record(&tx, record, turn_id.as_deref(), close_on_terminal, &mut last_sent_seq).await.is_break() { return; }
-                        }
-                        if page.next_cursor.is_none() { break; }
-                    }
+                    let after = (last_sent_seq > 0).then(|| TimelineEventId::from_seq(last_sent_seq));
+                    let page = subscriptions.replay_after_through(session_id, after.as_ref(), command.replay_limit, Some(&through)).await;
+                    if send_replay(&subscriptions, &command, &tx, page, &mut last_sent_seq).await.is_break() { return; }
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
                     tracing::warn!(
@@ -347,7 +280,7 @@ fn spawn_subscription_stream(
                     return;
                 }
             },
-            automation_change = recv_automation_change(&mut automation_changes), if automation_changes.is_some() => {
+            automation_change = recv_change(&mut automation_changes), if automation_changes.is_some() => {
                 match automation_change {
                     Ok(change) if change.session_id == session_id => {
                         if tx.send(TimelineSubscriptionMessage::AutomationChanged(change)).await.is_err() { return; }
@@ -363,7 +296,7 @@ fn spawn_subscription_stream(
                     }
                 }
             },
-            queue_change = recv_queue_change(&mut queue_changes), if queue_changes.is_some() => {
+            queue_change = recv_change(&mut queue_changes), if queue_changes.is_some() => {
                 match queue_change {
                     Ok(change) => {
                         if change.session_id != session_id {
@@ -407,22 +340,69 @@ fn spawn_subscription_stream(
     rx
 }
 
+/// Drain the initial backlog and later publication gaps against their original replay cut.
+/// The page cursor advances even when no event matches the subscribed Turn.
+async fn send_replay(
+    subscriptions: &TimelineSubscriptionService,
+    command: &TimelineSubscribeCommand,
+    tx: &mpsc::Sender<TimelineSubscriptionMessage>,
+    mut page: TalosResult<TimelineReplay>,
+    last_sent_seq: &mut i64,
+) -> ControlFlow<()> {
+    loop {
+        let replay = match page {
+            Ok(replay) => replay,
+            Err(error) => {
+                talos_logging::report_error(&error.context(format!(
+                    "timeline subscription could not drain replay backlog for {}",
+                    command.session_id
+                )));
+                let _ = send_subscription_closed(
+                    tx,
+                    TimelineSubscriptionCloseReason::ServerShutdown,
+                    "event subscription replay failed",
+                )
+                .await;
+                return ControlFlow::Break(());
+            }
+        };
+        for record in replay.events {
+            send_record(tx, record, command, last_sent_seq).await?;
+        }
+        let Some(cursor) = replay.next_cursor else {
+            return ControlFlow::Continue(());
+        };
+        page = subscriptions
+            .replay_after_through(
+                &command.session_id,
+                Some(&TimelineEventId::from(cursor)),
+                command.replay_limit,
+                replay
+                    .high_water_mark_event_id
+                    .map(TimelineEventId::from)
+                    .as_ref(),
+            )
+            .await;
+    }
+}
+
 async fn send_record(
     tx: &mpsc::Sender<TimelineSubscriptionMessage>,
     record: TimelineEvent,
-    turn_id: Option<&str>,
-    close_on_terminal: bool,
+    command: &TimelineSubscribeCommand,
     last_sent_seq: &mut i64,
-) -> std::ops::ControlFlow<()> {
-    use std::ops::ControlFlow;
+) -> ControlFlow<()> {
     if record.event_seq <= *last_sent_seq {
         return ControlFlow::Continue(());
     }
     *last_sent_seq = record.event_seq;
-    if !matches_turn_filter(&record, turn_id) {
+    if !matches_turn_filter(&record, command.turn_id.as_deref()) {
         return ControlFlow::Continue(());
     }
-    let terminal = is_terminal_event(&record);
+    let terminal = record
+        .event
+        .agent_event()
+        .is_some_and(|agent| agent.payload.is_terminal());
     if tx
         .send(TimelineSubscriptionMessage::Event(Box::new(record)))
         .await
@@ -430,7 +410,7 @@ async fn send_record(
     {
         return ControlFlow::Break(());
     }
-    if close_on_terminal && terminal {
+    if command.close_on_terminal && terminal {
         let _ = send_subscription_closed(
             tx,
             TimelineSubscriptionCloseReason::Completed,
@@ -442,22 +422,12 @@ async fn send_record(
     ControlFlow::Continue(())
 }
 
-async fn recv_queue_change(
-    receiver: &mut Option<broadcast::Receiver<MessageQueueChangedNotification>>,
-) -> Result<MessageQueueChangedNotification, broadcast::error::RecvError> {
+async fn recv_change<T: Clone>(
+    receiver: &mut Option<broadcast::Receiver<T>>,
+) -> Result<T, broadcast::error::RecvError> {
     receiver
         .as_mut()
-        .expect("queue change branch requires a receiver")
-        .recv()
-        .await
-}
-
-async fn recv_automation_change(
-    receiver: &mut Option<broadcast::Receiver<AutomationChangedNotification>>,
-) -> Result<AutomationChangedNotification, broadcast::error::RecvError> {
-    receiver
-        .as_mut()
-        .expect("automation branch requires a receiver")
+        .expect("change branch requires a receiver")
         .recv()
         .await
 }
@@ -478,16 +448,6 @@ async fn send_subscription_closed(
         },
     ))
     .await
-}
-
-fn is_terminal_event(record: &TimelineEvent) -> bool {
-    matches!(
-        record.event.agent_event().map(|event| &event.payload),
-        Some(
-            talos_agent_api::AgentEventPayload::TurnCompleted(_)
-                | talos_agent_api::AgentEventPayload::TurnFailed(_)
-        )
-    )
 }
 
 #[cfg(test)]

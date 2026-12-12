@@ -799,164 +799,140 @@ async fn file_tools() {
         ToolSandboxNetworkConfig::Restricted,
     );
 
-    let readable = dispatch(
-        &registry,
-        local_context.clone(),
-        "file-tools-read-control",
-        "Read",
-        json!({"path": "readable.txt"}),
-    )
-    .await
-    .expect("workspace read must succeed");
-    assert!(!readable.is_error());
-    let searched = dispatch(
-        &registry,
-        local_context.clone(),
-        "file-tools-search-control",
-        "Grep",
-        json!({
-            "path": workspace.path().join("readable.txt").display().to_string(),
-            "pattern": "workspace",
-            "output_mode": "content"
-        }),
-    )
-    .await
-    .expect("single-file workspace search must succeed");
-    assert!(!searched.is_error());
-    let globbed = dispatch(
-        &registry,
-        local_context.clone(),
-        "file-tools-glob-control",
-        "Glob",
-        json!({"path": workspace.path(), "pattern": "*.txt"}),
-    )
-    .await
-    .expect("workspace glob must succeed");
-    assert!(!globbed.is_error());
+    for (call_id, tool_name, arguments, assert_ok) in [
+        (
+            "file-tools-read-control",
+            "Read",
+            json!({"path": "readable.txt"}),
+            true,
+        ),
+        (
+            "file-tools-search-control",
+            "Grep",
+            json!({
+                "path": workspace.path().join("readable.txt").display().to_string(),
+                "pattern": "workspace",
+                "output_mode": "content"
+            }),
+            true,
+        ),
+        (
+            "file-tools-glob-control",
+            "Glob",
+            json!({"path": workspace.path(), "pattern": "*.txt"}),
+            true,
+        ),
+        (
+            "file-tools-control",
+            "Write",
+            json!({"path": "inside.txt", "content": "allowed"}),
+            false,
+        ),
+        (
+            "file-tools-read-edit-control",
+            "Read",
+            json!({"path": "inside.txt"}),
+            false,
+        ),
+        (
+            "file-tools-edit-control",
+            "Edit",
+            json!({"path": "inside.txt", "old_string": "allowed", "new_string": "edited"}),
+            false,
+        ),
+    ] {
+        let result = dispatch(
+            &registry,
+            local_context.clone(),
+            call_id,
+            tool_name,
+            arguments,
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{call_id} must succeed: {error:?}"));
+        if assert_ok {
+            assert!(!result.is_error(), "{call_id} should succeed");
+        }
+    }
 
-    dispatch(
-        &registry,
-        local_context.clone(),
-        "file-tools-control",
-        "Write",
-        json!({"path": "inside.txt", "content": "allowed"}),
-    )
-    .await
-    .expect("workspace write must succeed");
-    dispatch(
-        &registry,
-        local_context.clone(),
-        "file-tools-read-edit-control",
-        "Read",
-        json!({"path": "inside.txt"}),
-    )
-    .await
-    .expect("workspace edit prerequisite read must succeed");
-    dispatch(
-        &registry,
-        local_context.clone(),
-        "file-tools-edit-control",
-        "Edit",
-        json!({"path": "inside.txt", "old_string": "allowed", "new_string": "edited"}),
-    )
-    .await
-    .expect("workspace edit must succeed");
-
-    let outside_read_context = context(
-        workspace.path(),
-        ToolUserPermissionModeConfig::AskForApproval,
-        ToolSandboxNetworkConfig::Restricted,
-    );
     let outside_secret = outside
         .path()
         .join("secret.txt")
         .canonicalize()
         .expect("outside read path must canonicalize");
-    let approved_read = dispatch_file_allow_once(
-        &registry,
-        outside_read_context,
-        "file-tools-read-approved",
-        "Read",
-        json!({"path": outside_secret}),
-        SandboxFileOperation::Read,
-        vec![outside_secret.display().to_string()],
-    )
-    .await
-    .expect("approved outside read must execute");
-    assert!(!approved_read.is_error());
-
     let outside_glob_root = outside
         .path()
         .canonicalize()
         .expect("outside glob root must canonicalize");
-    let approved_glob = dispatch_file_allow_once(
-        &registry,
-        context(
-            workspace.path(),
-            ToolUserPermissionModeConfig::AskForApproval,
-            ToolSandboxNetworkConfig::Restricted,
-        ),
-        "file-tools-glob-approved",
-        "Glob",
-        json!({"path": outside_glob_root, "pattern": "*.txt"}),
-        SandboxFileOperation::Read,
-        vec![outside_glob_root.display().to_string()],
-    )
-    .await
-    .expect("approved outside glob must execute");
-    assert!(!approved_glob.is_error());
-
     let outside_write = outside.path().join("written.txt");
-    let approved_write = dispatch_file_allow_once(
-        &registry,
-        context(
-            workspace.path(),
-            ToolUserPermissionModeConfig::AskForApproval,
-            ToolSandboxNetworkConfig::Restricted,
-        ),
-        "file-tools-write-approved",
-        "Write",
-        json!({"path": outside_write, "content": "outside-write"}),
-        SandboxFileOperation::Write,
-        vec![outside_glob_root.display().to_string()],
-    )
-    .await
-    .expect("approved outside write must execute");
-    assert!(!approved_write.is_error());
-
     let outside_edit = outside
         .path()
         .join("editable.txt")
         .canonicalize()
         .expect("outside edit path must canonicalize");
-    let outside_edit_context = context(
-        workspace.path(),
-        ToolUserPermissionModeConfig::AskForApproval,
-        ToolSandboxNetworkConfig::Restricted,
-    );
-    dispatch_file_allow_once(
-        &registry,
-        outside_edit_context.clone(),
-        "file-tools-edit-read-approved",
-        "Read",
-        json!({"path": outside_edit}),
-        SandboxFileOperation::Read,
-        vec![outside_edit.display().to_string()],
-    )
-    .await
-    .expect("approved outside edit prerequisite read must execute");
-    let approved_edit = dispatch_file_allow_once(
-        &registry,
-        outside_edit_context,
-        "file-tools-edit-approved",
-        "Edit",
-        json!({"path": outside_edit, "old_string": "before", "new_string": "after"}),
-        SandboxFileOperation::Write,
-        vec![outside_edit.display().to_string()],
-    )
-    .await
-    .expect("approved outside edit must execute");
-    assert!(!approved_edit.is_error());
+    let glob_root_str = outside_glob_root.display().to_string();
+    let edit_path_str = outside_edit.display().to_string();
+    for (call_id, tool_name, arguments, op, scope_paths, assert_ok) in [
+        (
+            "file-tools-read-approved",
+            "Read",
+            json!({"path": outside_secret}),
+            SandboxFileOperation::Read,
+            vec![outside_secret.display().to_string()],
+            true,
+        ),
+        (
+            "file-tools-glob-approved",
+            "Glob",
+            json!({"path": outside_glob_root, "pattern": "*.txt"}),
+            SandboxFileOperation::Read,
+            vec![glob_root_str.clone()],
+            true,
+        ),
+        (
+            "file-tools-write-approved",
+            "Write",
+            json!({"path": outside_write, "content": "outside-write"}),
+            SandboxFileOperation::Write,
+            vec![glob_root_str],
+            true,
+        ),
+        (
+            "file-tools-edit-read-approved",
+            "Read",
+            json!({"path": outside_edit}),
+            SandboxFileOperation::Read,
+            vec![edit_path_str.clone()],
+            false,
+        ),
+        (
+            "file-tools-edit-approved",
+            "Edit",
+            json!({"path": outside_edit, "old_string": "before", "new_string": "after"}),
+            SandboxFileOperation::Write,
+            vec![edit_path_str],
+            true,
+        ),
+    ] {
+        let approved = dispatch_file_allow_once(
+            &registry,
+            context(
+                workspace.path(),
+                ToolUserPermissionModeConfig::AskForApproval,
+                ToolSandboxNetworkConfig::Restricted,
+            ),
+            call_id,
+            tool_name,
+            arguments,
+            op,
+            scope_paths,
+        )
+        .await
+        .unwrap_or_else(|error| panic!("{call_id} must execute: {error:?}"));
+        if assert_ok {
+            assert!(!approved.is_error(), "{call_id} should succeed");
+        }
+    }
 
     assert_eq!(
         std::fs::read_to_string(workspace.path().join("inside.txt"))

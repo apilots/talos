@@ -29,13 +29,10 @@ fn truncate_text(input: &str, max_bytes: usize) -> (String, bool, usize, usize) 
         return (suffix.to_string(), true, raw_size, suffix.len());
     }
 
-    let mut cutoff = max_bytes - TOOL_OUTPUT_TRUNCATED_SUFFIX.len();
-    while cutoff > 0 && !input.is_char_boundary(cutoff) {
-        cutoff -= 1;
-    }
-
-    let mut output = String::with_capacity(max_bytes);
-    output.push_str(&input[..cutoff]);
+    let cutoff = max_bytes - TOOL_OUTPUT_TRUNCATED_SUFFIX.len();
+    let prefix = crate::output_budget::floor_char_boundary_str(input, cutoff);
+    let mut output = String::with_capacity(prefix.len() + TOOL_OUTPUT_TRUNCATED_SUFFIX.len());
+    output.push_str(prefix);
     output.push_str(TOOL_OUTPUT_TRUNCATED_SUFFIX);
     let returned_size = output.len();
 

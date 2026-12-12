@@ -41,7 +41,7 @@ async fn append_tool_call(
         created_at: 2,
         completed_at: Some(2),
     };
-    let sequence = commit.events.last().unwrap().sequence + 1;
+    let sequence = commit.events.last().unwrap().event.sequence + 1;
     for event in
         crate::test_support::canonical_completed_message_events(identity.clone(), message, sequence)
     {

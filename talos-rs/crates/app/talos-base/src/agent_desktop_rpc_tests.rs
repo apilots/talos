@@ -77,8 +77,7 @@ async fn failed_desktop_admission_cancellation_releases_only_its_owned_reservati
         assert!(client
             .reserve_desktop("user-1", node.clone(), binding())
             .await
-            .err()
-            .expect("capacity should reject a third candidate")
+            .expect_err("capacity should reject a third candidate")
             .is_code(ErrorCode::Conflict));
         for (token, ticket, code) in [
             (

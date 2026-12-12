@@ -47,13 +47,8 @@ impl SubagentService {
             .get_latest_terminal_event(&subagent.session_id)
             .await?
             .ok_or_else(|| missing_turn_state(&subagent.session_id))?;
-        self.build_turn_snapshot(
-            subagent,
-            agent_id,
-            terminal.event.identity().turn_id.clone(),
-            None,
-        )
-        .await
+        self.build_turn_snapshot(subagent, agent_id, terminal.event.identity.turn_id, None)
+            .await
     }
 
     pub(super) async fn snapshot_exact(
@@ -80,25 +75,21 @@ impl SubagentService {
     ) -> TalosResult<SubagentSnapshot> {
         let identity = talos_agent_api::AgentTurnRef::new(&subagent.session_id, &turn_id);
         let mut reducer = AgentEventReducer::new(identity.clone());
-        let mut last_event = None;
+        let mut terminal = None;
         self.timeline
-            .scan_turn_events(&identity, |record| {
-                let Some(event) = record.event.agent_event().cloned() else {
-                    return Ok(());
-                };
-                reducer.apply(event.clone())?;
-                last_event = Some(event);
-                Ok(())
+            .scan_turn_events(&identity, |event| {
+                if event.payload.is_terminal() {
+                    terminal = Some(event.payload.clone());
+                }
+                reducer.apply(event)
             })
             .await?;
-        let last_event = last_event.ok_or_else(|| missing_turn_state(&subagent.session_id))?;
-        let messages = reducer.checkpoint().messages;
-        let outcome = build_outcome(
-            active_state.as_ref(),
-            turn_id,
-            &last_event.payload,
-            &messages,
-        )?;
+        let checkpoint = reducer.into_checkpoint();
+        if checkpoint.last_sequence == 0 {
+            return Err(missing_turn_state(&subagent.session_id));
+        }
+        let messages = checkpoint.messages;
+        let outcome = build_outcome(active_state.as_ref(), turn_id, terminal, &messages)?;
         Ok(SubagentSnapshot {
             subagent,
             agent_id,
@@ -124,11 +115,11 @@ impl SubagentService {
 fn build_outcome(
     active_state: Option<&TimelineActiveTurn>,
     turn_id: String,
-    last_event: &AgentEventPayload,
+    terminal: Option<AgentEventPayload>,
     messages: &[AgentMessage],
 ) -> TalosResult<SubagentOutcome> {
-    match last_event {
-        AgentEventPayload::TurnCompleted(_) => {
+    match terminal {
+        Some(AgentEventPayload::TurnCompleted(_)) => {
             let (output, truncated) = bounded_final_answer(messages, MAX_TERMINAL_OUTPUT_BYTES);
             Ok(SubagentOutcome::Completed {
                 turn_id,
@@ -136,12 +127,11 @@ fn build_outcome(
                 truncated,
             })
         }
-        AgentEventPayload::TurnFailed(failed) => {
+        Some(AgentEventPayload::TurnFailed(failed)) => {
             if failed.error.code == talos_error::ErrorCode::Cancelled {
                 return Ok(SubagentOutcome::Interrupted { turn_id });
             }
-            let (error, truncated) =
-                truncate_utf8(failed.error.message.clone(), MAX_TERMINAL_OUTPUT_BYTES);
+            let (error, truncated) = truncate_utf8(failed.error.message, MAX_TERMINAL_OUTPUT_BYTES);
             Ok(SubagentOutcome::Failed {
                 error,
                 turn_id,

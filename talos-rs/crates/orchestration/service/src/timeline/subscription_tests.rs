@@ -1,61 +1,48 @@
-use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
+use crate::test_support::{last_projected_event, ProjectTestWorkerEvents, TestWorkerEvents};
 use std::sync::Arc;
 use std::time::Duration;
 
-use talos_agent_api::{
-    AgentEvent, AgentEventPayload, AgentMessage, AgentMessageRole, AgentMessageStatus,
-    AgentStopReason, AgentTurnCompleted, AgentTurnRef, TimelineCursorStatus,
-};
+use talos_agent_api::{AgentEvent, AgentEventPayload, AgentTurnRef, TimelineCursorStatus};
 use talos_storage::SqliteStorage;
 use talos_store::session::{AgentExecutionStore, DatabaseSessionStore};
 
 use super::TimelineSubscriptionService;
-use crate::test_support::{commit_test_running_turn, run_test_migrations};
+use crate::test_support::{
+    admit_empty_user_turn, complete_test_turn, run_test_migrations, timeline_fixture,
+    WorkerProjectionCommit,
+};
 use crate::timeline::TimelineEventId;
 use crate::{
     TimelineEventService, TimelineSubscribeCommand, TimelineSubscriptionCloseReason,
     TimelineSubscriptionMessage,
 };
 
+async fn finish(
+    store: &DatabaseSessionStore,
+    identity: &AgentTurnRef,
+    admission: WorkerProjectionCommit,
+    occurred_at: i64,
+) -> talos_store::session::AgentEventRecord {
+    let tail = last_projected_event(admission).event;
+    last_projected_event(complete_test_turn(store, identity, tail.sequence + 1, occurred_at).await)
+}
+
 async fn fixture() -> (
     Arc<DatabaseSessionStore>,
     Arc<TimelineEventService>,
     TimelineSubscriptionService,
 ) {
-    let storage = Arc::new(
-        SqliteStorage::new_with_max_connections(":memory:", 1)
-            .await
-            .expect("test storage should open"),
-    );
-    run_test_migrations(storage.pool()).await;
-    let store = Arc::new(
-        DatabaseSessionStore::new(storage)
-            .await
-            .expect("Session Store should initialize"),
-    );
-    let event_service = Arc::new(TimelineEventService::new(store.clone()));
+    let (store, event_service) = timeline_fixture().await;
+    let event_service = Arc::new(event_service);
     let subscription_service = TimelineSubscriptionService::new(event_service.clone());
     (store, event_service, subscription_service)
-}
-
-fn user_message(identity: &AgentTurnRef) -> AgentMessage {
-    AgentMessage {
-        message_id: "message-1".to_string(),
-        turn_id: identity.turn_id.clone(),
-        role: AgentMessageRole::User,
-        status: AgentMessageStatus::Completed,
-        blocks: Vec::new(),
-        created_at: 10,
-        completed_at: Some(10),
-    }
 }
 
 #[tokio::test]
 async fn live_subscription_recovers_a_notice_published_after_a_newer_agent_fact() {
     let (store, events, subscriptions) = fixture().await;
     let identity = AgentTurnRef::new("session-1", "turn-1");
-    let commit =
-        commit_test_running_turn(store.as_ref(), identity.clone(), user_message(&identity)).await;
+    let commit = admit_empty_user_turn(&store, &identity, "message-1").await;
     let mut subscription = subscriptions
         .subscribe(TimelineSubscribeCommand {
             session_id: identity.session_id.clone(),
@@ -85,7 +72,7 @@ async fn live_subscription_recovers_a_notice_published_after_a_newer_agent_fact(
     let progress = store
         .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
             identity,
-            sequence: commit.events.last().unwrap().sequence + 1,
+            sequence: commit.events.last().unwrap().event.sequence + 1,
             occurred_at: 12,
             payload: AgentEventPayload::MetricsUpdated(Default::default()),
         }]))
@@ -114,8 +101,7 @@ async fn live_subscription_recovers_a_notice_published_after_a_newer_agent_fact(
 async fn replay_returns_canonical_events_and_an_active_turn_projection() {
     let (store, _events, subscriptions) = fixture().await;
     let identity = AgentTurnRef::new("session-1", "turn-1");
-    let admission =
-        commit_test_running_turn(store.as_ref(), identity.clone(), user_message(&identity)).await;
+    let admission = admit_empty_user_turn(&store, &identity, "message-1").await;
 
     let recovered = subscriptions
         .recover_timeline("session-1", None, 10)
@@ -142,8 +128,7 @@ async fn replay_returns_canonical_events_and_an_active_turn_projection() {
 async fn recovery_exposes_the_next_cursor_until_the_captured_high_water_mark() {
     let (store, _events, subscriptions) = fixture().await;
     let identity = AgentTurnRef::new("session-1", "turn-1");
-    let admission =
-        commit_test_running_turn(store.as_ref(), identity.clone(), user_message(&identity)).await;
+    let admission = admit_empty_user_turn(&store, &identity, "message-1").await;
 
     let first = subscriptions
         .recover_timeline("session-1", None, 1)
@@ -183,43 +168,11 @@ async fn recovery_exposes_the_next_cursor_until_the_captured_high_water_mark() {
 async fn subscription_drains_sparse_turn_pages_before_live_handoff() {
     let (store, events, subscriptions) = fixture().await;
     let first_identity = AgentTurnRef::new("session-1", "turn-1");
-    let first_admission = commit_test_running_turn(
-        store.as_ref(),
-        first_identity.clone(),
-        user_message(&first_identity),
-    )
-    .await;
-    store
-        .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
-            identity: first_identity,
-            sequence: first_admission
-                .events
-                .last()
-                .expect("first admission should persist events")
-                .sequence
-                + 1,
-            occurred_at: 11,
-            payload: AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                stop_reason: AgentStopReason::EndTurn,
-            }),
-        }]))
-        .await
-        .map(|commit| {
-            commit
-                .events
-                .into_iter()
-                .last()
-                .expect("terminal Worker projection")
-        })
-        .expect("first Turn should complete");
+    let first_admission = admit_empty_user_turn(&store, &first_identity, "message-1").await;
+    finish(&store, &first_identity, first_admission, 11).await;
 
     let second_identity = AgentTurnRef::new("session-1", "turn-2");
-    let second_admission = commit_test_running_turn(
-        store.as_ref(),
-        second_identity.clone(),
-        user_message(&second_identity),
-    )
-    .await;
+    let second_admission = admit_empty_user_turn(&store, &second_identity, "message-1").await;
     let mut subscription = subscriptions
         .subscribe(TimelineSubscribeCommand {
             session_id: "session-1".to_string(),
@@ -250,29 +203,7 @@ async fn subscription_drains_sparse_turn_pages_before_live_handoff() {
         );
     }
 
-    let terminal = store
-        .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
-            identity: second_identity.clone(),
-            sequence: second_admission
-                .events
-                .last()
-                .expect("second admission should persist events")
-                .sequence
-                + 1,
-            occurred_at: 12,
-            payload: AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                stop_reason: AgentStopReason::EndTurn,
-            }),
-        }]))
-        .await
-        .map(|commit| {
-            commit
-                .events
-                .into_iter()
-                .last()
-                .expect("terminal Worker projection")
-        })
-        .expect("second Turn should complete");
+    let terminal = finish(&store, &second_identity, second_admission, 12).await;
     let terminal_id = terminal.event_seq;
     events.publish_committed([terminal]);
 
@@ -293,8 +224,7 @@ async fn subscription_drains_sparse_turn_pages_before_live_handoff() {
 async fn subscription_after_high_water_receives_one_terminal_then_closes() {
     let (store, events, subscriptions) = fixture().await;
     let identity = AgentTurnRef::new("session-1", "turn-1");
-    let admission =
-        commit_test_running_turn(store.as_ref(), identity.clone(), user_message(&identity)).await;
+    let admission = admit_empty_user_turn(&store, &identity, "message-1").await;
     let cursor = subscriptions
         .latest_event_id("session-1")
         .await
@@ -310,29 +240,7 @@ async fn subscription_after_high_water_receives_one_terminal_then_closes() {
         })
         .await
         .expect("subscription should open");
-    let terminal = store
-        .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
-            identity,
-            sequence: admission
-                .events
-                .last()
-                .expect("admission should persist events")
-                .sequence
-                + 1,
-            occurred_at: 11,
-            payload: AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                stop_reason: AgentStopReason::EndTurn,
-            }),
-        }]))
-        .await
-        .map(|commit| {
-            commit
-                .events
-                .into_iter()
-                .last()
-                .expect("terminal Worker projection")
-        })
-        .expect("terminal event should commit");
+    let terminal = finish(&store, &identity, admission, 11).await;
     events.publish_committed([terminal]);
 
     let event = subscription
@@ -365,8 +273,7 @@ async fn completion_between_subscription_reads_delivers_terminal_before_idle_clo
     run_test_migrations(writer.pool()).await;
     let store = Arc::new(DatabaseSessionStore::new(writer).await.unwrap());
     let identity = AgentTurnRef::new("session-1", "turn-1");
-    let admission =
-        commit_test_running_turn(store.as_ref(), identity.clone(), user_message(&identity)).await;
+    let admission = admit_empty_user_turn(&store, &identity, "message-1").await;
     let reader = Arc::new(
         SqliteStorage::new_with_max_connections(path.to_str().unwrap(), 1)
             .await
@@ -402,24 +309,7 @@ async fn completion_between_subscription_reads_delivers_terminal_before_idle_clo
     .await
     .expect("the first subscription read should complete");
 
-    let terminal = store
-        .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
-            identity,
-            sequence: admission.events.last().unwrap().sequence + 1,
-            occurred_at: 11,
-            payload: AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                stop_reason: AgentStopReason::EndTurn,
-            }),
-        }]))
-        .await
-        .map(|commit| {
-            commit
-                .events
-                .into_iter()
-                .last()
-                .expect("terminal Worker projection")
-        })
-        .unwrap();
+    let terminal = finish(&store, &identity, admission, 11).await;
     let terminal_seq = terminal.event_seq;
     events.publish_committed([terminal]);
     drop(connection);
@@ -505,8 +395,7 @@ async fn dropping_an_idle_subscription_releases_its_producer_without_another_eve
 async fn automation_invalidation_is_session_scoped_and_does_not_consume_an_event_offset() {
     let (store, events, subscriptions) = fixture().await;
     let identity = AgentTurnRef::new("session-1", "turn-1");
-    let commit =
-        commit_test_running_turn(store.as_ref(), identity.clone(), user_message(&identity)).await;
+    let commit = admit_empty_user_turn(&store, &identity, "message-1").await;
     let (queue_tx, _) = tokio::sync::broadcast::channel(8);
     let (automation_tx, _) = tokio::sync::broadcast::channel(8);
     let mut subscription = subscriptions
@@ -544,24 +433,7 @@ async fn automation_invalidation_is_session_scoped_and_does_not_consume_an_event
     assert!(
         matches!(change, TimelineSubscriptionMessage::AutomationChanged(change) if change.session_id=="session-1")
     );
-    let terminal = store
-        .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
-            identity,
-            sequence: commit.events.last().unwrap().sequence + 1,
-            occurred_at: 12,
-            payload: AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                stop_reason: AgentStopReason::EndTurn,
-            }),
-        }]))
-        .await
-        .map(|commit| {
-            commit
-                .events
-                .into_iter()
-                .last()
-                .expect("terminal Worker projection")
-        })
-        .unwrap();
+    let terminal = finish(&store, &identity, commit, 12).await;
     let next_seq = terminal.event_seq;
     events.publish_committed([terminal]);
     let next = tokio::time::timeout(Duration::from_secs(1), subscription.events.recv())

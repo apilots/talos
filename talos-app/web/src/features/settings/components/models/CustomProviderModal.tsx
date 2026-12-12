@@ -3,11 +3,11 @@ import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { CustomProviderConfig, LlmProtocol } from "@talos/sdk-browser";
 import { Button } from "@/shared/ui/Button";
-import { Input } from "@/shared/ui/Input";
+import { SettingsTextFields } from "./SettingsTextFields";
 import { Select } from "@/shared/ui/Select";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/shared/ui/Dialog";
 import { CUSTOM_PROTOCOLS, PROTOCOL_LABEL_KEYS, incompatibleReasoningReplayModel } from "./providerProtocol";
-import { useSettingsDialogFocus } from "./useSettingsDialogFocus";
+import { useDialogFocusReturn } from "@/shared/ui/useDialogFocusReturn";
 
 export function CustomProviderModal({ initial, onSave, onClose }: {
   initial?: CustomProviderConfig;
@@ -15,7 +15,7 @@ export function CustomProviderModal({ initial, onSave, onClose }: {
   onClose: () => void;
 }) {
   const { t } = useTranslation("settings");
-  const returnFocus = useSettingsDialogFocus();
+  const returnFocus = useDialogFocusReturn();
   const [name, setName] = useState(initial?.name ?? "");
   const [protocol, setProtocol] = useState<LlmProtocol>(initial?.protocol ?? "chat");
   const [baseUrl, setBaseUrl] = useState(initial?.base_url ?? "");
@@ -37,22 +37,19 @@ export function CustomProviderModal({ initial, onSave, onClose }: {
         <DialogDescription className="mt-1 text-sm text-muted">{t("modelsPanel.providerDetail")}</DialogDescription>
         <form className="mt-5" onSubmit={(event) => { event.preventDefault(); save(); }}>
           <div className="space-y-4">
-            <div>
-              <label className="mb-1.5 block text-sm font-medium" htmlFor="custom-provider-name">{t("modelsPanel.modelName")}</label>
-              <Input id="custom-provider-name" onChange={(event) => setName(event.target.value)} placeholder="LLM Gateway" value={name} />
-            </div>
+            <SettingsTextFields fields={[
+              { id: "custom-provider-name", label: t("modelsPanel.modelName"), placeholder: "LLM Gateway", value: name, onEdit: setName },
+            ]} />
             <div>
               <label className="mb-1.5 block text-sm font-medium" htmlFor="custom-provider-api">{t("modelsPanel.apiFormat")}</label>
               <Select id="custom-provider-api" onValueChange={(value) => { setProtocol(value as LlmProtocol); setError(null); }} options={CUSTOM_PROTOCOLS.map((value) => ({ value, label: t(PROTOCOL_LABEL_KEYS[value]) }))} value={protocol} />
             </div>
-            <div>
-              <label className="mb-1.5 block text-sm font-medium" htmlFor="custom-provider-url">{t("modelsPanel.baseUrl")}</label>
-              <Input autoCapitalize="off" autoComplete="off" className="font-mono" id="custom-provider-url" onChange={(event) => setBaseUrl(event.target.value)} placeholder="https://llm.example.com/v1" spellCheck={false} value={baseUrl} />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-sm font-medium" htmlFor="custom-provider-key">{t("modelsPanel.apiKey")} <span className="font-normal text-muted">{t("modelsPanel.optional")}</span></label>
-              <Input autoComplete="off" id="custom-provider-key" onChange={(event) => setApiKey(event.target.value)} type="password" value={apiKey} />
-            </div>
+            <SettingsTextFields fields={[
+              { id: "custom-provider-url", label: t("modelsPanel.baseUrl"), value: baseUrl, onEdit: setBaseUrl,
+                autoCapitalize: "off", autoComplete: "off", className: "font-mono", placeholder: "https://llm.example.com/v1", spellCheck: false },
+              { id: "custom-provider-key", label: <>{t("modelsPanel.apiKey")} <span className="font-normal text-muted">{t("modelsPanel.optional")}</span></>,
+                autoComplete: "off", type: "password", value: apiKey, onEdit: setApiKey },
+            ]} />
           </div>
           {error && <div className="mt-3 text-sm text-danger" role="alert">{t(error === "fields" ? "modelsPanel.providerFieldsRequired" : "modelsPanel.reasoningReplayProtocolConflict", { model: incompatibleModel?.name || incompatibleModel?.id })}</div>}
           <div className="mt-6 flex justify-end gap-3">

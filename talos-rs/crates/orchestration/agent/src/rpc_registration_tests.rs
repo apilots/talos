@@ -1,14 +1,14 @@
 use super::*;
 
 fn adapter(home: &std::path::Path) -> AgentHarnessRpcAdapter {
-    let adapter = AgentHarnessRpcAdapter::new(
+    let adapter = AgentHarnessRpcAdapter::new(WorkerExecution::new(
         "embedded".into(),
         Arc::new(std::sync::RwLock::new(
             Config::default()
                 .with_runtime_paths(talos_config::TalosPaths::from_home(home.to_owned())),
         )),
         vec![],
-    );
+    ));
     adapter
         .install_node_registration(
             "computer-1",
@@ -43,25 +43,28 @@ async fn deletion_blocks_remote_credentials_and_stale_admission_without_revoking
         node_id: "computer-1".into(),
         token: "remote-lease".into(),
     };
-    let previously_authorized = adapter.authorize(&remote).unwrap();
+    let previously_authorized = adapter.execution.authorize(&remote).unwrap();
     let local = NodeAuth {
         node_id: "embedded".into(),
         token: "private-loopback".into(),
     };
-    adapter.install_local_auth(&local).unwrap();
+    adapter.execution.install_local_auth(&local).unwrap();
     adapter
         .registration_admission(request(/* blocked */ true))
         .await
         .unwrap();
-    assert!(adapter.authorize(&remote).is_err());
-    assert!(adapter.authorize_admission(&previously_authorized).is_err());
-    assert!(adapter.authorize(&local).is_ok());
+    assert!(adapter.execution.authorize(&remote).is_err());
+    assert!(adapter
+        .execution
+        .authorize_admission(&previously_authorized)
+        .is_err());
+    assert!(adapter.execution.authorize(&local).is_ok());
     assert!(adapter.validate_connection_auth(&remote).is_ok());
     adapter
         .registration_admission(request(/* blocked */ false))
         .await
         .unwrap();
-    assert!(adapter.authorize(&remote).is_ok());
+    assert!(adapter.execution.authorize(&remote).is_ok());
 }
 #[tokio::test]
 async fn waiting_turn_marker_prevents_registration_deletion_after_worker_restart() {
@@ -79,6 +82,7 @@ async fn waiting_turn_marker_prevents_registration_deletion_after_worker_restart
     };
     let identity = talos_types::AgentTurnRef::new("waiting", "turn-1");
     let mut reservation = adapter
+        .execution
         .session_gate
         .reserve(
             &context,
@@ -89,7 +93,7 @@ async fn waiting_turn_marker_prevents_registration_deletion_after_worker_restart
         )
         .unwrap();
     reservation.consuming(&identity).unwrap();
-    adapter.session_gate.cleaned(&identity).unwrap();
+    adapter.execution.session_gate.cleaned(&identity).unwrap();
     drop(reservation);
     let restarted = self::adapter(home.path());
     assert!(restarted

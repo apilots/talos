@@ -1,3 +1,4 @@
+//! Deterministic Provider and Turn inputs shared by the Harness and transport tests.
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -5,19 +6,23 @@ use talos_agent_api::{
     AgentContinuationRef, AgentMessageBlockContent, AgentMessageRole, AgentPendingInput,
     AgentStopReason, AgentTurnRef,
 };
-use talos_config::{EffectiveWorkspace, ProviderModelConfig};
-use talos_types::{ModelInfo, ModelRef, ModelSelection, TokenUsage, UserPermissionMode};
+use talos_config::EffectiveWorkspace;
+use talos_types::{ModelRef, ModelSelection, TokenUsage, UserPermissionMode};
 use tokio::sync::Notify;
 
 use super::{AgentResult, TalosError};
 use crate::{
-    AgentCapabilities, AgentContext, AgentOperationControl, AgentProvider, AgentRunParams,
-    AgentSession, AgentSessionContext, SessionCompactionParams, SessionCompactionResult,
-    SessionTurnParams, SessionTurnResult,
+    AgentCapabilities, AgentContext, AgentOperationControl, AgentProvider, AgentSession,
+    AgentSessionContext, SessionCompactionParams, SessionCompactionResult, SessionTurnParams,
+    SessionTurnResult,
 };
 
+#[path = "test_support/turn.rs"]
+mod turn;
+pub use turn::*;
+
 #[derive(Debug, Clone, Copy)]
-pub(super) enum FakeMode {
+pub enum FakeMode {
     Release,
     ProgressThenRelease,
     FloodProgress,
@@ -34,33 +39,33 @@ pub(super) enum FakeMode {
 }
 
 #[derive(Clone)]
-pub(super) struct FakeProvider {
+pub struct FakeProvider {
     mode: FakeMode,
     capabilities: AgentCapabilities,
-    pub(super) started: Arc<AtomicBool>,
+    pub started: Arc<AtomicBool>,
     pub(super) continuations: Arc<std::sync::Mutex<Vec<Option<AgentContinuationRef>>>>,
     started_notify: Arc<Notify>,
-    pub(super) release: Arc<Notify>,
-    pub(super) input_received: Arc<AtomicBool>,
-    pub(super) clear_called: Arc<AtomicBool>,
+    pub release: Arc<Notify>,
+    pub input_received: Arc<AtomicBool>,
+    pub clear_called: Arc<AtomicBool>,
     clear_fails: bool,
     block_session_acquisition: bool,
     session_requested: Arc<AtomicBool>,
     session_requested_notify: Arc<Notify>,
     session_release: Arc<Notify>,
-    pub(super) close_called: Arc<AtomicBool>,
+    pub close_called: Arc<AtomicBool>,
     close_fails: bool,
-    pub(super) shutdown_called: Arc<AtomicBool>,
+    pub shutdown_called: Arc<AtomicBool>,
     pub(super) shutdown_count: Arc<AtomicUsize>,
 }
 
 #[derive(Clone)]
-pub(super) struct FakeSession {
+pub struct FakeSession {
     provider: FakeProvider,
 }
 
 impl FakeProvider {
-    pub(super) fn new(mode: FakeMode) -> Self {
+    pub fn new(mode: FakeMode) -> Self {
         Self {
             mode,
             capabilities: AgentCapabilities {
@@ -95,32 +100,37 @@ impl FakeProvider {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn with_clear_failure(mut self) -> Self {
         self.clear_fails = true;
         self
     }
 
+    #[cfg(test)]
     pub(super) fn with_blocked_session_acquisition(mut self) -> Self {
         self.block_session_acquisition = true;
         self
     }
 
+    #[cfg(test)]
     pub(super) fn with_close_failure(mut self) -> Self {
         self.close_fails = true;
         self
     }
 
+    #[cfg(test)]
     pub(super) fn with_capabilities(mut self, capabilities: AgentCapabilities) -> Self {
         self.capabilities = capabilities;
         self
     }
 
-    pub(super) async fn wait_started(&self) {
+    pub async fn wait_started(&self) {
         while !self.started.load(Ordering::Acquire) {
             self.started_notify.notified().await;
         }
     }
 
+    #[cfg(test)]
     pub(super) async fn wait_session_requested(&self) {
         while !self.session_requested.load(Ordering::Acquire) {
             self.session_requested_notify.notified().await;
@@ -384,23 +394,9 @@ impl AgentSession for FakeSession {
     }
 }
 
-pub(super) fn run_params(identity: AgentTurnRef, message_id: &str) -> AgentRunParams {
-    AgentRunParams {
-        subagent_limit: None,
-        command: None,
-        automation_origin: None,
-        context: context(identity.clone()),
-        input: user_message(&identity, message_id),
-        intent: agent_protocol::AgentRunIntent::Start,
-    }
-}
+pub const TEST_AGENT_ID: &str = "agent-1";
 
-pub(super) const TEST_AGENT_ID: &str = "agent-1";
-
-pub(super) fn user_message(
-    identity: &AgentTurnRef,
-    message_id: &str,
-) -> talos_agent_api::AgentMessage {
+fn user_message(identity: &AgentTurnRef, message_id: &str) -> talos_agent_api::AgentMessage {
     talos_agent_api::AgentMessage {
         message_id: message_id.to_string(),
         turn_id: identity.turn_id.clone(),
@@ -412,7 +408,7 @@ pub(super) fn user_message(
     }
 }
 
-pub(super) fn context(identity: AgentTurnRef) -> AgentContext {
+pub fn context(identity: AgentTurnRef) -> AgentContext {
     AgentContext {
         tree_identity: talos_types::SessionTreeIdentity::Primary,
         history_cursor: None,
@@ -426,22 +422,7 @@ pub(super) fn context(identity: AgentTurnRef) -> AgentContext {
         project_id: None,
         working_directory: None,
         environment: None,
-        model: ModelInfo::from_provider_model(
-            "test".to_string(),
-            ProviderModelConfig {
-                reasoning_replay: Default::default(),
-                reasoning_efforts: None,
-                request_parameters: Default::default(),
-                id: "model".to_string(),
-                name: "Model".to_string(),
-                context_window: 32_768,
-                reasoning: false,
-                reasoning_effort: Default::default(),
-                speed: Default::default(),
-                input: Vec::new(),
-                cost: Default::default(),
-            },
-        ),
+        model: None,
         model_selection: ModelSelection::without_reasoning(ModelRef {
             provider: "test".to_string(),
             id: "model".to_string(),
@@ -450,7 +431,7 @@ pub(super) fn context(identity: AgentTurnRef) -> AgentContext {
     }
 }
 
-pub(super) fn session_params() -> AgentSessionContext {
+pub fn session_params() -> AgentSessionContext {
     AgentSessionContext {
         definition: None,
         agent_id: "agent-1".to_string(),
@@ -480,46 +461,31 @@ fn interrupted() -> AgentResult<SessionTurnResult> {
     ))
 }
 
+pub async fn open_journal(
+    home: &std::path::Path,
+) -> Arc<talos_store::execution::WorkerExecutionStore> {
+    Arc::new(
+        talos_store::execution::WorkerExecutionStore::open(&home.join("worker.sqlite"))
+            .await
+            .unwrap(),
+    )
+}
+
+#[cfg(test)]
 pub(super) async fn execution_store() -> (
     tempfile::TempDir,
     Arc<talos_store::execution::WorkerExecutionStore>,
 ) {
     let directory = tempfile::tempdir().unwrap();
-    let store = Arc::new(
-        talos_store::execution::WorkerExecutionStore::open(
-            &directory.path().join("execution.sqlite"),
-        )
-        .await
-        .unwrap(),
-    );
+    let store = open_journal(directory.path()).await;
     (directory, store)
 }
 
-pub(super) fn response_params(
-    identity: AgentTurnRef,
-    message_id: &str,
-    action_id: &str,
-) -> AgentRunParams {
-    let mut params = run_params(identity, message_id);
-    params.intent = agent_protocol::AgentRunIntent::RespondUserAction;
-    params
-        .input
-        .blocks
-        .push(talos_agent_api::AgentMessageBlock {
-            block_id: format!("{message_id}-response"),
-            status: talos_agent_api::AgentMessageBlockStatus::Completed,
-            started_at: 1,
-            completed_at: Some(1),
-            content: AgentMessageBlockContent::UserContent(
-                talos_agent_api::AgentUserContent::UserActionResponse {
-                    action_id: action_id.into(),
-                    response: talos_types::UserActionResponse::Question(
-                        talos_types::QuestionAnswer::FreeForm {
-                            text: "Continue".into(),
-                        },
-                    ),
-                },
-            ),
-        });
-    params
+#[cfg(test)]
+pub(super) async fn harness_fixture(
+    provider: FakeProvider,
+) -> (tempfile::TempDir, super::Harness<FakeProvider>) {
+    let (directory, journal) = execution_store().await;
+    let harness = super::Harness::new(TEST_AGENT_ID.to_string(), provider, journal);
+    (directory, harness)
 }

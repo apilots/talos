@@ -1,6 +1,9 @@
 //! Real registered Worker/Automation callback acceptance; requires the controlled upstream.
 use super::*;
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use talos_config::{AgentNodeRunnerConfig, AgentNodeTransport, Config, TalosPaths};
 use talos_types::{
     AgentUserContent, AgentUserInput, AutomationTurnOrigin, GoalStatus, SessionActiveTurnRequest,
@@ -30,17 +33,7 @@ fn config(home: &Path) -> Config {
 }
 
 fn persist(config: &Config) {
-    let mut persisted = serde_json::to_value(config).unwrap();
-    persisted["logging"].as_object_mut().unwrap().remove("file");
-    persisted["storage"]
-        .as_object_mut()
-        .unwrap()
-        .remove("connection_string");
-    std::fs::write(
-        config.source_path(),
-        serde_json::to_vec(&persisted).unwrap(),
-    )
-    .unwrap();
+    crate::tests::persist_fixture_config(config);
 }
 
 fn address() -> std::net::SocketAddr {

@@ -1,60 +1,23 @@
 use super::*;
 use crate::migration::{run_migrations, test_migrations_dir};
 use crate::session::{AgentExecutionStore, SessionRecord, SessionStore, SessionTreeIdentity};
+use crate::sqlite_helpers::file_backed_session_store;
+use crate::test_support::test_session_record;
 use std::sync::Arc;
 use talos_agent_api::{
     AgentEvent, AgentMessage, AgentMessageRole, AgentMessageStatus, AgentRunMetrics,
     AgentStopReason, AgentTurnCompleted, AgentTurnRef, AgentTurnStarted,
 };
 use talos_storage::{SqliteStorage, Storage};
-use talos_types::talos::{SessionSourceProvider, SessionSourceType};
-use talos_types::{SessionConf, SessionUsage};
 
 async fn store() -> (DatabaseSessionStore, tempfile::TempDir) {
-    let dir = tempfile::tempdir().unwrap();
-    let db = Arc::new(
-        SqliteStorage::new_with_max_connections(
-            dir.path().join("projection.db").to_str().unwrap(),
-            1,
-        )
-        .await
-        .unwrap(),
-    );
-    run_migrations(db.pool(), &test_migrations_dir())
-        .await
-        .unwrap();
-    let store = DatabaseSessionStore::new(db).await.unwrap();
-    store
-        .insert_session_record(&session_record())
-        .await
-        .unwrap();
-    (store, dir)
+    let (store, _, directory) = file_backed_session_store("projection.db", &session_record()).await;
+    (store, directory)
 }
 fn session_record() -> SessionRecord {
     SessionRecord {
-        session_kind: talos_types::SessionKind::Standard,
-        id: "session-1".to_string(),
-        agent_id: "default".to_string(),
-        execution_node_id: "embedded".to_string(),
-        tree_identity: SessionTreeIdentity::Primary,
-        workspace_id: "default".to_string(),
         title: "Agent execution".to_string(),
-        user_id: "user-1".to_string(),
-        source_type: SessionSourceType::System,
-        source_provider: SessionSourceProvider::System,
-        channel_id: None,
-        thread_id: None,
-        environment: None,
-        created_at: 1,
-        last_activity: 1,
-        message_count: 0,
-        latest_turn_seq: 0,
-        memory_processed_until_event_seq: 0,
-        usage: SessionUsage::default(),
-        conf: SessionConf::default(),
-        project_id: None,
-        current_directory: None,
-        pinned: false,
+        ..test_session_record("session-1")
     }
 }
 
@@ -103,6 +66,31 @@ fn admission() -> Vec<AgentCommittedEvent> {
         ),
     ]
 }
+fn waiting_fact(metrics: AgentRunMetrics) -> AgentCommittedEvent {
+    let mut waiting = fact(
+        14,
+        3,
+        AgentEventPayload::WaitingForInput(talos_agent_api::AgentPendingInput::Message {
+            action_id: "action-1".into(),
+            prompt: "Continue?".into(),
+        }),
+    );
+    waiting.settlement = Some(AgentExecutionSettlement::WaitingForInput { metrics });
+    waiting
+}
+
+fn completed() -> Vec<AgentCommittedEvent> {
+    let mut events = admission();
+    events.push(fact(
+        14,
+        3,
+        AgentEventPayload::TurnCompleted(AgentTurnCompleted {
+            stop_reason: AgentStopReason::EndTurn,
+        }),
+    ));
+    events
+}
+
 fn params(events: Vec<AgentCommittedEvent>) -> WorkerProjectionParams {
     WorkerProjectionParams {
         execution_node_id: "embedded".into(),
@@ -182,14 +170,7 @@ async fn changed_source_fact_is_rejected_without_advancing_cursor() {
 #[tokio::test]
 async fn terminal_settlement_is_recoverable_until_applied() {
     let (s, _dir) = store().await;
-    let mut events = admission();
-    events.push(fact(
-        14,
-        3,
-        AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-            stop_reason: AgentStopReason::EndTurn,
-        }),
-    ));
+    let events = completed();
     s.project_worker_events(params(events.clone()))
         .await
         .unwrap();
@@ -229,14 +210,7 @@ async fn another_worker_cannot_project_into_bound_session() {
 #[tokio::test]
 async fn clearing_resets_projection_source_and_keeps_old_settlements_hidden() {
     let (s, _dir) = store().await;
-    let mut old = admission();
-    old.push(fact(
-        14,
-        3,
-        AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-            stop_reason: AgentStopReason::EndTurn,
-        }),
-    ));
+    let old = completed();
     s.project_worker_events(params(old)).await.unwrap();
     let receipt = s.pending_worker_settlements("session-1").await.unwrap();
     s.complete_worker_settlement(&receipt[0].cursor)
@@ -270,14 +244,7 @@ async fn destructive_store_operations_retain_unapplied_settlements() {
     }
     for operation in [Operation::Clear, Operation::Delete, Operation::DeleteTree] {
         let (s, _dir) = store().await;
-        let mut events = admission();
-        events.push(fact(
-            14,
-            3,
-            AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                stop_reason: AgentStopReason::EndTurn,
-            }),
-        ));
+        let events = completed();
         s.project_worker_events(params(events)).await.unwrap();
         let before = s.pending_worker_settlements("session-1").await.unwrap();
         assert_eq!(before.len(), 1);
@@ -315,14 +282,7 @@ async fn deleting_a_tree_preserves_a_descendants_pending_settlement() {
         path: "/root/child".parse().unwrap(),
     };
     s.insert_session_record(&child).await.unwrap();
-    let mut events = admission();
-    events.push(fact(
-        14,
-        3,
-        AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-            stop_reason: AgentStopReason::EndTurn,
-        }),
-    ));
+    let mut events = completed();
     for event in &mut events {
         event.cursor.session_id = child.id.clone();
         event.event.identity.session_id = child.id.clone();
@@ -474,35 +434,11 @@ async fn private_reference_upgrade_preserves_receipts_and_accepts_canonical_over
             .await
             .unwrap(),
     );
-    let migrations = sqlx::migrate::Migrator::new(test_migrations_dir())
-        .await
-        .unwrap();
-    let prior = sqlx::migrate::Migrator {
-        migrations: std::borrow::Cow::Owned(
-            migrations
-                .iter()
-                .filter(|entry| entry.version < 202611280007)
-                .cloned()
-                .collect(),
-        ),
-        ..sqlx::migrate::Migrator::DEFAULT
-    };
-    prior.run(db.pool()).await.unwrap();
+    crate::sqlite_helpers::migrate_before(db.pool(), 202611280007).await;
     let s = DatabaseSessionStore::new(db.clone()).await.unwrap();
     s.insert_session_record(&session_record()).await.unwrap();
     let mut events = admission();
-    let mut waiting = fact(
-        14,
-        3,
-        AgentEventPayload::WaitingForInput(talos_agent_api::AgentPendingInput::Message {
-            action_id: "action-1".into(),
-            prompt: "Continue?".into(),
-        }),
-    );
-    waiting.settlement = Some(AgentExecutionSettlement::WaitingForInput {
-        metrics: AgentRunMetrics::default(),
-    });
-    events.push(waiting);
+    events.push(waiting_fact(AgentRunMetrics::default()));
     let command = agent_protocol::AgentCommandIdentity {
         command: talos_types::IdempotentCommand::TurnSubmission,
         idempotency_key: "stable".into(),
@@ -515,13 +451,8 @@ async fn private_reference_upgrade_preserves_receipts_and_accepts_canonical_over
     events[1].command = Some(command.clone());
     events[1].execution_model = Some(model.clone());
     let mut tx = db.begin_transaction().await.unwrap();
-    let records = crate::session::agent_execution::record::append_events(
-        tx.as_mut(),
-        events.iter().map(|fact| fact.event.clone()).collect(),
-    )
-    .await
-    .unwrap();
-    for (fact, record) in events.iter().zip(records) {
+    for fact in &events {
+        let record = write_event(tx.as_mut(), &fact.event, None).await.unwrap();
         let legacy = fact
             .settlement
             .as_ref()

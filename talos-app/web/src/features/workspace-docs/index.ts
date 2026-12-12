@@ -2,4 +2,4 @@ export { formatWorkspaceDocDate, useWorkspaceDocsPage } from "./hooks/useWorkspa
 
 export { useWorkspaceDoc } from "./hooks/useWorkspaceDoc";
 
-export { EditorModeSwitch, MarkdownPreview, type EditorMode } from "./components/EditorPrimitives";
+export { AgentWorkspaceDocumentBody, EditorModeSwitch, MarkdownPreview, type EditorMode } from "./components/EditorPrimitives";

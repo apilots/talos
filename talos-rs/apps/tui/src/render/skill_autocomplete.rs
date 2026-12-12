@@ -1,11 +1,18 @@
 use ratatui::{
     layout::Rect,
-    style::{Color, Modifier, Style},
+    style::{Color, Style},
     text::{Line, Span},
-    widgets::{Block, Clear, List, ListItem, ListState, Paragraph},
+    widgets::{ListItem, Paragraph},
 };
 
-use crate::{render::frame::RenderFrame, TuiApp};
+use crate::{
+    picker::{
+        autocomplete_item_style, autocomplete_popup_rect, clear_and_fill_block, render_arrow_list,
+        AUTOCOMPLETE_BG, SELECTED_FG,
+    },
+    render::frame::RenderFrame,
+    TuiApp,
+};
 
 impl TuiApp {
     pub(crate) fn skill_autocomplete_panel_height(&self) -> u16 {
@@ -16,36 +23,17 @@ impl TuiApp {
     }
 
     pub(crate) fn render_skill_autocomplete(&self, f: &mut impl RenderFrame, area: Rect) {
-        let Some(input_area) = self.input_area else {
+        let Some(popup_rect) = autocomplete_popup_rect(
+            self.input_area,
+            self.left_panel_area,
+            area,
+            self.skill_autocomplete_panel_height(),
+        ) else {
             return;
         };
-        let popup_area = self.left_panel_area.unwrap_or(area);
-        let popup_height = self.skill_autocomplete_panel_height();
-        if popup_height == 0 || input_area.width == 0 {
-            return;
-        }
 
-        let max_width = popup_area.width.saturating_sub(2).max(1);
-        let popup_width = input_area.width.min(max_width);
-        let popup_x = input_area.x;
-        let popup_y = input_area.y.saturating_add(input_area.height);
-        let available_height = popup_area
-            .y
-            .saturating_add(popup_area.height)
-            .saturating_sub(popup_y);
-        let popup_rect = Rect::new(
-            popup_x,
-            popup_y,
-            popup_width,
-            popup_height.min(available_height),
-        );
-        if popup_rect.width == 0 || popup_rect.height == 0 {
-            return;
-        }
-
-        let bg_style = Style::default().bg(Color::Rgb(40, 44, 58));
-        f.render_widget(Clear, popup_rect);
-        f.render_widget(Block::default().style(bg_style), popup_rect);
+        let bg_style = Style::default().bg(AUTOCOMPLETE_BG);
+        clear_and_fill_block(f, popup_rect, bg_style);
 
         let list_height = popup_rect.height.saturating_sub(2).max(1);
         let list_area = Rect::new(popup_rect.x, popup_rect.y, popup_rect.width, list_height);
@@ -65,22 +53,11 @@ impl TuiApp {
             .enumerate()
             .map(|(index, skill)| {
                 let is_selected = index == self.skill_autocomplete_selected;
-                let name_style = if is_selected {
-                    Style::default()
-                        .fg(Color::Rgb(134, 233, 255))
-                        .add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default().fg(Color::Rgb(242, 243, 245))
-                };
-                let description_style = if is_selected {
-                    Style::default()
-                        .fg(Color::Rgb(134, 233, 255))
-                        .add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default().fg(Color::Rgb(186, 186, 186))
-                };
+                let name_style = autocomplete_item_style(is_selected, Color::Rgb(242, 243, 245));
+                let description_style =
+                    autocomplete_item_style(is_selected, Color::Rgb(186, 186, 186));
                 let source_style = if is_selected {
-                    Style::default().fg(Color::Rgb(134, 233, 255))
+                    Style::default().fg(SELECTED_FG)
                 } else {
                     Style::default().fg(Color::Rgb(170, 170, 170))
                 };
@@ -96,17 +73,9 @@ impl TuiApp {
             })
             .collect();
 
-        let mut list_state = ListState::default();
-        if !self.skill_suggestions.is_empty() {
-            list_state.select(Some(self.skill_autocomplete_selected));
-        }
-        let list = List::new(items)
-            .style(bg_style)
-            .highlight_style(Style::default().bg(Color::Rgb(40, 44, 58)))
-            .highlight_symbol("› ")
-            .highlight_spacing(ratatui::widgets::HighlightSpacing::Always);
-
-        f.render_stateful_widget(list, list_area, &mut list_state);
+        let selected =
+            (!self.skill_suggestions.is_empty()).then_some(self.skill_autocomplete_selected);
+        render_arrow_list(f, list_area, items, selected, bg_style, bg_style);
 
         if popup_rect.height > 1 {
             let footer = Paragraph::new(Line::from(vec![

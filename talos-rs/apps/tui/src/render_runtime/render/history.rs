@@ -3,11 +3,12 @@
 use std::collections::HashMap;
 
 use crate::render_runtime::common::style::StyledLine;
-use crate::render_runtime::render::tool_projection;
+use crate::render_runtime::render::{
+    context_compaction_notice, tool_arguments_text, tool_projection,
+};
 use crate::render_runtime::transcript::block::{FinalizedTranscriptBlock, TranscriptBlockKind};
 use talos_sdk::{
-    AgentAssistantTextPhase, AgentMessage, AgentMessageBlockContent, AgentToolCallArguments,
-    AgentUserContent,
+    AgentAssistantTextPhase, AgentMessage, AgentMessageBlockContent, AgentUserContent,
 };
 
 /// Converts one completed canonical Agent message into transcript blocks.
@@ -53,10 +54,7 @@ pub(crate) fn agent_message_to_blocks(message: &AgentMessage) -> Vec<FinalizedTr
             AgentMessageBlockContent::ExecutionSummary(_) => Vec::new(),
             AgentMessageBlockContent::ContextCompaction(compaction) => text_block(
                 TranscriptBlockKind::SystemNotice,
-                compaction
-                    .message
-                    .as_deref()
-                    .unwrap_or("Context compaction completed"),
+                context_compaction_notice(compaction.message.as_deref()),
             ),
             AgentMessageBlockContent::SystemNotice(notice) => {
                 text_block(TranscriptBlockKind::SystemNotice, notice.message())
@@ -78,14 +76,6 @@ fn user_content_text(content: &AgentUserContent) -> String {
         AgentUserContent::UserActionResponse { action_id, .. } => {
             format!("[user action response:{action_id}]")
         }
-    }
-}
-
-fn tool_arguments_text(arguments: &AgentToolCallArguments) -> String {
-    match arguments {
-        AgentToolCallArguments::Streaming { json_fragment } => json_fragment.clone(),
-        AgentToolCallArguments::Complete { value } => serde_json::to_string(value)
-            .unwrap_or_else(|error| format!("<invalid tool arguments: {error}>")),
     }
 }
 

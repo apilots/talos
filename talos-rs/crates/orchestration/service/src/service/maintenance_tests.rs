@@ -2,21 +2,12 @@ use super::*;
 
 #[tokio::test]
 async fn session_maintenance_excludes_turn_admission_until_it_finishes() {
-    let (service, _store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, _store) = test_application_mode(TestAgentExecutionMode::Accepted).await;
     let service = Arc::new(service);
     let actor = Actor::regular("member-user");
     let session_id = "session-maintenance-admission";
     service
-        .create_session(
-            &actor,
-            create_session_params(session_id, request_source(), None),
-        )
+        .create_http_session(&actor, session_id)
         .await
         .expect("Session should exist before maintenance");
 

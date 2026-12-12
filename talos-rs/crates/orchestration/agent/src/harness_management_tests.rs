@@ -1,31 +1,24 @@
+use super::test_support::harness_fixture;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use crate::{
-    AgentInputParams, AgentInterruptParams, AgentRunSettlement, AgentRunSettlementReceiver,
-};
+use crate::{AgentRunSettlement, AgentRunSettlementReceiver};
 use talos_agent_api::{AgentEvent, AgentEventPayload, AgentInterruptOutcome, AgentTurnRef};
 
 use super::test_support::{
-    context, run_params, session_params, user_message, FakeMode, FakeProvider, TEST_AGENT_ID,
+    context, input_params, interrupt_params, run_params, session_params, FakeMode, FakeProvider,
 };
-use super::*;
+use super::Harness;
 
 #[tokio::test]
 async fn input_admission_blocks_delivery_until_permit() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::Input);
-    let harness = Harness::new(TEST_AGENT_ID.to_string(), provider.clone(), journal.clone());
+    let (_journal_directory, harness) = harness_fixture(provider.clone()).await;
     let identity = AgentTurnRef::new("session-1", "turn-1");
     let settlement = start_execution(&harness, &provider, identity.clone()).await;
 
     let input = harness
-        .submit_input(AgentInputParams {
-            command: None,
-            agent_id: TEST_AGENT_ID.to_string(),
-            identity: identity.clone(),
-            input: user_message(&identity, "message-2"),
-        })
+        .submit_input(input_params(&identity, "message-2"))
         .await
         .expect("admit input");
     assert!(!provider.input_received.load(Ordering::Acquire));
@@ -48,19 +41,13 @@ async fn input_admission_blocks_delivery_until_permit() {
 
 #[tokio::test]
 async fn rejected_input_keeps_its_cause_after_provider_cleanup() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::RejectInput);
-    let harness = Harness::new(TEST_AGENT_ID.to_string(), provider.clone(), journal.clone());
+    let (_journal_directory, harness) = harness_fixture(provider.clone()).await;
     let identity = AgentTurnRef::new("session-1", "turn-1");
     let settlement = start_execution(&harness, &provider, identity.clone()).await;
 
     harness
-        .submit_input(AgentInputParams {
-            command: None,
-            agent_id: TEST_AGENT_ID.to_string(),
-            identity,
-            input: user_message(&AgentTurnRef::new("session-1", "turn-1"), "message-2"),
-        })
+        .submit_input(input_params(&identity, "message-2"))
         .await
         .expect("admit input")
         .permit
@@ -82,25 +69,21 @@ async fn rejected_input_keeps_its_cause_after_provider_cleanup() {
 
 #[tokio::test]
 async fn interrupt_targets_one_exact_live_turn() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::Release);
-    let harness = Harness::new(TEST_AGENT_ID.to_string(), provider.clone(), journal.clone());
+    let (_journal_directory, harness) = harness_fixture(provider.clone()).await;
     let identity = AgentTurnRef::new("session-1", "turn-1");
     let settlement = start_execution(&harness, &provider, identity.clone()).await;
 
     assert!(harness
-        .interrupt(AgentInterruptParams {
-            agent_id: TEST_AGENT_ID.to_string(),
-            identity: AgentTurnRef::new("session-1", "turn-wrong"),
-        })
+        .interrupt(interrupt_params(AgentTurnRef::new(
+            "session-1",
+            "turn-wrong"
+        )))
         .await
         .is_err());
     assert_eq!(
         harness
-            .interrupt(AgentInterruptParams {
-                agent_id: TEST_AGENT_ID.to_string(),
-                identity,
-            })
+            .interrupt(interrupt_params(identity))
             .await
             .expect("interrupt exact Turn"),
         AgentInterruptOutcome::Cancelled
@@ -119,37 +102,21 @@ async fn interrupt_targets_one_exact_live_turn() {
 
 #[tokio::test]
 async fn waiting_settlement_returns_usage_and_releases_live_slot() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::Waiting);
-    let core = Harness::new(TEST_AGENT_ID.to_string(), provider, journal.clone());
-    let harness = Arc::new(core.clone());
+    let (_journal_directory, harness) = harness_fixture(provider).await;
     let identity = AgentTurnRef::new("session-1", "turn-1");
-    let execution = harness
-        .start(run_params(identity.clone(), "message-1"))
-        .await
-        .expect("admit run");
-    execution
-        .admission
-        .permit
-        .consume()
-        .await
-        .expect("start Provider");
+    let (_progress, settlement) = harness.begin_turn(identity.clone()).await;
 
     assert!(matches!(
-        execution.settlement.recv().await.expect("settle waiting"),
+        settlement.recv().await.expect("settle waiting"),
         AgentRunSettlement::WaitingForInput { metrics, .. } if metrics.usage.total_tokens == 3
     ));
-    assert!(!core.inner.active.contains_key(&identity.session_id));
+    assert!(!harness.inner.active.contains_key(&identity.session_id));
 }
 
 #[tokio::test]
 async fn compaction_reuses_run_execution_and_returns_usage_in_metrics() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
-    let harness = Harness::new(
-        TEST_AGENT_ID.to_string(),
-        FakeProvider::new(FakeMode::Release),
-        journal.clone(),
-    );
+    let (_journal_directory, harness) = harness_fixture(FakeProvider::new(FakeMode::Release)).await;
     let mut execution = harness
         .compact_session(context(AgentTurnRef::new("session-1", "turn-compact-1")))
         .await
@@ -183,9 +150,8 @@ async fn compaction_reuses_run_execution_and_returns_usage_in_metrics() {
 
 #[tokio::test]
 async fn session_maintenance_conflicts_with_a_live_turn() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::Release);
-    let harness = Harness::new(TEST_AGENT_ID.to_string(), provider.clone(), journal.clone());
+    let (_journal_directory, harness) = harness_fixture(provider.clone()).await;
     let settlement = start_execution(
         &harness,
         &provider,
@@ -216,9 +182,8 @@ async fn session_maintenance_conflicts_with_a_live_turn() {
 
 #[tokio::test]
 async fn failed_session_maintenance_releases_its_reservation() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
-    let provider = FakeProvider::new(FakeMode::Release).with_clear_failure();
-    let harness = Harness::new(TEST_AGENT_ID.to_string(), provider, journal.clone());
+    let (_journal_directory, harness) =
+        harness_fixture(FakeProvider::new(FakeMode::Release).with_clear_failure()).await;
 
     harness
         .clear_session(session_params())
@@ -235,29 +200,18 @@ async fn failed_session_maintenance_releases_its_reservation() {
 
 #[tokio::test]
 async fn failed_session_acquisition_retains_unconfirmed_resources() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
-    let harness = Harness::new(
-        TEST_AGENT_ID.to_string(),
-        FakeProvider::new(FakeMode::UnconfirmedAcquisition),
-        journal.clone(),
-    );
+    let (_journal_directory, harness) =
+        harness_fixture(FakeProvider::new(FakeMode::UnconfirmedAcquisition)).await;
     let identity = AgentTurnRef::new("session-1", "turn-cleanup-pending");
-    let execution = harness
-        .start(run_params(identity.clone(), "message-1"))
-        .await
-        .unwrap();
-    execution.admission.permit.consume().await.unwrap();
+    let (_progress, settlement) = harness.begin_turn(identity.clone()).await;
     assert_eq!(
-        execution.settlement.recv().await.unwrap_err().error_code(),
+        settlement.recv().await.unwrap_err().error_code(),
         talos_error::ErrorCode::RunCleanupUnconfirmed
     );
 
     assert_eq!(
         harness
-            .interrupt(AgentInterruptParams {
-                agent_id: TEST_AGENT_ID.to_string(),
-                identity,
-            })
+            .interrupt(interrupt_params(identity))
             .await
             .expect("read cleanup state"),
         AgentInterruptOutcome::CleanupUnconfirmed { task_count: 1 }
@@ -274,20 +228,12 @@ async fn failed_session_acquisition_retains_unconfirmed_resources() {
 
 #[tokio::test]
 async fn failed_session_acquisition_releases_confirmed_resources() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
-    let harness = Harness::new(
-        TEST_AGENT_ID.to_string(),
-        FakeProvider::new(FakeMode::FailAcquisition),
-        journal.clone(),
-    );
+    let (_journal_directory, harness) =
+        harness_fixture(FakeProvider::new(FakeMode::FailAcquisition)).await;
     let identity = AgentTurnRef::new("session-1", "turn-acquisition-failure");
-    let execution = harness
-        .start(run_params(identity, "message-1"))
-        .await
-        .unwrap();
-    execution.admission.permit.consume().await.unwrap();
+    let (_progress, settlement) = harness.begin_turn(identity).await;
     assert!(matches!(
-        execution.settlement.recv().await.unwrap(),
+        settlement.recv().await.unwrap(),
         AgentRunSettlement::Finished { .. }
     ));
     let next = harness
@@ -302,24 +248,12 @@ async fn failed_session_acquisition_releases_confirmed_resources() {
 
 #[tokio::test]
 async fn shutdown_closes_admission_before_provider_shutdown() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::Waiting);
-    let core = Harness::new(TEST_AGENT_ID.to_string(), provider.clone(), journal.clone());
-    let harness = Arc::new(core.clone());
-    let execution = harness
-        .start(run_params(
-            AgentTurnRef::new("session-1", "turn-1"),
-            "message-1",
-        ))
-        .await
-        .expect("admit run");
-    execution
-        .admission
-        .permit
-        .consume()
-        .await
-        .expect("start Provider");
-    execution.settlement.recv().await.expect("settle run");
+    let (_journal_directory, harness) = harness_fixture(provider.clone()).await;
+    let (_progress, settlement) = harness
+        .begin_turn(AgentTurnRef::new("session-1", "turn-1"))
+        .await;
+    settlement.recv().await.expect("settle run");
 
     harness
         .stop_execution(Duration::from_secs(1))
@@ -350,22 +284,11 @@ async fn shutdown_closes_admission_before_provider_shutdown() {
 
 #[tokio::test]
 async fn shutdown_cancels_in_flight_session_acquisition() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::Release).with_blocked_session_acquisition();
-    let harness = Harness::new(TEST_AGENT_ID.to_string(), provider.clone(), journal.clone());
-    let execution = harness
-        .start(run_params(
-            AgentTurnRef::new("session-1", "turn-1"),
-            "message-1",
-        ))
-        .await
-        .expect("admit run");
-    execution
-        .admission
-        .permit
-        .consume()
-        .await
-        .expect("start Provider");
+    let (_journal_directory, harness) = harness_fixture(provider.clone()).await;
+    let (_progress, _settlement) = harness
+        .begin_turn(AgentTurnRef::new("session-1", "turn-1"))
+        .await;
     provider.wait_session_requested().await;
 
     harness
@@ -380,24 +303,12 @@ async fn shutdown_cancels_in_flight_session_acquisition() {
 
 #[tokio::test]
 async fn shutdown_retains_cached_session_when_close_fails() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::Waiting).with_close_failure();
-    let core = Harness::new(TEST_AGENT_ID.to_string(), provider.clone(), journal.clone());
-    let harness = Arc::new(core.clone());
-    let execution = harness
-        .start(run_params(
-            AgentTurnRef::new("session-1", "turn-1"),
-            "message-1",
-        ))
-        .await
-        .expect("admit run");
-    execution
-        .admission
-        .permit
-        .consume()
-        .await
-        .expect("start Provider");
-    execution.settlement.recv().await.expect("settle run");
+    let (_journal_directory, harness) = harness_fixture(provider.clone()).await;
+    let (_progress, settlement) = harness
+        .begin_turn(AgentTurnRef::new("session-1", "turn-1"))
+        .await;
+    settlement.recv().await.expect("settle run");
 
     harness
         .shutdown(Duration::from_secs(1))
@@ -406,7 +317,7 @@ async fn shutdown_retains_cached_session_when_close_fails() {
 
     assert!(provider.close_called.load(Ordering::Acquire));
     assert!(!provider.shutdown_called.load(Ordering::Acquire));
-    assert_eq!(core.inner.sessions.len(), 1);
+    assert_eq!(harness.inner.sessions.len(), 1);
 }
 
 async fn start_execution(
@@ -414,16 +325,7 @@ async fn start_execution(
     provider: &FakeProvider,
     identity: AgentTurnRef,
 ) -> AgentRunSettlementReceiver {
-    let execution = harness
-        .start(run_params(identity, "message-1"))
-        .await
-        .expect("admit run");
-    execution
-        .admission
-        .permit
-        .consume()
-        .await
-        .expect("start Provider");
+    let (_progress, settlement) = harness.begin_turn(identity).await;
     provider.wait_started().await;
-    execution.settlement
+    settlement
 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::start_turn_request;
 use talos_agent_api::{AgentTurnRef, SubmitTurnInput, SubmitTurnInputRequest};
 
 #[tokio::test]
@@ -13,18 +14,7 @@ async fn provider_execution_outlives_request_cancellation_after_admission() {
             submit_test_start(
                 &service,
                 test_session(),
-                StartTurnRequest {
-                    agent_id: None,
-                    git_placement: None,
-                    node_id: None,
-                    session_id: "s1".to_string(),
-                    input: test_user_input("keep running after disconnect"),
-                    model_selection: None,
-                    user_permission_mode: None,
-                    project_id: None,
-                    current_directory: None,
-                    client_request_id: None,
-                },
+                start_turn_request("s1", "keep running after disconnect"),
                 None,
             )
             .await
@@ -36,10 +26,10 @@ async fn provider_execution_outlives_request_cancellation_after_admission() {
     execution.provider_release.notify_one();
     wait_for_canonical_terminal(store.as_ref()).await;
     let identity = execution
-        .stream_request
+        .stream_requests
         .lock()
         .unwrap()
-        .as_ref()
+        .last()
         .unwrap()
         .context
         .identity();
@@ -59,82 +49,53 @@ async fn provider_execution_outlives_request_cancellation_after_admission() {
     );
 }
 
-#[tokio::test]
-async fn running_input_replays_the_committed_response_without_delivering_twice() {
-    let agent_execution = Arc::new(RecordingAgentExecution::default());
-    *agent_execution.hold_running_turn.lock().unwrap() = true;
-    let (service, _event_service, store, _message_queue) =
-        test_service(agent_execution.clone()).await;
-    create_test_session_record(store).await;
+async fn start_running(service: &TurnService) -> AgentTurnRef {
     let started = submit_test_start(
-        &service,
+        service,
         test_session(),
-        StartTurnRequest {
-            agent_id: None,
-            git_placement: None,
-            node_id: None,
-            session_id: "s1".to_string(),
-            input: test_user_input("running"),
-            model_selection: None,
-            user_permission_mode: None,
-            project_id: None,
-            current_directory: None,
-            client_request_id: None,
-        },
+        start_turn_request("s1", "running"),
         None,
     )
     .await
     .unwrap();
+    AgentTurnRef::new("s1", started.turn_id)
+}
+
+async fn running_turn() -> (
+    TurnService,
+    Arc<RecordingAgentExecution>,
+    SessionMessageQueueService,
+    AgentTurnRef,
+) {
+    let execution = Arc::new(RecordingAgentExecution::default());
+    *execution.hold_running_turn.lock().unwrap() = true;
+    let (service, _, store, queue) = test_service(execution.clone()).await;
+    create_test_session_record(store).await;
+    let identity = start_running(&service).await;
+    (service, execution, queue, identity)
+}
+
+#[tokio::test]
+async fn running_input_replays_the_committed_response_without_delivering_twice() {
+    let (service, agent_execution, _, identity) = running_turn().await;
     let request = SubmitTurnInputRequest {
-        identity: AgentTurnRef::new("s1", started.turn_id.clone()),
+        identity,
         input: SubmitTurnInput::Message {
             input: test_user_input("steer once"),
         },
         client_request_id: Some("input-request-1".to_string()),
     };
 
-    let first = service
-        .submit_turn_input(test_session(), request.clone())
-        .await
-        .unwrap();
-    let replay = service
-        .submit_turn_input(test_session(), request)
-        .await
-        .unwrap();
-
-    assert_eq!(replay, first);
+    assert_input_replay(&service, request).await;
     assert_eq!(agent_execution.submitted_inputs.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
 async fn durable_input_delivery_outlives_the_request_owner() {
-    let agent_execution = Arc::new(RecordingAgentExecution::default());
-    *agent_execution.hold_running_turn.lock().unwrap() = true;
+    let (service, agent_execution, _, identity) = running_turn().await;
     *agent_execution.hold_input_delivery.lock().unwrap() = true;
-    let (service, _event_service, store, _message_queue) =
-        test_service(agent_execution.clone()).await;
-    create_test_session_record(store).await;
-    let started = submit_test_start(
-        &service,
-        test_session(),
-        StartTurnRequest {
-            agent_id: None,
-            git_placement: None,
-            node_id: None,
-            session_id: "s1".to_string(),
-            input: test_user_input("running"),
-            model_selection: None,
-            user_permission_mode: None,
-            project_id: None,
-            current_directory: None,
-            client_request_id: None,
-        },
-        None,
-    )
-    .await
-    .unwrap();
     let request = SubmitTurnInputRequest {
-        identity: AgentTurnRef::new("s1", started.turn_id.clone()),
+        identity: identity.clone(),
         input: SubmitTurnInput::Message {
             input: test_user_input("steer after disconnect"),
         },
@@ -143,11 +104,8 @@ async fn durable_input_delivery_outlives_the_request_owner() {
 
     let request_owner = tokio::spawn({
         let service = service.clone();
-        async move {
-            service
-                .submit_turn_input(test_session(), request.clone())
-                .await
-        }
+        let request = request.clone();
+        async move { service.submit_turn_input(test_session(), request).await }
     });
     tokio::time::timeout(
         Duration::from_secs(2),
@@ -157,112 +115,44 @@ async fn durable_input_delivery_outlives_the_request_owner() {
     .expect("accepted input must reach its Provider delivery permit");
     request_owner.abort();
     agent_execution.input_delivery_release.notify_one();
-    tokio::time::timeout(Duration::from_secs(1), async {
-        while !agent_execution
-            .input_delivery_completed
-            .load(Ordering::SeqCst)
-        {
-            tokio::task::yield_now().await;
-        }
-    })
+    tokio::time::timeout(
+        Duration::from_secs(1),
+        agent_execution.input_delivery_completed.notified(),
+    )
     .await
     .expect("the execution driver should retain the durable delivery permit");
 
     let replay = service
-        .submit_turn_input(
-            test_session(),
-            SubmitTurnInputRequest {
-                identity: AgentTurnRef::new("s1", started.turn_id.clone()),
-                input: SubmitTurnInput::Message {
-                    input: test_user_input("steer after disconnect"),
-                },
-                client_request_id: Some("disconnected-input-request".to_string()),
-            },
-        )
+        .submit_turn_input(test_session(), request)
         .await
         .expect("the durable response should remain replayable");
 
-    assert_eq!(replay.identity.turn_id, started.turn_id);
+    assert_eq!(replay.identity, identity);
     assert_eq!(agent_execution.submitted_inputs.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
 async fn queued_input_replays_without_redelivering_or_requiring_the_consumed_message() {
-    let agent_execution = Arc::new(RecordingAgentExecution::default());
-    *agent_execution.hold_running_turn.lock().unwrap() = true;
-    let (service, _event_service, store, message_queue) =
-        test_service(agent_execution.clone()).await;
-    create_test_session_record(store).await;
-    let started = submit_test_start(
-        &service,
-        test_session(),
-        StartTurnRequest {
-            agent_id: None,
-            git_placement: None,
-            node_id: None,
-            session_id: "s1".to_string(),
-            input: test_user_input("running"),
-            model_selection: None,
-            user_permission_mode: None,
-            project_id: None,
-            current_directory: None,
-            client_request_id: None,
-        },
-        None,
-    )
-    .await
-    .unwrap();
+    let (service, agent_execution, message_queue, identity) = running_turn().await;
     let queued = message_queue
         .add("s1", test_user_input("queued steer"))
         .unwrap();
     let request = SubmitTurnInputRequest {
-        identity: AgentTurnRef::new("s1", started.turn_id),
+        identity,
         input: SubmitTurnInput::QueuedMessage {
             message_id: queued.messages[0].id.clone(),
         },
         client_request_id: Some("queued-input-request-1".to_string()),
     };
 
-    let first = service
-        .submit_turn_input(test_session(), request.clone())
-        .await
-        .unwrap();
-    let replay = service
-        .submit_turn_input(test_session(), request)
-        .await
-        .unwrap();
-
-    assert_eq!(replay, first);
+    assert_input_replay(&service, request).await;
     assert!(message_queue.list("s1").unwrap().messages.is_empty());
     assert_eq!(agent_execution.submitted_inputs.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
 async fn queued_input_returns_durable_acceptance_when_provider_delivery_later_fails() {
-    let agent_execution = Arc::new(RecordingAgentExecution::default());
-    *agent_execution.hold_running_turn.lock().unwrap() = true;
-    let (service, _event_service, store, message_queue) =
-        test_service(agent_execution.clone()).await;
-    create_test_session_record(store).await;
-    let started = submit_test_start(
-        &service,
-        test_session(),
-        StartTurnRequest {
-            agent_id: None,
-            git_placement: None,
-            node_id: None,
-            session_id: "s1".to_string(),
-            input: test_user_input("running"),
-            model_selection: None,
-            user_permission_mode: None,
-            project_id: None,
-            current_directory: None,
-            client_request_id: None,
-        },
-        None,
-    )
-    .await
-    .unwrap();
+    let (service, agent_execution, message_queue, identity) = running_turn().await;
     let queued = message_queue
         .add("s1", test_user_input("queued steer"))
         .unwrap();
@@ -279,7 +169,7 @@ async fn queued_input_returns_durable_acceptance_when_provider_delivery_later_fa
         .steer_queued_message(
             test_session(),
             &queued.messages[0].id,
-            &started.turn_id,
+            &identity.turn_id,
             None,
         )
         .await
@@ -305,12 +195,12 @@ async fn steer_accepts_text_and_files_but_rejects_skills_without_consuming_them(
         .build_agent_context(&other, identity.clone())
         .await
         .unwrap();
-    let event = CanonicalAgentEvent {
-        identity: identity.clone(),
-        sequence: 1,
-        occurred_at: 1,
-        payload: CanonicalAgentEventPayload::TurnStarted(talos_agent_api::AgentTurnStarted {}),
-    };
+    let event = crate::test_support::canonical_event(
+        identity.clone(),
+        1,
+        1,
+        CanonicalAgentEventPayload::TurnStarted(talos_agent_api::AgentTurnStarted {}),
+    );
     let mut reducer = talos_agent::AgentEventReducer::new(identity);
     reducer.apply(event.clone()).unwrap();
     let journal = agent_execution
@@ -335,26 +225,8 @@ async fn steer_accepts_text_and_files_but_rejects_skills_without_consuming_them(
         .project_worker(&context.session)
         .await
         .unwrap();
-    let started = submit_test_start(
-        &service,
-        test_session(),
-        StartTurnRequest {
-            agent_id: None,
-            git_placement: None,
-            node_id: None,
-            session_id: "s1".to_string(),
-            input: test_user_input("running"),
-            model_selection: None,
-            user_permission_mode: None,
-            project_id: None,
-            current_directory: None,
-            client_request_id: None,
-        },
-        None,
-    )
-    .await
-    .unwrap();
-    let active_turn_id = started.turn_id;
+    let identity = start_running(&service).await;
+    let active_turn_id = identity.turn_id;
     let accepted_input = AgentUserInput {
         content: vec![
             AgentUserContent::Text {

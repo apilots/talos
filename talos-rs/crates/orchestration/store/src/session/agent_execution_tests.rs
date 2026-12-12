@@ -1,6 +1,7 @@
-use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
+use crate::sqlite_helpers::file_backed_session_store;
+use crate::test_support::{last_projected_event, ProjectTestWorkerEvents, TestWorkerEvents};
+use std::ops::Deref;
 use std::sync::Arc;
-use std::{ops::Deref, path::PathBuf};
 
 use talos_agent_api::{
     AgentEvent, AgentEventPayload, AgentMessage, AgentMessageRole, AgentMessageStatus,
@@ -40,18 +41,7 @@ async fn store() -> TestStore {
 }
 
 async fn store_with_record(record: SessionRecord) -> TestStore {
-    let directory = tempfile::tempdir().unwrap();
-    let database_path: PathBuf = directory.path().join("agent-execution.db");
-    let storage = Arc::new(
-        SqliteStorage::new_with_max_connections(database_path.to_str().unwrap(), 1)
-            .await
-            .unwrap(),
-    );
-    run_migrations(storage.pool(), &test_migrations_dir())
-        .await
-        .unwrap();
-    let store = DatabaseSessionStore::new(storage).await.unwrap();
-    store.insert_session_record(&record).await.unwrap();
+    let (store, _, directory) = file_backed_session_store("agent-execution.db", &record).await;
     TestStore {
         store,
         _directory: directory,
@@ -71,8 +61,32 @@ fn admission() -> Vec<AgentEvent> {
     admission_for("session-1", "turn-1", "message-1")
 }
 
-fn initial_admission(events: Vec<AgentEvent>) -> TestWorkerEvents {
-    TestWorkerEvents::new(events)
+impl TestStore {
+    async fn admit_turn(&self) -> crate::session::WorkerProjectionCommit {
+        self.project_test_events(TestWorkerEvents::new(admission()))
+            .await
+            .unwrap()
+    }
+
+    async fn wait_for_input(&self) {
+        self.admit_turn().await;
+        self.project_test_events(TestWorkerEvents::new(vec![waiting(3, "action-1")]))
+            .await
+            .unwrap();
+    }
+
+    async fn complete_turn(&self, sequence: u64, metrics: AgentRunMetrics) -> AgentEventRecord {
+        let payload = AgentEventPayload::TurnCompleted(AgentTurnCompleted {
+            stop_reason: AgentStopReason::EndTurn,
+        });
+        self.project_test_events(TestWorkerEvents {
+            metrics: Some(metrics),
+            ..TestWorkerEvents::new(vec![event(sequence, payload)])
+        })
+        .await
+        .map(last_projected_event)
+        .unwrap()
+    }
 }
 
 fn admission_for(session_id: &str, turn_id: &str, message_id: &str) -> Vec<AgentEvent> {
@@ -134,14 +148,11 @@ fn session_record() -> SessionRecord {
 #[tokio::test]
 async fn failed_initial_admission_rolls_back_its_event_batch() {
     let store = store().await;
-    store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
+    store.admit_turn().await;
 
     let second_identity = AgentTurnRef::new("session-1", "turn-2");
     assert!(store
-        .project_test_events(initial_admission(admission_for(
+        .project_test_events(TestWorkerEvents::new(admission_for(
             "session-1",
             "turn-2",
             "message-2"
@@ -160,10 +171,7 @@ async fn failed_initial_admission_rolls_back_its_event_batch() {
 async fn initial_admission_atomically_creates_events_and_active_index() {
     let store = store().await;
 
-    let commit = store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
+    let commit = store.admit_turn().await;
 
     assert_eq!(commit.events.len(), 2);
     assert_eq!(
@@ -206,10 +214,7 @@ async fn maintenance_admission_does_not_fabricate_an_initial_message() {
 #[tokio::test]
 async fn progress_projection_requires_the_exact_source_facts() {
     let store = store().await;
-    let _admission = store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
+    store.admit_turn().await;
     let progress = event(
         3,
         AgentEventPayload::MetricsUpdated(talos_agent_api::AgentRunMetrics::default()),
@@ -232,7 +237,7 @@ async fn progress_projection_requires_the_exact_source_facts() {
         .await
         .unwrap();
 
-    assert_eq!(commit.events[0].sequence, 3);
+    assert_eq!(commit.events[0].event.sequence, 3);
     assert_eq!(commit.active_turn.as_ref().unwrap().last_event_seq, 3);
     assert_eq!(
         store
@@ -247,10 +252,7 @@ async fn progress_projection_requires_the_exact_source_facts() {
 #[tokio::test]
 async fn progress_batch_rejects_gaps_atomically_and_preserves_input_admission_order() {
     let store = store().await;
-    let admission = store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
+    let admission = store.admit_turn().await;
     let first = event(
         3,
         AgentEventPayload::MetricsUpdated(talos_agent_api::AgentRunMetrics::default()),
@@ -280,12 +282,7 @@ async fn progress_batch_rejects_gaps_atomically_and_preserves_input_admission_or
         commit
             .events
             .iter()
-            .map(|record| AgentEvent {
-                identity: record.identity.clone(),
-                sequence: record.sequence,
-                occurred_at: record.occurred_at,
-                payload: record.payload.clone()
-            })
+            .map(|record| record.event.clone())
             .collect::<Vec<_>>(),
         vec![first, next]
     );
@@ -293,7 +290,7 @@ async fn progress_batch_rejects_gaps_atomically_and_preserves_input_admission_or
         .project_test_events(TestWorkerEvents::new(user_admission(5, "message-2")))
         .await
         .unwrap();
-    assert_eq!(input.events.first().unwrap().sequence, 5);
+    assert_eq!(input.events.first().unwrap().event.sequence, 5);
     assert_eq!(
         store
             .list_agent_turn_events(&AgentTurnRef::new("session-1", "turn-1"), 10)
@@ -307,10 +304,7 @@ async fn progress_batch_rejects_gaps_atomically_and_preserves_input_admission_or
 #[tokio::test]
 async fn running_input_admission_advances_the_same_active_turn() {
     let store = store().await;
-    let _admission = store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
+    store.admit_turn().await;
 
     let commit = store
         .project_test_events(TestWorkerEvents::new(user_admission(3, "message-2")))
@@ -319,7 +313,7 @@ async fn running_input_admission_advances_the_same_active_turn() {
 
     assert_eq!(
         (
-            commit.events[0].sequence,
+            commit.events[0].event.sequence,
             commit
                 .active_turn
                 .as_ref()
@@ -335,14 +329,7 @@ async fn running_input_admission_advances_the_same_active_turn() {
 #[tokio::test]
 async fn waiting_input_projection_replays_the_same_worker_facts() {
     let store = store().await;
-    let _admission = store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
-    let _waiting = store
-        .project_test_events(TestWorkerEvents::new(vec![waiting(3, "action-1")]))
-        .await
-        .unwrap();
+    store.wait_for_input().await;
     let events = user_admission(4, "message-2");
 
     let source = store.worker_event_cursor("session-1").await.unwrap();
@@ -374,14 +361,7 @@ async fn waiting_input_projection_replays_the_same_worker_facts() {
 #[tokio::test]
 async fn later_waiting_replaces_the_claim_baseline_after_progress() {
     let store = store().await;
-    let _admission = store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
-    let _first_waiting = store
-        .project_test_events(TestWorkerEvents::new(vec![waiting(3, "action-1")]))
-        .await
-        .unwrap();
+    store.wait_for_input().await;
     let _claim = store
         .project_test_events(TestWorkerEvents::new(user_admission(4, "message-2")))
         .await
@@ -420,14 +400,7 @@ async fn later_waiting_replaces_the_claim_baseline_after_progress() {
 #[tokio::test]
 async fn changed_worker_input_facts_cannot_append_a_duplicate() {
     let store = store().await;
-    let _admission = store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
-    let _waiting = store
-        .project_test_events(TestWorkerEvents::new(vec![waiting(3, "action-1")]))
-        .await
-        .unwrap();
+    store.wait_for_input().await;
     let events = user_admission(4, "message-2");
     let source = store.worker_event_cursor("session-1").await.unwrap();
     store
@@ -457,14 +430,7 @@ async fn terminal_settlement_removes_nonterminal_indexes() {
     let mut original = session_record();
     original.usage.context = ContextUsage::new(7, 100, 80, 1);
     let store = store_with_record(original.clone()).await;
-    let _admission = store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
-    let _waiting = store
-        .project_test_events(TestWorkerEvents::new(vec![waiting(3, "action-1")]))
-        .await
-        .unwrap();
+    store.wait_for_input().await;
 
     let listed_ids = ["session-1".into()];
     assert!(store
@@ -473,25 +439,7 @@ async fn terminal_settlement_removes_nonterminal_indexes() {
         .unwrap()
         .contains("session-1"));
 
-    let terminal = store
-        .project_test_events(TestWorkerEvents {
-            metrics: Some(AgentRunMetrics::default()),
-            ..TestWorkerEvents::new(vec![event(
-                4,
-                AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                    stop_reason: AgentStopReason::EndTurn,
-                }),
-            )])
-        })
-        .await
-        .map(|commit| {
-            commit
-                .events
-                .into_iter()
-                .last()
-                .expect("terminal Worker projection")
-        })
-        .unwrap();
+    let terminal = store.complete_turn(4, AgentRunMetrics::default()).await;
     assert!(store
         .active_session_ids(&listed_ids)
         .await
@@ -511,17 +459,17 @@ async fn terminal_settlement_removes_nonterminal_indexes() {
 
     assert_eq!(
         (
-            terminal.sequence,
+            terminal.event.sequence,
             store
                 .get_latest_agent_terminal_event("session-1")
                 .await
                 .unwrap()
-                .map(|event| event.payload),
+                .map(|record| record.event.payload),
             store
                 .get_agent_terminal_event_by_initial_message("session-1", "message-1")
                 .await
                 .unwrap()
-                .map(|event| event.payload),
+                .map(|record| record.event.payload),
             store.get_agent_active_turn("session-1").await.unwrap(),
         ),
         (
@@ -542,10 +490,7 @@ async fn terminal_settlement_and_compaction_usage_update_disjoint_session_state(
     let mut original = session_record();
     original.usage.context = ContextUsage::new(7, 100, 80, 1);
     let store = store_with_record(original.clone()).await;
-    let _admission = store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
+    store.admit_turn().await;
     assert_eq!(
         store
             .get_session_record("session-1")
@@ -569,25 +514,7 @@ async fn terminal_settlement_and_compaction_usage_update_disjoint_session_state(
         ..AgentRunMetrics::default()
     };
 
-    store
-        .project_test_events(TestWorkerEvents {
-            metrics: Some(metrics.clone()),
-            ..TestWorkerEvents::new(vec![event(
-                3,
-                AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                    stop_reason: AgentStopReason::EndTurn,
-                }),
-            )])
-        })
-        .await
-        .map(|commit| {
-            commit
-                .events
-                .into_iter()
-                .last()
-                .expect("terminal Worker projection")
-        })
-        .unwrap();
+    store.complete_turn(3, metrics.clone()).await;
     let compaction_usage = TokenUsage {
         input_tokens: 1,
         output_tokens: 1,
@@ -677,25 +604,7 @@ async fn session_clear_hides_history_retains_pending_facts_and_resets_summary() 
         context: ContextUsage::new(9, 32, 24, 10),
         ..AgentRunMetrics::default()
     };
-    let terminal = store
-        .project_test_events(TestWorkerEvents {
-            metrics: Some(metrics),
-            ..TestWorkerEvents::new(vec![event(
-                3,
-                AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                    stop_reason: AgentStopReason::EndTurn,
-                }),
-            )])
-        })
-        .await
-        .map(|commit| {
-            commit
-                .events
-                .into_iter()
-                .last()
-                .expect("terminal Worker projection")
-        })
-        .unwrap();
+    let terminal = store.complete_turn(3, metrics).await;
     store
         .advance_memory_processed_until_event_seq(
             "session-1",
@@ -771,10 +680,7 @@ async fn session_clear_hides_history_retains_pending_facts_and_resets_summary() 
 async fn session_clear_rejects_an_active_turn_without_changing_canonical_facts() {
     let original = session_record();
     let store = store_with_record(original.clone()).await;
-    let admission = store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
+    let admission = store.admit_turn().await;
 
     let error = store
         .clear_session_history("session-1", 200)
@@ -802,10 +708,7 @@ async fn session_clear_rejects_an_active_turn_without_changing_canonical_facts()
 #[tokio::test]
 async fn missing_session_rolls_back_the_terminal_fact_and_nonterminal_deletion() {
     let store = store().await;
-    let _admission = store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
+    store.admit_turn().await;
     let terminal = event(
         3,
         AgentEventPayload::TurnCompleted(AgentTurnCompleted {
@@ -869,10 +772,7 @@ async fn config_admission_checks_nonterminal_turns_only_on_the_target_node() {
     let mut session = session_record();
     session.execution_node_id = "computer-a".into();
     let store = store_with_record(session).await;
-    let _admitted = store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
+    store.admit_turn().await;
     assert!(store
         .has_nonterminal_turns(Some("computer-a"))
         .await
@@ -882,25 +782,7 @@ async fn config_admission_checks_nonterminal_turns_only_on_the_target_node() {
         .await
         .unwrap());
     assert!(store.has_nonterminal_turns(None).await.unwrap());
-    store
-        .project_test_events(TestWorkerEvents {
-            metrics: Some(AgentRunMetrics::default()),
-            ..TestWorkerEvents::new(vec![event(
-                3,
-                AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                    stop_reason: AgentStopReason::EndTurn,
-                }),
-            )])
-        })
-        .await
-        .map(|commit| {
-            commit
-                .events
-                .into_iter()
-                .last()
-                .expect("terminal Worker projection")
-        })
-        .unwrap();
+    store.complete_turn(3, AgentRunMetrics::default()).await;
     assert!(!store
         .has_nonterminal_turns(Some("computer-a"))
         .await

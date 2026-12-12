@@ -1,16 +1,7 @@
 //! Typed projections between the canonical Harness contract and protobuf.
 
-mod action;
-mod collaboration;
-mod compaction;
-mod context;
-mod event;
-mod input;
-mod message;
-mod notice;
-pub use notice::{decode_git_placement, encode_git_placement};
-mod run;
-mod tool_content;
+pub(crate) mod context;
+pub(crate) mod run;
 
 #[cfg(test)]
 mod tests;
@@ -20,31 +11,81 @@ pub use context::{
     decode_turn_ref, encode_context, encode_metrics, encode_model, encode_model_selection,
     encode_session_context, encode_turn_ref,
 };
-pub use event::{decode_event, encode_event};
-pub use input::{decode_user_content, encode_user_content};
-pub use message::{
-    decode_block, decode_message, decode_phase, decode_tool_progress, encode_block, encode_message,
-    encode_phase, encode_tool_progress,
-};
-pub use notice::{decode_system_notice, encode_system_notice};
 pub use run::{
     decode_admission_events, decode_command, decode_input_params, decode_interrupt_outcome,
     decode_interrupt_params, decode_run_params, decode_settlement, encode_admission_events,
     encode_command, encode_input_params, encode_interrupt_outcome, encode_interrupt_params,
     encode_run_params, encode_settlement,
 };
-pub use tool_content::{decode_tool_content, encode_tool_content};
 
 use talos_error::{ErrorCode, TalosError};
 
-fn invalid() -> TalosError {
+pub(crate) fn invalid() -> TalosError {
     TalosError::new(
         ErrorCode::InvalidRequest,
         "Agent Harness RPC payload is invalid",
     )
 }
-pub use action::{decode_pending_input, encode_pending_input};
-pub use collaboration::{decode_collaboration, encode_collaboration};
-pub use compaction::{
-    decode_compaction, decode_compaction_delta, encode_compaction, encode_compaction_delta,
+pub use crate::generated_pb_codecs::{
+    decode_agent_event as decode_event, decode_agent_message as decode_message,
+    decode_collaboration_result as decode_collaboration, decode_compaction,
+    decode_compaction_delta, decode_git_placement_notice as decode_git_placement,
+    decode_message_block as decode_block, decode_pending_input, decode_system_notice,
+    decode_tool_content, decode_tool_progress, decode_user_content,
+    encode_agent_event as encode_event, encode_agent_message as encode_message,
+    encode_assistant_phase as encode_phase,
+    encode_collaboration_result_infallible as encode_collaboration,
+    encode_compaction_delta_infallible as encode_compaction_delta,
+    encode_compaction_infallible as encode_compaction,
+    encode_git_placement_notice_infallible as encode_git_placement,
+    encode_message_block as encode_block, encode_pending_input_infallible as encode_pending_input,
+    encode_system_notice_infallible as encode_system_notice, encode_tool_content,
+    encode_tool_progress_infallible as encode_tool_progress,
+    encode_user_content_infallible as encode_user_content,
 };
+
+pub fn decode_phase(
+    value: i32,
+) -> talos_error::TalosResult<talos_agent_api::AgentAssistantTextPhase> {
+    crate::generated_pb_codecs::decode_assistant_phase(value, invalid)
+}
+
+pub(crate) fn encode_json(value: &serde_json::Value) -> talos_error::TalosResult<String> {
+    serde_json::to_string(value).map_err(|_| invalid())
+}
+
+pub(crate) fn decode_json(value: &str) -> talos_error::TalosResult<serde_json::Value> {
+    serde_json::from_str(value).map_err(|_| invalid())
+}
+
+pub(crate) fn encode_tool_arguments(
+    value: talos_types::ToolArguments,
+) -> talos_error::TalosResult<agent_pb::ToolArguments> {
+    Ok(agent_pb::ToolArguments {
+        json_utf8: encode_json(value.as_inner())?,
+    })
+}
+
+pub(crate) fn decode_tool_arguments(
+    value: agent_pb::ToolArguments,
+) -> talos_error::TalosResult<talos_types::ToolArguments> {
+    Ok(talos_types::ToolArguments::new(decode_json(
+        &value.json_utf8,
+    )?))
+}
+
+pub(crate) fn encode_json_content(
+    value: talos_types::JsonContentValue,
+) -> talos_error::TalosResult<agent_pb::JsonContent> {
+    Ok(agent_pb::JsonContent {
+        json_utf8: encode_json(value.as_inner())?,
+    })
+}
+
+pub(crate) fn decode_json_content(
+    value: agent_pb::JsonContent,
+) -> talos_error::TalosResult<talos_types::JsonContentValue> {
+    Ok(talos_types::JsonContentValue::new(decode_json(
+        &value.json_utf8,
+    )?))
+}

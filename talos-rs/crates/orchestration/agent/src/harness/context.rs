@@ -137,19 +137,7 @@ impl<P: AgentProvider> Harness<P> {
         };
         let config = binding.config.read().expect("Worker config lock poisoned");
         let catalog = talos_types::resolve_model_catalog(&config.llm);
-        context.model = catalog
-            .into_iter()
-            .find(|model| {
-                model.provider == context.model_selection.model_ref.provider
-                    && model.model.id == context.model_selection.model_ref.id
-            })
-            .ok_or_else(|| {
-                talos_error::TalosError::new(
-                    talos_error::ErrorCode::ProviderUnavailable,
-                    "The requested model is not configured on this Computer",
-                )
-            })?;
-        context.model_selection.resolve_reasoning(&context.model)?;
+        context.model = Some(context.model_selection.resolve_in_catalog(catalog)?);
         Ok(())
     }
     pub(super) fn unadmitted_personal_child(&self, session: &AgentSessionContext) -> bool {

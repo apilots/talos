@@ -309,20 +309,8 @@ async fn tool_execution_context_propagates_the_trusted_agent_id() {
         observed_agent_id: observed_agent_id.clone(),
     }));
     let execution_context = ToolExecutionContext {
-        registration: None,
-        browser_uploads: Vec::new(),
-        session_id: "s1".to_string(),
-        turn_id: "turn-1".to_string(),
         agent_id: "reviewer".to_string(),
-        workspace_id: "default".to_string(),
-        user_id: "u1".to_string(),
-        project_root: None,
-        kernel_config: test_kernel_config(),
-        dynamic_tool_results: HashMap::new(),
-        user_action_responses: HashMap::new(),
-        sandbox_approval_fingerprints: HashMap::new(),
-        command_risk_assessor: None,
-        run_tasks: crate::test_run_tasks(),
+        ..test_execution_context()
     };
 
     SequentialToolExecutor
@@ -355,20 +343,9 @@ async fn tool_execution_context_propagates_resolved_permission_mode() {
     kernel_config.tools.sandbox_policy.user_permission_mode =
         talos_config::ToolUserPermissionModeConfig::AskForApproval;
     let execution_context = ToolExecutionContext {
-        registration: None,
-        browser_uploads: Vec::new(),
-        session_id: "s1".to_string(),
-        turn_id: "turn-1".to_string(),
         agent_id: "reviewer".to_string(),
-        workspace_id: "default".to_string(),
-        user_id: "u1".to_string(),
-        project_root: None,
         kernel_config: Arc::new(kernel_config),
-        dynamic_tool_results: HashMap::new(),
-        user_action_responses: HashMap::new(),
-        sandbox_approval_fingerprints: HashMap::new(),
-        command_risk_assessor: None,
-        run_tasks: crate::test_run_tasks(),
+        ..test_execution_context()
     };
 
     SequentialToolExecutor
@@ -800,22 +777,7 @@ async fn test_parallel_tool_executor_preserves_input_order() {
         max_concurrent: max_concurrent.clone(),
     }));
     let executor = ParallelToolExecutor;
-    let execution_context = ToolExecutionContext {
-        registration: None,
-        browser_uploads: Vec::new(),
-        session_id: "s1".to_string(),
-        turn_id: "turn-1".to_string(),
-        agent_id: "agent-1".to_string(),
-        workspace_id: "default".to_string(),
-        user_id: "u1".to_string(),
-        project_root: None,
-        kernel_config: test_kernel_config(),
-        dynamic_tool_results: HashMap::new(),
-        user_action_responses: HashMap::new(),
-        sandbox_approval_fingerprints: HashMap::new(),
-        command_risk_assessor: None,
-        run_tasks: crate::test_run_tasks(),
-    };
+    let execution_context = test_execution_context();
     let calls = vec![
         ToolExecutionInput {
             call_id: "call_1".to_string(),
@@ -873,22 +835,7 @@ async fn test_parallel_tool_executor_falls_back_for_mutating_batch() {
     }));
 
     let executor = ParallelToolExecutor;
-    let execution_context = ToolExecutionContext {
-        registration: None,
-        browser_uploads: Vec::new(),
-        session_id: "s1".to_string(),
-        turn_id: "turn-1".to_string(),
-        agent_id: "agent-1".to_string(),
-        workspace_id: "default".to_string(),
-        user_id: "u1".to_string(),
-        project_root: None,
-        kernel_config: test_kernel_config(),
-        dynamic_tool_results: HashMap::new(),
-        user_action_responses: HashMap::new(),
-        sandbox_approval_fingerprints: HashMap::new(),
-        command_risk_assessor: None,
-        run_tasks: crate::test_run_tasks(),
-    };
+    let execution_context = test_execution_context();
     let calls = vec![
         ToolExecutionInput {
             call_id: "call_1".to_string(),
@@ -924,22 +871,7 @@ async fn test_streaming_scheduler_forwards_tool_progress() {
     let registry = Arc::new(ToolRegistry::new());
     register_core_local_tools(&registry);
     let (stream_tx, mut stream_rx) = mpsc::channel(16);
-    let execution_context = ToolExecutionContext {
-        registration: None,
-        browser_uploads: Vec::new(),
-        session_id: "s1".to_string(),
-        turn_id: "turn-1".to_string(),
-        agent_id: "agent-1".to_string(),
-        workspace_id: "default".to_string(),
-        user_id: "u1".to_string(),
-        project_root: None,
-        kernel_config: test_kernel_config(),
-        dynamic_tool_results: HashMap::new(),
-        user_action_responses: HashMap::new(),
-        sandbox_approval_fingerprints: HashMap::new(),
-        command_risk_assessor: None,
-        run_tasks: crate::test_run_tasks(),
-    };
+    let execution_context = test_execution_context();
     let mut scheduler = StreamingToolScheduler::new(
         ToolExecutionMode::Sequential,
         1,
@@ -993,22 +925,7 @@ async fn test_streaming_scheduler_limits_parallel_safe_tools() {
         concurrent: concurrent.clone(),
         max_concurrent: max_concurrent.clone(),
     }));
-    let execution_context = ToolExecutionContext {
-        registration: None,
-        browser_uploads: Vec::new(),
-        session_id: "s1".to_string(),
-        turn_id: "turn-1".to_string(),
-        agent_id: "agent-1".to_string(),
-        workspace_id: "default".to_string(),
-        user_id: "u1".to_string(),
-        project_root: None,
-        kernel_config: test_kernel_config(),
-        dynamic_tool_results: HashMap::new(),
-        user_action_responses: HashMap::new(),
-        sandbox_approval_fingerprints: HashMap::new(),
-        command_risk_assessor: None,
-        run_tasks: crate::test_run_tasks(),
-    };
+    let execution_context = test_execution_context();
     let (stream_tx, mut stream_rx) = mpsc::channel(32);
     let mut scheduler = StreamingToolScheduler::new(
         ToolExecutionMode::Parallel,

@@ -2,11 +2,12 @@
 
 use super::DatabaseSessionStore;
 use crate::session::{SessionRecord, SessionTreeIdentity};
+use crate::sqlite_helpers::{encode_json, non_negative_i64_as};
 use serde_json::Value;
 use talos_agent_api::AgentEventPayload;
 use talos_error::{TalosError, TalosResult};
 use talos_storage::Row;
-use talos_types::talos::{SessionSourceProvider, SessionSourceType, TalosSessionEnvironment};
+use talos_types::talos::TalosSessionEnvironment;
 use talos_types::{AgentPath, SessionConf, SessionUsage, DEFAULT_SESSION_TITLE};
 
 impl DatabaseSessionStore {
@@ -22,32 +23,18 @@ impl DatabaseSessionStore {
     }
 
     pub(crate) fn parse_session_record(row: &Row) -> TalosResult<SessionRecord> {
-        let message_count = row
-            .get_i64("message_count")
-            .unwrap_or_default()
-            .try_into()
-            .unwrap_or_default();
+        let message_count = non_negative_i64_as(row, "message_count");
         let id = row.get_string("session_key").unwrap_or_default();
-        let usage = Self::parse_required_json::<SessionUsage>(
-            row.get_string("usage_json"),
-            &id,
-            "usage_json",
-        )?;
-        let source_type = Self::parse_required_enum::<SessionSourceType>(
-            row.get_string("source_type"),
-            &id,
-            "source_type",
-        )?;
-        let source_provider = Self::parse_required_enum::<SessionSourceProvider>(
-            row.get_string("source_provider"),
-            &id,
-            "source_provider",
-        )?;
-        let environment = Self::parse_required_json::<Option<TalosSessionEnvironment>>(
-            row.get_string("environment_json"),
-            &id,
-            "environment_json",
-        )?;
+        let usage = Self::parse_column(row, &id, "usage_json", |raw| serde_json::from_str(&raw))?;
+        let source_type = Self::parse_column(row, &id, "source_type", |raw| {
+            serde_json::from_value(Value::String(raw))
+        })?;
+        let source_provider = Self::parse_column(row, &id, "source_provider", |raw| {
+            serde_json::from_value(Value::String(raw))
+        })?;
+        let environment = Self::parse_column(row, &id, "environment_json", |raw| {
+            serde_json::from_str(&raw)
+        })?;
 
         let parent_session_id =
             Self::normalized_optional_string(row.get_string("parent_session_id"));
@@ -91,11 +78,7 @@ impl DatabaseSessionStore {
                 );
             }
         };
-        let conf = Self::parse_required_json::<SessionConf>(
-            row.get_string("conf_json"),
-            &id,
-            "conf_json",
-        )?;
+        let conf = Self::parse_column(row, &id, "conf_json", |raw| serde_json::from_str(&raw))?;
         let agent_id =
             Self::normalized_optional_string(row.get_string("agent_id")).ok_or_else(|| {
                 TalosError::internal("Session is missing its agent binding.")
@@ -116,8 +99,9 @@ impl DatabaseSessionStore {
                     .context(format!("session '{id}' is missing its workspace binding"))
             })?;
 
-        let session_kind =
-            Self::parse_required_enum(row.get_string("session_kind"), &id, "session_kind")?;
+        let session_kind = Self::parse_column(row, &id, "session_kind", |raw| {
+            serde_json::from_value(Value::String(raw))
+        })?;
         Ok(SessionRecord {
             id,
             session_kind,
@@ -135,27 +119,14 @@ impl DatabaseSessionStore {
             channel_id: Self::normalized_optional_string(row.get_string("channel_id")),
             thread_id: Self::normalized_optional_string(row.get_string("thread_id")),
             environment,
-            created_at: row
-                .get_i64("created_at")
-                .unwrap_or_default()
-                .try_into()
-                .unwrap_or_default(),
-            last_activity: row
-                .get_i64("last_activity")
-                .unwrap_or_default()
-                .try_into()
-                .unwrap_or_default(),
+            created_at: non_negative_i64_as(row, "created_at"),
+            last_activity: non_negative_i64_as(row, "last_activity"),
             message_count,
-            latest_turn_seq: row
-                .get_i64("latest_turn_seq")
-                .unwrap_or_default()
-                .try_into()
-                .unwrap_or_default(),
-            memory_processed_until_event_seq: row
-                .get_i64("memory_processed_until_event_seq")
-                .unwrap_or_default()
-                .try_into()
-                .unwrap_or_default(),
+            latest_turn_seq: non_negative_i64_as(row, "latest_turn_seq"),
+            memory_processed_until_event_seq: non_negative_i64_as(
+                row,
+                "memory_processed_until_event_seq",
+            ),
             usage,
             conf,
             project_id: Self::normalized_optional_string(row.get_string("project_id")),
@@ -167,39 +138,19 @@ impl DatabaseSessionStore {
         })
     }
 
-    fn parse_required_json<T: serde::de::DeserializeOwned>(
-        raw: Option<String>,
+    fn parse_column<T>(
+        row: &Row,
         session_id: &str,
         column: &str,
+        decode: impl FnOnce(String) -> serde_json::Result<T>,
     ) -> TalosResult<T> {
-        let raw = raw.ok_or_else(|| {
+        let raw = row.get_string(column).ok_or_else(|| {
             TalosError::internal(
                 "The stored session is missing a required field; technical details were withheld.",
             )
             .context(format!("session '{session_id}' is missing {column}"))
         })?;
-        serde_json::from_str(&raw).map_err(|error| {
-            let diagnostic = format!("parse session '{session_id}' {column}: {error}");
-            TalosError::internal_with_source(
-                "Parse session; technical details were withheld.",
-                error,
-            )
-            .context(diagnostic)
-        })
-    }
-
-    fn parse_required_enum<T: serde::de::DeserializeOwned>(
-        raw: Option<String>,
-        session_id: &str,
-        column: &str,
-    ) -> TalosResult<T> {
-        let raw = raw.ok_or_else(|| {
-            TalosError::internal(
-                "The stored session is missing a required field; technical details were withheld.",
-            )
-            .context(format!("session '{session_id}' is missing {column}"))
-        })?;
-        serde_json::from_value(Value::String(raw)).map_err(|error| {
+        decode(raw).map_err(|error| {
             let diagnostic = format!("parse session '{session_id}' {column}: {error}");
             TalosError::internal_with_source(
                 "Parse session; technical details were withheld.",
@@ -212,32 +163,17 @@ impl DatabaseSessionStore {
 
 impl DatabaseSessionStore {
     pub(super) fn build_conf_json(conf: &SessionConf) -> TalosResult<String> {
-        serde_json::to_string(conf).map_err(|e| {
-            talos_error::TalosError::internal_with_source(
-                "Failed to serialize session state; technical details were withheld.",
-                e,
-            )
-        })
+        encode_json(conf, "session state")
     }
 
     pub(super) fn build_environment_json(
         environment: Option<&TalosSessionEnvironment>,
     ) -> TalosResult<String> {
-        serde_json::to_string(&environment).map_err(|error| {
-            TalosError::internal_with_source(
-                "Failed to serialize session state; technical details were withheld.",
-                error,
-            )
-        })
+        encode_json(&environment, "session state")
     }
 
     pub(super) fn build_usage_json(usage: &SessionUsage) -> TalosResult<String> {
-        serde_json::to_string(usage).map_err(|e| {
-            talos_error::TalosError::internal_with_source(
-                "Failed to serialize session state; technical details were withheld.",
-                e,
-            )
-        })
+        encode_json(usage, "session state")
     }
 }
 

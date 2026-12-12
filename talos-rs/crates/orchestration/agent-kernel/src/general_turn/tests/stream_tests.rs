@@ -9,20 +9,24 @@ mod phase_tests;
 #[path = "stream_recovery_tests.rs"]
 mod recovery_tests;
 
-struct DirectStreamingAnswerProvider;
-struct ExplicitFinalModelBlockProvider;
 pub(super) struct ScriptedModelBlockProvider {
     name: &'static str,
-    events: Vec<ModelBlockStreamEvent>,
-}
-#[derive(Default)]
-struct DirectTerminalStreamingProvider {
+    rounds: Vec<Vec<ModelBlockStreamEvent>>,
     calls: AtomicUsize,
 }
 
 impl ScriptedModelBlockProvider {
     pub(super) fn new(name: &'static str, events: Vec<ModelBlockStreamEvent>) -> Self {
-        Self { name, events }
+        Self::with_rounds(name, vec![events])
+    }
+
+    fn with_rounds(name: &'static str, rounds: Vec<Vec<ModelBlockStreamEvent>>) -> Self {
+        assert!(!rounds.is_empty());
+        Self {
+            name,
+            rounds,
+            calls: AtomicUsize::new(0),
+        }
     }
 }
 
@@ -43,7 +47,8 @@ impl LlmProvider for ScriptedModelBlockProvider {
 
     async fn stream_model_blocks(&self, _request: ChatRequest) -> TalosResult<ModelBlockStream> {
         let (tx, rx) = mpsc::channel::<TalosResult<ModelBlockStreamEvent>>(16);
-        let events = self.events.clone();
+        let call = self.calls.fetch_add(1, Ordering::SeqCst);
+        let events = self.rounds[call.min(self.rounds.len() - 1)].clone();
         tokio::spawn(async move {
             for event in events {
                 tx.send(Ok(event))
@@ -93,6 +98,28 @@ fn tool_started(index: usize, call_id: &str, tool_name: Option<&str>) -> ModelBl
     ))
 }
 
+fn tool_calls_done() -> ModelBlockStreamEvent {
+    ModelBlockStreamEvent::Done {
+        finish_reason: Some("tool_calls".into()),
+        usage: None,
+    }
+}
+
+pub(super) fn read_tool_provider(path: &str) -> ScriptedModelBlockProvider {
+    ScriptedModelBlockProvider::new(
+        "streaming-tool-execution",
+        vec![
+            assistant_started("assistant_text", ModelOutputPhase::Unknown),
+            assistant_delta("assistant_text", "Inspecting a file."),
+            block_completed("assistant_text"),
+            tool_started(0, "call_read", Some("read")),
+            tool_args_delta("tool_call_0", &json!({"path": path}).to_string()),
+            block_completed("tool_call_0"),
+            tool_calls_done(),
+        ],
+    )
+}
+
 fn reasoning_completed(text: &str) -> ModelBlockStreamEvent {
     ModelBlockStreamEvent::ReasoningCompleted {
         output: ReasoningOutput {
@@ -109,172 +136,20 @@ fn done() -> ModelBlockStreamEvent {
     }
 }
 
-#[async_trait]
-impl LlmProvider for DirectStreamingAnswerProvider {
-    fn name(&self) -> &str {
-        "direct-streaming-answer"
-    }
-
-    async fn chat(&self, _request: ChatRequest) -> TalosResult<ChatResponse> {
-        panic!("chat should not be called in streaming step test");
-    }
-
-    async fn stream(&self, _request: ChatRequest) -> TalosResult<ChatStream> {
-        let (_tx, rx) = mpsc::channel::<TalosResult<ChatChunk>>(1);
-        Ok(ChatStream::new(rx))
-    }
-
-    async fn stream_model_blocks(&self, _request: ChatRequest) -> TalosResult<ModelBlockStream> {
-        let (tx, rx) = mpsc::channel::<TalosResult<ModelBlockStreamEvent>>(4);
-        tokio::spawn(async move {
-            tx.send(Ok(ModelBlockStreamEvent::BlockStarted(
-                ModelBlockStarted::assistant_text(None, ModelOutputPhase::Unknown),
-            )))
-            .await
-            .expect("started event should send");
-            tx.send(Ok(ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "assistant_text".to_string(),
-                delta: ModelBlockDelta::AssistantText {
-                    delta: "Direct answer.".to_string(),
-                },
-            }))
-            .await
-            .expect("text delta should send");
-            tx.send(Ok(ModelBlockStreamEvent::BlockCompleted(
-                talos_llm_provider::ModelBlockCompleted {
-                    model_item_id: "assistant_text".to_string(),
-                },
-            )))
-            .await
-            .expect("completed event should send");
-            tx.send(Ok(ModelBlockStreamEvent::Done {
-                finish_reason: Some("stop".to_string()),
-                usage: None,
-            }))
-            .await
-            .expect("done event should send");
-        });
-        Ok(ModelBlockStream::new(rx))
-    }
-
-    fn default_model(&self) -> String {
-        "direct-streaming-answer".to_string()
-    }
-}
-
-#[async_trait]
-impl LlmProvider for ExplicitFinalModelBlockProvider {
-    fn name(&self) -> &str {
-        "explicit-final-model-block"
-    }
-
-    async fn chat(&self, _request: ChatRequest) -> TalosResult<ChatResponse> {
-        panic!("chat should not be called in streaming step test");
-    }
-
-    async fn stream(&self, _request: ChatRequest) -> TalosResult<ChatStream> {
-        let (_tx, rx) = mpsc::channel::<TalosResult<ChatChunk>>(1);
-        Ok(ChatStream::new(rx))
-    }
-
-    async fn stream_model_blocks(&self, _request: ChatRequest) -> TalosResult<ModelBlockStream> {
-        let (tx, rx) = mpsc::channel::<TalosResult<ModelBlockStreamEvent>>(4);
-        tokio::spawn(async move {
-            tx.send(Ok(ModelBlockStreamEvent::BlockStarted(
-                ModelBlockStarted::assistant_text(
-                    Some("provider-final-1".to_string()),
-                    ModelOutputPhase::FinalAnswer,
-                ),
-            )))
-            .await
-            .expect("started event should send");
-            tx.send(Ok(ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "assistant_text".to_string(),
-                delta: ModelBlockDelta::AssistantText {
-                    delta: "Explicit final.".to_string(),
-                },
-            }))
-            .await
-            .expect("delta event should send");
-            tx.send(Ok(ModelBlockStreamEvent::BlockCompleted(
-                talos_llm_provider::ModelBlockCompleted {
-                    model_item_id: "assistant_text".to_string(),
-                },
-            )))
-            .await
-            .expect("completed event should send");
-            tx.send(Ok(ModelBlockStreamEvent::Done {
-                finish_reason: Some("stop".to_string()),
-                usage: None,
-            }))
-            .await
-            .expect("done event should send");
-        });
-        Ok(ModelBlockStream::new(rx))
-    }
-
-    fn default_model(&self) -> String {
-        "explicit-final-model-block".to_string()
-    }
-}
-
-#[async_trait]
-impl LlmProvider for DirectTerminalStreamingProvider {
-    fn name(&self) -> &str {
-        "direct-loop-terminal-streaming"
-    }
-
-    async fn chat(&self, _request: ChatRequest) -> TalosResult<ChatResponse> {
-        panic!("chat should not be called in streaming loop test");
-    }
-
-    async fn stream(&self, _request: ChatRequest) -> TalosResult<ChatStream> {
-        let (_tx, rx) = mpsc::channel::<TalosResult<ChatChunk>>(1);
-        Ok(ChatStream::new(rx))
-    }
-
-    async fn stream_model_blocks(&self, _request: ChatRequest) -> TalosResult<ModelBlockStream> {
-        let call_index = self.calls.fetch_add(1, Ordering::SeqCst);
-        let text = if call_index == 0 {
-            "Working answer."
-        } else {
-            "Final summary."
-        };
-        let (tx, rx) = mpsc::channel::<TalosResult<ModelBlockStreamEvent>>(4);
-        tokio::spawn(async move {
-            tx.send(Ok(ModelBlockStreamEvent::BlockStarted(
-                ModelBlockStarted::assistant_text(None, ModelOutputPhase::Unknown),
-            )))
-            .await
-            .expect("started event should send");
-            tx.send(Ok(ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "assistant_text".to_string(),
-                delta: ModelBlockDelta::AssistantText {
-                    delta: text.to_string(),
-                },
-            }))
-            .await
-            .expect("delta event should send");
-            tx.send(Ok(ModelBlockStreamEvent::BlockCompleted(
-                talos_llm_provider::ModelBlockCompleted {
-                    model_item_id: "assistant_text".to_string(),
-                },
-            )))
-            .await
-            .expect("completed event should send");
-            tx.send(Ok(ModelBlockStreamEvent::Done {
-                finish_reason: Some("stop".to_string()),
-                usage: None,
-            }))
-            .await
-            .expect("done event should send");
-        });
-        Ok(ModelBlockStream::new(rx))
-    }
-
-    fn default_model(&self) -> String {
-        "direct-loop-terminal-streaming".to_string()
-    }
+pub(super) fn answer_events(
+    text: &str,
+    phase: ModelOutputPhase,
+    provider_item_id: Option<&str>,
+) -> Vec<ModelBlockStreamEvent> {
+    vec![
+        ModelBlockStreamEvent::BlockStarted(ModelBlockStarted::assistant_text(
+            provider_item_id.map(str::to_owned),
+            phase,
+        )),
+        assistant_delta("assistant_text", text),
+        block_completed("assistant_text"),
+        done(),
+    ]
 }
 
 #[tokio::test]
@@ -307,124 +182,172 @@ async fn assistant_delta_without_block_fails() {
         .contains("assistant text delta received without active assistant block"));
 }
 
-#[tokio::test]
-async fn reasoning_delta_without_block_fails() {
-    let provider = Arc::new(ScriptedModelBlockProvider::new(
-        "reasoning-delta-without-block",
-        vec![ModelBlockStreamEvent::BlockDelta {
-            model_item_id: "missing-reasoning".to_string(),
-            delta: ModelBlockDelta::ReasoningText {
-                delta: "think".to_string(),
-            },
-        }],
-    ));
+fn assistant_delta(model_item_id: &str, delta: &str) -> ModelBlockStreamEvent {
+    ModelBlockStreamEvent::BlockDelta {
+        model_item_id: model_item_id.to_string(),
+        delta: ModelBlockDelta::AssistantText {
+            delta: delta.to_string(),
+        },
+    }
+}
 
-    let err = stream_round(
-        provider,
-        ChatRequest::new_user("test", "test-model"),
-        0,
-        KernelModelCallMode::WorkingLoop,
-        None,
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect_err("orphan reasoning delta should fail");
+fn reasoning_delta(model_item_id: &str, delta: &str) -> ModelBlockStreamEvent {
+    ModelBlockStreamEvent::BlockDelta {
+        model_item_id: model_item_id.to_string(),
+        delta: ModelBlockDelta::ReasoningText {
+            delta: delta.to_string(),
+        },
+    }
+}
 
-    assert!(err
-        .to_string()
-        .contains("reasoning delta received without active reasoning block"));
+fn tool_args_delta(model_item_id: &str, delta: &str) -> ModelBlockStreamEvent {
+    ModelBlockStreamEvent::BlockDelta {
+        model_item_id: model_item_id.to_string(),
+        delta: ModelBlockDelta::ToolArguments {
+            delta: delta.to_string(),
+        },
+    }
+}
+
+fn tool_progress_delta(model_item_id: &str, delta: &str) -> ModelBlockStreamEvent {
+    ModelBlockStreamEvent::BlockDelta {
+        model_item_id: model_item_id.to_string(),
+        delta: ModelBlockDelta::ToolProgress {
+            delta: delta.to_string(),
+        },
+    }
 }
 
 #[tokio::test]
-async fn tool_args_delta_without_block_fails() {
-    let provider = Arc::new(ScriptedModelBlockProvider::new(
-        "tool-args-without-block",
-        vec![ModelBlockStreamEvent::BlockDelta {
-            model_item_id: "missing-tool".to_string(),
-            delta: ModelBlockDelta::ToolArguments {
-                delta: "{}".to_string(),
-            },
-        }],
-    ));
+async fn stream_round_rejects_invalid_model_block_sequences() {
+    struct InvalidStreamCase {
+        name: &'static str,
+        summary: Option<&'static str>,
+        events: Vec<ModelBlockStreamEvent>,
+        expected_error: &'static str,
+    }
 
-    let err = stream_round(
-        provider,
-        ChatRequest::new_user("test", "test-model"),
-        0,
-        KernelModelCallMode::WorkingLoop,
-        None,
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect_err("orphan tool args should fail");
-
-    assert!(err
-        .to_string()
-        .contains("tool arguments delta received without active tool block"));
-}
-
-#[tokio::test]
-async fn completed_tool_call_without_name_fails() {
-    let err = stream_round(
-        Arc::new(ScriptedModelBlockProvider::new(
-            "tool-call-without-name",
-            vec![
+    for case in [
+        InvalidStreamCase {
+            name: "reasoning-delta-without-block",
+            summary: None,
+            events: vec![reasoning_delta("missing-reasoning", "think")],
+            expected_error: "reasoning delta received without active reasoning block",
+        },
+        InvalidStreamCase {
+            name: "tool-args-without-block",
+            summary: None,
+            events: vec![tool_args_delta("missing-tool", "{}")],
+            expected_error: "tool arguments delta received without active tool block",
+        },
+        InvalidStreamCase {
+            name: "tool-call-without-name",
+            summary: None,
+            events: vec![
                 tool_started(0, "call-1", None),
                 block_completed("tool_call_0"),
                 done(),
             ],
-        )),
-        ChatRequest::new_user("test", "test-model"),
-        0,
-        KernelModelCallMode::WorkingLoop,
-        None,
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect_err("completed tool call without a name should fail");
-
-    assert!(err
-        .to_string()
-        .contains("tool call 0:0 completed without a tool name"));
-}
-
-#[tokio::test]
-async fn assistant_delta_with_wrong_model_item_id_fails() {
-    let provider = Arc::new(ScriptedModelBlockProvider::new(
-        "assistant-wrong-id",
-        vec![
-            assistant_started("assistant-1", ModelOutputPhase::Unknown),
-            ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "assistant-2".to_string(),
-                delta: ModelBlockDelta::AssistantText {
-                    delta: "wrong".to_string(),
-                },
-            },
-        ],
-    ));
-
-    let err = stream_round(
-        provider,
-        ChatRequest::new_user("test", "test-model"),
-        0,
-        KernelModelCallMode::WorkingLoop,
-        None,
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect_err("wrong assistant id should fail");
-
-    assert!(err
-        .to_string()
-        .contains("assistant text delta received without active assistant block assistant-2"));
+            expected_error: "tool call 0:0 completed without a tool name",
+        },
+        InvalidStreamCase {
+            name: "assistant-wrong-id",
+            summary: None,
+            events: vec![
+                assistant_started("assistant-1", ModelOutputPhase::Unknown),
+                assistant_delta("assistant-2", "wrong"),
+            ],
+            expected_error:
+                "assistant text delta received without active assistant block assistant-2",
+        },
+        InvalidStreamCase {
+            name: "final-then-tool",
+            summary: Some("Summary"),
+            events: vec![
+                assistant_started("final", ModelOutputPhase::FinalAnswer),
+                assistant_delta("final", "Final"),
+                block_completed("final"),
+                tool_started(0, "call_after_final", Some("read")),
+            ],
+            expected_error: "tool call block received after final answer started",
+        },
+        InvalidStreamCase {
+            name: "final-then-commentary",
+            summary: Some("Summary"),
+            events: vec![
+                assistant_started("final", ModelOutputPhase::FinalAnswer),
+                assistant_delta("final", "Final"),
+                block_completed("final"),
+                assistant_started("commentary", ModelOutputPhase::Unknown),
+            ],
+            expected_error: "unknown assistant text received after final answer started",
+        },
+        InvalidStreamCase {
+            name: "final-then-tool-args",
+            summary: Some("Summary"),
+            events: vec![
+                assistant_started("final", ModelOutputPhase::FinalAnswer),
+                assistant_delta("final", "Final"),
+                block_completed("final"),
+                tool_args_delta("tool_call_0", "{}"),
+            ],
+            expected_error: "tool arguments delta received after final answer started",
+        },
+        InvalidStreamCase {
+            name: "final-then-reasoning",
+            summary: Some("Summary"),
+            events: vec![
+                assistant_started("final", ModelOutputPhase::FinalAnswer),
+                assistant_delta("final", "Final"),
+                block_completed("final"),
+                reasoning_started("late-reasoning"),
+            ],
+            expected_error: "reasoning block received after final answer started",
+        },
+        InvalidStreamCase {
+            name: "unknown-completion",
+            summary: None,
+            events: vec![block_completed("missing-block"), done()],
+            expected_error: "model block completed without active block missing-block",
+        },
+        InvalidStreamCase {
+            name: "pending-tool-then-final",
+            summary: Some("Summary"),
+            events: vec![
+                tool_started(0, "call_pending", Some("read")),
+                tool_args_delta("tool_call_0", "{\"path\":\"/tmp/a\"}"),
+                assistant_started("final", ModelOutputPhase::FinalAnswer),
+            ],
+            expected_error: "final answer started after tool call was emitted in same round",
+        },
+        InvalidStreamCase {
+            name: "tool-progress-without-block",
+            summary: None,
+            events: vec![tool_progress_delta("missing-tool", "orphan progress")],
+            expected_error: "tool progress delta received without active tool block",
+        },
+    ] {
+        let provider = Arc::new(ScriptedModelBlockProvider::new(case.name, case.events));
+        let Err(err) = stream_round(
+            provider,
+            ChatRequest::new_user("test", "test-model"),
+            0,
+            KernelModelCallMode::WorkingLoop,
+            case.summary.map(str::to_string),
+            None,
+            None,
+            None,
+        )
+        .await
+        else {
+            panic!("case = {}: expected failure", case.name);
+        };
+        assert!(
+            err.to_string().contains(case.expected_error),
+            "case = {}: unexpected error {err}",
+            case.name
+        );
+    }
 }
 
 #[tokio::test]
@@ -433,20 +356,10 @@ async fn multiple_assistant_blocks_keep_separate_lifecycle() {
         "multiple-assistant-blocks",
         vec![
             assistant_started("assistant-1", ModelOutputPhase::Unknown),
-            ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "assistant-1".to_string(),
-                delta: ModelBlockDelta::AssistantText {
-                    delta: "first ".to_string(),
-                },
-            },
+            assistant_delta("assistant-1", "first "),
             block_completed("assistant-1"),
             assistant_started("assistant-2", ModelOutputPhase::Unknown),
-            ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "assistant-2".to_string(),
-                delta: ModelBlockDelta::AssistantText {
-                    delta: "second".to_string(),
-                },
-            },
+            assistant_delta("assistant-2", "second"),
             block_completed("assistant-2"),
             done(),
         ],
@@ -469,226 +382,66 @@ async fn multiple_assistant_blocks_keep_separate_lifecycle() {
 }
 
 #[tokio::test]
-async fn final_answer_then_tool_call_fails_in_kernel() {
-    let provider = Arc::new(ScriptedModelBlockProvider::new(
-        "final-then-tool",
-        vec![
-            assistant_started("final", ModelOutputPhase::FinalAnswer),
-            ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "final".to_string(),
-                delta: ModelBlockDelta::AssistantText {
-                    delta: "Final".to_string(),
-                },
-            },
-            block_completed("final"),
-            tool_started(0, "call_after_final", Some("read")),
-        ],
-    ));
+async fn explicit_final_closes_active_non_final_blocks_before_summary() {
+    for (name, events) in [
+        (
+            "reasoning-then-final",
+            vec![
+                reasoning_started("reasoning-1"),
+                reasoning_delta("reasoning-1", "thinking"),
+                assistant_started("final", ModelOutputPhase::FinalAnswer),
+                assistant_delta("final", "Final answer."),
+                block_completed("final"),
+                reasoning_completed("thinking"),
+                done(),
+            ],
+        ),
+        (
+            "commentary-then-final",
+            vec![
+                assistant_started("commentary", ModelOutputPhase::Unknown),
+                assistant_delta("commentary", "Working note."),
+                assistant_started("final", ModelOutputPhase::FinalAnswer),
+                assistant_delta("final", "Final answer."),
+                block_completed("final"),
+                done(),
+            ],
+        ),
+    ] {
+        let provider = Arc::new(ScriptedModelBlockProvider::new(name, events));
+        let (tx, mut rx) = mpsc::channel(16);
 
-    let err = stream_round(
-        provider,
-        ChatRequest::new_user("test", "test-model"),
-        0,
-        KernelModelCallMode::WorkingLoop,
-        Some("Summary".to_string()),
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect_err("tool call after final answer should fail");
+        stream_round(
+            provider,
+            ChatRequest::new_user("test", "test-model"),
+            0,
+            KernelModelCallMode::WorkingLoop,
+            Some("Summary".to_string()),
+            Some(&tx),
+            None,
+            None,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("case = {name}: explicit final should stream: {e}"));
 
-    assert!(err
-        .to_string()
-        .contains("tool call block received after final answer started"));
-}
+        let mut payloads = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            payloads.push(event.payload);
+        }
+        let final_started = payloads
+            .iter()
+            .rposition(|payload| {
+                matches!(payload, AgentKernelEventPayload::AssistantTextStarted(_))
+            })
+            .unwrap_or_else(|| panic!("case = {name}: final should start"));
 
-#[tokio::test]
-async fn final_answer_then_commentary_fails_in_kernel() {
-    let provider = Arc::new(ScriptedModelBlockProvider::new(
-        "final-then-commentary",
-        vec![
-            assistant_started("final", ModelOutputPhase::FinalAnswer),
-            ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "final".to_string(),
-                delta: ModelBlockDelta::AssistantText {
-                    delta: "Final".to_string(),
-                },
-            },
-            block_completed("final"),
-            assistant_started("commentary", ModelOutputPhase::Unknown),
-        ],
-    ));
-
-    let err = stream_round(
-        provider,
-        ChatRequest::new_user("test", "test-model"),
-        0,
-        KernelModelCallMode::WorkingLoop,
-        Some("Summary".to_string()),
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect_err("commentary after final answer should fail");
-
-    assert!(err
-        .to_string()
-        .contains("unknown assistant text received after final answer started"));
-}
-
-#[tokio::test]
-async fn final_answer_then_tool_args_fails_in_kernel() {
-    let provider = Arc::new(ScriptedModelBlockProvider::new(
-        "final-then-tool-args",
-        vec![
-            assistant_started("final", ModelOutputPhase::FinalAnswer),
-            ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "final".to_string(),
-                delta: ModelBlockDelta::AssistantText {
-                    delta: "Final".to_string(),
-                },
-            },
-            block_completed("final"),
-            ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "tool_call_0".to_string(),
-                delta: ModelBlockDelta::ToolArguments {
-                    delta: "{}".to_string(),
-                },
-            },
-        ],
-    ));
-
-    let err = stream_round(
-        provider,
-        ChatRequest::new_user("test", "test-model"),
-        0,
-        KernelModelCallMode::WorkingLoop,
-        Some("Summary".to_string()),
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect_err("tool args after final answer should fail");
-
-    assert!(err
-        .to_string()
-        .contains("tool arguments delta received after final answer started"));
-}
-
-#[tokio::test]
-async fn final_answer_then_reasoning_fails_in_kernel() {
-    let provider = Arc::new(ScriptedModelBlockProvider::new(
-        "final-then-reasoning",
-        vec![
-            assistant_started("final", ModelOutputPhase::FinalAnswer),
-            ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "final".to_string(),
-                delta: ModelBlockDelta::AssistantText {
-                    delta: "Final".to_string(),
-                },
-            },
-            block_completed("final"),
-            reasoning_started("late-reasoning"),
-        ],
-    ));
-
-    let err = stream_round(
-        provider,
-        ChatRequest::new_user("test", "test-model"),
-        0,
-        KernelModelCallMode::WorkingLoop,
-        Some("Summary".to_string()),
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect_err("reasoning after final answer should fail");
-
-    assert!(err
-        .to_string()
-        .contains("reasoning block received after final answer started"));
-}
-
-#[tokio::test]
-async fn explicit_final_after_reasoning_closes_reasoning_before_summary() {
-    let provider = Arc::new(ScriptedModelBlockProvider::new(
-        "reasoning-then-final",
-        vec![
-            reasoning_started("reasoning-1"),
-            ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "reasoning-1".to_string(),
-                delta: ModelBlockDelta::ReasoningText {
-                    delta: "thinking".to_string(),
-                },
-            },
-            assistant_started("final", ModelOutputPhase::FinalAnswer),
-            ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "final".to_string(),
-                delta: ModelBlockDelta::AssistantText {
-                    delta: "Final answer.".to_string(),
-                },
-            },
-            block_completed("final"),
-            reasoning_completed("thinking"),
-            done(),
-        ],
-    ));
-    let (tx, mut rx) = mpsc::channel(16);
-
-    stream_round(
-        provider,
-        ChatRequest::new_user("test", "test-model"),
-        0,
-        KernelModelCallMode::WorkingLoop,
-        Some("Summary".to_string()),
-        Some(&tx),
-        None,
-        None,
-    )
-    .await
-    .expect("explicit final after reasoning should stream");
-
-    let mut payloads = Vec::new();
-    while let Ok(event) = rx.try_recv() {
-        payloads.push(event.payload);
+        assert!(
+            payloads[..final_started]
+                .iter()
+                .all(|payload| !matches!(payload, AgentKernelEventPayload::ExecutionSummary(_))),
+            "case = {name}: summary emitted before final block"
+        );
     }
-    let final_started = payloads
-        .iter()
-        .rposition(|payload| matches!(payload, AgentKernelEventPayload::AssistantTextStarted(_)))
-        .expect("final should start");
-
-    assert!(payloads[..final_started]
-        .iter()
-        .all(|payload| !matches!(payload, AgentKernelEventPayload::ExecutionSummary(_))));
-}
-
-#[tokio::test]
-async fn unknown_model_block_completion_fails() {
-    let provider = Arc::new(ScriptedModelBlockProvider::new(
-        "unknown-completion",
-        vec![block_completed("missing-block"), done()],
-    ));
-
-    let err = stream_round(
-        provider,
-        ChatRequest::new_user("test", "test-model"),
-        0,
-        KernelModelCallMode::WorkingLoop,
-        None,
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect_err("unknown block completion should fail");
-
-    assert!(err
-        .to_string()
-        .contains("model block completed without active block missing-block"));
 }
 
 #[tokio::test]
@@ -697,20 +450,10 @@ async fn repeated_completion_for_known_closed_reasoning_is_ignored() {
         "repeated-known-completion",
         vec![
             reasoning_started("reasoning-1"),
-            ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "reasoning-1".to_string(),
-                delta: ModelBlockDelta::ReasoningText {
-                    delta: "thinking live".to_string(),
-                },
-            },
+            reasoning_delta("reasoning-1", "thinking live"),
             assistant_started("final", ModelOutputPhase::FinalAnswer),
             block_completed("reasoning-1"),
-            ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "final".to_string(),
-                delta: ModelBlockDelta::AssistantText {
-                    delta: "Final answer.".to_string(),
-                },
-            },
+            assistant_delta("final", "Final answer."),
             block_completed("final"),
             reasoning_completed("thinking live"),
             done(),
@@ -752,109 +495,13 @@ async fn repeated_completion_for_known_closed_reasoning_is_ignored() {
 }
 
 #[tokio::test]
-async fn explicit_final_with_pending_tool_args_fails_by_policy() {
-    let provider = Arc::new(ScriptedModelBlockProvider::new(
-        "pending-tool-then-final",
-        vec![
-            tool_started(0, "call_pending", Some("read")),
-            ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "tool_call_0".to_string(),
-                delta: ModelBlockDelta::ToolArguments {
-                    delta: "{\"path\":\"/tmp/a\"}".to_string(),
-                },
-            },
-            assistant_started("final", ModelOutputPhase::FinalAnswer),
-        ],
-    ));
-
-    let err = stream_round(
-        provider,
-        ChatRequest::new_user("test", "test-model"),
-        0,
-        KernelModelCallMode::WorkingLoop,
-        Some("Summary".to_string()),
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect_err("final with active tool args should fail");
-
-    assert!(err
-        .to_string()
-        .contains("final answer started after tool call was emitted in same round"));
-}
-
-#[tokio::test]
-async fn explicit_final_closes_active_commentary_before_summary() {
-    let provider = Arc::new(ScriptedModelBlockProvider::new(
-        "commentary-then-final",
-        vec![
-            assistant_started("commentary", ModelOutputPhase::Unknown),
-            ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "commentary".to_string(),
-                delta: ModelBlockDelta::AssistantText {
-                    delta: "Working note.".to_string(),
-                },
-            },
-            assistant_started("final", ModelOutputPhase::FinalAnswer),
-            ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "final".to_string(),
-                delta: ModelBlockDelta::AssistantText {
-                    delta: "Final answer.".to_string(),
-                },
-            },
-            block_completed("final"),
-            done(),
-        ],
-    ));
-    let (tx, mut rx) = mpsc::channel(16);
-
-    stream_round(
-        provider,
-        ChatRequest::new_user("test", "test-model"),
-        0,
-        KernelModelCallMode::WorkingLoop,
-        Some("Summary".to_string()),
-        Some(&tx),
-        None,
-        None,
-    )
-    .await
-    .expect("explicit final should stream");
-
-    let mut payloads = Vec::new();
-    while let Ok(event) = rx.try_recv() {
-        payloads.push(event.payload);
-    }
-    let final_started = payloads
-        .iter()
-        .rposition(|payload| matches!(payload, AgentKernelEventPayload::AssistantTextStarted(_)))
-        .expect("final should start");
-
-    assert!(payloads[..final_started]
-        .iter()
-        .all(|payload| !matches!(payload, AgentKernelEventPayload::ExecutionSummary(_))));
-}
-
-#[tokio::test]
 async fn tool_progress_delta_maps_to_kernel_tool_progress() {
     let provider = Arc::new(ScriptedModelBlockProvider::new(
         "tool-progress",
         vec![
             tool_started(0, "call_progress", Some("read")),
-            ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "tool_call_0".to_string(),
-                delta: ModelBlockDelta::ToolProgress {
-                    delta: "reading file".to_string(),
-                },
-            },
-            ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "tool_call_0".to_string(),
-                delta: ModelBlockDelta::ToolArguments {
-                    delta: "{\"path\":\"/tmp/a\"}".to_string(),
-                },
-            },
+            tool_progress_delta("tool_call_0", "reading file"),
+            tool_args_delta("tool_call_0", "{\"path\":\"/tmp/a\"}"),
             block_completed("tool_call_0"),
             ModelBlockStreamEvent::Done {
                 finish_reason: Some("tool_calls".to_string()),
@@ -892,38 +539,16 @@ async fn tool_progress_delta_maps_to_kernel_tool_progress() {
 }
 
 #[tokio::test]
-async fn tool_progress_without_active_tool_fails() {
-    let provider = Arc::new(ScriptedModelBlockProvider::new(
-        "tool-progress-without-block",
-        vec![ModelBlockStreamEvent::BlockDelta {
-            model_item_id: "missing-tool".to_string(),
-            delta: ModelBlockDelta::ToolProgress {
-                delta: "orphan progress".to_string(),
-            },
-        }],
-    ));
-
-    let err = stream_round(
-        provider,
-        ChatRequest::new_user("test", "test-model"),
-        0,
-        KernelModelCallMode::WorkingLoop,
-        None,
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect_err("orphan tool progress should fail");
-
-    assert!(err
-        .to_string()
-        .contains("tool progress delta received without active tool block"));
-}
-
-#[tokio::test]
 async fn test_stream_round_normalizes_empty_tool_call_id_before_emitting_start_event() {
-    let provider = Arc::new(StreamingToolCallIdProvider);
+    let provider = Arc::new(ScriptedModelBlockProvider::new(
+        "streaming-tool-call-id",
+        vec![
+            tool_started(0, "", Some("MemorySearch")),
+            tool_args_delta("tool_call_0", &json!({"query": "talos项目"}).to_string()),
+            block_completed("tool_call_0"),
+            tool_calls_done(),
+        ],
+    ));
     let request = ChatRequest::new_user("Search workspace memory", "streaming-tool-call-id");
     let (tx, mut rx) = mpsc::channel(8);
 
@@ -994,8 +619,7 @@ async fn streamed_tool_blocks_execute_in_model_index_order() {
     ));
     let registry = Arc::new(ToolRegistry::new());
     talos_tools::register_core_local_tools(registry.as_ref());
-    let workspace_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&workspace_dir).expect("workspace directory should exist");
+    let workspace_dir = test_workspace_dir();
     let config = Arc::new(AgentKernelConfig {
         workspace_dir: workspace_dir.to_string_lossy().into_owned(),
         ..AgentKernelConfig::default()
@@ -1039,186 +663,137 @@ async fn streamed_tool_blocks_execute_in_model_index_order() {
     assert!(result.streamed_tool_outputs[0].outcome.pending().is_some());
 }
 
-#[tokio::test]
-async fn test_execute_step_streams_tool_preface_as_commentary() {
-    let workspace_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&workspace_dir).expect("workspace directory should exist");
-    let file_path = workspace_dir.join("sample.txt");
-    std::fs::write(&file_path, "streamed content").expect("sample file should exist");
-    let provider = Arc::new(StreamingToolExecutionProvider {
-        path: file_path.to_string_lossy().to_string(),
-    });
-    let (tx, mut rx) = mpsc::channel(16);
-
-    let step = execute_general_turn_step(
-        GeneralTurnStepRequest {
-            trajectory: None,
-            round: 3,
-            call_mode: KernelModelCallMode::WorkingLoop,
-            model: "streaming-tool-execution".to_string(),
-            max_tokens: None,
-            messages: vec![ChatMessage::user("Read the sample file")],
-            tool_definitions: Vec::new(),
-            parallel_tool_calls: false,
-            reasoning_effort: None,
-            speed: Default::default(),
-            pre_final_execution_summary: None,
-            stream_tx: Some(tx),
-            streaming_tool_execution: None,
-        },
-        provider,
-    )
-    .await
-    .expect("step should succeed");
-
-    assert!(matches!(
-        step.disposition,
-        GeneralTurnStepDisposition::ContinueWithTools
-    ));
-    assert!(!step.final_answer_streamed);
-
-    let mut started_phase = None;
-    let mut committed_phase = None;
-    let mut text_delta = String::new();
-    while let Ok(event) = rx.try_recv() {
-        match event.payload {
-            AgentKernelEventPayload::AssistantTextStarted(data) => {
-                started_phase = Some(data.phase);
-                assert_eq!(data.round, Some(3));
-            }
-            AgentKernelEventPayload::AssistantTextDelta(data) => text_delta.push_str(&data.delta),
-            AgentKernelEventPayload::AssistantTextCommitted(data) => {
-                committed_phase = Some(data.phase);
-            }
-            _ => {}
-        }
-    }
-
-    assert_eq!(started_phase, Some(AssistantTextPhase::Unknown));
-    assert_eq!(committed_phase, Some(AssistantTextPhase::Commentary));
-    assert_eq!(text_delta, "Inspecting a file.");
-}
-
-#[tokio::test]
-async fn test_execute_step_streams_direct_answer_as_final_answer_after_round_done() {
-    let provider = Arc::new(DirectStreamingAnswerProvider);
-    let (tx, mut rx) = mpsc::channel(8);
-
-    let step = execute_general_turn_step(
-        GeneralTurnStepRequest {
-            trajectory: None,
-            round: 4,
-            call_mode: KernelModelCallMode::WorkingLoop,
-            model: "direct-streaming-answer".to_string(),
-            max_tokens: None,
-            messages: vec![ChatMessage::user("Answer directly")],
-            tool_definitions: Vec::new(),
-            parallel_tool_calls: false,
-            reasoning_effort: None,
-            speed: Default::default(),
-            pre_final_execution_summary: None,
-            stream_tx: Some(tx),
-            streaming_tool_execution: None,
-        },
-        provider,
-    )
-    .await
-    .expect("step should succeed");
-
-    assert!(matches!(
-        step.disposition,
-        GeneralTurnStepDisposition::FinalResponse
-    ));
-    assert!(step.final_answer_streamed);
-
-    let mut started_phase = None;
-    let mut committed_phase = None;
-    let mut text_delta = String::new();
+async fn assert_streamed_text(
+    provider: ScriptedModelBlockProvider,
+    round: u32,
+    prompt: &str,
+    capacity: usize,
+    expected_phase: AssistantTextPhase,
+    expected_text: &str,
+) -> (GeneralTurnStepResult, Option<AssistantTextPhase>, bool) {
+    let (stream_tx, mut rx) = mpsc::channel(capacity);
+    let request = GeneralTurnStepRequest {
+        trajectory: None,
+        round,
+        call_mode: KernelModelCallMode::WorkingLoop,
+        model: provider.default_model(),
+        max_tokens: None,
+        messages: vec![ChatMessage::user(prompt)],
+        tool_definitions: Vec::new(),
+        parallel_tool_calls: false,
+        reasoning_effort: None,
+        speed: Default::default(),
+        pre_final_execution_summary: None,
+        stream_tx: Some(stream_tx),
+        streaming_tool_execution: None,
+    };
+    let step = execute_general_turn_step(request, Arc::new(provider))
+        .await
+        .expect("step should succeed");
+    let mut started = None;
+    let mut committed = None;
+    let mut text = String::new();
     let mut completed = false;
     while let Ok(event) = rx.try_recv() {
         match event.payload {
             AgentKernelEventPayload::AssistantTextStarted(data) => {
-                started_phase = Some(data.phase);
-                assert_eq!(data.round, Some(4));
+                assert_eq!(data.round, Some(round));
+                started = Some(data.phase);
             }
-            AgentKernelEventPayload::AssistantTextDelta(data) => text_delta.push_str(&data.delta),
+            AgentKernelEventPayload::AssistantTextDelta(data) => text.push_str(&data.delta),
             AgentKernelEventPayload::AssistantTextCompleted(_) => completed = true,
-            AgentKernelEventPayload::AssistantTextCommitted(data) => {
-                committed_phase = Some(data.phase);
-            }
+            AgentKernelEventPayload::AssistantTextCommitted(data) => committed = Some(data.phase),
             _ => {}
         }
     }
+    assert_eq!(
+        started.expect("assistant text should start"),
+        expected_phase
+    );
+    assert_eq!(text, expected_text);
+    (step, committed, completed)
+}
 
-    assert_eq!(started_phase, Some(AssistantTextPhase::Unknown));
-    assert_eq!(committed_phase, Some(AssistantTextPhase::FinalAnswer));
-    assert_eq!(text_delta, "Direct answer.");
+#[tokio::test]
+async fn test_execute_step_streams_tool_preface_as_commentary() {
+    let workspace_dir = test_workspace_dir();
+    let file_path = workspace_dir.join("sample.txt");
+    std::fs::write(&file_path, "streamed content").expect("sample file should exist");
+    let (step, committed, _) = assert_streamed_text(
+        read_tool_provider(&file_path.to_string_lossy()),
+        3,
+        "Read the sample file",
+        16,
+        AssistantTextPhase::Unknown,
+        "Inspecting a file.",
+    )
+    .await;
+    assert_eq!(
+        step.disposition,
+        GeneralTurnStepDisposition::ContinueWithTools
+    );
+    assert!(!step.final_answer_streamed);
+    assert_eq!(committed, Some(AssistantTextPhase::Commentary));
+}
+
+#[tokio::test]
+async fn test_execute_step_streams_direct_answer_as_final_answer_after_round_done() {
+    let provider = ScriptedModelBlockProvider::new(
+        "direct-streaming-answer",
+        answer_events("Direct answer.", ModelOutputPhase::Unknown, None),
+    );
+    let (step, committed, completed) = assert_streamed_text(
+        provider,
+        4,
+        "Answer directly",
+        8,
+        AssistantTextPhase::Unknown,
+        "Direct answer.",
+    )
+    .await;
+    assert_eq!(step.disposition, GeneralTurnStepDisposition::FinalResponse);
+    assert!(step.final_answer_streamed);
+    assert_eq!(committed, Some(AssistantTextPhase::FinalAnswer));
     assert!(completed);
 }
 
 #[tokio::test]
 async fn test_execute_step_maps_provider_explicit_final_phase_to_final_answer() {
-    let provider = Arc::new(ExplicitFinalModelBlockProvider);
-    let (tx, mut rx) = mpsc::channel(8);
-
-    let step = execute_general_turn_step(
-        GeneralTurnStepRequest {
-            trajectory: None,
-            round: 5,
-            call_mode: KernelModelCallMode::WorkingLoop,
-            model: "explicit-final-model-block".to_string(),
-            max_tokens: None,
-            messages: vec![ChatMessage::user("Answer directly")],
-            tool_definitions: Vec::new(),
-            parallel_tool_calls: false,
-            reasoning_effort: None,
-            speed: Default::default(),
-            pre_final_execution_summary: None,
-            stream_tx: Some(tx),
-            streaming_tool_execution: None,
-        },
+    let provider = ScriptedModelBlockProvider::new(
+        "explicit-final-model-block",
+        answer_events(
+            "Explicit final.",
+            ModelOutputPhase::FinalAnswer,
+            Some("provider-final-1"),
+        ),
+    );
+    let (step, _, _) = assert_streamed_text(
         provider,
+        5,
+        "Answer directly",
+        8,
+        AssistantTextPhase::FinalAnswer,
+        "Explicit final.",
     )
-    .await
-    .expect("step should succeed");
-
-    assert!(matches!(
-        step.disposition,
-        GeneralTurnStepDisposition::FinalResponse
-    ));
+    .await;
+    assert_eq!(step.disposition, GeneralTurnStepDisposition::FinalResponse);
     assert!(step.final_answer_streamed);
-
-    let mut started_phase = None;
-    let mut text_delta = String::new();
-    let mut final_answer_started = false;
-    while let Ok(event) = rx.try_recv() {
-        match event.payload {
-            AgentKernelEventPayload::AssistantTextStarted(data) => {
-                started_phase = Some(data.phase);
-                assert_eq!(data.round, Some(5));
-                final_answer_started = true;
-            }
-            AgentKernelEventPayload::AssistantTextDelta(data) => text_delta.push_str(&data.delta),
-            _ => {}
-        }
-    }
-
-    assert_eq!(started_phase, Some(AssistantTextPhase::FinalAnswer));
-    assert_eq!(text_delta, "Explicit final.");
-    assert!(final_answer_started);
 }
 
 #[tokio::test]
 async fn test_run_general_turn_ends_loop_terminal_without_extra_finalization() {
-    let provider = Arc::new(DirectTerminalStreamingProvider::default());
+    let provider = Arc::new(ScriptedModelBlockProvider::with_rounds(
+        "direct-loop-terminal-streaming",
+        vec![
+            answer_events("Working answer.", ModelOutputPhase::Unknown, None),
+            answer_events("Final summary.", ModelOutputPhase::Unknown, None),
+        ],
+    ));
     let tool_registry = Arc::new(ToolRegistry::new());
-    let workspace_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&workspace_dir).expect("workspace directory should exist");
+    let workspace_dir = test_workspace_dir();
     let memory_store = Arc::new(TestMemoryStore::new());
-    let mut config = AgentKernelConfig::default();
+    let mut config = workspace_kernel_config(&workspace_dir);
     config.prompt.bootstrap.enabled = false;
-    config.workspace_dir = workspace_dir.to_string_lossy().to_string();
-    configure_test_skill_root(&mut config, &workspace_dir);
     let (tx, mut rx) = mpsc::channel(16);
     let mut ctx = build_ctx_with_stream(Some(tx));
 

@@ -1,4 +1,5 @@
 """Owned resources for the existing E2E invocation; no global cleanup operations."""
+from contextlib import contextmanager
 import fcntl
 import json
 import os
@@ -9,6 +10,8 @@ import subprocess
 import sys
 import tempfile
 import time
+
+from e2e_net import wait_for_http_health
 
 LABEL = 'love.talos.e2e.run'
 KINDS = {'process', 'container', 'volume', 'network', 'image', 'directory'}
@@ -45,6 +48,34 @@ def own_process(process):
         if process.poll() is None:
             raise
     return process
+
+
+def stop_processes(processes, *, grace, sig=signal.SIGTERM, kill_timeout=None):
+    """Signal all owned children before waiting for them to exit."""
+    children = [process for process in processes if process.poll() is None]
+    for process in children:
+        process.send_signal(sig)
+    for process in children:
+        try:
+            process.wait(timeout=grace)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=kill_timeout)
+
+
+@contextmanager
+def running_server(origin, log_path, env, *, grace):
+    """Start an owned scenario Server, await readiness, and retire it on exit."""
+    with log_path.open("w") as log:
+        server = subprocess.Popen([env["TALOS_E2E_SERVER_BIN"]], env=env, stdout=log, stderr=log)
+        try:
+            wait_for_http_health(
+                origin + "/health", timeout=20, description="Server startup",
+                process=server, request_timeout=1,
+            )
+            yield
+        finally:
+            stop_processes([server], grace=grace)
 
 
 def docker_labels():

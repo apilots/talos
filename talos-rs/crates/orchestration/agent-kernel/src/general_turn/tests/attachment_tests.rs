@@ -39,40 +39,15 @@ impl LlmProvider for RecordingAttachmentProvider {
         self.requests
             .lock()
             .expect("attachment requests mutex should lock")
-            .push(request);
-        let (tx, rx) = mpsc::channel(4);
-        tokio::spawn(async move {
-            tx.send(Ok(ModelBlockStreamEvent::BlockStarted(
-                ModelBlockStarted::assistant_text(
-                    None,
-                    talos_llm_provider::ModelOutputPhase::Unknown,
-                ),
-            )))
+            .push(request.clone());
+        let events = super::stream_tests::answer_events(
+            "files received",
+            talos_llm_provider::ModelOutputPhase::Unknown,
+            None,
+        );
+        super::stream_tests::ScriptedModelBlockProvider::new("recording-attachment", events)
+            .stream_model_blocks(request)
             .await
-            .expect("assistant start should send");
-            tx.send(Ok(ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "assistant_text".to_string(),
-                delta: ModelBlockDelta::AssistantText {
-                    delta: "files received".to_string(),
-                },
-            }))
-            .await
-            .expect("assistant delta should send");
-            tx.send(Ok(ModelBlockStreamEvent::BlockCompleted(
-                ModelBlockCompleted {
-                    model_item_id: "assistant_text".to_string(),
-                },
-            )))
-            .await
-            .expect("assistant completed should send");
-            tx.send(Ok(ModelBlockStreamEvent::Done {
-                finish_reason: Some("stop".to_string()),
-                usage: None,
-            }))
-            .await
-            .expect("done event should send");
-        });
-        Ok(ModelBlockStream::new(rx))
     }
 
     fn default_model(&self) -> String {
@@ -180,10 +155,8 @@ async fn attachment_only_turn_sends_ordered_files_and_persists_only_references()
     let memory_store = Arc::new(TestMemoryStore::new());
     let tool_registry = Arc::new(ToolRegistry::new());
     let provider = Arc::new(RecordingAttachmentProvider::default());
-    let mut config = AgentKernelConfig::default();
+    let mut config = workspace_kernel_config(&workspace);
     config.prompt.bootstrap.enabled = false;
-    config.workspace_dir = workspace.to_string_lossy().to_string();
-    configure_test_skill_root(&mut config, &workspace);
     let mut ctx = build_ctx_with_stream_for_session("attachment-only", None);
     add_attachment_input(&mut ctx);
 
@@ -260,10 +233,8 @@ async fn model_capability_rejects_attachments_before_prompt_work() {
     let memory_store = Arc::new(TestMemoryStore::new());
     let tool_registry = Arc::new(ToolRegistry::new());
     let provider = Arc::new(RecordingAttachmentProvider::default());
-    let mut config = AgentKernelConfig::default();
+    let mut config = workspace_kernel_config(&workspace);
     config.prompt.bootstrap.enabled = false;
-    config.workspace_dir = workspace.to_string_lossy().to_string();
-    configure_test_skill_root(&mut config, &workspace);
     let mut ctx = build_ctx_with_stream(None);
     add_attachment_input(&mut ctx);
     ctx.selected_model_info.model.input = vec![ModelInputKind::Text];

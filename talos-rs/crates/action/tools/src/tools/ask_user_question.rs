@@ -4,7 +4,7 @@ use serde_json::Value;
 use talos_error::{TalosError, TalosResult};
 use talos_types::{QuestionAnswer, QuestionOption, QuestionParams, UserActionResponse};
 
-use crate::spec::{ToolBehaviorFlags, ToolResultPolicy, ToolVisibility};
+use crate::spec::{ToolBehaviorFlags, ToolVisibility};
 use crate::{decode_tool_input, Tool, ToolContext, ToolDispatchOutcome, ToolOutputPayload};
 
 pub struct AskUserQuestionTool;
@@ -42,17 +42,7 @@ enum QuestionToolResultAnswer {
 
 #[async_trait]
 impl Tool for AskUserQuestionTool {
-    fn name(&self) -> &str {
-        "AskUserQuestion"
-    }
-
-    fn internal_name(&self) -> &str {
-        "ask_user_question"
-    }
-
-    fn aliases(&self) -> &'static [&'static str] {
-        &["ask_user_question"]
-    }
+    tool_names!("AskUserQuestion", alias = "ask_user_question");
 
     fn description(&self) -> &str {
         "Ask the user a multiple-choice question to clarify ambiguity, gather preferences, or make an execution decision. Provide 2-3 options, and every option must include a non-empty id, label, and description."
@@ -64,20 +54,12 @@ impl Tool for AskUserQuestionTool {
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {
         ToolBehaviorFlags {
-            read_only: false,
-            destructive: false,
-            concurrency_safe: false,
             requires_user_interaction: true,
+            ..Default::default()
         }
     }
 
-    fn result_policy(&self) -> ToolResultPolicy {
-        ToolResultPolicy {
-            max_inline_bytes: 16 * 1024,
-            persist_large_output: false,
-            preview_lines: 30,
-        }
-    }
+    output_budget!(16 * 1024, preview_lines = 30, persist = false);
 
     fn parameters_schema(&self) -> Option<Value> {
         Some(serde_json::json!({

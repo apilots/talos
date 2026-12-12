@@ -29,14 +29,7 @@ impl LocalSkillSourceFixture {
 
     pub(crate) fn add_source(&self, refresh: bool) -> PluginSourceAddResponse {
         self.manager
-            .add_source(PluginSourceAddRequest {
-                node_id: None,
-                source: MarketplaceSourceInput::LocalFolder {
-                    path: self.repo.clone(),
-                    sparse_paths: vec!["skills".to_string()],
-                },
-                refresh,
-            })
+            .add_source(local_source(self.repo.clone(), &["skills"], refresh))
             .expect("local skill source should add")
     }
 }
@@ -60,4 +53,19 @@ pub(crate) fn write_skill(root: &std::path::Path, name: &str, contents: &str) {
     let skill_dir = root.join(name);
     std::fs::create_dir_all(&skill_dir).expect("skill dir should be created");
     std::fs::write(skill_dir.join("SKILL.md"), contents).expect("skill file should be written");
+}
+
+pub(crate) fn local_source(
+    path: std::path::PathBuf,
+    sparse_paths: &[&str],
+    refresh: bool,
+) -> PluginSourceAddRequest {
+    PluginSourceAddRequest {
+        node_id: None,
+        source: MarketplaceSourceInput::LocalFolder {
+            path,
+            sparse_paths: sparse_paths.iter().map(|path| (*path).to_owned()).collect(),
+        },
+        refresh,
+    }
 }

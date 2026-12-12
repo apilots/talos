@@ -210,7 +210,7 @@ async fn build_request(
         input: projection.input,
         resolved_attachments,
         model_selection: context.model_selection.clone(),
-        model: context.model.clone(),
+        model: context.effective_model()?.clone(),
         environment: context.environment.clone(),
         kernel_config,
         continuation,
@@ -280,7 +280,12 @@ pub(crate) async fn prepare_live_input(
     let llm_provider = provider
         .llm_provider_router
         .provider_for(&context.model_selection.model_ref)?;
-    build_active_turn_input(input, resolved, &context.model, llm_provider.as_ref())
+    build_active_turn_input(
+        input,
+        resolved,
+        context.effective_model()?,
+        llm_provider.as_ref(),
+    )
 }
 
 async fn resolve_attachments(

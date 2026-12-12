@@ -7,32 +7,13 @@ source "${SCRIPT_DIR}/../scripts/common.sh"
 
 require_command curl
 
-if ! has_real_llm_key; then
-  echo "CASE real_llm_precheck FAIL missing provider key in .env"
-  exit 1
-fi
-echo "CASE real_llm_precheck PASS key_detected=true"
+require_e2e_llm_key "real_llm_precheck"
 
 start_server
 trap stop_server EXIT
 
-models_json="$(curl -fsS "${GATEWAY_URL}/v1/models")"
-primary_model="$(TALOS_E2E_PREFERRED_MODELS="${TALOS_E2E_PREFERRED_MODELS:-deepseek-v4-pro}" select_e2e_model_from_json "${models_json}")"
-primary_provider="$(select_e2e_model_provider_from_json "${models_json}" "${primary_model}")"
-if [[ -z "${primary_model}" || -z "${primary_provider}" ]]; then
-  echo "CASE messages_select_model FAIL"
-  exit 1
-fi
-create_payload="$(python3 - "${primary_provider}" "${primary_model}" <<'PY'
-import json
-import sys
-
-provider, model = sys.argv[1:]
-print(json.dumps({
-    "modelSelection": {"modelRef": {"provider": provider, "id": model}, "reasoningEffort": None},
-}))
-PY
-)"
+select_e2e_primary_model "messages" "${TALOS_E2E_PREFERRED_MODELS:-deepseek-v4-pro}"
+create_payload="$(build_session_start_defaults)"
 create_id="$(new_session_id)"
 remember_session_start_defaults "${create_id}" "${create_payload}"
 create_json="{\"id\":\"${create_id}\"}"
@@ -43,27 +24,6 @@ if [[ -z "${session_id}" ]]; then
   exit 1
 fi
 echo "CASE messages_session_id PASS session_id=${session_id}"
-
-extract_output_text() {
-  local response_json="$1"
-  RESPONSE_JSON="${response_json}" python3 - <<'PY'
-import json
-import os
-
-raw = os.environ.get("RESPONSE_JSON", "")
-try:
-    data = json.loads(raw)
-except Exception:
-    print("")
-    raise SystemExit(0)
-
-for item in data.get("output", []):
-    if item.get("type") == "output_text":
-        print(item.get("text", ""))
-        raise SystemExit(0)
-print(data.get("output_text", ""))
-PY
-}
 
 msg_payload='{
   "input": {"content":[{"type":"text","text":"please answer with one short sentence"}]}
@@ -109,7 +69,7 @@ PY
   sleep 1
 done
 IFS=$'\t' read -r turn_user turn_provider turn_model turn_input turn_output turn_total <<< "${model_usage_evidence}"
-if [[ -z "${turn_total}" || "${turn_user}" != "anonymous" || "${turn_provider}" != "${primary_provider}" || "${turn_model}" != "${primary_model}" || "${turn_total}" -le 0 ]]; then
+if [[ -z "${turn_total}" || "${turn_user}" != "anonymous" || "${turn_provider}" != "${PRIMARY_PROVIDER}" || "${turn_model}" != "${PRIMARY_MODEL}" || "${turn_total}" -le 0 ]]; then
   echo "CASE session_model_turn_usage_db FAIL evidence=${model_usage_evidence}"
   exit 1
 fi

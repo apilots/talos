@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
-import { createElement, type PropsWithChildren } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -87,20 +86,6 @@ vi.mock("@/features/memory", () => ({
   }),
 }));
 
-function createWrapper() {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: false,
-      },
-    },
-  });
-
-  return function Wrapper({ children }: PropsWithChildren) {
-    return createElement(QueryClientProvider, { client: queryClient }, children);
-  };
-}
-
 describe("SettingsPersonalizationSection", () => {
   afterEach(() => {
     cleanup();
@@ -108,7 +93,7 @@ describe("SettingsPersonalizationSection", () => {
   });
 
   it("shows read-only actor workspace locations and localized labels", async () => {
-    const { container } = render(<SettingsPersonalizationSection />, { wrapper: createWrapper() });
+    const { container } = render(<SettingsPersonalizationSection />, { wrapper: createQueryWrapper() });
     await screen.findByText("/srv/talos/workspace-team/alice");
     expect(container.querySelector("dl")?.textContent).toMatchInlineSnapshot(`"Workspace IDteamStorage prefix/srv/talos/workspace-teamYour workspace path/srv/talos/workspace-team/alice"`);
     expect(container.querySelector("input")).toBeNull();
@@ -118,7 +103,7 @@ describe("SettingsPersonalizationSection", () => {
   });
 
   it("switches between instructions and memory", () => {
-    render(<SettingsPersonalizationSection />, { wrapper: createWrapper() });
+    render(<SettingsPersonalizationSection />, { wrapper: createQueryWrapper() });
 
     const instructionsTab = screen.getByRole("button", { name: "Instructions" });
     const memoryTab = screen.getByRole("button", { name: "Memory" });

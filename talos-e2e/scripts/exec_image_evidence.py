@@ -1,5 +1,5 @@
 """Exercise image tool input, HTTP rejection diagnostics and killed exec evidence."""
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 import base64
 import json
 import os
@@ -11,15 +11,16 @@ import threading
 import time
 
 import yaml
-from model_protocol_fixture import MODEL, chat_chunks, prepare
+from e2e_net import JsonFixtureHandler
+from model_protocol_fixture import MODEL, chat_chunks, encode_chat_sse, prepare
 
 
-class Fixture(BaseHTTPRequestHandler):
+class Fixture(JsonFixtureHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         case = self.path.split('/')[1]
         if not body.get('stream'):
-            self.send_json({'model': MODEL, 'choices': [{'message': {'role': 'assistant', 'content': 'Fixture'}}]})
+            self.send_fixture_json(200, {'model': MODEL, 'choices': [{'message': {'role': 'assistant', 'content': 'Fixture'}}]})
             return
         if case == 'stream-idle':
             self.send_response(200)
@@ -34,7 +35,7 @@ class Fixture(BaseHTTPRequestHandler):
         if results and case == 'http502':
             self.server.followups.append(body)
             if len(self.server.followups) == 1:
-                self.send_json({'error': {'type': 'server_error', 'message': 'fixture rejection'}}, 502)
+                self.send_fixture_json(502, {'error': {'type': 'server_error', 'message': 'fixture rejection'}})
                 return
         if results and case == 'interrupted':
             self.server.waiting.set()
@@ -52,24 +53,10 @@ class Fixture(BaseHTTPRequestHandler):
             tool = chunks[0]['choices'][0]['delta']['tool_calls'][0]['function']
             tool.update(name='Bash' if case == 'interrupted' else 'Read', arguments=json.dumps(
                 {'command': 'printf EVIDENCE_TOOL_OK'} if case == 'interrupted' else {'path': str(self.server.image)}))
-        data = ''.join('data: ' + json.dumps(c) + '\n\n' for c in chunks).encode() + b'data: [DONE]\n\n'
-        self.send_response(200)
-        self.send_header('Content-Type', 'text/event-stream')
-        self.send_header('Content-Length', str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
+        self.send_bytes(200, encode_chat_sse(chunks), 'text/event-stream')
 
-    def send_json(self, body, status=200):
-        data = json.dumps(body).encode()
-        self.send_response(status)
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('x-request-id', 'fixture-http-502')
-        self.send_header('Content-Length', str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)
-
-    def log_message(self, *_):
-        pass
+    def send_fixture_json(self, status, body):
+        self.send_json(status, body, headers={'x-request-id': 'fixture-http-502'})
 
 
 def exercise(root, work, report):

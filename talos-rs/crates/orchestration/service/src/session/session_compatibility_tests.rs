@@ -1,16 +1,14 @@
 use super::*;
 use agent_protocol::AgentDefinitionObservation;
-use talos_storage::SqliteStorage;
-use talos_store::{personal_agent::StorageAgentMetadataStore, session::DatabaseSessionStore};
+use talos_store::personal_agent::StorageAgentMetadataStore;
 use talos_types::{AgentProviderKind, AgentRef};
 
 #[tokio::test]
 async fn session_projection_preserves_ordinary_wire_and_retired_personal_identity() {
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    crate::test_support::run_test_migrations(storage.pool()).await;
+    let storage = talos_store::in_memory_storage().await.unwrap();
     let service = crate::test_support::session_service(
         Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap()),
-        Arc::new(MockProjectStore::new()),
+        Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap()),
         config_with_model("anthropic", "default-model"),
     )
     .await;

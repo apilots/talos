@@ -17,9 +17,7 @@ async fn execute_payload_returns_diff_content_item() {
         .await
         .expect("write should succeed");
 
-    let ToolOutputPayload::Function { content_items, .. } = payload else {
-        panic!("write should return function payload");
-    };
+    let (_, content_items) = crate::test_support::function_output(payload);
     assert!(matches!(
         content_items.first(),
         Some(TalosContentItem::Diff { files }) if files.len() == 1

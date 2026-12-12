@@ -4,7 +4,6 @@ import type { AppProtocol } from "@talos/sdk-browser";
 
 import type { ChatRenderBlock, StreamSessionState } from "@/shared/types/ui";
 import { buildBlocksFromHistorySnapshot } from "../stream-events";
-import type { ChatApiSessionHistory } from "../api";
 
 export function useSessionBlocks({
   sessionId,
@@ -14,7 +13,7 @@ export function useSessionBlocks({
 }: {
   sessionId: string;
   streamState?: StreamSessionState;
-  sessionHistory?: ChatApiSessionHistory;
+  sessionHistory?: AppProtocol.SessionHistoryResponse;
   managedWorkerPhase?: AppProtocol.NodeInfo["managedWorkerPhase"];
 }) {
   const { t } = useTranslation(["chat", "computers"]);

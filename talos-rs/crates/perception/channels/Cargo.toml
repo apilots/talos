@@ -9,13 +9,11 @@ repository.workspace = true
 
 [dependencies]
 # Async
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 async-trait = { workspace = true }
 
 # Serialization
 serde = { workspace = true }
-
-# Error handling
 
 # Logging
 tracing = { workspace = true }
@@ -24,18 +22,13 @@ tracing = { workspace = true }
 teloxide = { version = "0.12", features = ["macros"] }
 
 # Internal
-talos-agent-api = { workspace = true }
 talos-types = { path = "../../../crates/common/types" }
 talos-error = { path = "../../../crates/infra/error" }
 talos-config = { path = "../../../crates/infra/config" }
-talos-service = { workspace = true, features = ["product"] }
 
 # Utils
 chrono = { version = "0.4", features = ["serde"] }
 tokio-util = { version = "0.7", features = ["rt"] }
-
-[dev-dependencies]
-tokio-test = "0.4"
 
 [lints]
 workspace = true

@@ -27,12 +27,7 @@ impl Tool for WorktreeTool {
         ToolParallelism::SerialOnly
     }
     fn behavior_flags(&self) -> ToolBehaviorFlags {
-        ToolBehaviorFlags {
-            read_only: false,
-            destructive: false,
-            concurrency_safe: false,
-            requires_user_interaction: false,
-        }
+        ToolBehaviorFlags::default()
     }
     fn validate_input(&self, input: &Value) -> TalosResult<()> {
         action(input.clone()).map(|_| ())

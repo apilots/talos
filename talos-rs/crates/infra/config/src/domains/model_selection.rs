@@ -1,7 +1,7 @@
 //! Selection controls derived from canonical model configuration.
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_error::TalosResult;
 use ts_rs::TS;
 
 use super::network::{ModelSpeed, ProviderModelConfig, ReasoningEffort};
@@ -51,11 +51,11 @@ impl ProviderModelConfig {
     }
 
     pub(crate) fn validate_selection_controls(&self) -> TalosResult<()> {
+        use crate::validate::invalid;
         let mut values = self.thinking_toggle_values();
         let first = values.next();
         if first.is_some_and(|first| values.any(|value| value != first)) {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
+            return Err(invalid(
                 "Configured thinking toggles must declare the same default",
             ));
         }
@@ -66,15 +66,13 @@ impl ProviderModelConfig {
                 .as_ref()
                 .is_none_or(|efforts| !efforts.contains(&ReasoningEffort::Max))
         {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
+            return Err(invalid(
                 "Maximum default effort must be explicitly declared by the model.",
             ));
         }
         if let Some(efforts) = &self.reasoning_efforts {
             if self.reasoning && !efforts.is_empty() && !efforts.contains(&self.reasoning_effort) {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
+                return Err(invalid(
                     "Declared reasoning efforts must include the default effort",
                 ));
             }
@@ -92,7 +90,7 @@ impl ProviderModelConfig {
                 ReasoningControl::Effort => capabilities.reasoning_efforts.contains(&effort),
             };
             if !supported {
-                return Err(TalosError::new(ErrorCode::InvalidRequest, "Selected reasoning effort is not supported by this model; choose an allowed effort"));
+                return Err(crate::validate::invalid("Selected reasoning effort is not supported by this model; choose an allowed effort"));
             }
         }
         Ok(())

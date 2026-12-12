@@ -223,6 +223,9 @@ pub struct DesktopOpenRequest {
     pub input_epoch: Option<u64>,
 }
 
+/// Private media reservation for the trusted ingress, shared by local and RPC callers.
+pub use agent_pb::DesktopReservation;
+
 /// Immutable Worker-side input authority. Never update an existing RFB stream's epoch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

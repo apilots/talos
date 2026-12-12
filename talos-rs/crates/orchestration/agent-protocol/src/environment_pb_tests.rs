@@ -1,4 +1,5 @@
 use super::*;
+use crate::generated_pb_codecs as gen;
 
 #[test]
 fn preview_conversion_contract_preserves_chunk_and_document_results() {
@@ -24,7 +25,8 @@ fn preview_conversion_contract_preserves_chunk_and_document_results() {
         },
     ] {
         assert_eq!(
-            decode_preview_read(Some(encode_preview_read(request.clone()).unwrap())).unwrap(),
+            gen::decode_preview_operation(gen::encode_preview_operation(request.clone()).unwrap())
+                .unwrap(),
             request
         );
     }
@@ -44,7 +46,8 @@ fn preview_conversion_contract_preserves_chunk_and_document_results() {
         }),
     ] {
         assert_eq!(
-            decode_preview_content(encode_preview_content(response.clone()).unwrap()).unwrap(),
+            gen::decode_preview_result(gen::encode_preview_result(response.clone()).unwrap())
+                .unwrap(),
             response
         );
     }

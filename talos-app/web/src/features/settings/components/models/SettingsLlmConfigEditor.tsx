@@ -1,6 +1,6 @@
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
-import { useEffect, useRef, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { CustomProviderConfig, LlmConfig, ProviderConfig } from "@talos/sdk-browser";
 import { useTranslation } from "react-i18next";
 
@@ -17,8 +17,11 @@ import { CustomProviderHeader } from "./CustomProviderHeader";
 import { SettingsModelDeleteDialog } from "./SettingsModelDeleteDialog";
 import { SettingsProviderModels } from "./SettingsProviderModels";
 import {
+  SettingsConfigPanelMessage,
   SettingsConfigSaveFooter,
+  SettingsNativeSelect,
   SettingsProviderTabs,
+  useServerConfigEditor,
 } from "../provider-config/SettingsProviderConfigPrimitives";
 
 type ProviderKey = Exclude<keyof LlmConfig, "provider" | "model" | "custom_providers">;
@@ -48,24 +51,17 @@ export function SettingsLlmConfigEditor({ nodeId }: { nodeId?: string } = {}) {
   const connectionKey = useLlmEnvironmentKey(nodeId);
   const queryClient = useQueryClient();
   const [activeProvider, setActiveProvider] = useState<string>("anthropic");
-  const [draft, setDraft] = useState<LlmConfig | null>(null);
   const [providerModal, setProviderModal] = useState<"add" | "edit" | null>(null);
   const [providerToDelete, setProviderToDelete] = useState<{ id: string; name: string } | null>(null);
   const customTriggerRef = useRef<HTMLButtonElement>(null);
 
   const { data: serverRead, isLoading, error } = useLlmConfigQuery(nodeId);
   const serverConfig = serverRead?.config;
-
-  // Keep draft in sync with server on initial load (but not on mutation success)
-  useEffect(() => {
-    if (serverConfig && !draft) setDraft(serverConfig);
-  }, [serverConfig, draft]);
-
-  const mutation = useMutation({
-    mutationFn: (config: LlmConfig) => (nodeId ? updateLlmConfig(config, nodeId) : updateLlmConfig(config)),
-    onSuccess: (updated: LlmConfigResponse) => {
-      queryClient.setQueryData(llmConfigKey(connectionKey), updated);
-      setDraft(updated.config);
+  const { draft, setDraft, mutation, isDirty } = useServerConfigEditor<LlmConfig, LlmConfigResponse>({
+    serverConfig,
+    queryKey: llmConfigKey(connectionKey),
+    mutationFn: (config) => (nodeId ? updateLlmConfig(config, nodeId) : updateLlmConfig(config)),
+    onAfterSave: () => {
       void queryClient.invalidateQueries({ queryKey: chatKeys.models(connectionKey) });
     },
   });
@@ -108,21 +104,19 @@ export function SettingsLlmConfigEditor({ nodeId }: { nodeId?: string } = {}) {
     setDraft({ ...draft, model: modelId });
   }
 
-  const isDirty = draft && serverConfig ? JSON.stringify(draft) !== JSON.stringify(serverConfig) : false;
-
   if (error) {
     return (
-      <Panel className="rounded-[var(--radius-panel)] border-border/80 bg-card/[0.82] p-5">
-        <div className="text-sm text-danger">{userVisibleErrorMessage(error, "Request failed.")}</div>
-      </Panel>
+      <SettingsConfigPanelMessage tone="error">
+        {userVisibleErrorMessage(error, "Request failed.")}
+      </SettingsConfigPanelMessage>
     );
   }
 
   if (isLoading || !draft || !serverRead) {
     return (
-      <Panel className="rounded-[var(--radius-panel)] border-border/80 bg-card/[0.82] p-5">
-        <div className="text-sm text-muted">{t("modelsPanel.loading")}</div>
-      </Panel>
+      <SettingsConfigPanelMessage tone="muted">
+        {t("modelsPanel.loading")}
+      </SettingsConfigPanelMessage>
     );
   }
 
@@ -133,11 +127,9 @@ export function SettingsLlmConfigEditor({ nodeId }: { nodeId?: string } = {}) {
   const activeProviderCapabilities = customProvider ? { default_protocol: customProvider.protocol ?? "chat", protocols: CUSTOM_PROTOCOLS } : serverRead.provider_capabilities[activeProvider];
   if (!activeProviderCapabilities || !selectedConfig) {
     return (
-      <Panel className="rounded-[var(--radius-panel)] border-border/80 bg-card/[0.82] p-5">
-        <div className="text-sm text-danger">
-          {t("modelsPanel.providerCapabilitiesMissing", { provider: activeProvider })}
-        </div>
-      </Panel>
+      <SettingsConfigPanelMessage tone="error">
+        {t("modelsPanel.providerCapabilitiesMissing", { provider: activeProvider })}
+      </SettingsConfigPanelMessage>
     );
   }
 
@@ -153,30 +145,21 @@ export function SettingsLlmConfigEditor({ nodeId }: { nodeId?: string } = {}) {
       <div className="mb-5 flex flex-wrap items-center gap-4">
         <div className="flex items-center gap-2">
           <span className="text-sm text-muted">{t("modelsPanel.activeProvider")}</span>
-          <select
+          <SettingsNativeSelect
+            onChange={setDefaultProvider}
+            options={providerOptions.map(({ key, label }) => ({ value: key, label }))}
             value={draft.provider}
-            onChange={(e) => setDefaultProvider(e.target.value)}
-            className="rounded-lg border border-border/70 bg-card px-3 py-1.5 text-sm text-ink focus:outline-none"
-          >
-            {providerOptions.map(({ key, label }) => (
-              <option key={key} value={key}>{label}</option>
-            ))}
-          </select>
+          />
         </div>
         <div className="flex items-center gap-2">
           <span className="text-sm text-muted">{t("modelsPanel.defaultModel")}</span>
-          <select
+          <SettingsNativeSelect
+            onChange={setDefaultModel}
+            options={defaultModels.length > 0
+              ? defaultModels.map((m) => ({ value: m.id, label: m.name || m.id }))
+              : [{ value: draft.model, label: draft.model }]}
             value={draft.model}
-            onChange={(e) => setDefaultModel(e.target.value)}
-            className="rounded-lg border border-border/70 bg-card px-3 py-1.5 text-sm text-ink focus:outline-none"
-          >
-            {defaultModels.map((m) => (
-              <option key={m.id} value={m.id}>{m.name || m.id}</option>
-            ))}
-            {defaultModels.length === 0 && (
-              <option value={draft.model}>{draft.model}</option>
-            )}
-          </select>
+          />
         </div>
       </div>
 

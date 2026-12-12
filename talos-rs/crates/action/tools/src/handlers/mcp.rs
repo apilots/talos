@@ -8,6 +8,7 @@ use crate::handlers::ToolHandler;
 use crate::invocation::{ToolCallPayload, ToolDispatchContext, ToolInvocation};
 use crate::mcp::McpConnectionManager;
 use crate::output::{ToolDispatchOutcome, ToolOutputPayload};
+use crate::r#trait::decode_tool_input;
 use crate::spec::ToolSource;
 
 /// Dispatches MCP tool invocations to the appropriate server via [`McpConnectionManager`].
@@ -71,12 +72,7 @@ impl ToolHandler for McpToolHandler {
             }
             ToolCallPayload::Function { arguments } => match invocation.tool_name.as_str() {
                 "ListMcpResources" => {
-                    let args: ListArgs = serde_json::from_value(arguments).map_err(|err| {
-                        TalosError::new(
-                            talos_error::ErrorCode::ToolExecutionFailed,
-                            format!("invalid ListMcpResources arguments: {}", err),
-                        )
-                    })?;
+                    let args: ListArgs = decode_tool_input(arguments, "ListMcpResources")?;
                     Ok(ToolDispatchOutcome::executed(
                         ToolOutputPayload::success_structured(
                             self.manager
@@ -90,12 +86,7 @@ impl ToolHandler for McpToolHandler {
                     ))
                 }
                 "ListMcpResourceTemplates" => {
-                    let args: ListArgs = serde_json::from_value(arguments).map_err(|err| {
-                        TalosError::new(
-                            talos_error::ErrorCode::ToolExecutionFailed,
-                            format!("invalid ListMcpResourceTemplates arguments: {}", err),
-                        )
-                    })?;
+                    let args: ListArgs = decode_tool_input(arguments, "ListMcpResourceTemplates")?;
                     Ok(ToolDispatchOutcome::executed(
                         ToolOutputPayload::success_structured(
                             self.manager
@@ -109,13 +100,7 @@ impl ToolHandler for McpToolHandler {
                     ))
                 }
                 "ReadMcpResource" => {
-                    let args: ReadResourceArgs =
-                        serde_json::from_value(arguments).map_err(|err| {
-                            TalosError::new(
-                                talos_error::ErrorCode::ToolExecutionFailed,
-                                format!("invalid ReadMcpResource arguments: {}", err),
-                            )
-                        })?;
+                    let args: ReadResourceArgs = decode_tool_input(arguments, "ReadMcpResource")?;
                     Ok(ToolDispatchOutcome::executed(
                         self.manager
                             .read_resource(&args.server, &args.uri, context.tool_context())

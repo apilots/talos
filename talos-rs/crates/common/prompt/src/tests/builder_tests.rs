@@ -9,17 +9,9 @@ fn model_info(id: &str, context_window: u32) -> ModelInfo {
     ModelInfo::from_provider_model(
         "test",
         talos_types::ProviderModelConfig {
-            reasoning_replay: Default::default(),
-            reasoning_efforts: None,
-            request_parameters: Default::default(),
-            id: id.to_string(),
             name: id.to_string(),
             context_window,
-            reasoning: false,
-            reasoning_effort: Default::default(),
-            speed: Default::default(),
-            input: Vec::new(),
-            cost: Default::default(),
+            ..talos_types::ProviderModelConfig::new(id)
         },
     )
 }
@@ -250,17 +242,26 @@ async fn test_prompt_builder_keeps_active_skill_instructions_when_trimming_dynam
 async fn test_prompt_builder_keeps_history_without_legacy_budget_caps() {
     let recent_messages = (0..6)
         .flat_map(|index| {
+            let message = |role, label: &str, text| SessionPromptMessage {
+                header: SessionPromptEntryHeader {
+                    id: format!("{label}-{index}"),
+                    turn_id: index.to_string(),
+                    completed_at: index,
+                },
+                role,
+                text,
+            };
             [
-                SessionPromptMessage {
-                    id: format!("user-{index}"),
-                    role: TalosMessageRole::User,
-                    text: format!("historical user {index}"),
-                },
-                SessionPromptMessage {
-                    id: format!("assistant-{index}"),
-                    role: TalosMessageRole::Assistant,
-                    text: format!("historical message {index}"),
-                },
+                message(
+                    TalosMessageRole::User,
+                    "user",
+                    format!("historical user {index}"),
+                ),
+                message(
+                    TalosMessageRole::Assistant,
+                    "assistant",
+                    format!("historical message {index}"),
+                ),
             ]
         })
         .collect();

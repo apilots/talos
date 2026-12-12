@@ -1,6 +1,6 @@
-use super::test_support::{run_params, FakeMode, FakeProvider};
+use super::test_support::{interrupt_params, run_params, FakeMode, FakeProvider};
 use super::Harness;
-use crate::AgentHarness;
+use crate::{AgentHarness, AgentRunExecution, AgentRunSettlement};
 use agent_protocol::{AgentCommandIdentity, AgentSessionEventsParams};
 use std::sync::Arc;
 use talos_agent_api::{AgentEventPayload, AgentTurnRef};
@@ -16,18 +16,40 @@ async fn fixture(
     FakeProvider,
 ) {
     let directory = tempfile::tempdir().unwrap();
-    let store = Arc::new(
-        WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-            .await
-            .unwrap(),
-    );
+    let (store, harness, provider) = open_worker(&directory, mode).await;
+    (directory, store, harness, provider)
+}
+
+async fn open_worker(
+    directory: &tempfile::TempDir,
+    mode: FakeMode,
+) -> (
+    Arc<WorkerExecutionStore>,
+    Arc<dyn AgentHarness>,
+    FakeProvider,
+) {
+    let store = super::test_support::open_journal(directory.path()).await;
     let provider = FakeProvider::new(mode);
-    let harness: Arc<dyn AgentHarness> = Arc::new(Harness::new(
+    let harness = Arc::new(Harness::new(
         "agent-1".into(),
         provider.clone(),
         store.clone(),
     ));
-    (directory, store, harness, provider)
+    (store, harness, provider)
+}
+
+async fn settle_without_progress(execution: AgentRunExecution) -> AgentRunSettlement {
+    execution.admission.permit.consume().await.unwrap();
+    drop(execution.events);
+    execution.settlement.recv().await.unwrap()
+}
+
+async fn release_and_settle(execution: AgentRunExecution, provider: &FakeProvider) {
+    execution.admission.permit.consume().await.unwrap();
+    provider.wait_started().await;
+    provider.release.notify_one();
+    drop(execution.events);
+    execution.settlement.recv().await.unwrap();
 }
 
 #[tokio::test]
@@ -80,26 +102,18 @@ async fn same_command_replays_local_terminal_but_changed_payload_conflicts() {
         idempotency_key: "stable".into(),
         request_id: "request-1".into(),
     });
-    let execution = harness.start(params.clone()).await.unwrap();
-    execution.admission.permit.consume().await.unwrap();
-    provider.wait_started().await;
-    provider.release.notify_one();
-    drop(execution.events);
-    execution.settlement.recv().await.unwrap();
+    release_and_settle(harness.start(params.clone()).await.unwrap(), &provider).await;
     let replay = harness.start(params.clone()).await.unwrap();
-    replay.admission.permit.consume().await.unwrap();
-    drop(replay.events);
-    let settlement = replay.settlement.recv().await.unwrap();
+    let settlement = settle_without_progress(replay).await;
     assert!(matches!(
         settlement,
-        agent_protocol::AgentRunSettlement::Finished { result: Ok(()), .. }
+        AgentRunSettlement::Finished { result: Ok(()), .. }
     ));
     params.input.created_at += 1;
-    let failure = match harness.start(params).await {
-        Ok(_) => panic!("changed input was accepted"),
-        Err(error) => error,
-    };
-    assert!(failure.is_code(ErrorCode::IdempotencyConflict));
+    assert!(
+        matches!(harness.start(params).await, Err(error) if error.is_code(ErrorCode::IdempotencyConflict)),
+        "changed input was accepted"
+    );
     assert_eq!(
         store
             .terminal_events("session-1", None, 256)
@@ -115,12 +129,7 @@ async fn cleared_generation_rejects_old_command_and_retired_session_never_reopen
     let (_directory, store, harness, provider) = fixture(FakeMode::Release).await;
     let params = run_params(AgentTurnRef::new("session-1", "turn-1"), "message-1");
     let scope = params.context.session.clone();
-    let execution = harness.start(params.clone()).await.unwrap();
-    execution.admission.permit.consume().await.unwrap();
-    provider.wait_started().await;
-    provider.release.notify_one();
-    drop(execution.events);
-    execution.settlement.recv().await.unwrap();
+    release_and_settle(harness.start(params.clone()).await.unwrap(), &provider).await;
     let before = store
         .execution_state(&scope)
         .await
@@ -142,11 +151,10 @@ async fn cleared_generation_rejects_old_command_and_retired_session_never_reopen
             .history_generation,
         1
     );
-    let failure = match harness.start(params.clone()).await {
-        Ok(_) => panic!("old generation accepted"),
-        Err(error) => error,
-    };
-    assert!(failure.is_code(ErrorCode::EventCursorExpired));
+    assert!(
+        matches!(harness.start(params.clone()).await, Err(error) if error.is_code(ErrorCode::EventCursorExpired)),
+        "old generation accepted"
+    );
     let current = store
         .execution_state(&scope)
         .await
@@ -157,11 +165,10 @@ async fn cleared_generation_rejects_old_command_and_retired_session_never_reopen
         .retire_session(scope.clone(), current)
         .await
         .unwrap();
-    let failure = match harness.start(params).await {
-        Ok(_) => panic!("retired session accepted"),
-        Err(error) => error,
-    };
-    assert!(failure.is_code(ErrorCode::SessionNotFound));
+    assert!(
+        matches!(harness.start(params).await, Err(error) if error.is_code(ErrorCode::SessionNotFound)),
+        "retired session accepted"
+    );
     assert!(store.is_retired(&scope.session_id).await.unwrap());
 }
 
@@ -175,17 +182,12 @@ async fn waiting_interrupt_and_local_memory_usage_settle_at_the_worker() {
     let scope = params.context.session.clone();
     let identity = params.context.identity();
     let execution = harness.start(params).await.unwrap();
-    execution.admission.permit.consume().await.unwrap();
-    drop(execution.events);
     assert!(matches!(
-        execution.settlement.recv().await.unwrap(),
-        agent_protocol::AgentRunSettlement::WaitingForInput { .. }
+        settle_without_progress(execution).await,
+        AgentRunSettlement::WaitingForInput { .. }
     ));
     harness
-        .interrupt(agent_protocol::AgentInterruptParams {
-            agent_id: "agent-1".into(),
-            identity: identity.clone(),
-        })
+        .interrupt(interrupt_params(identity.clone()))
         .await
         .unwrap();
     let (event, _) = store.settlement(&identity).await.unwrap().unwrap();
@@ -240,12 +242,7 @@ async fn local_memory_observer_usage_is_committed_with_the_original_terminal_fac
         "message-memory",
     );
     let identity = params.context.identity();
-    let execution = harness.start(params).await.unwrap();
-    execution.admission.permit.consume().await.unwrap();
-    provider.wait_started().await;
-    provider.release.notify_one();
-    drop(execution.events);
-    execution.settlement.recv().await.unwrap();
+    release_and_settle(harness.start(params).await.unwrap(), &provider).await;
     let (_, settlement) = store.settlement(&identity).await.unwrap().unwrap();
     assert!(observed.load(std::sync::atomic::Ordering::SeqCst));
     assert!(
@@ -260,36 +257,22 @@ async fn restarted_worker_restores_waiting_input_from_its_own_journal() {
     let params = run_params(identity.clone(), "message-waiting");
     let scope = params.context.session.clone();
     let execution = harness.start(params).await.unwrap();
-    execution.admission.permit.consume().await.unwrap();
-    drop(execution.events);
-    let original = execution.settlement.recv().await.unwrap();
-    let agent_protocol::AgentRunSettlement::WaitingForInput { event, .. } = original else {
+    let original = settle_without_progress(execution).await;
+    let AgentRunSettlement::WaitingForInput { event, .. } = original else {
         panic!("expected waiting Turn");
     };
     let last_sequence = event.sequence;
     drop(harness);
     drop(store);
 
-    let store = Arc::new(
-        WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-            .await
-            .unwrap(),
-    );
-    let provider = FakeProvider::new(FakeMode::Waiting);
-    let harness: Arc<dyn AgentHarness> = Arc::new(Harness::new(
-        "agent-1".into(),
-        provider.clone(),
-        store.clone(),
-    ));
+    let (store, harness, provider) = open_worker(&directory, FakeMode::Waiting).await;
     let response = super::test_support::response_params(identity.clone(), "answer-1", "action-1");
     let execution = harness.start(response.clone()).await.unwrap();
     assert_eq!(execution.admission.events[0].sequence, last_sequence + 1);
-    execution.admission.permit.consume().await.unwrap();
-    drop(execution.events);
-    let resumed = execution.settlement.recv().await.unwrap();
+    let resumed = settle_without_progress(execution).await;
     assert!(matches!(
         resumed,
-        agent_protocol::AgentRunSettlement::WaitingForInput { .. }
+        AgentRunSettlement::WaitingForInput { .. }
     ));
     assert_eq!(
         *provider.continuations.lock().unwrap(),
@@ -314,17 +297,13 @@ async fn restarted_worker_restores_waiting_input_from_its_own_journal() {
     assert_eq!(provider.continuations.lock().unwrap().len(), 1);
     let mut conflicting = response.clone();
     conflicting.input.created_at += 1;
-    let error = match harness.start(conflicting).await {
-        Ok(_) => panic!("changed response was accepted"),
-        Err(error) => error,
-    };
-    assert!(error.is_code(ErrorCode::IdempotencyConflict));
+    assert!(
+        matches!(harness.start(conflicting).await, Err(error) if error.is_code(ErrorCode::IdempotencyConflict)),
+        "changed response was accepted"
+    );
 
     harness
-        .interrupt(agent_protocol::AgentInterruptParams {
-            agent_id: "agent-1".into(),
-            identity: identity.clone(),
-        })
+        .interrupt(interrupt_params(identity.clone()))
         .await
         .unwrap();
     let current = store
@@ -334,11 +313,10 @@ async fn restarted_worker_restores_waiting_input_from_its_own_journal() {
         .unwrap()
         .history_cursor;
     harness.clear_session(scope, current).await.unwrap();
-    let error = match harness.start(response).await {
-        Ok(_) => panic!("stale response was accepted"),
-        Err(error) => error,
-    };
-    assert!(error.is_code(ErrorCode::EventCursorExpired));
+    assert!(
+        matches!(harness.start(response).await, Err(error) if error.is_code(ErrorCode::EventCursorExpired)),
+        "stale response was accepted"
+    );
 }
 
 #[tokio::test]
@@ -349,17 +327,14 @@ async fn waiting_worker_rejects_wrong_action_and_typed_response_before_provider_
         .start(run_params(identity.clone(), "message-waiting"))
         .await
         .unwrap();
-    execution.admission.permit.consume().await.unwrap();
-    drop(execution.events);
-    execution.settlement.recv().await.unwrap();
+    settle_without_progress(execution).await;
     let before = store.checkpoint(&identity).await.unwrap().unwrap();
     let invalid_action =
         super::test_support::response_params(identity.clone(), "answer-1", "other-action");
-    let error = match harness.start(invalid_action).await {
-        Ok(_) => panic!("wrong action was accepted"),
-        Err(error) => error,
-    };
-    assert!(error.is_code(ErrorCode::Conflict));
+    assert!(
+        matches!(harness.start(invalid_action).await, Err(error) if error.is_code(ErrorCode::Conflict)),
+        "wrong action was accepted"
+    );
     let mut invalid_response =
         super::test_support::response_params(identity.clone(), "answer-2", "action-1");
     let talos_agent_api::AgentMessageBlockContent::UserContent(
@@ -371,11 +346,10 @@ async fn waiting_worker_rejects_wrong_action_and_typed_response_before_provider_
     *response = talos_types::UserActionResponse::SandboxApproval(
         talos_types::SandboxApprovalDecision::AllowOnce,
     );
-    let error = match harness.start(invalid_response).await {
-        Ok(_) => panic!("mismatched response was accepted"),
-        Err(error) => error,
-    };
-    assert!(error.is_code(ErrorCode::InvalidRequest));
+    assert!(
+        matches!(harness.start(invalid_response).await, Err(error) if error.is_code(ErrorCode::InvalidRequest)),
+        "mismatched response was accepted"
+    );
     assert_eq!(store.checkpoint(&identity).await.unwrap().unwrap(), before);
     assert_eq!(*provider.continuations.lock().unwrap(), vec![None]);
 }
@@ -388,9 +362,7 @@ async fn waiting_worker_requires_its_local_checkpoint_before_provider_execution(
         .start(run_params(identity.clone(), "message-waiting"))
         .await
         .unwrap();
-    execution.admission.permit.consume().await.unwrap();
-    drop(execution.events);
-    execution.settlement.recv().await.unwrap();
+    settle_without_progress(execution).await;
     let pool = sqlx::SqlitePool::connect_with(
         sqlx::sqlite::SqliteConnectOptions::new().filename(directory.path().join("worker.sqlite")),
     )
@@ -405,11 +377,10 @@ async fn waiting_worker_requires_its_local_checkpoint_before_provider_execution(
     pool.close().await;
 
     let response = super::test_support::response_params(identity, "answer-1", "action-1");
-    let error = match harness.start(response).await {
-        Ok(_) => panic!("missing local checkpoint was accepted"),
-        Err(error) => error,
-    };
-    assert!(error.is_code(ErrorCode::Conflict));
+    assert!(
+        matches!(harness.start(response).await, Err(error) if error.is_code(ErrorCode::Conflict)),
+        "missing local checkpoint was accepted"
+    );
     assert_eq!(*provider.continuations.lock().unwrap(), vec![None]);
 }
 
@@ -420,11 +391,8 @@ async fn recreated_worker_resolves_private_waiting_state_without_exporting_it() 
     let params = run_params(identity.clone(), "question");
     let scope = params.context.session.clone();
     let execution = harness.start(params).await.unwrap();
-    execution.admission.permit.consume().await.unwrap();
-    drop(execution.events);
-    let settlement = execution.settlement.recv().await.unwrap();
-    let agent_protocol::AgentRunSettlement::WaitingForInput { event: waiting, .. } = settlement
-    else {
+    let settlement = settle_without_progress(execution).await;
+    let AgentRunSettlement::WaitingForInput { event: waiting, .. } = settlement else {
         panic!("expected waiting fact")
     };
     harness
@@ -434,17 +402,7 @@ async fn recreated_worker_resolves_private_waiting_state_without_exporting_it() 
     drop(harness);
     drop(store);
 
-    let store = Arc::new(
-        WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-            .await
-            .unwrap(),
-    );
-    let provider = FakeProvider::new(FakeMode::Waiting);
-    let harness: Arc<dyn AgentHarness> = Arc::new(Harness::new(
-        "agent-1".into(),
-        provider.clone(),
-        store.clone(),
-    ));
+    let (store, harness, provider) = open_worker(&directory, FakeMode::Waiting).await;
     let page = store
         .read_events(AgentSessionEventsParams {
             session: scope.clone(),
@@ -462,11 +420,9 @@ async fn recreated_worker_resolves_private_waiting_state_without_exporting_it() 
         .unwrap()
         .contains("continuation-1"));
     let execution = harness.start(params).await.unwrap();
-    execution.admission.permit.consume().await.unwrap();
-    drop(execution.events);
     assert!(matches!(
-        execution.settlement.recv().await.unwrap(),
-        agent_protocol::AgentRunSettlement::WaitingForInput { .. }
+        settle_without_progress(execution).await,
+        AgentRunSettlement::WaitingForInput { .. }
     ));
     assert_eq!(
         *provider.continuations.lock().unwrap(),
@@ -474,13 +430,7 @@ async fn recreated_worker_resolves_private_waiting_state_without_exporting_it() 
             opaque_id: "continuation-1".into()
         })]
     );
-    harness
-        .interrupt(agent_protocol::AgentInterruptParams {
-            agent_id: "agent-1".into(),
-            identity,
-        })
-        .await
-        .unwrap();
+    harness.interrupt(interrupt_params(identity)).await.unwrap();
     harness
         .shutdown(std::time::Duration::from_secs(2))
         .await
@@ -575,10 +525,7 @@ async fn cancelled_paused_permit_cannot_create_an_unsettled_journal() {
     let scope = params.context.session.clone();
     let execution = harness.start(params.clone()).await.unwrap();
     harness
-        .interrupt(agent_protocol::AgentInterruptParams {
-            agent_id: "agent-1".into(),
-            identity: params.context.identity(),
-        })
+        .interrupt(interrupt_params(params.context.identity()))
         .await
         .unwrap();
     execution.settlement.recv().await.unwrap();
@@ -598,7 +545,7 @@ async fn cancelled_paused_permit_cannot_create_an_unsettled_journal() {
     provider.release.notify_one();
     assert!(matches!(
         replacement.settlement.recv().await.unwrap(),
-        agent_protocol::AgentRunSettlement::Finished { result: Ok(()), .. }
+        AgentRunSettlement::Finished { result: Ok(()), .. }
     ));
 }
 
@@ -636,11 +583,9 @@ async fn cancelling_full_progress_buffer_preserves_a_complete_replayable_journal
         store.settlement(&identity).await.unwrap()
     );
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        harness.interrupt(agent_protocol::AgentInterruptParams {
-            agent_id: "agent-1".into(), identity: identity.clone(),
-        }).await.unwrap();
+        harness.interrupt(interrupt_params(identity.clone())).await.unwrap();
         assert!(matches!(execution.settlement.recv().await.unwrap(),
-            agent_protocol::AgentRunSettlement::Finished { result: Err(error), .. } if error.is_code(ErrorCode::Cancelled)));
+            AgentRunSettlement::Finished { result: Err(error), .. } if error.is_code(ErrorCode::Cancelled)));
     }).await.expect("a stalled projection must not block cancellation settlement");
     tokio::time::timeout(std::time::Duration::from_secs(1), async {
         while execution.events.recv().await.is_some() {}
@@ -653,7 +598,7 @@ async fn cancelling_full_progress_buffer_preserves_a_complete_replayable_journal
     while let Some(event) = replay.events.recv().await {
         events.push(event);
     }
-    let agent_protocol::AgentRunSettlement::Finished {
+    let AgentRunSettlement::Finished {
         event,
         result: Err(error),
         ..

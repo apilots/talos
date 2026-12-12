@@ -67,8 +67,8 @@ pub struct AgentRunFailure {
 pub enum AgentRunResult { Completed(AgentRunOutput), Failed(AgentRunFailure) }
 ```
 
-这些均为既有类型。PB [types.proto](../../../talos-rs/crates/orchestration/agent-pb/proto/types.proto) 定义输入、消息和事件；
-[harness.proto](../../../talos-rs/crates/orchestration/agent-pb/proto/harness.proto) 定义方法和结算。Finished 内层 Err 是已知失败；
+这些均为既有类型。PB [types.proto](../../../talos-rs/crates/common/agent-pb/proto/types.proto) 定义输入、消息和事件；
+[harness.proto](../../../talos-rs/crates/common/agent-pb/proto/harness.proto) 定义方法和结算。Finished 内层 Err 是已知失败；
 settlement receiver 外层 Err 是未收到可靠结算。Progress EOF 不能单独作为成功。
 
 ## 3. Client 与服务端适配

@@ -142,12 +142,7 @@ impl DatabaseFileStore {
 impl FileStore for DatabaseFileStore {
     async fn create_file(&self, record: FileRecord) -> TalosResult<()> {
         let (storage_id, object_key) = record.local_location()?;
-        let metadata_json = serde_json::to_string(&record.metadata).map_err(|error| {
-            TalosError::internal_with_source(
-                "serialize file metadata; technical details were withheld.",
-                error,
-            )
-        })?;
+        let metadata_json = crate::sqlite_helpers::encode_json(&record.metadata, "file metadata")?;
         let size_bytes = record.size_bytes.map(size_to_i64).transpose()?;
         let mut transaction = self.storage.write_transaction().await?;
         let query = if record.project_id.is_some() {
@@ -312,14 +307,8 @@ impl FileStore for DatabaseFileStore {
         let metadata_json = update
             .metadata
             .as_ref()
-            .map(serde_json::to_string)
-            .transpose()
-            .map_err(|error| {
-                TalosError::internal_with_source(
-                    "serialize file metadata; technical details were withheld.",
-                    error,
-                )
-            })?;
+            .map(|metadata| crate::sqlite_helpers::encode_json(metadata, "file metadata"))
+            .transpose()?;
         let result = match metadata_json {
             Some(metadata_json) => {
                 sqlx::query(
@@ -455,12 +444,7 @@ fn parse_record(row: &sqlx::sqlite::SqliteRow) -> TalosResult<FileRecord> {
     let metadata_json = row
         .try_get::<String, _>("metadata_json")
         .map_err(|error| storage_error("read file metadata", error))?;
-    let metadata = serde_json::from_str(&metadata_json).map_err(|error| {
-        TalosError::internal_with_source(
-            "parse file metadata; technical details were withheld.",
-            error,
-        )
-    })?;
+    let metadata = crate::sqlite_helpers::decode_json(&metadata_json, "file metadata")?;
     let size_bytes = row
         .try_get::<Option<i64>, _>("size_bytes")
         .map_err(|error| storage_error("read file size", error))?

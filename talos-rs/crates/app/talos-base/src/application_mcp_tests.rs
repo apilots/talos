@@ -9,6 +9,46 @@ use talos_types::{
     PluginUpdateRequest, PluginWarningCode,
 };
 
+use talos_types::PluginInstallId;
+use talos_worker::manager::plugins::PluginManagerService;
+
+pub(super) async fn disable(plugins: &PluginManagerService, id: &PluginInstallId) {
+    plugins
+        .disable(PluginDisableRequest {
+            node_id: None,
+            install_id: id.clone(),
+        })
+        .await
+        .unwrap();
+}
+
+pub(super) async fn enable(plugins: &PluginManagerService, id: &PluginInstallId) {
+    plugins
+        .enable(PluginEnableRequest {
+            node_id: None,
+            install_id: id.clone(),
+        })
+        .await
+        .unwrap();
+}
+
+pub(super) async fn inspect(
+    registry: &talos_tools::ToolRegistry,
+    server: &str,
+    call: &str,
+    session: &str,
+) -> talos_tools::ToolDispatchResult<talos_tools::ToolDispatchOutcome> {
+    let invocation = registry
+        .build_function_invocation(call, format!("mcp__{server}__inspect"), json!({}))
+        .unwrap();
+    registry
+        .execute_invocation_unchecked_with_context(
+            invocation,
+            talos_tools::ToolContext::new(session, "user"),
+        )
+        .await
+}
+
 pub(super) async fn available(runtime: &crate::TalosApplicationRuntime, server: &str) {
     tokio::time::timeout(Duration::from_secs(8), async {
         while !runtime
@@ -50,15 +90,9 @@ pub(super) async fn available(runtime: &crate::TalosApplicationRuntime, server: 
 
 pub(super) fn save(config: &Config) {
     fs::create_dir_all(config.talos_paths().conf_dir).unwrap();
-    let mut document = serde_json::to_value(config).unwrap();
-    document["logging"].as_object_mut().unwrap().remove("file");
-    document["storage"]
-        .as_object_mut()
-        .unwrap()
-        .remove("connection_string");
-    fs::write(
+    std::fs::write(
         config.source_path(),
-        serde_json::to_vec_pretty(&document).unwrap(),
+        serde_json::to_vec_pretty(&crate::tests::fixture_config_json(config)).unwrap(),
     )
     .unwrap();
 }
@@ -127,11 +161,10 @@ async fn application_plugin_changes_and_config_reload_publish_after_commit() {
         build_application_runtime_with_migration_dir(config.clone(), &test_migrations_dir())
             .await
             .unwrap();
-    assert!(!runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .tool_registry()
+    let worker = runtime.worker.as_ref().unwrap();
+    let plugins = worker.plugin_manager();
+    let registry = worker.tool_registry();
+    assert!(!registry
         .list_tool_names()
         .iter()
         .any(|name| name.starts_with("mcp__")));
@@ -146,7 +179,6 @@ async fn application_plugin_changes_and_config_reload_publish_after_commit() {
             "name": name, "transport": {"type":"stdio", "command":"/usr/bin/python3", "args":["server.py", workspace.join(name), "normal"]}
         })).unwrap()).unwrap();
     }
-    let plugins = &runtime.worker.as_ref().unwrap().plugin_manager();
     let added = plugins
         .add_source(PluginSourceAddRequest {
             node_id: None,
@@ -198,60 +230,25 @@ async fn application_plugin_changes_and_config_reload_publish_after_commit() {
         fs::read_to_string(workspace.join("healthy.pid")).unwrap(),
         first_pid
     );
-    assert!(runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .tool_registry()
-        .is_tool_available("mcp__healthy__changed"));
-    plugins
-        .disable(PluginDisableRequest {
-            node_id: None,
-            install_id: healthy.install.id.clone(),
-        })
-        .await
-        .unwrap();
-    assert!(!runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .tool_registry()
-        .is_tool_available("mcp__healthy__inspect"));
-    plugins
-        .enable(PluginEnableRequest {
-            node_id: None,
-            install_id: healthy.install.id.clone(),
-        })
-        .await
-        .unwrap();
+    assert!(registry.is_tool_available("mcp__healthy__changed"));
+    disable(&plugins, &healthy.install.id).await;
+    assert!(!registry.is_tool_available("mcp__healthy__inspect"));
+    enable(&plugins, &healthy.install.id).await;
     available(&runtime, "healthy").await;
     fs::write(
         damaged.install.installed_path.join("talos-mcp.json"),
         "broken manifest",
     )
     .unwrap();
-    runtime
-        .worker
-        .as_ref()
-        .unwrap()
+    worker
         .manager()
         .config()
         .unwrap()
         .reload_config(ConfigReloadRequest { node_id: None })
         .await
         .unwrap();
-    assert!(runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .tool_registry()
-        .is_tool_available("mcp__healthy__inspect"));
-    assert!(!runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .tool_registry()
-        .is_tool_available("mcp__damaged__inspect"));
+    assert!(registry.is_tool_available("mcp__healthy__inspect"));
+    assert!(!registry.is_tool_available("mcp__damaged__inspect"));
     let listed = plugins
         .list_plugins(PluginListRequest {
             node_id: None,
@@ -265,13 +262,7 @@ async fn application_plugin_changes_and_config_reload_publish_after_commit() {
         .warnings
         .iter()
         .any(|warning| warning.code == PluginWarningCode::InvalidManifest));
-    plugins
-        .disable(PluginDisableRequest {
-            node_id: None,
-            install_id: damaged.install.id.clone(),
-        })
-        .await
-        .unwrap();
+    disable(&plugins, &damaged.install.id).await;
     assert!(plugins
         .enable(PluginEnableRequest {
             node_id: None,
@@ -279,26 +270,16 @@ async fn application_plugin_changes_and_config_reload_publish_after_commit() {
         })
         .await
         .is_err());
-    plugins
-        .uninstall(PluginUninstallRequest {
-            node_id: None,
-            install_id: damaged.install.id,
-        })
-        .await
-        .unwrap();
-    plugins
-        .uninstall(PluginUninstallRequest {
-            node_id: None,
-            install_id: healthy.install.id,
-        })
-        .await
-        .unwrap();
-    assert!(!runtime
-        .worker
-        .as_ref()
-        .unwrap()
-        .tool_registry()
-        .is_tool_available("mcp__healthy__inspect"));
+    for install_id in [damaged.install.id, healthy.install.id] {
+        plugins
+            .uninstall(PluginUninstallRequest {
+                node_id: None,
+                install_id,
+            })
+            .await
+            .unwrap();
+    }
+    assert!(!registry.is_tool_available("mcp__healthy__inspect"));
     runtime.shutdown().await.unwrap();
     fs::remove_dir_all(workspace).unwrap();
 }

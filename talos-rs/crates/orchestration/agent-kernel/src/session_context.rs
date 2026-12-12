@@ -5,63 +5,11 @@ use serde::{Deserialize, Serialize};
 use talos_error::TalosResult;
 use talos_prompt::CompactPromptCursor;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum SessionPromptMessageRole {
-    User,
-    Assistant,
-    System,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct SessionPromptEntryHeader {
-    pub id: String,
-    pub turn_id: String,
-    pub completed_at: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct SessionPromptMessage {
-    pub header: SessionPromptEntryHeader,
-    pub role: SessionPromptMessageRole,
-    pub text: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct SessionToolResultContext {
-    pub header: SessionPromptEntryHeader,
-    pub tool_name: String,
-    pub content: String,
-    pub is_error: bool,
-    pub truncated: bool,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum SessionToolExchangeOutcome {
-    Succeeded,
-    Failed,
-    Pending,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct SessionToolExchangeContext {
-    pub header: SessionPromptEntryHeader,
-    pub call_id: String,
-    pub tool_name: String,
-    pub arguments_preview: String,
-    pub outcome: SessionToolExchangeOutcome,
-    pub output_preview: Option<String>,
-    pub output_truncated: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct SessionPromptSummary {
-    pub id: String,
-    pub covers_until_seq: u64,
-    pub source_turn_count: usize,
-    pub content: String,
-}
+pub use talos_prompt::{
+    SessionPromptEntryHeader, SessionPromptMessage, SessionPromptSummary,
+    SessionToolExchangeContext, SessionToolExchangeOutcome, SessionToolResultContext,
+    TalosMessageRole as SessionPromptMessageRole,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SessionPromptSourceTurn {
@@ -72,13 +20,13 @@ pub struct SessionPromptSourceTurn {
     pub completed_at: i64,
 }
 
+/// The renderer consumes only the prompt. Coverage stays with the Kernel
+/// because a partial Turn can advance memory without completing that Turn.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct SessionPromptContext {
-    pub summaries: Vec<SessionPromptSummary>,
+    #[serde(flatten)]
+    pub prompt: talos_prompt::SessionPromptContext,
     pub source_turns: Vec<SessionPromptSourceTurn>,
-    pub recent_messages: Vec<SessionPromptMessage>,
-    pub recent_tool_results: Vec<SessionToolResultContext>,
-    pub recent_tool_exchanges: Vec<SessionToolExchangeContext>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]

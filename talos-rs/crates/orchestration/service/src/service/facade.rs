@@ -355,7 +355,7 @@ impl TalosService {
         self.session_for_client(actor, info).await
     }
 
-    pub async fn session_subagents(
+    pub async fn get_session_subagents(
         &self,
         actor: &Actor,
         request: talos_types::SessionSubagentsRequest,

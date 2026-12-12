@@ -16,7 +16,8 @@ pub(super) trait ScopedRequest: Sized {
 }
 
 macro_rules! scoped {
-    ($($variant:ident($request:ty)),* $(,)?) => {$(
+    (none, $variant:ident, $request:ty) => {};
+    ($target:ident, $variant:ident, $request:ty) => {
         impl ScopedRequest for $request {
             fn bind(self, scope: &SelectedComputer) -> TalosResult<Self> {
                 let mut request = ClientRequestParams::$variant(self);
@@ -27,29 +28,14 @@ macro_rules! scoped {
                 }
             }
         }
-    )*};
+    };
+    ($(($variant:ident, $wire:literal, $method:ident, $request:ty, $response:ty,
+        $attrs:tt, $params:ident, $transfer:ident, $target:ident);)*) => {
+        $(scoped!($target, $variant, $request);)*
+    };
 }
 
-scoped! {
-    SessionList(talos_types::SessionListRequest), ProjectList(talos_types::ProjectListRequest),
-    ProjectCreate(talos_types::ProjectCreateRequest), TurnStart(talos_types::StartTurnRequest),
-    ModelList(talos_types::ModelListRequest), ConfigReload(talos_types::ConfigReloadRequest),
-    WorkspaceInfo(talos_types::WorkspaceInfoRequest), WorkspaceDocList(talos_types::WorkspaceDocListRequest),
-    FsDirectoryRead(talos_types::FsDirectoryReadRequest), FsDirectoryCreate(talos_types::FsDirectoryCreateRequest),
-    MemoryFileWrite(talos_types::MemoryFileWriteRequest),
-    SkillsList(talos_types::SkillsListRequest), SkillsRefresh(talos_types::SkillsRefreshRequest),
-    SkillsSuggest(talos_types::SkillsSuggestRequest), SkillsRead(talos_types::SkillsReadRequest), SkillsResolve(talos_types::SkillsResolveRequest),
-    PluginSourceList(talos_types::PluginSourceListRequest), PluginSourceAdd(talos_types::PluginSourceAddRequest),
-    PluginSourceRefresh(talos_types::PluginSourceRefreshRequest), PluginSourceRemove(talos_types::PluginSourceRemoveRequest),
-    PluginSearch(talos_types::PluginSearchRequest), PluginList(talos_types::PluginListRequest),
-    PluginRead(talos_types::PluginReadRequest), PluginInstall(talos_types::PluginInstallRequest), PluginUpdate(talos_types::PluginUpdateRequest),
-    PluginUninstall(talos_types::PluginUninstallRequest), PluginEnable(talos_types::PluginEnableRequest), PluginDisable(talos_types::PluginDisableRequest),
-    Browser(talos_types::BrowserRequest), DesktopOpen(talos_types::DesktopOpenRequest),
-    McpServerList(talos_types::McpServerListRequest), McpServerImport(talos_types::McpServerImportRequest),
-    McpAuthenticationStart(talos_types::McpAuthenticationStartRequest), McpAuthenticationRead(talos_types::McpAuthenticationReadRequest),
-    McpCredentialsUpdate(talos_types::McpCredentialsUpdateRequest),
-    BuiltinJobList(talos_types::BuiltinJobListRequest), BuiltinJobControl(talos_types::BuiltinJobControlRequest),
-}
+talos_app_protocol::gateway_api_manifest!(scoped);
 
 pub(super) struct ProductQuery<T>(pub T);
 #[async_trait]

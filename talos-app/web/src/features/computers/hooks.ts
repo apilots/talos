@@ -49,9 +49,7 @@ export function useComputerList(query = "") {
     select: (data) => {
       let removed = 0;
       const pages = data.pages.map((page) => {
-        const filtered = page.data.filter(
-          (node) => node.managedWorkerPhase == null && (!managedNodeId || node.nodeId !== managedNodeId),
-        );
+        const filtered = page.data.filter((node) => isStandaloneNode(node, managedNodeId));
         removed += page.data.length - filtered.length;
         return filtered.length === page.data.length ? page : { ...page, data: filtered };
       });
@@ -68,6 +66,13 @@ export function useComputerList(query = "") {
   // Directory observations are memory-only and unusable after a failed read.
   return { ...list, data: list.error ? undefined : list.data };
 }
+function isStandaloneNode(
+  node: AppProtocol.NodeInfo | null | undefined,
+  managedNodeId?: string,
+): node is AppProtocol.NodeInfo {
+  return node != null && node.managedWorkerPhase == null && (!managedNodeId || node.nodeId !== managedNodeId);
+}
+
 function isDirectoryMiss(error: unknown) {
   return error instanceof TalosApiError && (
     error.code === AppProtocol.ErrorCode.ResourceNotFound ||
@@ -166,7 +171,7 @@ export function useComputers() {
       : list.data ? selected.data : undefined;
   const effectiveSelectedId = selectedIsManaged ? "" : selectedId;
   const quickNodes = [...new Map([selectedNode, ...nodes.filter((node) => node.nodeId !== selectedNode?.nodeId)]
-    .filter((node): node is AppProtocol.NodeInfo => node != null && node.managedWorkerPhase == null && (!managedNodeId || node.nodeId !== managedNodeId))
+    .filter((node): node is AppProtocol.NodeInfo => isStandaloneNode(node, managedNodeId))
     .map((node) => [node.nodeId, node])).values()]
     .sort((a, b) => Number(b.nodeId === localId) - Number(a.nodeId === localId)).slice(0, 3);
   return { scope, selectedId: effectiveSelectedId, selected: selectedNode, localId, serverWorkerId: webHostId, localNode: local, nodes, quickNodes,

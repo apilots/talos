@@ -431,7 +431,7 @@ fn missing_tool_events(
             } if !emitted_results.contains(call_id) => {
                 events.push(AgentKernelEvent::new(AgentKernelEventPayload::ToolResult(
                     ToolResultStreamData {
-                        metrics: metrics.clone(),
+                        metrics: *metrics,
                         call_id: call_id.clone(),
                         tool_name: tool_name.clone(),
                         content: content.clone(),

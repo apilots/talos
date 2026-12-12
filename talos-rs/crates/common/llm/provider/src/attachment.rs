@@ -172,6 +172,47 @@ pub fn validate_attachment_usage(
     Ok(usage.item_tokens.iter().copied().sum())
 }
 
+/// Validates standard inline images (`png`/`jpeg`/`webp`) and documents
+/// (`pdf` only when `pdf_only_files`, else standard office/pdf/csv types).
+pub fn validate_standard_inline_attachments(
+    attachments: &[Attachment],
+    pdf_only_files: bool,
+) -> TalosResult<AttachmentUsage> {
+    validate_inline_attachments(attachments, |attachment| match attachment.kind {
+        AttachmentKind::Image => matches!(
+            attachment.media_type.as_str(),
+            "image/png" | "image/jpeg" | "image/webp"
+        ),
+        AttachmentKind::File if pdf_only_files => attachment.media_type == "application/pdf",
+        AttachmentKind::File => matches!(
+            attachment.media_type.as_str(),
+            "application/pdf"
+                | "application/msword"
+                | "application/vnd.ms-excel"
+                | "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                | "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                | "text/csv"
+        ),
+    })
+}
+
+/// Maps reasoning effort levels to shared budget tokens (`Light`..`XHigh`),
+/// rejecting `ReasoningEffort::Max` with the caller's contract message.
+pub fn standard_reasoning_budget_tokens(
+    effort: talos_types::ReasoningEffort,
+    max_error: &'static str,
+) -> TalosResult<u32> {
+    use talos_types::ReasoningEffort;
+    Ok(match effort {
+        ReasoningEffort::Light => 1024,
+        ReasoningEffort::Medium => 2048,
+        ReasoningEffort::High => 4096,
+        ReasoningEffort::XHigh => 8192,
+        ReasoningEffort::Max => return Err(TalosError::new(ErrorCode::InvalidRequest, max_error)),
+    })
+}
+
 fn limit_error(message: String) -> TalosError {
     TalosError::new(ErrorCode::AttachmentLimitExceeded, message)
 }

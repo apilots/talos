@@ -17,17 +17,16 @@ pub(crate) enum HarnessTransport {
 }
 
 macro_rules! streaming {
-    ($method:ident, $request:ident, $response:ident, $call:ident, $reply:ident, $timeout:expr, $mode:ident) => {
+    ($client_mod:ident, $client_ty:ident, $method:ident, $request:ident, $response:ident, $call:ident, $reply:ident, $timeout:expr, $mode:ident) => {
         pub(crate) async fn $method(
             &self,
             request: impl tonic::IntoStreamingRequest<Message = pb::$request>,
         ) -> Result<Response<RpcStream<pb::$response>>, Status> {
             match self {
                 Self::Direct(channel) => {
-                    let reply =
-                        pb::agent_harness_rpc_client::AgentHarnessRpcClient::new(channel.clone())
-                            .$method(request)
-                            .await?;
+                    let reply = pb::$client_mod::$client_ty::new(channel.clone())
+                        .$method(request)
+                        .await?;
                     Ok(Response::new(RpcStream::new(reply.into_inner())))
                 }
                 Self::Outbound(connection) => {
@@ -47,15 +46,52 @@ macro_rules! streaming {
         }
     };
 }
-macro_rules! unary {
-    ($method:ident, $request:ident, $response:ident, $call:ident, $reply:ident, $timeout:expr, $mode:ident) => {
+macro_rules! server_stream {
+    ($client_mod:ident, $client_ty:ident, $method:ident, $request:ident, $response:ident, $call:ident, $reply:ident, $timeout:expr, $mode:ident) => {
         pub(crate) async fn $method(
             &self,
             request: Request<pb::$request>,
+        ) -> Result<Response<RpcStream<pb::$response>>, Status> {
+            match self {
+                Self::Direct(channel) => {
+                    let reply = pb::$client_mod::$client_ty::new(channel.clone())
+                        .$method(request)
+                        .await?;
+                    Ok(Response::new(RpcStream::new(reply.into_inner())))
+                }
+                Self::Outbound(connection) => {
+                    let stream = connection
+                        .invoke(
+                            tokio_stream::once(Call::$call(Box::new(request.into_inner()))),
+                            $timeout,
+                            RequestMode::$mode,
+                        )
+                        .await?;
+                    Ok(Response::new(stream.map(|reply| match reply {
+                        Reply::$reply(reply) => Ok(*reply),
+                        _ => Err(malformed_response()),
+                    })))
+                }
+            }
+        }
+    };
+}
+macro_rules! direct_unary_timeout {
+    (apply_timeout, $request:expr, $timeout:expr) => {
+        $request.set_timeout(($timeout)($request.get_ref()));
+    };
+    (keep_timeout, $request:expr, $timeout:expr) => {};
+}
+macro_rules! unary {
+    ($client_mod:ident, $client_ty:ident, $method:ident, $request:ident, $response:ident, $call:ident, $reply:ident, $timeout:expr, $mode:ident, $timeout_policy:ident) => {
+        pub(crate) async fn $method(
+            &self,
+            #[allow(unused_mut)] mut request: Request<pb::$request>,
         ) -> Result<Response<pb::$response>, Status> {
             match self {
                 Self::Direct(channel) => {
-                    pb::agent_harness_rpc_client::AgentHarnessRpcClient::new(channel.clone())
+                    direct_unary_timeout!($timeout_policy, request, $timeout);
+                    pb::$client_mod::$client_ty::new(channel.clone())
                         .$method(request)
                         .await
                 }
@@ -84,162 +120,20 @@ macro_rules! unary {
         }
     };
 }
-impl HarnessTransport {
-    unary!(
-        generate_session_title,
-        GenerateSessionTitleRequest,
-        GenerateSessionTitleResponse,
-        GenerateSessionTitle,
-        SessionTitle,
-        |_: &pb::GenerateSessionTitleRequest| Duration::from_secs(300),
-        Unary
-    );
-
-    unary!(
-        read_execution_payload,
-        ReadExecutionPayloadRequest,
-        ReadExecutionPayloadResponse,
-        ReadExecutionPayload,
-        ExecutionPayload,
-        |_: &pb::ReadExecutionPayloadRequest| Duration::from_secs(10),
-        Unary
-    );
-    unary!(
-        read_session_events,
-        ReadSessionEventsRequest,
-        ReadSessionEventsResponse,
-        ReadSessionEvents,
-        SessionEvents,
-        |_: &pb::ReadSessionEventsRequest| Duration::from_secs(10),
-        Unary
-    );
-
-    unary!(
-        set_registration_admission,
-        SetRegistrationAdmissionRequest,
-        EmptyResponse,
-        SetRegistrationAdmission,
-        Empty,
-        |_: &pb::SetRegistrationAdmissionRequest| Duration::from_secs(10),
-        ControlUnary
-    );
-
-    unary!(
-        read_session_execution_state,
-        ReadSessionExecutionStateRequest,
-        SessionExecutionStateResponse,
-        ReadSessionExecutionState,
-        SessionExecutionState,
-        |_: &pb::ReadSessionExecutionStateRequest| Duration::from_secs(10),
-        Unary
-    );
-    streaming!(start, StartRequest, RunResponse, Start, Run, 0, Streaming);
-    streaming!(
-        submit_input,
-        SubmitInputRequest,
-        InputResponse,
-        SubmitInput,
-        Input,
-        0,
-        ControlStreaming
-    );
-    streaming!(
-        compact_session,
-        CompactSessionRequest,
-        RunResponse,
-        CompactSession,
-        Run,
-        0,
-        Streaming
-    );
-    streaming!(
-        form_dream_memory,
-        FormDreamMemoryRequest,
-        FormDreamMemoryResponse,
-        FormDreamMemory,
-        DreamMemory,
-        300_000,
-        Streaming
-    );
-    unary!(
-        interrupt,
-        InterruptRequest,
-        InterruptResponse,
-        Interrupt,
-        Interrupt,
-        |_: &pb::InterruptRequest| Duration::from_secs(30),
-        ControlUnary
-    );
-    unary!(
-        fork_session_history,
-        ForkSessionHistoryRequest,
-        ForkSessionHistoryResponse,
-        ForkSessionHistory,
-        SessionFork,
-        |_: &pb::ForkSessionHistoryRequest| Duration::from_secs(300),
-        Unary
-    );
-    unary!(
-        clear_session,
-        SessionRequest,
-        EmptyResponse,
-        ClearSession,
-        Empty,
-        |_: &pb::SessionRequest| Duration::from_secs(30),
-        Unary
-    );
-    unary!(
-        retire_session,
-        SessionRequest,
-        EmptyResponse,
-        RetireSession,
-        Empty,
-        |_: &pb::SessionRequest| Duration::from_secs(30),
-        Unary
-    );
-    unary!(
-        close_session,
-        SessionRequest,
-        EmptyResponse,
-        CloseSession,
-        Empty,
-        |_: &pb::SessionRequest| Duration::from_secs(30),
-        Unary
-    );
-    unary!(
-        read_workspace_memory,
-        SessionRequest,
-        WorkspaceMemoryResponse,
-        ReadWorkspaceMemory,
-        WorkspaceMemory,
-        |_: &pb::SessionRequest| Duration::from_secs(10),
-        Unary
-    );
-    unary!(
-        update_workspace_memory,
-        UpdateWorkspaceMemoryRequest,
-        WorkspaceMemoryResponse,
-        UpdateWorkspaceMemory,
-        WorkspaceMemory,
-        |_: &pb::UpdateWorkspaceMemoryRequest| Duration::from_secs(10),
-        Unary
-    );
-    unary!(
-        shutdown,
-        ShutdownRequest,
-        EmptyResponse,
-        Shutdown,
-        Empty,
-        |request: &pb::ShutdownRequest| Duration::from_millis(
-            request
-                .params
-                .as_ref()
-                .map_or(0, |params| params.timeout_ms)
-        )
-        .saturating_add(Duration::from_secs(30)),
-        ControlUnary
-    );
+macro_rules! expand_transport {
+    (
+        unary: [$(($u_mod:ident, $u_client:ident, $u_method:ident, $u_req:ident, $u_resp:ident, $u_call:ident, $u_reply:ident, ($u_timeout:expr), $u_mode:ident, $u_timeout_policy:ident)),* $(,)?],
+        bidi: [$(($b_mod:ident, $b_client:ident, $b_method:ident, $b_req:ident, $b_resp:ident, $b_call:ident, $b_reply:ident, $b_timeout:expr, $b_mode:ident)),* $(,)?],
+        server_stream: [$(($s_mod:ident, $s_client:ident, $s_method:ident, $s_req:ident, $s_resp:ident, $s_call:ident, $s_reply:ident, $s_timeout:expr, $s_mode:ident)),* $(,)?]
+    ) => {
+        impl HarnessTransport {
+            $(unary!($u_mod, $u_client, $u_method, $u_req, $u_resp, $u_call, $u_reply, $u_timeout, $u_mode, $u_timeout_policy);)*
+            $(streaming!($b_mod, $b_client, $b_method, $b_req, $b_resp, $b_call, $b_reply, $b_timeout, $b_mode);)*
+            $(server_stream!($s_mod, $s_client, $s_method, $s_req, $s_resp, $s_call, $s_reply, $s_timeout, $s_mode);)*
+        }
+    };
 }
+agent_protocol::for_each_worker_transport_rpc!(expand_transport);
 
 fn malformed_response() -> Status {
     agent_protocol::error_pb::encode_status(&talos_error::TalosError::internal(

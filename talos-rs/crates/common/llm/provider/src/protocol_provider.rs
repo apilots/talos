@@ -1,7 +1,9 @@
 //! HTTP transport for explicitly configured wire protocols, without vendor routing.
 use std::collections::BTreeMap;
 
-use crate::http::{ModelHttpContext, ModelHttpResponse, ProviderHttpClients, TlsVerification};
+use crate::http::{
+    endpoint_url, ModelHttpContext, ModelHttpResponse, ProviderHttpClients, TlsVerification,
+};
 use async_trait::async_trait;
 use reqwest::{header, Client};
 use serde_json::Value;
@@ -13,8 +15,8 @@ use talos_types::{
 use crate::{
     has_boolean_thinking_control,
     protocols::{chat, messages, responses},
-    serialize_with_parameters, validate_inline_attachments, Attachment, AttachmentKind,
-    AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProvider, ModelBlockStream,
+    serialize_with_parameters, validate_standard_inline_attachments, Attachment, AttachmentUsage,
+    ChatRequest, ChatResponse, ChatStream, LlmProvider, ModelBlockStream,
 };
 
 /// A custom connection whose only wire contract is its selected protocol.
@@ -231,7 +233,7 @@ impl ProtocolProvider {
         };
         self.clients
             .post_json(
-                format!("{}/{}", self.base_url.trim_end_matches('/'), endpoint),
+                endpoint_url(&self.base_url, endpoint),
                 self.headers()?,
                 &body,
                 context,
@@ -282,47 +284,27 @@ impl LlmProvider for ProtocolProvider {
         _model: &str,
         attachments: &[Attachment],
     ) -> TalosResult<AttachmentUsage> {
-        validate_inline_attachments(attachments, |attachment| match attachment.kind {
-            AttachmentKind::Image => matches!(
-                attachment.media_type.as_str(),
-                "image/png" | "image/jpeg" | "image/webp"
-            ),
-            AttachmentKind::File if self.protocol == LlmProtocol::Messages => {
-                attachment.media_type == "application/pdf"
-            }
-            AttachmentKind::File => matches!(
-                attachment.media_type.as_str(),
-                "application/pdf"
-                    | "application/msword"
-                    | "application/vnd.ms-excel"
-                    | "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-                    | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                    | "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                    | "text/csv"
-            ),
-        })
+        validate_standard_inline_attachments(attachments, self.protocol == LlmProtocol::Messages)
     }
 
     async fn chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
         let response = self.send(request, false).await?;
         match self.protocol {
-            LlmProtocol::Chat => chat::chat_response(
-                response
-                    .json::<chat::ChatCompletionResponse>("Chat protocol response decoding")
-                    .await?,
-                &self.name,
-            ),
-            LlmProtocol::Messages => messages::chat_response(
-                response
-                    .json::<messages::MessagesResponse>("Messages protocol response decoding")
-                    .await?,
-            ),
+            LlmProtocol::Chat => {
+                crate::protocols::decode_chat(
+                    response,
+                    "Chat protocol response decoding",
+                    &self.name,
+                )
+                .await
+            }
+            LlmProtocol::Messages => {
+                crate::protocols::decode_messages(response, "Messages protocol response decoding")
+                    .await
+            }
             LlmProtocol::Responses => {
-                let context = response.request_context();
-                let response = response
-                    .json("Responses protocol response decoding")
-                    .await?;
-                responses::chat_response(response).map_err(|error| error.context(context))
+                crate::protocols::decode_responses(response, "Responses protocol response decoding")
+                    .await
             }
         }
     }

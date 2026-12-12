@@ -20,7 +20,7 @@ talos-error = { path = "../../infra/error" }
 talos-types = { path = "../../common/types" }
 talos-auth = { path = "../../infra/auth" }
 talos-config = { workspace = true }
-talos-app-protocol = { workspace = true }
+talos-app-protocol = { workspace = true, features = ["relay"] }
 talos-app-server = { workspace = true }
 axum = { version = "0.7", features = ["macros", "multipart", "ws"] }
 tokio = { workspace = true, features = ["net", "signal"] }
@@ -47,7 +47,7 @@ sqlx = { workspace = true }
 talos-coordinator = { path = "../../orchestration/coordinator" }
 talos-memory = { workspace = true }
 talos-plugin = { workspace = true }
-talos-store = { workspace = true }
+talos-store = { workspace = true, features = ["test-support"] }
 talos-storage = { workspace = true }
 tempfile = "3"
 

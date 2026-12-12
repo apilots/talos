@@ -21,7 +21,14 @@ pub async fn wait_for_session_automation(
 ) -> TalosResult<()> {
     // Subscribe before reading; a terminal state before subscription must still
     // be observed by the first snapshot rather than waiting for another event.
-    let mut subscription = match client.subscribe_session_events(&session_id).await {
+    let mut subscription = match async {
+        let cut = client.recover_timeline(&session_id, None).await?;
+        client
+            .subscribe_session_events(&session_id, cut.replay.high_water_mark_event_id)
+            .await
+    }
+    .await
+    {
         Ok(subscription) => Some(subscription),
         Err(error) => {
             tracing::warn!(message=%error.to_api_error().message,"Session notifications unavailable; observing saved automation state");

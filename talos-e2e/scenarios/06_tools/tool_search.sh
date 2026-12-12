@@ -8,98 +8,22 @@ source "${SCRIPT_DIR}/../../scripts/common.sh"
 require_command curl
 require_command python3
 
-if ! has_real_llm_key; then
-  echo "CASE tool_search_real_llm_precheck FAIL missing provider key in .env"
-  exit 1
-fi
-echo "CASE tool_search_real_llm_precheck PASS key_detected=true"
+require_e2e_llm_key "tool_search_real_llm_precheck"
 
 build_binaries
 start_server
 trap stop_server EXIT
 
-models_json="$(curl -sS "${GATEWAY_URL}/v1/models")"
-primary_model="$(select_e2e_model_from_json "${models_json}")"
-primary_provider="$(select_e2e_model_provider_from_json "${models_json}" "${primary_model}")"
-if [[ -z "${primary_model}" || -z "${primary_provider}" ]]; then
-  echo "CASE tool_search_select_model FAIL models=${models_json}"
-  exit 1
-fi
-export PRIMARY_MODEL="${primary_model}"
-export PRIMARY_PROVIDER="${primary_provider}"
-echo "CASE tool_search_select_model PASS model=${primary_model}"
+select_e2e_primary_model "tool_search"
 
-build_session_start_defaults() {
-  python3 - <<'PY'
-import json
-import os
-
-payload = {
-    "modelSelection": {"modelRef": {"provider": os.environ["PRIMARY_PROVIDER"], "id": os.environ["PRIMARY_MODEL"]}, "reasoningEffort": None},
-}
-print(json.dumps(payload, ensure_ascii=False))
-PY
-}
-
-build_payload() {
-  local input_text="$1"
-  INPUT_TEXT="$input_text" python3 - <<'PY'
-import json
-import os
-
-payload = {
-    "input": {"content": [{"type": "text", "text": os.environ["INPUT_TEXT"]}]},
-}
-print(json.dumps(payload, ensure_ascii=False))
-PY
-}
-
-extract_output_text() {
-  local response_json="$1"
-  RESPONSE_JSON="${response_json}" python3 - <<'PY'
-import json
-import os
-
-raw = os.environ.get("RESPONSE_JSON", "")
-try:
-    data = json.loads(raw)
-except Exception:
-    print("")
-    raise SystemExit(0)
-
-for item in data.get("output", []):
-    if item.get("type") == "output_text":
-        print(item.get("text", ""))
-        raise SystemExit(0)
-print(data.get("output_text", ""))
-PY
-}
-
-session_payload="$(build_session_start_defaults)"
-session_id="$(new_session_id)"
-remember_session_start_defaults "${session_id}" "${session_payload}"
-session_json="{\"id\":\"${session_id}\"}"
-session_id="$(session_id_from_json "${session_json}")"
-if [[ -z "${session_id}" ]]; then
-  echo "CASE tool_search_session_id FAIL response=${session_json}"
-  exit 1
-fi
-echo "CASE tool_search_session_id PASS session_id=${session_id}"
+prepare_scenario_session session_id "tool_search_session_id"
 
 search_input="You must call tool 'ToolSearch' exactly once with query WebSearch. After the tool call, respond with exactly TOOL_SEARCH_OK"
 search_payload="$(build_payload "${search_input}")"
 search_json="$(send_message_response "${session_id}" "${search_payload}" "search")"
 log_case_json "tool_search" "${search_payload}" "${search_json}"
 
-search_output="$(extract_output_text "${search_json}")"
-if [[ -z "${search_output}" || "${search_output}" == Error:* ]]; then
-  echo "CASE tool_search FAIL response=${search_json}"
-  exit 1
-fi
-if ! echo "${search_output}" | grep -Fq "TOOL_SEARCH_OK"; then
-  echo "CASE tool_search FAIL missing_ack output=${search_output}"
-  exit 1
-fi
+check_tool_output search_output "tool_search" "${search_json}" "TOOL_SEARCH_OK" missing_ack
 
 TOOL_SEARCH_JSON="${search_json}" python3 - <<'PY'
 import json

@@ -1,7 +1,7 @@
 """Two stdio app-servers, one home. The model cannot finish A until B settles."""
 import asyncio
 from contextlib import asynccontextmanager
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 import json
 import os
 import sqlite3
@@ -15,14 +15,15 @@ from uuid import uuid4
 import yaml
 
 from automation_model_fixture import MODEL, PROVIDER, prepare
-from model_protocol_fixture import chat_chunks
+from e2e_net import JsonFixtureHandler
+from model_protocol_fixture import chat_chunks, encode_chat_sse
 
 ROOT = Path(__file__).resolve().parents[2]
 FIRST, REJECTED, PARALLEL, REUSE = (f"ownership-probe-{n}" for n in range(4))
 TIMEOUT = 30
 
 
-class Model(BaseHTTPRequestHandler):
+class Model(JsonFixtureHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         if body.get('stream'):
@@ -35,25 +36,17 @@ class Model(BaseHTTPRequestHandler):
                     self.send_error(504)
                     return
             chunks = chat_chunks(prompt, 'off', True)
-            payload = (''.join(f'data: {json.dumps(c)}\n\n' for c in chunks) + 'data: [DONE]\n\n').encode()
+            payload = encode_chat_sse(chunks)
             mime = 'text/event-stream'
         else:
             payload = json.dumps({'model': MODEL, 'choices': [{'message': {'role': 'assistant',
                 'content': '{"operation":"noop"}'}, 'finish_reason': 'stop'}]}).encode()
             mime = 'application/json'
-        self.send_response(200)
-        self.send_header('Content-Type', mime)
-        self.send_header('Content-Length', str(len(payload)))
-        self.end_headers()
         try:
-            self.wfile.write(payload)
+            self.send_bytes(200, payload, mime)
         except (BrokenPipeError, ConnectionResetError):
             # The crash-recovery case kills the client during the model call.
             pass
-
-    def log_message(self, *_args):
-        pass
-
 
 class Refused(Exception):
     pass

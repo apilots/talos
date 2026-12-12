@@ -108,17 +108,15 @@ async fn explicit_goal_waiting_for_clarification_does_not_report_missing_registr
         ],
     };
     let (identity, commit) = admitted(&service, &store, None, input).await;
-    let waiting = CanonicalAgentEvent {
+    let waiting = crate::test_support::canonical_event(
         identity,
-        sequence: commit.events.last().unwrap().sequence + 1,
-        occurred_at: chrono::Utc::now().timestamp(),
-        payload: CanonicalAgentEventPayload::WaitingForInput(
-            talos_agent_api::AgentPendingInput::Message {
-                action_id: "clarify-goal".into(),
-                prompt: "Which repository should the Goal use?".into(),
-            },
-        ),
-    };
+        commit.events.last().unwrap().event.sequence + 1,
+        chrono::Utc::now().timestamp(),
+        CanonicalAgentEventPayload::WaitingForInput(talos_agent_api::AgentPendingInput::Message {
+            action_id: "clarify-goal".into(),
+            prompt: "Which repository should the Goal use?".into(),
+        }),
+    );
     service
         .turns
         .automation_service()

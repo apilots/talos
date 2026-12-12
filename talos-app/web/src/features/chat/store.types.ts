@@ -27,29 +27,6 @@ export interface ChatSlice {
     input: ChatUserInput,
   ) => void;
   setPendingInput: (sessionId: string, input?: PendingInput) => void;
-  upsertStreamTool: (
-    sessionId: string,
-    callId: string,
-    payload: Partial<StreamSessionState["blocks"][number]> & {
-      toolName?: string;
-      arguments?: unknown;
-      status?: SessionUiStatus | "queued";
-      prompt?: string;
-    },
-  ) => void;
-  appendToolProgress: (
-    sessionId: string,
-    callId: string,
-    message: string,
-    kind: "status" | "stdout" | "stderr",
-  ) => void;
-  completeStreamTool: (
-    sessionId: string,
-    callId: string,
-    output: string,
-    status: "done" | "error",
-    timingMs?: number | null,
-  ) => void;
   upsertTimelineItem: (sessionId: string, turnId: string, item: ChatTimelineItem) => void;
   replaceTimelineItem: (sessionId: string, turnId: string, item: ChatTimelineItem) => void;
   appendTimelineItemText: (
@@ -70,13 +47,6 @@ export interface ChatSlice {
     turnId: string,
     itemId: string,
     payload: Partial<Extract<ChatTimelineItem, { kind: "tool_call" }>>,
-  ) => void;
-  completeTimelineItem: (
-    sessionId: string,
-    turnId: string,
-    itemId: string,
-    status: ChatTimelineItem["status"],
-    completedAtMs: number,
   ) => void;
   setTimelineLive: (sessionId: string, live: boolean) => void;
   setTurnMetrics: (sessionId: string, turnId: string, metrics: ChatTurnMetrics) => void;

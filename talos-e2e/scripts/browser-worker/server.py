@@ -16,9 +16,11 @@ import threading
 import time
 import urllib.request
 import uuid
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lifecycle import stop_processes
+from e2e_net import JsonFixtureHandler
 import fixture
 from media import Viewer
 from managed_talo_access import ASSISTANT
@@ -35,17 +37,11 @@ def api(path, body=None, method=None):
         return fixture.data(json.load(response))
 
 
-class Page(BaseHTTPRequestHandler):
-    def log_message(self, *_):
-        pass
-
+class Page(JsonFixtureHandler):
     def do_GET(self):
         content = b'''<!doctype html><title>Packaged Server browser acceptance</title>
 <input name="name"><button onclick="document.querySelector('p').textContent='Hello '+document.querySelector('input').value">Submit</button><p>Ready</p>'''
-        self.send_response(200)
-        self.send_header('Content-Length', str(len(content)))
-        self.end_headers()
-        self.wfile.write(content)
+        self.send_bytes(200, content)
 
 
 def tui(env):
@@ -104,28 +100,12 @@ def browser_task(report):
     assert snapshot['host'] == 'docker' and snapshot['enabled'], snapshot
     assert snapshot['display'] == {'kind': 'dockerDesktop', 'targetId': 'managed'}, snapshot
     session = 'packaged-server-' + uuid.uuid4().hex
-    ack = api('/v1/turns/start', {
-        'sessionId': session, 'nodeId': 'embedded', 'userPermissionMode': 'fullAccess',
-        'modelSelection': {'modelRef': {'provider': fixture.MODEL_PROVIDER, 'id': 'browser-fixture'}, 'reasoningEffort': None},
-        'input': {'content': [{'type': 'text', 'text': 'Verify the local browser page.'}]},
-    })
-    events = []
-    with urllib.request.urlopen(URL + '/v1/sessions/' + session + '/events?limit=10000&turn_id=' + ack['turnId'], timeout=180) as response:
-        for line in response:
-            if not line.startswith(b'data: '):
-                continue
-            envelope = json.loads(line[6:])
-            if envelope.get('event', {}).get('type') != 'agent':
-                continue
-            event = envelope['event']['data']
-            events.append(event)
-            if event['payload']['type'] in ('turnCompleted', 'turnFailed', 'turnCancelled'):
-                break
+    content = [{'type': 'text', 'text': 'Verify the local browser page.'}]
+    ack = api('/v1/turns/start', fixture.tool_turn(session, 'embedded', content))
+    events = fixture.turn_events(URL, session, ack['turnId'], timeout=180, token=None)
     (report / 'events.json').write_text(json.dumps(events, indent=2))
     assert events and events[-1]['payload']['type'] == 'turnCompleted', events[-1:] or 'No events'
-    results = [event['payload']['data']['block']['content']['data'] for event in events
-               if event['payload']['type'] == 'messageBlockCompleted'
-               and event['payload']['data']['block']['content']['type'] == 'toolResult']
+    results = fixture.tool_results(events)
     browser = [result for result in results if 'browser_' in result['toolName']]
     assert len(browser) == 7 and not any(result['isError'] for result in browser), browser
     assert 'Hello Worker' in json.dumps(results)
@@ -306,13 +286,8 @@ def run():
         }, indent=2))
         print('PASS packaged anonymous Server / shared CLI + PTY TUI / model save + restart / sandboxed Browser MCP', flush=True)
     finally:
-        if process is not None and process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=10)
+        if process is not None:
+            stop_processes([process], grace=30, kill_timeout=10)
         log.close()
         for service in (page, model):
             service.shutdown()

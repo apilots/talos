@@ -1,5 +1,8 @@
 use super::*;
 use std::sync::{Arc, Mutex};
+use talos_llm_provider::test_support::read_http_request;
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
 type Requests = Arc<Mutex<Vec<Vec<u8>>>>;
@@ -34,28 +37,7 @@ async fn gateway_responses(
         let mut stalled_responses = Vec::new();
         for (status, payload, missing_bytes) in responses {
             let (mut socket, _) = listener.accept().await.unwrap();
-            let mut bytes = Vec::new();
-            let mut buffer = [0; 4096];
-            loop {
-                let count = socket.read(&mut buffer).await.unwrap();
-                assert_ne!(count, 0);
-                bytes.extend_from_slice(&buffer[..count]);
-                if let Some(offset) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
-                    let headers = String::from_utf8_lossy(&bytes[..offset]);
-                    let length: usize = headers
-                        .lines()
-                        .find_map(|line| {
-                            line.to_ascii_lowercase()
-                                .strip_prefix("content-length: ")?
-                                .parse()
-                                .ok()
-                        })
-                        .unwrap();
-                    if bytes.len() >= offset + 4 + length {
-                        break;
-                    }
-                }
-            }
+            let bytes = read_http_request(&mut socket).await;
             observed.lock().unwrap().push(bytes);
             let retry_after = if immediate_retries && status != 200 {
                 "retry-after: 0\r\n"

@@ -200,17 +200,13 @@ fn model_info(provider: &str, id: &str, name: &str, reasoning: bool) -> ModelInf
     ModelInfo::from_provider_model(
         provider,
         ProviderModelConfig {
-            reasoning_replay: Default::default(),
-            reasoning_efforts: None,
-            request_parameters: Default::default(),
-            id: id.to_string(),
             name: name.to_string(),
             context_window: 1_000_000,
             reasoning,
             reasoning_effort: ReasoningEffort::Medium,
             speed: ModelSpeed::Standard,
             input: vec![ModelInputKind::Text],
-            cost: ModelCostConfig::default(),
+            ..ProviderModelConfig::new(id)
         },
     )
 }
@@ -219,17 +215,13 @@ fn model_info(provider: &str, id: &str, name: &str, reasoning: bool) -> ModelInf
 fn test_model_catalog_preserves_provider_order_and_duplicate_ids() {
     let mut llm = LlmConfig::default();
     let shared_model = ProviderModelConfig {
-        reasoning_replay: Default::default(),
-        reasoning_efforts: None,
-        request_parameters: Default::default(),
-        id: "shared-model".to_string(),
         name: "Shared Model".to_string(),
         context_window: 128_000,
         reasoning: true,
         reasoning_effort: ReasoningEffort::High,
         speed: ModelSpeed::Standard,
         input: vec![ModelInputKind::Text],
-        cost: ModelCostConfig::default(),
+        ..ProviderModelConfig::new("shared-model")
     };
     llm.anthropic.models = vec![shared_model.clone()];
     llm.openai.models = vec![shared_model.clone()];
@@ -634,4 +626,53 @@ fn custom_catalog_keeps_same_upstream_ids_and_display_names_distinct() {
             ("local-inference", Some("Local Inference"), "model")
         ]
     );
+}
+
+#[test]
+fn pb_reused_pilot_types_preserve_json_contract_and_extension_helpers() {
+    let empty_meta = SkillMetadata::default();
+    assert!(empty_meta.is_empty());
+    let decoded_empty: SkillMetadata = serde_json::from_str("{}").unwrap();
+    assert_eq!(decoded_empty, empty_meta);
+
+    let full_meta = SkillMetadata {
+        display_name: Some("Review".into()),
+        icon: Some("sparkles".into()),
+        author: Some("Talos".into()),
+        version: Some("1.0.0".into()),
+        argument_hint: Some("[path]".into()),
+    };
+    assert!(!full_meta.is_empty());
+    let json = serde_json::to_string(&full_meta).unwrap();
+    let roundtrip: SkillMetadata = serde_json::from_str(&json).unwrap();
+    assert_eq!(roundtrip, full_meta);
+
+    assert_eq!(SkillScopeExt::priority(SkillScope::Project), 0);
+    assert_eq!(SkillScopeExt::source_hint(SkillScope::Plugin), "plugin");
+
+    let plugin_meta = PluginMetadata {
+        name: "my-plugin".into(),
+        display_name: Some("My Plugin".into()),
+        description: "desc".into(),
+        short_description: None,
+        icon: None,
+        license: None,
+    };
+    assert_eq!(plugin_meta.effective_display_name(), "My Plugin");
+    let fallback_meta = PluginMetadata {
+        display_name: Some("   ".into()),
+        ..plugin_meta.clone()
+    };
+    assert_eq!(fallback_meta.effective_display_name(), "my-plugin");
+
+    let skill_plugin = SkillPlugin {
+        skill_md_path: "skills/SKILL.md".into(),
+    };
+    let roundtrip_plugin: SkillPlugin =
+        serde_json::from_str(&serde_json::to_string(&skill_plugin).unwrap()).unwrap();
+    assert_eq!(roundtrip_plugin, skill_plugin);
+
+    let source_id = MarketplaceSourceId::from("src-1".to_string());
+    assert_eq!(source_id.as_ref(), "src-1");
+    assert_eq!(source_id.into_inner(), "src-1");
 }

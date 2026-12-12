@@ -21,6 +21,16 @@ def dependencies(package: str, *options: str) -> set[str]:
 
 
 def main() -> None:
+    for package, forbidden in (
+        ("talos-app-protocol", {"agent-protocol", "tonic", "talos-memory"}),
+        ("talos-sdk", {"agent-protocol", "tonic", "talos-memory"}),
+        ("talos-service", {"agent-client", "talos-tools"}),
+    ):
+        unexpected = dependencies(package) & forbidden
+        if unexpected:
+            raise SystemExit(f"{package} pulls in implementation dependencies: {', '.join(sorted(unexpected))}")
+        print(f"PASS {package}: standalone contract dependencies")
+
     for package in ("talos-base", "talos-sdk-embedded", "talos-tui", "app-server",
                     "talos-app-server-test-client", "talos-worker-bin"):
         for options in ((), ("--no-default-features",)):

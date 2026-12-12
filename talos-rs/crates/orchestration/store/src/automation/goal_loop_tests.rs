@@ -1,13 +1,12 @@
 use super::*;
-use crate::session::{
-    AgentExecutionStore, DatabaseSessionStore, SessionRecord, SessionStore, SessionTreeIdentity,
-};
+use crate::session::{AgentExecutionStore, DatabaseSessionStore, SessionRecord, SessionStore};
+use crate::test_support::test_session_record;
 use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
 use talos_agent_api::{
     AgentEvent, AgentEventPayload, AgentMessage, AgentMessageRole, AgentMessageStatus,
     AgentTurnStarted,
 };
-use talos_types::{LoopSchedule, SessionConf, SessionUsage};
+use talos_types::LoopSchedule;
 struct Fixture {
     _dir: tempfile::TempDir,
     storage: Arc<talos_storage::SqliteStorage>,
@@ -16,40 +15,14 @@ struct Fixture {
 }
 async fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
-    let storage = Arc::new(
-        talos_storage::SqliteStorage::new(dir.path().join("automation.db").to_str().unwrap())
-            .await
-            .unwrap(),
-    );
-    crate::migration::run_migrations(storage.pool(), &crate::migration::test_migrations_dir())
-        .await
-        .unwrap();
+    let storage =
+        crate::sqlite_helpers::file_backed_sqlite(&dir.path().join("automation.db"), 5).await;
     let session = DatabaseSessionStore::new(storage.clone()).await.unwrap();
     session
         .insert_session_record(&SessionRecord {
-            session_kind: talos_types::SessionKind::Standard,
-            id: "s".into(),
-            agent_id: "default".into(),
-            execution_node_id: "embedded".into(),
-            tree_identity: SessionTreeIdentity::Primary,
-            workspace_id: "default".into(),
             title: "Automation".into(),
             user_id: "u".into(),
-            source_type: talos_types::talos::SessionSourceType::System,
-            source_provider: talos_types::talos::SessionSourceProvider::System,
-            channel_id: None,
-            thread_id: None,
-            environment: None,
-            created_at: 1,
-            last_activity: 1,
-            message_count: 0,
-            latest_turn_seq: 0,
-            memory_processed_until_event_seq: 0,
-            usage: SessionUsage::default(),
-            conf: SessionConf::default(),
-            project_id: None,
-            current_directory: None,
-            pinned: false,
+            ..test_session_record("s")
         })
         .await
         .unwrap();

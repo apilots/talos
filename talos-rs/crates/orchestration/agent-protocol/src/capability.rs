@@ -28,3 +28,17 @@ pub struct AgentCapabilities {
     pub durable_continuation: bool,
     pub context_compaction: bool,
 }
+
+pub mod worker_capability {
+    use agent_pb::worker_rpc_call::Request;
+
+    pub use crate::routed_capabilities::*;
+
+    pub fn all_worker_capabilities() -> Vec<String> {
+        ALL.iter().map(|cap| (*cap).to_string()).collect()
+    }
+
+    pub fn required_capability_for_call(request: &Request) -> &'static str {
+        crate::generated_required_capability_for_call(request)
+    }
+}

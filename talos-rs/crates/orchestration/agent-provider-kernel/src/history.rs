@@ -100,7 +100,7 @@ impl SessionPromptContextSource for KernelSessionPromptContextSource {
                 ));
             }
 
-            context.summaries = if config.include_summary {
+            context.prompt.summaries = if config.include_summary {
                 self.artifacts
                     .load_summaries(
                         &self.workspace_root,
@@ -184,7 +184,6 @@ fn build_context(
         config.recent_window,
     );
     SessionPromptContext {
-        summaries: Vec::new(),
         source_turns: projection_coverage(
             windows,
             config,
@@ -192,9 +191,12 @@ fn build_context(
             &recent_tool_results,
             &recent_tool_exchanges,
         ),
-        recent_messages,
-        recent_tool_results,
-        recent_tool_exchanges,
+        prompt: talos_prompt::SessionPromptContext {
+            recent_messages,
+            recent_tool_results,
+            recent_tool_exchanges,
+            ..Default::default()
+        },
     }
 }
 

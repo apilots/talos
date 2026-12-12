@@ -1,5 +1,15 @@
 use super::*;
 
+fn content_search(pattern: &str) -> GrepFilesRequest {
+    serde_json::from_value(serde_json::json!({
+        "pattern": pattern,
+        "limit": 10,
+        "output_mode": "content",
+        "timeout_ms": 10_000,
+    }))
+    .unwrap()
+}
+
 #[tokio::test]
 async fn grep_pages_are_byte_bounded_and_counts_and_path_modes_omit_content() {
     let root = tempfile::tempdir().unwrap();
@@ -66,21 +76,8 @@ async fn grep_uses_rg_and_returns_search_matches() {
 
     let result = run(
         &GrepFilesRequest {
-            pattern: "alpha".to_string(),
-            include: None,
             glob: Some("*.rs".to_string()),
-            path: None,
-            r#type: None,
-            limit: 10,
-            head_limit: None,
-            offset: 0,
-            output_mode: GrepOutputMode::Content,
-            context: 0,
-            before_context: None,
-            after_context: None,
-            multiline: false,
-            case_insensitive: false,
-            timeout_ms: 10_000,
+            ..content_search("alpha")
         },
         &context,
     )
@@ -109,28 +106,9 @@ async fn grep_excludes_dotenv_files_in_full_access_mode() {
         crate::ToolContext::new("session", "user").with_project_root(dir.path()),
     );
 
-    let result = run(
-        &GrepFilesRequest {
-            pattern: "canary".to_string(),
-            include: None,
-            glob: None,
-            path: None,
-            r#type: None,
-            limit: 10,
-            head_limit: None,
-            offset: 0,
-            output_mode: GrepOutputMode::Content,
-            context: 0,
-            before_context: None,
-            after_context: None,
-            multiline: false,
-            case_insensitive: false,
-            timeout_ms: 10_000,
-        },
-        &context,
-    )
-    .await
-    .expect("grep should succeed");
+    let result = run(&content_search("canary"), &context)
+        .await
+        .expect("grep should succeed");
 
     assert_eq!(
         result
@@ -167,21 +145,8 @@ async fn grep_rejects_explicit_dotenv_files_in_full_access_mode() {
     for file in files {
         let error = run(
             &GrepFilesRequest {
-                pattern: "canary".to_string(),
-                include: None,
-                glob: None,
                 path: Some(file.display().to_string()),
-                r#type: None,
-                limit: 10,
-                head_limit: None,
-                offset: 0,
-                output_mode: GrepOutputMode::Content,
-                context: 0,
-                before_context: None,
-                after_context: None,
-                multiline: false,
-                case_insensitive: false,
-                timeout_ms: 10_000,
+                ..content_search("canary")
             },
             &context,
         )
@@ -208,21 +173,8 @@ async fn grep_uses_the_parent_directory_as_cwd_for_a_single_file() {
 
     let result = run(
         &GrepFilesRequest {
-            pattern: "needle".to_string(),
-            include: None,
-            glob: None,
             path: Some(file.display().to_string()),
-            r#type: None,
-            limit: 10,
-            head_limit: None,
-            offset: 0,
-            output_mode: GrepOutputMode::Content,
-            context: 0,
-            before_context: None,
-            after_context: None,
-            multiline: false,
-            case_insensitive: false,
-            timeout_ms: 10_000,
+            ..content_search("needle")
         },
         &context,
     )

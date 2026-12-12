@@ -5,7 +5,7 @@ use talos_error::TalosResult;
 
 use crate::runtimes::task_state_runtime::TaskStateRuntime;
 use crate::runtimes::task_state_types::{TodoItem, TodoStatus};
-use crate::spec::{ToolBehaviorFlags, ToolResultPolicy, ToolVisibility};
+use crate::spec::{ToolBehaviorFlags, ToolVisibility};
 use crate::{decode_tool_input, Tool, ToolContext, ToolOutputPayload};
 
 pub struct TodoWriteTool;
@@ -24,17 +24,7 @@ struct TodoWriteItem {
 
 #[async_trait]
 impl Tool for TodoWriteTool {
-    fn name(&self) -> &str {
-        "TodoWrite"
-    }
-
-    fn internal_name(&self) -> &str {
-        "todo_write"
-    }
-
-    fn aliases(&self) -> &'static [&'static str] {
-        &["todo_write"]
-    }
+    tool_names!("TodoWrite", alias = "todo_write");
 
     fn description(&self) -> &str {
         "Update the todo list for the current session.\n\nUse this tool proactively for complex multi-step work to track progress, keep exactly one task in_progress, and update items immediately as work advances."
@@ -45,21 +35,10 @@ impl Tool for TodoWriteTool {
     }
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {
-        ToolBehaviorFlags {
-            read_only: false,
-            destructive: false,
-            concurrency_safe: false,
-            requires_user_interaction: false,
-        }
+        ToolBehaviorFlags::default()
     }
 
-    fn result_policy(&self) -> ToolResultPolicy {
-        ToolResultPolicy {
-            max_inline_bytes: 16 * 1024,
-            persist_large_output: false,
-            preview_lines: 50,
-        }
-    }
+    output_budget!(16 * 1024, preview_lines = 50, persist = false);
 
     fn parameters_schema(&self) -> Option<Value> {
         Some(serde_json::json!({

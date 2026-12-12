@@ -6,10 +6,10 @@ impl AgentHarnessRpcAdapter {
         auth: Option<pb::NodeAuth>,
         context: Option<pb::SessionContext>,
     ) -> TalosResult<agent_protocol::AgentSessionContext> {
-        if self.environment.is_none() {
+        if self.execution.environment.is_none() {
             return self.state_context(auth, context);
         }
-        self.authorize(&node_pb::decode_auth(auth)?)?;
+        self.execution.authorize(&node_pb::decode_auth(auth)?)?;
         let context = context.ok_or_else(invalid_request)?;
         if context.agent_id.is_empty()
             || context.session_id.is_empty()
@@ -18,25 +18,22 @@ impl AgentHarnessRpcAdapter {
         {
             return Err(invalid_request());
         }
-        Ok(agent_protocol::AgentSessionContext {
-            agent_id: context.agent_id,
-            session_id: context.session_id,
-            workspace: talos_config::EffectiveWorkspace {
-                workspace_id: context.workspace_id,
-                user_id: context.user_id,
-                root: Default::default(),
-            },
-            definition: None,
-        })
+        Ok(agent_protocol::AgentSessionContext::from_saved_ids(
+            context.agent_id,
+            context.session_id,
+            context.workspace_id,
+            context.user_id,
+        ))
     }
     pub(super) async fn history_events(
         &self,
         params: agent_protocol::AgentSessionEventsParams,
     ) -> TalosResult<agent_protocol::AgentSessionEventsResult> {
-        match &self.environment {
+        match &self.execution.environment {
             Some(environment) => environment.read_session_events(params).await,
             None => {
-                self.harness(&params.session.agent_id)?
+                self.execution
+                    .harness(&params.session.agent_id)?
                     .read_session_events(params)
                     .await
             }
@@ -46,24 +43,12 @@ impl AgentHarnessRpcAdapter {
         &self,
         params: agent_protocol::AgentExecutionPayloadParams,
     ) -> TalosResult<agent_protocol::AgentExecutionPayloadResult> {
-        match &self.environment {
+        match &self.execution.environment {
             Some(environment) => environment.read_execution_payload(params).await,
             None => {
-                self.harness(&params.session.agent_id)?
+                self.execution
+                    .harness(&params.session.agent_id)?
                     .read_execution_payload(params)
-                    .await
-            }
-        }
-    }
-    pub(super) async fn history_state(
-        &self,
-        session: agent_protocol::AgentSessionContext,
-    ) -> TalosResult<Option<agent_protocol::SessionExecutionState>> {
-        match &self.environment {
-            Some(environment) => environment.read_session_execution_state(session).await,
-            None => {
-                self.harness(&session.agent_id)?
-                    .read_session_execution_state(session)
                     .await
             }
         }

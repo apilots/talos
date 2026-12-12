@@ -172,17 +172,9 @@ async fn disabled_reflection_does_not_call_the_model() {
     let model = talos_types::ModelInfo::from_provider_model(
         "test",
         talos_config::ProviderModelConfig {
-            id: "model".into(),
             name: "Model".into(),
             context_window: 32_768,
-            reasoning: false,
-            reasoning_effort: Default::default(),
-            reasoning_efforts: None,
-            reasoning_replay: Default::default(),
-            request_parameters: Default::default(),
-            speed: Default::default(),
-            input: Vec::new(),
-            cost: Default::default(),
+            ..talos_config::ProviderModelConfig::new("model")
         },
     );
     let context = agent_protocol::AgentContext {
@@ -193,7 +185,7 @@ async fn disabled_reflection_does_not_call_the_model() {
         project_id: None,
         working_directory: None,
         environment: None,
-        model,
+        model: Some(model),
         model_selection: talos_types::ModelSelection::without_reasoning(talos_types::ModelRef {
             provider: "test".into(),
             id: "model".into(),
@@ -328,17 +320,9 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
     let model = talos_types::ModelInfo::from_provider_model(
         "test",
         talos_config::ProviderModelConfig {
-            id: "model".into(),
             name: "Model".into(),
             context_window: 32_768,
-            reasoning: false,
-            reasoning_effort: Default::default(),
-            reasoning_efforts: None,
-            reasoning_replay: Default::default(),
-            request_parameters: Default::default(),
-            speed: Default::default(),
-            input: Vec::new(),
-            cost: Default::default(),
+            ..talos_config::ProviderModelConfig::new("model")
         },
     );
     let context = agent_protocol::AgentContext {
@@ -349,7 +333,7 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
         project_id: None,
         working_directory: None,
         environment: None,
-        model,
+        model: Some(model),
         model_selection: talos_types::ModelSelection::without_reasoning(talos_types::ModelRef {
             provider: "test".into(),
             id: "model".into(),

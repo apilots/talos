@@ -13,13 +13,17 @@ serde = { workspace = true }
 prost = { workspace = true }
 tonic = { workspace = true }
 talos-memory = { workspace = true }
-agent-pb = { workspace = true }
+agent-pb = { workspace = true, features = ["grpc"] }
 serde_json = { workspace = true }
 talos-agent-api = { workspace = true }
 talos-config = { workspace = true }
 talos-error = { workspace = true }
 talos-types = { workspace = true }
 tokio = { workspace = true }
+
+[build-dependencies]
+prost = { workspace = true }
+prost-types = { workspace = true }
 
 [lints]
 workspace = true

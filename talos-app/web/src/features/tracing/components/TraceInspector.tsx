@@ -1,6 +1,7 @@
-import { Copy, X } from "lucide-react";
+import { X } from "lucide-react";
 import { Button } from "@/shared/ui/Button";
 import { Select } from "@/shared/ui/Select";
+import { TraceCopyButton } from "./TracePrimitives";
 import { TraceTabs } from "./TraceTabs";
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
@@ -131,14 +132,10 @@ export function TraceInspector({
         {selection.kind === "fact" ? (
           <>
             <div className="tracing-body-toolbar">
-              <Button
-                variant="secondary"
-                className="tracing-action"
+              <TraceCopyButton
+                label={t("copy")}
                 onClick={() => onCopy(blockText(selection.block))}
-              >
-                <Copy aria-hidden size={14} />
-                {t("copy")}
-              </Button>
+              />
             </div>
             <pre>{blockText(selection.block)}</pre>
           </>

@@ -99,14 +99,14 @@ async fn caller_authorization_rejects_worker_terminal_before_live_projection() {
         .await
         .unwrap()
         .unwrap();
-    let event = CanonicalAgentEvent {
-        identity: caller.turn_ref(),
-        sequence: checkpoint.last_sequence + 1,
-        occurred_at: 2,
-        payload: CanonicalAgentEventPayload::TurnCompleted(AgentTurnCompleted {
+    let event = crate::test_support::canonical_event(
+        caller.turn_ref(),
+        checkpoint.last_sequence + 1,
+        2,
+        CanonicalAgentEventPayload::TurnCompleted(AgentTurnCompleted {
             stop_reason: AgentStopReason::EndTurn,
         }),
-    };
+    );
     let mut reducer =
         talos_agent::AgentEventReducer::from_checkpoint(caller.turn_ref(), checkpoint).unwrap();
     reducer.apply(event.clone()).unwrap();
@@ -176,12 +176,7 @@ async fn every_existing_child_operation_rejects_a_stale_caller_turn() {
     let parent = create_parent(&services).await;
     let spawned = services
         .subagents
-        .spawn(SpawnSubagentRequest {
-            model_selection: None,
-            caller: parent.clone(),
-            task_name: "research".to_string(),
-            prompt: "Review".to_string(),
-        })
+        .spawn(spawn_request(parent.clone(), "research", "Review"))
         .await
         .unwrap();
     let child = spawned.subagent;

@@ -1,9 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use talos_storage::SqliteStorage;
 use talos_types::FileScope;
-
-use crate::migration::{run_migrations, test_migrations_dir};
 
 use super::{
     DatabaseFileStore, FileIncompleteCursor, FileListCursor, FileListQuery, FileOwnerKey,
@@ -11,11 +8,8 @@ use super::{
 };
 
 async fn store() -> DatabaseFileStore {
-    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
-        .await
-        .unwrap();
+    let storage = crate::sqlite_helpers::in_memory_sqlite().await.unwrap();
     let pool = storage.pool().clone();
-    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
     sqlx::query(
         "INSERT INTO projects (project_id, name, user_id, directory, created_at, updated_at) VALUES ('project-1', 'Project 1', 'user-1', '/project-1', 1, 1)",
     )

@@ -1,0 +1,62 @@
+syntax = "proto3";
+package talos.agent.v1;
+
+enum PromptFile {
+  PROMPT_FILE_UNSPECIFIED = 0;
+  PROMPT_FILE_AGENTS = 1;
+  PROMPT_FILE_SOUL = 2;
+  PROMPT_FILE_IDENTITY = 3;
+  PROMPT_FILE_USER = 4;
+  PROMPT_FILE_HEARTBEAT = 5;
+}
+enum TaskStatus {
+  TASK_STATUS_UNSPECIFIED = 0;
+  TASK_STATUS_QUEUED = 1;
+  TASK_STATUS_RUNNING = 2;
+  TASK_STATUS_COMPLETED = 3;
+  TASK_STATUS_FAILED = 4;
+  TASK_STATUS_TIMED_OUT = 5;
+  TASK_STATUS_CANCELLED = 6;
+}
+enum ReasoningEffort {
+  REASONING_EFFORT_UNSPECIFIED = 0;
+  REASONING_EFFORT_LIGHT = 1;
+  REASONING_EFFORT_MEDIUM = 2;
+  REASONING_EFFORT_HIGH = 3;
+  REASONING_EFFORT_XHIGH = 4;
+  REASONING_EFFORT_MAX = 5;
+}
+enum ModelSpeed {
+  MODEL_SPEED_UNSPECIFIED = 0;
+  MODEL_SPEED_STANDARD = 1;
+  MODEL_SPEED_FAST = 2;
+}
+enum ModelInputKind {
+  MODEL_INPUT_KIND_UNSPECIFIED = 0;
+  MODEL_INPUT_KIND_TEXT = 1;
+  MODEL_INPUT_KIND_IMAGE = 2;
+  MODEL_INPUT_KIND_AUDIO = 3;
+  MODEL_INPUT_KIND_VIDEO = 4;
+  MODEL_INPUT_KIND_FILE = 5;
+}
+enum ConnectionMode {
+  CONNECTION_MODE_UNSPECIFIED = 0;
+  CONNECTION_MODE_EMBEDDED = 1;
+  CONNECTION_MODE_REMOTE = 2;
+}
+enum ReasoningReplay { REASONING_REPLAY_PROTOCOL_DEFAULT = 0; REASONING_REPLAY_OMIT = 1; REASONING_REPLAY_REASONING = 2; REASONING_REPLAY_REASONING_CONTENT = 3; }
+
+message Empty {}
+message OptionalStringMap { map<string, string> values = 1; }
+message ModelSelection { string provider = 1; string model_id = 2; optional ReasoningEffort reasoning_effort = 3; }
+message ModelCost { double input = 1; double output = 2; double cache_read = 3; double cache_write = 4; }
+message ReasoningEfforts { repeated ReasoningEffort values = 1; }
+message ModelInfo {
+  string provider = 1; string id = 2; string name = 3; uint32 context_window = 4;
+  bool reasoning = 5; ReasoningEffort reasoning_effort = 6; ModelSpeed speed = 7;
+  repeated ModelInputKind input = 8; ModelCost cost = 9;
+  optional string provider_name = 10;
+  map<string, string> request_parameters_json = 11;
+  ReasoningReplay reasoning_replay = 12;
+  ReasoningEfforts reasoning_efforts = 13;
+}

@@ -1,14 +1,12 @@
 use super::*;
 use std::sync::atomic::Ordering;
+
 #[tokio::test]
 async fn directory_reads_remain_local_while_control_plane_observations_are_blocked() {
     let mut fixture = Fixture::start().await;
     fixture.block_directory.store(true, Ordering::SeqCst);
     let actor = actor();
-    let host = fixture.runtime.host.clone();
-    let refresh_actor = actor.clone();
-    let refresh =
-        tokio::spawn(async move { host.refresh_computer_directory(&refresh_actor).await });
+    let refresh = fixture.spawn_directory_refresh(actor.clone());
     assert_eq!(
         tokio::time::timeout(Duration::from_secs(2), fixture.entered.recv())
             .await
@@ -18,10 +16,7 @@ async fn directory_reads_remain_local_while_control_plane_observations_are_block
     );
     tokio::time::timeout(
         Duration::from_millis(500),
-        fixture
-            .runtime
-            .service
-            .list_computers(&actor, Default::default()),
+        fixture.list_computers(&actor, Default::default()),
     )
     .await
     .expect("local directory waited for Server")
@@ -36,8 +31,6 @@ async fn directory_reads_remain_local_while_control_plane_observations_are_block
     fixture.release.add_permits(1);
     refresh.await.unwrap().unwrap();
     let page = fixture
-        .runtime
-        .service
         .list_computers(&actor, Default::default())
         .await
         .unwrap();
@@ -51,24 +44,15 @@ async fn directory_reads_remain_local_while_control_plane_observations_are_block
     assert!(discovered.available);
     let other = talos_service::Actor::regular("another-account").with_access_token("credential");
     assert!(fixture
-        .runtime
-        .service
         .list_computers(&other, Default::default())
         .await
         .unwrap()
         .data
         .is_empty());
     fixture.fail_directory.store(true, Ordering::SeqCst);
-    assert!(fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor)
-        .await
-        .is_err());
+    assert!(fixture.refresh_directory(&actor).await.is_err());
     assert_eq!(
         fixture
-            .runtime
-            .service
             .list_computers(&actor, Default::default())
             .await
             .unwrap(),
@@ -80,17 +64,9 @@ async fn directory_reads_remain_local_while_control_plane_observations_are_block
 async fn confirmed_rename_survives_an_older_inflight_directory_pull() {
     let mut fixture = Fixture::start().await;
     let actor = actor();
-    fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor)
-        .await
-        .unwrap();
+    fixture.refresh_directory(&actor).await.unwrap();
     fixture.block_directory.store(true, Ordering::SeqCst);
-    let host = fixture.runtime.host.clone();
-    let refresh_actor = actor.clone();
-    let refresh =
-        tokio::spawn(async move { host.refresh_computer_directory(&refresh_actor).await });
+    let refresh = fixture.spawn_directory_refresh(actor.clone());
     assert_eq!(
         tokio::time::timeout(Duration::from_secs(3), fixture.entered.recv())
             .await
@@ -114,22 +90,9 @@ async fn confirmed_rename_survives_an_older_inflight_directory_pull() {
     assert_eq!(renamed.display_name, "Confirmed new name");
     fixture.release.add_permits(1);
     refresh.await.unwrap().unwrap();
-    let stored = fixture
-        .runtime
-        .service
-        .nodes
-        .read_computer(
-            &actor,
-            talos_types::GetNodeRequest {
-                node_id: "slow".into(),
-            },
-        )
-        .await
-        .unwrap();
+    let stored = fixture.read_computer(&actor, "slow".into()).await.unwrap();
     assert_eq!(stored.display_name, "Confirmed new name");
     let page = fixture
-        .runtime
-        .service
         .list_computers(
             &actor,
             talos_types::ComputerListRequest {
@@ -147,25 +110,16 @@ async fn confirmed_rename_survives_an_older_inflight_directory_pull() {
 async fn only_complete_owner_validated_pages_replace_the_cached_directory() {
     let fixture = Fixture::start().await;
     let actor = actor();
-    fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor)
-        .await
-        .unwrap();
+    fixture.refresh_directory(&actor).await.unwrap();
     let mut foreign = directory_node("foreign-page");
     foreign.owner_user_id = Some("other-account".into());
     fixture.directory.write().unwrap().push(foreign);
     assert!(fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor)
+        .refresh_directory(&actor)
         .await
         .unwrap_err()
         .is_code(talos_error::ErrorCode::PermissionDenied));
     let page = fixture
-        .runtime
-        .service
         .list_computers(&actor, Default::default())
         .await
         .unwrap();
@@ -175,15 +129,8 @@ async fn only_complete_owner_validated_pages_replace_the_cached_directory() {
         .write()
         .unwrap()
         .retain(|node| node.node_id != "fast" && node.node_id != "foreign-page");
-    fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor)
-        .await
-        .unwrap();
+    fixture.refresh_directory(&actor).await.unwrap();
     let page = fixture
-        .runtime
-        .service
         .list_computers(&actor, Default::default())
         .await
         .unwrap();
@@ -223,15 +170,8 @@ async fn server_directory_pagination_ignores_legacy_local_rows_and_sync_markers(
         .reconcile_deleted_registration("fast", "account")
         .await
         .unwrap();
-    fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor)
-        .await
-        .unwrap();
+    fixture.refresh_directory(&actor).await.unwrap();
     let page = fixture
-        .runtime
-        .service
         .list_computers(
             &actor,
             talos_types::ComputerListRequest {
@@ -251,12 +191,7 @@ async fn server_directory_pagination_ignores_legacy_local_rows_and_sync_markers(
 async fn create_and_delete_confirmations_update_cache_during_directory_outage_and_old_pull() {
     let mut fixture = Fixture::start().await;
     let actor = actor();
-    fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor)
-        .await
-        .unwrap();
+    fixture.refresh_directory(&actor).await.unwrap();
     fixture.fail_directory.store(true, Ordering::SeqCst);
     let created = fixture
         .runtime
@@ -275,8 +210,6 @@ async fn create_and_delete_confirmations_update_cache_during_directory_outage_an
         .unwrap();
     assert_eq!(created.node.node_id, "created");
     assert!(fixture
-        .runtime
-        .service
         .list_computers(&actor, Default::default())
         .await
         .unwrap()
@@ -285,10 +218,7 @@ async fn create_and_delete_confirmations_update_cache_during_directory_outage_an
         .any(|node| node.node_id == "created"));
     fixture.fail_directory.store(false, Ordering::SeqCst);
     fixture.block_directory.store(true, Ordering::SeqCst);
-    let host = fixture.runtime.host.clone();
-    let refresh_actor = actor.clone();
-    let refresh =
-        tokio::spawn(async move { host.refresh_computer_directory(&refresh_actor).await });
+    let refresh = fixture.spawn_directory_refresh(actor.clone());
     assert_eq!(
         tokio::time::timeout(Duration::from_secs(3), fixture.entered.recv())
             .await
@@ -311,15 +241,8 @@ async fn create_and_delete_confirmations_update_cache_during_directory_outage_an
     fixture.release.add_permits(1);
     refresh.await.unwrap().unwrap();
     fixture.fail_directory.store(true, Ordering::SeqCst);
+    assert!(fixture.refresh_directory(&actor).await.is_err());
     assert!(fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor)
-        .await
-        .is_err());
-    assert!(fixture
-        .runtime
-        .service
         .list_computers(&actor, Default::default())
         .await
         .unwrap()
@@ -345,12 +268,7 @@ async fn create_and_delete_confirmations_update_cache_during_directory_outage_an
 async fn delayed_connection_cannot_overwrite_a_confirmed_directory_mutation() {
     let mut fixture = Fixture::start().await;
     let actor = actor();
-    fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor)
-        .await
-        .unwrap();
+    fixture.refresh_directory(&actor).await.unwrap();
     let host = fixture.runtime.host.clone();
     let identity = fixture.identity.clone();
     fixture.block_read.store(true, Ordering::SeqCst);
@@ -378,8 +296,6 @@ async fn delayed_connection_cannot_overwrite_a_confirmed_directory_mutation() {
     fixture.release.add_permits(1);
     slow.await.unwrap().unwrap();
     let page = fixture
-        .runtime
-        .service
         .list_computers(
             &actor,
             talos_types::ComputerListRequest {
@@ -401,12 +317,7 @@ enum Removal {
 async fn rejects_late_connection(removal: Removal) {
     let mut fixture = Fixture::start().await;
     let actor = actor();
-    fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor)
-        .await
-        .unwrap();
+    fixture.refresh_directory(&actor).await.unwrap();
     let host = fixture.runtime.host.clone();
     let identity = fixture.identity.clone();
     fixture.block_read.store(true, Ordering::SeqCst);
@@ -439,12 +350,7 @@ async fn rejects_late_connection(removal: Removal) {
                 .write()
                 .unwrap()
                 .retain(|node| node.node_id != "slow");
-            fixture
-                .runtime
-                .host
-                .refresh_computer_directory(&actor)
-                .await
-                .unwrap();
+            fixture.refresh_directory(&actor).await.unwrap();
         }
     }
     fixture.release.add_permits(1);
@@ -454,8 +360,6 @@ async fn rejects_late_connection(removal: Removal) {
         .unwrap_err()
         .is_code(talos_error::ErrorCode::ResourceExpired));
     assert!(fixture
-        .runtime
-        .service
         .list_computers(&actor, Default::default())
         .await
         .unwrap()
@@ -483,12 +387,7 @@ enum RenameResolution {
 async fn rejects_late_rename(resolution: RenameResolution) {
     let mut fixture = Fixture::start().await;
     let actor = actor();
-    fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor)
-        .await
-        .unwrap();
+    fixture.refresh_directory(&actor).await.unwrap();
     fixture.block_response.store(true, Ordering::SeqCst);
     let nodes = fixture.runtime.service.nodes.clone();
     let rename_actor = actor.clone();
@@ -535,12 +434,7 @@ async fn rejects_late_rename(resolution: RenameResolution) {
                 .write()
                 .unwrap()
                 .retain(|node| node.node_id != "fast");
-            fixture
-                .runtime
-                .host
-                .refresh_computer_directory(&actor)
-                .await
-                .unwrap();
+            fixture.refresh_directory(&actor).await.unwrap();
         }
         RenameResolution::NewerRename => {
             fixture
@@ -566,12 +460,7 @@ async fn rejects_late_rename(resolution: RenameResolution) {
                 .find(|node| node.node_id == "fast")
                 .unwrap()
                 .display_name = "Latest name".into();
-            fixture
-                .runtime
-                .host
-                .refresh_computer_directory(&actor)
-                .await
-                .unwrap();
+            fixture.refresh_directory(&actor).await.unwrap();
         }
     }
     fixture.release.add_permits(1);
@@ -584,8 +473,6 @@ async fn rejects_late_rename(resolution: RenameResolution) {
         assert_eq!(result.unwrap().display_name, "Latest name");
     }
     let page = fixture
-        .runtime
-        .service
         .list_computers(&actor, Default::default())
         .await
         .unwrap();
@@ -642,15 +529,8 @@ async fn delayed_rename_returns_the_newer_directory_name() {
 async fn directory_cache_is_ephemeral_and_does_not_publish_stale_rows_after_restart() {
     let mut fixture = Fixture::start().await;
     let actor = actor();
-    fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor)
-        .await
-        .unwrap();
+    fixture.refresh_directory(&actor).await.unwrap();
     let before = fixture
-        .runtime
-        .service
         .list_computers(&actor, Default::default())
         .await
         .unwrap();
@@ -658,25 +538,12 @@ async fn directory_cache_is_ephemeral_and_does_not_publish_stale_rows_after_rest
     fixture.auth.abort();
     assert!((&mut fixture.gateway).await.unwrap_err().is_cancelled());
     assert!((&mut fixture.auth).await.unwrap_err().is_cancelled());
-    assert!(fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor)
-        .await
-        .is_err());
+    assert!(fixture.refresh_directory(&actor).await.is_err());
     fixture.restart().await;
-    assert!(fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor)
-        .await
-        .is_err());
+    assert!(fixture.refresh_directory(&actor).await.is_err());
     let after = tokio::time::timeout(
         Duration::from_millis(500),
-        fixture
-            .runtime
-            .service
-            .list_computers(&actor, Default::default()),
+        fixture.list_computers(&actor, Default::default()),
     )
     .await
     .expect("cached reads must not wait for the stopped Server or Auth")
@@ -689,8 +556,6 @@ async fn directory_cache_is_ephemeral_and_does_not_publish_stale_rows_after_rest
     assert_eq!(after.total, 0);
     let other = talos_service::Actor::regular("other-account").with_access_token("credential");
     assert!(fixture
-        .runtime
-        .service
         .list_computers(&other, Default::default())
         .await
         .unwrap()
@@ -703,17 +568,9 @@ async fn directory_cache_is_ephemeral_and_does_not_publish_stale_rows_after_rest
 async fn delayed_rename_cannot_resurrect_a_removal_from_an_earlier_started_pull() {
     let mut fixture = Fixture::start().await;
     let actor = actor();
-    fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor)
-        .await
-        .unwrap();
+    fixture.refresh_directory(&actor).await.unwrap();
     fixture.block_directory.store(true, Ordering::SeqCst);
-    let host = fixture.runtime.host.clone();
-    let refresh_actor = actor.clone();
-    let refresh =
-        tokio::spawn(async move { host.refresh_computer_directory(&refresh_actor).await });
+    let refresh = fixture.spawn_directory_refresh(actor.clone());
     assert_eq!(
         tokio::time::timeout(Duration::from_secs(3), fixture.entered.recv())
             .await
@@ -776,12 +633,7 @@ enum PendingMutation {
 async fn accepts_mutation_committed_after_a_directory_snapshot(mutation: PendingMutation) {
     let mut fixture = Fixture::start().await;
     let actor = actor();
-    fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor)
-        .await
-        .unwrap();
+    fixture.refresh_directory(&actor).await.unwrap();
     fixture.block_mutation.store(true, Ordering::SeqCst);
     let nodes = fixture.runtime.service.nodes.clone();
     let mutation_actor = actor.clone();
@@ -822,12 +674,7 @@ async fn accepts_mutation_committed_after_a_directory_snapshot(mutation: Pending
             .unwrap(),
         "before-commit"
     );
-    fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor)
-        .await
-        .unwrap();
+    fixture.refresh_directory(&actor).await.unwrap();
     fixture.release.add_permits(1);
     let (result, credential) = delayed.await.unwrap().unwrap();
     assert_eq!(result.display_name, "Committed after snapshot");
@@ -835,18 +682,7 @@ async fn accepts_mutation_committed_after_a_directory_snapshot(mutation: Pending
         assert_eq!(credential.node_id, "created");
         assert_eq!(credential.token, "fixture-credential");
     }
-    let cached = fixture
-        .runtime
-        .service
-        .nodes
-        .read_computer(
-            &actor,
-            talos_types::GetNodeRequest {
-                node_id: result.node_id,
-            },
-        )
-        .await
-        .unwrap();
+    let cached = fixture.read_computer(&actor, result.node_id).await.unwrap();
     assert_eq!(cached.display_name, "Committed after snapshot");
     fixture.finish().await;
 }
@@ -873,15 +709,8 @@ async fn managed_worker_from_control_plane_directory_never_enters_personal_compu
         talo.managed_worker_phase = Some(talos_types::ManagedWorkerPhase::Ready);
         directory.push(talo);
     }
-    fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor)
-        .await
-        .unwrap();
+    fixture.refresh_directory(&actor).await.unwrap();
     let page = fixture
-        .runtime
-        .service
         .list_computers(&actor, Default::default())
         .await
         .unwrap();
@@ -919,24 +748,14 @@ async fn directory_refresh_retires_own_deleted_registration_without_ui_polling()
         )
         .unwrap();
     *fixture.runtime.host.local_owner.write().unwrap() = Some(actor.user_id.clone());
-    fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor)
-        .await
-        .unwrap();
+    fixture.refresh_directory(&actor).await.unwrap();
     assert_eq!(store.removed_registration_owner().unwrap(), None);
     fixture
         .directory
         .write()
         .unwrap()
         .retain(|node| node.node_id != "slow");
-    fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor)
-        .await
-        .unwrap();
+    fixture.refresh_directory(&actor).await.unwrap();
     assert_eq!(
         store.removed_registration_owner().unwrap().as_deref(),
         Some(actor.user_id.as_str())

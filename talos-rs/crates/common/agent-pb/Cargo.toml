@@ -1,0 +1,35 @@
+[package]
+name = "agent-pb"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Generated Agent node and Harness gRPC API"
+links = "talos_agent_pb"
+
+[features]
+default = []
+grpc = ["dep:tonic", "dep:tonic-prost", "dep:tonic-prost-build"]
+
+[dependencies]
+prost = { workspace = true }
+serde = { workspace = true }
+schemars = { workspace = true }
+ts-rs = { workspace = true }
+tonic = { workspace = true, optional = true }
+tonic-prost = { workspace = true, optional = true }
+
+[build-dependencies]
+prost-build = "0.14"
+prost-types = { workspace = true }
+tonic-prost-build = { workspace = true, optional = true }
+
+[dev-dependencies]
+prost-types = { workspace = true }
+
+[lints]
+workspace = true
+
+# Generated protobuf and gRPC implementations reference these runtime crates.
+[package.metadata.cargo-machete]
+ignored = ["tonic", "tonic-prost", "serde", "schemars", "ts-rs"]

@@ -41,25 +41,11 @@ async fn anonymous_desktop_stream_uses_server_policy_and_not_a_supplied_token() 
 #[tokio::test]
 async fn test_models_require_bearer_when_auth_enabled() {
     let state = test_state(false).await;
-    let app = Router::new()
-        .route("/v1/models", get(list_models_handler))
-        .with_state(state.clone())
-        .layer(middleware::from_fn_with_state(state, auth_middleware));
+    let app = auth_router(state);
 
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .uri("/v1/models")
-                .body(Body::empty())
-                .expect("request should build"),
-        )
-        .await
-        .expect("request should succeed");
+    let resp = get_response(app, "/v1/models").await;
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
-        .await
-        .expect("body should be readable");
-    let payload: Value = serde_json::from_slice(&body).expect("payload should be valid json");
+    let payload: Value = response_json(resp).await;
     assert_eq!(payload["status"], "error");
     assert_eq!(payload["error"]["code"], "unauthenticated");
 }
@@ -78,25 +64,11 @@ async fn test_models_require_bearer_even_when_local_cache_exists() {
             .expect("test state should have a single owner")
             .with_cloud_session_cache(cache),
     );
-    let app = Router::new()
-        .route("/v1/models", get(list_models_handler))
-        .with_state(state.clone())
-        .layer(middleware::from_fn_with_state(state, auth_middleware));
+    let app = auth_router(state);
 
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .uri("/v1/models")
-                .body(Body::empty())
-                .expect("request should build"),
-        )
-        .await
-        .expect("request should succeed");
+    let resp = get_response(app, "/v1/models").await;
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
-        .await
-        .expect("body should be readable");
-    let payload: Value = serde_json::from_slice(&body).expect("payload should be valid json");
+    let payload: Value = response_json(resp).await;
     assert_eq!(payload["status"], "error");
     assert_eq!(payload["error"]["code"], "unauthenticated");
 }
@@ -104,29 +76,16 @@ async fn test_models_require_bearer_even_when_local_cache_exists() {
 #[tokio::test]
 async fn test_models_allow_no_token_when_auth_disabled() {
     let state = test_state(true).await;
-    let app = Router::new()
-        .route("/v1/models", get(list_models_handler))
-        .with_state(state.clone())
-        .layer(middleware::from_fn_with_state(state, auth_middleware));
+    let app = auth_router(state);
 
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .uri("/v1/models")
-                .body(Body::empty())
-                .expect("request should build"),
-        )
-        .await
-        .expect("request should succeed");
+    let resp = get_response(app, "/v1/models").await;
     assert_eq!(resp.status(), StatusCode::OK);
 }
 
 #[tokio::test]
 async fn test_unknown_auth_route_is_not_exposed() {
     let state = test_state(false).await;
-    let app = Router::new()
-        .with_state(state.clone())
-        .layer(middleware::from_fn_with_state(state, auth_middleware));
+    let app = auth_router(state);
 
     let resp = app
         .oneshot(
@@ -173,25 +132,11 @@ fn test_cloud_session_entry(
 #[tokio::test]
 async fn test_list_sessions_allows_anonymous_route_when_auth_disabled() {
     let state = test_state(true).await;
-    let app = Router::new()
-        .route("/v1/sessions", get(list_sessions_handler))
-        .with_state(state.clone())
-        .layer(middleware::from_fn_with_state(state, auth_middleware));
+    let app = auth_router(state);
 
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .uri("/v1/sessions")
-                .body(Body::empty())
-                .expect("request should build"),
-        )
-        .await
-        .expect("request should succeed");
+    let resp = get_response(app, "/v1/sessions").await;
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
-        .await
-        .expect("body should be readable");
-    let payload: Value = serde_json::from_slice(&body).expect("payload should be valid json");
+    let payload: Value = response_json(resp).await;
     assert_eq!(payload["status"], "success");
     assert!(payload["data"]["sessions"].is_array());
 }
@@ -215,72 +160,33 @@ async fn test_get_llm_allows_auth_disabled_actor() {
     }
 }
 
-#[tokio::test]
-async fn test_lifecycle_gate_rejects_new_requests_when_quiescing() {
-    let lifecycle = Arc::new(ServerLifecycle::new());
-    lifecycle.store(ServerLifecycleState::Quiescing);
-    let config_store: Arc<dyn talos_config::ConfigStore> =
-        Arc::new(talos_config::InMemoryLlmConfigStore::new(Default::default()));
-    let state = test_state_with_gateway_event_store_config_and_lifecycle(
-        true,
-        Arc::new(RecordingAgentExecutionStore::default()),
-        test_config(),
-        lifecycle,
-        config_store,
-    )
+async fn quiescing_router() -> Router {
+    let state = build_test_state(TestStateConfig {
+        auth_disabled: true,
+        config_store: Some(Arc::new(InMemoryLlmConfigStore::new(Default::default()))),
+        ..Default::default()
+    })
     .await;
-    let app = Router::new()
-        .route("/v1/models", get(list_models_handler))
+    state.lifecycle.store(ServerLifecycleState::Quiescing);
+    HttpServer::product_routes()
         .with_state(state.clone())
         .layer(middleware::from_fn_with_state(
             state.clone(),
             lifecycle_gate_middleware,
         ))
-        .layer(middleware::from_fn_with_state(state, auth_middleware));
+        .layer(middleware::from_fn_with_state(state, auth_middleware))
+}
 
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .uri("/v1/models")
-                .body(Body::empty())
-                .expect("request should build"),
-        )
-        .await
-        .expect("request should succeed");
+#[tokio::test]
+async fn test_lifecycle_gate_rejects_new_requests_when_quiescing() {
+    let app = quiescing_router().await;
+    let resp = get_response(app, "/v1/models").await;
     assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
 }
 
 #[tokio::test]
 async fn test_lifecycle_gate_allows_health_when_quiescing() {
-    let lifecycle = Arc::new(ServerLifecycle::new());
-    lifecycle.store(ServerLifecycleState::Quiescing);
-    let config_store: Arc<dyn talos_config::ConfigStore> =
-        Arc::new(talos_config::InMemoryLlmConfigStore::new(Default::default()));
-    let state = test_state_with_gateway_event_store_config_and_lifecycle(
-        true,
-        Arc::new(RecordingAgentExecutionStore::default()),
-        test_config(),
-        lifecycle,
-        config_store,
-    )
-    .await;
-    let app = Router::new()
-        .route("/health", get(health_handler))
-        .with_state(state.clone())
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            lifecycle_gate_middleware,
-        ))
-        .layer(middleware::from_fn_with_state(state, auth_middleware));
-
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .uri("/health")
-                .body(Body::empty())
-                .expect("request should build"),
-        )
-        .await
-        .expect("request should succeed");
+    let app = quiescing_router().await;
+    let resp = get_response(app, "/health").await;
     assert_eq!(resp.status(), StatusCode::OK);
 }

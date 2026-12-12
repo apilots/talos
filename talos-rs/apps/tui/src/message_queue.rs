@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use talos_error::{ErrorCode, TalosError};
+use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_sdk::{
     AgentTurnRef, AgentUserContent, AgentUserInput, MessageQueue, MessageQueueAddRequest,
     MessageQueueDeleteRequest, MessageQueueListRequest, MessageQueueReorderRequest,
@@ -29,6 +29,10 @@ impl TuiApp {
         {
             return;
         }
+        // A pending Session load will supply the last rendered history cursor.
+        if self.pending_command_update.is_some() {
+            return;
+        }
         if self
             .message_queue_retry_at
             .is_some_and(|retry_at| retry_at > Instant::now())
@@ -40,8 +44,28 @@ impl TuiApp {
         };
 
         self.clear_message_queue_projection();
+        if self.session_history_expired {
+            // Never reset an acknowledged Turn while it is still being observed.
+            if self.in_flight {
+                return;
+            }
+            match client.get_session_history(&session_id).await {
+                Ok(history) => {
+                    self.reset_chat_surface();
+                    self.replay_history_snapshot(history);
+                    self.session_history_expired = false;
+                }
+                Err(error) => {
+                    self.handle_message_queue_disconnect(error);
+                    return;
+                }
+            }
+        }
+        let subscription = client
+            .subscribe_session_events(&session_id, self.session_event_cursor.clone())
+            .await;
         self.refresh_automation().await;
-        match client.subscribe_session_events(&session_id).await {
+        match subscription {
             Ok(subscription) => {
                 self.session_subscription = Some(subscription);
                 self.session_subscription_session_id = Some(session_id.clone());
@@ -68,16 +92,29 @@ impl TuiApp {
         if let Some(subscription) = self.session_subscription.as_mut() {
             loop {
                 match subscription.try_recv() {
-                    Ok(crate::client::SessionEvent::TurnChanged(seq)) => {
-                        subscription.turn_change_seq = subscription.turn_change_seq.max(seq);
+                    Ok(crate::client::SessionEvent::TurnChanged {
+                        terminal,
+                        event_id,
+                        event_seq,
+                    }) => {
+                        subscription.pending_cursor = Some((event_seq, event_id));
+                        if terminal {
+                            subscription.terminal_seq = subscription.terminal_seq.max(event_seq);
+                        }
+                        subscription.turn_change_seq = subscription.turn_change_seq.max(event_seq);
                     }
                     Ok(crate::client::SessionEvent::AutomationChanged(change)) => {
                         if self.session_id.as_deref() == Some(change.session_id.as_str()) {
                             automation_changed = true;
                         }
                     }
-                    Ok(crate::client::SessionEvent::Notice { event_seq, notice }) => {
-                        notices.push((event_seq, notice))
+                    Ok(crate::client::SessionEvent::Notice {
+                        event_id,
+                        event_seq,
+                        notice,
+                    }) => {
+                        subscription.pending_cursor = Some((event_seq, event_id));
+                        notices.push((event_seq, *notice))
                     }
                     Ok(crate::client::SessionEvent::QueueChanged(change)) => {
                         if self.session_subscription_session_id.as_deref()
@@ -116,6 +153,13 @@ impl TuiApp {
             }
         }
         self.reconcile_session_turn().await;
+        if let Some(subscription) = self.session_subscription.as_mut() {
+            if subscription.turn_change_seq <= subscription.rendered_event_seq {
+                if let Some((_, cursor)) = subscription.pending_cursor.take() {
+                    self.session_event_cursor = Some(cursor);
+                }
+            }
+        }
     }
 
     pub(crate) async fn enqueue_message(
@@ -445,12 +489,18 @@ impl TuiApp {
         {
             return;
         }
-        // The Turn stream may already have rendered this Session notification.
+        if self
+            .message_queue_retry_at
+            .is_some_and(|at| at > Instant::now())
+        {
+            return;
+        }
+        // Keep the notification pending across transient read or subscription failures.
         let unseen_turn = self
             .session_subscription
-            .as_mut()
+            .as_ref()
             .is_some_and(|subscription| {
-                std::mem::take(&mut subscription.turn_change_seq) > subscription.rendered_event_seq
+                subscription.turn_change_seq > subscription.rendered_event_seq
             });
         if !unseen_turn && !self.message_queue_turn_reconcile_pending {
             return;
@@ -460,42 +510,68 @@ impl TuiApp {
         else {
             return;
         };
-        let active_turn = match client.get_active_turn(&session_id).await {
-            Ok(active_turn) => active_turn,
-            Err(error) => {
-                self.message_queue_turn_reconcile_pending = false;
-                self.show_message_queue_error(&error);
-                return;
-            }
-        };
-        self.message_queue_turn_reconcile_pending = false;
-        if active_turn.is_some() {
-            self.connect_queued_turn_stream(&session_id).await;
-            return;
-        }
-        match client.get_session_history(&session_id).await {
-            Ok(history) => {
+        let result: TalosResult<()> = async {
+            let mut active = client.get_active_turn(&session_id).await?;
+            // A completed peer Turn can precede the active one in the same replay.
+            // Render it before the active stream advances the Session cursor.
+            let required_seq = self.session_subscription.as_ref().map_or(0, |s| {
+                if active.is_some() {
+                    s.terminal_seq
+                } else {
+                    s.turn_change_seq
+                }
+            });
+            if active.is_none()
+                || self
+                    .session_subscription
+                    .as_ref()
+                    .is_some_and(|s| required_seq > s.rendered_event_seq)
+            {
+                let history = client.get_session_history(&session_id).await?;
+                let through = history
+                    .data
+                    .last()
+                    .map_or(0, |turn| turn.completed_event_seq);
+                if required_seq > through {
+                    // A reset can remove the notified Turn between the event and the read.
+                    return Err(TalosError::new(
+                        ErrorCode::EventCursorExpired,
+                        "Session history changed during refresh",
+                    ));
+                }
+                // The active Turn may have completed while fetching the snapshot.
+                if active
+                    .as_ref()
+                    .is_some_and(|a| history.data.iter().any(|t| t.identity == a.identity))
+                {
+                    active = None;
+                }
                 self.reset_chat_surface();
                 let item_count = self.replay_history_snapshot(history);
+                if let Some(subscription) = self.session_subscription.as_mut() {
+                    subscription.rendered_event_seq = through;
+                    if subscription
+                        .pending_cursor
+                        .as_ref()
+                        .is_some_and(|(seq, _)| *seq <= through)
+                    {
+                        subscription.pending_cursor = None;
+                    }
+                }
                 self.push_right_event(format!(
                     "queue-driven turn history loaded: {item_count} items"
                 ));
             }
-            Err(error) => self.show_message_queue_error(&error),
-        }
-    }
-
-    async fn connect_queued_turn_stream(&mut self, session_id: &str) {
-        let Some(client) = self.gateway_client.clone() else {
-            return;
-        };
-        self.refresh_automation().await;
-        match client.reconnect_active_turn_stream(session_id, None).await {
-            Ok(receiver) => {
+            if let Some(active) = active {
+                self.refresh_automation().await;
+                let turn_id = active.identity.turn_id;
+                let receiver = client
+                    .observe_turn(&session_id, Some(turn_id.clone()), None)
+                    .await?;
                 self.abort_pending_stream_task();
                 self.pending_stream_connect = None;
                 self.pending_stream = Some(receiver);
-                self.active_stream_turn_id = None;
+                self.active_stream_turn_id = Some(turn_id);
                 self.last_stream_sequence = None;
                 self.last_stream_event_id = None;
                 self.context_compaction_stage = None;
@@ -504,7 +580,21 @@ impl TuiApp {
                 self.last_stream_event_at = Some(Instant::now());
                 self.push_right_event("queued turn stream connected".to_string());
             }
-            Err(error) => self.show_message_queue_error(&error),
+            Ok(())
+        }
+        .await;
+        match result {
+            Ok(()) => {
+                self.message_queue_turn_reconcile_pending = false;
+                self.message_queue_retry_at = None;
+            }
+            Err(error) if error.is_code(ErrorCode::EventCursorExpired) => {
+                self.handle_message_queue_disconnect(error)
+            }
+            Err(error) => {
+                self.message_queue_retry_at = Some(Instant::now() + QUEUE_SUBSCRIPTION_RETRY_DELAY);
+                self.show_message_queue_error(&error);
+            }
         }
     }
 
@@ -547,7 +637,11 @@ impl TuiApp {
         self.editing_queue_message_id = None;
     }
 
-    fn handle_message_queue_disconnect(&mut self, error: TalosError) {
+    pub(crate) fn handle_message_queue_disconnect(&mut self, error: TalosError) {
+        if error.is_code(ErrorCode::EventCursorExpired) {
+            self.session_event_cursor = None;
+            self.session_history_expired = true;
+        }
         self.clear_message_queue_projection();
         self.message_queue_retry_at = Some(Instant::now() + QUEUE_SUBSCRIPTION_RETRY_DELAY);
         self.push_right_event(format!(

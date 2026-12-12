@@ -3,88 +3,30 @@ use agent_pb as pb;
 
 /// Worker ingress reads the original typed request credential and validates
 /// it against the current registration lease before dispatch.
-pub fn auth(request: &pb::worker_rpc_call::Request) -> Option<&pb::NodeAuth> {
-    use pb::worker_rpc_call::Request as Call;
-    macro_rules! read { ($($variant:ident),+ $(,)?) => { match request { $(Call::$variant(value) => value.auth.as_ref(),)+ } }; }
-    read!(
-        ExecuteAutomation,
-        SetRegistrationAdmission,
-        ReadSessionEvents,
-        ReadExecutionPayload,
-        ReadSessionExecutionState,
-        ResolveAttachments,
-        SpawnSubagent,
-        SendSubagentMessage,
-        WaitSubagent,
-        InterruptSubagent,
-        FollowUpSubagent,
-        ListSubagents,
-        SaveToolImage,
-        CompleteMcpAuthentication,
-        StartMcpAuthentication,
-        ImportMcpServer,
-        UpdateMcpCredentials,
-        ReadMcpAuthentication,
-        Browser,
-        DesktopOpen,
-        ListMcpServers,
-        DisablePlugin,
-        EnablePlugin,
-        UninstallPlugin,
-        UpdatePlugin,
-        InstallPlugin,
-        PreparePluginChange,
-        CancelPluginChange,
-        ReadPlugin,
-        ListPlugins,
-        SearchPlugins,
-        RemovePluginSource,
-        RefreshPluginSource,
-        AddPluginSource,
-        ListPluginSources,
-        ReloadConfig,
-        DeleteConfig,
-        UpdateConfig,
-        GetConfig,
-        Start,
-        SubmitInput,
-        Interrupt,
-        CompactSession,
-        ClearSession,
-        ForkSessionHistory,
-        RetireSession,
-        CloseSession,
-        ReadWorkspaceMemory,
-        UpdateWorkspaceMemory,
-        FormDreamMemory,
-        GenerateSessionTitle,
-        Shutdown,
-        ListMemoryFiles,
-        ReadMemoryFile,
-        WriteMemoryFile,
-        SearchMemory,
-        GetMemory,
-        ListSkills,
-        RefreshSkills,
-        SuggestSkills,
-        ReadSkill,
-        ResolveSkills,
-        WorkspaceInfo,
-        ListModels,
-        ListAgentDefinitions,
-        ReadAgentDefinition,
-        CreateAgentDefinition,
-        UpdateAgentDefinition,
-        DeleteAgentDefinition,
-        PreviewResource,
-        GitCheckout,
-        WorktreeOperation,
-        ReadDirectory,
-        CreateDirectory,
-        ProjectStatus,
-        ValidateProjectDirectory,
-        ListWorkspaceDocs,
-        ReadWorkspaceDoc,
-        WriteWorkspaceDoc
-    )
+pub use crate::generated_pb_codecs::connection_auth as auth;
+
+/// Whether this call uses control-plane priority admission headroom on Connect streams.
+pub fn is_control_call(request: &pb::worker_rpc_call::Request) -> bool {
+    crate::generated_is_control_call(request)
+}
+
+/// The direct and reverse transports use the same deadline for a given operation.
+pub fn submit_request_timeout(request: &pb::TalosRequest) -> std::time::Duration {
+    use pb::plugin_command::Command::*;
+    let command = match &request.payload {
+        Some(pb::talos_request::Payload::Plugins(plugins)) => plugins.command.as_ref(),
+        _ => None,
+    };
+    std::time::Duration::from_secs(match command {
+        Some(PreparePluginChange(_)) => 600,
+        Some(InstallPlugin(_) | UpdatePlugin(_)) => 300,
+        Some(
+            AddPluginSource(_)
+            | RefreshPluginSource(_)
+            | SearchPlugins(_)
+            | StartMcpAuthentication(_)
+            | CompleteMcpAuthentication(_),
+        ) => 60,
+        _ => 10,
+    })
 }

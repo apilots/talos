@@ -39,17 +39,9 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
         definitions: vec![talos_config::WorkspaceDefinition::new("pc", "worker-files")],
     };
     config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
-        reasoning_replay: Default::default(),
-        reasoning_efforts: None,
-        request_parameters: Default::default(),
-        id: config.llm.model.clone(),
         name: "Worker model".into(),
         context_window: 32_768,
-        reasoning: false,
-        reasoning_effort: Default::default(),
-        speed: Default::default(),
-        input: Vec::new(),
-        cost: Default::default(),
+        ..talos_config::ProviderModelConfig::new(config.llm.model.clone())
     }];
     let skill_root = home.path().join("skills");
     std::fs::create_dir_all(skill_root.join("review")).unwrap();
@@ -94,11 +86,13 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
         .with_plugin_manager(plugins),
     );
     let adapter = agent_client::AgentHarnessRpcAdapter::new(
-        auth.node_id.clone(),
-        Arc::new(std::sync::RwLock::new(config)),
-        Vec::new(),
-    )
-    .with_environment(environment.clone());
+        talos_agent::WorkerExecution::new(
+            auth.node_id.clone(),
+            Arc::new(std::sync::RwLock::new(config)),
+            Vec::new(),
+        )
+        .with_environment(environment.clone()),
+    );
     adapter
         .install_registration(
             registration,
@@ -120,6 +114,7 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
     let stop = CancellationToken::new();
     let worker_auth = auth.clone();
     let worker_adapter = adapter.clone();
+    let test_adapter = adapter.clone();
     let worker_stop = stop.clone();
     let worker = tokio::spawn(async move {
         node.run_execution_connection(worker_auth, worker_adapter, worker_stop, None)
@@ -176,16 +171,14 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
                 certificate.signing_key.serialize_pem(),
             )))
             .unwrap()
-            .add_service(
-                pb::worker_environment_rpc_server::WorkerEnvironmentRpcServer::new(adapter),
-            )
+            .add_service(pb::talos_server_service_server::TalosServerServiceServer::new(adapter))
             .serve_with_incoming_shutdown(incoming, stopped.cancelled_owned())
             .await
             .unwrap();
     });
     let direct = agent_client::AgentEnvironmentClient::connect(
         &format!("https://{address}"),
-        agent_client::AgentTlsTrust::Certificate(pem.into_bytes()),
+        agent_client::AgentTlsTrust::Certificate(pem.clone().into_bytes()),
         auth.clone(),
     )
     .await
@@ -280,6 +273,7 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
             .unwrap()
     );
     verify_memory_and_skills(&context, [&*environment, &direct, &*outbound]).await;
+    verify_plugin_reads(&context, &*environment, [&direct, &*outbound]).await;
     let catalog = environment.list_models(context.clone()).await.unwrap();
     assert_eq!(direct.list_models(context.clone()).await.unwrap(), catalog);
     assert_eq!(
@@ -396,13 +390,104 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
         .is_code(ErrorCode::PermissionDenied));
     let saved_missing = WorkerEnvironmentContext {
         workspace_id: Some("removed".into()),
-        ..context
+        ..context.clone()
     };
     assert!(outbound
         .workspace_info(saved_missing)
         .await
         .unwrap_err()
         .is_code(ErrorCode::InvalidRequest));
+
+    // Direct and Connect must preserve authentication and command errors in TalosResponse.
+    let bad_direct = agent_client::AgentEnvironmentClient::connect(
+        &format!("https://{address}"),
+        agent_client::AgentTlsTrust::Certificate(pem.into_bytes()),
+        NodeAuth {
+            node_id: auth.node_id.clone(),
+            token: "wrong-lease-token".into(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(bad_direct
+        .workspace_info(context.clone())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Unauthenticated));
+    assert!(bad_direct
+        .list_skills(context.clone(), Default::default())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Unauthenticated));
+    assert!(bad_direct
+        .list_plugin_sources(
+            context.clone(),
+            talos_types::PluginSourceListRequest { node_id: None }
+        )
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Unauthenticated));
+    {
+        use futures_util::StreamExt;
+        use pb::talos_request::Payload;
+        let bad_lease = [
+            Payload::Skill(pb::SkillCommand {
+                command: Some(pb::skill_command::Command::List(Default::default())),
+            }),
+            Payload::Plugins(pb::PluginCommand {
+                command: Some(pb::plugin_command::Command::ListPluginSources(
+                    Box::default(),
+                )),
+            }),
+            Payload::Environment(pb::EnvironmentCommand {
+                command: Some(pb::environment_command::Command::WorkspaceInfo(
+                    Box::default(),
+                )),
+            }),
+        ];
+        let missing_command = [
+            Payload::Skill(Default::default()),
+            Payload::Environment(Default::default()),
+            Payload::Config(Default::default()),
+            Payload::Memory(Default::default()),
+            Payload::Desktop(Default::default()),
+        ];
+        for (payload, token, expected) in bad_lease
+            .into_iter()
+            .map(|payload| (payload, "wrong-lease-token", ErrorCode::Unauthenticated))
+            .chain(
+                missing_command
+                    .into_iter()
+                    .map(|payload| (payload, auth.token.as_str(), ErrorCode::InvalidRequest)),
+            )
+        {
+            let bad_connect_call =
+                pb::worker_rpc_call::Request::Talos(Box::new(pb::TalosRequest {
+                    header: Some(pb::RequestHeader {
+                        auth: Some(pb::NodeAuth {
+                            node_id: auth.node_id.clone(),
+                            token: token.into(),
+                        }),
+                        environment: Some(context.clone()),
+                    }),
+                    payload: Some(payload),
+                }));
+            let mut connect_replies = test_adapter
+                .dispatch_connect(Box::pin(futures_util::stream::iter([Ok(bad_connect_call)])))
+                .await
+                .unwrap();
+            let reply = connect_replies.next().await.unwrap().unwrap();
+            let pb::worker_rpc_result::Response::Talos(response) = reply else {
+                panic!("expected TalosResponse over Connect");
+            };
+            let Some(pb::talos_response::Result::Failure(failure)) = response.result else {
+                panic!("expected Failure inside TalosResponse");
+            };
+            assert!(error_pb::decode_failure(*failure)
+                .unwrap()
+                .is_code(expected));
+        }
+    }
     direct_stop.cancel();
     server.await.unwrap();
     stop.cancel();
@@ -414,6 +499,74 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
         .worker_environment(&auth.node_id, "user-1")
         .await
         .is_err());
+}
+
+async fn verify_plugin_reads(
+    context: &WorkerEnvironmentContext,
+    embedded: &dyn WorkerEnvironment,
+    remotes: [&dyn WorkerEnvironment; 2],
+) {
+    use talos_types::{PluginId, PluginListRequest, PluginReadRequest, PluginSourceListRequest};
+
+    let list = PluginListRequest {
+        node_id: None,
+        kind: None,
+        status: None,
+        source_id: None,
+        include_disabled: true,
+    };
+    let sources = PluginSourceListRequest { node_id: None };
+    let expected = embedded
+        .list_plugins(context.clone(), list.clone())
+        .await
+        .unwrap();
+    let expected_sources = embedded
+        .list_plugin_sources(context.clone(), sources.clone())
+        .await
+        .unwrap();
+    let missing = PluginReadRequest {
+        node_id: None,
+        plugin_id: PluginId("missing".into()),
+    };
+    let expected_error = embedded
+        .read_plugin(context.clone(), missing.clone())
+        .await
+        .unwrap_err();
+    let cancelled = agent_protocol::WorkerPluginPrepared {
+        preparation_id: "missing-preparation".into(),
+    };
+    let expected_cancel = embedded
+        .cancel_plugin_change(context.clone(), cancelled.clone())
+        .await
+        .map_err(|error| error.error_code());
+    for remote in remotes {
+        assert_eq!(
+            remote
+                .list_plugins(context.clone(), list.clone())
+                .await
+                .unwrap(),
+            expected
+        );
+        assert_eq!(
+            remote
+                .list_plugin_sources(context.clone(), sources.clone())
+                .await
+                .unwrap(),
+            expected_sources
+        );
+        assert_eq!(
+            remote
+                .cancel_plugin_change(context.clone(), cancelled.clone())
+                .await
+                .map_err(|error| error.error_code()),
+            expected_cancel,
+        );
+        let error = remote
+            .read_plugin(context.clone(), missing.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(error.error_code(), expected_error.error_code());
+    }
 }
 
 /// A versioned write updates the existing index; every transport observes that
@@ -589,5 +742,16 @@ async fn verify_memory_and_skills(
                 .collect::<Vec<_>>()
         );
         assert!(resolved.warnings.is_empty());
+        assert!(port
+            .read_skill(
+                context.clone(),
+                SkillsReadRequest {
+                    node_id: None,
+                    selector: SkillSelector::by_name("missing-skill"),
+                },
+            )
+            .await
+            .unwrap_err()
+            .is_code(ErrorCode::ResourceNotFound));
     }
 }

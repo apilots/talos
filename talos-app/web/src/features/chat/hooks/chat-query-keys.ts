@@ -1,3 +1,4 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { sessionDetailKey } from "@/shared/api/product-queries";
 import { sessionRouteComputer } from "@/shared/api/session-route";
 import { useAppStore } from "@/shared/store/app-store";
@@ -21,4 +22,11 @@ export function useConnectionKey() {
   return useAppStore((state) =>
     connectionScope(state.connection),
   );
+}
+
+export function invalidateSessionsQueries(queryClient: QueryClient) {
+  return queryClient.invalidateQueries({
+    queryKey: chatKeys.all,
+    predicate: (query) => query.queryKey.includes("sessions"),
+  });
 }

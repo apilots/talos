@@ -157,7 +157,7 @@ impl NodeToolImageRpc {
                     "Tool image Store returned an invalid result count",
                 ));
             }
-            resources_pb::encode_tool_file(files.remove(0))
+            gen::encode_tool_file_info(files.remove(0))
         }
         .await;
         Ok(Response::new(pb::SaveToolImageResponse {

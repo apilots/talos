@@ -67,11 +67,10 @@ impl SubagentService {
                 };
                 let started = self.timeline.turn_started_at(&turn.identity).await?;
                 (status, started.unwrap_or(turn.updated_at))
-            } else if let Some(event) = self.timeline.get_latest_terminal_event(&record.id).await? {
-                let Some(event) = event.event.agent_event() else {
-                    continue;
-                };
-                let status = match &event.payload {
+            } else if let Some(terminal) =
+                self.timeline.get_latest_terminal_event(&record.id).await?
+            {
+                let status = match terminal.event.payload {
                     AgentEventPayload::TurnCompleted(_) => Status::Completed,
                     AgentEventPayload::TurnFailed(failure)
                         if failure.error.code == ErrorCode::Cancelled =>
@@ -81,7 +80,7 @@ impl SubagentService {
                     AgentEventPayload::TurnFailed(_) => Status::Failed,
                     _ => continue,
                 };
-                (status, event.occurred_at)
+                (status, terminal.event.occurred_at)
             } else {
                 // A new session may exist briefly before initial turn admission.
                 continue;

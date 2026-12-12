@@ -16,17 +16,29 @@ pub enum TalosMessageRole {
     System,
 }
 
+/// Source identity shared by the bounded history view and its consumers.
+/// Prompt rendering uses only the content of each entry.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct SessionPromptSummary {
+pub struct SessionPromptEntryHeader {
     pub id: String,
-    pub content: String,
+    pub turn_id: String,
+    pub completed_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SessionPromptMessage {
-    pub id: String,
+    pub header: SessionPromptEntryHeader,
     pub role: TalosMessageRole,
     pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SessionToolResultContext {
+    pub header: SessionPromptEntryHeader,
+    pub tool_name: String,
+    pub content: String,
+    pub is_error: bool,
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -39,6 +51,8 @@ pub enum SessionToolExchangeOutcome {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SessionToolExchangeContext {
+    pub header: SessionPromptEntryHeader,
+    pub call_id: String,
     pub tool_name: String,
     pub arguments_preview: String,
     pub outcome: SessionToolExchangeOutcome,
@@ -47,11 +61,11 @@ pub struct SessionToolExchangeContext {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct SessionToolResultContext {
-    pub tool_name: String,
+pub struct SessionPromptSummary {
+    pub id: String,
+    pub covers_until_seq: u64,
+    pub source_turn_count: usize,
     pub content: String,
-    pub is_error: bool,
-    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -68,14 +82,7 @@ pub struct CompactPromptCursor {
     pub covers_until_seq: u64,
 }
 
-/// Prompt build phase.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum PromptPhase {
-    Planning,
-    #[default]
-    Execution,
-}
+pub use talos_types::tool_prompt::ToolSelectionPhase as PromptPhase;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]

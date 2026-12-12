@@ -9,19 +9,14 @@ async fn fixture() -> (
     Arc<talos_store::execution::WorkerExecutionStore>,
 ) {
     let (service, store, journal) = test_application_with_worker(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
+        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
-            &actor,
-            create_session_params("trajectory-session", request_source(), None),
-        )
+        .create_http_session(&actor, "trajectory-session")
         .await
         .unwrap();
     let id = AgentTurnRef::new("trajectory-session", "turn");

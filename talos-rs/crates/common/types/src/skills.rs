@@ -15,6 +15,37 @@ pub enum SkillScope {
     System,
 }
 
+pub use agent_pb::SkillMetadata;
+
+pub trait SkillScopeExt {
+    fn priority(self) -> u8;
+    fn source_hint(self) -> &'static str;
+}
+
+impl SkillScopeExt for SkillScope {
+    fn priority(self) -> u8 {
+        SkillScope::priority(self)
+    }
+
+    fn source_hint(self) -> &'static str {
+        SkillScope::source_hint(self)
+    }
+}
+
+pub trait SkillMetadataExt {
+    fn is_empty(&self) -> bool;
+}
+
+impl SkillMetadataExt for SkillMetadata {
+    fn is_empty(&self) -> bool {
+        self.display_name.is_none()
+            && self.icon.is_none()
+            && self.author.is_none()
+            && self.version.is_none()
+            && self.argument_hint.is_none()
+    }
+}
+
 impl SkillScope {
     pub fn priority(self) -> u8 {
         match self {
@@ -123,30 +154,6 @@ pub struct SkillSource {
     #[serde(default)]
     pub source_install: Option<String>,
     pub read_only: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
-pub struct SkillMetadata {
-    #[serde(default)]
-    pub display_name: Option<String>,
-    #[serde(default)]
-    pub icon: Option<String>,
-    #[serde(default)]
-    pub author: Option<String>,
-    #[serde(default)]
-    pub version: Option<String>,
-    #[serde(default)]
-    pub argument_hint: Option<String>,
-}
-
-impl SkillMetadata {
-    pub fn is_empty(&self) -> bool {
-        self.display_name.is_none()
-            && self.icon.is_none()
-            && self.author.is_none()
-            && self.version.is_none()
-            && self.argument_hint.is_none()
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
@@ -423,4 +430,62 @@ impl SkillState {
 
 fn default_state_version() -> u32 {
     1
+}
+
+pub trait SkillProvider: Send + Sync {
+    fn prompt_context(&self, request: SkillPromptRequest)
+        -> crate::TalosResult<SkillPromptContext>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillPromptRequest {
+    pub text: String,
+    #[serde(default)]
+    pub selected: Vec<SkillSelector>,
+    pub budget: SkillPromptBudget,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillPromptBudget {
+    pub max_available_summary_bytes: usize,
+    pub max_skill_md_bytes: usize,
+}
+
+impl Default for SkillPromptBudget {
+    fn default() -> Self {
+        Self {
+            max_available_summary_bytes: 8 * 1024,
+            max_skill_md_bytes: 64 * 1024,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SkillPromptContext {
+    pub available_summary: String,
+    pub injections: Vec<SkillPromptInjection>,
+    pub warnings: Vec<SkillPromptWarning>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SkillPromptInjection {
+    pub name: String,
+    pub root: PathBuf,
+    pub path: PathBuf,
+    pub contents: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillPromptWarning {
+    pub code: SkillWarningCode,
+    pub message: String,
+}
+
+impl From<SkillWarning> for SkillPromptWarning {
+    fn from(warning: SkillWarning) -> Self {
+        Self {
+            code: warning.code,
+            message: warning.message,
+        }
+    }
 }

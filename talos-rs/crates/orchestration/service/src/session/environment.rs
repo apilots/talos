@@ -1,7 +1,6 @@
 //! Resolve execution inputs from the pinned Worker, including embedded execution.
 use super::*;
 use agent_protocol::{AgentSessionContext, WorkerEnvironment, WorkerEnvironmentContext};
-use talos_config::EffectiveWorkspace;
 use talos_types::{ModelInfo, ModelSelection, SessionKind};
 
 impl SessionService {
@@ -52,23 +51,9 @@ impl SessionService {
             .await?
             .list_models(Self::environment_context(user_id, None))
             .await?;
-        let model = catalog
-            .models
-            .into_iter()
-            .find(|model| {
-                model.provider == selection.model_ref.provider
-                    && model.model.id == selection.model_ref.id
-            })
-            .ok_or_else(|| {
-                TalosError::localized(talos_error::ErrorLocalization::ModelNotConfigured {
-                    provider: selection.model_ref.provider.clone(),
-                    model: selection.model_ref.id.clone(),
-                })
-            })?;
-        selection.resolve_reasoning(&model)?;
-        Ok(model)
+        selection.resolve_in_catalog(catalog.models)
     }
-    /// Resolve only the saved Workspace ID. Never rebind to a changed Worker default.
+    /// Forward saved IDs only. History may outlive the Agent and its Workspace.
     pub(crate) async fn build_agent_session_context(
         &self,
         record: &SessionRecord,
@@ -81,24 +66,14 @@ impl SessionService {
             .get_workspace_user_id(&record.id)
             .await?
             .unwrap_or_else(|| record.user_id.clone());
-        let workspace = self
-            .worker_environment(&record.execution_node_id, &record.user_id)
-            .await?
-            .workspace_info(Self::environment_context(
-                &namespace,
-                Some(record.workspace_id.clone()),
-            ))
+        self.authorize_worker(&record.execution_node_id, &record.user_id)
             .await?;
-        Ok(AgentSessionContext {
-            definition: None,
-            agent_id: record.agent_id.clone(),
-            session_id: record.id.clone(),
-            workspace: EffectiveWorkspace {
-                workspace_id: workspace.workspace_id,
-                user_id: namespace,
-                root: workspace.user_workspace_dir.into(),
-            },
-        })
+        Ok(AgentSessionContext::from_saved_ids(
+            record.agent_id.clone(),
+            record.id.clone(),
+            record.workspace_id.clone(),
+            namespace,
+        ))
     }
     pub(super) async fn normalize_current_directory(
         &self,

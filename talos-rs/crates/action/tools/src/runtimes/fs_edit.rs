@@ -38,37 +38,13 @@ pub fn requested_file_system_access(
     request: &EditFileRequest,
     context: &ToolContext,
 ) -> TalosResult<Vec<RequestedFileSystemAccess>> {
-    let raw_path = request
-        .path
-        .as_deref()
-        .or(request.file_path.as_deref())
-        .ok_or_else(|| {
-            TalosError::new(talos_error::ErrorCode::InvalidRequest, "path is required")
-        })?;
+    let raw_path = request.required_path(talos_error::ErrorCode::InvalidRequest)?;
     let path = normalize_existing_tool_path(&resolve_tool_path(raw_path, context)?)?;
-    Ok(vec![RequestedFileSystemAccess::new(
-        FileSystemOperation::Write,
-        vec![path],
-    )
-    .map_err(|error| {
-        TalosError::new(
-            talos_error::ErrorCode::ToolExecutionFailed,
-            error.to_string(),
-        )
-    })?])
+    crate::runtimes::requested_fs_access(FileSystemOperation::Write, path, "")
 }
 
 pub async fn run(request: &EditFileRequest, context: &ToolContext) -> TalosResult<EditFileResult> {
-    let raw_path = request
-        .path
-        .as_deref()
-        .or(request.file_path.as_deref())
-        .ok_or_else(|| {
-            TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                "path is required".to_string(),
-            )
-        })?;
+    let raw_path = request.required_path(talos_error::ErrorCode::ToolExecutionFailed)?;
     let old_string = request
         .find
         .as_deref()

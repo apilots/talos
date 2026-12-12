@@ -3,19 +3,14 @@ use super::*;
 #[tokio::test]
 async fn interrupt_requires_the_current_turn_and_pauses_until_explicit_queue_start() {
     let (service, store, _journal) = test_application_with_worker(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
+        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
-            &actor,
-            create_session_params("session-interrupt-queue", request_source(), None),
-        )
+        .create_http_session(&actor, "session-interrupt-queue")
         .await
         .expect("session should be created");
     let started = service
@@ -94,19 +89,14 @@ async fn interrupting_a_waiting_action_commits_one_canonical_terminal_fact() {
     };
 
     let (service, store, journal) = test_application_with_worker(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::ExecutionFailed,
-        }),
+        TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
-            &actor,
-            create_session_params("session-waiting-cancel", request_source(), None),
-        )
+        .create_http_session(&actor, "session-waiting-cancel")
         .await
         .unwrap();
     let identity = talos_agent_api::AgentTurnRef::new("session-waiting-cancel", "turn-waiting");
@@ -200,9 +190,17 @@ async fn interrupting_a_waiting_action_commits_one_canonical_terminal_fact() {
         .await
         .unwrap()
         .is_none());
+    assert!(
+        store
+            .pending_worker_settlements(&identity.session_id)
+            .await
+            .unwrap()
+            .is_empty(),
+        "interrupt must consume the durable settlement without a later reconciliation"
+    );
     let events = store.list_agent_turn_events(&identity, 32).await.unwrap();
     assert!(matches!(
-        events.last().map(|event| &event.payload),
+        events.last().map(|record| &record.event.payload),
         Some(talos_agent_api::AgentEventPayload::TurnFailed(failed))
             if failed.error.code == talos_error::ErrorCode::Cancelled
     ));

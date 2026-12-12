@@ -1,5 +1,4 @@
 //! One bounded desktop relay for authenticated RPC and trusted in-process ingress.
-use agent_client::DesktopReservation;
 use agent_protocol::desktop_pb;
 use sha2::{Digest, Sha256};
 use std::{
@@ -13,7 +12,7 @@ use std::{
 };
 use talos_browser::DesktopTransport;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_types::{BrowserInputMode, DesktopStreamBinding, WorkerDesktopOpen};
+use talos_types::{BrowserInputMode, DesktopReservation, DesktopStreamBinding, WorkerDesktopOpen};
 use tokio::{
     sync::{mpsc, Mutex},
     time::timeout,

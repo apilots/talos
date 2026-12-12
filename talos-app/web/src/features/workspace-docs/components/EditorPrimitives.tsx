@@ -2,6 +2,7 @@ import { cn } from "@/shared/lib/cn";
 import { selectionClasses } from "@/shared/ui/controlStyles";
 import { useTranslation } from "react-i18next";
 
+import { Textarea } from "@/shared/ui/Input";
 import { MarkdownRenderer } from "@/widgets/message-list/MarkdownRenderer";
 
 export type EditorMode = "preview" | "edit";
@@ -52,5 +53,42 @@ export function MarkdownPreview({ text, emptyText, className }: { text: string; 
         <div className="text-sm text-muted">{emptyText}</div>
       )}
     </div>
+  );
+}
+
+export function AgentWorkspaceDocumentBody({
+  canEdit,
+  editorMode,
+  draft,
+  previewText,
+  emptyPreviewText,
+  saveError,
+  onChangeDraft,
+}: {
+  canEdit: boolean;
+  editorMode: EditorMode;
+  draft: string;
+  previewText: string;
+  emptyPreviewText: string;
+  saveError: string | null | undefined;
+  onChangeDraft: (next: string) => void;
+}) {
+  return (
+    <>
+      {editorMode === "edit" && canEdit ? (
+        <Textarea
+          className="mt-4 min-h-[440px] rounded-[var(--radius-panel)] border-border/70 bg-surface/[0.72] font-mono text-sm leading-6 shadow-none"
+          onChange={(event) => onChangeDraft(event.target.value)}
+          value={draft}
+        />
+      ) : (
+        <MarkdownPreview emptyText={emptyPreviewText} text={previewText} />
+      )}
+      {saveError ? (
+        <div className="mt-3 rounded-[var(--radius-control)] border border-danger/20 bg-danger/5 px-3 py-2 text-sm text-danger">
+          {saveError}
+        </div>
+      ) : null}
+    </>
   );
 }

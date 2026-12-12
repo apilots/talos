@@ -17,6 +17,13 @@ use talos_memory::{
 #[path = "workspace_scope_tests.rs"]
 mod workspace_scope_tests;
 
+async fn test_memory_env() -> (tempfile::TempDir, MemoryStore, MemoryScope) {
+    let workspace = tempfile::tempdir().expect("workspace");
+    let store = test_store(workspace.path()).await;
+    let scope = memory_scope(workspace.path(), "user-1");
+    (workspace, store, scope)
+}
+
 async fn test_store(root: &std::path::Path) -> MemoryStore {
     let database = root.join("memory-index.sqlite");
     MemoryStore::open(&database).await.expect("memory store")
@@ -42,6 +49,15 @@ fn write_memory_file(root: &std::path::Path, date: &str, content: &str) {
     let memory_dir = root.join("memory");
     fs::create_dir_all(&memory_dir).expect("memory directory");
     fs::write(memory_dir.join(format!("{date}.md")), content).expect("memory file");
+}
+
+async fn write_current_batch(
+    store: &MemoryStore,
+    scope: &MemoryScope,
+    batch: &MemoryWriteBatch,
+) -> talos_error::TalosResult<()> {
+    let request = dream_write_request(&scope.workspace_root, batch);
+    store.write_batch(scope, "memory", UTC, &request).await
 }
 
 fn dream_write_request(
@@ -189,6 +205,20 @@ async fn rebuild_rejects_source_sequences_outside_sqlite_integer_bounds() {
     assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
 }
 
+fn search_query(text: &str) -> MemorySearchQuery {
+    search_query_limit(text, 6)
+}
+
+fn search_query_limit(text: &str, limit: u32) -> MemorySearchQuery {
+    MemorySearchQuery {
+        text: text.to_string(),
+        limit,
+        kinds: None,
+        since_at: None,
+        until_at: None,
+    }
+}
+
 fn memory_batch(
     session_id: &str,
     occurred_at: i64,
@@ -255,13 +285,7 @@ async fn rebuild_search_and_get_use_markdown_as_source() {
     let first = store
         .search(
             &memory_scope(workspace.path(), "user-1"),
-            &MemorySearchQuery {
-                text: "concise architecture".to_string(),
-                limit: 6,
-                kinds: None,
-                since_at: None,
-                until_at: None,
-            },
+            &search_query("concise architecture"),
         )
         .await
         .expect("search");
@@ -284,13 +308,7 @@ async fn rebuild_search_and_get_use_markdown_as_source() {
         .rebuild_scope(&memory_scope(workspace.path(), "user-1"), "memory", UTC)
         .await
         .expect("repeat rebuild");
-    let rebuild_query = MemorySearchQuery {
-        text: "SQLite".to_string(),
-        limit: 6,
-        kinds: None,
-        since_at: None,
-        until_at: None,
-    };
+    let rebuild_query = search_query("SQLite");
     let rebuilt_id = store
         .search(&memory_scope(workspace.path(), "user-1"), &rebuild_query)
         .await
@@ -301,13 +319,7 @@ async fn rebuild_search_and_get_use_markdown_as_source() {
     let untimed = store
         .search(
             &memory_scope(workspace.path(), "user-1"),
-            &MemorySearchQuery {
-                text: "Midnight default".to_string(),
-                limit: 6,
-                kinds: None,
-                since_at: None,
-                until_at: None,
-            },
+            &search_query("Midnight default"),
         )
         .await
         .expect("user-authored search");
@@ -500,21 +512,20 @@ async fn rebuild_replaces_changed_sources_and_isolates_workspace_user_root_scope
         .await
         .expect("changed rebuild");
 
-    let search = |text: &str| MemorySearchQuery {
-        text: text.to_string(),
-        limit: 6,
-        kinds: None,
-        since_at: None,
-        until_at: None,
-    };
     assert!(store
-        .search(&memory_scope(workspace.path(), "user-1"), &search("alpha"))
+        .search(
+            &memory_scope(workspace.path(), "user-1"),
+            &search_query("alpha")
+        )
         .await
         .expect("removed source search")
         .is_empty());
     assert_eq!(
         store
-            .search(&memory_scope(workspace.path(), "user-1"), &search("beta"))
+            .search(
+                &memory_scope(workspace.path(), "user-1"),
+                &search_query("beta")
+            )
             .await
             .expect("changed source search")
             .len(),
@@ -522,7 +533,7 @@ async fn rebuild_replaces_changed_sources_and_isolates_workspace_user_root_scope
     );
     assert_eq!(
         store
-            .search(&other_workspace_id_scope, &search("alpha"))
+            .search(&other_workspace_id_scope, &search_query("alpha"))
             .await
             .expect("other workspace id search")
             .len(),
@@ -530,7 +541,7 @@ async fn rebuild_replaces_changed_sources_and_isolates_workspace_user_root_scope
     );
     assert_eq!(
         store
-            .search(&other_root_scope, &search("gamma"))
+            .search(&other_root_scope, &search_query("gamma"))
             .await
             .expect("other workspace search")
             .len(),
@@ -543,13 +554,19 @@ async fn rebuild_replaces_changed_sources_and_isolates_workspace_user_root_scope
         .await
         .expect("deleted source rebuild");
     assert!(store
-        .search(&memory_scope(workspace.path(), "user-1"), &search("beta"))
+        .search(
+            &memory_scope(workspace.path(), "user-1"),
+            &search_query("beta")
+        )
         .await
         .expect("deleted source search")
         .is_empty());
     assert_eq!(
         store
-            .search(&memory_scope(workspace.path(), "user-2"), &search("alpha"))
+            .search(
+                &memory_scope(workspace.path(), "user-2"),
+                &search_query("alpha")
+            )
             .await
             .expect("other user search")
             .len(),
@@ -559,9 +576,7 @@ async fn rebuild_replaces_changed_sources_and_isolates_workspace_user_root_scope
 
 #[tokio::test]
 async fn write_batch_is_idempotent_and_immediately_searchable() {
-    let workspace = tempfile::tempdir().expect("workspace");
-    let store = test_store(workspace.path()).await;
-    let scope = memory_scope(workspace.path(), "user-1");
+    let (workspace, store, scope) = test_memory_env().await;
     assert!(store
         .list_scope_dates(&scope, "memory", UTC)
         .await
@@ -597,27 +612,12 @@ async fn write_batch_is_idempotent_and_immediately_searchable() {
         .or_else(|| retry_write.err())
         .expect("stale write");
     assert!(conflict.is_code(talos_error::ErrorCode::Conflict));
-    store
-        .write_batch(
-            &memory_scope(workspace.path(), "user-1"),
-            "memory",
-            UTC,
-            &dream_write_request(workspace.path(), &batch),
-        )
+    write_current_batch(&store, &scope, &batch)
         .await
         .expect("fresh idempotent retry");
 
     let results = store
-        .search(
-            &memory_scope(workspace.path(), "user-1"),
-            &MemorySearchQuery {
-                text: "concise architecture".to_string(),
-                limit: 6,
-                kinds: None,
-                since_at: None,
-                until_at: None,
-            },
-        )
+        .search(&scope, &search_query("concise architecture"))
         .await
         .expect("search written memory");
     assert_eq!(results.len(), 1);
@@ -652,43 +652,19 @@ async fn write_batch_is_idempotent_and_immediately_searchable() {
     let recovered_store = test_store(workspace.path()).await;
     let mut regenerated_batch = batch.clone();
     regenerated_batch.candidates[0].body = "A different regenerated memory.".to_string();
-    recovered_store
-        .write_batch(
-            &memory_scope(workspace.path(), "user-1"),
-            "memory",
-            UTC,
-            &dream_write_request(workspace.path(), &regenerated_batch),
-        )
+    write_current_batch(&recovered_store, &scope, &regenerated_batch)
         .await
         .expect("retry uses canonical Markdown after the index sync fails");
     assert_eq!(
         recovered_store
-            .search(
-                &memory_scope(workspace.path(), "user-1"),
-                &MemorySearchQuery {
-                    text: "concise architecture".to_string(),
-                    limit: 6,
-                    kinds: None,
-                    since_at: None,
-                    until_at: None,
-                },
-            )
+            .search(&scope, &search_query("concise architecture"),)
             .await
             .expect("search recovered memory")
             .len(),
         1
     );
     assert!(recovered_store
-        .search(
-            &memory_scope(workspace.path(), "user-1"),
-            &MemorySearchQuery {
-                text: "different regenerated".to_string(),
-                limit: 6,
-                kinds: None,
-                since_at: None,
-                until_at: None,
-            },
-        )
+        .search(&scope, &search_query("different regenerated"),)
         .await
         .expect("search regenerated memory")
         .is_empty());
@@ -696,8 +672,7 @@ async fn write_batch_is_idempotent_and_immediately_searchable() {
 
 #[tokio::test]
 async fn write_batch_with_empty_retry_recovers_committed_markdown() {
-    let workspace = tempfile::tempdir().expect("workspace");
-    let store = test_store(workspace.path()).await;
+    let (workspace, store, scope) = test_memory_env().await;
     let batch = memory_batch(
         "session-1",
         1_784_251_800,
@@ -705,13 +680,7 @@ async fn write_batch_with_empty_retry_recovers_committed_markdown() {
         18,
         "Canonical memory survives index failure.",
     );
-    store
-        .write_batch(
-            &memory_scope(workspace.path(), "user-1"),
-            "memory",
-            UTC,
-            &dream_write_request(workspace.path(), &batch),
-        )
+    write_current_batch(&store, &scope, &batch)
         .await
         .expect("write canonical Markdown");
 
@@ -720,28 +689,13 @@ async fn write_batch_with_empty_retry_recovers_committed_markdown() {
     let recovered_store = test_store(workspace.path()).await;
     let mut empty_retry = batch;
     empty_retry.candidates.clear();
-    recovered_store
-        .write_batch(
-            &memory_scope(workspace.path(), "user-1"),
-            "memory",
-            UTC,
-            &dream_write_request(workspace.path(), &empty_retry),
-        )
+    write_current_batch(&recovered_store, &scope, &empty_retry)
         .await
         .expect("empty retry syncs canonical Markdown");
 
     assert_eq!(
         recovered_store
-            .search(
-                &memory_scope(workspace.path(), "user-1"),
-                &MemorySearchQuery {
-                    text: "survives index failure".to_string(),
-                    limit: 6,
-                    kinds: None,
-                    since_at: None,
-                    until_at: None,
-                },
-            )
+            .search(&scope, &search_query("survives index failure"),)
             .await
             .expect("search recovered memory")
             .len(),
@@ -751,29 +705,16 @@ async fn write_batch_with_empty_retry_recovers_committed_markdown() {
 
 #[tokio::test]
 async fn write_batch_rejects_partial_range_overlap_before_changing_markdown() {
-    let workspace = tempfile::tempdir().expect("workspace");
-    let store = test_store(workspace.path()).await;
+    let (workspace, store, scope) = test_memory_env().await;
     let first = memory_batch("session-1", 1_784_251_800, 10, 20, "First range.");
-    store
-        .write_batch(
-            &memory_scope(workspace.path(), "user-1"),
-            "memory",
-            UTC,
-            &dream_write_request(workspace.path(), &first),
-        )
+    write_current_batch(&store, &scope, &first)
         .await
         .expect("write first range");
     let path = workspace.path().join("memory/2026-07-17.md");
     let original = fs::read_to_string(&path).expect("read first range");
     let overlapping = memory_batch("session-1", 1_784_251_800, 20, 30, "Overlapping range.");
 
-    let error = store
-        .write_batch(
-            &memory_scope(workspace.path(), "user-1"),
-            "memory",
-            UTC,
-            &dream_write_request(workspace.path(), &overlapping),
-        )
+    let error = write_current_batch(&store, &scope, &overlapping)
         .await
         .expect_err("partial overlap must fail");
 
@@ -786,14 +727,12 @@ async fn write_batch_rejects_partial_range_overlap_before_changing_markdown() {
 
 #[tokio::test]
 async fn concurrent_cross_date_writes_preserve_scope_uniqueness() {
-    let workspace = tempfile::tempdir().expect("workspace");
-    let store = test_store(workspace.path()).await;
+    let (workspace, store, scope) = test_memory_env().await;
     let first = memory_batch("session-1", 1_784_251_800, 10, 20, "Canonical record.");
     let second = memory_batch("session-1", 1_784_338_200, 10, 20, "Canonical record.");
 
     let first_request = dream_write_request(workspace.path(), &first);
     let second_request = dream_write_request(workspace.path(), &second);
-    let scope = memory_scope(workspace.path(), "user-1");
     let (first_result, second_result) = tokio::join!(
         store.write_batch(&scope, "memory", UTC, &first_request),
         store.write_batch(&scope, "memory", UTC, &second_request),
@@ -823,16 +762,9 @@ async fn concurrent_cross_date_writes_preserve_scope_uniqueness() {
 
 #[tokio::test]
 async fn write_batch_rejects_an_invalid_source_in_the_same_scope() {
-    let workspace = tempfile::tempdir().expect("workspace");
-    let store = test_store(workspace.path()).await;
+    let (workspace, store, scope) = test_memory_env().await;
     let first = memory_batch("session-1", 1_784_251_800, 1, 2, "First source record.");
-    store
-        .write_batch(
-            &memory_scope(workspace.path(), "user-1"),
-            "memory",
-            UTC,
-            &dream_write_request(workspace.path(), &first),
-        )
+    write_current_batch(&store, &scope, &first)
         .await
         .expect("write first record");
     write_memory_file(
@@ -842,13 +774,7 @@ async fn write_batch_rejects_an_invalid_source_in_the_same_scope() {
     );
     let second = memory_batch("session-1", 1_784_251_800, 3, 4, "Second source record.");
 
-    let error = store
-        .write_batch(
-            &memory_scope(workspace.path(), "user-1"),
-            "memory",
-            UTC,
-            &dream_write_request(workspace.path(), &second),
-        )
+    let error = write_current_batch(&store, &scope, &second)
         .await
         .expect_err("scope validation must reject an invalid source");
 
@@ -942,13 +868,7 @@ async fn search_applies_filters_weight_and_stable_rank() {
     let escaped = store
         .search(
             &memory_scope(workspace.path(), "user-1"),
-            &MemorySearchQuery {
-                text: "\"concise\"".to_string(),
-                limit: 6,
-                kinds: None,
-                since_at: None,
-                until_at: None,
-            },
+            &search_query("\"concise\""),
         )
         .await
         .expect("literal quote search");
@@ -1004,13 +924,7 @@ async fn corrupt_index_is_recreated_from_markdown() {
         store
             .search(
                 &memory_scope(workspace.path(), "user-1"),
-                &MemorySearchQuery {
-                    text: "canonical markdown".to_string(),
-                    limit: 6,
-                    kinds: None,
-                    since_at: None,
-                    until_at: None,
-                },
+                &search_query("canonical markdown"),
             )
             .await
             .expect("search rebuilt index")
@@ -1097,13 +1011,7 @@ async fn same_content_source_replace_preserves_scope_and_index_invariants() {
         store
             .search(
                 &memory_scope(workspace.path(), "user-1"),
-                &MemorySearchQuery {
-                    text: "synchronize this source".to_string(),
-                    limit: 1,
-                    kinds: None,
-                    since_at: None,
-                    until_at: None,
-                },
+                &search_query_limit("synchronize this source", 1),
             )
             .await
             .expect("search synchronized source")
@@ -1158,13 +1066,7 @@ async fn same_content_source_replace_preserves_scope_and_index_invariants() {
             &memory_scope(workspace.path(), "user-1"),
             "memory",
             UTC,
-            &MemorySearchQuery {
-                text: "synchronize this source".to_string(),
-                limit: 1,
-                kinds: None,
-                since_at: None,
-                until_at: None,
-            },
+            &search_query_limit("synchronize this source", 1),
         )
         .await
         .expect("read boundary rebuilds stale same-content index");
@@ -1184,36 +1086,18 @@ async fn same_content_source_replace_preserves_scope_and_index_invariants() {
 
 #[tokio::test]
 async fn committed_markdown_recovers_a_stale_index_on_the_next_read_boundary() {
-    let workspace = tempfile::tempdir().expect("workspace");
-    let store = test_store(workspace.path()).await;
+    let (workspace, store, scope) = test_memory_env().await;
     store.pool.close().await;
     let batch = memory_batch("session-1", 1_784_251_800, 12, 18, "recover stale index");
 
-    store
-        .write_batch(
-            &memory_scope(workspace.path(), "user-1"),
-            "memory",
-            UTC,
-            &dream_write_request(workspace.path(), &batch),
-        )
+    write_current_batch(&store, &scope, &batch)
         .await
         .expect_err("closed index must fail after the Markdown commit");
     assert!(workspace.path().join(".dream-memory-index-stale").exists());
 
     let recovered = test_store(workspace.path()).await;
     let records = recovered
-        .search_scope(
-            &memory_scope(workspace.path(), "user-1"),
-            "memory",
-            UTC,
-            &MemorySearchQuery {
-                text: "recover stale index".to_string(),
-                limit: 6,
-                kinds: None,
-                since_at: None,
-                until_at: None,
-            },
-        )
+        .search_scope(&scope, "memory", UTC, &search_query("recover stale index"))
         .await
         .expect("search recovered index");
 

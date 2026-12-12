@@ -11,9 +11,8 @@ use talos_auth::RequestIdentity;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_service::FileByteStream;
 use talos_types::{
-    FileDeleteRequest, FileDeleteResponse, FileListRequest, FileListResponse, FileReadRequest,
-    FileReadResponse, FileScope, FileUpdateRequest, FileUpdateResponse, FileUploadRequest,
-    FileUploadResponse,
+    FileListRequest, FileListResponse, FileReadRequest, FileScope, FileUpdateRequest,
+    FileUpdateResponse, FileUploadRequest, FileUploadResponse,
 };
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
@@ -183,25 +182,12 @@ pub(super) async fn list_files_handler(
             ))
         })?;
     let request = file_list_request(query)?;
-    let response = state
-        .gateway
-        .list_files(&shared_actor(&auth.0), request)
-        .await
-        .map_err(ApiError::from_talos_error)?;
-    Ok(api_success(response))
+    gateway_http_handler!(@respond state, auth, list_files, request)
 }
 
-pub(super) async fn read_file_handler(
-    State(state): State<Arc<HttpApiState>>,
-    auth: axum::extract::Extension<RequestIdentity>,
-    Path(file_id): Path<String>,
-) -> Result<JsonResponse<FileReadResponse>, ApiError> {
-    let response = state
-        .gateway
-        .read_file(&shared_actor(&auth.0), FileReadRequest { file_id })
-        .await
-        .map_err(ApiError::from_talos_error)?;
-    Ok(api_success(response))
+gateway_http_handlers! {
+    path pub(super) read_file_handler => read_file [file_id];
+    path pub(super) delete_file_handler => delete_file [file_id];
 }
 
 /// Transport projection of the existing bounded FileService preview range.
@@ -239,12 +225,7 @@ pub(super) async fn read_file_content_handler(
             data_base64: base64::engine::general_purpose::STANDARD.encode(content.bytes),
         }));
     }
-    let response = state
-        .gateway
-        .read_file_content(&shared_actor(&auth.0), FileReadRequest { file_id })
-        .await
-        .map_err(ApiError::from_talos_error)?;
-    Ok(api_success(response))
+    gateway_http_handler!(@respond state, auth, read_file_content, FileReadRequest { file_id })
 }
 
 pub(super) async fn update_file_handler(
@@ -253,32 +234,12 @@ pub(super) async fn update_file_handler(
     Path(file_id): Path<String>,
     Json(body): Json<FileUpdateBody>,
 ) -> Result<JsonResponse<FileUpdateResponse>, ApiError> {
-    let response = state
-        .gateway
-        .update_file(
-            &shared_actor(&auth.0),
-            FileUpdateRequest {
-                file_id,
-                tags: body.tags,
-                metadata: body.metadata,
-            },
-        )
-        .await
-        .map_err(ApiError::from_talos_error)?;
-    Ok(api_success(response))
-}
-
-pub(super) async fn delete_file_handler(
-    State(state): State<Arc<HttpApiState>>,
-    auth: axum::extract::Extension<RequestIdentity>,
-    Path(file_id): Path<String>,
-) -> Result<JsonResponse<FileDeleteResponse>, ApiError> {
-    let response = state
-        .gateway
-        .delete_file(&shared_actor(&auth.0), FileDeleteRequest { file_id })
-        .await
-        .map_err(ApiError::from_talos_error)?;
-    Ok(api_success(response))
+    let request = FileUpdateRequest {
+        file_id,
+        tags: body.tags,
+        metadata: body.metadata,
+    };
+    gateway_http_handler!(@respond state, auth, update_file, request)
 }
 
 async fn read_metadata(mut field: Field<'_>) -> Result<FileUploadRequest, ApiError> {

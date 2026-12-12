@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AppProtocol } from "@talos/sdk-core";
-import type { DesktopRendererBridge } from "@talos/sdk-app-server/desktop";
+import { bridgeWithResponses } from "./desktop-client.test-support";
 
 import { createDesktopTalosClient } from "./desktop-client";
 
@@ -56,18 +55,3 @@ describe("desktop client memory transport", () => {
     });
   });
 });
-
-function bridgeWithResponses(
-  responses: Partial<Record<AppProtocol.ClientMethod, unknown>>,
-): DesktopRendererBridge {
-  return {
-    invoke:  function <T>(method: AppProtocol.ClientMethod): Promise<AppProtocol.ApiResponse<T>> {
-      if (Object.prototype.hasOwnProperty.call(responses, method)) {
-        return Promise.resolve({ status: "success", data: responses[method] as T });
-      }
-      return Promise.reject(new Error(`unexpected method: ${method}`));
-    },
-    onEvent: () => () => undefined,
-    onSubscriptionTerminated: () => () => undefined,
-  };
-}

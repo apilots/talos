@@ -84,7 +84,7 @@ pub(crate) async fn emit_tool_result_stream_event(
     emit_stream_event(
         stream_tx,
         AgentKernelEventPayload::ToolResult(ToolResultStreamData {
-            metrics: output.metrics.clone(),
+            metrics: output.metrics,
             call_id: output.call_id.clone(),
             tool_name: output.tool_name.clone(),
             content: reduced.content_items,
@@ -184,7 +184,7 @@ fn collect_bounded_tool_batch(
             error_count += 1;
         }
         output_items.push(KernelRunItem::ToolResult {
-            metrics: output.metrics.clone(),
+            metrics: output.metrics,
             call_id: output.call_id.clone(),
             tool_name: output.tool_name.clone(),
             content: reduced.content_items.clone(),

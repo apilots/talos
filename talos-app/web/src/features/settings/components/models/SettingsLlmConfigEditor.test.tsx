@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
 import userEvent from "@testing-library/user-event";
 
 import "@testing-library/jest-dom/vitest";
 import { installRadixTestEnvironment, selectOption } from "./settingsTestUtils";
 
-import { createElement, StrictMode, type PropsWithChildren } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { StrictMode } from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -28,20 +28,6 @@ vi.mock("@/features/chat", () => ({
   chatKeys: { models: (key: string) => ["talos", key, "models"] },
 }));
 
-function createWrapper() {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: false,
-      },
-    },
-  });
-
-  return function Wrapper({ children }: PropsWithChildren) {
-    return createElement(QueryClientProvider, { client: queryClient }, children);
-  };
-}
-
 function customProviderFixture(): Awaited<ReturnType<typeof getLlmConfig>> {
   const connection = { tls_insecure_skip_verify: false, api_key: "", base_url: "http://localhost:8000/v1", protocol: "chat" as const, models: [], http_timeouts: { connect_secs: 5, response_secs: 30, stream_idle_secs: 45, stream_total_secs: 120 } };
   const capabilities: import("@talos/sdk-core").AppProtocol.ProviderProtocolCapabilities = { default_protocol: "chat", protocols: ["chat"] };
@@ -63,7 +49,7 @@ function customProviderFixture(): Awaited<ReturnType<typeof getLlmConfig>> {
 }
 
 async function showCustomProvider() {
-  render(<StrictMode><SettingsLlmConfigEditor /></StrictMode>, { wrapper: createWrapper() });
+  render(<StrictMode><SettingsLlmConfigEditor /></StrictMode>, { wrapper: createQueryWrapper() });
   await userEvent.click(await screen.findByRole("button", { name: "Custom" }));
   await userEvent.click(await screen.findByRole("menuitem", { name: "LLM Gateway" }));
 }
@@ -81,7 +67,7 @@ describe("SettingsLlmConfigEditor", () => {
     const response = customProviderFixture();
     getLlmConfig.mockResolvedValue(response);
     updateLlmConfig.mockImplementation((config) => Promise.resolve(({ ...response, config })));
-    render(<SettingsLlmConfigEditor />, { wrapper: createWrapper() });
+    render(<SettingsLlmConfigEditor />, { wrapper: createQueryWrapper() });
     await userEvent.click(await screen.findByRole("button", { name: "Custom" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Add Provider" }));
     fireEvent.change(screen.getByLabelText("Display name"), { target: { value: "HTTP gateway" } });
@@ -102,7 +88,7 @@ describe("SettingsLlmConfigEditor", () => {
     const response = customProviderFixture();
     getLlmConfig.mockResolvedValue(response);
     updateLlmConfig.mockImplementation((config) => Promise.resolve({ ...response, config }));
-    render(<SettingsLlmConfigEditor />, { wrapper: createWrapper() });
+    render(<SettingsLlmConfigEditor />, { wrapper: createQueryWrapper() });
     const toggle = await screen.findByRole("switch", { name: /Skip HTTPS certificate verification/ });
     expect(toggle).not.toBeChecked();
     await userEvent.click(toggle);
@@ -118,7 +104,7 @@ describe("SettingsLlmConfigEditor", () => {
 
   it("clears the unsaved state when the TLS setting is toggled back", async () => {
     getLlmConfig.mockResolvedValue(customProviderFixture());
-    render(<SettingsLlmConfigEditor />, { wrapper: createWrapper() });
+    render(<SettingsLlmConfigEditor />, { wrapper: createQueryWrapper() });
     const toggle = await screen.findByRole("switch", { name: /Skip HTTPS certificate verification/ });
     const save = screen.getByRole("button", { name: "Save Changes" });
     expect(save).toBeDisabled();
@@ -132,7 +118,7 @@ describe("SettingsLlmConfigEditor", () => {
   it("shows config read errors instead of staying in loading state", async () => {
     getLlmConfig.mockRejectedValue(new Error("failed to read config"));
 
-    render(<SettingsLlmConfigEditor />, { wrapper: createWrapper() });
+    render(<SettingsLlmConfigEditor />, { wrapper: createQueryWrapper() });
 
     await waitFor(() => {
       expect(screen.getByText("failed to read config")).toBeTruthy();
@@ -180,7 +166,7 @@ describe("SettingsLlmConfigEditor", () => {
       },
     });
 
-    render(<SettingsLlmConfigEditor />, { wrapper: createWrapper() });
+    render(<SettingsLlmConfigEditor />, { wrapper: createQueryWrapper() });
 
     const openaiTab = await screen.findByRole("button", { name: "OpenAI" });
     fireEvent.click(openaiTab);
@@ -217,7 +203,7 @@ describe("SettingsLlmConfigEditor", () => {
       provider_keys: {},
       provider_capabilities: { anthropic: providerCapabilities, openai: providerCapabilities },
     });
-    render(<StrictMode><SettingsLlmConfigEditor /></StrictMode>, { wrapper: createWrapper() });
+    render(<StrictMode><SettingsLlmConfigEditor /></StrictMode>, { wrapper: createQueryWrapper() });
     await userEvent.click(await screen.findByRole("button", { name: "Custom" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "LLM Gateway" }));
     const trigger = screen.getByRole("button", { name: "Edit Provider" });

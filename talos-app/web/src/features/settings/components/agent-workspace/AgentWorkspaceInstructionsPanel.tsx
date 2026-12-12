@@ -5,13 +5,12 @@ import { useTranslation } from "react-i18next";
 
 
 import { Button } from "@/shared/ui/Button";
-import { Textarea } from "@/shared/ui/Input";
 import { Panel } from "@/shared/ui/Panel";
 import {
+  AgentWorkspaceDocumentBody,
   formatWorkspaceDocDate,
   useWorkspaceDocsPage,
   EditorModeSwitch,
-  MarkdownPreview,
   type EditorMode,
 } from "@/features/workspace-docs";
 
@@ -95,20 +94,15 @@ export function AgentWorkspaceInstructionsPanel({
             {workspaceDocs.loadError}
           </div>
         ) : null}
-        {editorMode === "edit" && canEdit ? (
-          <Textarea
-            className="mt-4 min-h-[440px] rounded-[var(--radius-panel)] border-border/70 bg-surface/[0.72] font-mono text-sm leading-6 shadow-none"
-            onChange={(event) => workspaceDocs.setDocDraft(event.target.value)}
-            value={workspaceDocs.docDraft}
-          />
-        ) : (
-          <MarkdownPreview emptyText={t("workspaceDocs:emptyPreview")} text={workspaceDocs.docDraft} />
-        )}
-        {workspaceDocs.saveError ? (
-          <div className="mt-3 rounded-[var(--radius-control)] border border-danger/20 bg-danger/5 px-3 py-2 text-sm text-danger">
-            {workspaceDocs.saveError}
-          </div>
-        ) : null}
+        <AgentWorkspaceDocumentBody
+          canEdit={canEdit}
+          draft={workspaceDocs.docDraft}
+          editorMode={editorMode}
+          emptyPreviewText={t("workspaceDocs:emptyPreview")}
+          onChangeDraft={workspaceDocs.setDocDraft}
+          previewText={workspaceDocs.docDraft}
+          saveError={workspaceDocs.saveError}
+        />
       </Panel>
     </div>
   );

@@ -17,7 +17,7 @@ use crate::{
     SandboxStdin, TalosSandboxErrorCategory, ToolExecutionLocation, ToolGovernanceConstraints,
     ToolInvocationIdentity, ToolProcessCommand, ToolProcessTerminationTarget,
     ToolSandboxAuditEvent, ToolSandboxAuditOutcome, ToolSandboxAuditSink, ToolSandboxAuditStage,
-    ToolSandboxEnvironment, ToolSandboxOperationKind,
+    ToolSandboxEnvironment, ToolSandboxOperationKind, ToolSandboxPermit,
 };
 
 #[derive(Default)]
@@ -148,6 +148,26 @@ fn request(
             location: ToolExecutionLocation::Local,
         },
     }
+}
+
+#[track_caller]
+fn read_only_permit(
+    sandbox: &ToolSandbox,
+    root: &tempfile::TempDir,
+    operation: ToolSandboxOperationKind,
+) -> ToolSandboxPermit {
+    let ToolSandboxDecision::Allowed(permit) = sandbox
+        .evaluate(request(
+            root,
+            UserPermissionMode::AskForApproval,
+            FileSystemPermissionLevel::ReadOnly,
+            BTreeSet::from([operation]),
+        ))
+        .expect("request must evaluate")
+    else {
+        panic!("request must be allowed");
+    };
+    permit
 }
 
 fn process_command(cwd: &std::path::Path) -> ToolProcessCommand {
@@ -300,17 +320,7 @@ async fn enforcing_process_can_write_private_tmp_until_process_is_dropped() {
     let root = tempfile::tempdir().expect("temporary workspace must be created");
     let provider = Arc::new(FakeProvider::available());
     let sandbox = sandbox(provider.clone());
-    let ToolSandboxDecision::Allowed(permit) = sandbox
-        .evaluate(request(
-            &root,
-            UserPermissionMode::AskForApproval,
-            FileSystemPermissionLevel::ReadOnly,
-            BTreeSet::from([ToolSandboxOperationKind::SpawnProcess]),
-        ))
-        .expect("request must evaluate")
-    else {
-        panic!("request must be allowed");
-    };
+    let permit = read_only_permit(&sandbox, &root, ToolSandboxOperationKind::SpawnProcess);
     let command = ToolProcessCommand {
         program: "/bin/sh".into(),
         args: vec![
@@ -449,17 +459,7 @@ async fn prepare_failure_does_not_execute_the_original_command() {
     let root = tempfile::tempdir().expect("temporary workspace must be created");
     let marker = root.path().join("must-not-exist");
     let sandbox = sandbox(Arc::new(FakeProvider::failing_prepare()));
-    let ToolSandboxDecision::Allowed(permit) = sandbox
-        .evaluate(request(
-            &root,
-            UserPermissionMode::AskForApproval,
-            FileSystemPermissionLevel::ReadOnly,
-            BTreeSet::from([ToolSandboxOperationKind::SpawnProcess]),
-        ))
-        .expect("request must evaluate")
-    else {
-        panic!("request must be allowed");
-    };
+    let permit = read_only_permit(&sandbox, &root, ToolSandboxOperationKind::SpawnProcess);
     let command = ToolProcessCommand {
         program: "/bin/sh".into(),
         args: vec!["-c".to_string(), format!("touch {}", marker.display())],
@@ -486,17 +486,7 @@ async fn prepare_failure_does_not_execute_the_original_command() {
 fn filesystem_handle_reports_in_process_enforcement() {
     let root = tempfile::tempdir().expect("temporary workspace must be created");
     let sandbox = sandbox(Arc::new(FakeProvider::available()));
-    let ToolSandboxDecision::Allowed(permit) = sandbox
-        .evaluate(request(
-            &root,
-            UserPermissionMode::AskForApproval,
-            FileSystemPermissionLevel::ReadOnly,
-            BTreeSet::from([ToolSandboxOperationKind::FileSystem]),
-        ))
-        .expect("request must evaluate")
-    else {
-        panic!("request must be allowed");
-    };
+    let permit = read_only_permit(&sandbox, &root, ToolSandboxOperationKind::FileSystem);
 
     assert_eq!(
         permit
@@ -575,17 +565,7 @@ async fn unsupported_provider_error_identifies_platform_mode_and_capability() {
         unsupported: true,
         ..FakeProvider::available()
     }));
-    let ToolSandboxDecision::Allowed(permit) = sandbox
-        .evaluate(request(
-            &root,
-            UserPermissionMode::AskForApproval,
-            FileSystemPermissionLevel::ReadOnly,
-            BTreeSet::from([ToolSandboxOperationKind::SpawnProcess]),
-        ))
-        .expect("request must evaluate")
-    else {
-        panic!("request must be allowed");
-    };
+    let permit = read_only_permit(&sandbox, &root, ToolSandboxOperationKind::SpawnProcess);
 
     let error = match permit.spawn(process_command(root.path())).await {
         Ok(_) => panic!("unsupported provider must fail closed"),
@@ -610,17 +590,7 @@ async fn audit_records_decision_and_actual_process_enforcement() {
         vec![Arc::new(FakeProvider::available())],
         sink.clone(),
     );
-    let ToolSandboxDecision::Allowed(permit) = sandbox
-        .evaluate(request(
-            &root,
-            UserPermissionMode::AskForApproval,
-            FileSystemPermissionLevel::ReadOnly,
-            BTreeSet::from([ToolSandboxOperationKind::SpawnProcess]),
-        ))
-        .expect("request must evaluate")
-    else {
-        panic!("request must be allowed");
-    };
+    let permit = read_only_permit(&sandbox, &root, ToolSandboxOperationKind::SpawnProcess);
     let mut process = permit
         .spawn(process_command(root.path()))
         .await
@@ -674,17 +644,7 @@ async fn audit_records_filesystem_denial_with_authorizer_enforcement() {
         vec![Arc::new(FakeProvider::available())],
         sink.clone(),
     );
-    let ToolSandboxDecision::Allowed(permit) = sandbox
-        .evaluate(request(
-            &root,
-            UserPermissionMode::AskForApproval,
-            FileSystemPermissionLevel::ReadOnly,
-            BTreeSet::from([ToolSandboxOperationKind::FileSystem]),
-        ))
-        .expect("request must evaluate")
-    else {
-        panic!("request must be allowed");
-    };
+    let permit = read_only_permit(&sandbox, &root, ToolSandboxOperationKind::FileSystem);
     let handle = permit
         .file_system()
         .expect("filesystem operation must be granted");

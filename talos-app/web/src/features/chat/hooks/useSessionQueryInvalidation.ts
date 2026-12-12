@@ -2,6 +2,7 @@ import { sessionCheckoutKey } from "@/shared/api/product-queries";
 import { useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { chatKeys, useConnectionKey } from "./useChatQueries";
+import { invalidateSessionsQueries } from "./chat-query-keys";
 
 export function useSessionQueryInvalidation(sessionId: string) {
   const connectionKey = useConnectionKey();
@@ -15,7 +16,7 @@ export function useSessionQueryInvalidation(sessionId: string) {
         while (requested) {
           requested = false;
           await queryClient.invalidateQueries({ queryKey: ["talos", connectionKey, "automation"] });
-          await queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] === "talos" && query.queryKey.includes("sessions") });
+          await invalidateSessionsQueries(queryClient);
           await Promise.all([
             chatKeys.session(connectionKey, sessionId),
             sessionCheckoutKey(connectionKey, sessionId),

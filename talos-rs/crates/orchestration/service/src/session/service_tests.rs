@@ -1,19 +1,15 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
+use crate::test_support::test_session_record;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use talos_agent::{AgentContext, AgentSessionContext};
 use talos_agent_api::AgentTurnRef;
-use talos_error::{TalosError, TalosResult};
-use talos_store::project::{MockProjectStore, ProjectRecord};
-use talos_store::session::{
-    AccumulateSessionUsageParams, MockSessionStore, PatchSessionParams, SessionQuery,
-    SessionRecord, SessionStore, SessionSummary, SessionTreeIdentity,
-};
-use talos_types::talos::{SessionSource, SessionSourceProvider, SessionSourceType, TokenUsage};
+use talos_error::TalosResult;
+use talos_store::project::{ProjectRecord, ProjectStore, StorageProjectStore};
+use talos_store::session::{DatabaseSessionStore, SessionQuery, SessionRecord, SessionStore};
+use talos_types::talos::{SessionSource, SessionSourceProvider, SessionSourceType};
 use talos_types::{
-    ContextUsage, ModelRef, ModelSelection, SessionConf, SessionPatch, SessionUsage,
-    UserPermissionMode,
+    ContextUsage, ModelRef, ModelSelection, SessionConf, SessionPatch, UserPermissionMode,
 };
 
 use super::CreateSessionParams;
@@ -21,271 +17,36 @@ use super::CreateSessionParams;
 #[path = "session_compatibility_tests.rs"]
 mod compatibility_tests;
 
-fn project_record(project_id: &str, user_id: &str) -> ProjectRecord {
-    ProjectRecord {
-        execution_node_id: "embedded".into(),
-        project_id: project_id.to_string(),
-        name: "Project".to_string(),
-        user_id: user_id.to_string(),
-        directory: std::path::PathBuf::from("/tmp/project"),
-        status: talos_types::ProjectStatus::default(),
-        created_at: 0,
-        updated_at: 0,
-        session_count: 0,
-    }
+async fn sqlite_stores() -> (Arc<DatabaseSessionStore>, Arc<StorageProjectStore>) {
+    let storage = talos_store::in_memory_storage().await.unwrap();
+    (
+        Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap()),
+        Arc::new(StorageProjectStore::new(storage).await.unwrap()),
+    )
 }
 
-#[derive(Default)]
-struct RecordingSessionStore {
-    records: Mutex<Vec<SessionRecord>>,
-    failing_updates: AtomicUsize,
-    history_cursor: Mutex<Option<talos_types::SessionHistoryCursor>>,
+async fn isolated_session_service(config: talos_types::TalosConfig) -> super::SessionService {
+    let (sessions, projects) = sqlite_stores().await;
+    crate::test_support::session_service(sessions, projects, config).await
 }
 
-#[async_trait]
-impl SessionStore for RecordingSessionStore {
-    async fn ensure_worker_execution_session(&self, _session_id: &str) -> TalosResult<()> {
-        Ok(())
-    }
-
-    async fn get_history_cursor(
-        &self,
-        _session_id: &str,
-    ) -> TalosResult<Option<talos_types::SessionHistoryCursor>> {
-        Ok(self.history_cursor.lock().unwrap().clone())
-    }
-    async fn set_generated_title(
-        &self,
-        identity: &talos_agent_api::AgentTurnRef,
-        title: &str,
-    ) -> TalosResult<bool> {
-        let mut records = self.records.lock().unwrap();
-        let record = records
-            .iter_mut()
-            .find(|record| record.id == identity.session_id);
-        if let Some(record) = record {
-            record.title = title.to_string();
-            return Ok(true);
-        }
-        Ok(false)
-    }
-
-    async fn insert_session_record(&self, record: &SessionRecord) -> TalosResult<()> {
-        self.records.lock().unwrap().push(record.clone());
-        Ok(())
-    }
-
-    async fn get_session_record(&self, session_id: &str) -> TalosResult<Option<SessionRecord>> {
-        Ok(self
-            .records
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|record| record.id == session_id)
-            .cloned())
-    }
-
-    async fn get_subagent_record(
-        &self,
-        tree_root_session_id: &str,
-        agent_path: &talos_types::AgentPath,
-    ) -> TalosResult<Option<SessionRecord>> {
-        Ok(self
-            .records
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|record| match &record.tree_identity {
-                SessionTreeIdentity::Subagent {
-                    tree_root_session_id: root,
-                    path,
-                    ..
-                } => root == tree_root_session_id && path == agent_path,
-                SessionTreeIdentity::Primary => false,
-            })
-            .cloned())
-    }
-
-    async fn list_session_records(&self, _query: &SessionQuery) -> TalosResult<Vec<SessionRecord>> {
-        Ok(self.records.lock().unwrap().clone())
-    }
-
-    async fn active_session_ids(
-        &self,
-        _session_ids: &[String],
-    ) -> TalosResult<std::collections::BTreeSet<String>> {
-        Ok(std::collections::BTreeSet::new())
-    }
-
-    async fn count_session_records(&self, _query: &SessionQuery) -> TalosResult<usize> {
-        Ok(self.records.lock().unwrap().len())
-    }
-
-    async fn summarize_sessions(&self, user_id: &str) -> TalosResult<SessionSummary> {
-        let records = self.records.lock().unwrap();
-        let (session_count, message_count) = records
-            .iter()
-            .filter(|record| record.user_id == user_id)
-            .fold((0_u64, 0_u64), |(count, messages), record| {
-                (count + 1, messages + record.message_count)
-            });
-        Ok(SessionSummary {
-            session_count,
-            message_count,
-        })
-    }
-
-    async fn has_active_subagent_turn(&self, _tree_root_session_id: &str) -> TalosResult<bool> {
-        Ok(false)
-    }
-
-    async fn has_nonterminal_turns(&self, _node_id: Option<&str>) -> TalosResult<bool> {
-        Ok(false)
-    }
-
-    async fn patch_session(
-        &self,
-        params: PatchSessionParams,
-    ) -> TalosResult<Option<SessionRecord>> {
-        if self
-            .failing_updates
-            .try_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| {
-                remaining.checked_sub(1)
-            })
-            .is_ok()
-        {
-            return Err(TalosError::internal("injected update failure"));
-        }
-        let mut records = self.records.lock().unwrap();
-        let Some(stored) = records
-            .iter_mut()
-            .find(|stored| stored.id == params.session_id)
-        else {
-            return Ok(None);
-        };
-        use talos_store::session::SessionRecordPatch;
-        match params.change {
-            SessionRecordPatch::Settings {
-                conf,
-                current_directory,
-                pinned,
-            } => {
-                stored.conf = conf;
-                stored.current_directory = current_directory;
-                if let Some(pinned) = pinned {
-                    stored.pinned = pinned;
-                }
-                stored.last_activity = params.last_activity;
-            }
-            SessionRecordPatch::Pinned(pinned) => {
-                stored.pinned = pinned;
-            }
-        }
-        Ok(Some(stored.clone()))
-    }
-
-    async fn accumulate_session_usage(
-        &self,
-        params: AccumulateSessionUsageParams,
-    ) -> TalosResult<Option<SessionRecord>> {
-        let mut records = self.records.lock().unwrap();
-        let Some(stored) = records
-            .iter_mut()
-            .find(|stored| stored.id == params.session_id)
-        else {
-            return Ok(None);
-        };
-        stored.usage.tokens.accumulate(&params.tokens);
-        stored.last_activity = params.last_activity;
-        Ok(Some(stored.clone()))
-    }
-
-    async fn clear_session_history(&self, session_id: &str, cleared_at: u64) -> TalosResult<bool> {
-        let mut records = self.records.lock().unwrap();
-        let Some(record) = records.iter_mut().find(|record| record.id == session_id) else {
-            return Ok(false);
-        };
-        record.title = talos_types::DEFAULT_SESSION_TITLE.to_string();
-        record.last_activity = cleared_at;
-        record.message_count = 0;
-        record.latest_turn_seq = 0;
-        record.memory_processed_until_event_seq = 0;
-        record.usage = SessionUsage::default();
-        Ok(true)
-    }
-
-    async fn update_context_usage(
-        &self,
-        session_id: &str,
-        context_usage: &ContextUsage,
-    ) -> TalosResult<bool> {
-        let mut records = self.records.lock().unwrap();
-        let Some(stored) = records.iter_mut().find(|stored| stored.id == session_id) else {
-            return Ok(false);
-        };
-        stored.usage.context = Some(context_usage.clone());
-        Ok(true)
-    }
-
-    async fn advance_memory_processed_until_event_seq(
-        &self,
-        session_id: &str,
-        _expected_until_seq: u64,
-        next_until_seq: u64,
-    ) -> TalosResult<()> {
-        if let Some(record) = self
-            .records
-            .lock()
-            .unwrap()
-            .iter_mut()
-            .find(|record| record.id == session_id)
-        {
-            record.memory_processed_until_event_seq = next_until_seq;
-        }
-        Ok(())
-    }
-
-    async fn delete_session_record(&self, session_id: &str) -> TalosResult<bool> {
-        let mut records = self.records.lock().unwrap();
-        let len_before = records.len();
-        records.retain(|record| record.id != session_id);
-        Ok(records.len() != len_before)
-    }
-
-    async fn discard_unstarted_session(&self, _session_id: &str) -> TalosResult<bool> {
-        unreachable!("This fixture does not discard Sessions.")
-    }
-
-    async fn delete_session_tree(&self, tree_root_session_id: &str) -> TalosResult<bool> {
-        let mut records = self.records.lock().unwrap();
-        let len_before = records.len();
-        records.retain(|record| {
-            record.id != tree_root_session_id
-                && !matches!(
-                    &record.tree_identity,
-                    SessionTreeIdentity::Subagent {
-                        tree_root_session_id: root,
-                        ..
-                    } if root == tree_root_session_id
-                )
-        });
-        Ok(records.len() != len_before)
-    }
+async fn seed_project(projects: &StorageProjectStore, user_id: &str) -> ProjectRecord {
+    projects
+        .create_project_on_node(
+            "Project",
+            std::path::Path::new("/tmp/project"),
+            user_id,
+            "embedded",
+        )
+        .await
+        .unwrap()
 }
 
 fn provider_model(id: &str) -> talos_config::ProviderModelConfig {
     talos_config::ProviderModelConfig {
-        reasoning_replay: Default::default(),
-        reasoning_efforts: None,
-        request_parameters: Default::default(),
-        id: id.to_string(),
         name: id.to_string(),
         context_window: 32_768,
-        reasoning: false,
-        reasoning_effort: Default::default(),
-        speed: Default::default(),
-        input: Vec::new(),
-        cost: Default::default(),
+        ..talos_config::ProviderModelConfig::new(id)
     }
 }
 
@@ -334,18 +95,16 @@ fn create_session_params(
 #[tokio::test]
 async fn agent_context_is_built_once_from_session_authorities() {
     let config = config_with_model("anthropic", "global-model");
-    let expected_workspace = config.resolve_workspace("default", "user-1").unwrap();
-    let service = crate::test_support::session_service(
-        Arc::new(MockSessionStore::new()),
-        Arc::new(MockProjectStore::new().with_project(project_record("project-1", "user-1"))),
-        config,
-    )
-    .await;
+    let mut expected_workspace = config.resolve_workspace("default", "user-1").unwrap();
+    expected_workspace.root.clear();
+    let (sessions, projects) = sqlite_stores().await;
+    let project = seed_project(&projects, "user-1").await;
+    let service = crate::test_support::session_service(sessions, projects, config).await;
     let mut session = service
         .create_session(create_session_params(source(), "agent-1", None))
         .await
         .unwrap();
-    session.project_id = Some("project-1".to_string());
+    session.project_id = Some(project.project_id.clone());
     session.environment = Some(talos_types::talos::TalosSessionEnvironment {
         directory: std::path::PathBuf::from("/remote/workspace"),
         connection_mode: talos_types::talos::TalosConnectionMode::Remote,
@@ -354,7 +113,11 @@ async fn agent_context_is_built_once_from_session_authorities() {
     let model_selection = session.conf.model_selection.clone().unwrap();
     let expected = AgentContext {
         tree_identity: talos_types::SessionTreeIdentity::Primary,
-        history_cursor: None,
+        history_cursor: Some(talos_types::SessionHistoryCursor {
+            history_generation: 0,
+            completed_turn_id: None,
+            completed_event_sequence: 0,
+        }),
         session: AgentSessionContext {
             definition: None,
             agent_id: "agent-1".to_string(),
@@ -362,13 +125,10 @@ async fn agent_context_is_built_once_from_session_authorities() {
             workspace: expected_workspace.clone(),
         },
         turn_id: identity.turn_id.clone(),
-        project_id: Some("project-1".to_string()),
+        project_id: Some(project.project_id),
         working_directory: Some(std::path::PathBuf::from("/tmp/project")),
         environment: session.environment.clone(),
-        model: talos_types::ModelInfo::from_provider_model(
-            "anthropic".to_string(),
-            provider_model("global-model"),
-        ),
+        model: None,
         model_selection,
         permission_mode: UserPermissionMode::FullAccess,
     };
@@ -394,12 +154,7 @@ async fn agent_context_is_built_once_from_session_authorities() {
 #[tokio::test]
 async fn create_session_without_selection_uses_global_default() {
     let base_config = config_with_model("anthropic", "global-model");
-    let service = crate::test_support::session_service(
-        Arc::new(MockSessionStore::new()),
-        Arc::new(MockProjectStore::new()),
-        base_config,
-    )
-    .await;
+    let service = isolated_session_service(base_config).await;
     let session = service
         .create_session(create_session_params(source(), "default", None))
         .await
@@ -419,12 +174,7 @@ async fn create_session_persists_configured_default_reasoning_effort() {
     let mut config = config_with_model("anthropic", "reasoning-model");
     config.llm.anthropic.models[0].reasoning = true;
     config.llm.anthropic.models[0].reasoning_effort = talos_config::ReasoningEffort::High;
-    let service = crate::test_support::session_service(
-        Arc::new(MockSessionStore::new()),
-        Arc::new(MockProjectStore::new()),
-        config,
-    )
-    .await;
+    let service = isolated_session_service(config).await;
 
     let session = service
         .create_session(create_session_params(source(), "default", None))
@@ -446,12 +196,7 @@ async fn create_session_resolves_configured_permission_mode() {
         .tools
         .sandbox_policy
         .user_permission_mode = talos_config::ToolUserPermissionModeConfig::ApproveForMe;
-    let service = crate::test_support::session_service(
-        Arc::new(MockSessionStore::new()),
-        Arc::new(MockProjectStore::new()),
-        config,
-    )
-    .await;
+    let service = isolated_session_service(config).await;
 
     let session = service
         .create_session(create_session_params(source(), "default", None))
@@ -477,12 +222,7 @@ async fn create_session_permission_override_wins_over_configured_default() {
         .tools
         .sandbox_policy
         .user_permission_mode = talos_config::ToolUserPermissionModeConfig::ApproveForMe;
-    let service = crate::test_support::session_service(
-        Arc::new(MockSessionStore::new()),
-        Arc::new(MockProjectStore::new()),
-        config,
-    )
-    .await;
+    let service = isolated_session_service(config).await;
     let mut params = create_session_params(source(), "default", None);
     params.conf = Some(SessionConf {
         model_selection: None,
@@ -521,8 +261,8 @@ async fn runtime_config_reload_changes_new_session_default_model() {
         )),
     );
     let service = super::SessionService::new(
-        Arc::new(MockSessionStore::new()),
-        Arc::new(MockProjectStore::new()),
+        Arc::new(DatabaseSessionStore::in_memory().await.unwrap()),
+        Arc::new(StorageProjectStore::in_memory().await.unwrap()),
         base_config,
         coordinator,
     );
@@ -568,8 +308,8 @@ async fn requested_session_model_wins_when_provider_is_unchanged() {
         )),
     );
     let service = super::SessionService::new(
-        Arc::new(MockSessionStore::new()),
-        Arc::new(MockProjectStore::new()),
+        Arc::new(DatabaseSessionStore::in_memory().await.unwrap()),
+        Arc::new(StorageProjectStore::in_memory().await.unwrap()),
         base_config,
         coordinator,
     );
@@ -611,13 +351,7 @@ async fn requested_session_model_wins_when_provider_is_unchanged() {
 async fn create_session_persists_one_model_selection_in_conf() {
     let mut base_config = config_with_model("anthropic", "default-model");
     base_config.llm.openai.models = vec![provider_model("conf-model")];
-    let store = Arc::new(RecordingSessionStore::default());
-    let service = crate::test_support::session_service(
-        store.clone(),
-        Arc::new(MockProjectStore::new()),
-        base_config,
-    )
-    .await;
+    let service = isolated_session_service(base_config).await;
     let mut params = create_session_params(source(), "default", None);
     params.conf = Some(SessionConf {
         model_selection: Some(ModelSelection::without_reasoning(ModelRef {
@@ -639,18 +373,18 @@ async fn create_session_persists_one_model_selection_in_conf() {
             id: "conf-model".to_string(),
         }
     );
-    let records = store.records.lock().unwrap();
-    assert_eq!(records[0].conf, session.conf);
+    let saved = service
+        .session_store
+        .get_session_record(&session.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.conf, session.conf);
 }
 
 #[tokio::test]
 async fn existing_session_keeps_persisted_selection_when_default_changes() {
-    let base_config = config_with_model("anthropic", "old-default");
-    let store = Arc::new(RecordingSessionStore::default());
-    let mut service =
-        crate::test_support::session_service(store, Arc::new(MockProjectStore::new()), base_config)
-            .await;
-
+    let mut service = isolated_session_service(config_with_model("anthropic", "old-default")).await;
     let original = service
         .create_session(create_session_params(source(), "default", None))
         .await
@@ -688,21 +422,13 @@ async fn existing_session_keeps_persisted_selection_when_default_changes() {
 
 #[tokio::test]
 async fn session_without_explicit_model_selection_is_rejected_without_writing() {
-    let store = Arc::new(RecordingSessionStore::default());
-    let service = crate::test_support::session_service(
-        store.clone(),
-        Arc::new(MockProjectStore::new()),
-        config_with_model("anthropic", "current-model"),
-    )
-    .await;
+    let service = isolated_session_service(config_with_model("anthropic", "current-model")).await;
+    let record = test_session_record("missing-selection");
     service
-        .create_session(create_session_params(source(), "default", None))
+        .session_store
+        .insert_session_record(&record)
         .await
         .unwrap();
-    {
-        let mut records = store.records.lock().unwrap();
-        records[0].conf = SessionConf::default();
-    }
 
     let error = service
         .list_sessions(SessionQuery::default(), false)
@@ -713,7 +439,13 @@ async fn session_without_explicit_model_selection_is_rejected_without_writing() 
         .to_string()
         .contains("incompatible persisted session format"));
     assert_eq!(
-        store.records.lock().unwrap()[0].conf,
+        service
+            .session_store
+            .get_session_record(&record.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .conf,
         SessionConf::default(),
         "failed reads must not mutate persisted session state"
     );
@@ -721,12 +453,8 @@ async fn session_without_explicit_model_selection_is_rejected_without_writing() 
 
 #[tokio::test]
 async fn create_session_preserves_required_default_workspace_binding() {
-    let service = crate::test_support::session_service(
-        Arc::new(MockSessionStore::new()),
-        Arc::new(MockProjectStore::new()),
-        config_with_model("anthropic", "claude-3-5-sonnet"),
-    )
-    .await;
+    let service =
+        isolated_session_service(config_with_model("anthropic", "claude-3-5-sonnet")).await;
 
     let session = service
         .create_session(CreateSessionParams {
@@ -749,12 +477,7 @@ async fn create_session_uses_a_non_default_configured_workspace_definition() {
             "workspace-team",
         )],
     };
-    let service = crate::test_support::session_service(
-        Arc::new(MockSessionStore::new()),
-        Arc::new(MockProjectStore::new()),
-        config,
-    )
-    .await;
+    let service = isolated_session_service(config).await;
 
     let session = service
         .create_session(CreateSessionParams {
@@ -776,12 +499,8 @@ async fn create_session_uses_a_non_default_configured_workspace_definition() {
 
 #[tokio::test]
 async fn create_session_rejects_an_empty_workspace_binding() {
-    let service = crate::test_support::session_service(
-        Arc::new(MockSessionStore::new()),
-        Arc::new(MockProjectStore::new()),
-        config_with_model("anthropic", "claude-3-5-sonnet"),
-    )
-    .await;
+    let service =
+        isolated_session_service(config_with_model("anthropic", "claude-3-5-sonnet")).await;
 
     let error = service
         .create_session(CreateSessionParams {
@@ -796,73 +515,97 @@ async fn create_session_rejects_an_empty_workspace_binding() {
 
 #[tokio::test]
 async fn create_session_persists_an_optional_owned_project_binding() {
-    let store = Arc::new(RecordingSessionStore::default());
-    let projects = MockProjectStore::new().with_project(project_record("project-1", "user-1"));
+    let (store, projects) = sqlite_stores().await;
+    let project = seed_project(&projects, "user-1").await;
     let service = crate::test_support::session_service(
         store.clone(),
-        Arc::new(projects),
+        projects,
         config_with_model("anthropic", "claude-3-5-sonnet"),
     )
     .await;
     let mut params = create_session_params(source(), "default", None);
-    params.project_id = Some("project-1".to_string());
+    params.project_id = Some(project.project_id.clone());
 
     let session = service.create_session(params).await.unwrap();
 
-    assert_eq!(session.project_id.as_deref(), Some("project-1"));
     assert_eq!(
-        store.records.lock().unwrap()[0].project_id.as_deref(),
-        Some("project-1")
+        session.project_id.as_deref(),
+        Some(project.project_id.as_str())
+    );
+    assert_eq!(
+        store
+            .get_session_record(&session.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .project_id
+            .as_deref(),
+        Some(project.project_id.as_str())
     );
 }
 
 #[tokio::test]
 async fn create_session_rejects_missing_or_cross_user_project_bindings() {
-    let store = Arc::new(RecordingSessionStore::default());
-    let projects = MockProjectStore::new().with_project(project_record("project-1", "user-2"));
+    let (store, projects) = sqlite_stores().await;
+    let project = seed_project(&projects, "user-2").await;
     let service = crate::test_support::session_service(
         store.clone(),
-        Arc::new(projects),
+        projects,
         config_with_model("anthropic", "claude-3-5-sonnet"),
     )
     .await;
 
-    for project_id in ["missing", "project-1"] {
+    for project_id in ["missing", project.project_id.as_str()] {
         let mut params = create_session_params(source(), "default", None);
         params.project_id = Some(project_id.to_string());
         let error = service.create_session(params).await.unwrap_err();
         assert!(error.is_code(talos_error::ErrorCode::ResourceNotFound));
     }
-    assert!(store.records.lock().unwrap().is_empty());
+    assert!(store
+        .list_session_records(&SessionQuery::default())
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+async fn session_with_usage(
+    config: talos_types::TalosConfig,
+) -> (super::SessionService, SessionRecord) {
+    let mut record = test_session_record("with-usage");
+    record.conf.model_selection = Some(ModelSelection::without_reasoning(ModelRef {
+        provider: config.llm.provider.clone(),
+        id: config.llm.model.clone(),
+    }));
+    record.title = "Previous conversation".to_string();
+    record.message_count = 2;
+    record.latest_turn_seq = 1;
+    record.memory_processed_until_event_seq = 3;
+    record.usage.tokens.total_tokens = 40;
+    record.usage.context = ContextUsage::new(20, 100, 80, 1);
+    let service = isolated_session_service(config).await;
+    service
+        .session_store
+        .insert_session_record(&record)
+        .await
+        .unwrap();
+    let session = service.load_record(&record.id).await.unwrap().unwrap();
+    assert_eq!(session.usage, record.usage);
+    (service, session)
 }
 
 #[tokio::test]
 async fn reset_clears_the_complete_session_history_summary() {
-    let store = Arc::new(RecordingSessionStore::default());
-    let service = crate::test_support::session_service(
-        store.clone(),
-        Arc::new(MockProjectStore::new()),
-        config_with_model("anthropic", "current-model"),
-    )
-    .await;
-    let session = service
-        .create_session(create_session_params(source(), "default", None))
-        .await
-        .unwrap();
-    {
-        let mut records = store.records.lock().unwrap();
-        records[0].title = "Previous conversation".to_string();
-        records[0].message_count = 2;
-        records[0].latest_turn_seq = 1;
-        records[0].memory_processed_until_event_seq = 3;
-        records[0].usage.tokens.total_tokens = 40;
-        records[0].usage.context = ContextUsage::new(20, 100, 80, 1);
-    }
-
-    let session = service.load_record(&session.id).await.unwrap().unwrap();
+    let (service, session) =
+        session_with_usage(config_with_model("anthropic", "current-model")).await;
+    let id = session.id.clone();
     service.clear_session_history(session).await.unwrap();
 
-    let record = store.records.lock().unwrap()[0].clone();
+    let record = service
+        .session_store
+        .get_session_record(&id)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(
         (
             record.title,
@@ -885,24 +628,7 @@ async fn reset_clears_the_complete_session_history_summary() {
 async fn model_selection_change_preserves_usage() {
     let mut config = config_with_model("anthropic", "model-a");
     config.llm.anthropic.models.push(provider_model("model-b"));
-    let store = Arc::new(RecordingSessionStore::default());
-    let service = crate::test_support::session_service(
-        store.clone(),
-        Arc::new(MockProjectStore::new()),
-        config,
-    )
-    .await;
-    let session = service
-        .create_session(create_session_params(source(), "default", None))
-        .await
-        .unwrap();
-    {
-        let mut records = store.records.lock().unwrap();
-        records[0].usage.tokens.total_tokens = 40;
-        records[0].usage.context = ContextUsage::new(20, 100, 80, 1);
-    }
-    let session = service.load_record(&session.id).await.unwrap().unwrap();
-
+    let (service, session) = session_with_usage(config).await;
     service
         .patch_session(
             session.clone(),
@@ -920,64 +646,18 @@ async fn model_selection_change_preserves_usage() {
         .await
         .unwrap();
 
-    let record = store.records.lock().unwrap()[0].clone();
+    let record = service
+        .session_store
+        .get_session_record(&session.id)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(record.usage, session.usage);
 }
 
 #[tokio::test]
-async fn compaction_usage_preserves_the_measured_context_snapshot() {
-    let store = Arc::new(RecordingSessionStore::default());
-    let service = crate::test_support::session_service(
-        store.clone(),
-        Arc::new(MockProjectStore::new()),
-        config_with_model("anthropic", "current-model"),
-    )
-    .await;
-    let session = service
-        .create_session(create_session_params(source(), "default", None))
-        .await
-        .unwrap();
-    let context_usage = ContextUsage::new(20, 100, 80, 1);
-    store.records.lock().unwrap()[0].usage.context = context_usage.clone();
-    let session = service.load_record(&session.id).await.unwrap().unwrap();
-
-    service
-        .record_compaction_usage(
-            session,
-            &TokenUsage {
-                input_tokens: 3,
-                output_tokens: 2,
-                total_tokens: 5,
-                ..TokenUsage::default()
-            },
-        )
-        .await
-        .unwrap();
-
-    let record = store.records.lock().unwrap()[0].clone();
-    assert_eq!(
-        record.usage,
-        SessionUsage {
-            tokens: TokenUsage {
-                input_tokens: 3,
-                output_tokens: 2,
-                total_tokens: 5,
-                ..TokenUsage::default()
-            },
-            context: context_usage,
-        }
-    );
-}
-
-#[tokio::test]
 async fn ordinary_delete_rejects_a_subagent_session() {
-    let store = Arc::new(RecordingSessionStore::default());
-    let service = crate::test_support::session_service(
-        store.clone(),
-        Arc::new(MockProjectStore::new()),
-        config_with_model("anthropic", "current-model"),
-    )
-    .await;
+    let service = isolated_session_service(config_with_model("anthropic", "current-model")).await;
     let child = service
         .create_subagent_session(
             create_session_params(source(), "default", None),
@@ -997,12 +677,12 @@ async fn ordinary_delete_rejects_a_subagent_session() {
         .await
         .is_err_and(|error| error.is_code(talos_error::ErrorCode::InvalidRequest)));
     assert!(service.delete_subagent_session(child).await.unwrap());
-    assert!(store
-        .records
-        .lock()
+    assert!(service
+        .session_store
+        .get_session_record(&child_id)
+        .await
         .unwrap()
-        .iter()
-        .all(|record| record.id != child_id));
+        .is_none());
 }
 
 #[tokio::test]
@@ -1013,12 +693,7 @@ async fn existing_control_plane_workspace_is_not_an_implicit_working_directory()
     );
     let workspace = config.resolve_workspace("default", "user-1").unwrap();
     std::fs::create_dir_all(&workspace.root).unwrap();
-    let service = crate::test_support::session_service(
-        Arc::new(MockSessionStore::new()),
-        Arc::new(MockProjectStore::new()),
-        config,
-    )
-    .await;
+    let service = isolated_session_service(config).await;
     let session = service
         .create_session(create_session_params(source(), "agent-1", None))
         .await
@@ -1027,7 +702,12 @@ async fn existing_control_plane_workspace_is_not_an_implicit_working_directory()
         .build_agent_context(&session, AgentTurnRef::new(&session.id, "turn-1"))
         .await
         .unwrap();
-    assert_eq!(context.session.workspace, workspace);
+    assert_eq!(
+        context.session.workspace.workspace_id,
+        workspace.workspace_id
+    );
+    assert_eq!(context.session.workspace.user_id, workspace.user_id);
+    assert!(context.session.workspace.root.as_os_str().is_empty());
     assert_eq!(context.working_directory, None);
 }
 

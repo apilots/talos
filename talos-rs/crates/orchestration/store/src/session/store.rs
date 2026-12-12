@@ -1,7 +1,6 @@
 use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::Arc;
-use talos_agent_api::AgentEventPayload;
 use talos_error::{TalosError, TalosResult};
 use talos_storage::{Row, Storage};
 use talos_types::{AgentPath, ContextUsage, DEFAULT_SESSION_TITLE};
@@ -174,6 +173,12 @@ impl DatabaseSessionStore {
 
     pub async fn new(storage: Arc<dyn Storage>) -> TalosResult<Self> {
         Ok(Self { storage })
+    }
+
+    /// Creates an isolated migrated SQLite `:memory:` Session repository for tests.
+    pub async fn in_memory() -> TalosResult<Self> {
+        let storage = crate::sqlite_helpers::in_memory_sqlite().await?;
+        Self::new(Arc::new(storage)).await
     }
 
     fn append_tree_scope(
@@ -760,11 +765,7 @@ impl SessionStore for DatabaseSessionStore {
                         "memory cursor source event does not exist",
                     )
                 })?;
-            if source.identity.session_id != session_id
-                || !matches!(
-                    source.payload,
-                    AgentEventPayload::TurnCompleted(_) | AgentEventPayload::TurnFailed(_)
-                )
+            if source.event.identity.session_id != session_id || !source.event.payload.is_terminal()
             {
                 return Err(TalosError::new(
                     talos_error::ErrorCode::InvalidRequest,

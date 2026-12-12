@@ -36,41 +36,17 @@ pub fn requested_file_system_access(
     request: &WriteFileRequest,
     context: &ToolContext,
 ) -> TalosResult<Vec<RequestedFileSystemAccess>> {
-    let raw_path = request
-        .path
-        .as_deref()
-        .or(request.file_path.as_deref())
-        .ok_or_else(|| {
-            TalosError::new(talos_error::ErrorCode::InvalidRequest, "path is required")
-        })?;
+    let raw_path = request.required_path(talos_error::ErrorCode::InvalidRequest)?;
     let path = resolve_tool_path(raw_path, context)?;
     let scope = normalize_write_scope(&path)?;
-    Ok(vec![RequestedFileSystemAccess::new(
-        FileSystemOperation::Write,
-        vec![scope],
-    )
-    .map_err(|error| {
-        TalosError::new(
-            talos_error::ErrorCode::ToolExecutionFailed,
-            error.to_string(),
-        )
-    })?])
+    crate::runtimes::requested_fs_access(FileSystemOperation::Write, scope, "")
 }
 
 pub async fn run(
     request: &WriteFileRequest,
     context: &ToolContext,
 ) -> TalosResult<WriteFileResult> {
-    let raw_path = request
-        .path
-        .as_deref()
-        .or(request.file_path.as_deref())
-        .ok_or_else(|| {
-            TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                "path is required".to_string(),
-            )
-        })?;
+    let raw_path = request.required_path(talos_error::ErrorCode::ToolExecutionFailed)?;
     let path = resolve_tool_path(raw_path, context)?;
     let file_system = context.sandbox_file_system()?;
     let original_file = file_system.read_to_string(&path).await.ok();

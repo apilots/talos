@@ -443,15 +443,15 @@ export class StdioAppServerClient extends AppServerClient {
   }
 
   connect(): Promise<AppProtocol.InitializeResponse> {
-    this.initialization ??= this.initialize().catch((error: unknown) => {
+    this.initialization ??= this.performHandshake().catch((error: unknown) => {
       this.initialization = undefined;
       throw error;
     });
     return this.initialization;
   }
 
-  private async initialize(): Promise<AppProtocol.InitializeResponse> {
-    const response = await this.transport.request<AppProtocol.InitializeResponse>("initialize", {
+  private async performHandshake(): Promise<AppProtocol.InitializeResponse> {
+    const response = await super.initialize({
       client_info: {
         name: this.options.clientName ?? "talos-ts-app-server-sdk",
         title: null,
@@ -464,7 +464,7 @@ export class StdioAppServerClient extends AppServerClient {
         supports_event_replay: true,
       },
       actor_credentials: null,
-    } satisfies AppProtocol.InitializeParams);
+    });
     if (response.protocol_version.major !== AppProtocol.PROTOCOL_VERSION.major ||
         response.protocol_version.minor !== AppProtocol.PROTOCOL_VERSION.minor) {
       throw new Error("Unsupported app-server protocol version; update the backend and client together.");

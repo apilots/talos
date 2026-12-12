@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import { selectionClasses } from "@/shared/ui/controlStyles";
 import type { ModelSpeed, ReasoningEffort } from "@talos/sdk-browser";
 import { Brain, X } from "lucide-react";
@@ -8,10 +8,10 @@ import { ReasoningReplaySelect } from "./ReasoningReplaySelect";
 import { RequestParametersEditor } from "./RequestParametersEditor";
 
 import { Button } from "@/shared/ui/Button";
-import { Input } from "@/shared/ui/Input";
+import { SettingsTextFields } from "./SettingsTextFields";
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogDescription } from "@/shared/ui/Dialog";
 import { Select } from "@/shared/ui/Select";
-import { useSettingsDialogFocus } from "./useSettingsDialogFocus";
+import { useDialogFocusReturn } from "@/shared/ui/useDialogFocusReturn";
 import {
   INPUT_KIND_ICONS,
   INPUT_KINDS,
@@ -31,6 +31,31 @@ interface SettingsModelModalProps {
   onClose: () => void;
 }
 
+function CapabilityToggle({
+  checked,
+  icon,
+  label,
+  onToggle,
+}: {
+  checked: boolean;
+  icon: ReactNode;
+  label: string;
+  onToggle: (checked: boolean) => void;
+}) {
+  return (
+    <label
+      className={[
+        "flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium transition select-none focus-within:ring-2 focus-within:ring-brand/20",
+        checked ? `${selectionClasses.selected} ${selectionClasses.border}` : `border-border/60 bg-background/40 hover:border-selectedBorder ${selectionClasses.idle}`,
+      ].join(" ")}
+    >
+      <input checked={checked} className="sr-only" onChange={(event) => onToggle(event.target.checked)} type="checkbox" />
+      {icon}
+      {label}
+    </label>
+  );
+}
+
 export function SettingsModelModal({
   mode,
   form,
@@ -43,7 +68,7 @@ export function SettingsModelModal({
 }: SettingsModelModalProps) {
   const { t } = useTranslation("settings");
   const isAdd = mode === "add";
-  const returnFocus = useSettingsDialogFocus();
+  const returnFocus = useDialogFocusReturn();
   const formId = useId();
   const efforts = form.reasoning_efforts?.length ? REASONING_EFFORTS.filter((effort) => form.reasoning_efforts?.includes(effort)) : REASONING_EFFORTS.filter((effort) => effort !== "max");
   const validDefault = !form.reasoning || efforts.includes(form.reasoning_effort);
@@ -57,38 +82,14 @@ export function SettingsModelModal({
         </div>
         <div className="min-h-0 overflow-y-auto overscroll-contain px-6 pb-5">
           <div className="grid grid-cols-2 gap-4">
-            <div className="col-span-2">
-              <label className="mb-1.5 block text-sm font-medium text-ink" htmlFor={`${formId}-id`}>{t("modelsPanel.modelId")}</label>
-              <Input
-                id={`${formId}-id`}
-                autoComplete="off"
-                spellCheck={false}
-                disabled={!isAdd}
-                onChange={(event) => onChange({ ...form, id: event.target.value })}
-                placeholder="claude-3-5-sonnet"
-                value={form.id}
-              />
-            </div>
-            <div className="col-span-2">
-              <label className="mb-1.5 block text-sm font-medium text-ink" htmlFor={`${formId}-name`}>{t("modelsPanel.modelName")}</label>
-              <Input
-                id={`${formId}-name`}
-                autoComplete="off"
-                onChange={(event) => onChange({ ...form, name: event.target.value })}
-                placeholder="Claude 3.5 Sonnet"
-                value={form.name}
-              />
-            </div>
-            <div className="col-span-2">
-              <label className="mb-1.5 block text-sm font-medium text-ink" htmlFor={`${formId}-context`}>{t("modelsPanel.contextWindow")}</label>
-              <Input
-                id={`${formId}-context`}
-                inputMode="numeric"
-                autoComplete="off"
-                onChange={(event) => onChange({ ...form, context_window: event.target.value })}
-                value={form.context_window}
-              />
-            </div>
+            <SettingsTextFields className="col-span-2" fields={[
+              { id: `${formId}-id`, label: t("modelsPanel.modelId"), value: form.id, disabled: !isAdd,
+                spellCheck: false, autoComplete: "off", placeholder: "claude-3-5-sonnet", onEdit: (id) => onChange({ ...form, id }) },
+              { id: `${formId}-name`, label: t("modelsPanel.modelName"), value: form.name,
+                autoComplete: "off", placeholder: "Claude 3.5 Sonnet", onEdit: (name) => onChange({ ...form, name }) },
+              { id: `${formId}-context`, label: t("modelsPanel.contextWindow"), value: form.context_window,
+                autoComplete: "off", inputMode: "numeric", onEdit: (context_window) => onChange({ ...form, context_window }) },
+            ]} />
             <div>
               <label className="mb-1.5 block text-sm font-medium text-ink">{t("modelsPanel.reasoningEffort")}</label>
               <Select aria-label={t("modelsPanel.reasoningEffort")} disabled={!form.reasoning} onValueChange={(value) => onChange({ ...form, reasoning_effort: value as ReasoningEffort })} options={efforts.map((value) => ({ value, label: t(`modelsPanel.reasoningEffort_${value}`) }))} value={form.reasoning_effort} />
@@ -101,35 +102,28 @@ export function SettingsModelModal({
             <div className="col-span-2">
               <div className="mb-2 text-sm font-medium text-ink">{t("modelsPanel.caps")}</div>
               <div className="flex flex-wrap gap-2">
-                <label className={["flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium transition select-none focus-within:ring-2 focus-within:ring-brand/20", form.reasoning ? `${selectionClasses.selected} ${selectionClasses.border}` : `border-border/60 bg-background/40 hover:border-selectedBorder ${selectionClasses.idle}`].join(" ")}>
-                  <input
-                    checked={form.reasoning}
-                    className="sr-only"
-                    onChange={(event) => onChange({ ...form, reasoning: event.target.checked })}
-                    type="checkbox"
-                  />
-                  <Brain size={13} />
-                  {t("modelsPanel.capReasoning")}
-                </label>
+                <CapabilityToggle
+                  checked={form.reasoning}
+                  icon={<Brain size={13} />}
+                  label={t("modelsPanel.capReasoning")}
+                  onToggle={(reasoning) => onChange({ ...form, reasoning })}
+                />
                 {INPUT_KINDS.map((kind) => {
                   const checked = form.input.includes(kind);
                   const KindIcon = INPUT_KIND_ICONS[kind];
                   return (
-                    <label key={kind} className={["flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium transition select-none focus-within:ring-2 focus-within:ring-brand/20", checked ? `${selectionClasses.selected} ${selectionClasses.border}` : `border-border/60 bg-background/40 hover:border-selectedBorder ${selectionClasses.idle}`].join(" ")}>
-                      <input
-                        checked={checked}
-                        className="sr-only"
-                        onChange={(event) => {
-                          const next = event.target.checked
-                            ? [...form.input, kind]
-                            : form.input.filter((entry) => entry !== kind);
-                          onChange({ ...form, input: next });
-                        }}
-                        type="checkbox"
-                      />
-                      <KindIcon size={13} />
-                      {kind}
-                    </label>
+                    <CapabilityToggle
+                      key={kind}
+                      checked={checked}
+                      icon={<KindIcon size={13} />}
+                      label={kind}
+                      onToggle={(enabled) => {
+                        const next = enabled
+                          ? [...form.input, kind]
+                          : form.input.filter((entry) => entry !== kind);
+                        onChange({ ...form, input: next });
+                      }}
+                    />
                   );
                 })}
               </div>

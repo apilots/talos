@@ -3,10 +3,9 @@ import { useTranslation } from "react-i18next";
 
 import { formatMemoryDate, useMemoryPage } from "@/features/memory";
 import { Button } from "@/shared/ui/Button";
-import { Textarea } from "@/shared/ui/Input";
 import {
+  AgentWorkspaceDocumentBody,
   EditorModeSwitch,
-  MarkdownPreview,
   type EditorMode,
 } from "@/features/workspace-docs";
 
@@ -113,20 +112,15 @@ export function MemoryDailyDetail({
         </div>
         {canEdit ? <MemorySaveControls editorMode={editorMode} memory={memory} setEditorMode={setEditorMode} /> : null}
       </div>
-      {editorMode === "edit" && canEdit ? (
-        <Textarea
-          className="mt-4 min-h-[440px] rounded-[var(--radius-panel)] border-border/70 bg-surface/[0.72] font-mono text-sm leading-6 shadow-none"
-          onChange={(event) => memory.setEditorContent(event.target.value)}
-          value={memory.editorContent}
-        />
-      ) : (
-        <MarkdownPreview emptyText={t("memory:emptyPreview")} text={memory.selectedDetail.content} />
-      )}
-      {memory.saveError ? (
-        <div className="mt-3 rounded-[var(--radius-control)] border border-danger/20 bg-danger/5 px-3 py-2 text-sm text-danger">
-          {memory.saveError}
-        </div>
-      ) : null}
+      <AgentWorkspaceDocumentBody
+        canEdit={canEdit}
+        draft={memory.editorContent}
+        editorMode={editorMode}
+        emptyPreviewText={t("memory:emptyPreview")}
+        onChangeDraft={memory.setEditorContent}
+        previewText={memory.selectedDetail.content}
+        saveError={memory.saveError}
+      />
     </div>
   );
 }

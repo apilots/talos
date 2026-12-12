@@ -1,7 +1,4 @@
-use talos_storage::SqliteStorage;
 use talos_types::{ModelRef, ModelUsageKind, StopReason, TokenUsage};
-
-use crate::migration::{run_migrations, test_migrations_dir};
 
 use super::{
     DatabaseProfileStore, ModelCallUsageUpdate, ProfileModelUsageSummary, ProfileStore,
@@ -9,11 +6,7 @@ use super::{
 };
 
 async fn store() -> DatabaseProfileStore {
-    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
-        .await
-        .unwrap();
-    let pool = storage.pool().clone();
-    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
+    let storage = crate::sqlite_helpers::in_memory_sqlite().await.unwrap();
     DatabaseProfileStore::new(&storage)
 }
 

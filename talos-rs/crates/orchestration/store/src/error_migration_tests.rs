@@ -8,19 +8,7 @@ async fn legacy_pool(database: &str) -> sqlx::SqlitePool {
     let storage = SqliteStorage::new_with_max_connections(database, 1)
         .await
         .unwrap();
-    let all = sqlx::migrate::Migrator::new(test_migrations_dir())
-        .await
-        .unwrap();
-    let legacy = sqlx::migrate::Migrator {
-        migrations: std::borrow::Cow::Owned(
-            all.iter()
-                .filter(|m| m.version < VERSION)
-                .cloned()
-                .collect(),
-        ),
-        ..sqlx::migrate::Migrator::DEFAULT
-    };
-    legacy.run(storage.pool()).await.unwrap();
+    crate::sqlite_helpers::migrate_before(storage.pool(), VERSION).await;
     storage.pool().clone()
 }
 

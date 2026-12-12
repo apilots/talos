@@ -90,10 +90,7 @@ struct TestFiles {
 
 impl TestFiles {
     async fn new(configure: impl FnOnce(&mut FileStorageConfig)) -> Self {
-        let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-        let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../../conf/migrations/sqlite");
-        talos_store::migration::run_migrations(storage.pool(), &migrations)
+        let storage = talos_store::in_memory_storage_with_max_connections(5)
             .await
             .unwrap();
         let store = Arc::new(DatabaseFileStore::new(&storage));
@@ -137,6 +134,15 @@ impl TestFiles {
             .await
             .unwrap()
             .file
+    }
+}
+
+fn personal_upload_request(filename: &str) -> FileUploadRequest {
+    FileUploadRequest {
+        filename: filename.to_owned(),
+        scope: FileScope::Personal,
+        tags: Vec::new(),
+        metadata: BTreeMap::new(),
     }
 }
 
@@ -238,12 +244,7 @@ async fn csv_files_are_detected_from_valid_utf8_records() {
         .service
         .upload(
             &actor,
-            FileUploadRequest {
-                filename: "dataset.csv".to_string(),
-                scope: FileScope::Personal,
-                tags: Vec::new(),
-                metadata: BTreeMap::new(),
-            },
+            personal_upload_request("dataset.csv"),
             bytes_stream(CSV),
         )
         .await
@@ -263,12 +264,7 @@ async fn csv_validation_reads_the_complete_upload() {
         .service
         .upload(
             &Actor::regular("user-1"),
-            FileUploadRequest {
-                filename: "dataset.csv".to_string(),
-                scope: FileScope::Personal,
-                tags: Vec::new(),
-                metadata: BTreeMap::new(),
-            },
+            personal_upload_request("dataset.csv"),
             Box::pin(stream::iter([Ok(Bytes::from(content))])),
         )
         .await
@@ -288,12 +284,7 @@ async fn office_documents_use_normalized_suffix_mime_types() {
             .service
             .upload(
                 &actor,
-                FileUploadRequest {
-                    filename: filename.to_string(),
-                    scope: FileScope::Personal,
-                    tags: Vec::new(),
-                    metadata: BTreeMap::new(),
-                },
+                personal_upload_request(filename),
                 bytes_stream(b"opaque document content"),
             )
             .await
@@ -325,12 +316,7 @@ async fn xlsx_files_are_validated_with_a_workbook_reader() {
         .service
         .upload(
             &Actor::regular("user-1"),
-            FileUploadRequest {
-                filename: "workbook.xlsx".to_string(),
-                scope: FileScope::Personal,
-                tags: Vec::new(),
-                metadata: BTreeMap::new(),
-            },
+            personal_upload_request("workbook.xlsx"),
             Box::pin(stream::iter([Ok(Bytes::from(content))])),
         )
         .await
@@ -354,12 +340,7 @@ async fn malformed_excel_content_is_rejected() {
         .service
         .upload(
             &Actor::regular("user-1"),
-            FileUploadRequest {
-                filename: "workbook.xlsx".to_string(),
-                scope: FileScope::Personal,
-                tags: Vec::new(),
-                metadata: BTreeMap::new(),
-            },
+            personal_upload_request("workbook.xlsx"),
             Box::pin(stream::iter([Ok(Bytes::from(content))])),
         )
         .await
@@ -378,12 +359,7 @@ async fn binary_content_is_not_misclassified_as_csv() {
         .service
         .upload(
             &Actor::regular("user-1"),
-            FileUploadRequest {
-                filename: "dataset.csv".to_string(),
-                scope: FileScope::Personal,
-                tags: Vec::new(),
-                metadata: BTreeMap::new(),
-            },
+            personal_upload_request("dataset.csv"),
             bytes_stream(b"\xff\xfe\x00\x01"),
         )
         .await
@@ -681,12 +657,7 @@ async fn upload_rejects_invalid_metadata_and_stream_limits_before_visibility() {
         .service
         .upload(
             &actor,
-            FileUploadRequest {
-                filename: "image.png".to_string(),
-                scope: FileScope::Personal,
-                tags: Vec::new(),
-                metadata: BTreeMap::new(),
-            },
+            personal_upload_request("image.png"),
             bytes_stream(PNG),
         )
         .await
@@ -695,12 +666,7 @@ async fn upload_rejects_invalid_metadata_and_stream_limits_before_visibility() {
         .service
         .upload(
             &actor,
-            FileUploadRequest {
-                filename: "../image.png".to_string(),
-                scope: FileScope::Personal,
-                tags: Vec::new(),
-                metadata: BTreeMap::new(),
-            },
+            personal_upload_request("../image.png"),
             bytes_stream(PNG),
         )
         .await
@@ -724,16 +690,7 @@ async fn failed_input_stream_aborts_the_object_and_uploading_record() {
 
     let error = files
         .service
-        .upload(
-            &actor,
-            FileUploadRequest {
-                filename: "image.png".to_string(),
-                scope: FileScope::Personal,
-                tags: Vec::new(),
-                metadata: BTreeMap::new(),
-            },
-            body,
-        )
+        .upload(&actor, personal_upload_request("image.png"), body)
         .await
         .unwrap_err();
 
@@ -754,12 +711,7 @@ async fn unsupported_media_and_ready_transition_failure_leave_no_visible_file() 
         .service
         .upload(
             &actor,
-            FileUploadRequest {
-                filename: "plain.txt".to_string(),
-                scope: FileScope::Personal,
-                tags: Vec::new(),
-                metadata: BTreeMap::new(),
-            },
+            personal_upload_request("plain.txt"),
             bytes_stream(b"plain text"),
         )
         .await
@@ -781,12 +733,7 @@ async fn unsupported_media_and_ready_transition_failure_leave_no_visible_file() 
         .service
         .upload(
             &actor,
-            FileUploadRequest {
-                filename: "image.png".to_string(),
-                scope: FileScope::Personal,
-                tags: Vec::new(),
-                metadata: BTreeMap::new(),
-            },
+            personal_upload_request("image.png"),
             bytes_stream(PNG),
         )
         .await
@@ -924,12 +871,7 @@ async fn markdown_upload_reads_original_bytes_and_keeps_owner_and_allowlist_chec
         .service
         .upload(
             &owner,
-            FileUploadRequest {
-                filename: "workspace.Markdown".into(),
-                scope: FileScope::Personal,
-                tags: vec![],
-                metadata: BTreeMap::new(),
-            },
+            personal_upload_request("workspace.Markdown"),
             Box::pin(stream::iter(
                 content
                     .as_bytes()
@@ -968,12 +910,7 @@ async fn markdown_upload_reads_original_bytes_and_keeps_owner_and_allowlist_chec
         .service
         .upload(
             &owner,
-            FileUploadRequest {
-                filename: "review.md".into(),
-                scope: FileScope::Personal,
-                tags: vec![],
-                metadata: BTreeMap::new(),
-            },
+            personal_upload_request("review.md"),
             bytes_stream(b"# Review\n"),
         )
         .await
@@ -1014,12 +951,7 @@ async fn configured_generated_files_round_trip_through_owned_file_storage() {
             .service
             .upload(
                 &actor,
-                FileUploadRequest {
-                    filename: filename.to_string(),
-                    scope: FileScope::Personal,
-                    tags: Vec::new(),
-                    metadata: BTreeMap::new(),
-                },
+                personal_upload_request(filename),
                 bytes_stream(content),
             )
             .await

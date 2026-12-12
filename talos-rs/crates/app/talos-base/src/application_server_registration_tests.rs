@@ -66,17 +66,10 @@ async fn administrator_claims_direct_server_worker_without_reassigning_it() {
     config.gateway.port = port().port();
     config.cloud.api_base_url = api;
     config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
-        reasoning_replay: Default::default(),
-        reasoning_efforts: None,
-        request_parameters: Default::default(),
-        id: config.llm.model.clone(),
         name: "Controlled fixture".into(),
         context_window: 32768,
-        reasoning: false,
-        reasoning_effort: Default::default(),
-        speed: Default::default(),
         input: vec![],
-        cost: Default::default(),
+        ..talos_config::ProviderModelConfig::new(config.llm.model.clone())
     }];
     let certificate = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
     let cert = directory.path().join("server.crt");
@@ -91,13 +84,7 @@ async fn administrator_claims_direct_server_worker_without_reassigning_it() {
     });
     config.cloud.agent_base_url = format!("https://{rpc}");
     config.cloud.agent_trusted_ca_file = Some(cert.clone());
-    let mut document = serde_json::to_value(&config).unwrap();
-    document["logging"].as_object_mut().unwrap().remove("file");
-    document["storage"]
-        .as_object_mut()
-        .unwrap()
-        .remove("connection_string");
-    std::fs::write(config.source_path(), serde_json::to_vec(&document).unwrap()).unwrap();
+    crate::tests::persist_fixture_config(&config);
     let migration =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite");
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
@@ -383,13 +370,7 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
     });
     config.cloud.agent_base_url = format!("https://{rpc}");
     config.cloud.agent_trusted_ca_file = Some(cert.clone());
-    let mut document = serde_json::to_value(&config).unwrap();
-    document["logging"].as_object_mut().unwrap().remove("file");
-    document["storage"]
-        .as_object_mut()
-        .unwrap()
-        .remove("connection_string");
-    std::fs::write(config.source_path(), serde_json::to_vec(&document).unwrap()).unwrap();
+    crate::tests::persist_fixture_config(&config);
     let migration =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite");
     let server = start_server_after_startup(config.reload().unwrap(), None, Some(&migration))
@@ -456,11 +437,11 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
         node_id: id.clone(),
         token: registration.lease_token.clone(),
     };
-    let adapter = agent_client::AgentHarnessRpcAdapter::new(
+    let adapter = agent_client::AgentHarnessRpcAdapter::new(talos_agent::WorkerExecution::new(
         id.clone(),
         Arc::new(std::sync::RwLock::new(config.clone())),
         Vec::new(),
-    );
+    ));
     adapter
         .install_registration(
             registration,

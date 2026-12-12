@@ -41,6 +41,7 @@ async fn compact_mapped(
     mapper: &mut KernelAgentEventMapper,
 ) -> AgentResult<TokenUsage> {
     let provider = &session.provider;
+    let model = context.effective_model()?;
     let config = provider.effective_kernel_config(context);
     let llm_provider = provider
         .llm_provider_router
@@ -74,9 +75,9 @@ async fn compact_mapped(
                 memory_progress_store: provider.memory_progress_store.as_ref(),
                 kernel_config: &config,
             },
-            &context.model.model.id,
+            &model.model.id,
             llm_provider,
-            MemoryCompactionPolicy::for_model_compaction(&context.model),
+            MemoryCompactionPolicy::for_model_compaction(model),
         ) => result?,
         () = control.cancellation().requested() => {
             return Err(TalosError::new(

@@ -1,6 +1,6 @@
 use super::*;
 use crate::access::CreateSessionRequest;
-use crate::test_support::run_test_migrations;
+use crate::test_support::{run_test_migrations, start_turn_request};
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures_util::stream;
@@ -88,6 +88,12 @@ mod view_rebuild_tests;
 #[derive(Clone)]
 pub(super) struct TestAgentExecution {
     pub(super) mode: TestAgentExecutionMode,
+}
+
+impl TestAgentExecution {
+    pub(super) fn fixture(mode: TestAgentExecutionMode) -> Arc<Self> {
+        Arc::new(Self { mode })
+    }
 }
 
 static TEST_AGENT_CAPABILITIES: std::sync::LazyLock<talos_agent::AgentCapabilities> =
@@ -242,6 +248,18 @@ struct WorkerStateFaultCoordinator {
 struct TestAgentCoordinator {}
 
 impl TalosService {
+    async fn create_http_session(
+        &self,
+        actor: &Actor,
+        session_id: &str,
+    ) -> ServiceResult<SessionInfo> {
+        self.create_session(
+            actor,
+            create_session_params(session_id, request_source(), None),
+        )
+        .await
+    }
+
     async fn create_session(
         &self,
         actor: &Actor,
@@ -257,17 +275,9 @@ struct TestAuthService;
 pub(super) fn configured_test_config() -> TalosConfig {
     let mut config = TalosConfig::default();
     config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
-        reasoning_replay: Default::default(),
-        reasoning_efforts: None,
-        request_parameters: Default::default(),
-        id: config.llm.model.clone(),
         name: "Default test model".to_string(),
         context_window: 32_768,
-        reasoning: false,
-        reasoning_effort: Default::default(),
-        speed: Default::default(),
-        input: Vec::new(),
-        cost: Default::default(),
+        ..talos_config::ProviderModelConfig::new(config.llm.model.clone())
     }];
     config
 }
@@ -279,43 +289,24 @@ fn configured_test_config_with_turn_model() -> TalosConfig {
         .anthropic
         .models
         .push(talos_config::ProviderModelConfig {
-            reasoning_replay: Default::default(),
-            reasoning_efforts: None,
-            request_parameters: Default::default(),
-            id: "turn-model".to_string(),
             name: "Turn Model".to_string(),
             context_window: 128_000,
             reasoning: true,
             reasoning_effort: talos_config::ReasoningEffort::Medium,
             speed: talos_config::ModelSpeed::Standard,
             input: vec![talos_config::ModelInputKind::Text],
-            cost: talos_config::ModelCostConfig::default(),
+            ..talos_config::ProviderModelConfig::new("turn-model".to_string())
         });
     config
 }
 
-#[async_trait]
-impl AgentCoordinator for TestAgentCoordinator {
+crate::test_support::impl_noop_agent_coordinator!(TestAgentCoordinator {
     async fn resolve_agent(&self, _params: AgentSelectionParams) -> TalosResult<String> {
         Ok("default".to_string())
     }
 
-    async fn select_execution_node(
-        &self,
-        _agent_id: &str,
-        _user_id: &str,
-        preferred_node_id: Option<&str>,
-    ) -> TalosResult<String> {
-        Ok(preferred_node_id.unwrap_or("embedded").to_string())
-    }
 
-    async fn start(&self, _params: AgentRunParams) -> TalosResult<AgentRunExecution> {
-        unreachable!("execution is delegated by the scenario Coordinator")
-    }
 
-    async fn submit_input(&self, _params: AgentInputParams) -> TalosResult<AgentAdmission> {
-        unreachable!("input is delegated by the scenario Coordinator")
-    }
 
     async fn interrupt(&self, _params: AgentInterruptParams) -> TalosResult<AgentInterruptOutcome> {
         unreachable!("Harness owns cancellation")
@@ -324,26 +315,9 @@ impl AgentCoordinator for TestAgentCoordinator {
     async fn compact_session(&self, _context: AgentContext) -> TalosResult<AgentRunExecution> {
         unreachable!("execution belongs to the test Provider")
     }
+});
 
-    async fn clear_session(
-        &self,
-        _params: AgentSessionContext,
-        _expected_history_cursor: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        Ok(())
-    }
-
-    async fn close_session(
-        &self,
-        _params: AgentSessionContext,
-        _expected_history_cursor: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        Ok(())
-    }
-}
-
-#[async_trait]
-impl AgentCoordinator for WorkerStateFaultCoordinator {
+crate::test_support::impl_delegate_agent_coordinator!(WorkerStateFaultCoordinator {
     async fn read_session_execution_state(
         &self,
         session: AgentSessionContext,
@@ -388,36 +362,11 @@ impl AgentCoordinator for WorkerStateFaultCoordinator {
         self.delegate.worker_environment(node_id, user_id).await
     }
 
-    async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String> {
-        self.delegate.resolve_agent(params).await
-    }
 
-    async fn select_execution_node(
-        &self,
-        agent_id: &str,
-        user_id: &str,
-        preferred_node_id: Option<&str>,
-    ) -> TalosResult<String> {
-        self.delegate
-            .select_execution_node(agent_id, user_id, preferred_node_id)
-            .await
-    }
 
-    async fn start(&self, params: AgentRunParams) -> TalosResult<AgentRunExecution> {
-        self.delegate.start(params).await
-    }
 
-    async fn submit_input(&self, params: AgentInputParams) -> TalosResult<AgentAdmission> {
-        self.delegate.submit_input(params).await
-    }
 
-    async fn interrupt(&self, params: AgentInterruptParams) -> TalosResult<AgentInterruptOutcome> {
-        self.delegate.interrupt(params).await
-    }
 
-    async fn compact_session(&self, params: AgentContext) -> TalosResult<AgentRunExecution> {
-        self.delegate.compact_session(params).await
-    }
 
     async fn retire_session(
         &self,
@@ -426,25 +375,7 @@ impl AgentCoordinator for WorkerStateFaultCoordinator {
     ) -> TalosResult<()> {
         self.delegate.retire_session(params, expected).await
     }
-
-    async fn clear_session(
-        &self,
-        params: AgentSessionContext,
-        expected: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        self.delegate.clear_session(params, expected).await
-    }
-
-    async fn close_session(
-        &self,
-        params: AgentSessionContext,
-        expected_history_cursor: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        self.delegate
-            .close_session(params, expected_history_cursor)
-            .await
-    }
-}
+});
 
 #[async_trait]
 impl AuthService for TestAuthService {
@@ -489,6 +420,12 @@ pub(super) async fn test_application(
 ) -> (TalosService, Arc<DatabaseSessionStore>) {
     test_application_with_coordinator(agent_execution, Arc::new(TestAgentCoordinator {}), config)
         .await
+}
+
+pub(super) async fn test_application_mode(
+    mode: TestAgentExecutionMode,
+) -> (TalosService, Arc<DatabaseSessionStore>) {
+    test_application(TestAgentExecution::fixture(mode), configured_test_config()).await
 }
 
 async fn test_application_with_coordinator(
@@ -654,30 +591,9 @@ fn request_source() -> SessionSource {
     SessionSource::http()
 }
 
-fn start_turn_request(session_id: &str, text: &str) -> StartTurnRequest {
-    StartTurnRequest {
-        agent_id: None,
-        git_placement: None,
-        node_id: None,
-        session_id: session_id.to_string(),
-        input: crate::test_support::test_user_input(text),
-        model_selection: None,
-        user_permission_mode: None,
-        project_id: None,
-        current_directory: None,
-        client_request_id: None,
-    }
-}
-
 #[tokio::test]
 async fn first_turn_persists_selected_permission_mode() {
-    let (service, _store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, _store) = test_application_mode(TestAgentExecutionMode::Accepted).await;
     let actor = Actor::regular("member-user");
     let mut request = start_turn_request("session-initial-permission", "hello");
     request.user_permission_mode = Some(talos_types::UserPermissionMode::AskForApproval);
@@ -716,19 +632,10 @@ fn create_session_params(
 
 #[tokio::test]
 async fn delete_session_clears_its_message_queue() {
-    let (service, _store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::ExecutionFailed,
-        }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, _store) = test_application_mode(TestAgentExecutionMode::ExecutionFailed).await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
-            &actor,
-            create_session_params("session-delete-queue", request_source(), None),
-        )
+        .create_http_session(&actor, "session-delete-queue")
         .await
         .expect("session should be created");
     service
@@ -758,18 +665,13 @@ async fn delete_session_clears_its_message_queue() {
 #[tokio::test]
 async fn existing_session_start_turn_applies_model_selection_before_dispatch() {
     let (service, _store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::ExecutionFailed,
-        }),
+        TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
         configured_test_config_with_turn_model(),
     )
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
-            &actor,
-            create_session_params("session-model-ref", request_source(), None),
-        )
+        .create_http_session(&actor, "session-model-ref")
         .await
         .expect("session should be created");
 
@@ -795,18 +697,13 @@ async fn existing_session_start_turn_applies_model_selection_before_dispatch() {
 #[tokio::test]
 async fn start_replay_returns_before_reapplying_session_metadata() {
     let (service, _store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
+        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
         configured_test_config_with_turn_model(),
     )
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
-            &actor,
-            create_session_params("session-start-replay", request_source(), None),
-        )
+        .create_http_session(&actor, "session-start-replay")
         .await
         .unwrap();
     let mut request = start_turn_request("session-start-replay", "hello");
@@ -842,18 +739,13 @@ async fn start_replay_returns_before_reapplying_session_metadata() {
 #[tokio::test]
 async fn start_key_rejects_different_metadata_before_session_patch() {
     let (service, _store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
+        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
         configured_test_config_with_turn_model(),
     )
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
-            &actor,
-            create_session_params("session-start-conflict", request_source(), None),
-        )
+        .create_http_session(&actor, "session-start-conflict")
         .await
         .unwrap();
     let request = start_turn_request("session-start-conflict", "hello");
@@ -889,19 +781,10 @@ async fn start_key_rejects_different_metadata_before_session_patch() {
 
 #[tokio::test]
 async fn existing_session_start_turn_does_not_change_permission_mode() {
-    let (service, _store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::ExecutionFailed,
-        }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, _store) = test_application_mode(TestAgentExecutionMode::ExecutionFailed).await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
-            &actor,
-            create_session_params("session-existing-permission", request_source(), None),
-        )
+        .create_http_session(&actor, "session-existing-permission")
         .await
         .expect("session should be created");
 
@@ -923,13 +806,7 @@ async fn existing_session_start_turn_does_not_change_permission_mode() {
 
 #[tokio::test]
 async fn existing_session_start_turn_rejects_a_project_override() {
-    let (service, _store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::ExecutionFailed,
-        }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, _store) = test_application_mode(TestAgentExecutionMode::ExecutionFailed).await;
     let actor = Actor::regular("member-user");
     let first_directory = tempfile::tempdir().unwrap();
     let second_directory = tempfile::tempdir().unwrap();

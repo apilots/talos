@@ -1,7 +1,11 @@
-#[path = "../../store/src/test_support.rs"]
-mod worker_facts;
+pub(crate) mod counting_storage;
+pub(crate) mod recording_provider;
+
 use std::path::Path;
-pub(crate) use worker_facts::{ProjectTestWorkerEvents, TestWorkerEvents, WorkerProjectionCommit};
+pub(crate) use talos_store::test_support::{
+    last_projected_event, test_session_record, ProjectTestWorkerEvents, TestWorkerEvents,
+    WorkerProjectionCommit,
+};
 
 use async_trait::async_trait;
 use sqlx::SqlitePool;
@@ -26,9 +30,89 @@ pub(crate) async fn run_test_migrations(pool: &SqlitePool) {
         .expect("test migrations should run");
 }
 
+pub(crate) fn start_turn_request(session_id: &str, text: &str) -> talos_types::StartTurnRequest {
+    talos_types::StartTurnRequest {
+        agent_id: None,
+        git_placement: None,
+        node_id: None,
+        session_id: session_id.to_string(),
+        input: test_user_input(text),
+        model_selection: None,
+        user_permission_mode: None,
+        project_id: None,
+        current_directory: None,
+        client_request_id: None,
+    }
+}
+
 pub(crate) fn test_user_input(text: impl Into<String>) -> AgentUserInput {
     AgentUserInput {
         content: vec![AgentUserContent::Text { text: text.into() }],
+    }
+}
+
+pub(crate) async fn timeline_fixture() -> (
+    std::sync::Arc<talos_store::session::DatabaseSessionStore>,
+    crate::TimelineEventService,
+) {
+    let storage = talos_store::in_memory_storage().await.unwrap();
+    let store = std::sync::Arc::new(
+        talos_store::session::DatabaseSessionStore::new(storage)
+            .await
+            .expect("Session Store should initialize"),
+    );
+    let service = crate::TimelineEventService::new(store.clone());
+    (store, service)
+}
+
+pub(crate) async fn admit_empty_user_turn(
+    store: &talos_store::session::DatabaseSessionStore,
+    identity: &talos_agent_api::AgentTurnRef,
+    message_id: &str,
+) -> WorkerProjectionCommit {
+    let message = AgentMessage {
+        message_id: message_id.to_string(),
+        turn_id: identity.turn_id.clone(),
+        role: talos_agent_api::AgentMessageRole::User,
+        status: AgentMessageStatus::Completed,
+        blocks: Vec::new(),
+        created_at: 10,
+        completed_at: Some(10),
+    };
+    commit_test_running_turn(store, identity.clone(), message).await
+}
+
+pub(crate) async fn complete_test_turn(
+    store: &talos_store::session::DatabaseSessionStore,
+    identity: &talos_agent_api::AgentTurnRef,
+    sequence: u64,
+    occurred_at: i64,
+) -> WorkerProjectionCommit {
+    let event = canonical_event(
+        identity.clone(),
+        sequence,
+        occurred_at,
+        AgentEventPayload::TurnCompleted(talos_agent_api::AgentTurnCompleted {
+            stop_reason: talos_agent_api::AgentStopReason::EndTurn,
+        }),
+    );
+    store
+        .project_test_events(TestWorkerEvents::new(vec![event]))
+        .await
+        .expect("terminal event should commit")
+}
+
+pub(crate) fn canonical_event(
+    identity: talos_agent_api::AgentTurnRef,
+    sequence: u64,
+    occurred_at: i64,
+    payload: AgentEventPayload,
+) -> AgentEvent {
+    AgentEvent {
+        identity,
+        sequence,
+        occurred_at,
+        payload,
     }
 }
 
@@ -125,7 +209,7 @@ pub(crate) async fn commit_test_running_turn(
         .is_none()
     {
         store
-            .insert_session_record(&worker_facts::test_session_record(&identity.session_id))
+            .insert_session_record(&test_session_record(&identity.session_id))
             .await
             .unwrap();
     }
@@ -137,32 +221,107 @@ pub(crate) async fn commit_test_running_turn(
         .expect("canonical test Turn admission should commit")
 }
 
+macro_rules! impl_delegate_agent_coordinator {
+    ($ty:ty { $($custom:tt)* }) => {
+        #[async_trait]
+        impl AgentCoordinator for $ty {
+            async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String> {
+                self.delegate.resolve_agent(params).await
+            }
+            async fn select_execution_node(
+                &self,
+                agent_id: &str,
+                user_id: &str,
+                preferred_node_id: Option<&str>,
+            ) -> TalosResult<String> {
+                self.delegate
+                    .select_execution_node(agent_id, user_id, preferred_node_id)
+                    .await
+            }
+            async fn interrupt(
+                &self,
+                params: AgentInterruptParams,
+            ) -> TalosResult<AgentInterruptOutcome> {
+                self.delegate.interrupt(params).await
+            }
+            async fn compact_session(&self, params: AgentContext) -> TalosResult<AgentRunExecution> {
+                self.delegate.compact_session(params).await
+            }
+            async fn clear_session(
+                &self,
+                params: AgentSessionContext,
+                expected_history_cursor: talos_types::SessionHistoryCursor,
+            ) -> TalosResult<()> {
+                self.delegate.clear_session(params, expected_history_cursor).await
+            }
+            async fn close_session(
+                &self,
+                params: AgentSessionContext,
+                expected_history_cursor: talos_types::SessionHistoryCursor,
+            ) -> TalosResult<()> {
+                self.delegate
+                    .close_session(params, expected_history_cursor)
+                    .await
+            }
+            async fn start(&self, params: AgentRunParams) -> TalosResult<AgentRunExecution> {
+                self.delegate.start(params).await
+            }
+            async fn submit_input(&self, params: AgentInputParams) -> TalosResult<AgentAdmission> {
+                self.delegate.submit_input(params).await
+            }
+            $($custom)*
+        }
+    };
+}
+pub(crate) use impl_delegate_agent_coordinator;
+
+macro_rules! impl_noop_agent_coordinator {
+    ($ty:ty { $($custom:tt)* }) => {
+        #[async_trait]
+        impl AgentCoordinator for $ty {
+            async fn select_execution_node(
+                &self,
+                _agent_id: &str,
+                _user_id: &str,
+                preferred_node_id: Option<&str>,
+            ) -> TalosResult<String> {
+                Ok(preferred_node_id.unwrap_or("embedded").to_string())
+            }
+            async fn start(&self, _params: AgentRunParams) -> TalosResult<AgentRunExecution> {
+                unreachable!("execution is delegated by the scenario Coordinator")
+            }
+            async fn submit_input(&self, _params: AgentInputParams) -> TalosResult<AgentAdmission> {
+                unreachable!("input is delegated by the scenario Coordinator")
+            }
+            async fn clear_session(
+                &self,
+                _params: AgentSessionContext,
+                _expected_history_cursor: talos_types::SessionHistoryCursor,
+            ) -> TalosResult<()> {
+                Ok(())
+            }
+            async fn close_session(
+                &self,
+                _params: AgentSessionContext,
+                _expected_history_cursor: talos_types::SessionHistoryCursor,
+            ) -> TalosResult<()> {
+                Ok(())
+            }
+            $($custom)*
+        }
+    };
+}
+pub(crate) use impl_noop_agent_coordinator;
+
 /// Minimal shared Coordinator fixture for Service tests that do not exercise
 /// Agent execution. Scenario-specific tests should implement the port locally.
 pub(crate) struct NoopAgentCoordinator;
 
-#[async_trait]
-impl AgentCoordinator for NoopAgentCoordinator {
+impl_noop_agent_coordinator!(NoopAgentCoordinator {
     async fn resolve_agent(&self, _params: AgentSelectionParams) -> TalosResult<String> {
         Ok("default".to_string())
     }
 
-    async fn select_execution_node(
-        &self,
-        _agent_id: &str,
-        _user_id: &str,
-        preferred_node_id: Option<&str>,
-    ) -> TalosResult<String> {
-        Ok(preferred_node_id.unwrap_or("embedded").to_string())
-    }
-
-    async fn start(&self, _params: AgentRunParams) -> TalosResult<AgentRunExecution> {
-        unreachable!("Agent execution is outside this test scenario")
-    }
-
-    async fn submit_input(&self, _params: AgentInputParams) -> TalosResult<AgentAdmission> {
-        unreachable!("Agent input is outside this test scenario")
-    }
 
     async fn interrupt(&self, _params: AgentInterruptParams) -> TalosResult<AgentInterruptOutcome> {
         Ok(AgentInterruptOutcome::Cancelled)
@@ -171,23 +330,7 @@ impl AgentCoordinator for NoopAgentCoordinator {
     async fn compact_session(&self, _params: AgentContext) -> TalosResult<AgentRunExecution> {
         unreachable!("Agent compaction is outside this test scenario")
     }
-
-    async fn clear_session(
-        &self,
-        _params: AgentSessionContext,
-        _expected_history_cursor: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        Ok(())
-    }
-
-    async fn close_session(
-        &self,
-        _params: AgentSessionContext,
-        _expected_history_cursor: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        Ok(())
-    }
-}
+});
 
 /// Reuse the actual environment owner with deterministic fixture config and host paths.
 pub(crate) async fn with_environment(
@@ -235,8 +378,7 @@ struct EnvironmentCoordinator {
     _worktree_directory: Option<tempfile::TempDir>,
     _execution_owner: Option<std::sync::Arc<dyn AgentCoordinator>>,
 }
-#[async_trait]
-impl AgentCoordinator for EnvironmentCoordinator {
+impl_delegate_agent_coordinator!(EnvironmentCoordinator {
     async fn read_session_execution_state(
         &self,
         context: AgentSessionContext,
@@ -250,19 +392,6 @@ impl AgentCoordinator for EnvironmentCoordinator {
         _user_id: &str,
     ) -> TalosResult<std::sync::Arc<dyn agent_protocol::WorkerEnvironment>> {
         Ok(self.environment.clone())
-    }
-    async fn resolve_agent(&self, params: AgentSelectionParams) -> TalosResult<String> {
-        self.delegate.resolve_agent(params).await
-    }
-    async fn select_execution_node(
-        &self,
-        agent_id: &str,
-        user_id: &str,
-        preferred_node_id: Option<&str>,
-    ) -> TalosResult<String> {
-        self.delegate
-            .select_execution_node(agent_id, user_id, preferred_node_id)
-            .await
     }
     async fn session_harness(
         &self,
@@ -289,37 +418,7 @@ impl AgentCoordinator for EnvironmentCoordinator {
     ) -> TalosResult<()> {
         self.delegate.retire_session(context, expected).await
     }
-    async fn start(&self, params: AgentRunParams) -> TalosResult<AgentRunExecution> {
-        self.delegate.start(params).await
-    }
-    async fn submit_input(&self, params: AgentInputParams) -> TalosResult<AgentAdmission> {
-        self.delegate.submit_input(params).await
-    }
-    async fn interrupt(&self, params: AgentInterruptParams) -> TalosResult<AgentInterruptOutcome> {
-        self.delegate.interrupt(params).await
-    }
-    async fn compact_session(&self, context: AgentContext) -> TalosResult<AgentRunExecution> {
-        self.delegate.compact_session(context).await
-    }
-    async fn clear_session(
-        &self,
-        context: AgentSessionContext,
-        expected_history_cursor: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        self.delegate
-            .clear_session(context, expected_history_cursor)
-            .await
-    }
-    async fn close_session(
-        &self,
-        context: AgentSessionContext,
-        expected_history_cursor: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        self.delegate
-            .close_session(context, expected_history_cursor)
-            .await
-    }
-}
+});
 
 pub(crate) fn with_worker_environment(
     delegate: std::sync::Arc<dyn AgentCoordinator>,

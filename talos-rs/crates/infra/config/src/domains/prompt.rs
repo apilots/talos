@@ -10,46 +10,29 @@ pub enum BootstrapPromptWarningMode {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct AgentKernelBootstrapPromptConfig {
     /// Enable workspace bootstrap prompt injection.
-    #[serde(default = "default_true")]
     pub enabled: bool,
 
     /// Auto-create missing bootstrap files before reading them.
-    #[serde(default = "default_true")]
     pub auto_create_missing_files: bool,
 
     /// Maximum characters injected per bootstrap file.
-    #[serde(default = "default_prompt_bootstrap_max_chars_per_file")]
     pub max_chars_per_file: usize,
 
     /// Whether truncation warnings should be surfaced in diagnostics.
-    #[serde(default = "default_bootstrap_prompt_warning_mode")]
     pub warning_mode: BootstrapPromptWarningMode,
 
-    #[serde(default = "default_true")]
     pub include_agents: bool,
 
-    #[serde(default = "default_true")]
     pub include_soul: bool,
 
-    #[serde(default = "default_true")]
     pub include_identity: bool,
 
-    #[serde(default = "default_true")]
     pub include_user: bool,
 
-    #[serde(default = "default_true")]
     pub include_heartbeat: bool,
-}
-
-fn default_prompt_bootstrap_max_chars_per_file() -> usize {
-    8_000
-}
-
-fn default_bootstrap_prompt_warning_mode() -> BootstrapPromptWarningMode {
-    BootstrapPromptWarningMode::Once
 }
 
 impl Default for AgentKernelBootstrapPromptConfig {
@@ -57,8 +40,8 @@ impl Default for AgentKernelBootstrapPromptConfig {
         Self {
             enabled: true,
             auto_create_missing_files: true,
-            max_chars_per_file: default_prompt_bootstrap_max_chars_per_file(),
-            warning_mode: default_bootstrap_prompt_warning_mode(),
+            max_chars_per_file: 8_000,
+            warning_mode: BootstrapPromptWarningMode::Once,
             include_agents: true,
             include_soul: true,
             include_identity: true,
@@ -83,45 +66,33 @@ pub enum ReservedOutputPolicy {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct PromptWindowPolicy {
-    #[serde(default)]
     pub reserved_output_tokens: ReservedOutputPolicy,
 
-    #[serde(default = "default_prompt_compaction_buffer_tokens")]
     pub compaction_buffer_tokens: usize,
-}
-
-fn default_prompt_compaction_buffer_tokens() -> usize {
-    4_096
 }
 
 impl Default for PromptWindowPolicy {
     fn default() -> Self {
         Self {
             reserved_output_tokens: ReservedOutputPolicy::default(),
-            compaction_buffer_tokens: default_prompt_compaction_buffer_tokens(),
+            compaction_buffer_tokens: 4_096,
         }
     }
 }
 
 /// Prompt defaults under agent.kernel
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct AgentKernelPromptConfig {
     /// Personal Agent display name captured by Kernel for each new Turn.
     #[serde(skip)]
     pub agent_name: Option<String>,
 
     /// Prompt context window governance policy.
-    #[serde(default)]
     pub window: PromptWindowPolicy,
 
     /// Workspace bootstrap prompt policy.
-    #[serde(default)]
     pub bootstrap: AgentKernelBootstrapPromptConfig,
-}
-
-fn default_true() -> bool {
-    true
 }

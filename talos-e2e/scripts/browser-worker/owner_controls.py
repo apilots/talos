@@ -17,6 +17,7 @@ from playwright.sync_api import expect, sync_playwright
 import yaml
 
 from fixture import REPORT, ROOT, TOKEN, config, data, free_port, http, http_response, wait, start_ingress, stop
+from e2e_net import create_test_server_certificate
 from lifecycle import container_args
 from media import Viewer
 from owner_controls_issuer import QA_TOKEN
@@ -31,12 +32,7 @@ def start_server(stack, directory):
     issuer = f'http://127.0.0.1:{issuer_port}'
     ingress = f'https://127.0.0.1:{ingress_port}'
     cert, key = directory / 'tls.crt', directory / 'tls.key'
-    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
-        '-days', '1', '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1',
-        '-addext', 'basicConstraints=critical,CA:FALSE',
-        '-addext', 'keyUsage=critical,digitalSignature,keyEncipherment',
-        '-addext', 'extendedKeyUsage=serverAuth', '-keyout', str(key), '-out', str(cert)],
-        check=True, capture_output=True)
+    create_test_server_certificate(cert, key, "127.0.0.1", "IP:127.0.0.1")
     key.chmod(0o644)  # Disposable certificate read by the packaged non-root user.
     profile = config(directory, 8080, 18080)
     profile['gateway']['host'] = '0.0.0.0'

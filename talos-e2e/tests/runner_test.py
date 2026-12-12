@@ -30,7 +30,7 @@ class RunnerTests(unittest.TestCase):
         self.scenarios.mkdir()
         shutil.copy2(E2E / "run_e2e.sh", self.root / "run_e2e.sh")
         shutil.copy2(E2E / "scripts/runner.py", self.root / "scripts/runner.py")
-        for helper in ["case_run.py", "lifecycle.py", "result_report.py", "result_usage.py", "report_failures.py"]:
+        for helper in ["case_run.py", "lifecycle.py", "e2e_net.py", "result_report.py", "result_usage.py", "report_failures.py"]:
             shutil.copy2(E2E / "scripts" / helper, self.root / "scripts" / helper)
         (self.root / "scripts/common.sh").write_text('''
 export TALOS_E2E_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

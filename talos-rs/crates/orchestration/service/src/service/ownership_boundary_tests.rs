@@ -3,13 +3,7 @@ use super::*;
 
 #[tokio::test]
 async fn product_ownership_rejects_personal_worker_without_relay_scope() {
-    let (service, store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, store) = test_application_mode(TestAgentExecutionMode::Accepted).await;
     let actor = Actor::regular("member-user");
     let created = service
         .nodes
@@ -72,10 +66,7 @@ async fn product_ownership_rejects_personal_worker_without_relay_scope() {
         .unwrap()
         .is_none());
     let session = service
-        .create_session(
-            &actor,
-            create_session_params("wrong-product-binding", request_source(), None),
-        )
+        .create_http_session(&actor, "wrong-product-binding")
         .await
         .unwrap();
     let mut record = store
@@ -114,13 +105,7 @@ async fn product_ownership_rejects_personal_worker_without_relay_scope() {
 
 #[tokio::test]
 async fn permanently_removed_cloud_worker_retains_idle_product_history_and_cleanup() {
-    let (service, store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, store) = test_application_mode(TestAgentExecutionMode::Accepted).await;
     let actor = Actor::regular("member-user");
     let node = service
         .nodes
@@ -226,9 +211,7 @@ async fn permanently_removed_cloud_worker_retains_idle_product_history_and_clean
 #[tokio::test]
 async fn newly_created_session_keeps_accepted_worker_after_lost_confirmation() {
     let (service, product, journal) = test_application_with_worker(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::LostAcceptedConfirmation,
-        }),
+        TestAgentExecution::fixture(TestAgentExecutionMode::LostAcceptedConfirmation),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )

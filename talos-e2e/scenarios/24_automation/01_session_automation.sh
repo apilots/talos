@@ -18,14 +18,7 @@ cleanup() {
   cp "${case_dir}"/*.json "${case_dir}"/*.jsonl "${evidence}/" 2>/dev/null || true
 }
 trap cleanup EXIT
-python3 "${fixture}" serve "${case_dir}" >"${evidence}/model.log" 2>&1 &
-fixture_pid=$!
-for ((attempt=0; attempt<100; attempt++)); do
-  [[ ! -f "${case_dir}/port" ]] || break
-  kill -0 "${fixture_pid}" 2>/dev/null || { cat "${evidence}/model.log" >&2; exit 1; }
-  sleep 0.1
-done
-[[ -f "${case_dir}/port" ]] || { echo 'Controlled model failed to start' >&2; exit 1; }
+start_model_fixture "${fixture}" "${case_dir}" "${evidence}/model.log" "Controlled model failed to start"
 python3 "${fixture}" prepare "${REPO_ROOT}/conf/talos-dev.yaml" "${case_dir}/talos.yaml" "$(cat "${case_dir}/port")"
 : >"${case_dir}/empty.env"
 export TALOS_TEST_CONFIG_TEMPLATE="${case_dir}/talos.yaml" TALOS_TEST_ENV_TEMPLATE="${case_dir}/empty.env"

@@ -17,6 +17,52 @@ use crate::error::{
 use talos_types::LlmProtocol;
 pub use talos_types::ProviderHttpTimeouts;
 
+/// Implement the transport constructor and configuration shared by model adapters.
+#[macro_export]
+macro_rules! impl_provider_http {
+    ($provider:ident, $config:ident, $name:literal, $builder:expr) => {
+        impl $config {
+            /// Use the shared HTTP policy when no explicit deadlines are supplied.
+            pub fn with_http_timeouts(
+                mut self,
+                timeouts: Option<$crate::ProviderHttpTimeouts>,
+            ) -> Self {
+                self.http_timeouts = timeouts;
+                self
+            }
+
+            pub fn with_tls_insecure_skip_verify(mut self, skip: bool) -> Self {
+                self.tls_insecure_skip_verify = skip;
+                self
+            }
+
+            pub fn with_timeout(self, secs: u64) -> Self {
+                self.with_http_timeouts(Some($crate::http::provider_http_timeouts_from_secs(secs)))
+            }
+        }
+
+        impl $provider {
+            pub fn new(config: $config) -> Self {
+                let clients = $crate::http::ProviderHttpClients::new(
+                    $builder,
+                    config.http_timeouts.as_ref(),
+                    $crate::http::TlsVerification::for_provider(
+                        $name,
+                        config.tls_insecure_skip_verify,
+                    ),
+                )
+                .expect("Failed to build model HTTP clients");
+                Self { config, clients }
+            }
+
+            pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
+                self.clients = self.clients.with_upstream_request_id_logging(enabled);
+                self
+            }
+        }
+    };
+}
+
 /// HTTP clients selected by response mode, independently of the model API dialect.
 pub struct ProviderHttpClients {
     response: Client,
@@ -118,6 +164,76 @@ impl ProviderHttpClients {
             quota_check: |_| false,
         }
     }
+}
+
+/// Shared timeout construction helper for `*Config::with_timeout(secs)`.
+pub fn provider_http_timeouts_from_secs(secs: u64) -> ProviderHttpTimeouts {
+    ProviderHttpTimeouts {
+        response_secs: secs,
+        stream_total_secs: secs,
+        ..ProviderHttpTimeouts::default()
+    }
+}
+
+/// Join `base_url` and `endpoint` without duplicate slashes.
+pub fn endpoint_url(base_url: &str, endpoint: &str) -> String {
+    format!(
+        "{}/{}",
+        base_url.trim_end_matches('/'),
+        endpoint.trim_start_matches('/')
+    )
+}
+
+/// Insert a string header value if valid ASCII/header chars.
+pub fn insert_header_value(headers: &mut HeaderMap, name: &'static str, value: impl AsRef<str>) {
+    if let Ok(header_value) = reqwest::header::HeaderValue::from_str(value.as_ref()) {
+        headers.insert(name, header_value);
+    }
+}
+
+/// Insert shared Talos client identification headers.
+pub fn insert_talos_headers(headers: &mut HeaderMap, pkg_version: &'static str) {
+    use reqwest::header;
+    headers.insert(header::ACCEPT, header::HeaderValue::from_static("*/*"));
+    headers.insert("x-talos-client", header::HeaderValue::from_static("talos"));
+    headers.insert(
+        "x-talos-version",
+        header::HeaderValue::from_static(pkg_version),
+    );
+    insert_header_value(
+        headers,
+        header::USER_AGENT.as_str(),
+        format!("talos/{pkg_version}"),
+    );
+}
+
+/// Build standard JSON + User-Agent + optional checked Bearer Authorization headers.
+pub fn checked_bearer_json_headers(
+    api_key: Option<&str>,
+    provider_label: &str,
+    pkg_version: &'static str,
+) -> TalosResult<HeaderMap> {
+    use reqwest::header;
+    let mut headers = HeaderMap::new();
+    if let Some(key) = api_key.filter(|key| !key.is_empty()) {
+        let auth = header::HeaderValue::from_str(&format!("Bearer {key}")).map_err(|error| {
+            TalosError::new(
+                ErrorCode::InvalidRequest,
+                format!("{provider_label} API key cannot be encoded as an HTTP header: {error}"),
+            )
+        })?;
+        headers.insert(header::AUTHORIZATION, auth);
+    }
+    headers.insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("application/json"),
+    );
+    insert_header_value(
+        &mut headers,
+        header::USER_AGENT.as_str(),
+        format!("talos/{pkg_version}"),
+    );
+    Ok(headers)
 }
 
 /// Safe diagnostic identity taken from the outgoing model request.

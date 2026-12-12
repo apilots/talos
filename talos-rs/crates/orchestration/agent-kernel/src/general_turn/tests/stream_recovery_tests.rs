@@ -72,8 +72,7 @@ async fn malformed_arguments_fail_execution_but_allow_model_context_recovery() {
         ("\"literal\"", json!("literal")),
         ("[1,2]", json!([1, 2])),
     ] {
-        let workspace_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
-        std::fs::create_dir_all(&workspace_dir).unwrap();
+        let workspace_dir = test_workspace_dir();
         let provider = Arc::new(MalformedArgumentsRecoveryProvider {
             calls: AtomicUsize::new(0),
             raw_arguments,
@@ -81,10 +80,8 @@ async fn malformed_arguments_fail_execution_but_allow_model_context_recovery() {
         });
         let registry = Arc::new(ToolRegistry::new());
         register_core_local_tools(registry.as_ref());
-        let mut config = AgentKernelConfig::default();
+        let mut config = workspace_kernel_config(&workspace_dir);
         config.prompt.bootstrap.enabled = false;
-        config.workspace_dir = workspace_dir.to_string_lossy().into_owned();
-        configure_test_skill_root(&mut config, &workspace_dir);
         let (tx, mut rx) = mpsc::channel(256);
         let mut ctx = build_ctx_with_stream_for_session("malformed-recovery", Some(tx));
         let result = run_general_turn(
@@ -143,11 +140,9 @@ impl LlmProvider for TimeoutAfterToolFailureProvider {
     async fn stream_model_blocks(&self, request: ChatRequest) -> TalosResult<ModelBlockStream> {
         let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
         if call == 1 {
-            return StreamingToolExecutionProvider {
-                path: self.missing_path.clone(),
-            }
-            .stream_model_blocks(request)
-            .await;
+            return read_tool_provider(&self.missing_path)
+                .stream_model_blocks(request)
+                .await;
         }
         assert!(request
             .messages
@@ -176,8 +171,7 @@ impl LlmProvider for TimeoutAfterToolFailureProvider {
 async fn failed_tool_recovery_keeps_system_prefix_and_counts_next_failed_model_attempt() {
     // Fail a regular model step, forced finalization, then salvage finalization.
     for fail_on_call in [2, 3, 4] {
-        let workspace_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
-        std::fs::create_dir_all(&workspace_dir).unwrap();
+        let workspace_dir = test_workspace_dir();
         let provider = Arc::new(TimeoutAfterToolFailureProvider {
             calls: AtomicUsize::new(0),
             fail_on_call,
@@ -188,10 +182,8 @@ async fn failed_tool_recovery_keeps_system_prefix_and_counts_next_failed_model_a
         });
         let registry = Arc::new(ToolRegistry::new());
         register_core_local_tools(registry.as_ref());
-        let mut config = AgentKernelConfig::default();
+        let mut config = workspace_kernel_config(&workspace_dir);
         config.prompt.bootstrap.enabled = false;
-        config.workspace_dir = workspace_dir.to_string_lossy().into_owned();
-        configure_test_skill_root(&mut config, &workspace_dir);
         let (tx, mut rx) = mpsc::channel(256);
         let mut ctx = build_ctx_with_stream_for_session("failure-metrics", Some(tx));
         let error = run_general_turn(

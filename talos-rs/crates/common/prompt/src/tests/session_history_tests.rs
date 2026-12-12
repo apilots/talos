@@ -1,8 +1,16 @@
 use super::*;
 
+fn entry(id: &str) -> SessionPromptEntryHeader {
+    SessionPromptEntryHeader {
+        id: id.into(),
+        turn_id: "t1".into(),
+        completed_at: 1,
+    }
+}
+
 fn message(id: &str, role: TalosMessageRole, text: &str) -> SessionPromptMessage {
     SessionPromptMessage {
-        id: id.to_string(),
+        header: entry(id),
         role,
         text: text.to_string(),
     }
@@ -12,6 +20,8 @@ fn context() -> SessionPromptContext {
     SessionPromptContext {
         summaries: vec![SessionPromptSummary {
             id: "summary-1".to_string(),
+            covers_until_seq: 1,
+            source_turn_count: 1,
             content: "summary window content".to_string(),
         }],
         recent_messages: vec![
@@ -23,12 +33,15 @@ fn context() -> SessionPromptContext {
             ),
         ],
         recent_tool_results: vec![SessionToolResultContext {
+            header: entry("result-1"),
             tool_name: "Read".to_string(),
             content: "tool output 1".to_string(),
             is_error: false,
             truncated: false,
         }],
         recent_tool_exchanges: vec![SessionToolExchangeContext {
+            header: entry("exchange-1"),
+            call_id: "call-1".into(),
             tool_name: "Read".to_string(),
             arguments_preview: r#"{"path":"/tmp/tool.txt"}"#.to_string(),
             outcome: SessionToolExchangeOutcome::Succeeded,

@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
 import "@testing-library/jest-dom/vitest";
 import "@/shared/i18n/setup";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { PropsWithChildren } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SkillPluginsManagementView } from "./SkillPluginsManagementView";
@@ -27,20 +26,6 @@ vi.mock("@/features/plugins/api", () => ({
   uninstallPlugin: vi.fn(),
   updatePlugin: vi.fn(),
 }));
-
-function createWrapper() {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: false,
-      },
-    },
-  });
-
-  return function Wrapper({ children }: PropsWithChildren) {
-    return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
-  };
-}
 
 describe("SkillPluginsManagementView", () => {
   afterEach(() => {
@@ -104,7 +89,7 @@ describe("SkillPluginsManagementView", () => {
     apiMocks.searchSkillPlugins.mockResolvedValue({ plugins: [], warnings: [] });
 
     render(<SkillPluginsManagementView query="" refreshVersion={0} />, {
-      wrapper: createWrapper(),
+      wrapper: createQueryWrapper(),
     });
 
     await waitFor(() => {

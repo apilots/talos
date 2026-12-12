@@ -1,0 +1,135 @@
+syntax = "proto3";
+package talos.agent.v1;
+import "common/primitives.proto";
+import "common/error.proto";
+import "common/auth.proto";
+import "harness.proto";
+import "fs.proto";
+import "memory.proto";
+import "talos.proto";
+
+// Heartbeat frames are enabled only when Connect and Ready both opt in.
+message ConnectNodeRequest {
+  NodeAuth auth = 1;
+  reserved 2;
+  bool stream_heartbeat = 3;
+  // Only advertised modules can receive calls.
+  repeated string capabilities = 4;
+}
+message ConnectNodeResponse {
+  oneof result { Empty ready = 1; Failure failure = 2; }
+  bool stream_heartbeat = 3;
+  repeated string capabilities = 4;
+}
+// Use distinct handshake tags so peers with different RPC envelopes fail before lease publication.
+message NodeToControlFrame {
+  reserved 1;
+  oneof body {
+    ConnectNodeRequest connect = 4;
+    WorkerRpcResult result = 2;
+    uint64 pong = 3;
+  }
+}
+message ControlToNodeFrame {
+  reserved 1;
+  oneof body {
+    ConnectNodeResponse connected = 6;
+    WorkerRpcCall call = 2;
+    CancelWorkerRpcCall cancel = 3;
+    AcknowledgeWorkerRpcResult acknowledge = 4;
+    uint64 ping = 5;
+  }
+}
+message WorkerRpcCall {
+  uint64 call_id = 1;
+  uint64 sequence = 2;
+  bool requests_closed = 3;
+  // Relative timeout on first frame; zero means no additional transport deadline.
+  uint64 timeout_ms = 4;
+  // First frame only: bounded number of unconsumed response messages.
+  uint32 response_window = 5;
+  reserved 30 to 38, 40 to 44, 50 to 53, 119, 122, 132, 201 to 205;
+  reserved "workspace_info", "list_models", "read_directory", "create_directory",
+           "project_status", "validate_project_directory", "list_workspace_docs",
+           "read_workspace_doc", "write_workspace_doc", "preview_resource", "git_checkout";
+  reserved "list_memory_files", "read_memory_file", "write_memory_file", "search_memory", "get_memory";
+  reserved "get_config", "update_config", "delete_config", "reload_config", "desktop_open";
+  reserved "list_agent_definitions", "read_agent_definition", "create_agent_definition",
+           "update_agent_definition", "delete_agent_definition";
+  reserved 45 to 49, 101, 104 to 110, 118, 126;
+  reserved 60, 65, 66;
+  reserved "list_plugin_sources", "list_plugins", "read_plugin";
+  reserved 61, 62, 63, 64, 67, 68, 69, 70, 71, 72, 73, 74, 75, 77, 120, 121;
+  reserved "add_plugin_source", "refresh_plugin_source", "remove_plugin_source", "search_plugins", "install_plugin", "update_plugin", "uninstall_plugin", "enable_plugin", "disable_plugin", "list_mcp_servers", "read_mcp_authentication", "update_mcp_credentials", "import_mcp_server", "complete_mcp_authentication", "prepare_plugin_change", "cancel_plugin_change";
+  reserved 76;
+  reserved "start_mcp_authentication";
+  oneof request {
+    TalosRequest talos = 200;
+    ForkSessionHistoryRequest fork_session_history = 134;
+    ReadSessionEventsRequest read_session_events = 128;
+    ReadExecutionPayloadRequest read_execution_payload = 130;
+    SetRegistrationAdmissionRequest set_registration_admission = 117;
+    ReadSessionExecutionStateRequest read_session_execution_state = 114;
+    StartRequest start = 10;
+    SubmitInputRequest submit_input = 11;
+    InterruptRequest interrupt = 12;
+    CompactSessionRequest compact_session = 13;
+    SessionRequest retire_session = 129;
+    SessionRequest clear_session = 14;
+    SessionRequest close_session = 15;
+    SessionRequest read_workspace_memory = 16;
+    UpdateWorkspaceMemoryRequest update_workspace_memory = 17;
+    FormDreamMemoryRequest form_dream_memory = 18;
+    GenerateSessionTitleRequest generate_session_title = 131;
+    ShutdownRequest shutdown = 19;
+    WorktreeOperationRequest worktree_operation = 133;
+  }
+}
+message WorkerRpcResult {
+  uint64 call_id = 1;
+  uint64 sequence = 2;
+  bool completed = 3;
+  reserved 30 to 38, 40 to 44, 50 to 53, 119, 122, 132, 201 to 205;
+  reserved "workspace_info", "list_models", "read_directory", "create_directory",
+           "project_status", "validate_project_directory", "list_workspace_docs",
+           "read_workspace_doc", "write_workspace_doc", "preview_resource", "git_checkout";
+  reserved "list_memory_files", "read_memory_file", "write_memory_file", "search_memory", "get_memory";
+  reserved "get_config", "update_config", "delete_config", "reload_config", "desktop_open";
+  reserved "list_agent_definitions", "read_agent_definition", "create_agent_definition",
+           "update_agent_definition", "delete_agent_definition";
+  reserved 45 to 49, 101, 104 to 110, 118, 126;
+  reserved 60, 65, 66;
+  reserved "list_plugin_sources", "list_plugins", "read_plugin";
+  reserved 61, 62, 63, 64, 67, 68, 69, 70, 71, 72, 73, 74, 75, 77, 120, 121;
+  reserved "add_plugin_source", "refresh_plugin_source", "remove_plugin_source", "search_plugins", "install_plugin", "update_plugin", "uninstall_plugin", "enable_plugin", "disable_plugin", "list_mcp_servers", "read_mcp_authentication", "update_mcp_credentials", "import_mcp_server", "complete_mcp_authentication", "prepare_plugin_change", "cancel_plugin_change";
+  reserved 76;
+  reserved "start_mcp_authentication";
+  oneof response {
+    TalosResponse talos = 200;
+    ForkSessionHistoryResponse session_fork = 134;
+    ReadSessionEventsResponse session_events = 128;
+    ReadExecutionPayloadResponse execution_payload = 130;
+    SessionExecutionStateResponse session_execution_state = 114;
+    RunResponse run = 10;
+    InputResponse input = 11;
+    InterruptResponse interrupt = 12;
+    EmptyResponse empty = 13;
+    WorkspaceMemoryResponse workspace_memory = 14;
+    FormDreamMemoryResponse dream_memory = 15;
+    GenerateSessionTitleResponse session_title = 131;
+    // RPC status/framing failure; method results retain their existing response shape.
+    Failure failure = 16;
+    WorktreeOperationResponse worktree_operation = 133;
+  }
+}
+message CancelWorkerRpcCall {
+  NodeAuth auth = 1;
+  uint64 call_id = 2;
+}
+
+// Cumulative receipt by the invocation consumer, not a persisted business commit.
+message AcknowledgeWorkerRpcResult {
+  NodeAuth auth = 1;
+  uint64 call_id = 2;
+  uint64 sequence = 3;
+}

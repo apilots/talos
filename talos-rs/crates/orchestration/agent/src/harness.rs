@@ -259,17 +259,8 @@ mod execution_tests;
 #[cfg(test)]
 #[path = "harness_management_tests.rs"]
 mod management_tests;
-#[cfg(test)]
-#[path = "harness/test_support.rs"]
-mod test_support;
-
-#[cfg(test)]
-#[path = "rpc_tests.rs"]
-mod rpc_tests;
-
-#[cfg(test)]
-#[path = "rpc_connect_tests.rs"]
-mod rpc_connect_tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
 #[cfg(test)]
 #[path = "harness_recording_tests.rs"]

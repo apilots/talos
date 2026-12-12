@@ -42,7 +42,7 @@ impl<P: AgentProvider> Harness<P> {
                 })
                 .await;
             let result = if cleanup_confirmed(&settlement) {
-                harness.remove_session_operation(&session_id, &operation_id);
+                harness.finish_session_operation(&session_id, &operation_id, None);
                 result
             } else {
                 harness.keep_session_cleanup_pending(&session_id, &operation_id, control);

@@ -4,9 +4,10 @@ from pathlib import Path
 from urllib.parse import urlencode
 import uuid
 import json
+import sys
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import yaml
+from e2e_net import JsonFixtureHandler, start_http_server
 from fixture import data, http, require, wait_for
 from scenarios import passed
 from environment import memory_document
@@ -89,24 +90,15 @@ def configuration(cluster):
     # A controlled search endpoint proves the real Provider consumes the new Worker runtime.
     hits = []
     search_key = 'search-fixture-' + uuid.uuid4().hex
-    class SearchHandler(BaseHTTPRequestHandler):
+    class SearchHandler(JsonFixtureHandler):
         def do_GET(self):
             hits.append(self.headers.get('x-subscription-token'))
-            response = json.dumps({'web': {'results': [{'url': 'https://example.com/evidence', 'title': 'CONFIG_SEARCH_RELOADED', 'description': 'Actual target Worker runtime evidence.'}]}}).encode()
-            self.send_response(200)
-            self.send_header('content-type', 'application/json')
-            self.send_header('content-length', str(len(response)))
-            self.end_headers()
-            self.wfile.write(response)
-        def log_message(self, *_):
-            pass
-    endpoint = ThreadingHTTPServer(('127.0.0.1', 0), SearchHandler)
-    thread = threading.Thread(target=endpoint.serve_forever, daemon=True)
-    thread.start()
+            self.send_json(200, {'web': {'results': [{'url': 'https://example.com/evidence', 'title': 'CONFIG_SEARCH_RELOADED', 'description': 'Actual target Worker runtime evidence.'}]}})
+    endpoint, thread, endpoint_port = start_http_server(SearchHandler)
     try:
         changed = deepcopy(search)
         changed['provider'] = 'brave'
-        changed['brave'].update(base_url=f'http://127.0.0.1:{endpoint.server_port}', api_key=search_key)
+        changed['brave'].update(base_url=f'http://127.0.0.1:{endpoint_port}', api_key=search_key)
         data(http(f'{cluster.url}/v1/config?{qa}', {'type': 'webSearch', 'value': changed}, token, method='PUT'))
         _, answer, _ = cluster.turn('alice', 'Use web_search once with query "configuration reload evidence" and limit 1. Report the exact result title. Do not use Bash or another tool.', session)
         require(hits == [search_key] and 'CONFIG_SEARCH_RELOADED' in answer, 'Existing Harness Session did not consume the reloaded Web Search configuration')

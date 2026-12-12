@@ -1,47 +1,14 @@
 use super::*;
-use talos_prompt::{PromptMode, PromptWindowUsage};
 
 #[tokio::test]
 
 async fn test_execute_general_turn_loop_reports_model_output_limit() {
-    let provider = Arc::new(LengthFinishProvider);
+    let provider = Arc::new(length_finish_provider());
     let tool_registry = Arc::new(ToolRegistry::new());
-    let workspace_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&workspace_dir).expect("workspace directory should exist");
     let prepared = PreparedGeneralTurn {
-        registration: None,
-        trajectory: None,
-        browser_uploads: Vec::new(),
-        session_id: "s1".to_string(),
-        user_id: "u1".to_string(),
-        invocation_id: "i1".to_string(),
-        agent_id: "a1".to_string(),
-        workspace_id: "default".to_string(),
-        project_root: None,
         selected_model: "length-finish".to_string(),
         max_output_tokens: Some(16),
-        reasoning_effort: None,
-        speed: Default::default(),
-        attachment_tokens: 0,
-        image_input_enabled: false,
-        messages: Vec::new(),
-        maintenance_usage: TokenUsage::default(),
-        tool_selection_request: talos_tools::ToolSelectionRequest::default().with_session_id("s1"),
-        prompt_diagnostics: PromptDiagnostics {
-            mode: PromptMode::Full,
-            included_sections: Vec::new(),
-            dropped_sections: Vec::new(),
-            bootstrap_files: Vec::new(),
-            total_estimated_tokens: 0,
-            static_estimated_tokens: 0,
-            dynamic_estimated_tokens: 0,
-            window_usage: PromptWindowUsage::default(),
-            session_history_compaction: None,
-        },
-        prompt_warning_state: None,
-        stream_tx: None,
-        message_rx: None,
-        run_tasks: crate::test_run_tasks(),
+        ..prepared_general_turn("s1", "i1", Vec::new(), "s1", None)
     };
 
     let result = execute_general_turn_loop(
@@ -61,8 +28,7 @@ async fn test_execute_general_turn_loop_reports_model_output_limit() {
 async fn test_run_general_turn_streams_prompt_warning_event() {
     let provider = Arc::new(NoopLlmProvider);
     let tool_registry = Arc::new(ToolRegistry::new());
-    let workspace_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&workspace_dir).expect("workspace directory should exist");
+    let workspace_dir = test_workspace_dir();
     std::fs::write(
         workspace_dir.join("SOUL.md"),
         "# SOUL\n\n- Keep the run grounded in repo evidence.\n",

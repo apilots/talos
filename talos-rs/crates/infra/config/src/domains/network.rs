@@ -5,36 +5,25 @@ use ts_rs::TS;
 
 /// Gateway configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct GatewayConfig {
     /// Listen host
-    #[serde(default = "default_host")]
     pub host: String,
 
     /// Listen port
-    #[serde(default = "default_port")]
     pub port: u16,
 
     /// Enable gateway auth checks.
-    #[serde(default)]
     pub auth: bool,
     // User PAT support is part of auth middleware path and is enabled together with `auth`.
     // There is no separate on/off toggle currently for PATs.
 }
 
-fn default_host() -> String {
-    "127.0.0.1".to_string()
-}
-
-fn default_port() -> u16 {
-    18789
-}
-
 impl Default for GatewayConfig {
     fn default() -> Self {
         Self {
-            host: default_host(),
-            port: default_port(),
+            host: "127.0.0.1".to_string(),
+            port: 18789,
             auth: false,
         }
     }
@@ -51,36 +40,20 @@ pub struct ChannelsConfig {
 }
 
 /// Generic channel configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ChannelConfig {
-    #[serde(default)]
     pub enabled: bool,
-    #[serde(default)]
     pub token: Option<String>,
-    #[serde(default)]
     pub allow_from: Vec<String>,
     /// DM policy: open/pairing/allowlist
-    #[serde(default = "default_dm_policy")]
     pub dm_policy: DmPolicy,
     /// DM scope: per_channel_peer_topic/per_channel_peer/main
-    #[serde(default = "default_dm_scope")]
     pub dm_scope: DmScope,
 }
 
-impl Default for ChannelConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            token: None,
-            allow_from: Vec::new(),
-            dm_policy: default_dm_policy(),
-            dm_scope: default_dm_scope(),
-        }
-    }
-}
-
 /// Telegram channels config (multi-account support)
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TelegramChannelsConfig {
     pub enabled: bool,
@@ -190,40 +163,6 @@ pub struct TelegramTopicConfig {
     pub allow_from: Vec<String>,
 }
 
-fn default_dm_policy() -> DmPolicy {
-    DmPolicy::Open
-}
-
-fn default_group_policy() -> GroupPolicy {
-    GroupPolicy::Mention
-}
-
-fn default_dm_scope() -> DmScope {
-    DmScope::PerChannelPeerTopic
-}
-
-fn default_telegram_mode() -> TelegramMode {
-    TelegramMode::Polling
-}
-
-impl Default for TelegramChannelsConfig {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            token: None,
-            allow_from: Vec::new(),
-            dm_policy: default_dm_policy(),
-            group_policy: default_group_policy(),
-            group_allow_from: Vec::new(),
-            dm_scope: default_dm_scope(),
-            mode: default_telegram_mode(),
-            webhook_url: None,
-            webhook_secret: None,
-            accounts: Vec::new(),
-        }
-    }
-}
-
 impl Default for TelegramAccountConfig {
     fn default() -> Self {
         Self {
@@ -231,11 +170,11 @@ impl Default for TelegramAccountConfig {
             enabled: true,
             token: None,
             token_file: None,
-            dm_policy: default_dm_policy(),
-            group_policy: default_group_policy(),
+            dm_policy: DmPolicy::Open,
+            group_policy: GroupPolicy::Mention,
             allow_from: Vec::new(),
             group_allow_from: Vec::new(),
-            mode: default_telegram_mode(),
+            mode: TelegramMode::Polling,
             webhook_url: None,
             groups: Vec::new(),
         }
@@ -537,6 +476,23 @@ pub struct ProviderModelConfig {
 }
 
 impl ProviderModelConfig {
+    /// Construct the minimal catalog entry using the same defaults as omitted config fields.
+    pub fn new(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            name: String::new(),
+            context_window: 0,
+            reasoning: false,
+            reasoning_replay: Default::default(),
+            request_parameters: Default::default(),
+            reasoning_effort: Default::default(),
+            reasoning_efforts: None,
+            speed: Default::default(),
+            input: Vec::new(),
+            cost: Default::default(),
+        }
+    }
+
     pub fn display_name(&self) -> &str {
         if self.name.trim().is_empty() {
             self.id.as_str()

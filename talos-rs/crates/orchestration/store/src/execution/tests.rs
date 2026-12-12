@@ -1,58 +1,12 @@
+use super::test_fixtures::{checkpoint, command, event, history_supplement, session};
+
 use super::*;
-use agent_protocol::{
-    AgentExecutionCommand, AgentExecutionSettlement, AgentInputParams, AgentRunCheckpoint,
-    AgentSessionEventsParams,
-};
+use agent_protocol::{AgentExecutionCommand, AgentExecutionSettlement, AgentSessionEventsParams};
 use talos_agent_api::{
-    AgentEvent, AgentEventPayload, AgentMessage, AgentMessageRole, AgentMessageStatus,
-    AgentRunMetrics, AgentTurnRef, AgentTurnStarted,
+    AgentEventPayload, AgentMessage, AgentMessageRole, AgentMessageStatus, AgentRunMetrics,
+    AgentTurnRef, AgentTurnStarted,
 };
 
-fn session() -> AgentSessionContext {
-    AgentSessionContext {
-        definition: None,
-        agent_id: "agent".into(),
-        session_id: "session".into(),
-        workspace: talos_config::EffectiveWorkspace {
-            workspace_id: "workspace".into(),
-            user_id: "alice".into(),
-            root: "/tmp/workspace/alice".into(),
-        },
-    }
-}
-fn event(sequence: u64, payload: AgentEventPayload) -> AgentEvent {
-    AgentEvent {
-        identity: AgentTurnRef::new("session", "turn"),
-        sequence,
-        occurred_at: 1,
-        payload,
-    }
-}
-fn command() -> AgentExecutionCommand {
-    AgentExecutionCommand::Input {
-        params: Box::new(AgentInputParams {
-            command: None,
-            agent_id: "agent".into(),
-            identity: AgentTurnRef::new("session", "turn"),
-            input: AgentMessage {
-                message_id: "message".into(),
-                turn_id: "turn".into(),
-                role: AgentMessageRole::User,
-                status: AgentMessageStatus::Completed,
-                blocks: vec![],
-                created_at: 1,
-                completed_at: Some(1),
-            },
-        }),
-    }
-}
-fn checkpoint(sequence: u64) -> AgentRunCheckpoint {
-    AgentRunCheckpoint {
-        last_sequence: sequence,
-        messages: vec![],
-        metrics: AgentRunMetrics::default(),
-    }
-}
 async fn admit(store: &WorkerExecutionStore) {
     store
         .admit(
@@ -68,13 +22,49 @@ async fn admit(store: &WorkerExecutionStore) {
         .unwrap();
 }
 
-#[tokio::test]
-async fn interrupted_turn_uses_the_worker_binding_for_a_remote_history_request() {
+async fn admitted_store() -> (tempfile::TempDir, WorkerExecutionStore) {
     let directory = tempfile::tempdir().unwrap();
     let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
         .await
         .unwrap();
     admit(&store).await;
+    (directory, store)
+}
+
+async fn seal_and_read_capture(
+    store: &WorkerExecutionStore,
+) -> agent_protocol::AgentSessionEventsResult {
+    store
+        .append(
+            &session(),
+            vec![event(
+                2,
+                AgentEventPayload::TurnFailed(talos_agent_api::AgentTurnFailed {
+                    error: TalosError::new(ErrorCode::Cancelled, "Cancelled.").to_api_error(),
+                    retryable: false,
+                }),
+            )],
+            &checkpoint(2),
+            Some(agent_protocol::AgentExecutionSettlement::Finished {
+                memory_usage: vec![],
+                metrics: Default::default(),
+            }),
+        )
+        .await
+        .unwrap();
+    store
+        .read_events(AgentSessionEventsParams {
+            session: session(),
+            after_cursor: None,
+            limit: 256,
+        })
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn interrupted_turn_uses_the_worker_binding_for_a_remote_history_request() {
+    let (_directory, store) = admitted_store().await;
     let mut request = session();
     request.workspace.root.clear();
     let turn = AgentTurnRef::new("session", "turn");
@@ -118,11 +108,7 @@ async fn execution_replays_durable_records_after_restart() {
 
 #[tokio::test]
 async fn retiring_an_already_cleared_source_preserves_its_generation_and_fence() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-        .await
-        .unwrap();
-    admit(&store).await;
+    let (_directory, store) = admitted_store().await;
     store
         .append(
             &session(),
@@ -202,11 +188,7 @@ async fn clearing_cannot_reopen_a_retired_source() {
 
 #[tokio::test]
 async fn cursor_and_binding_cannot_read_another_user_or_generation() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("execution.sqlite"))
-        .await
-        .unwrap();
-    admit(&store).await;
+    let (_directory, store) = admitted_store().await;
     let mut other = session();
     other.workspace.user_id = "bob".into();
     let failure = store
@@ -231,11 +213,7 @@ async fn cursor_and_binding_cannot_read_another_user_or_generation() {
 
 #[tokio::test]
 async fn idempotent_input_rejects_changed_payload_without_writing_more_events() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("execution.sqlite"))
-        .await
-        .unwrap();
-    admit(&store).await;
+    let (_directory, store) = admitted_store().await;
     assert!(store
         .admission(
             &session(),
@@ -266,11 +244,7 @@ async fn idempotent_input_rejects_changed_payload_without_writing_more_events() 
 
 #[tokio::test]
 async fn oversized_fact_rolls_back_and_memory_progress_advances_atomically() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-        .await
-        .unwrap();
-    admit(&store).await;
+    let (_directory, store) = admitted_store().await;
     let mut huge = match command() {
         AgentExecutionCommand::Input { params } => params.input,
         _ => unreachable!(),
@@ -311,11 +285,7 @@ async fn oversized_fact_rolls_back_and_memory_progress_advances_atomically() {
 
 #[tokio::test]
 async fn replay_paginates_without_skipping_global_offsets_or_repeating_facts() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-        .await
-        .unwrap();
-    admit(&store).await;
+    let (_directory, store) = admitted_store().await;
     for sequence in 2..7 {
         store
             .append(
@@ -351,104 +321,15 @@ async fn replay_paginates_without_skipping_global_offsets_or_repeating_facts() {
     assert!(offsets.windows(2).all(|pair| pair[0] < pair[1]));
 }
 
-fn history_supplement() -> (
-    talos_agent_api::trajectory::SessionHistorySupplement,
-    talos_agent_api::trajectory::TrajectoryPayload,
-) {
-    use talos_agent_api::trajectory::{
-        ClockRelation, ClockSegment, SessionHistorySupplement, TrajectoryPayload,
-    };
-    let mut supplement = SessionHistorySupplement {
-        identity: AgentTurnRef::new("session", "turn"),
-        clock_segments: vec![ClockSegment {
-            segment_id: "clock".into(),
-            source_node_id: "embedded".into(),
-            started_at: 1,
-            relation: ClockRelation::TurnStart,
-            observed_through_offset_ms: 1.0,
-        }],
-        requests: vec![],
-        tools: vec![],
-        payloads: Default::default(),
-    };
-    let payload = TrajectoryPayload::Prompt {
-        messages: vec![talos_agent_api::trajectory::SnapshotMessage {
-            index: 0,
-            role: talos_agent_api::trajectory::SnapshotRole::User,
-            content: "unicode sample \u{4e2d}\u{6587}🙂".repeat(1024),
-            reasoning: None,
-            name: None,
-            tool_call_id: None,
-            tool_calls: None,
-            attachments: None,
-            cache_control: None,
-            input_origin: None,
-        }],
-    };
-    supplement.requests.push(
-        talos_agent_api::trajectory::TrajectoryReadModelRequestResponse {
-            identity: supplement.identity.clone(),
-            request: talos_agent_api::trajectory::ModelRequestTrace {
-                model_request_id: "request".into(),
-                ordinal: 1,
-                purpose: talos_agent_api::trajectory::ModelRequestPurpose::Working,
-                connection_id: "main".into(),
-                model_id: "model".into(),
-                call_records: vec![],
-            },
-            prompt: Some(talos_agent_api::trajectory::PayloadRef {
-                payload_id: "payload".into(),
-                complete: Some(true),
-            }),
-            tools: None,
-            parameters: None,
-            outputs: vec![],
-        },
-    );
-    supplement
-        .payloads
-        .insert("payload".into(), payload.clone());
-    (supplement, payload)
-}
-
 #[tokio::test]
 async fn sealed_capture_keeps_clock_metadata_and_pages_source_payload_without_product_history() {
     use talos_agent_api::trajectory::TrajectoryPayload;
-    let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-        .await
-        .unwrap();
-    admit(&store).await;
+    let (_directory, store) = admitted_store().await;
     let (mut supplement, payload) = history_supplement();
     store.append_supplement(supplement.clone()).await.unwrap();
     supplement.clock_segments[0].observed_through_offset_ms = 5.0;
     store.append_supplement(supplement).await.unwrap();
-    store
-        .append(
-            &session(),
-            vec![event(
-                2,
-                AgentEventPayload::TurnFailed(talos_agent_api::AgentTurnFailed {
-                    error: TalosError::new(ErrorCode::Cancelled, "Cancelled.").to_api_error(),
-                    retryable: false,
-                }),
-            )],
-            &checkpoint(2),
-            Some(agent_protocol::AgentExecutionSettlement::Finished {
-                memory_usage: vec![],
-                metrics: Default::default(),
-            }),
-        )
-        .await
-        .unwrap();
-    let page = store
-        .read_events(AgentSessionEventsParams {
-            session: session(),
-            after_cursor: None,
-            limit: 256,
-        })
-        .await
-        .unwrap();
+    let page = seal_and_read_capture(&store).await;
     let capture = page
         .events
         .last()
@@ -515,11 +396,7 @@ async fn sealed_capture_keeps_clock_metadata_and_pages_source_payload_without_pr
 
 #[tokio::test]
 async fn replay_of_more_than_four_mib_keeps_each_fact_and_page_within_wire_budgets() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-        .await
-        .unwrap();
-    admit(&store).await;
+    let (_directory, store) = admitted_store().await;
     for sequence in 2..20 {
         let message = AgentMessage {
             message_id: format!("message-{sequence}"),
@@ -588,11 +465,7 @@ async fn replay_of_more_than_four_mib_keeps_each_fact_and_page_within_wire_budge
 
 #[tokio::test]
 async fn overflowing_message_snapshot_keeps_last_safe_checkpoint_for_terminal_failure() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-        .await
-        .unwrap();
-    admit(&store).await;
+    let (_directory, store) = admitted_store().await;
     let mut overflow = checkpoint(2);
     let AgentExecutionCommand::Input { params } = command() else {
         unreachable!()

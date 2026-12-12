@@ -1,24 +1,22 @@
-import json,os,subprocess,threading,uuid
+import json,os,subprocess,uuid
 from pathlib import Path
-from lifecycle import own_process
-from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import fixture
+from e2e_net import JsonFixtureHandler, start_http_server
+from lifecycle import own_process
 from native_engine import owned_chrome, stop_owned
 from native_panel import exercise_panel
 ROOT=Path(__file__).resolve().parents[3]
-mock=ThreadingHTTPServer(('127.0.0.1',0),fixture.Fixture)
-threading.Thread(target=mock.serve_forever,daemon=True).start()
-class Page(BaseHTTPRequestHandler):
- def log_message(self,*args):pass
+mock, _, mock_port = start_http_server(fixture.Fixture)
+class Page(JsonFixtureHandler):
  def do_GET(self):
   if self.path=='/report.csv':
-   self.send_response(200);self.send_header('Content-Type','text/csv');self.send_header('Content-Disposition','attachment; filename="report.csv"');self.end_headers();self.wfile.write(b'name,value\nworker,1\n');return
+   self.send_bytes(200,b'name,value\nworker,1\n','text/csv',headers={'Content-Disposition':'attachment; filename="report.csv"'});return
   html=b'''<title>Native Worker fixture</title><input name="name"><button onclick="document.querySelector('p').textContent='Hello '+document.querySelector('input').value">Submit</button><p>Ready</p><input id="upload" type="file" onchange="document.querySelector('#uploaded').textContent=this.files[0].name"><p id="uploaded"></p><a href="/report.csv">Download</a><script>window.fixtureInputs=[];for(const type of ['input','click','keydown'])document.addEventListener(type,event=>window.fixtureInputs.push({type,target:event.target.tagName,x:event.clientX,y:event.clientY}));</script>'''
-  self.send_response(200);self.send_header('Content-Type','text/html');self.send_header('Content-Length',str(len(html)));self.end_headers();self.wfile.write(html)
-page=ThreadingHTTPServer(('127.0.0.1',0),Page);threading.Thread(target=page.serve_forever,daemon=True).start()
-fixture.Fixture.browser_page_url=f'http://127.0.0.1:{page.server_port}/'
+  self.send_bytes(200,html,'text/html')
+page, _, page_port = start_http_server(Page)
+fixture.Fixture.browser_page_url=f'http://127.0.0.1:{page_port}/'
 home=Path(os.environ['TALOS_E2E_TMP_ROOT'])/('mcp-home-'+uuid.uuid4().hex[:8]);home.mkdir()
-config=fixture.config(home,fixture.free_port(),mock.server_port)
+config=fixture.config(home,fixture.free_port(),mock_port)
 config['gateway']['auth']=False;config['agent_node']={}
 config['cloud']['agent_base_url']='https://127.0.0.1:'+str(fixture.free_port())
 conf=home/'talos.json';conf.write_text(json.dumps(config))

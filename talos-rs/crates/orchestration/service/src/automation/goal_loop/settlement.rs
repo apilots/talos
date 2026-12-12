@@ -227,35 +227,25 @@ impl SessionAutomationService {
     /// Inspect existing committed facts only. Control reads/decisions are not
     /// business progress; ordinary Tool calls retain the original progress policy.
     async fn goal_has_work_tool(&self, terminal: &AgentEvent) -> TalosResult<bool> {
-        let through = self
-            .execution
-            .get_latest_agent_event_seq(&terminal.identity.session_id)
-            .await?
-            .unwrap_or_default();
         let mut progressed = false;
-        crate::timeline::scan_turn_events(
-            self.execution.as_ref(),
-            &terminal.identity,
-            through,
-            |record| {
-                if record.sequence > terminal.sequence {
-                    return Ok(());
+        crate::timeline::scan_turn_events(self.execution.as_ref(), &terminal.identity, |record| {
+            if record.sequence > terminal.sequence {
+                return Ok(());
+            }
+            let work_tool = match record.payload {
+                AgentEventPayload::MessageBlockCompleted(completed) => {
+                    is_business_tool_call(&completed.block)
                 }
-                let work_tool = match record.payload {
-                    AgentEventPayload::MessageBlockCompleted(completed) => {
-                        is_business_tool_call(&completed.block)
-                    }
-                    AgentEventPayload::MessageCompleted(message)
-                        if message.role == AgentMessageRole::Agent =>
-                    {
-                        message.blocks.iter().any(is_business_tool_call)
-                    }
-                    _ => false,
-                };
-                progressed |= work_tool;
-                Ok(())
-            },
-        )
+                AgentEventPayload::MessageCompleted(message)
+                    if message.role == AgentMessageRole::Agent =>
+                {
+                    message.blocks.iter().any(is_business_tool_call)
+                }
+                _ => false,
+            };
+            progressed |= work_tool;
+            Ok(())
+        })
         .await?;
         Ok(progressed)
     }

@@ -6,7 +6,6 @@ pub use worker_projection::{
 pub mod agent_execution;
 #[path = "store/local_registration.rs"]
 mod local_registration;
-mod mock_store;
 mod store;
 pub(crate) use local_registration::capture_removal_boundary;
 mod types;
@@ -19,7 +18,6 @@ pub use agent_execution::{
     CommandLease, CommandRelease, CommandReservation, IdempotencyRecord, IdempotencyReservation,
     IdempotentCommand, TimelineEventRecord,
 };
-pub use mock_store::MockSessionStore;
 pub use store::{DatabaseSessionStore, SessionStore};
 pub use types::{
     AccumulateSessionUsageParams, PatchSessionParams, SessionPageCursor, SessionQuery,

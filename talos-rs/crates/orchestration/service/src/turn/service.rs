@@ -659,7 +659,7 @@ impl TurnService {
                         .to_string(),
                 )
             })?;
-        match terminal.payload {
+        match terminal.event.payload {
             talos_agent_api::AgentEventPayload::TurnCompleted(_) => Err(TalosError::new(
                 talos_error::ErrorCode::RetrySourceCompleted,
                 "The original turn has already completed; refresh session history instead."

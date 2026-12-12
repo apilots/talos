@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { createElement, type PropsWithChildren } from "react";
-import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-query";
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
+import { QueryClient, focusManager } from "@tanstack/react-query";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useActiveTurnQuery } from "./useChatQueries";
@@ -16,7 +16,7 @@ it("polls running snapshots only while the incremental subscription is unavailab
   useAppStore.getState().resetStream("transport-session");
   api.read.mockResolvedValue({ activeTurn: null, lastCompletedEventSeq: 0, latestEventId: null });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
+  const wrapper = createQueryWrapper(client);
   renderHook(() => useActiveTurnQuery("transport-session"), { wrapper });
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
   expect(api.read).toHaveBeenCalledOnce();

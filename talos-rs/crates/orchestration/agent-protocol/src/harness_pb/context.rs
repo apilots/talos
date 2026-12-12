@@ -1,31 +1,35 @@
+use crate::generated_pb_codecs::{
+    decode_session_environment as decode_environment, encode_model_input_kind as encode_input_kind,
+    encode_permission_mode as encode_permission, encode_reasoning_effort as encode_reasoning,
+    encode_session_environment as encode_environment,
+};
+pub use crate::generated_pb_codecs::{
+    encode_run_metrics_infallible as encode_metrics, encode_turn_ref_infallible as encode_turn_ref,
+};
+
 use std::path::PathBuf;
 
 use agent_pb as pb;
 use talos_agent_api::AgentRunMetrics;
-use talos_config::{Config, ModelCostConfig, ProviderModelConfig};
+use talos_config::{Config, ProviderModelConfig};
 use talos_error::TalosResult;
 use talos_types::{
-    talos::TalosSessionEnvironment, AgentTurnRef, ContextUsage, ModelInfo, ModelInputKind,
-    ModelRef, ModelSelection, ModelSpeed, ReasoningEffort, TalosConnectionMode, TokenUsage,
+    AgentTurnRef, ModelInfo, ModelInputKind, ModelRef, ModelSelection, ReasoningEffort,
     UserPermissionMode,
 };
 
 use super::invalid;
 use crate::{AgentContext, AgentSessionContext};
 
-pub fn encode_turn_ref(value: AgentTurnRef) -> pb::TurnRef {
-    pb::TurnRef {
-        session_id: value.session_id,
-        turn_id: value.turn_id,
-    }
-}
-
-pub fn decode_turn_ref(value: Option<pb::TurnRef>) -> TalosResult<AgentTurnRef> {
-    let value = value.ok_or_else(invalid)?;
+pub(crate) fn validate_turn_ref(value: &AgentTurnRef) -> TalosResult<()> {
     if value.session_id.is_empty() || value.turn_id.is_empty() {
         return Err(invalid());
     }
-    Ok(AgentTurnRef::new(value.session_id, value.turn_id))
+    Ok(())
+}
+
+pub fn decode_turn_ref(value: Option<pb::TurnRef>) -> TalosResult<AgentTurnRef> {
+    crate::generated_pb_codecs::decode_turn_ref(value.ok_or_else(invalid)?)
 }
 
 pub fn encode_session_context(value: AgentSessionContext) -> pb::SessionContext {
@@ -36,7 +40,7 @@ pub fn encode_session_context(value: AgentSessionContext) -> pb::SessionContext 
         workspace_id: value.workspace.workspace_id,
         definition: value
             .definition
-            .map(crate::environment_agents_pb::definition_info_pb),
+            .map(crate::generated_pb_codecs::encode_agent_definition_info_infallible),
     }
 }
 
@@ -51,7 +55,7 @@ pub fn decode_session_context(
     Ok(AgentSessionContext {
         definition: value
             .definition
-            .map(crate::environment_pb::decode_agent_definition_info)
+            .map(crate::generated_pb_codecs::decode_agent_definition_info)
             .transpose()?,
         agent_id: value.agent_id,
         session_id: value.session_id,
@@ -72,9 +76,11 @@ pub fn encode_context(value: AgentContext) -> TalosResult<pb::AgentContext> {
         session: Some(encode_session_context(value.session)),
         turn_id: value.turn_id,
         project_id: value.project_id,
-        working_directory: value.working_directory.map(path_text).transpose()?,
+        working_directory: value
+            .working_directory
+            .map(crate::environment_pb::path)
+            .transpose()?,
         environment: value.environment.map(encode_environment).transpose()?,
-        model: Some(encode_model(value.model)),
         model_selection: Some(encode_model_selection(value.model_selection)),
         permission_mode: encode_permission(value.permission_mode),
     })
@@ -99,7 +105,7 @@ pub fn decode_context(
         project_id: value.project_id,
         working_directory: value.working_directory.map(PathBuf::from),
         environment: value.environment.map(decode_environment).transpose()?,
-        model: decode_model(value.model)?,
+        model: None,
         model_selection: decode_model_selection(value.model_selection)?,
         permission_mode: decode_permission(value.permission_mode)?,
     })
@@ -145,80 +151,8 @@ pub fn decode_tree_identity(
     }
 }
 
-pub fn encode_metrics(value: AgentRunMetrics) -> pb::RunMetrics {
-    pb::RunMetrics {
-        model_rounds: value.model_rounds,
-        tool_calls: value.tool_calls,
-        tool_successes: value.tool_successes,
-        tool_errors: value.tool_errors,
-        usage: Some(pb::TokenUsage {
-            input_tokens: value.usage.input_tokens,
-            output_tokens: value.usage.output_tokens,
-            total_tokens: value.usage.total_tokens,
-            cache_creation_input_tokens: value.usage.cache_creation_input_tokens,
-            cache_read_input_tokens: value.usage.cache_read_input_tokens,
-            reasoning_tokens: value.usage.reasoning_tokens,
-        }),
-        context: value.context.map(|value| pb::ContextUsage {
-            used_tokens: value.used_tokens,
-            context_window_tokens: value.context_window_tokens,
-            effective_prompt_budget_tokens: value.effective_prompt_budget_tokens,
-            measured_at: value.measured_at,
-        }),
-        duration_ms: value.duration_ms,
-    }
-}
-
 pub fn decode_metrics(value: Option<pb::RunMetrics>) -> TalosResult<AgentRunMetrics> {
-    let value = value.ok_or_else(invalid)?;
-    let usage = value.usage.ok_or_else(invalid)?;
-    Ok(AgentRunMetrics {
-        model_rounds: value.model_rounds,
-        tool_calls: value.tool_calls,
-        tool_successes: value.tool_successes,
-        tool_errors: value.tool_errors,
-        usage: TokenUsage {
-            input_tokens: usage.input_tokens,
-            output_tokens: usage.output_tokens,
-            total_tokens: usage.total_tokens,
-            cache_creation_input_tokens: usage.cache_creation_input_tokens,
-            cache_read_input_tokens: usage.cache_read_input_tokens,
-            reasoning_tokens: usage.reasoning_tokens,
-        },
-        context: value.context.map(|value| ContextUsage {
-            used_tokens: value.used_tokens,
-            context_window_tokens: value.context_window_tokens,
-            effective_prompt_budget_tokens: value.effective_prompt_budget_tokens,
-            measured_at: value.measured_at,
-        }),
-        duration_ms: value.duration_ms,
-    })
-}
-
-fn path_text(value: PathBuf) -> TalosResult<String> {
-    value.into_os_string().into_string().map_err(|_| invalid())
-}
-
-fn encode_environment(value: TalosSessionEnvironment) -> TalosResult<pb::SessionEnvironment> {
-    Ok(pb::SessionEnvironment {
-        directory: path_text(value.directory)?,
-        connection_mode: match value.connection_mode {
-            TalosConnectionMode::Embedded => pb::ConnectionMode::Embedded as i32,
-            TalosConnectionMode::Remote => pb::ConnectionMode::Remote as i32,
-        },
-    })
-}
-
-fn decode_environment(value: pb::SessionEnvironment) -> TalosResult<TalosSessionEnvironment> {
-    let connection_mode = match pb::ConnectionMode::try_from(value.connection_mode) {
-        Ok(pb::ConnectionMode::Embedded) => TalosConnectionMode::Embedded,
-        Ok(pb::ConnectionMode::Remote) => TalosConnectionMode::Remote,
-        _ => return Err(invalid()),
-    };
-    Ok(TalosSessionEnvironment {
-        directory: PathBuf::from(value.directory),
-        connection_mode,
-    })
+    crate::generated_pb_codecs::decode_run_metrics(value.ok_or_else(invalid)?)
 }
 
 pub fn encode_model_selection(value: ModelSelection) -> pb::ModelSelection {
@@ -248,12 +182,9 @@ pub fn encode_model(value: ModelInfo) -> pb::ModelInfo {
     pb::ModelInfo {
         provider: value.provider,
         provider_name: value.provider_name,
-        reasoning_replay: match model.reasoning_replay {
-            talos_types::ReasoningReplay::ProtocolDefault => 0,
-            talos_types::ReasoningReplay::Omit => 1,
-            talos_types::ReasoningReplay::Reasoning => 2,
-            talos_types::ReasoningReplay::ReasoningContent => 3,
-        },
+        reasoning_replay: crate::generated_pb_codecs::encode_reasoning_replay(
+            model.reasoning_replay,
+        ),
         request_parameters_json: model
             .request_parameters
             .into_iter()
@@ -267,17 +198,11 @@ pub fn encode_model(value: ModelInfo) -> pb::ModelInfo {
         reasoning_efforts: model.reasoning_efforts.map(|values| pb::ReasoningEfforts {
             values: values.into_iter().map(encode_reasoning).collect(),
         }),
-        speed: match model.speed {
-            ModelSpeed::Standard => pb::ModelSpeed::Standard as i32,
-            ModelSpeed::Fast => pb::ModelSpeed::Fast as i32,
-        },
+        speed: crate::generated_pb_codecs::encode_model_speed(model.speed),
         input: model.input.into_iter().map(encode_input_kind).collect(),
-        cost: Some(pb::ModelCost {
-            input: model.cost.input,
-            output: model.cost.output,
-            cache_read: model.cost.cache_read,
-            cache_write: model.cost.cache_write,
-        }),
+        cost: Some(crate::generated_pb_codecs::encode_model_cost_infallible(
+            model.cost,
+        )),
     }
 }
 
@@ -286,11 +211,7 @@ pub fn decode_model(value: Option<pb::ModelInfo>) -> TalosResult<ModelInfo> {
     if value.provider.is_empty() || value.id.is_empty() {
         return Err(invalid());
     }
-    let speed = match pb::ModelSpeed::try_from(value.speed) {
-        Ok(pb::ModelSpeed::Standard) => ModelSpeed::Standard,
-        Ok(pb::ModelSpeed::Fast) => ModelSpeed::Fast,
-        _ => return Err(invalid()),
-    };
+    let speed = crate::generated_pb_codecs::decode_model_speed(value.speed, invalid)?;
     let cost = value.cost.ok_or_else(invalid)?;
     let provider_name = value.provider_name;
     let mut info = ModelInfo::from_provider_model(
@@ -306,13 +227,10 @@ pub fn decode_model(value: Option<pb::ModelInfo>) -> TalosResult<ModelInfo> {
                         .collect::<TalosResult<Vec<_>>>()
                 })
                 .transpose()?,
-            reasoning_replay: match value.reasoning_replay {
-                0 => talos_types::ReasoningReplay::ProtocolDefault,
-                1 => talos_types::ReasoningReplay::Omit,
-                2 => talos_types::ReasoningReplay::Reasoning,
-                3 => talos_types::ReasoningReplay::ReasoningContent,
-                _ => return Err(invalid()),
-            },
+            reasoning_replay: crate::generated_pb_codecs::decode_reasoning_replay(
+                value.reasoning_replay,
+                invalid,
+            )?,
             request_parameters: value
                 .request_parameters_json
                 .into_iter()
@@ -329,75 +247,23 @@ pub fn decode_model(value: Option<pb::ModelInfo>) -> TalosResult<ModelInfo> {
                 .into_iter()
                 .map(decode_input_kind)
                 .collect::<TalosResult<_>>()?,
-            cost: ModelCostConfig {
-                input: cost.input,
-                output: cost.output,
-                cache_read: cost.cache_read,
-                cache_write: cost.cache_write,
-            },
+            cost: crate::generated_pb_codecs::decode_model_cost_infallible(cost),
         },
     );
     info.provider_name = provider_name;
     Ok(info)
 }
 
-fn encode_reasoning(value: ReasoningEffort) -> i32 {
-    match value {
-        ReasoningEffort::Light => pb::ReasoningEffort::Light as i32,
-        ReasoningEffort::Medium => pb::ReasoningEffort::Medium as i32,
-        ReasoningEffort::High => pb::ReasoningEffort::High as i32,
-        ReasoningEffort::XHigh => pb::ReasoningEffort::Xhigh as i32,
-        ReasoningEffort::Max => pb::ReasoningEffort::Max as i32,
-    }
-}
-
 fn decode_reasoning(value: i32) -> TalosResult<ReasoningEffort> {
-    match pb::ReasoningEffort::try_from(value) {
-        Ok(pb::ReasoningEffort::Light) => Ok(ReasoningEffort::Light),
-        Ok(pb::ReasoningEffort::Medium) => Ok(ReasoningEffort::Medium),
-        Ok(pb::ReasoningEffort::High) => Ok(ReasoningEffort::High),
-        Ok(pb::ReasoningEffort::Xhigh) => Ok(ReasoningEffort::XHigh),
-        Ok(pb::ReasoningEffort::Max) => Ok(ReasoningEffort::Max),
-        _ => Err(invalid()),
-    }
-}
-
-fn encode_input_kind(value: ModelInputKind) -> i32 {
-    match value {
-        ModelInputKind::Text => pb::ModelInputKind::Text as i32,
-        ModelInputKind::Image => pb::ModelInputKind::Image as i32,
-        ModelInputKind::Audio => pb::ModelInputKind::Audio as i32,
-        ModelInputKind::Video => pb::ModelInputKind::Video as i32,
-        ModelInputKind::File => pb::ModelInputKind::File as i32,
-    }
+    crate::generated_pb_codecs::decode_reasoning_effort(value, invalid)
 }
 
 fn decode_input_kind(value: i32) -> TalosResult<ModelInputKind> {
-    match pb::ModelInputKind::try_from(value) {
-        Ok(pb::ModelInputKind::Text) => Ok(ModelInputKind::Text),
-        Ok(pb::ModelInputKind::Image) => Ok(ModelInputKind::Image),
-        Ok(pb::ModelInputKind::Audio) => Ok(ModelInputKind::Audio),
-        Ok(pb::ModelInputKind::Video) => Ok(ModelInputKind::Video),
-        Ok(pb::ModelInputKind::File) => Ok(ModelInputKind::File),
-        _ => Err(invalid()),
-    }
-}
-
-fn encode_permission(value: UserPermissionMode) -> i32 {
-    match value {
-        UserPermissionMode::AskForApproval => pb::PermissionMode::AskForApproval as i32,
-        UserPermissionMode::ApproveForMe => pb::PermissionMode::ApproveForMe as i32,
-        UserPermissionMode::FullAccess => pb::PermissionMode::FullAccess as i32,
-    }
+    crate::generated_pb_codecs::decode_model_input_kind(value, invalid)
 }
 
 fn decode_permission(value: i32) -> TalosResult<UserPermissionMode> {
-    match pb::PermissionMode::try_from(value) {
-        Ok(pb::PermissionMode::AskForApproval) => Ok(UserPermissionMode::AskForApproval),
-        Ok(pb::PermissionMode::ApproveForMe) => Ok(UserPermissionMode::ApproveForMe),
-        Ok(pb::PermissionMode::FullAccess) => Ok(UserPermissionMode::FullAccess),
-        _ => Err(invalid()),
-    }
+    crate::generated_pb_codecs::decode_permission_mode(value, invalid)
 }
 
 #[cfg(test)]
@@ -427,7 +293,7 @@ mod tests {
             project_id: Some("project-1".into()),
             working_directory: Some("src".into()),
             environment: None,
-            model: ModelInfo::from_provider_model(
+            model: Some(ModelInfo::from_provider_model(
                 "openai",
                 ProviderModelConfig {
                     reasoning_replay: Default::default(),
@@ -438,11 +304,11 @@ mod tests {
                     context_window: 128_000,
                     reasoning: true,
                     reasoning_effort: ReasoningEffort::High,
-                    speed: ModelSpeed::Fast,
+                    speed: talos_types::ModelSpeed::Fast,
                     input: vec![ModelInputKind::Text, ModelInputKind::Image],
-                    cost: ModelCostConfig::default(),
+                    cost: talos_config::ModelCostConfig::default(),
                 },
-            ),
+            )),
             model_selection: ModelSelection::new(
                 ModelRef {
                     provider: "openai".into(),
@@ -463,6 +329,7 @@ mod tests {
             decoded.session.workspace.user_id,
             context.session.workspace.user_id
         );
+        assert!(decoded.model.is_none());
         assert_eq!(decoded.model_selection, context.model_selection);
         assert_eq!(decoded.permission_mode, context.permission_mode);
     }

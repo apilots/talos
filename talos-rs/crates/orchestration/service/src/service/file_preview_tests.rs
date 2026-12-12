@@ -9,9 +9,7 @@ async fn registered_preview_keeps_actor_ownership_ranges_and_close_lifecycle() {
     let mut config = TalosConfig::default();
     config.storage.files.preview_base_url = Some("https://preview.example.com/".into());
     let (service, _) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
+        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
         config,
     )
     .await;
@@ -100,13 +98,7 @@ async fn registered_preview_keeps_actor_ownership_ranges_and_close_lifecycle() {
 async fn session_preview_uses_saved_directory_and_rechecks_session_access() {
     let temp = tempfile::tempdir().unwrap();
     std::fs::write(temp.path().join("report.html"), b"<p>session</p>").unwrap();
-    let (service, _) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, _) = test_application_mode(TestAgentExecutionMode::Accepted).await;
     let actor = crate::Actor::regular("preview-owner");
     service
         .create_session(
@@ -165,13 +157,7 @@ async fn unbound_project_session_previews_files_from_its_project_directory() {
     let root = directory.path().canonicalize().unwrap();
     let file = root.join("project.md");
     std::fs::write(&file, "# Project file").unwrap();
-    let (service, _) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, _) = test_application_mode(TestAgentExecutionMode::Accepted).await;
     let actor = Actor::regular("project-owner");
     let project = service
         .create_project(
@@ -230,9 +216,7 @@ async fn open_test_application(database: &std::path::Path) -> TalosService {
         )),
     );
     let (service, _) = test_application_with_storage(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
+        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
         Arc::new(TestAgentCoordinator {}),
         config,
         Some(environment),

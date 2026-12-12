@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::start_turn_request;
 
 #[tokio::test]
 async fn concurrent_idempotent_submission_does_not_start_a_second_execution() {
@@ -6,18 +7,7 @@ async fn concurrent_idempotent_submission_does_not_start_a_second_execution() {
     let (service, _event_service, store, _message_queue) =
         test_service(agent_execution.clone()).await;
     create_test_session_record(store.clone()).await;
-    let request = StartTurnRequest {
-        agent_id: None,
-        git_placement: None,
-        node_id: None,
-        session_id: "s1".to_string(),
-        input: test_user_input("hello"),
-        model_selection: None,
-        user_permission_mode: None,
-        project_id: None,
-        current_directory: None,
-        client_request_id: None,
-    };
+    let request = start_turn_request("s1", "hello");
     let request_hash = start_turn_hash(&request).unwrap();
     let now = chrono::Utc::now().timestamp_millis();
     store
@@ -42,5 +32,5 @@ async fn concurrent_idempotent_submission_does_not_start_a_second_execution() {
         .expect_err("concurrent idempotent submission should report a conflict");
 
     assert!(error.is_code(talos_error::ErrorCode::Conflict));
-    assert!(agent_execution.stream_request.lock().unwrap().is_none());
+    assert!(agent_execution.stream_requests.lock().unwrap().is_empty());
 }

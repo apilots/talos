@@ -1,35 +1,12 @@
 use super::*;
+use crate::test_support::read_http_request as read_request;
 use crate::{http::ProviderHttpClients, ModelBlockStreamEvent, ProviderHttpTimeouts};
 use serde_json::json;
 use std::time::Duration;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
+    net::TcpListener,
 };
-
-async fn read_request(socket: &mut TcpStream) -> Vec<u8> {
-    let mut request = Vec::new();
-    loop {
-        let mut bytes = [0; 4096];
-        let n = socket.read(&mut bytes).await.unwrap();
-        assert!(n > 0);
-        request.extend_from_slice(&bytes[..n]);
-        if let Some(start) = request.windows(4).position(|b| b == b"\r\n\r\n") {
-            let header = String::from_utf8_lossy(&request[..start]);
-            let length: usize = header
-                .lines()
-                .find_map(|line| {
-                    line.to_ascii_lowercase()
-                        .strip_prefix("content-length:")
-                        .map(|s| s.trim().parse().unwrap())
-                })
-                .unwrap();
-            if request.len() >= start + 4 + length {
-                return request;
-            }
-        }
-    }
-}
 
 async fn server(
     status: &str,

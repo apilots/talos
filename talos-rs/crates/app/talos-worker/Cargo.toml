@@ -27,7 +27,7 @@ serde_json = { workspace = true }
 serde.workspace = true
 talos-memory = { workspace = true }
 agent-client = { workspace = true }
-agent-pb = { workspace = true }
+agent-pb = { workspace = true, features = ["grpc"] }
 agent-protocol = { workspace = true }
 async-trait = { workspace = true }
 talos-agent-api = { workspace = true }

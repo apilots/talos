@@ -43,6 +43,11 @@ fn main() {
     )
     .expect("file preview typescript fixture should be written");
     fs::write(
+        ts_path.with_file_name("gateway-client.ts"),
+        talos_app_protocol::schema::generate_gateway_client_typescript(),
+    )
+    .expect("gateway client typescript fixture should be written");
+    fs::write(
         ts_path.with_file_name("subagents.ts"),
         talos_app_protocol::schema::generate_subagents_typescript(),
     )

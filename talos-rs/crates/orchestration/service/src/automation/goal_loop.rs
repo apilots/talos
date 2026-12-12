@@ -137,7 +137,7 @@ impl SessionAutomationService {
         let initial_id = active.initial_message_id.ok_or_else(conflict)?;
         let events = self.execution.list_agent_turn_events(turn, 10_000).await?;
         for event in events {
-            if let AgentEventPayload::MessageCompleted(message) = event.payload {
+            if let AgentEventPayload::MessageCompleted(message) = event.event.payload {
                 if message.role == AgentMessageRole::User && message.message_id == initial_id {
                     return Ok(AgentUserInput {
                         content: message

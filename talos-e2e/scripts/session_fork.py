@@ -1,12 +1,10 @@
 """Branch through the real HTTP Gateway, Worker store, and model context."""
 
 from concurrent.futures import ThreadPoolExecutor
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
-import socket
-import subprocess
 import tempfile
 import threading
 import time
@@ -16,14 +14,16 @@ from uuid import uuid4
 
 import yaml
 
-from model_protocol_fixture import MODEL, chat_chunks, prepare
+from e2e_net import JsonFixtureHandler, allocate_ephemeral_port
+from lifecycle import running_server
+from model_protocol_fixture import MODEL, chat_chunks, encode_chat_sse, prepare
 
 ROOT = Path(__file__).resolve().parents[2]
 PROVIDER = "chat-protocol-default"
 PROMPTS = ("fork-probe-first", "fork-probe-second", "fork-probe-third", "fork-probe-child")
 
 
-class ModelFixture(BaseHTTPRequestHandler):
+class ModelFixture(JsonFixtureHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if body.get("stream"):
@@ -38,8 +38,7 @@ class ModelFixture(BaseHTTPRequestHandler):
                 {**first, "choices": [{"index": 0, "delta": {"content": text[12:]}, "finish_reason": None}]},
                 final,
             ]
-            payload = ("".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks)
-                       + "data: [DONE]\n\n").encode()
+            payload = encode_chat_sse(chunks)
             content_type = "text/event-stream"
         else:
             content = "Fixture"
@@ -52,14 +51,7 @@ class ModelFixture(BaseHTTPRequestHandler):
                 "finish_reason": "stop",
             }]}).encode()
             content_type = "application/json"
-        self.send_response(200)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
-
-    def log_message(self, *_args):
-        pass
+        self.send_bytes(200, payload, content_type)
 
 
 class ApiFailure(AssertionError):
@@ -165,37 +157,18 @@ def main():
         prepare(ROOT / "conf/talos-dev.yaml", config, fixture.server_port, home / "models.tsv")
         settings = yaml.safe_load(config.read_text())
         settings["agent"]["kernel"]["plugins"]["sources"] = []
-        with socket.socket() as listener:
-            listener.bind(("127.0.0.1", 0))
-            port = listener.getsockname()[1]
+        port = allocate_ephemeral_port()
         settings["gateway"].update(host="127.0.0.1", port=port, auth=False)
         config.write_text(yaml.safe_dump(settings))
         origin = f"http://127.0.0.1:{port}"
         env = {**os.environ, "TALOS_HOME": str(home), "TALOS_CONFIG": str(config),
                "TALOS_RESOURCE_DIR": str(ROOT)}
-        with (report / "server.log").open("w") as log:
-            server = subprocess.Popen([os.environ["TALOS_E2E_SERVER_BIN"]], env=env, stdout=log, stderr=log)
-            try:
-                for _ in range(200):
-                    try:
-                        with urllib.request.urlopen(origin + "/health", timeout=1):
-                            break
-                    except OSError:
-                        assert server.poll() is None, "Server exited; inspect server.log"
-                        time.sleep(0.1)
-                else:
-                    raise AssertionError("Server startup timed out")
+        try:
+            with running_server(origin, report / "server.log", env, grace=10):
                 exercise(origin, fixture)
-            finally:
-                if server.poll() is None:
-                    server.terminate()
-                    try:
-                        server.wait(timeout=10)
-                    except subprocess.TimeoutExpired:
-                        server.kill()
-                        server.wait()
-                fixture.shutdown()
-                worker.join()
+        finally:
+            fixture.shutdown()
+            worker.join()
 
 
 if __name__ == "__main__":

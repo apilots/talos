@@ -6,9 +6,8 @@ import { milliseconds } from "../model/formatters";
 import { TurnFeedbackRow } from "./TurnFeedbackRow";
 import { RequestTraceRows } from "./RequestTraceRows";
 import { ToolTraceRow } from "./ToolTraceRow";
-import { Button } from "@/shared/ui/Button";
-import { Copy } from "lucide-react";
 import { apiErrorMessage } from "@/shared/i18n/apiErrorMessage";
+import { TraceCopyButton } from "./TracePrimitives";
 export function TurnTraceLedger({
   selection,
   turns,
@@ -64,10 +63,10 @@ export function TurnTraceLedger({
             {t("loadedRequests", { count: requests })}
           </small>
         </div>
-        <Button variant="secondary" className="tracing-action" onClick={onCopy}>
-          <Copy aria-hidden="true" size={14} />
-          {t("copyTurn", { number: ordinal ?? "—" })}
-        </Button>
+        <TraceCopyButton
+          label={t("copyTurn", { number: ordinal ?? "—" })}
+          onClick={onCopy}
+        />
       </header>
       <div
         className="tracing-ledger-list"

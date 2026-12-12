@@ -1,3 +1,4 @@
+use super::super::handler::build_session_id;
 use super::*;
 
 #[test]

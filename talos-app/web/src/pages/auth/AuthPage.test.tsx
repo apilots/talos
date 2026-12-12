@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createJSONStorage } from "zustand/middleware";
+import { installMemoryPersistence } from "@/shared/store/app-store.test-support";
 
 import "@/shared/i18n/setup";
 import {
@@ -78,18 +78,7 @@ describe("AuthPage", () => {
     });
     redirectToExternalUrlMock.mockReset();
     storeWebAuthTokenMock.mockReset();
-    const storage = new Map<string, string>();
-    useAppStore.persist.setOptions({
-      storage: createJSONStorage(() => ({
-        getItem: (key: string) => storage.get(key) ?? null,
-        setItem: (key: string, value: string) => {
-          storage.set(key, value);
-        },
-        removeItem: (key: string) => {
-          storage.delete(key);
-        },
-      })),
-    });
+    installMemoryPersistence();
     useAppStore.setState((state) => ({
       ...state,
       appIconId: "portrait-light",

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { createElement, type PropsWithChildren } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
+import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { SessionInfo, SessionListEntry } from "@talos/sdk-browser";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -57,8 +57,7 @@ function makeListEntry(id: string, pinned: boolean, hasActiveTurn = false): Sess
 
 function createHarness() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const wrapper = ({ children }: PropsWithChildren) =>
-    createElement(QueryClientProvider, { client: queryClient }, children);
+  const wrapper = createQueryWrapper(queryClient);
   const connectionKey = connectionScope(apiMocks.connection);
   const sessionsKey = chatKeys.sessions(JSON.stringify(["local", "node-1"]));
   return { queryClient, wrapper, connectionKey, sessionsKey };

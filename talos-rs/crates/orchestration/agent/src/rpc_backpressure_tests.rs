@@ -55,118 +55,138 @@ impl AgentHarness for RunningHarness {
     }
 }
 
+struct GuardedRun {
+    _home: tempfile::TempDir,
+    adapter: AgentHarnessRpcAdapter,
+    lease: Lease,
+    identity: AgentTurnRef,
+    peer: String,
+    stopped: CancellationToken,
+    events: mpsc::Sender<AgentEvent>,
+    settle: oneshot::Sender<TalosResult<agent_protocol::AgentRunSettlement>>,
+    response: Response<RpcStream<pb::RunResponse>>,
+}
+
+async fn guarded_run(interrupt: TalosResult<AgentInterruptOutcome>) -> GuardedRun {
+    let stopped = CancellationToken::new();
+    let (events, receiver) = mpsc::channel(1);
+    let harness: Arc<dyn AgentHarness> =
+        Arc::new(RunningHarness(stopped.clone(), events.clone(), interrupt));
+    let home = tempfile::tempdir().unwrap();
+    let adapter = AgentHarnessRpcAdapter::new(WorkerExecution::new(
+        "node".into(),
+        Arc::new(std::sync::RwLock::new(
+            Config::default()
+                .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned())),
+        )),
+        vec![("agent".into(), harness.clone())],
+    ));
+    adapter
+        .install_registration(
+            Registration {
+                lease_token: "token".into(),
+                owner_user_id: "owner".into(),
+                validity: agent_protocol::LeaseValidity {
+                    server_at: 0,
+                    expires_at: 90,
+                },
+            },
+            Instant::now() + Duration::from_secs(90),
+        )
+        .unwrap();
+    let lease = adapter
+        .execution
+        .authorize(&NodeAuth {
+            node_id: "node".into(),
+            token: "token".into(),
+        })
+        .unwrap();
+    let (settle, settlement) = oneshot::channel();
+    let identity = AgentTurnRef::new("session", "turn");
+    let peer = uuid::Uuid::new_v4().to_string();
+    let (accepted, did_accept) = oneshot::channel();
+    let session = AgentSessionContext {
+        definition: None,
+        agent_id: "agent".into(),
+        session_id: identity.session_id.clone(),
+        workspace: adapter
+            .execution
+            .config
+            .read()
+            .unwrap()
+            .resolve_workspace("default", "owner")
+            .unwrap(),
+    };
+    let caller = talos_types::AgentCaller {
+        agent_id: session.agent_id.clone(),
+        session_id: identity.session_id.clone(),
+        turn_id: identity.turn_id.clone(),
+    };
+    let pin = adapter
+        .execution
+        .session_owner
+        .pin(&identity.session_id)
+        .unwrap();
+    let reservation = adapter
+        .execution
+        .session_gate
+        .reserve(
+            &session,
+            &identity,
+            &peer,
+            &Default::default(),
+            session_gate::RunAdmission::NewTurn,
+        )
+        .unwrap();
+    let execution = adapter.execution.guard_run(
+        lease.clone(),
+        harness,
+        AgentRunExecution {
+            admission: AgentAdmission {
+                events: vec![],
+                permit: AgentAdmissionPermit::new(async move {
+                    accepted.send(()).unwrap();
+                    Ok(())
+                }),
+            },
+            events: AgentProgressEventReceiver::new(receiver),
+            settlement: AgentRunSettlementReceiver::new(settlement),
+        },
+        session,
+        caller,
+        (pin, Box::new(()), reservation),
+    );
+    let response = adapter.serve_run(Box::pin(async { Ok(()) }), lease.clone(), Ok(execution));
+    did_accept.await.unwrap();
+    GuardedRun {
+        _home: home,
+        adapter,
+        lease,
+        identity,
+        peer,
+        stopped,
+        events,
+        settle,
+        response,
+    }
+}
+
 #[tokio::test]
 async fn unread_progress_stream_still_interrupts_on_revocation_and_expiry() {
     for revoke in [true, false] {
-        let stopped = CancellationToken::new();
-        let (events, receiver) = mpsc::channel(1);
-        let harness: Arc<dyn AgentHarness> = Arc::new(RunningHarness(
-            stopped.clone(),
-            events.clone(),
-            Ok(AgentInterruptOutcome::Cancelled),
-        ));
-        let home = tempfile::tempdir().unwrap();
-        let adapter = AgentHarnessRpcAdapter::new(
-            "node".into(),
-            Arc::new(std::sync::RwLock::new(
-                Config::default().with_runtime_paths(talos_config::TalosPaths::from_home(
-                    home.path().to_owned(),
-                )),
-            )),
-            vec![("agent".into(), harness.clone())],
-        );
-        adapter
-            .install_registration(
-                Registration {
-                    lease_token: "token".into(),
-                    owner_user_id: "owner".into(),
-                    validity: agent_protocol::LeaseValidity {
-                        server_at: 0,
-                        expires_at: 90,
-                    },
-                },
-                Instant::now() + Duration::from_secs(90),
-            )
-            .unwrap();
-        let lease = adapter
-            .authorize(&NodeAuth {
-                node_id: "node".into(),
-                token: "token".into(),
-            })
-            .unwrap();
-        let identity = AgentTurnRef::new("session", "turn");
-        let (settle, settlement) = oneshot::channel();
-        let (accepted, did_accept) = oneshot::channel();
-        let execution = adapter.guard_run(
-            lease.clone(),
-            harness,
-            AgentRunExecution {
-                admission: AgentAdmission {
-                    events: vec![],
-                    permit: AgentAdmissionPermit::new(async move {
-                        accepted.send(()).unwrap();
-                        Ok(())
-                    }),
-                },
-                events: AgentProgressEventReceiver::new(receiver),
-                settlement: AgentRunSettlementReceiver::new(settlement),
-            },
-            AgentSessionContext {
-                definition: None,
-                agent_id: "agent".into(),
-                session_id: "session".into(),
-                workspace: adapter
-                    .config
-                    .read()
-                    .unwrap()
-                    .resolve_workspace("default", "owner")
-                    .unwrap(),
-            },
-            talos_types::AgentCaller {
-                session_id: identity.session_id.clone(),
-                turn_id: identity.turn_id.clone(),
-                agent_id: "agent".into(),
-            },
-            (
-                adapter.session_owner.pin("session").unwrap(),
-                Box::new(()) as Box<dyn Send>,
-                adapter
-                    .session_gate
-                    .reserve(
-                        &agent_protocol::AgentSessionContext {
-                            definition: None,
-                            agent_id: "agent".into(),
-                            session_id: "session".into(),
-                            workspace: adapter
-                                .config
-                                .read()
-                                .unwrap()
-                                .resolve_workspace("default", "owner")
-                                .unwrap(),
-                        },
-                        &identity,
-                        &uuid::Uuid::new_v4().to_string(),
-                        &Default::default(),
-                        super::session_gate::RunAdmission::NewTurn,
-                    )
-                    .unwrap(),
-            ),
-        );
-        let response = adapter.serve_run(Box::pin(async { Ok(()) }), lease.clone(), Ok(execution));
-        did_accept.await.unwrap();
+        let run = guarded_run(Ok(AgentInterruptOutcome::Cancelled)).await;
         // Keep the response alive without reading until a progress send is
         // actually pending, so lease revocation is tested against backpressure
         // rather than a still-draining queue.
         let mut sequence = 0;
-        let blocked;
-        loop {
+        let _blocked = loop {
             sequence += 1;
             assert!(
                 sequence <= 64,
                 "progress should block within the existing RPC frame queue"
             );
-            let mut send = Box::pin(events.send(AgentEvent {
-                identity: identity.clone(),
+            let mut send = Box::pin(run.events.send(AgentEvent {
+                identity: run.identity.clone(),
                 sequence,
                 occurred_at: 0,
                 payload: AgentEventPayload::MetricsUpdated(AgentRunMetrics::default()),
@@ -174,33 +194,39 @@ async fn unread_progress_stream_still_interrupts_on_revocation_and_expiry() {
             match tokio::time::timeout(Duration::from_millis(200), send.as_mut()).await {
                 Ok(Ok(())) => {}
                 Ok(Err(_)) => panic!("progress send failed before the lease ended"),
-                Err(_) => {
-                    blocked = Some(send);
-                    break;
-                }
+                Err(_) => break send,
             }
-        }
-        let _blocked = blocked;
-        assert_eq!(events.capacity(), 0);
-        assert!(!stopped.is_cancelled());
+        };
+        assert_eq!(run.events.capacity(), 0);
+        assert!(!run.stopped.is_cancelled());
         if revoke {
-            adapter.clear_registration();
+            run.adapter.execution.clear_registration();
         } else {
-            lease.deadline.send_replace(Instant::now());
+            run.lease.deadline.send_replace(Instant::now());
         }
-        tokio::time::timeout(Duration::from_secs(2), stopped.cancelled())
+        tokio::time::timeout(Duration::from_secs(2), run.stopped.cancelled())
             .await
             .expect("lease must interrupt even while nobody reads");
-        tokio::time::timeout(Duration::from_secs(2), events.closed())
+        tokio::time::timeout(Duration::from_secs(2), run.events.closed())
             .await
             .unwrap();
-        assert!(adapter.session_owner.holds_turn(&identity));
-        settle.send(Ok(finished_receipt(&identity))).unwrap();
-        adapter.drain_disconnected().await.unwrap();
-        assert!(!adapter.session_owner.holds_turn(&identity));
-        assert!(adapter.active.lock().unwrap().is_empty());
+        assert!(run
+            .adapter
+            .execution
+            .session_owner
+            .holds_turn(&run.identity));
+        run.settle
+            .send(Ok(finished_receipt(&run.identity)))
+            .unwrap();
+        run.adapter.drain_disconnected().await.unwrap();
+        assert!(!run
+            .adapter
+            .execution
+            .session_owner
+            .holds_turn(&run.identity));
+        assert!(run.adapter.execution.active.lock().unwrap().is_empty());
         // Cancellation never fabricates a successful settlement.
-        let mut stream = response.into_inner();
+        let mut stream = run.response.into_inner();
         use tokio_stream::StreamExt;
         while let Some(frame) = stream.next().await {
             assert!(!matches!(
@@ -218,134 +244,52 @@ async fn disconnected_execution_continues_until_authorization_revocation() {
 }
 
 async fn assert_disconnected_cleanup(finished: bool) {
-    let (events, receiver) = mpsc::channel(1);
-    let stopped = CancellationToken::new();
-    let harness: Arc<dyn AgentHarness> = Arc::new(RunningHarness(
-        stopped.clone(),
-        events,
-        if finished {
-            Err(TalosError::new(
-                ErrorCode::ResourceNotFound,
-                "finished Harness Turn was removed",
-            ))
-        } else {
-            Ok(AgentInterruptOutcome::CleanupUnconfirmed { task_count: 1 })
-        },
-    ));
-    let home = tempfile::tempdir().unwrap();
-    let adapter = AgentHarnessRpcAdapter::new(
-        "node".into(),
-        Arc::new(std::sync::RwLock::new(
-            Config::default()
-                .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned())),
-        )),
-        vec![("agent".into(), harness.clone())],
-    );
-    adapter
-        .install_registration(
-            Registration {
-                lease_token: "token".into(),
-                owner_user_id: "owner".into(),
-                validity: agent_protocol::LeaseValidity {
-                    server_at: 0,
-                    expires_at: 90,
-                },
-            },
-            Instant::now() + Duration::from_secs(90),
-        )
-        .unwrap();
-    let lease = adapter
-        .authorize(&NodeAuth {
-            node_id: "node".into(),
-            token: "token".into(),
-        })
-        .unwrap();
-    let (settle, settlement) = oneshot::channel();
-    let identity = AgentTurnRef::new("session", "turn");
-    let peer = uuid::Uuid::new_v4().to_string();
-    let (accepted, did_accept) = oneshot::channel();
-    let execution = adapter.guard_run(
-        lease.clone(),
-        harness,
-        AgentRunExecution {
-            admission: AgentAdmission {
-                events: vec![],
-                permit: AgentAdmissionPermit::new(async move {
-                    accepted.send(()).unwrap();
-                    Ok(())
-                }),
-            },
-            events: AgentProgressEventReceiver::new(receiver),
-            settlement: AgentRunSettlementReceiver::new(settlement),
-        },
-        agent_protocol::AgentSessionContext {
-            definition: None,
-            agent_id: "agent".into(),
-            session_id: "session".into(),
-            workspace: adapter
-                .config
-                .read()
-                .unwrap()
-                .resolve_workspace("default", "owner")
-                .unwrap(),
-        },
-        talos_types::AgentCaller {
-            session_id: "session".into(),
-            turn_id: "turn".into(),
-            agent_id: "agent".into(),
-        },
-        (
-            adapter.session_owner.pin("session").unwrap(),
-            Box::new(()) as Box<dyn Send>,
-            adapter
-                .session_gate
-                .reserve(
-                    &agent_protocol::AgentSessionContext {
-                        definition: None,
-                        agent_id: "agent".into(),
-                        session_id: "session".into(),
-                        workspace: adapter
-                            .config
-                            .read()
-                            .unwrap()
-                            .resolve_workspace("default", "owner")
-                            .unwrap(),
-                    },
-                    &identity,
-                    &peer,
-                    &Default::default(),
-                    super::session_gate::RunAdmission::NewTurn,
-                )
-                .unwrap(),
-        ),
-    );
-    let response = adapter.serve_run(Box::pin(async { Ok(()) }), lease.clone(), Ok(execution));
-    did_accept.await.unwrap();
+    let interrupt = if finished {
+        Err(TalosError::new(
+            ErrorCode::ResourceNotFound,
+            "finished Harness Turn was removed",
+        ))
+    } else {
+        Ok(AgentInterruptOutcome::CleanupUnconfirmed { task_count: 1 })
+    };
+    let run = guarded_run(interrupt).await;
     if finished {
-        settle.send(Ok(finished_receipt(&identity))).unwrap();
+        run.settle
+            .send(Ok(finished_receipt(&run.identity)))
+            .unwrap();
     }
-    drop(response);
+    drop(run.response);
     tokio::task::yield_now().await;
-    assert!(!stopped.is_cancelled());
-    adapter.clear_registration();
-    let cleanup = tokio::time::timeout(Duration::from_secs(2), adapter.drain_disconnected())
+    assert!(!run.stopped.is_cancelled());
+    run.adapter.execution.clear_registration();
+    let cleanup = tokio::time::timeout(Duration::from_secs(2), run.adapter.drain_disconnected())
         .await
         .unwrap();
-    assert!(stopped.is_cancelled());
-    assert_eq!(adapter.session_owner.holds_turn(&identity), !finished);
+    assert!(run.stopped.is_cancelled());
+    assert_eq!(
+        run.adapter
+            .execution
+            .session_owner
+            .holds_turn(&run.identity),
+        !finished
+    );
     if finished {
         cleanup.unwrap();
-        assert!(adapter
+        assert!(run
+            .adapter
+            .execution
             .session_gate
-            .authorize_active("agent", &identity, &peer)
+            .authorize_active("agent", &run.identity, &run.peer)
             .unwrap());
     } else {
         assert!(cleanup
             .unwrap_err()
             .is_code(ErrorCode::RunCleanupUnconfirmed));
-        assert!(!adapter
+        assert!(!run
+            .adapter
+            .execution
             .session_gate
-            .authorize_active("agent", &identity, &peer)
+            .authorize_active("agent", &run.identity, &run.peer)
             .unwrap());
     }
 }

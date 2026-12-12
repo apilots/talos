@@ -35,10 +35,10 @@ impl SessionAutomationService {
             .get_latest_agent_terminal_event(session_id)
             .await?
             .filter(|event| {
-                matches!(&event.payload, AgentEventPayload::TurnFailed(failed) if failed.error.code == ErrorCode::Cancelled)
+                matches!(&event.event.payload, AgentEventPayload::TurnFailed(failed) if failed.error.code == ErrorCode::Cancelled)
             })
             .map(|event| CancelledDispatchBoundary {
-                identity: event.identity,
+                identity: event.event.identity,
                 event_seq: event.event_seq,
             }))
     }

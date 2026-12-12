@@ -6,7 +6,10 @@ use ratatui::{
 };
 use talos_sdk::UserPermissionMode;
 
-use crate::render::frame::RenderFrame;
+use crate::{
+    picker::{centered_popup_rect, move_selection},
+    render::frame::RenderFrame,
+};
 
 const OPTIONS: [(UserPermissionMode, &str, &str); 3] = [
     (
@@ -53,11 +56,7 @@ impl PermissionPickerState {
 
     pub(crate) fn move_selection(&mut self, direction: i32) {
         self.confirming_full_access = false;
-        self.selected = if direction < 0 {
-            self.selected.saturating_sub(1)
-        } else {
-            (self.selected + 1).min(OPTIONS.len() - 1)
-        };
+        self.selected = move_selection(self.selected, OPTIONS.len(), direction);
     }
 
     pub(crate) fn confirm(&mut self) -> Option<UserPermissionMode> {
@@ -73,14 +72,8 @@ impl PermissionPickerState {
     }
 
     pub(crate) fn render(&self, f: &mut impl RenderFrame, area: Rect) {
-        let height = if self.confirming_full_access { 11 } else { 9 }.min(area.height);
-        let width = area.width.min(72);
-        let popup = Rect::new(
-            area.x + area.width.saturating_sub(width) / 2,
-            area.y + area.height.saturating_sub(height) / 2,
-            width,
-            height,
-        );
+        let desired_height = if self.confirming_full_access { 11 } else { 9 };
+        let popup = centered_popup_rect(area, 72, desired_height);
         f.render_widget(Clear, popup);
         let block = Block::default()
             .borders(Borders::ALL)

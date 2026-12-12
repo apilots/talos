@@ -6,23 +6,15 @@ use talos_error::SessionOwnerKind;
 async fn dropped_compaction_request_holds_session_until_background_work_settles() {
     let reached = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
-    let (service, store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::AdmissionBlocked {
-                reached: reached.clone(),
-                release: release.clone(),
-            },
-        }),
-        configured_test_config(),
-    )
+    let (service, store) = test_application_mode(TestAgentExecutionMode::AdmissionBlocked {
+        reached: reached.clone(),
+        release: release.clone(),
+    })
     .await;
     let actor = Actor::regular("member-user");
     let session_id = "dropped-compaction";
     service
-        .create_session(
-            &actor,
-            create_session_params(session_id, request_source(), None),
-        )
+        .create_http_session(&actor, session_id)
         .await
         .unwrap();
     let locks = tempfile::tempdir().unwrap();
@@ -61,7 +53,7 @@ async fn dropped_compaction_request_holds_session_until_background_work_settles(
         .unwrap()
         .expect("compaction must have committed a terminal event");
     assert!(matches!(
-        terminal.payload,
+        terminal.event.payload,
         CanonicalAgentEventPayload::TurnCompleted(_)
     ));
 }
@@ -75,11 +67,9 @@ async fn explicit_compaction_returns_original_failure_after_durable_settlement()
     );
     let coordinator = Arc::new(TestAgentCoordinator {});
     let (service, store) = test_application_with_coordinator(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Compaction {
-                usage: TokenUsage::default(),
-                error: Some(original.clone()),
-            },
+        TestAgentExecution::fixture(TestAgentExecutionMode::Compaction {
+            usage: TokenUsage::default(),
+            error: Some(original.clone()),
         }),
         coordinator,
         configured_test_config(),
@@ -87,10 +77,7 @@ async fn explicit_compaction_returns_original_failure_after_durable_settlement()
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
-            &actor,
-            create_session_params("compact-failed", request_source(), None),
-        )
+        .create_http_session(&actor, "compact-failed")
         .await
         .expect("create session");
     let error = service
@@ -129,49 +116,57 @@ async fn explicit_compaction_returns_original_failure_after_durable_settlement()
 
 #[tokio::test]
 async fn explicit_compaction_records_maintenance_usage_and_preserves_measured_context() {
+    assert_compaction_usage(
+        Some(TokenUsage {
+            input_tokens: 10,
+            output_tokens: 4,
+            total_tokens: 14,
+            ..TokenUsage::default()
+        }),
+        (13, 6, 19),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn compaction_usage_preserves_the_measured_context_snapshot() {
+    assert_compaction_usage(None, (3, 2, 5)).await;
+}
+
+async fn assert_compaction_usage(
+    initial: Option<TokenUsage>,
+    (input_tokens, output_tokens, total_tokens): (u32, u32, u32),
+) {
     let compaction_usage = TokenUsage {
         input_tokens: 3,
         output_tokens: 2,
         total_tokens: 5,
         ..TokenUsage::default()
     };
-    let coordinator = Arc::new(TestAgentCoordinator {});
-    let (service, store) = test_application_with_coordinator(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Compaction {
-                usage: compaction_usage.clone(),
-                error: None,
-            },
-        }),
-        coordinator,
-        configured_test_config(),
-    )
+    let (service, store) = test_application_mode(TestAgentExecutionMode::Compaction {
+        usage: compaction_usage.clone(),
+        error: None,
+    })
     .await;
     let actor = Actor::regular("member-user");
     let session_id = "session-compact-usage";
 
     service
-        .create_session(
-            &actor,
-            create_session_params(session_id, request_source(), None),
-        )
+        .create_http_session(&actor, session_id)
         .await
         .unwrap();
 
     let measured_context = talos_types::ContextUsage::new(20, 100, 80, 1).unwrap();
-    store
-        .accumulate_session_usage(AccumulateSessionUsageParams {
-            session_id: session_id.to_string(),
-            tokens: TokenUsage {
-                input_tokens: 10,
-                output_tokens: 4,
-                total_tokens: 14,
-                ..TokenUsage::default()
-            },
-            last_activity: 1,
-        })
-        .await
-        .unwrap();
+    if let Some(tokens) = initial {
+        store
+            .accumulate_session_usage(AccumulateSessionUsageParams {
+                session_id: session_id.to_string(),
+                tokens,
+                last_activity: 1,
+            })
+            .await
+            .unwrap();
+    }
     store
         .update_context_usage(session_id, &measured_context)
         .await
@@ -182,9 +177,9 @@ async fn explicit_compaction_records_maintenance_usage_and_preserves_measured_co
     let stored = store.get_session_record(session_id).await.unwrap().unwrap();
     let expected = talos_types::SessionUsage {
         tokens: TokenUsage {
-            input_tokens: 13,
-            output_tokens: 6,
-            total_tokens: 19,
+            input_tokens,
+            output_tokens,
+            total_tokens,
             ..TokenUsage::default()
         },
         context: Some(measured_context),
@@ -202,19 +197,10 @@ async fn explicit_compaction_records_maintenance_usage_and_preserves_measured_co
 
 #[tokio::test]
 async fn explicit_compaction_persists_one_canonical_lifecycle() {
-    let (service, _store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::ExecutionFailed,
-        }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, _store) = test_application_mode(TestAgentExecutionMode::ExecutionFailed).await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
-            &actor,
-            create_session_params("session-compact-events", request_source(), None),
-        )
+        .create_http_session(&actor, "session-compact-events")
         .await
         .expect("session should be created");
 

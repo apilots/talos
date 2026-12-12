@@ -29,10 +29,8 @@ async fn session_state_failure_stops_the_turn() {
     std::fs::create_dir_all(&workspace).expect("temp workspace");
     let memory_store = Arc::new(TestMemoryStore::new());
     let tool_registry = Arc::new(ToolRegistry::new());
-    let mut config = AgentKernelConfig::default();
+    let mut config = workspace_kernel_config(&workspace);
     config.prompt.bootstrap.enabled = false;
-    config.workspace_dir = workspace.to_string_lossy().to_string();
-    configure_test_skill_root(&mut config, &workspace);
     let mut ctx = build_ctx_with_stream_for_session("failed-state-update", None);
     ctx.transcript_service = Arc::new(FailingTranscriptService);
 

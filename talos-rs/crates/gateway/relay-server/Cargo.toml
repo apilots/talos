@@ -7,7 +7,7 @@ license.workspace = true
 
 [dependencies]
 agent-protocol.workspace = true
-talos-app-protocol.workspace = true
+talos-app-protocol = { workspace = true, features = ["relay"] }
 talos-control-plane.workspace = true
 talos-auth.workspace = true
 talos-error.workspace = true

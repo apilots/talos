@@ -46,12 +46,7 @@ async fn committed_create_delivers_credential_when_overlap_confirmation_is_unava
     fixture.block_mutation.store(true, Ordering::SeqCst);
     let pending = pending_create(&fixture);
     assert_eq!(fixture.entered.recv().await.unwrap(), "before-commit");
-    fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor())
-        .await
-        .unwrap();
+    fixture.refresh_directory(&actor()).await.unwrap();
     *fixture.get_node_failure.write().unwrap() = Some(talos_error::TalosError::new(
         talos_error::ErrorCode::ServiceUnavailable,
         "Controlled confirmation outage.",
@@ -77,12 +72,7 @@ async fn committed_create_delivers_credential_when_overlap_confirmation_is_unava
         .unwrap()
         .is_none());
     *fixture.get_node_failure.write().unwrap() = None;
-    fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor())
-        .await
-        .unwrap();
+    fixture.refresh_directory(&actor()).await.unwrap();
     assert_created_cache_has_no_credential(&fixture).await;
     assert_eq!(
         fixture
@@ -127,12 +117,7 @@ async fn committed_create_delivers_credential_when_local_cache_persistence_fails
         .execute("DROP TRIGGER reject_created_cache", &[])
         .await
         .unwrap();
-    fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor())
-        .await
-        .unwrap();
+    fixture.refresh_directory(&actor()).await.unwrap();
     assert_created_cache_has_no_credential(&fixture).await;
     fixture.finish().await;
 }
@@ -169,8 +154,6 @@ async fn committed_create_delivers_credential_without_resurrecting_a_deleted_reg
         .unwrap()
         .is_none());
     assert!(fixture
-        .runtime
-        .service
         .list_computers(&actor(), Default::default())
         .await
         .unwrap()
@@ -219,12 +202,7 @@ async fn malformed_create_responses_do_not_deliver_credentials_or_enter_the_cach
 
 async fn resolves_overlap_confirmation(code: talos_error::ErrorCode) {
     let mut fixture = Fixture::start().await;
-    fixture
-        .runtime
-        .host
-        .refresh_computer_directory(&actor())
-        .await
-        .unwrap();
+    fixture.refresh_directory(&actor()).await.unwrap();
     fixture.block_response.store(true, Ordering::SeqCst);
     let nodes = fixture.runtime.service.nodes.clone();
     let delayed = tokio::spawn(async move {
@@ -292,8 +270,6 @@ async fn resolves_overlap_confirmation(code: talos_error::ErrorCode) {
         .unwrap()
         .is_none());
     let page = fixture
-        .runtime
-        .service
         .list_computers(&actor(), Default::default())
         .await
         .unwrap();

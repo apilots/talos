@@ -159,7 +159,7 @@ ResourceNotFound 或 Completed；真实 Harness 业务结果原样转换。上�
 - [节点 Store 与 Session 绑定](contracts/store-api.md)
 - [端到端主链路](contracts/execution-flow.md)
 - [独立 Kernel 的控制面依赖](contracts/control-plane-dependencies.md)
-- [auth.proto](../../talos-rs/crates/orchestration/agent-pb/proto/auth.proto)、[node.proto](../../talos-rs/crates/orchestration/agent-pb/proto/node.proto)、[harness.proto](../../talos-rs/crates/orchestration/agent-pb/proto/harness.proto)、[types.proto](../../talos-rs/crates/orchestration/agent-pb/proto/types.proto)
+- [auth.proto](../../talos-rs/crates/common/agent-pb/proto/auth.proto)、[node.proto](../../talos-rs/crates/common/agent-pb/proto/node.proto)、[harness.proto](../../talos-rs/crates/common/agent-pb/proto/harness.proto)、[types.proto](../../talos-rs/crates/common/agent-pb/proto/types.proto)
 
 Protobuf 文件位于独立 `agent-pb` crate，作为唯一 wire 定义；内嵌与独立执行均由
 `talos-worker` library 组装，并已通过真实跨进程执行回归。

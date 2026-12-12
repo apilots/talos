@@ -1,12 +1,6 @@
 use super::*;
 use talos_types::{AgentPath, AgentTurnRef, SessionTreeIdentity};
 
-async fn admit(harness: &dyn AgentHarness, params: AgentRunParams) {
-    let execution = harness.start(params).await.unwrap();
-    execution.admission.permit.consume().await.unwrap();
-    let _outcome = execution.settlement.recv().await.unwrap();
-}
-
 #[tokio::test]
 async fn personal_subagents_inherit_the_admitted_parent_scope_and_resume() {
     let home = tempfile::tempdir().unwrap();

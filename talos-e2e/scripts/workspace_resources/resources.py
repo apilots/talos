@@ -11,27 +11,22 @@ import os
 import re
 import threading
 import urllib.request
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 
 # Reuse the existing Computer/Auth fixture; workspace acceptance lives in its own group.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "computer_workspace"))
+from e2e_net import JsonFixtureHandler
 from deletion_auth_fixture import ContractAuthCluster
 from deletion import public
 from fixture import ROOT, REPORT, data, free_port, require, wait_for
 from playwright.sync_api import sync_playwright, expect
 
 
-class PreviewPage(BaseHTTPRequestHandler):
-    def log_message(self, *_args):
-        pass
-
+class PreviewPage(JsonFixtureHandler):
     def do_GET(self):
         body = b'<!doctype html><title>Local preview</title><label>Draft<input aria-label="Draft"></label>'
-        self.send_response(200)
-        self.send_header('Content-Type', 'text/html; charset=utf-8')
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        self.send_bytes(200, body, 'text/html; charset=utf-8')
 
 
 def seed(context, token):
