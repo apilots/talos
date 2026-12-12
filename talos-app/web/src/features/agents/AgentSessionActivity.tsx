@@ -7,23 +7,22 @@ import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { outputContentToText } from "@/shared/types/domain";
 import { MarkdownRenderer } from "@/widgets/message-list/MarkdownRenderer";
 import { ToolResultRenderer } from "@/widgets/message-list/ToolResultRenderer";
+import { useModelsQuery } from "../chat/hooks/useChatQueries";
 import { useProductScope } from "../computers/hooks";
 
-export function AgentSessionActivity({ sessionId, nodeId }: { sessionId: string; nodeId: string }) {
+export function AgentSessionActivity({ sessionId, nodeId, agentId, lastCompletedEventSeq }: {
+  sessionId: string; nodeId: string; agentId: string; lastCompletedEventSeq?: number;
+}) {
+  const { data: catalog } = useModelsQuery(nodeId, agentId);
+  const capabilities = catalog?.agentCapabilities;
+  const showWork = capabilities?.backgroundWork === true;
   const { t } = useTranslation("agents");
   const scope = useProductScope();
   const cache = useQueryClient();
-  const queryKey = ["talos", scope, "background-work", nodeId, sessionId];
+  // A short Turn can start and finish between consecutive active-Turn snapshots.
+  const queryKey = ["talos", scope, "background-work", nodeId, agentId, sessionId, lastCompletedEventSeq];
   const activity = async (action: AppProtocol.SessionActivityAction) =>
     (await getTalosClient({ nodeId, sessionId })).sessions.activity({ sessionId, action });
-  const work = useQuery({
-    queryKey, retry: false, refetchOnWindowFocus: false,
-    queryFn: async () => {
-      const result = await activity({ type: "backgroundWork" });
-      if (result.type !== "backgroundWork") throw new Error(t("loadFailed"));
-      return result.items;
-    },
-  });
   const stop = useMutation({
     mutationFn: async ({ kind, id }: Pick<AppProtocol.AgentWorkItem, "kind" | "id">) => {
       const result = await activity({ type: "cancelWork", kind, id });
@@ -33,6 +32,19 @@ export function AgentSessionActivity({ sessionId, nodeId }: { sessionId: string;
     onSuccess: updated => {
       cache.setQueryData<AppProtocol.AgentWorkItem[]>(queryKey, items =>
         items?.map(item => item.kind === updated.kind && item.id === updated.id ? updated : item));
+      // A native cancellation can be acknowledged before its final status is known.
+      if (updated.status == null) return cache.invalidateQueries({ queryKey });
+    },
+  });
+  const work = useQuery({
+    queryKey, enabled: showWork, retry: false, refetchOnWindowFocus: false,
+    refetchInterval: query => !stop.isPending && !query.state.error &&
+      query.state.data?.some(item => item.status === "running" || item.status === "queued")
+      ? 2_000 : false,
+    queryFn: async () => {
+      const result = await activity({ type: "backgroundWork" });
+      if (result.type !== "backgroundWork") throw new Error(t("loadFailed"));
+      return result.items;
     },
   });
   const account = useMutation({
@@ -51,8 +63,9 @@ export function AgentSessionActivity({ sessionId, nodeId }: { sessionId: string;
     },
   });
 
+  if (!catalog) return null;
   return <>
-    <div className="space-y-2 text-xs">
+    {showWork && <div className="space-y-2 text-xs">
       <div className="flex items-center justify-between text-[11px] text-muted">
         <span>{t("backgroundWork")}</span>
         <button type="button" aria-label={t("refreshWork")} disabled={work.isFetching || stop.isPending}
@@ -80,8 +93,8 @@ export function AgentSessionActivity({ sessionId, nodeId }: { sessionId: string;
         </details>}
       </div>)}
       {stop.error && <p role="alert" className="text-danger">{userVisibleErrorMessage(stop.error, t("stopFailed"))}</p>}
-    </div>
-    <details className="border-t border-divider pt-4 text-xs" onToggle={event => {
+    </div>}
+    {capabilities?.accountStatus !== false && <details className="border-t border-divider pt-4 text-xs" onToggle={event => {
       if (event.currentTarget.open && !account.isPending) account.mutate();
     }}>
       <summary className="cursor-pointer text-muted">{t("accountUsage")}</summary>
@@ -101,8 +114,8 @@ export function AgentSessionActivity({ sessionId, nodeId }: { sessionId: string;
           </p>)}
         </div>)}
       </div>
-    </details>
-    <details className="border-t border-divider pt-4 text-xs" onToggle={event => {
+    </details>}
+    {capabilities?.nativeHistory !== false && <details className="border-t border-divider pt-4 text-xs" onToggle={event => {
       if (event.currentTarget.open && !history.isPending) history.mutate();
     }}>
       <summary className="cursor-pointer text-muted">{t("nativeHistory")}</summary>
@@ -115,6 +128,6 @@ export function AgentSessionActivity({ sessionId, nodeId }: { sessionId: string;
           <MarkdownRenderer text={message.text} className="markdown-body prose prose-sm max-w-none break-words text-xs" />
         </div>)}
       </div>
-    </details>
+    </details>}
   </>;
 }

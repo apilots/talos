@@ -52,7 +52,11 @@ export function UserActionPanel({
       content = (
         <section className="mt-3 border-l-2 border-warning/55 pl-4" data-user-action="external-permission">
           <p className="text-sm font-semibold text-ink">{params.title}</p>
-          {params.description ? <p className="mt-1 text-sm text-muted">{params.description}</p> : null}
+          {params.description ? (
+            <p className="mt-1 max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-sm text-muted">
+              {params.description}
+            </p>
+          ) : null}
           {params.subject?.type === "command" ? (
             <div className="mt-3 overflow-x-auto rounded-[var(--radius-control)] bg-surface/90 px-3 py-2 font-mono text-[12px]">
               <div className="text-muted">{params.subject.cwd}</div>

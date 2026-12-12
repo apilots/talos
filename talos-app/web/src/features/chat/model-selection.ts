@@ -20,7 +20,9 @@ export function agentModelSelection(catalog?: ModelListResponse, saved?: ModelSe
   const fallback = catalog?.defaultModelSelection;
   if (!fallback) return saved?.agentOptions ? saved : undefined;
   if (!fallback.agentOptions) return undefined;
-  return saved?.agentOptions && saved.modelRef.provider === fallback.modelRef.provider ? saved : fallback;
+  if (!saved?.agentOptions || saved.modelRef.provider !== fallback.modelRef.provider) return fallback;
+  if (!saved.modelRef.id && fallback.modelRef.id) return { ...saved, modelRef: fallback.modelRef };
+  return saved;
 }
 
 export function agentModelName({ options, selection }: Pick<AgentModelControls, "options" | "selection">) {

@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { AgentDetails } from "./AgentDetails";
 
 const api = vi.hoisted(() => ({
+  models: { list: () => ({ agentCapabilities: { backgroundWork: true, accountStatus: false, nativeHistory: true, dynamicInput: true } }) },
   sessions: {
-    get: () => ({ session: { id: "s1", title: "Review", nodeId: "local", agentId: "reviewer" } }),
+    get: ({ sessionId }: { sessionId: string }) => ({ session: { id: sessionId, title: "Review", nodeId: "local", agentId: "reviewer" } }),
     activity: vi.fn(),
     activeTurn: vi.fn(),
     cancel: vi.fn(),
@@ -61,6 +62,16 @@ it("previews the selected Agent memory without editing controls", async () => {
   } finally { view.unmount(); cache.clear(); }
 });
 
+function nativeDetails(cache: QueryClient, sessionId = "s1", active = true) {
+  return <QueryClientProvider client={cache}>
+    <AgentDetails active={active} computer={{ displayName: "Local", available: true }} agent={{
+      agentRef: { agentId: "reviewer", nodeId: "local" }, conversationSessionId: sessionId,
+      name: "Reviewer", providerKind: "codex", enabled: true, available: true,
+      definitionRevision: 1, system: false, activity: null, metadata: null,
+    }} />
+  </QueryClientProvider>;
+}
+
 it("shows native output, cancels only the selected work kind and reads history on demand", async () => {
   api.sessions.activeTurn.mockResolvedValue({ activeTurn: null });
   const terminal = {
@@ -72,13 +83,7 @@ it("shows native output, cancels only the selected work kind and reads history o
   ] }).mockResolvedValueOnce({ type: "cancelWork", item: { ...terminal, status: "cancelled", cancellable: false } })
     .mockResolvedValueOnce({ type: "nativeHistory", messages: [{ id: "m1", role: "assistant", text: "Provider-only message" }] });
   const cache = new QueryClient();
-  const view = render(<QueryClientProvider client={cache}>
-    <AgentDetails active computer={{ displayName: "Local", available: true }} agent={{
-      agentRef: { agentId: "reviewer", nodeId: "local" }, conversationSessionId: "s1",
-      name: "Reviewer", providerKind: "codex", enabled: true, available: true,
-      definitionRevision: 1, system: false, activity: null, metadata: null,
-    }} />
-  </QueryClientProvider>);
+  const view = render(nativeDetails(cache));
   try {
     fireEvent.click(await screen.findByText("Output"));
     expect(screen.getByText("Built one package")).toBeTruthy();
@@ -93,4 +98,77 @@ it("shows native output, cancels only the selected work kind and reads history o
     expect(api.sessions.activity).toHaveBeenCalledTimes(3);
     expect(api.sessions.activity).toHaveBeenLastCalledWith({ sessionId: "s1", action: { type: "nativeHistory" } });
   } finally { view.unmount(); cache.clear(); }
+});
+
+it("discovers work after a Turn, follows live output and stops refreshing once cancellation settles", async () => {
+  vi.useFakeTimers();
+  const cache = new QueryClient();
+  const terminal = {
+    id: "t1", kind: "terminal", title: "Build", status: "running", cancellable: true, output: [],
+  };
+  const output = [{ type: "bash_output", stdout: "Building package", stderr: "", status: "running" }];
+  let completed = 0;
+  api.sessions.activeTurn.mockImplementation(() => ({ activeTurn: null, lastCompletedEventSeq: completed }));
+  api.sessions.activity.mockReset()
+    .mockResolvedValueOnce({ type: "backgroundWork", items: [] })
+    .mockResolvedValueOnce({ type: "backgroundWork", items: [terminal] })
+    .mockResolvedValueOnce({ type: "backgroundWork", items: [{ ...terminal, output }] })
+    .mockResolvedValueOnce({ type: "cancelWork", item: { ...terminal, output, cancellable: false } })
+    .mockResolvedValueOnce({ type: "backgroundWork", items: [{ ...terminal, status: "cancelled", cancellable: false }] });
+  const view = render(nativeDetails(cache));
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  try {
+    await advance(10);
+    await advance(8_000);
+    expect(api.sessions.activity).toHaveBeenCalledTimes(1);
+    completed = 31;
+    await advance(4_000);
+    expect(screen.getByText("Build")).toBeTruthy();
+    await advance(2_000);
+    fireEvent.click(screen.getByText("Output"));
+    expect(screen.getByText("Building package")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await advance(2_010);
+    expect(screen.getByText("Terminal · Cancelled")).toBeTruthy();
+    await advance(8_000);
+    expect(api.sessions.activity).toHaveBeenCalledTimes(5);
+  } finally {
+    view.unmount();
+    cache.clear();
+    vi.useRealTimers();
+  }
+});
+
+it("pauses failed task reads and never refreshes a hidden or previous Session", async () => {
+  vi.useFakeTimers();
+  const cache = new QueryClient();
+  const task = { id: "shared", kind: "tool", title: "First job", status: "queued", cancellable: true, output: [] };
+  api.sessions.activeTurn.mockResolvedValue({ activeTurn: null, lastCompletedEventSeq: 1 });
+  api.sessions.activity.mockReset()
+    .mockResolvedValueOnce({ type: "backgroundWork", items: [task] })
+    .mockRejectedValueOnce(new Error("Worker offline"))
+    .mockResolvedValueOnce({ type: "backgroundWork", items: [{ ...task, title: "Next job" }] });
+  const view = render(nativeDetails(cache));
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  try {
+    await advance(10);
+    await advance(2_010);
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Stop" }).disabled).toBe(true);
+    await advance(6_000);
+    expect(api.sessions.activity).toHaveBeenCalledTimes(2);
+    view.rerender(nativeDetails(cache, "s2"));
+    await advance(10);
+    expect(screen.getByText("Next job")).toBeTruthy();
+    expect(screen.queryByText("First job")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(api.sessions.activity).toHaveBeenLastCalledWith({ sessionId: "s2", action: { type: "backgroundWork" } });
+    view.rerender(nativeDetails(cache, "s2", false));
+    await advance(6_000);
+    expect(api.sessions.activity).toHaveBeenCalledTimes(3);
+  } finally {
+    view.unmount();
+    cache.clear();
+    vi.useRealTimers();
+  }
 });
