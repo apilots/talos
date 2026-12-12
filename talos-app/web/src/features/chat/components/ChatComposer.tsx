@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 
 import { cn } from "@/shared/lib/cn";
 import { Panel } from "@/shared/ui/Panel";
-import { reasoningLevelForEffort } from "../model-selection";
+import { canResetAgentModel, reasoningLevelForEffort } from "../model-selection";
 import { ComposerAttachmentTray } from "./ComposerAttachmentTray";
 import { ComposerAttachments } from "./ComposerAttachments";
 import { ComposerCompactContext } from "./ComposerCompactContext";
@@ -78,7 +78,7 @@ export function ChatComposer({
   });
   const commandIds = useMemo(
     () => [...availableComposerCommands({
-      hasModels: !isBusy && (agentControls ? agentControls.options.length > 0 : models.length > 0 && Boolean(onModelChange)),
+      hasModels: !isBusy && (agentControls ? agentControls.options.length > 0 || canResetAgentModel(agentControls) : models.length > 0 && Boolean(onModelChange)),
       hasSessionCommands: Boolean(onCommand) && !isBusy,
     }), ...((automationCommands ?? automation?.commands)?.map((entry) => entry.mode) ?? [])],
     [isBusy, agentControls, models.length, onCommand, onModelChange, automation?.commands, automationCommands],

@@ -94,7 +94,9 @@ export function useSessionQuery(sessionId: string, enabled = true, { includeAgen
   const connectionKey = useConnectionKey();
   const computerId = sessionRouteComputer(sessionId);
   return useQuery({
-    queryKey: chatKeys.session(connectionKey, sessionId, computerId, includeAgentIdentity),
+    queryKey: includeAgentIdentity
+      ? chatKeys.conversation(connectionKey, sessionId)
+      : chatKeys.session(connectionKey, sessionId, computerId),
     queryFn: () => getSession(sessionId, computerId, { includeAgentIdentity }),
     select: detail => detail.session,
     enabled: Boolean(sessionId) && enabled,
@@ -166,7 +168,7 @@ export function useUpdateProjectNameMutation() {
 export function useUpdateSessionModelMutation(sessionId: string) {
   const connectionKey = useConnectionKey();
   const queryClient = useQueryClient();
-  const sessionKey = chatKeys.session(connectionKey, sessionId);
+  const sessionKey = chatKeys.conversation(connectionKey, sessionId);
   const mutationKey = ["session-model", connectionKey, sessionId] as const;
   return useMutation({
     mutationKey,
@@ -210,8 +212,8 @@ export function useUpdateSessionPermissionModeMutation(sessionId: string) {
     mutationFn: (mode: UserPermissionMode) => updateSessionPermissionMode(sessionId, mode),
     onSuccess: (session) => {
       queryClient.setQueryData<SessionDetail>(
-        chatKeys.session(connectionKey, sessionId),
-        current => current && { ...current, session },
+        chatKeys.conversation(connectionKey, sessionId),
+        current => current && { ...current, session: { ...current.session, ...session } },
       );
     },
   });
@@ -270,8 +272,8 @@ export function useSessionActions(sessionId: string, onHistoryCleared?: () => vo
   const queryClient = useQueryClient();
   const applySessionResult = async (session: SessionInfo) => {
     queryClient.setQueryData<SessionDetail>(
-      chatKeys.session(connectionKey, sessionId),
-      current => current && { ...current, session },
+      chatKeys.conversation(connectionKey, sessionId),
+      current => current && { ...current, session: { ...current.session, ...session } },
     );
     await invalidateSessionsQueries(queryClient);
   };

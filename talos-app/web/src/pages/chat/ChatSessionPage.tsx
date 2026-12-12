@@ -59,7 +59,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
     setView(next);
   };
   const navigate = useNavigate();
-  const sessionQuery = useSessionQuery(sessionId);
+  const sessionQuery = useSessionQuery(sessionId, true, { includeAgentIdentity: true });
   const session = sessionQuery.data;
   const missingSession = !session && sessionQuery.error instanceof TalosApiError &&
     sessionQuery.error.code === AppProtocol.ErrorCode.ResourceNotFound;
@@ -89,7 +89,10 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
     if (isTaloSession || agentRef) return;
     if (session?.nodeId) selectComputer(scope, session.nodeId);
   }, [isTaloSession, session?.nodeId, sessionId, scope, selectComputer, agentRef]);
-  const { data: modelCatalog, refetch: refreshModels } = useModelsQuery(agentRef?.nodeId ?? nodeId ?? "", agentRef?.agentId ?? session?.agentId ?? undefined);
+  const { data: modelCatalog, refetch: refreshModels } = useModelsQuery(
+    agentRef?.nodeId ?? session?.nodeId ?? reservedTalo?.nodeId ?? "",
+    agentRef?.agentId ?? session?.agentId ?? undefined,
+  );
   const computerOffline = computer?.status !== "disabled" &&
     (computerError ? isServiceUnavailable(computerError) : computer?.available === false);
   const stageOfflineAttachments = Boolean(!canSend && isDesktopRuntime() && session?.sessionKind === "standard" &&
@@ -104,7 +107,9 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
     ...sessionMessageSendPolicyOptions(scope, nodeId),
     enabled: Boolean(nodeId && ready),
   });
-  const chat = useChatSession(sessionId, session?.messageCount, workerPhase, sendPolicy, modelCatalog?.agentCapabilities?.dynamicInput);
+  const native = Boolean(session?.modelSelection.agentOptions || modelCatalog?.defaultModelSelection.agentOptions);
+  const dynamicInput = modelCatalog?.agentCapabilities?.dynamicInput ?? (Boolean(session) && !native);
+  const chat = useChatSession(sessionId, session?.messageCount, workerPhase, sendPolicy, dynamicInput);
   const streamingSession = useRef<string | null>(null);
   useEffect(() => {
     // Some Agents publish model choices only after their first prompt.

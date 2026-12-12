@@ -2,7 +2,7 @@ import { Check, ChevronRight, ChevronDown, ChevronLeft } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { AgentModelControls, ComposerModelOption } from "../../model-selection";
+import { canResetAgentModel, type AgentModelControls, type ComposerModelOption } from "../../model-selection";
 import styles from "./ModelPicker.module.css";
 
 export interface ModelPickerProvider { id: string; name: string; custom: boolean }
@@ -40,12 +40,13 @@ export function ModelPickerProviderList({ providers, selectedProvider, onBack, o
   return <><ListHeader onBack={onBack} title={t("modelPicker.chooseProvider")} /><div className={styles.listContent} ref={listRef}>{providers.map((provider, index) => <div key={provider.id}>{provider.custom && !providers[index - 1]?.custom && <div className={styles.optionGroup}>{t("modelPicker.custom")}</div>}<Option name={provider.name} onClick={() => onSelect(provider)} selected={selectedProvider === provider.id} /></div>)}</div></>;
 }
 
-export function AgentOptionList({ options, selection, onChange, optionId, onBrowse, onBack }: AgentModelControls & {
+export function AgentOptionList({ optionId, onBrowse, onBack, ...controls }: AgentModelControls & {
   optionId?: string;
   onBrowse: (id: string) => void;
   onBack: () => void;
 }) {
   const { t } = useTranslation("chat");
+  const { selection, options, onChange, defaultSelection } = controls;
   if (!selection) return null;
 
   type OptionInfo = AgentModelControls["options"][number];
@@ -85,5 +86,11 @@ export function AgentOptionList({ options, selection, onChange, optionId, onBrow
       <span>{option.name}</span><span className="text-right text-muted">{label}</span>
       {!toggle && <ChevronRight aria-hidden size={13} />}
     </button>;
-  })}</div>;
+  })}
+    {defaultSelection && canResetAgentModel(controls) && (
+      <button type="button" className={styles.option} onClick={() => onChange(defaultSelection)}>
+        {t("agents:useProviderDefault")}
+      </button>
+    )}
+  </div>;
 }

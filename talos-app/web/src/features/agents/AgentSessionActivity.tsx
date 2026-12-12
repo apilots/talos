@@ -94,7 +94,7 @@ export function AgentSessionActivity({ sessionId, nodeId, agentId, lastCompleted
       </div>)}
       {stop.error && <p role="alert" className="text-danger">{userVisibleErrorMessage(stop.error, t("stopFailed"))}</p>}
     </div>}
-    {capabilities?.accountStatus !== false && <details className="border-t border-divider pt-4 text-xs" onToggle={event => {
+    {capabilities?.accountStatus === true && <details className="border-t border-divider pt-4 text-xs" onToggle={event => {
       if (event.currentTarget.open && !account.isPending) account.mutate();
     }}>
       <summary className="cursor-pointer text-muted">{t("accountUsage")}</summary>
@@ -115,7 +115,7 @@ export function AgentSessionActivity({ sessionId, nodeId, agentId, lastCompleted
         </div>)}
       </div>
     </details>}
-    {capabilities?.nativeHistory !== false && <details className="border-t border-divider pt-4 text-xs" onToggle={event => {
+    {capabilities?.nativeHistory === true && <details className="border-t border-divider pt-4 text-xs" onToggle={event => {
       if (event.currentTarget.open && !history.isPending) history.mutate();
     }}>
       <summary className="cursor-pointer text-muted">{t("nativeHistory")}</summary>

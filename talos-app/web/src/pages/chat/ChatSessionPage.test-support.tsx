@@ -121,9 +121,9 @@ export async function createChatFeatureMock(
       ],
       setActiveProjectId: vi.fn(),
     }),
-    useSessionQuery: (sessionId: string, enabled?: boolean) => {
+    useSessionQuery: (sessionId: string, enabled?: boolean, options?: { includeAgentIdentity?: boolean }) => {
       mocks.sessionQueryEnabled = enabled;
-      if (mocks.realSessionQuery) return actual.useSessionQuery(sessionId, enabled);
+      if (mocks.realSessionQuery) return actual.useSessionQuery(sessionId, enabled, options);
       return { data: mocks.session, error: mocks.sessionError };
     },
     useUpdateSessionModelMutation: () => ({ mutate: mocks.mutateModel }),

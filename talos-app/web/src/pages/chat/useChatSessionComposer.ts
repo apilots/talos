@@ -151,6 +151,7 @@ export function useChatSessionComposer({
     models: composerModels,
     agentControls: nativeSelection ? {
       selection: nativeSelection,
+      defaultSelection: modelCatalog?.defaultModelSelection,
       options: agentOptions,
       onChange: next => {
         if (sessionCommands.compactionStage) return;

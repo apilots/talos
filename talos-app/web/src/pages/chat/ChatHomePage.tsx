@@ -238,14 +238,9 @@ export function ChatHomeForm({
 
   function handlePermissionModeChange(mode: UserPermissionMode) {
     if (mode === permissionMode) return;
-    if (
-      mode === "fullAccess" &&
-      permissionMode !== "fullAccess" &&
-      !window.confirm(t("chat:fullAccessConfirmation"))
-    ) {
-      return;
-    }
-    editSubmission(); setPermissionMode(mode);
+    if (mode === "fullAccess" && !window.confirm(t("chat:fullAccessConfirmation"))) return;
+    editSubmission();
+    setPermissionMode(mode);
   }
 
   return (
@@ -274,6 +269,7 @@ export function ChatHomeForm({
           models={modelPickerOptions(models)}
           agentControls={nativeSelection ? {
             selection: nativeSelection,
+            defaultSelection: modelCatalog?.defaultModelSelection,
             options: modelCatalog?.agentOptions ?? [],
             onChange: next => { editSubmission(); setDraftSelection(next); },
           } : undefined}

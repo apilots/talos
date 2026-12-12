@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ReasoningLevel } from "@/shared/types/ui";
-import { agentModelName, type AgentModelControls, type ComposerModelOption } from "../model-selection";
+import { agentModelName, canResetAgentModel, type AgentModelControls, type ComposerModelOption } from "../model-selection";
 import { ModelPickerOverview } from "./model-picker/ModelPickerOverview";
 import { AgentOptionList, ModelPickerModelList, ModelPickerProviderList, type ModelPickerProvider } from "./model-picker/ModelPickerLists";
 import styles from "./model-picker/ModelPicker.module.css";
@@ -56,7 +56,7 @@ export function ComposerModelPicker({ disabled, models, agentControls, selectedM
 
   return (
     <Popover.Root onOpenChange={(next) => { setOpen(next); setView("overview"); }} open={open}>
-      <Popover.Trigger asChild><button aria-label={triggerLabel} className={styles.trigger} disabled={disabled || (agentControls ? !agentControls.options.length : !models.length)} ref={modelTriggerRef} title={agentControls ? modelName : `${providerName(activeModel?.provider)} · ${modelName}${fastPreview ? ` · ${t("modelPicker.fastIndependent")}` : ""}`} type="button">
+      <Popover.Trigger asChild><button aria-label={triggerLabel} className={styles.trigger} disabled={disabled || (agentControls ? !agentControls.options.length && !canResetAgentModel(agentControls) : !models.length)} ref={modelTriggerRef} title={agentControls ? modelName : `${providerName(activeModel?.provider)} · ${modelName}${fastPreview ? ` · ${t("modelPicker.fastIndependent")}` : ""}`} type="button">
         {!agentControls && fastPreview && <Zap aria-hidden className={styles.triggerFast} fill="currentColor" size={12} strokeWidth={1} />}<span className={styles.triggerName}>{modelName}</span>{!agentControls && <span className={styles.triggerEffort}>· {effortLabel}</span>}<ChevronDown aria-hidden size={11} />
       </button></Popover.Trigger>
       <Popover.Portal><Popover.Content align="end" aria-label={t("modelPicker.dialog")} className={styles.picker} collisionPadding={12} data-view={agentControls ? "options" : view}

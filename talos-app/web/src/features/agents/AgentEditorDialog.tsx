@@ -108,7 +108,7 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
       <div className="agent-model-field"><span>{t("model")}</span>
         <ComposerModelPicker models={modelPickerOptions(catalog.data?.models)} selectedModel={model ? modelRefKey(model) : undefined}
           reasoningLevel={effort} disabled={!providerAvailable || (!kernel && !nativeSelection)}
-          agentControls={kernel ? undefined : { options: catalog.data?.agentOptions ?? [], selection: nativeSelection, onChange: setDraftSelection }}
+          agentControls={kernel ? undefined : { options: catalog.data?.agentOptions ?? [], selection: nativeSelection, defaultSelection: catalog.data?.defaultModelSelection, onChange: setDraftSelection }}
           onModelChange={key => setDraftSelection(modelSelectionForRef(catalog.data?.models, modelRefForKey(key)))}
           onReasoningLevelChange={level => setDraftSelection(modelSelectionForRef(catalog.data?.models, model, level))} />
       </div>

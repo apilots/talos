@@ -13,7 +13,13 @@ export type SupportedAttachmentKind = "image" | "file";
 export interface AgentModelControls {
   options: NonNullable<ModelListResponse["agentOptions"]>;
   selection?: ModelSelection;
+  defaultSelection?: ModelSelection;
   onChange: (selection: ModelSelection) => void;
+}
+
+export function canResetAgentModel({ selection, defaultSelection }: AgentModelControls) {
+  return Boolean(selection && defaultSelection?.agentOptions &&
+    (selection.modelRef.id !== defaultSelection.modelRef.id || Object.keys(selection.agentOptions ?? {}).length));
 }
 
 export function agentModelSelection(catalog?: ModelListResponse, saved?: ModelSelection) {
