@@ -265,7 +265,7 @@ impl Peer {
                         "This Agent cannot reload the bound Session",
                     ));
                 }
-                let (config, _) = self.load(routes, cwd, id, false).await?;
+                let config = self.load(routes, cwd, id, drop).await?;
                 (id.to_owned(), config)
             }
         };
@@ -305,29 +305,15 @@ impl Peer {
         Ok(id)
     }
 
-    pub(crate) async fn history(
-        &self,
-        routes: &Routes,
-        cwd: &Path,
-        id: &str,
-    ) -> AgentResult<Vec<schema::SessionUpdate>> {
-        let (_, updates) = self.load(routes, cwd, id, true).await?;
-        self.close(id).await.map_err(sdk_error)?;
-        Ok(updates)
-    }
-
     // In V1 the session/load response terminates replay. Drain it while
     // waiting, because a transcript can exceed the bounded live queue.
-    async fn load(
+    pub(crate) async fn load(
         &self,
         routes: &Routes,
         cwd: &Path,
         id: &str,
-        collect: bool,
-    ) -> AgentResult<(
-        Option<Vec<api::SessionConfigOption>>,
-        Vec<schema::SessionUpdate>,
-    )> {
+        observe: impl FnMut(schema::SessionUpdate),
+    ) -> AgentResult<Option<Vec<api::SessionConfigOption>>> {
         let (incoming, _, _route) =
             register(routes, &id.to_owned().into(), vec![], ProtocolVersion::V1)
                 .map_err(sdk_error)?;
@@ -335,19 +321,18 @@ impl Peer {
             .connection
             .send_request(api::LoadSessionRequest::new(id.to_owned(), cwd.to_owned()))
             .block_task();
-        let mut updates = Vec::new();
-        let response = connection::drain_replay(incoming, response, |update| {
-            if collect {
-                updates.push(update);
-            }
-        })
-        .await
-        .map_err(sdk_error)?;
-        Ok((response.config_options, updates))
+        let response = connection::drain_replay(incoming, response, observe)
+            .await
+            .map_err(sdk_error)?;
+        Ok(response.config_options)
     }
 
-    async fn close(&self, id: &str) -> Result<(), Error> {
-        if self.capabilities.session_capabilities.close.is_some() {
+    pub(crate) fn can_close(&self) -> bool {
+        self.capabilities.session_capabilities.close.is_some()
+    }
+
+    pub(crate) async fn close(&self, id: &str) -> Result<(), Error> {
+        if self.can_close() {
             self.connection
                 .send_request(api::CloseSessionRequest::new(id.to_owned()))
                 .block_task()

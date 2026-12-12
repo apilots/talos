@@ -703,6 +703,31 @@ async fn native_replay_and_exact_fork_preserve_the_canonical_journal() {
 }
 
 #[tokio::test]
+async fn oversized_native_preview_closes_replay_but_preserves_exact_fork() {
+    let fixture = Fixture::new().await;
+    let harness = fixture.harness.as_ref();
+    let params = fixture.params("session-1", "source", "large-history");
+    finished(invoke(harness, params).await.1);
+    let preview = harness
+        .session_activity(
+            fixture.session.clone(),
+            talos_types::SessionActivityAction::NativeHistory,
+        )
+        .await;
+    assert!(preview.is_err_and(|error| error.is_code(ErrorCode::InvalidRequest)));
+    assert_eq!(fixture.methods().last().unwrap(), "session/close");
+    harness
+        .fork_session_history(agent_protocol::AgentSessionForkParams {
+            source: fixture.session.clone(),
+            target: fixture.params("forked", "next", "fast").context.session,
+            at_turn_id: "source".into(),
+        })
+        .await
+        .unwrap();
+    harness.shutdown(Duration::from_secs(5)).await.unwrap();
+}
+
+#[tokio::test]
 async fn session_background_output_and_cancellation_survive_turn_settlement() {
     use talos_types::{
         AgentWorkKind, SessionActivityAction as Action, SessionActivityResponse as Response,
@@ -1049,7 +1074,7 @@ async fn inline_tool_files_use_saved_library_ids_without_persisting_native_bytes
 
 #[tokio::test]
 async fn failed_file_import_cannot_settle_or_write_into_the_next_v1_turn() {
-    check_failed_file_import(Fixture::with_fixture("agy.py").await).await;
+    check_failed_file_import(Fixture::with_fixture("agy.py").await, /* v1 */ true).await;
 }
 
 #[tokio::test]
@@ -1065,10 +1090,10 @@ async fn failed_file_import_cannot_settle_or_write_into_the_next_v2_turn() {
         matches!(settlement, AgentRunSettlement::Finished { result: Err(error), .. }
         if error.is_code(ErrorCode::InvalidRequest))
     );
-    check_failed_file_import(fixture).await;
+    check_failed_file_import(fixture, /* v1 */ false).await;
 }
 
-async fn check_failed_file_import(fixture: Fixture) {
+async fn check_failed_file_import(fixture: Fixture, v1: bool) {
     let harness = fixture.harness.as_ref();
     for (turn, code) in [
         ("bad-mime", ErrorCode::UnsupportedMediaType),
@@ -1080,12 +1105,30 @@ async fn check_failed_file_import(fixture: Fixture) {
         };
         assert!(result.unwrap_err().is_code(code));
     }
+    let close = async || {
+        let state = fixture
+            .journal
+            .execution_state(&fixture.session)
+            .await
+            .unwrap()
+            .unwrap();
+        harness
+            .close_session(fixture.session.clone(), state.history_cursor)
+            .await
+    };
+    if v1 {
+        // No native close support. Dropping the route would lose the prompt barrier.
+        assert!(close().await.unwrap_err().is_code(ErrorCode::Conflict));
+    }
     // A round trip on a different Session orders the late updates and native completion.
     finished(
         invoke(harness, fixture.params("session-2", "barrier", "release"))
             .await
             .1,
     );
+    if v1 {
+        close().await.unwrap();
+    }
     finished(
         invoke(harness, fixture.params("session-1", "next", "next"))
             .await

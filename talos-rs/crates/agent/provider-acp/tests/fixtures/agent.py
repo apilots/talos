@@ -136,6 +136,9 @@ for line in sys.stdin:
         if replay_from is not None:
             assert replay_from == {"type": "start"}, request
             for message_id, value in history:
+                if value == "large-history":
+                    for _ in range(8):
+                        text(session_id, "earlier-message", "x" * (256 * 1024))
                 text(session_id, message_id, value, snapshot=True)
                 if message_id.startswith("output-"):
                     update(session_id, {"sessionUpdate": "cursor_update", "cursorId": "after-" + message_id,

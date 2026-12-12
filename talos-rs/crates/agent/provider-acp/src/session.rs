@@ -17,7 +17,7 @@ use talos_error::{ErrorCode, TalosError};
 use tokio::sync::Mutex;
 
 use crate::binding::Binding;
-use crate::connection::{Handle, Incoming, NativeSession, Session};
+use crate::connection::{Handle, Incoming, NativeSession, Peer, Session};
 use crate::interaction::Interaction;
 use crate::output::TurnOutput;
 use crate::{binding, configuration, input, ProviderInner};
@@ -464,6 +464,11 @@ impl AgentSession for AcpSession {
         let mut state = self.live.lock().await;
         LiveSession::discard_disconnected(&mut state);
         if let Some(live) = state.as_mut() {
+            // Without a native close barrier, the V1 prompt result still targets
+            // this Session ID. Keep its route until that result has been drained.
+            if matches!(&live.connection.peer, Peer::V1(peer) if !peer.can_close()) {
+                live.require_idle_prompt()?;
+            }
             let cancellation = control.cancellation();
             tokio::select! {
                 result = live.native.session.close() => { result.map_err(crate::sdk_error)?; },

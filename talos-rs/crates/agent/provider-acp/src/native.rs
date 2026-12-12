@@ -5,6 +5,7 @@ use std::path::Path;
 
 use agent_client_protocol::schema::MaybeUndefined;
 use agent_client_protocol::v2::schema::{self, ContentBlock, SessionUpdate};
+use agent_protocol::MAX_EXECUTION_PAGE_BYTES;
 use talos_agent::AgentResult;
 use talos_error::{ErrorCode, TalosError};
 use talos_types::NativeHistoryMessage;
@@ -26,11 +27,10 @@ pub(crate) async fn history(
     path: &Path,
 ) -> AgentResult<Vec<NativeHistoryMessage>> {
     let binding = bound(path)?;
-    let updates = handle.replay(&binding.session_id, &binding.cwd).await?;
-    Ok(messages(&updates))
-}
-
-fn messages(updates: &[SessionUpdate]) -> Vec<NativeHistoryMessage> {
+    // Reserve one tag and up to three length bytes for each field in the
+    // bounded activity response, including the enclosing history and messages.
+    const FIELD_OVERHEAD: usize = 4;
+    let mut bytes = FIELD_OVERHEAD;
     let mut messages: Vec<NativeHistoryMessage> = Vec::new();
     let mut anonymous_role = None;
     // ACP message IDs are unique only within a message type.
@@ -41,8 +41,12 @@ fn messages(updates: &[SessionUpdate]) -> Vec<NativeHistoryMessage> {
             content.value().map(Vec::as_slice).unwrap_or_default(),
         )
     }
-    for update in updates {
-        let (role, id, (replace, content)) = match update {
+    let project = |update: SessionUpdate| {
+        // Keep draining through the response and close even on overflow.
+        if bytes > MAX_EXECUTION_PAGE_BYTES {
+            return;
+        }
+        let (role, id, (replace, content)) = match &update {
             SessionUpdate::UserMessageChunk(c) => (
                 "user",
                 &c.message_id,
@@ -67,7 +71,7 @@ fn messages(updates: &[SessionUpdate]) -> Vec<NativeHistoryMessage> {
             SessionUpdate::AgentMessage(m) => ("assistant", &m.message_id, snapshot(&m.content)),
             SessionUpdate::AgentThought(m) => ("reasoning", &m.message_id, snapshot(&m.content)),
             SessionUpdate::SessionMessage(m) => ("session", &m.message_id, snapshot(&m.content)),
-            _ => continue,
+            _ => return,
         };
         // V1 chunks can omit their ID. Only join adjacent chunks of the
         // same role. A display ID is never used as a native fork cursor.
@@ -80,37 +84,58 @@ fn messages(updates: &[SessionUpdate]) -> Vec<NativeHistoryMessage> {
             }
         } else {
             anonymous_role = None;
-            *positions.entry((role, id)).or_insert(messages.len())
+            *positions
+                .entry((role, id.clone()))
+                .or_insert(messages.len())
         };
         if index == messages.len() {
+            let id = if id.0.is_empty() {
+                format!("anonymous-{index}")
+            } else {
+                id.to_string()
+            };
+            bytes += 4 * FIELD_OVERHEAD + id.len() + role.len();
+            if bytes > MAX_EXECUTION_PAGE_BYTES {
+                return;
+            }
             messages.push(NativeHistoryMessage {
-                id: if id.0.is_empty() {
-                    format!("anonymous-{index}")
-                } else {
-                    id.to_string()
-                },
+                id,
                 role: role.into(),
                 text: String::new(),
             });
         }
         let text = &mut messages[index].text;
         if replace {
-            text.clear();
+            bytes -= text.len();
+            *text = String::new();
         }
         for block in content {
-            if let Some(value) = crate::output::content_text(block) {
-                text.push_str(&value);
-            } else {
-                text.push_str(match block {
+            let value = crate::output::content_text(block).unwrap_or_else(|| {
+                match block {
                     ContentBlock::Image(_) => "[image]",
                     ContentBlock::Audio(_) => "[audio]",
                     ContentBlock::Resource(_) => "[embedded resource]",
                     _ => "[unsupported content]",
-                });
+                }
+                .into()
+            });
+            bytes += value.len();
+            if bytes > MAX_EXECUTION_PAGE_BYTES {
+                return;
             }
+            text.push_str(&value);
         }
+    };
+    handle
+        .replay(&binding.session_id, &binding.cwd, project)
+        .await?;
+    if bytes > MAX_EXECUTION_PAGE_BYTES {
+        return Err(TalosError::new(
+            ErrorCode::InvalidRequest,
+            "Native history exceeds the Session activity size limit.",
+        ));
     }
-    messages
+    Ok(messages)
 }
 
 /// Only an assistant message at the end of the Turn can be used as an After anchor.
@@ -159,14 +184,18 @@ impl TurnBoundary {
     }
 }
 
-fn fork_cursor(updates: Vec<SessionUpdate>, message: &str) -> Option<schema::CursorId> {
+async fn fork_cursor(
+    handle: &Handle,
+    binding: &Binding,
+    message: &str,
+) -> AgentResult<Option<schema::CursorId>> {
     let mut cursors = HashMap::new();
-    for update in updates {
+    let observe = |update| {
         let SessionUpdate::CursorUpdate(cursor) = update else {
-            continue;
+            return;
         };
         if cursor.cursor_id.0.is_empty() {
-            continue;
+            return;
         }
         if let Some(anchor) = cursor.anchor {
             if matches!(anchor, schema::CursorAnchor::AgentMessage(ref m)
@@ -185,10 +214,13 @@ fn fork_cursor(updates: Vec<SessionUpdate>, message: &str) -> Option<schema::Cur
                     .is_some_and(|c| c.fork.is_some());
             }
         }
-    }
-    cursors
+    };
+    handle
+        .replay(&binding.session_id, &binding.cwd, observe)
+        .await?;
+    Ok(cursors
         .into_iter()
-        .find_map(|(id, enabled)| enabled.then_some(id))
+        .find_map(|(id, enabled)| enabled.then_some(id)))
 }
 
 pub(crate) async fn fork(
@@ -215,8 +247,9 @@ pub(crate) async fn fork(
         )
     };
     let message = binding.turn_ends.get(at_turn_id).ok_or_else(unsupported)?;
-    let updates = handle.replay(&binding.session_id, &binding.cwd).await?;
-    let cursor = fork_cursor(updates, message).ok_or_else(unsupported)?;
+    let cursor = fork_cursor(handle, &binding, message)
+        .await?
+        .ok_or_else(unsupported)?;
     let id = handle
         .fork(&binding.session_id, &binding.cwd, cursor)
         .await?;

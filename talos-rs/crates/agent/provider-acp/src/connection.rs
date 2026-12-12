@@ -445,9 +445,11 @@ impl Handle {
         &self,
         id: &str,
         cwd: &Path,
-    ) -> AgentResult<Vec<schema::SessionUpdate>> {
+        mut observe: impl FnMut(schema::SessionUpdate),
+    ) -> AgentResult<()> {
         if let Peer::V1(peer) = &self.peer {
-            return peer.history(&self.routes, cwd, id).await;
+            peer.load(&self.routes, cwd, id, observe).await?;
+            return peer.close(id).await.map_err(crate::sdk_error);
         }
         let id = schema::SessionId::from(id.to_owned());
         let (incoming, _, _route) =
@@ -459,13 +461,12 @@ impl Handle {
             .resume_session_from(request)
             .start_session()
             .block_task();
-        let mut updates = Vec::new();
         let mut complete = false;
         let setup = drain_replay(incoming, response, |update| {
             if matches!(update, schema::SessionUpdate::ReplayComplete(_)) {
                 complete = true;
             } else if !complete {
-                updates.push(update);
+                observe(update);
             }
         })
         .await
@@ -482,7 +483,7 @@ impl Handle {
                 "Incomplete native Session replay",
             ));
         }
-        Ok(updates)
+        Ok(())
     }
 
     pub(crate) async fn resume(&self, id: &str, cwd: &Path) -> AgentResult<NativeSession> {
