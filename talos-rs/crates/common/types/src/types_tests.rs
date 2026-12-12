@@ -370,23 +370,6 @@ fn test_session_override_policy_accepts_model_selection() {
 }
 
 #[test]
-fn test_session_override_policy_builds_model_selection_conf() {
-    let selection = ModelSelection {
-        agent_options: None,
-        model_ref: ModelRef {
-            provider: "openai".to_string(),
-            id: "gpt-4o".to_string(),
-        },
-        reasoning_effort: Some(ReasoningEffort::High),
-    };
-    let conf = SessionConfigOverridePolicy::single_model_selection_conf(&selection);
-    let extracted = SessionConfigOverridePolicy::extract_model_selection(&conf)
-        .expect("conf extraction should succeed");
-
-    assert_eq!(extracted, Some(selection));
-}
-
-#[test]
 fn test_model_selection_uses_configured_default_effort_when_created_from_model() {
     let model = model_info("openai", "gpt-5.5", "GPT-5.5", true);
     let selection = ModelSelection::from_model(

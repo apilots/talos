@@ -679,7 +679,7 @@ async fn spawn_supports_recursive_child_parent() {
     let requests = services.executor.recorded_turns(2).await;
     assert_eq!(requests.len(), 2);
     for request in requests.iter() {
-        assert_eq!(request.context.permission_mode, permission_mode);
+        assert_eq!(request.context.permission_mode, Some(permission_mode));
         assert_eq!(request.context.model_selection, inherited_model);
     }
 }

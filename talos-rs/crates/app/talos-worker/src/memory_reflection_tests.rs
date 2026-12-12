@@ -190,7 +190,7 @@ async fn disabled_reflection_does_not_call_the_model() {
             provider: "test".into(),
             id: "model".into(),
         }),
-        permission_mode: talos_types::UserPermissionMode::FullAccess,
+        permission_mode: Some(talos_types::UserPermissionMode::FullAccess),
     };
     let provider = Arc::new(ReflectionModel(std::sync::Mutex::new(Vec::new())));
     let mut config = talos_config::Config::default();
@@ -338,7 +338,7 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
             provider: "test".into(),
             id: "model".into(),
         }),
-        permission_mode: talos_types::UserPermissionMode::FullAccess,
+        permission_mode: Some(talos_types::UserPermissionMode::FullAccess),
     };
     let provider = Arc::new(ReflectionModel(std::sync::Mutex::new(Vec::new())));
     let mut config = talos_config::Config::default();

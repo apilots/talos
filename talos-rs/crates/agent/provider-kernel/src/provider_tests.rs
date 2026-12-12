@@ -452,8 +452,21 @@ fn kernel_provider_rejects_capabilities_the_adapter_cannot_execute() {
 fn effective_kernel_config_comes_from_the_current_agent_context() {
     let temp_dir = tempfile::tempdir().unwrap();
     let provider = provider(temp_dir.path());
-    let context = context(AgentTurnRef::new("session-1", "turn-1"), temp_dir.path());
-
+    let mut context = context(AgentTurnRef::new("session-1", "turn-1"), temp_dir.path());
+    let mut defaults = provider.base_kernel_config.read().unwrap().clone();
+    defaults.tools.sandbox_policy.user_permission_mode =
+        talos_config::ToolUserPermissionModeConfig::AskForApproval;
+    provider.reload_kernel_config(defaults);
+    context.permission_mode = None;
+    assert_eq!(
+        provider
+            .effective_kernel_config(&context)
+            .tools
+            .sandbox_policy
+            .user_permission_mode,
+        talos_config::ToolUserPermissionModeConfig::AskForApproval
+    );
+    context.permission_mode = Some(UserPermissionMode::FullAccess);
     let config = provider.effective_kernel_config(&context);
 
     assert_eq!(
@@ -549,7 +562,7 @@ fn context(identity: AgentTurnRef, workspace_root: &Path) -> AgentContext {
             provider: "test".to_string(),
             id: "model".to_string(),
         }),
-        permission_mode: UserPermissionMode::FullAccess,
+        permission_mode: Some(UserPermissionMode::FullAccess),
     }
 }
 

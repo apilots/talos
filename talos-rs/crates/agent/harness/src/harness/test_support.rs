@@ -447,7 +447,7 @@ pub fn context(identity: AgentTurnRef) -> AgentContext {
             provider: "test".to_string(),
             id: "model".to_string(),
         }),
-        permission_mode: UserPermissionMode::FullAccess,
+        permission_mode: Some(UserPermissionMode::FullAccess),
     }
 }
 

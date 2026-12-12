@@ -140,7 +140,7 @@ impl KernelAgentProvider {
     /// Snapshot the already-bound ports for this Session invocation. The Worker
     /// resolver owns routing and reports failures; this Provider retains its
     /// original ports when no binding is configured and creates no transport.
-    pub fn resources_for(&self, context: &AgentSessionContext) -> AgentResult<Self> {
+    pub(crate) fn resources_for(&self, context: &AgentSessionContext) -> AgentResult<Self> {
         let mut provider = self.clone();
         if let Some(resources) = self
             .resource_resolver
@@ -174,17 +174,22 @@ impl KernelAgentProvider {
             .expect("Kernel config lock poisoned") = normalize_kernel_config(config);
     }
 
-    fn build_session(&self, context: AgentSessionContext) -> AgentResult<KernelAgentSession> {
-        self.validate_agent_id(&context.agent_id)?;
-        let transcript = Arc::new(KernelTranscriptStore::new(
-            self.session_artifact_store.clone(),
-            context.workspace.root.clone(),
-        ));
-        let prompt_context = Arc::new(KernelSessionPromptContextSource::new(
+    pub(crate) fn prompt_context(
+        &self,
+        context: &AgentSessionContext,
+    ) -> KernelSessionPromptContextSource {
+        KernelSessionPromptContextSource::new(
             self.session_history_reader.clone(),
             self.session_artifact_store.clone(),
             context.workspace.root.clone(),
             context.session_id.clone(),
+        )
+    }
+
+    pub(crate) fn build_kernel(&self, context: &AgentSessionContext) -> AgentKernel {
+        let transcript = Arc::new(KernelTranscriptStore::new(
+            self.session_artifact_store.clone(),
+            context.workspace.root.clone(),
         ));
         let (mut name, description) = context
             .definition
@@ -206,7 +211,7 @@ impl KernelAgentProvider {
                 name = current_name.clone();
             }
         }
-        let kernel = AgentKernel::new(AgentKernelDependencies {
+        AgentKernel::new(AgentKernelDependencies {
             agent_name: name,
             agent_description: description,
             llm_provider_router: self.llm_provider_router.clone(),
@@ -215,14 +220,8 @@ impl KernelAgentProvider {
             dream_memory_store: self.dream_memory_store.clone(),
             transcript,
             artifacts: self.session_artifact_store.clone(),
-            prompt_context: prompt_context.clone(),
+            prompt_context: Arc::new(self.prompt_context(context)),
             memory_progress: self.memory_progress_store.clone(),
-        });
-        Ok(KernelAgentSession {
-            provider: self.clone(),
-            context,
-            kernel,
-            prompt_context,
         })
     }
 
@@ -242,24 +241,25 @@ impl KernelAgentProvider {
             .read()
             .expect("Kernel config lock poisoned")
             .clone();
-        if let Some(definition) = &context.session.definition {
-            if definition.conversation_session_id.is_none() {}
-        }
         config.workspace_dir = context
             .session
             .workspace
             .root
             .to_string_lossy()
             .into_owned();
-        config.tools.sandbox_policy.user_permission_mode = match context.permission_mode {
-            talos_types::UserPermissionMode::AskForApproval => {
-                ToolUserPermissionModeConfig::AskForApproval
-            }
-            talos_types::UserPermissionMode::ApproveForMe => {
-                ToolUserPermissionModeConfig::ApproveForMe
-            }
-            talos_types::UserPermissionMode::FullAccess => ToolUserPermissionModeConfig::FullAccess,
-        };
+        if let Some(mode) = context.permission_mode {
+            config.tools.sandbox_policy.user_permission_mode = match mode {
+                talos_types::UserPermissionMode::AskForApproval => {
+                    ToolUserPermissionModeConfig::AskForApproval
+                }
+                talos_types::UserPermissionMode::ApproveForMe => {
+                    ToolUserPermissionModeConfig::ApproveForMe
+                }
+                talos_types::UserPermissionMode::FullAccess => {
+                    ToolUserPermissionModeConfig::FullAccess
+                }
+            };
+        }
         config
     }
 }
@@ -273,8 +273,6 @@ impl KernelAgentProvider {
 pub struct KernelAgentSession {
     pub(crate) provider: KernelAgentProvider,
     pub(crate) context: AgentSessionContext,
-    pub(crate) kernel: AgentKernel,
-    pub(crate) prompt_context: Arc<KernelSessionPromptContextSource>,
 }
 
 impl KernelAgentSession {
@@ -301,7 +299,11 @@ impl AgentProvider for KernelAgentProvider {
         context: AgentSessionContext,
         _control: AgentOperationControl,
     ) -> AgentResult<Self::Session> {
-        self.build_session(context)
+        self.validate_agent_id(&context.agent_id)?;
+        Ok(KernelAgentSession {
+            provider: self.clone(),
+            context,
+        })
     }
 
     async fn form_dream_memory(
@@ -316,14 +318,14 @@ impl AgentProvider for KernelAgentProvider {
                 "Dream Memory model is not configured for this Provider.",
             )
         })?;
-        let result = self
-            .form_session_dream_memory(session, move |messages| async move {
+        self.validate_agent_id(&session.agent_id)?;
+        self.resources_for(&session)?
+            .form_session_memory(session, move |messages| async move {
                 let (response, usage) = model(messages).await?;
                 observe(usage).await?;
                 Ok(response)
             })
-            .await?;
-        Ok(result.covers_until_seq)
+            .await
     }
 
     async fn shutdown(&self, _control: AgentOperationControl) -> AgentResult<()> {
@@ -335,8 +337,7 @@ impl AgentSession for KernelAgentSession {
     async fn turn(&self, turn: SessionTurnParams) -> AgentResult<SessionTurnResult> {
         self.validate_context(&turn.context)?;
         let provider = self.provider.resources_for(&self.context)?;
-        let session = provider.build_session(self.context.clone())?;
-        crate::execution::execute(&session, turn).await
+        crate::execution::execute(&provider, turn).await
     }
 
     async fn compact(
@@ -345,8 +346,7 @@ impl AgentSession for KernelAgentSession {
     ) -> AgentResult<SessionCompactionResult> {
         self.validate_context(&params.context)?;
         let provider = self.provider.resources_for(&self.context)?;
-        let session = provider.build_session(self.context.clone())?;
-        crate::compaction::compact_session(&session, params).await
+        crate::compaction::compact_session(&provider, params).await
     }
 
     async fn clear(&self, _control: AgentOperationControl) -> AgentResult<()> {

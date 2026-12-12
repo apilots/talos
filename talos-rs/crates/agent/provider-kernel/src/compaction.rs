@@ -14,20 +14,19 @@ use talos_types::{
 };
 
 use crate::event_mapper::KernelAgentEventMapper;
-use crate::{KernelAgentProvider, KernelAgentSession};
+use crate::KernelAgentProvider;
 
 pub(crate) async fn compact_session(
-    session: &KernelAgentSession,
+    provider: &KernelAgentProvider,
     params: SessionCompactionParams,
 ) -> AgentResult<SessionCompactionResult> {
-    let _provider = &session.provider;
     let SessionCompactionParams {
         context,
         events,
         control,
     } = params;
     let mut mapper = KernelAgentEventMapper::new(events);
-    let result = compact_mapped(session, &context, control, &mut mapper).await;
+    let result = compact_mapped(provider, &context, control, &mut mapper).await;
     match result {
         Ok(usage) => Ok(SessionCompactionResult { usage }),
         Err(error) => Err(mapper.settle_failure(error).await),
@@ -35,12 +34,11 @@ pub(crate) async fn compact_session(
 }
 
 async fn compact_mapped(
-    session: &KernelAgentSession,
+    provider: &KernelAgentProvider,
     context: &talos_agent::AgentContext,
     control: AgentOperationControl,
     mapper: &mut KernelAgentEventMapper,
 ) -> AgentResult<TokenUsage> {
-    let provider = &session.provider;
     let model = context.configured_model()?;
     let config = provider.effective_kernel_config(context);
     let llm_provider = provider
@@ -63,6 +61,7 @@ async fn compact_mapped(
         ))
         .await?;
 
+    let prompt_context = provider.prompt_context(&context.session);
     let report = tokio::select! {
         result = compact_session_memory(
             MemoryFormationParams {
@@ -71,7 +70,7 @@ async fn compact_mapped(
                 dream_memory_store: provider.dream_memory_store.as_ref(),
                 memory_scope: &memory_scope,
                 session_artifact_store: provider.session_artifact_store.as_ref(),
-                session_prompt_context_source: session.prompt_context.as_ref(),
+                session_prompt_context_source: &prompt_context,
                 memory_progress_store: provider.memory_progress_store.as_ref(),
                 kernel_config: &config,
             },

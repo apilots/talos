@@ -57,7 +57,8 @@ pub struct AgentContext {
     /// Only configured LLMs have Talos-owned context and pricing metadata.
     pub model: Option<ModelInfo>,
     pub model_selection: ModelSelection,
-    pub permission_mode: UserPermissionMode,
+    /// Explicit Session override. The executing Provider owns its default.
+    pub permission_mode: Option<UserPermissionMode>,
 }
 
 impl AgentContext {

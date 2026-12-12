@@ -16,17 +16,17 @@ use tokio::sync::{mpsc, oneshot};
 use crate::continuation::{build_kernel_continuation, KernelProviderContinuation};
 use crate::event_mapper::KernelAgentEventMapper;
 use crate::input::{project_input, KernelInputProjection};
-use crate::{KernelAgentProvider, KernelAgentSession};
+use crate::KernelAgentProvider;
 
 pub(crate) async fn execute(
-    session: &KernelAgentSession,
+    provider: &KernelAgentProvider,
     mut turn: SessionTurnParams,
 ) -> AgentResult<SessionTurnResult> {
-    let provider = &session.provider;
+    let kernel_config = provider.effective_kernel_config(&turn.context);
     let tool_context = provider.tool_executor.build_context(
         turn.context.session.session_id.clone(),
         turn.context.session.workspace.user_id.clone(),
-        Some(provider.effective_kernel_config(&turn.context).into()),
+        Some(kernel_config.clone().into()),
     );
     if let Some(control) = tool_context.worktree_control() {
         let owner = match &turn.context.tree_identity {
@@ -48,19 +48,7 @@ pub(crate) async fn execute(
         turn.continuation.is_some(),
         provider.session_history_reader.source_node_id(),
     );
-    let observed_session = KernelAgentSession {
-        provider: session.provider.clone(),
-        context: session.context.clone(),
-        kernel: session
-            .kernel
-            .clone()
-            .with_trajectory_recorder(capture.recorder()),
-        prompt_context: session.prompt_context.clone(),
-    };
-    let session = &observed_session;
-    provider.validate_agent_id(&turn.context.session.agent_id)?;
     let projection = project_input(&turn.initial_input)?;
-    let kernel_config = provider.effective_kernel_config(&turn.context);
     let continuation_reference = turn
         .continuation
         .as_ref()
@@ -84,7 +72,10 @@ pub(crate) async fn execute(
         None => KernelAgentEventMapper::new(turn.events.clone()),
     };
     let result = execute_mapped(
-        session,
+        provider,
+        provider
+            .build_kernel(&turn.context.session)
+            .with_trajectory_recorder(capture.recorder()),
         &mut turn,
         &mut mapper,
         projection,
@@ -104,17 +95,17 @@ pub(crate) async fn execute(
 }
 
 async fn execute_mapped(
-    session: &KernelAgentSession,
+    provider: &KernelAgentProvider,
+    kernel: talos_agent_kernel::AgentKernel,
     turn: &mut SessionTurnParams,
     mapper: &mut KernelAgentEventMapper,
     projection: KernelInputProjection,
     continuation: Option<AgentKernelContinuation>,
     kernel_config: talos_config::AgentKernelConfig,
 ) -> AgentResult<SessionTurnResult> {
-    let provider = &session.provider;
     let request = build_request(provider, turn, projection, continuation, kernel_config).await?;
     let (kernel_input_tx, kernel_input_rx) = mpsc::channel(32);
-    let mut execution = session.kernel.execute(
+    let mut execution = kernel.execute(
         request,
         AgentKernelIo {
             input: kernel_input_rx,

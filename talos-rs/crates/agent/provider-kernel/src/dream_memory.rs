@@ -2,7 +2,7 @@ use talos_error::TalosResult;
 use talos_llm_provider::{ChatMessage, ChatResponse};
 use talos_memory::MemoryScope;
 
-use crate::{KernelAgentProvider, KernelSessionPromptContextSource};
+use crate::KernelAgentProvider;
 
 /// Configured auxiliary model used only by the built-in Provider.
 pub type MemoryModel = std::sync::Arc<
@@ -15,34 +15,12 @@ pub type MemoryModel = std::sync::Arc<
         + Sync,
 >;
 
-/// Provider-owned result projected from the Kernel memory formation outcome.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct KernelDreamMemoryResult {
-    /// Canonical event sequence covered by the committed memory batch.
-    pub covers_until_seq: Option<u64>,
-}
-
 impl KernelAgentProvider {
-    /// Form Dream Memory through the Provider's configured Kernel boundary.
-    pub(crate) async fn form_session_dream_memory<F, Fut>(
+    pub(crate) async fn form_session_memory<F, Fut>(
         &self,
         context: talos_agent::AgentSessionContext,
         model_call: F,
-    ) -> TalosResult<KernelDreamMemoryResult>
-    where
-        F: FnOnce(Vec<ChatMessage>) -> Fut,
-        Fut: std::future::Future<Output = TalosResult<ChatResponse>>,
-    {
-        self.validate_agent_id(&context.agent_id)?;
-        let provider = self.resources_for(&context)?;
-        provider.form_session_memory(context, model_call).await
-    }
-
-    async fn form_session_memory<F, Fut>(
-        &self,
-        context: talos_agent::AgentSessionContext,
-        model_call: F,
-    ) -> TalosResult<KernelDreamMemoryResult>
+    ) -> TalosResult<Option<u64>>
     where
         F: FnOnce(Vec<ChatMessage>) -> Fut,
         Fut: std::future::Future<Output = TalosResult<ChatResponse>>,
@@ -52,12 +30,7 @@ impl KernelAgentProvider {
             user_id: context.workspace.user_id.clone(),
             workspace_root: context.workspace.root.clone(),
         };
-        let prompt_context = KernelSessionPromptContextSource::new(
-            self.session_history_reader.clone(),
-            self.session_artifact_store.clone(),
-            context.workspace.root.clone(),
-            context.session_id.clone(),
-        );
+        let prompt_context = self.prompt_context(&context);
         let mut kernel_config = self
             .base_kernel_config
             .read()
@@ -78,8 +51,6 @@ impl KernelAgentProvider {
             model_call,
         )
         .await?;
-        Ok(KernelDreamMemoryResult {
-            covers_until_seq: result.covers_until_seq,
-        })
+        Ok(result.covers_until_seq)
     }
 }

@@ -84,7 +84,10 @@ pub fn encode_context(value: AgentContext) -> TalosResult<pb::AgentContext> {
             .transpose()?,
         environment: value.environment.map(encode_environment).transpose()?,
         model_selection: Some(encode_model_selection(value.model_selection)),
-        permission_mode: encode_permission(value.permission_mode),
+        permission_mode: value
+            .permission_mode
+            .map(encode_permission)
+            .unwrap_or_default(),
     })
 }
 
@@ -109,7 +112,9 @@ pub fn decode_context(
         environment: value.environment.map(decode_environment).transpose()?,
         model: None,
         model_selection: decode_model_selection(value.model_selection)?,
-        permission_mode: decode_permission(value.permission_mode)?,
+        permission_mode: (value.permission_mode != 0)
+            .then(|| decode_permission(value.permission_mode))
+            .transpose()?,
     })
 }
 
@@ -334,7 +339,7 @@ mod tests {
                 },
                 Some(ReasoningEffort::High),
             ),
-            permission_mode: UserPermissionMode::AskForApproval,
+            permission_mode: Some(UserPermissionMode::AskForApproval),
         };
 
         let decoded =

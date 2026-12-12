@@ -81,14 +81,15 @@ impl SessionService {
         self
     }
 
-    async fn validate_persisted_model_selection(&self, record: &SessionRecord) -> TalosResult<()> {
+    fn persisted_model_selection(
+        record: &SessionRecord,
+    ) -> TalosResult<&talos_types::ModelSelection> {
         record.conf.model_selection.as_ref().ok_or_else(|| {
             TalosError::internal("Session uses an incompatible persisted session format: missing modelSelection.").context(format!(
                 "session '{}' uses an incompatible persisted session format: missing modelSelection",
                 record.id
             ))
-        })?;
-        SessionConfigOverridePolicy::validate_conf(&record.conf)
+        })
     }
 
     fn base_config_snapshot(&self) -> TalosConfig {
@@ -104,11 +105,7 @@ impl SessionService {
 
     pub(crate) async fn session_info(&self, record: &SessionRecord) -> TalosResult<SessionInfo> {
         let base_config = self.base_config_snapshot();
-        let model_selection = record
-            .conf
-            .model_selection
-            .clone()
-            .ok_or_else(|| TalosError::internal("Session is missing its model selection."))?;
+        let model_selection = Self::persisted_model_selection(record)?.clone();
         let configured_default_mode = UserPermissionMode::from(
             &base_config
                 .agent
@@ -333,7 +330,7 @@ impl SessionService {
         let records = self.session_store.list_session_records(&query).await?;
         let mut sessions = Vec::with_capacity(records.len());
         for record in &records {
-            self.validate_persisted_model_selection(record).await?;
+            SessionConfigOverridePolicy::validate_conf(&record.conf)?;
             let mut info = self.session_info(record).await?;
             if include_agent_identity {
                 info.agent_id = Some(record.agent_id.clone());
@@ -378,8 +375,7 @@ impl SessionService {
             Some(checkout) => Some(checkout),
             None => self.resolve_working_directory(record).await?,
         };
-        let info = self.session_info(record).await?;
-        let model_selection = info.model_selection;
+        let model_selection = Self::persisted_model_selection(record)?.clone();
         let session_context = self.build_agent_session_context(record).await?;
         Ok(AgentContext {
             tree_identity: record.tree_identity.clone(),
@@ -391,7 +387,7 @@ impl SessionService {
             environment: record.environment.clone(),
             model: None,
             model_selection,
-            permission_mode: info.effective_mode,
+            permission_mode: record.conf.user_permission_mode,
         })
     }
 
@@ -467,7 +463,8 @@ impl SessionService {
                 })
                 .await;
         }
-        self.validate_persisted_model_selection(&record).await?;
+        Self::persisted_model_selection(&record)?;
+        SessionConfigOverridePolicy::validate_conf(&record.conf)?;
         let patch = self.normalize_session_patch(&record, patch).await?;
         self.apply_session_patch(record, patch).await
     }

@@ -81,7 +81,7 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
                     id: "model".into(),
                 },
             ),
-            permission_mode: talos_types::UserPermissionMode::FullAccess,
+            permission_mode: Some(talos_types::UserPermissionMode::FullAccess),
         },
         input: input.input,
         intent: AgentRunIntent::Start,

@@ -124,7 +124,7 @@ fn run_params() -> AgentRunParams {
                 provider: "test".to_owned(),
                 id: "model".to_owned(),
             }),
-            permission_mode: UserPermissionMode::FullAccess,
+            permission_mode: Some(UserPermissionMode::FullAccess),
         },
         input: AgentMessage {
             message_id: "message-user-1".to_owned(),

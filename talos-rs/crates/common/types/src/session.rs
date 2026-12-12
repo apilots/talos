@@ -1,4 +1,4 @@
-use crate::model::{ModelSelection, TalosConfig};
+use crate::model::ModelSelection;
 use crate::talos;
 use crate::user_action::UserPermissionMode;
 use schemars::JsonSchema;
@@ -198,14 +198,6 @@ impl SessionConfigOverridePolicy {
         Ok(())
     }
 
-    /// Reads the explicit model and reasoning override stored on a session.
-    pub fn extract_model_selection(
-        conf: &SessionConf,
-    ) -> crate::TalosResult<Option<ModelSelection>> {
-        Self::validate_conf(conf)?;
-        Ok(conf.model_selection.clone())
-    }
-
     /// Builds a session override for a concrete model selection.
     pub fn single_model_selection_conf(model_selection: &ModelSelection) -> SessionConf {
         SessionConf {
@@ -224,43 +216,6 @@ impl SessionConfigOverridePolicy {
             merged.user_permission_mode = Some(user_permission_mode);
         }
         merged
-    }
-
-    /// Resolves the effective product permission mode for a loaded Session.
-    pub fn resolve_user_permission_mode(
-        base_config: &TalosConfig,
-        conf: &SessionConf,
-    ) -> UserPermissionMode {
-        conf.user_permission_mode.unwrap_or_else(|| {
-            UserPermissionMode::from(
-                &base_config
-                    .agent
-                    .kernel
-                    .tools
-                    .sandbox_policy
-                    .user_permission_mode,
-            )
-        })
-    }
-
-    /// Applies session overrides on top of the current base runtime config.
-    pub fn apply_to_config(
-        base_config: &TalosConfig,
-        conf: &SessionConf,
-    ) -> crate::TalosResult<TalosConfig> {
-        let mut config = base_config.clone();
-        let model_selection = Self::extract_model_selection(conf)?;
-        if let Some(provider) = model_selection
-            .as_ref()
-            .map(|selection| selection.model_ref.provider.clone())
-        {
-            config.llm.provider = provider;
-        }
-        let model = model_selection
-            .map(|selection| selection.model_ref.id)
-            .unwrap_or_else(|| base_config.llm.model.clone());
-        config.llm.model = model;
-        Ok(config)
     }
 }
 
@@ -533,11 +488,6 @@ pub struct SessionPatch {
 }
 
 impl SessionPatch {
-    pub fn model_selection(&self) -> crate::TalosResult<Option<ModelSelection>> {
-        let conf = self.conf.as_ref().cloned().unwrap_or_default();
-        SessionConfigOverridePolicy::extract_model_selection(&conf)
-    }
-
     pub fn is_pin_only(&self) -> bool {
         self.pinned.is_some() && self.conf.is_none() && self.current_directory.is_none()
     }

@@ -75,7 +75,7 @@ impl Fixture {
         params.context.model_selection.model_ref.provider = "fixture".into();
         params.context.model_selection.agent_options = Some(BTreeMap::new());
         params.context.model_selection.model_ref.id = "opaque-small".into();
-        params.context.permission_mode = talos_types::UserPermissionMode::AskForApproval;
+        params.context.permission_mode = None;
         params.input.blocks = vec![block(AgentUserContent::Text { text: text.into() })];
         params
     }

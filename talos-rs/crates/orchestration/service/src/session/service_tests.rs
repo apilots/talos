@@ -130,7 +130,7 @@ async fn agent_context_is_built_once_from_session_authorities() {
         environment: session.environment.clone(),
         model: None,
         model_selection,
-        permission_mode: UserPermissionMode::FullAccess,
+        permission_mode: None,
     };
 
     assert_eq!(
