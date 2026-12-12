@@ -53,8 +53,12 @@ impl SubagentService {
             let SessionTreeIdentity::Subagent { path, parent, .. } = record.tree_identity else {
                 return Err(TalosError::internal("Expected a child session."));
             };
-            let (status, at) = if let Some(turn) = self.timeline.get_active_turn(&record.id).await?
-            {
+            let turn = if active.contains(&record.id) {
+                self.timeline.get_active_turn(&record.id).await?
+            } else {
+                None
+            };
+            let (status, at) = if let Some(turn) = turn {
                 let status = match turn.state {
                     _ if turn.cancellation_requested => Status::Cancelling,
                     ActiveTurnState::Cancelling => Status::Cancelling,

@@ -23,7 +23,7 @@ export function SubagentsMenu({ sessionId, project }: { sessionId: string; proje
   const [open, setOpen] = useState(false);
   const scope = useConnectionKey();
   const openWindow = useAppStore(state => state.openWorkspaceWindow);
-  const { agents, query } = useSubagents(sessionId, open, true);
+  const { agents, query } = useSubagents(sessionId, open);
   const checkout = useQuery({ ...sessionCheckoutQuery(scope, sessionId), enabled: open && Boolean(project) });
   const branch = checkout.data?.checkout?.currentBranch?.replace(/^refs\/heads\//, "");
   const active = agents.filter(isActiveSubagent);

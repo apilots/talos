@@ -84,7 +84,7 @@ export function SubagentsPanel({ sessionId, visible }: { sessionId: string; visi
 
 function SubagentBrowser({ sessionId, computerId, visible }: { sessionId: string; computerId: string; visible: boolean }) {
   const { t } = useTranslation("chat");
-  const { agents, query } = useSubagents(sessionId, visible, true);
+  const { agents, query } = useSubagents(sessionId, visible);
   const [selected, setSelected] = useState<Agent>();
   const list = useRef<HTMLDivElement>(null);
   const origin = useRef<string | undefined>(undefined);

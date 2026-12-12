@@ -67,24 +67,6 @@ impl SubagentService {
             .validate_subagent_agent(&agent_id, &parent.user_id, &parent.execution_node_id)
             .await?;
         let parent_info = self.sessions.session_info(&parent).await?;
-        let selection = match request.model_selection {
-            Some(mut selection) => {
-                if selection.reasoning_effort.is_none() {
-                    let model = self
-                        .sessions
-                        .model_info_for_selection(
-                            &parent.execution_node_id,
-                            &parent.user_id,
-                            &selection,
-                        )
-                        .await?;
-                    selection.reasoning_effort =
-                        model.selection_capabilities.default_reasoning_effort;
-                }
-                selection
-            }
-            None => parent_info.model_selection,
-        };
         let mut child_source = SessionSource::system();
         child_source.environment = parent.environment.clone();
         let child = self
@@ -96,10 +78,10 @@ impl SubagentService {
                     user_id: parent.user_id.clone(),
                     target_agent: agent_id.clone(),
                     execution_node_id: parent.execution_node_id.clone(),
-                    model_selection: Some(selection),
+                    model_selection: Some(parent_info.model_selection),
                     conf: Some(SessionConf {
+                        model_selection: request.model_selection,
                         user_permission_mode: Some(parent_info.effective_mode),
-                        ..SessionConf::default()
                     }),
                     workspace_id: parent.workspace_id.clone(),
                     project_id: parent.project_id.clone(),

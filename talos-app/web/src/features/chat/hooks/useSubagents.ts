@@ -15,11 +15,12 @@ export function isActiveSubagent(agent: Subagent) {
   return ["running", "waitingUserAction", "cancelling"].includes(agent.status);
 }
 
-export function useSubagents(sessionId: string, enabled: boolean, observe = false) {
+function useSubagentPages(sessionId: string, mode: "list" | "check" | false) {
+  const observe = mode === "list";
   const scope = useConnectionKey();
   const computerId = sessionRouteComputer(sessionId);
   const streaming = useAppStore(state => observe && state.streams[sessionId]?.isStreaming);
-  const query = useInfiniteQuery({
+  return useInfiniteQuery({
     queryKey: chatKeys.subagents(scope, sessionId, computerId),
     queryFn: async ({ pageParam }) => {
       const client = await getTalosClient({ sessionId, readOnly: true });
@@ -27,19 +28,24 @@ export function useSubagents(sessionId: string, enabled: boolean, observe = fals
     },
     initialPageParam: null as string | null,
     getNextPageParam: page => page.nextCursor,
-    enabled,
+    enabled: Boolean(mode),
     retry: false,
     staleTime: 1500,
     refetchInterval: query => observe && !query.state.error &&
       (streaming || query.state.data?.pages.some(page => page.data.some(isActiveSubagent))) ? 3000 : false,
   });
+}
+
+export function useSubagents(sessionId: string, visible: boolean) {
+  const query = useSubagentPages(sessionId, visible && "list");
+  const pages = visible ? query.data?.pages : undefined;
   const agents = useMemo(() => {
     const entries = new Map<string, Subagent>();
-    for (const page of query.data?.pages ?? []) {
+    for (const page of pages ?? []) {
       for (const agent of page.data) entries.set(agent.subagent.sessionId, agent);
     }
     return [...entries.values()];
-  }, [query.data]);
+  }, [pages]);
   return { query, agents };
 }
 
@@ -62,10 +68,13 @@ function conversationWithoutDelegation(blocks: ChatRenderBlock[]) {
 }
 
 export function useConversationBlocks(sessionId: string, blocks: ChatRenderBlock[], supported: boolean) {
-  const filtered = useMemo(() => conversationWithoutDelegation(blocks), [blocks]);
-  const delegated = filtered.length !== blocks.length || filtered.some((block, index) => block !== blocks[index]);
-  const { query } = useSubagents(sessionId, supported && delegated);
-  return supported && delegated && !query.isError ? filtered : blocks;
+  const filtered = useMemo(() => {
+    const delegated = supported && blocks.some(block =>
+      block.kind === "timeline" ? block.items.some(routine) : routine(block));
+    return delegated ? conversationWithoutDelegation(blocks) : blocks;
+  }, [blocks, supported]);
+  const query = useSubagentPages(sessionId, filtered !== blocks && "check");
+  return query.isError ? blocks : filtered;
 }
 
 /** Observe a child on the root's computer without creating a queue, composer or command controller. */

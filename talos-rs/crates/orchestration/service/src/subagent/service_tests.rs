@@ -335,6 +335,7 @@ fn test_config() -> TalosConfig {
     let mut alternate = config.llm.anthropic.models[0].clone();
     alternate.id = "alternate-model".into();
     alternate.reasoning = true;
+    alternate.reasoning_effort = talos_types::ReasoningEffort::Medium;
     alternate.reasoning_efforts = Some(vec![
         talos_types::ReasoningEffort::Medium,
         talos_types::ReasoningEffort::High,
@@ -814,12 +815,20 @@ async fn spawn_selects_a_child_model_without_changing_the_parent_or_falling_back
     invalid.model_selection.as_mut().unwrap().model_ref.id = "unconfigured".into();
     assert!(services.subagents.spawn(invalid).await.is_err());
     services.subagents.spawn(request.clone()).await.unwrap();
+    let turns = services.executor.recorded_turns(1).await;
+    assert_eq!(turns[0].context.model_selection, selection);
+    request.task_name = "default_effort".into();
+    request.model_selection.as_mut().unwrap().reasoning_effort = None;
+    services.subagents.spawn(request.clone()).await.unwrap();
+    let turns = services.executor.recorded_turns(2).await;
+    let mut expected = selection;
+    expected.reasoning_effort = Some(talos_types::ReasoningEffort::Medium);
+    assert_eq!(turns[1].context.model_selection, expected);
     request.task_name = "sibling".into();
     request.model_selection = None;
     services.subagents.spawn(request).await.unwrap();
-    let turns = services.executor.recorded_turns(2).await;
-    assert_eq!(turns[0].context.model_selection, selection);
-    assert_eq!(turns[1].context.model_selection.model_ref.id, "test-model");
+    let turns = services.executor.recorded_turns(3).await;
+    assert_eq!(turns[2].context.model_selection.model_ref.id, "test-model");
 }
 
 #[tokio::test]
