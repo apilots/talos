@@ -10,10 +10,14 @@ impl AgentHarnessRpcAdapter {
     ) -> Result<Response<pb::EmptyResponse>, Status> {
         let request = request.into_inner();
         let auth = node_pb::decode_auth(request.auth).map_err(status_from_error)?;
-        self.authorize(&auth).map_err(status_from_error)?;
+        self.execution.authorize(&auth).map_err(status_from_error)?;
         let params = harness_pb::decode_session_context(
             request.params,
-            &self.config.read().expect("Worker config lock poisoned"),
+            &self
+                .execution
+                .config
+                .read()
+                .expect("Worker config lock poisoned"),
         )
         .map_err(status_from_error)?;
         let peer = self
@@ -29,6 +33,7 @@ impl AgentHarnessRpcAdapter {
         )
         .map_err(status_from_error)?;
         let result = self
+            .execution
             .maintain_session(params, expected_history_cursor, peer, operation)
             .await
             .map_err(status_from_error)?;
@@ -45,13 +50,14 @@ impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
         let request = request.into_inner();
         let result = async {
             let auth = node_pb::decode_auth(request.auth)?;
-            self.authorize(&auth)?;
+            self.execution.authorize(&auth)?;
             let params = agent_protocol::session_fork_pb::decode_params(
                 request.params,
-                &self.config.read().expect("Worker config lock"),
+                &self.execution.config.read().expect("Worker config lock"),
             )?;
             self.coordinator_id(request.caller.as_ref(), &params.source)?;
-            self.harness(&params.source.agent_id)?
+            self.execution
+                .harness(&params.source.agent_id)?
                 .fork_session_history(params)
                 .await
         }
@@ -186,7 +192,7 @@ impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
     ) -> Result<Response<pb::InterruptResponse>, Status> {
         let request = request.into_inner();
         let auth = node_pb::decode_auth(request.auth).map_err(status_from_error)?;
-        self.authorize(&auth).map_err(status_from_error)?;
+        self.execution.authorize(&auth).map_err(status_from_error)?;
         let params = harness_pb::decode_interrupt_params(request.params.ok_or_else(|| {
             status_from_error(TalosError::new(
                 ErrorCode::InvalidRequest,
@@ -200,9 +206,13 @@ impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
             .map(|caller| caller.coordinator_id.as_str())
             .ok_or_else(|| status_from_error(invalid_request()))?;
         let prepared = self
+            .execution
             .prepare_interrupt(&auth, &params, peer)
             .map_err(status_from_error)?;
-        let result = self.finish_interrupt(params, peer, prepared).await;
+        let result = self
+            .execution
+            .finish_interrupt(params, peer, prepared)
+            .await;
         Ok(Response::new(pb::InterruptResponse {
             result: Some(match result {
                 Ok(value) => pb::interrupt_response::Result::Interrupted(
@@ -243,7 +253,10 @@ impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
     ) -> Result<Response<pb::WorkspaceMemoryResponse>, Status> {
         let request = request.into_inner();
         let context = self.memory_context(request.auth, request.params)?;
-        let harness = self.harness(&context.agent_id).map_err(status_from_error)?;
+        let harness = self
+            .execution
+            .harness(&context.agent_id)
+            .map_err(status_from_error)?;
         let result = harness.read_workspace_memory(context).await;
         Ok(Response::new(pb::WorkspaceMemoryResponse {
             result: Some(
@@ -274,7 +287,10 @@ impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
             ))
         })?)
         .map_err(status_from_error)?;
-        let harness = self.harness(&context.agent_id).map_err(status_from_error)?;
+        let harness = self
+            .execution
+            .harness(&context.agent_id)
+            .map_err(status_from_error)?;
         let result = harness.update_workspace_memory(context, update).await;
         Ok(Response::new(pb::WorkspaceMemoryResponse {
             result: Some(
@@ -293,10 +309,10 @@ impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
         let request = request.into_inner();
         let result = async {
             let auth = node_pb::decode_auth(request.auth)?;
-            let lease = self.authorize(&auth)?;
-            let params = agent_protocol::session_title_pb::decode_params(request.params, &self.config.read().expect("Worker config lock poisoned"))?;
+            let lease = self.execution.authorize(&auth)?;
+            let params = agent_protocol::session_title_pb::decode_params(request.params, &self.execution.config.read().expect("Worker config lock poisoned"))?;
             self.coordinator_id(request.caller.as_ref(), &params.session)?;
-            let harness = self.harness(&params.session.agent_id)?;
+            let harness = self.execution.harness(&params.session.agent_id)?;
             tokio::select! { biased; _ = lease.ended() => Err(unauthenticated()), result = harness.generate_session_title(params) => result }
         }.await;
         Ok(Response::new(pb::GenerateSessionTitleResponse {
@@ -324,15 +340,19 @@ impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
     ) -> Result<Response<pb::EmptyResponse>, Status> {
         let request = request.into_inner();
         let auth = node_pb::decode_auth(request.auth).map_err(status_from_error)?;
-        self.authorize(&auth).map_err(status_from_error)?;
+        self.execution.authorize(&auth).map_err(status_from_error)?;
         let params = request.params.ok_or_else(|| {
             status_from_error(TalosError::new(
                 ErrorCode::InvalidRequest,
                 "missing shutdown params",
             ))
         })?;
-        let harness = self.harness(&params.agent_id).map_err(status_from_error)?;
+        let harness = self
+            .execution
+            .harness(&params.agent_id)
+            .map_err(status_from_error)?;
         let result = self
+            .execution
             .shutdown_harness(
                 &params.agent_id,
                 harness,

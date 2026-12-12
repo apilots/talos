@@ -95,9 +95,12 @@ impl AgentExecutionDriver {
         }
     }
 
-    pub(super) async fn recovered_worker_settlement(
+    /// A continuation must not recover a prior waiting receipt on the same Turn.
+    /// An interrupt without a live admission requires a terminal receipt.
+    pub(in crate::turn) async fn recovered_worker_settlement(
         &self,
         identity: &AgentTurnRef,
+        admitted_through: Option<u64>,
         original: &TalosError,
     ) -> TalosResult<agent_protocol::AgentRunSettlement> {
         let record = self
@@ -118,7 +121,12 @@ impl AgentExecutionDriver {
                 .rev()
             {
                 let event = fact.record.event;
-                if event.identity != *identity {
+                if event.identity != *identity
+                    || match admitted_through {
+                        Some(sequence) => event.sequence <= sequence,
+                        None => !event.payload.is_terminal(),
+                    }
+                {
                     continue;
                 }
                 return Ok(match fact.settlement {

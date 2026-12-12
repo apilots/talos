@@ -67,6 +67,8 @@ impl TuiApp {
                 messages: Vec::new(),
             },
             session_subscription: None,
+            session_event_cursor: None,
+            session_history_expired: false,
             session_subscription_session_id: None,
             message_queue_retry_at: None,
             message_queue_turn_reconcile_pending: false,
@@ -76,10 +78,8 @@ impl TuiApp {
             in_flight: false,
             received_output_delta: false,
             active_message: None,
-            active_message_raw: None,
-            active_message_skills: Vec::new(),
-            active_message_file_ids: Vec::new(),
-            active_retry_count: 0,
+            reconnected_without_event: false,
+            retry_request: None,
             pending_session_connect: None,
             pending_session_task: None,
             pending_stream_connect: None,
@@ -334,9 +334,7 @@ impl TuiApp {
         self.right_panel_events.clear();
         self.rendered_chat_cache_key = None;
         self.active_message = None;
-        self.active_message_raw = None;
-        self.active_message_skills.clear();
-        self.active_message_file_ids.clear();
+        self.retry_request = None;
         self.turn_metrics = None;
         self.turn_metrics_live = false;
         self.terminal_footer_synced_for = None;

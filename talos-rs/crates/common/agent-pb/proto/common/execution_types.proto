@@ -177,7 +177,9 @@ message AgentContext {
   SessionHistoryCursor history_cursor = 9;
   SessionContext session = 1; string turn_id = 2; optional string project_id = 3;
   optional string working_directory = 4; SessionEnvironment environment = 5;
-  ModelInfo model = 6; ModelSelection model_selection = 7; PermissionMode permission_mode = 8;
+  reserved 6;
+  reserved "model";
+  ModelSelection model_selection = 7; PermissionMode permission_mode = 8;
 }
 enum AgentCommandKind { AGENT_COMMAND_KIND_UNSPECIFIED = 0; TURN_SUBMISSION = 1; TURN_INPUT = 2; }
 message AgentCommandIdentity { AgentCommandKind command = 1; string idempotency_key = 2; string request_id = 3; }

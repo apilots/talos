@@ -35,7 +35,7 @@ pub(crate) fn run_params(
             project_id: None,
             working_directory: None,
             environment: None,
-            model,
+            model: Some(model),
             model_selection,
             permission_mode: Default::default(),
         },

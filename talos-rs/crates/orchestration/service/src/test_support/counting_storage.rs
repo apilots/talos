@@ -88,7 +88,8 @@ impl Storage for CountingStorage {
                 .and_then(|(before, _)| params.get(before.matches('?').count()))
                 .map(|user| user.to_string());
         }
-        if sql.contains("WHERE session_id = ? AND turn_id = ? AND sequence IS NOT NULL") {
+        if sql.contains("WHERE session_id = ? AND turn_id = ? AND sequence > ? AND event_seq <= ?")
+        {
             self.checkpoint_reads.fetch_add(1, Ordering::Relaxed);
         }
         if sql.contains("notice_position") {

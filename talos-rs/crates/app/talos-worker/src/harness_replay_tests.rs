@@ -48,7 +48,7 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
     params
         .context
         .model_selection
-        .resolve_reasoning(&params.context.model)
+        .resolve_reasoning(params.context.effective_model().unwrap())
         .unwrap();
     let store = worker.execution_store();
     store
@@ -72,6 +72,7 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
         .await
         .unwrap();
     // Match the effective owner context even if the caller supplies a different path.
+    params.context.model = None;
     params.context.session.workspace.root = home.path().join("untrusted-root");
     let replay = harness.replay_admitted_run(params.clone()).await.unwrap();
     assert!(replay.is_some());

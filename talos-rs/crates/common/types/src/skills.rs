@@ -252,43 +252,6 @@ impl SkillSelector {
     }
 }
 
-impl TryFrom<agent_pb::SkillSelector> for SkillSelector {
-    type Error = crate::TalosError;
-
-    fn try_from(value: agent_pb::SkillSelector) -> Result<Self, Self::Error> {
-        let selector = Self {
-            name: value.name,
-            path: value.path.map(PathBuf::from),
-        };
-        selector.validate().map_err(|message| {
-            crate::TalosError::new(talos_error::ErrorCode::InvalidRequest, message)
-        })?;
-        Ok(selector)
-    }
-}
-
-impl TryFrom<SkillSelector> for agent_pb::SkillSelector {
-    type Error = crate::TalosError;
-
-    fn try_from(value: SkillSelector) -> Result<Self, Self::Error> {
-        let path = value
-            .path
-            .map(|p| {
-                p.into_os_string().into_string().map_err(|_| {
-                    crate::TalosError::new(
-                        talos_error::ErrorCode::InvalidRequest,
-                        "Skill path is not valid UTF-8",
-                    )
-                })
-            })
-            .transpose()?;
-        Ok(Self {
-            name: value.name,
-            path,
-        })
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct SkillDocument {
     pub summary: SkillSummary,

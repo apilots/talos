@@ -437,11 +437,11 @@ async fn server_without_local_agents_or_model_keys_manages_network_worker() {
         node_id: id.clone(),
         token: registration.lease_token.clone(),
     };
-    let adapter = agent_client::AgentHarnessRpcAdapter::new(
+    let adapter = agent_client::AgentHarnessRpcAdapter::new(talos_agent::WorkerExecution::new(
         id.clone(),
         Arc::new(std::sync::RwLock::new(config.clone())),
         Vec::new(),
-    );
+    ));
     adapter
         .install_registration(
             registration,

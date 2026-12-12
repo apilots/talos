@@ -29,7 +29,7 @@ async fn exercise_resume(attachment_available: bool) {
     let root = workspace.path();
     let identity = AgentTurnRef::new("session-1", "turn-1");
     let mut context = context(identity.clone(), root);
-    context.model.model.input = vec![ModelInputKind::File];
+    context.model.as_mut().unwrap().model.input = vec![ModelInputKind::File];
     let store = Arc::new(FileKernelSessionArtifactStore);
     let reader = Arc::new(TestFileReader(AtomicBool::new(false)));
     let model = Arc::new(TextProvider {

@@ -190,6 +190,14 @@ async fn interrupting_a_waiting_action_commits_one_canonical_terminal_fact() {
         .await
         .unwrap()
         .is_none());
+    assert!(
+        store
+            .pending_worker_settlements(&identity.session_id)
+            .await
+            .unwrap()
+            .is_empty(),
+        "interrupt must consume the durable settlement without a later reconciliation"
+    );
     let events = store.list_agent_turn_events(&identity, 32).await.unwrap();
     assert!(matches!(
         events.last().map(|record| &record.event.payload),

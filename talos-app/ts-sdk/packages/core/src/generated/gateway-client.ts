@@ -584,7 +584,7 @@ export abstract class GeneratedGatewayClient {
     return this.call("config/reload", request);
   }
 
-  uploadFile(request: GatewayRpcMethodMap["file/upload"]["params"]) {
+  protected uploadFile(request: GatewayRpcMethodMap["file/upload"]["params"]) {
     return this.call("file/upload", request);
   }
 
@@ -596,7 +596,7 @@ export abstract class GeneratedGatewayClient {
     return this.call("file/read", request);
   }
 
-  readFileContent(request: GatewayRpcMethodMap["file/content"]["params"]) {
+  protected readFileContent(request: GatewayRpcMethodMap["file/content"]["params"]) {
     return this.call("file/content", request);
   }
 
@@ -604,7 +604,7 @@ export abstract class GeneratedGatewayClient {
     return this.call("file/preview/prepare", request);
   }
 
-  readFilePreview(request: GatewayRpcMethodMap["file/preview/read"]["params"]) {
+  protected readFilePreview(request: GatewayRpcMethodMap["file/preview/read"]["params"]) {
     return this.call("file/preview/read", request);
   }
 

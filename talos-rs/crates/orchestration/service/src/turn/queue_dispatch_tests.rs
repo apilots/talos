@@ -180,6 +180,11 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
         .find(|receipt| receipt.record.event.identity == identity)
         .expect("failed product effect must retain its receipt");
     assert_eq!(receipt.cursor, original_cursor);
+    // The same failed write stays retryable without republishing its warning.
+    service
+        .recover_worker_settlements("s1", false)
+        .await
+        .unwrap();
     let discard_notices = |events: Vec<talos_agent_api::TimelineEvent>| {
         events
             .into_iter()

@@ -386,7 +386,7 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
     let resources_for_lease = resources.clone();
     let lease_events_for_observer = lease_events.clone();
     let worker_home = tempfile::tempdir().unwrap();
-    let adapter = agent_client::AgentHarnessRpcAdapter::new(
+    let adapter = agent_client::AgentHarnessRpcAdapter::new(talos_agent::WorkerExecution::new(
         node_id.clone(),
         Arc::new(std::sync::RwLock::new(
             talos_config::Config::default().with_runtime_paths(
@@ -394,7 +394,7 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
             ),
         )),
         Vec::new(),
-    );
+    ));
     let observed_adapter = adapter.clone();
     let stop_node = CancellationToken::new();
     let runner = AgentNodeRunner::new(

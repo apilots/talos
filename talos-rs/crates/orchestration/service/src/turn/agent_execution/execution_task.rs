@@ -3,8 +3,25 @@
 use super::*;
 
 impl AgentExecutionDriver {
-    pub(super) async fn launch_execution(
+    pub(super) async fn ingest_admission(
         &self,
+        identity: AgentTurnRef,
+        execution: AgentRunExecution,
+        session: agent_protocol::AgentSessionContext,
+        purpose: ExecutionPurpose,
+    ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
+        let result = self
+            .launch_execution(&identity, execution, session, purpose)
+            .await;
+        if result.is_err() {
+            self.remove_live_execution(&identity);
+        }
+        result
+    }
+
+    async fn launch_execution(
+        &self,
+        identity: &AgentTurnRef,
         execution: AgentRunExecution,
         session: agent_protocol::AgentSessionContext,
         purpose: ExecutionPurpose,
@@ -14,22 +31,24 @@ impl AgentExecutionDriver {
             events,
             settlement,
         } = execution;
-        let identity = admission
-            .events
-            .first()
-            .ok_or_else(|| TalosError::internal("Worker admission is empty."))?
-            .identity
-            .clone();
-        let last_sequence = admission
+        let admitted_through = admission
             .events
             .last()
-            .expect("Worker admission is nonempty")
+            .filter(|event| event.identity == *identity)
+            .ok_or_else(|| {
+                TalosError::internal("Worker admission does not match the requested Turn.")
+            })?
             .sequence;
-        let durable_tail = 0;
+        let identity = identity.clone();
+        admission.permit.consume().await?;
+        if let Err(error) = self.project_worker(&session).await {
+            self.report_warning(&identity, error).await;
+        }
         let (completion_tx, completion_rx) = oneshot::channel();
         let (input_tx, input_rx) = mpsc::channel(1);
         let (terminal_commit_tx, _terminal_commit_rx) = watch::channel(false);
         let active = ActiveTimelineStream {
+            admitted_through,
             identity: identity.clone(),
             session,
             input_tx,
@@ -45,24 +64,9 @@ impl AgentExecutionDriver {
         let driver = self.clone();
         let task_active = active.clone();
         let task = tokio::spawn(async move {
-            match admission.permit.consume().await {
-                Ok(()) => {
-                    driver
-                        .drive(
-                            task_active,
-                            events,
-                            input_rx,
-                            settlement,
-                            (durable_tail, last_sequence),
-                            observation_stop,
-                        )
-                        .await
-                }
-                Err(error) => driver
-                    .recover_failed_execution(&task_active, durable_tail, &error)
-                    .await
-                    .map(Some),
-            }
+            driver
+                .drive(task_active, events, input_rx, settlement, observation_stop)
+                .await
         });
         let task = tokio_util::task::AbortOnDropHandle::new(task);
         let driver = self.clone();
@@ -80,7 +84,7 @@ impl AgentExecutionDriver {
                         .await
                     {
                         Ok(Some(current)) if current.identity == identity => driver
-                            .recover_failed_execution(&active, current.last_event_seq, &error)
+                            .recover_failed_execution(&active, &error)
                             .await
                             .map(Some),
                         Ok(_) => Err(error),
@@ -100,10 +104,7 @@ impl AgentExecutionDriver {
                 Err(error) => Err(error),
             };
             if let Ok(settlement) = &result {
-                if let Err(error) = driver
-                    .finish_product_delivery(&active, settlement, &purpose)
-                    .await
-                {
+                if let Err(error) = Self::finish_product_delivery(&active, settlement, &purpose) {
                     result = Err(error);
                 }
             }

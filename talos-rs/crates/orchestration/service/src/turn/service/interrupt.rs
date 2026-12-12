@@ -120,62 +120,28 @@ impl TurnService {
             AgentExecutionDriver::wait_for_terminal_commit(waiter).await?;
             return Ok(cleanup);
         }
-        self.complete_recovered_turn(
-            &identity,
-            talos_agent::AgentRunFailure::from(TalosError::new(
-                talos_error::ErrorCode::Cancelled,
-                "Agent Turn was interrupted",
-            )),
-            cleanup,
-            recovery_owner.expect("orphan interrupt holds Session ownership"),
-            None,
-            /*dispatch*/ true,
-        )
-        .await
-    }
-
-    /// Recover an orphan only while holding the existing Session exclusion.
-    /// Service live absence is not proof of Harness cleanup; the exact control
-    /// outcome must authorize terminal persistence before product completion.
-    async fn complete_recovered_turn(
-        &self,
-        identity: &AgentTurnRef,
-        failure: talos_agent::AgentRunFailure,
-        cleanup: AgentInterruptOutcome,
-        ownership: crate::turn::agent_execution::SessionMaintenanceGuard,
-        admission_guard: Option<tokio::sync::OwnedRwLockReadGuard<()>>,
-        dispatch: bool,
-    ) -> TalosResult<AgentInterruptOutcome> {
-        if matches!(cleanup, AgentInterruptOutcome::CleanupUnconfirmed { .. }) {
-            return Ok(cleanup);
-        }
-        let current = self.canonical_active_turn(&identity.session_id).await?;
-        let Some(current) = current.filter(|active| active.identity == *identity) else {
-            return self.completed_or_missing_interrupt(identity).await;
-        };
+        // Keep the maintenance guard until the terminal fact is durable. Release
+        // it before the receipt consumer can dispatch another Turn.
         let settlement = self
             .execution
-            .settle_recovered_turn(
-                identity.clone(),
-                current.last_event_seq,
-                failure,
-                cleanup.clone(),
+            .recovered_worker_settlement(
+                &identity,
+                None,
+                &TalosError::new(
+                    talos_error::ErrorCode::Cancelled,
+                    "Agent Turn was interrupted",
+                ),
             )
             .await?;
-        let AgentRunSettlement::Finished { event, result, .. } = settlement else {
-            return Err(TalosError::internal(
-                "terminal recovery returned a waiting settlement",
-            ));
-        };
-        // Waiting/orphan recovery has no live execution task to commit the
-        // terminal cursor. Retain the original Service exclusion until the same
-        // Worker has acknowledged the already-persisted terminal fact.
-        drop(ownership);
-        drop(admission_guard);
-        if let Err(error) = result {
+        drop(recovery_owner);
+        if let AgentRunSettlement::Finished {
+            result: Err(error), ..
+        } = settlement
+        {
             talos_logging::report_error(&error);
         }
-        let _notice = self.finish_turn(&event, None, None, dispatch).await?;
+        self.recover_worker_settlements(&identity.session_id, true)
+            .await?;
         Ok(cleanup)
     }
 

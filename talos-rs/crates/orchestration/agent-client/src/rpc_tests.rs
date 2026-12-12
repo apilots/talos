@@ -151,11 +151,11 @@ async fn serve(
     harness: Arc<dyn AgentHarness>,
     binder: Option<AgentInvocationResourceBinder>,
 ) -> (RemoteAgentClient, AgentHarnessRpcAdapter, TlsServer) {
-    let adapter = AgentHarnessRpcAdapter::new(
+    let adapter = AgentHarnessRpcAdapter::new(talos_agent::WorkerExecution::new(
         auth().node_id,
         config(home.path()),
         vec![(TEST_AGENT_ID.into(), harness)],
-    );
+    ));
     let adapter = match binder {
         Some(binder) => adapter.with_resource_binder(binder),
         None => adapter,
@@ -429,7 +429,7 @@ async fn local_host_execution_survives_cloud_lease_revocation_and_reconnect_drai
         node_id: "node-1".into(),
         token: "private-host-credential".into(),
     };
-    adapter.install_local_auth(&local_auth).unwrap();
+    adapter.execution().install_local_auth(&local_auth).unwrap();
     let cloud_auth = NodeAuth {
         node_id: uuid::Uuid::new_v4().to_string(),
         token: "cloud-lease-secret".into(),
@@ -489,7 +489,7 @@ async fn local_host_execution_survives_cloud_lease_revocation_and_reconnect_drai
         panic!("local Turn did not finish");
     };
     assert!(result.is_ok());
-    adapter.clear_local_auth();
+    adapter.execution().clear_local_auth();
     let error = match local
         .start(run_params(
             AgentTurnRef::new("session-3", "closed-host"),
@@ -685,22 +685,32 @@ async fn library_client_in(
         open_journal(home).await,
         Default::default(),
     );
-    let adapter = AgentHarnessRpcAdapter::new(
+    let execution = talos_agent::WorkerExecution::new(
         "embedded".into(),
         config(home),
         vec![(TEST_AGENT_ID.into(), durable)],
     );
-    let adapter = match binder {
-        Some(binder) => adapter.with_resource_binder(binder),
-        None => adapter,
-    };
+
     let auth = NodeAuth {
         node_id: "embedded".into(),
         token: "private-process-credential".into(),
     };
-    adapter.install_local_auth(&auth).unwrap();
-    let client = adapter
-        .local_harness(TEST_AGENT_ID.into(), auth, uuid::Uuid::new_v4().to_string())
+    execution.install_local_auth(&auth).unwrap();
+    let adapter = AgentHarnessRpcAdapter::new(execution.clone());
+    let adapter = match &binder {
+        Some(binder) => adapter.with_resource_binder(binder.clone()),
+        None => adapter,
+    };
+    let client = execution
+        .local_harness(
+            TEST_AGENT_ID.into(),
+            auth,
+            uuid::Uuid::new_v4().to_string(),
+            Arc::new(move |auth, session| match &binder {
+                Some(binder) => binder(auth, session, None),
+                None => Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) }),
+            }),
+        )
         .unwrap();
     (provider, adapter, client)
 }
@@ -756,7 +766,7 @@ async fn library_admission_preserves_the_gate_and_large_history_without_rpc() {
     assert_large_history(execution).await;
     client.shutdown(Duration::from_secs(2)).await.unwrap();
     assert!(provider.shutdown_called.load(Ordering::Acquire));
-    adapter.clear_local_auth();
+    adapter.execution().clear_local_auth();
     assert!(client
         .read_session_execution_state(session_params())
         .await
@@ -816,7 +826,7 @@ async fn rpc_interrupt_coordinator_gate_remains_a_preflight_status() {
         }),
     )
     .await;
-    adapter.clear_local_auth();
+    adapter.execution().clear_local_auth();
     while events.recv().await.is_some() {}
     let status = result.expect_err("coordinator gate must reject before returning an RPC payload");
     assert!(agent_protocol::error_pb::decode_status(status).is_code(ErrorCode::Conflict));

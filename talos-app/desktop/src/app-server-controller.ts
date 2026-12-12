@@ -44,7 +44,9 @@ interface SubscriptionReplayState {
   userId: string | null;
   sessionId: string;
   turnId: string | null;
-  subscriptionId: string | null;
+  // The renderer keeps its first acknowledgement across app-server restarts.
+  rendererId: string | null;
+  backendId: string | null;
   replayLimit: number | null;
   lastEventId: string | null;
   closeWhenIdle: boolean | null;
@@ -61,7 +63,7 @@ export class DesktopAppServerController {
   private subscriptionAccount?: { token: string; userId: string };
   private subscriptionAccountRequest?: { token: string; response: Promise<string> };
   private readonly subscriptions = new Map<string, SubscriptionReplayState>();
-  private readonly sessionsBySubscriptionId = new Map<string, string>();
+  private readonly sessionsByRendererId = new Map<string, string>();
 
   constructor(private readonly options: DesktopAppServerControllerOptions) {}
 
@@ -136,11 +138,10 @@ export class DesktopAppServerController {
       this.retainAccountSubscriptions((result as AppProtocol.AuthSessionReadResponse).session?.user.user_id ?? null);
     }
     if (subscription && this.subscriptions.get(subscription.sessionId) === subscription) {
-      for (const [subscriptionId, sessionId] of this.sessionsBySubscriptionId) {
-        if (sessionId === subscription.sessionId) this.sessionsBySubscriptionId.delete(subscriptionId);
-      }
-      subscription.subscriptionId = (result as AppProtocol.SubscribeTimelineResponse).subscriptionId;
-      this.sessionsBySubscriptionId.set(subscription.subscriptionId, subscription.sessionId);
+      if (previous?.rendererId) this.sessionsByRendererId.delete(previous.rendererId);
+      subscription.rendererId = (result as AppProtocol.SubscribeTimelineResponse).subscriptionId;
+      subscription.backendId = subscription.rendererId;
+      this.sessionsByRendererId.set(subscription.rendererId, subscription.sessionId);
     }
     if (method === "event/unsubscribe") {
       this.forgetSubscription((params as AppProtocol.EventUnsubscribeRequest).subscriptionId);
@@ -217,10 +218,13 @@ export class DesktopAppServerController {
   private handleSubscriptionTerminated(notification: AppProtocol.SubscriptionTerminatedNotification): void {
     const subscription = this.subscriptions.get(notification.sessionId);
     if (!subscription) return;
-    if (subscription.subscriptionId === null) this.subscriptions.delete(notification.sessionId);
-    else if (!this.sessionsBySubscriptionId.has(notification.subscriptionId)) return;
-    this.forgetSubscription(notification.subscriptionId);
-    this.options.onSubscriptionTerminated?.(notification);
+    if (subscription.backendId !== null && subscription.backendId !== notification.subscriptionId) return;
+    this.subscriptions.delete(notification.sessionId);
+    if (subscription.rendererId) this.sessionsByRendererId.delete(subscription.rendererId);
+    this.options.onSubscriptionTerminated?.({
+      ...notification,
+      subscriptionId: subscription.rendererId ?? notification.subscriptionId,
+    });
   }
 
   private handleError(error: unknown): void {
@@ -228,15 +232,15 @@ export class DesktopAppServerController {
     const message = "The app-server event stream failed. Please reconnect.";
     this.publishRuntimeState({ kind: "error", message, error: error instanceof TalosApiError ? error.apiError : null });
     for (const subscription of [...this.subscriptions.values()]) {
-      if (subscription.subscriptionId === null) { this.subscriptions.delete(subscription.sessionId); continue; }
+      if (subscription.rendererId === null) { this.subscriptions.delete(subscription.sessionId); continue; }
       this.handleSubscriptionTerminated({
-        subscriptionId: subscription.subscriptionId,
+        subscriptionId: subscription.backendId ?? subscription.rendererId,
         sessionId: subscription.sessionId,
         reason: "interrupted",
         message,
       });
     }
-    this.sessionsBySubscriptionId.clear();
+    this.sessionsByRendererId.clear();
   }
 
   private handleServerRequest(request: AppProtocol.JsonRpcRequest): unknown {
@@ -298,8 +302,9 @@ export class DesktopAppServerController {
       if (userId !== session.user.user_id) throw new TalosApiError({ code: AppProtocol.ErrorCode.Unauthenticated, message: "Sign in with the subscription's account to reconnect.", localization: null });
     }
     for (const subscription of subscriptions) {
-      if (subscription.subscriptionId === null) continue;
+      if (subscription.rendererId === null) continue;
       if (this.closed || this.bridge !== bridge || this.subscriptions.get(subscription.sessionId) !== subscription) return;
+      subscription.backendId = null;
       const response = await bridge.invoke<AppProtocol.SubscribeTimelineResponse>(
         "event/subscribe",
         {
@@ -312,10 +317,10 @@ export class DesktopAppServerController {
         } satisfies AppProtocol.SubscribeTimelineRequest,
         { actorCredentials: session ? { credential: { type: "existing_session_token", token: session.access_token } } : null },
       );
-      if (this.closed || this.bridge !== bridge || this.subscriptions.get(subscription.sessionId) !== subscription) return;
-      this.sessionsBySubscriptionId.set(subscription.subscriptionId, subscription.sessionId);
-      subscription.subscriptionId = response.subscriptionId;
-      this.sessionsBySubscriptionId.set(response.subscriptionId, subscription.sessionId);
+      if (this.closed || this.bridge !== bridge || this.subscriptionEpoch !== epoch) return;
+      if (this.subscriptions.get(subscription.sessionId) === subscription) {
+        subscription.backendId = response.subscriptionId;
+      }
     }
   }
 
@@ -348,7 +353,8 @@ export class DesktopAppServerController {
       userId,
       sessionId: params.sessionId,
       turnId: params.turnId ?? null,
-      subscriptionId: null,
+      rendererId: null,
+      backendId: null,
       replayLimit: params.replayLimit,
       lastEventId: params.sinceEventId,
       closeWhenIdle: params.closeWhenIdle ?? null,
@@ -359,15 +365,12 @@ export class DesktopAppServerController {
   }
 
   private forgetSubscription(subscriptionId: string): void {
-    const sessionId = this.sessionsBySubscriptionId.get(subscriptionId);
+    const sessionId = this.sessionsByRendererId.get(subscriptionId);
     if (!sessionId) {
       return;
     }
-    for (const [knownSubscriptionId, knownSessionId] of this.sessionsBySubscriptionId) {
-      if (knownSessionId === sessionId) {
-        this.sessionsBySubscriptionId.delete(knownSubscriptionId);
-      }
-    }
+    this.sessionsByRendererId.delete(subscriptionId);
+    if (this.subscriptions.get(sessionId)?.rendererId !== subscriptionId) return;
     this.subscriptions.delete(sessionId);
   }
 
@@ -377,9 +380,9 @@ export class DesktopAppServerController {
     this.subscriptionEpoch += 1;
     const subscriptions = [...this.subscriptions.values()];
     this.subscriptions.clear();
-    this.sessionsBySubscriptionId.clear();
+    this.sessionsByRendererId.clear();
     for (const subscription of subscriptions) {
-      if (subscription.subscriptionId !== null) this.options.onSubscriptionTerminated?.({ subscriptionId: subscription.subscriptionId, sessionId: subscription.sessionId, reason: "interrupted", message: "The subscription was closed because the desktop account or lifecycle changed." });
+      if (subscription.rendererId !== null) this.options.onSubscriptionTerminated?.({ subscriptionId: subscription.rendererId, sessionId: subscription.sessionId, reason: "interrupted", message: "The subscription was closed because the desktop account or lifecycle changed." });
     }
   }
 
@@ -390,9 +393,9 @@ export class DesktopAppServerController {
   private resolveUnsubscribeParams(
     params: AppProtocol.EventUnsubscribeRequest,
   ): AppProtocol.EventUnsubscribeRequest {
-    const sessionId = this.sessionsBySubscriptionId.get(params.subscriptionId);
+    const sessionId = this.sessionsByRendererId.get(params.subscriptionId);
     const currentSubscriptionId = sessionId
-      ? this.subscriptions.get(sessionId)?.subscriptionId
+      ? this.subscriptions.get(sessionId)?.backendId
       : undefined;
     return {
       subscriptionId: currentSubscriptionId ?? params.subscriptionId,

@@ -317,12 +317,29 @@ async fn idle_view_displays_a_peer_turn_that_already_finished() {
             None,
         )
         .data;
+        state.next_history_error = Some(talos_error::TalosError::internal("retry later"));
+        state.session_history_turns[0].completed_event_seq = 13;
         state.message_queue_subscribers[0]
-            .try_send(crate::client::SessionEvent::TurnChanged(12))
+            .try_send(crate::client::SessionEvent::TurnChanged {
+                event_seq: 12,
+                event_id: "ev_12".into(),
+            })
             .unwrap();
     }
 
+    app.session_event_cursor = Some("ev_5".into());
     app.poll_session_events().await;
+    app.poll_session_events().await;
+    assert_eq!(app.session_event_cursor.as_deref(), Some("ev_5"));
+    assert!(app.message_queue_retry_at.is_some());
+    app.message_queue_retry_at = Some(std::time::Instant::now());
+    app.poll_session_events().await;
+    app.session_subscription = None;
+    app.ensure_session_subscription().await;
+    assert_eq!(
+        client.state.lock().unwrap().subscription_cursor.as_deref(),
+        Some("ev_13")
+    );
     assert!(app
         .render_runtime
         .store()
@@ -330,6 +347,40 @@ async fn idle_view_displays_a_peer_turn_that_already_finished() {
         .iter()
         .flat_map(|block| &block.lines)
         .any(|line| line.plain_text().contains("answer from peer")));
+}
+
+#[tokio::test]
+async fn expired_session_cursor_reloads_history_before_subscribing() {
+    let (mut app, client) = connected_app().await;
+    app.session_subscription = None;
+    app.session_event_cursor = Some("ev_5".into());
+    {
+        let mut state = client.state.lock().unwrap();
+        state.next_subscription_error = Some(talos_error::TalosError::new(
+            talos_error::ErrorCode::EventCursorExpired,
+            "old generation",
+        ));
+        state.session_history_turns = completed_history_response(
+            vec![completed_text_message(
+                "reply",
+                AgentMessageRole::Agent,
+                "new generation",
+            )],
+            None,
+        )
+        .data;
+    }
+    app.ensure_session_subscription().await;
+    assert!(app.session_event_cursor.is_none());
+    assert!(app.message_queue_retry_at.is_some());
+    app.message_queue_retry_at = Some(std::time::Instant::now());
+    app.ensure_session_subscription().await;
+    assert_eq!(
+        client.state.lock().unwrap().subscription_cursor.as_deref(),
+        Some("ev_9")
+    );
+    assert!(app.session_subscription.is_some());
+    assert!(interactive_transcript_text(&app).contains("new generation"));
 }
 
 #[tokio::test]

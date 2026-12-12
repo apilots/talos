@@ -75,17 +75,21 @@ impl SubagentService {
     ) -> TalosResult<SubagentSnapshot> {
         let identity = talos_agent_api::AgentTurnRef::new(&subagent.session_id, &turn_id);
         let mut reducer = AgentEventReducer::new(identity.clone());
-        let mut last_payload = None;
+        let mut terminal = None;
         self.timeline
             .scan_turn_events(&identity, |event| {
-                last_payload = Some(event.payload.clone());
-                reducer.apply(event)?;
-                Ok(())
+                if event.payload.is_terminal() {
+                    terminal = Some(event.payload.clone());
+                }
+                reducer.apply(event)
             })
             .await?;
-        let last_payload = last_payload.ok_or_else(|| missing_turn_state(&subagent.session_id))?;
-        let messages = reducer.checkpoint().messages;
-        let outcome = build_outcome(active_state.as_ref(), turn_id, &last_payload, &messages)?;
+        let checkpoint = reducer.into_checkpoint();
+        if checkpoint.last_sequence == 0 {
+            return Err(missing_turn_state(&subagent.session_id));
+        }
+        let messages = checkpoint.messages;
+        let outcome = build_outcome(active_state.as_ref(), turn_id, terminal, &messages)?;
         Ok(SubagentSnapshot {
             subagent,
             agent_id,
@@ -111,11 +115,11 @@ impl SubagentService {
 fn build_outcome(
     active_state: Option<&TimelineActiveTurn>,
     turn_id: String,
-    last_payload: &AgentEventPayload,
+    terminal: Option<AgentEventPayload>,
     messages: &[AgentMessage],
 ) -> TalosResult<SubagentOutcome> {
-    match last_payload {
-        AgentEventPayload::TurnCompleted(_) => {
+    match terminal {
+        Some(AgentEventPayload::TurnCompleted(_)) => {
             let (output, truncated) = bounded_final_answer(messages, MAX_TERMINAL_OUTPUT_BYTES);
             Ok(SubagentOutcome::Completed {
                 turn_id,
@@ -123,12 +127,11 @@ fn build_outcome(
                 truncated,
             })
         }
-        AgentEventPayload::TurnFailed(failed) => {
+        Some(AgentEventPayload::TurnFailed(failed)) => {
             if failed.error.code == talos_error::ErrorCode::Cancelled {
                 return Ok(SubagentOutcome::Interrupted { turn_id });
             }
-            let (error, truncated) =
-                truncate_utf8(failed.error.message.clone(), MAX_TERMINAL_OUTPUT_BYTES);
+            let (error, truncated) = truncate_utf8(failed.error.message, MAX_TERMINAL_OUTPUT_BYTES);
             Ok(SubagentOutcome::Failed {
                 error,
                 turn_id,

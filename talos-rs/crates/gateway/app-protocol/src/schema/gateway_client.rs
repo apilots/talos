@@ -98,6 +98,15 @@ macro_rules! collect_gateway_client_entries {
             $target:ident
         );
     )*) => {
+        /// Index each JSON-RPC result by wire method, including alias and null results.
+        #[derive(serde::Serialize, schemars::JsonSchema)]
+        pub(super) struct GatewayRpcResults {
+            $(
+                #[serde(rename = $wire)]
+                $fn: $resp,
+            )*
+        }
+
         pub fn generate_typescript() -> String {
             let mut imports = BTreeSet::new();
             let mut entries = String::new();
@@ -114,7 +123,13 @@ macro_rules! collect_gateway_client_entries {
                         "  {:?}: {result_ts};",
                         $wire
                     );
-                    write_client_method(&mut methods, $wire, stringify!($fn), stringify!($param_def) == "null", matches!($wire, "initialize" | "desktop/streamOpen" | "desktop/streamSend" | "desktop/streamClose" | "desktop/workerIdentity" | "desktop/workerEnroll"));
+                    // Trajectory reads share the file lane but carry typed results.
+                    let transport_only = ($wire.starts_with("file/") && stringify!($transfer) == "file") || matches!(
+                        $wire,
+                        "initialize" | "desktop/streamOpen" | "desktop/streamSend"
+                            | "desktop/streamClose" | "desktop/workerIdentity" | "desktop/workerEnroll"
+                    );
+                    write_client_method(&mut methods, $wire, stringify!($fn), stringify!($param_def) == "null", transport_only);
                     if let Some((prefix, method)) = $wire.rsplit_once('/') {
                         if let Some(group) = groups.get_mut(prefix) {
                             write_group_method(group, $wire, method, stringify!($param_def) == "null");

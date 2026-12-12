@@ -17,7 +17,7 @@ use talos_sdk::{
     TimelineActiveTurn, TimelineEvent, UserPermissionMode,
 };
 use talos_sdk_embedded::EmbeddedServerClient;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 use tokio::sync::{Mutex, MutexGuard};
 
 /// Receives queue invalidations and product notices on the shared Session stream.
@@ -29,16 +29,21 @@ pub struct SessionSubscription {
     forward_task: Option<tokio::task::JoinHandle<()>>,
     pub(crate) rendered_event_seq: i64,
     pub(crate) turn_change_seq: i64,
+    pub(crate) pending_cursor: Option<(i64, String)>,
 }
 
 /// Session-scoped UI signals; canonical Turn execution keeps its existing owner.
 pub(crate) enum SessionEvent {
-    TurnChanged(i64),
+    TurnChanged {
+        event_seq: i64,
+        event_id: String,
+    },
     QueueChanged(MessageQueueChangedNotification),
     AutomationChanged(talos_sdk::AutomationChangedNotification),
     Notice {
+        event_id: String,
         event_seq: i64,
-        notice: talos_sdk::TimelineSystemNotice,
+        notice: Box<talos_sdk::TimelineSystemNotice>,
     },
 }
 
@@ -52,6 +57,7 @@ impl SessionSubscription {
             forward_task,
             rendered_event_seq: 0,
             turn_change_seq: 0,
+            pending_cursor: None,
         }
     }
 
@@ -157,7 +163,11 @@ pub trait GatewayClient: Send + Sync {
         request: SubmitTurnInputRequest,
     ) -> TalosResult<SubmitTurnInputResponse>;
     /// Reuses the persistent Session event stream for queue invalidations.
-    async fn subscribe_session_events(&self, session_id: &str) -> TalosResult<SessionSubscription>;
+    async fn subscribe_session_events(
+        &self,
+        session_id: &str,
+        since_event_id: Option<String>,
+    ) -> TalosResult<SessionSubscription>;
     async fn update_session_model_selection(
         &self,
         session_id: &str,
@@ -172,15 +182,12 @@ pub trait GatewayClient: Send + Sync {
     async fn clear_session(&self, session_id: &str) -> TalosResult<SessionInfo>;
     async fn get_session_history(&self, session_id: &str) -> TalosResult<SessionHistoryResponse>;
     async fn get_active_turn(&self, session_id: &str) -> TalosResult<Option<TimelineActiveTurn>>;
-    /// Reports the accepted Turn ID before opening its Timeline stream.
-    async fn start_turn_stream(
-        &self,
-        request: StartTurnRequest,
-        accepted_turn: Option<oneshot::Sender<String>>,
-    ) -> TalosResult<mpsc::Receiver<TimelineEvent>>;
-    async fn reconnect_active_turn_stream(
+    async fn start_turn(&self, request: StartTurnRequest) -> TalosResult<String>;
+    /// Resolve the active Turn only when admission did not supply a target.
+    async fn observe_turn(
         &self,
         session_id: &str,
+        turn_id: Option<String>,
         since_event_id: Option<String>,
     ) -> TalosResult<mpsc::Receiver<TimelineEvent>>;
     async fn subscribe_session_timeline(
@@ -222,7 +229,7 @@ impl<C: SdkGatewayClient> SdkRequest<'_, C> {
             .map(|response| response.session)
     }
 
-    // Keep the original request handle across admission or active-turn lookup
+    // Keep the original request handle across active-turn lookup
     // and subscription. Session-wide subscriptions outlive individual Turns.
     async fn timeline(
         mut self,
@@ -464,15 +471,19 @@ impl<C: SdkRequestSource> GatewayClient for C {
         SdkGatewayClient::submit_turn_input(client.client(), request).await
     }
 
-    async fn subscribe_session_events(&self, session_id: &str) -> TalosResult<SessionSubscription> {
+    async fn subscribe_session_events(
+        &self,
+        session_id: &str,
+        since_event_id: Option<String>,
+    ) -> TalosResult<SessionSubscription> {
         let mut client = self.request().await;
         let subscription = SdkGatewayClient::open_timeline_stream(
             client.client(),
             SubscribeTimelineRequest {
                 session_id: session_id.to_string(),
                 turn_id: None,
-                since_event_id: None,
-                replay_limit: Some(0),
+                since_event_id,
+                replay_limit: Some(256),
                 close_when_idle: Some(false),
                 close_on_terminal: Some(false),
             },
@@ -490,10 +501,10 @@ impl<C: SdkRequestSource> GatewayClient for C {
                     event = timeline.recv() => {
                         let Some(event) = event else { return; };
                         let signal = match event.event {
-                            talos_sdk::TimelineEventPayload::SystemNotice(notice) => SessionEvent::Notice { event_seq: event.event_seq, notice },
+                            talos_sdk::TimelineEventPayload::SystemNotice(notice) => SessionEvent::Notice { event_id: event.event_id, event_seq: event.event_seq, notice: Box::new(notice) },
                             talos_sdk::TimelineEventPayload::Agent(agent)
                                 if matches!(agent.payload, talos_sdk::AgentEventPayload::TurnStarted(_)) || agent.payload.is_terminal() =>
-                                    SessionEvent::TurnChanged(event.event_seq),
+                                    SessionEvent::TurnChanged { event_id: event.event_id, event_seq: event.event_seq },
                             _ => continue,
                         };
                         if sender.send(signal).await.is_err() { return; }
@@ -576,16 +587,19 @@ impl<C: SdkRequestSource> GatewayClient for C {
 
     async fn get_session_history(&self, session_id: &str) -> TalosResult<SessionHistoryResponse> {
         let mut client = self.request().await;
-        SdkGatewayClient::get_session_history(
+        // Keep the bounded transcript at the current tail even for long Sessions.
+        let mut history = SdkGatewayClient::get_session_history(
             client.client(),
             SessionHistoryRequest {
-                sort: None,
+                sort: Some(talos_sdk::SessionHistorySort::Desc),
                 session_id: session_id.to_string(),
                 cursor: None,
                 limit: Some(1000),
             },
         )
-        .await
+        .await?;
+        history.data.reverse();
+        Ok(history)
     }
 
     async fn get_active_turn(&self, session_id: &str) -> TalosResult<Option<TimelineActiveTurn>> {
@@ -600,50 +614,46 @@ impl<C: SdkRequestSource> GatewayClient for C {
         .map(|response| response.active_turn.map(|snapshot| snapshot.active_turn))
     }
 
-    async fn start_turn_stream(
-        &self,
-        mut request: StartTurnRequest,
-        accepted_turn: Option<oneshot::Sender<String>>,
-    ) -> TalosResult<mpsc::Receiver<TimelineEvent>> {
-        let session_id = request.session_id.clone();
-        if request.client_request_id.is_none() {
-            request.client_request_id = Some(format!("tui-{}", uuid::Uuid::new_v4().simple()));
-        }
-        let mut client = self.request().await;
-        let response = client.client().start_turn(request).await?;
-        if let Some(accepted_turn) = accepted_turn {
-            let _ = accepted_turn.send(response.turn_id.clone());
-        }
-        client
-            .timeline(session_id, Some(response.turn_id), None)
+    async fn start_turn(&self, request: StartTurnRequest) -> TalosResult<String> {
+        Ok(self
+            .request()
             .await
+            .client()
+            .start_turn(request)
+            .await?
+            .turn_id)
     }
 
-    async fn reconnect_active_turn_stream(
+    async fn observe_turn(
         &self,
         session_id: &str,
+        turn_id: Option<String>,
         since_event_id: Option<String>,
     ) -> TalosResult<mpsc::Receiver<TimelineEvent>> {
         let mut client = self.request().await;
-        let active_turn = client
-            .client()
-            .get_active_turn(SessionActiveTurnRequest {
-                session_id: session_id.to_string(),
-            })
-            .await?
-            .active_turn;
-        let Some(active_turn) = active_turn else {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::Conflict,
-                "No active turn stream is available for this session.".to_string(),
-            ));
+        let turn_id = match turn_id {
+            Some(id) => id,
+            None => {
+                client
+                    .client()
+                    .get_active_turn(SessionActiveTurnRequest {
+                        session_id: session_id.to_string(),
+                    })
+                    .await?
+                    .active_turn
+                    .ok_or_else(|| {
+                        TalosError::new(
+                            talos_error::ErrorCode::Conflict,
+                            "No active turn stream is available for this session.".to_string(),
+                        )
+                    })?
+                    .active_turn
+                    .identity
+                    .turn_id
+            }
         };
         client
-            .timeline(
-                session_id.into(),
-                Some(active_turn.active_turn.identity.turn_id),
-                since_event_id,
-            )
+            .timeline(session_id.into(), Some(turn_id), since_event_id)
             .await
     }
 

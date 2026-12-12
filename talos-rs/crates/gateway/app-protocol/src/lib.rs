@@ -4,6 +4,7 @@ pub mod jsonrpc;
 #[macro_use]
 pub mod manifest;
 pub mod notifications;
+#[cfg(feature = "relay")]
 pub mod relay;
 pub mod requests;
 pub mod schema;

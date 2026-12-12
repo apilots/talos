@@ -8,7 +8,7 @@ talos_app_protocol::gateway_method_policy! {
     embedded_client_policy, standard;
     skip:
         Initialize, DesktopStreamOpen, DesktopStreamSend, DesktopStreamClose,
-        DesktopWorkerIdentity, DesktopWorkerEnroll, SessionFork, GitCheckoutRead,
+        DesktopWorkerIdentity, DesktopWorkerEnroll,
         FilePreviewPrepare, FilePreviewRead, FilePreviewClose, ComputerLocal,
         ComputerReadManagedWorker, ComputerCreateManagedWorker, ProfileRead,
         TrajectoryCapabilities, TurnStart, EventUnsubscribe, FileUpload, FileContent,

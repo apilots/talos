@@ -47,7 +47,7 @@ when their trusted User and Workspace identities match.
 | AgentDefinition | Configured Agent identity, Provider kind and typed configuration | An LLM provider alone |
 | AgentSession | Provider-owned live execution/management handle | A second persisted Session record |
 | Turn | One logical interaction identified by AgentTurnRef | Exactly one model call or invocation |
-| AgentContext | Service-resolved input for one logical Turn | A serialized duplicate of Session state |
+| AgentContext | Service-authorized inputs that Worker resolves for one Turn | A serialized duplicate of Session state |
 
 ## Workspace and working directory
 
@@ -76,9 +76,12 @@ target does not itself create a new memory scope.
 
 - Resolve the initial Agent binding through product routing; dispatch later work
   with the Session's exact binding. Do not silently re-route each Turn.
-- Service builds AgentSessionContext from durable binding and resolved Workspace,
-  then AgentContext with Turn, model, permissions, Project and environment inputs.
-  Pass these values through the execution layers; do not persist another snapshot.
+- Service supplies the saved Agent, Session, Workspace and user IDs in
+  [AgentSessionContext](../../talos-rs/crates/orchestration/agent-protocol/src/context.rs).
+  It adds the Turn, model selection, permissions, Project and directory inputs.
+  The [Worker Harness](../../talos-rs/crates/orchestration/agent/src/harness/context.rs)
+  resolves the effective Workspace and model before admission. Journal reads
+  use the saved identity even after an Agent is retired.
 - A logical Turn can release its live invocation while waiting for input and
   continue under the same identity. A terminal Turn is distinct from a waiting one.
 - Provider `close` releases live resources without deleting resumable state;

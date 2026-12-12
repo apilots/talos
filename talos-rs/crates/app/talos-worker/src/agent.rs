@@ -19,8 +19,12 @@ impl crate::TalosWorker {
         coordinator_id: &str,
     ) -> TalosResult<Arc<dyn agent_protocol::AgentHarness>> {
         self.ensure_execution_host(host)?;
-        host.adapter()
-            .local_harness(agent_id.to_owned(), auth.clone(), coordinator_id.to_owned())
+        host.execution.local_harness(
+            agent_id.to_owned(),
+            auth.clone(),
+            coordinator_id.to_owned(),
+            host.local_resources(),
+        )
     }
 
     pub fn local_environment(
@@ -29,6 +33,6 @@ impl crate::TalosWorker {
         auth: NodeAuth,
     ) -> TalosResult<Arc<dyn agent_protocol::WorkerEnvironment>> {
         self.ensure_execution_host(host)?;
-        host.adapter().local_environment(auth)
+        host.execution.local_environment(auth)
     }
 }

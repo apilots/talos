@@ -73,14 +73,14 @@ async fn guarded_run(interrupt: TalosResult<AgentInterruptOutcome>) -> GuardedRu
     let harness: Arc<dyn AgentHarness> =
         Arc::new(RunningHarness(stopped.clone(), events.clone(), interrupt));
     let home = tempfile::tempdir().unwrap();
-    let adapter = AgentHarnessRpcAdapter::new(
+    let adapter = AgentHarnessRpcAdapter::new(WorkerExecution::new(
         "node".into(),
         Arc::new(std::sync::RwLock::new(
             Config::default()
                 .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned())),
         )),
         vec![("agent".into(), harness.clone())],
-    );
+    ));
     adapter
         .install_registration(
             Registration {
@@ -95,6 +95,7 @@ async fn guarded_run(interrupt: TalosResult<AgentInterruptOutcome>) -> GuardedRu
         )
         .unwrap();
     let lease = adapter
+        .execution
         .authorize(&NodeAuth {
             node_id: "node".into(),
             token: "token".into(),
@@ -109,6 +110,7 @@ async fn guarded_run(interrupt: TalosResult<AgentInterruptOutcome>) -> GuardedRu
         agent_id: "agent".into(),
         session_id: identity.session_id.clone(),
         workspace: adapter
+            .execution
             .config
             .read()
             .unwrap()
@@ -120,8 +122,13 @@ async fn guarded_run(interrupt: TalosResult<AgentInterruptOutcome>) -> GuardedRu
         session_id: identity.session_id.clone(),
         turn_id: identity.turn_id.clone(),
     };
-    let pin = adapter.session_owner.pin(&identity.session_id).unwrap();
+    let pin = adapter
+        .execution
+        .session_owner
+        .pin(&identity.session_id)
+        .unwrap();
     let reservation = adapter
+        .execution
         .session_gate
         .reserve(
             &session,
@@ -131,7 +138,7 @@ async fn guarded_run(interrupt: TalosResult<AgentInterruptOutcome>) -> GuardedRu
             session_gate::RunAdmission::NewTurn,
         )
         .unwrap();
-    let execution = adapter.guard_run(
+    let execution = adapter.execution.guard_run(
         lease.clone(),
         harness,
         AgentRunExecution {
@@ -193,7 +200,7 @@ async fn unread_progress_stream_still_interrupts_on_revocation_and_expiry() {
         assert_eq!(run.events.capacity(), 0);
         assert!(!run.stopped.is_cancelled());
         if revoke {
-            run.adapter.clear_registration();
+            run.adapter.execution.clear_registration();
         } else {
             run.lease.deadline.send_replace(Instant::now());
         }
@@ -203,13 +210,21 @@ async fn unread_progress_stream_still_interrupts_on_revocation_and_expiry() {
         tokio::time::timeout(Duration::from_secs(2), run.events.closed())
             .await
             .unwrap();
-        assert!(run.adapter.session_owner.holds_turn(&run.identity));
+        assert!(run
+            .adapter
+            .execution
+            .session_owner
+            .holds_turn(&run.identity));
         run.settle
             .send(Ok(finished_receipt(&run.identity)))
             .unwrap();
         run.adapter.drain_disconnected().await.unwrap();
-        assert!(!run.adapter.session_owner.holds_turn(&run.identity));
-        assert!(run.adapter.active.lock().unwrap().is_empty());
+        assert!(!run
+            .adapter
+            .execution
+            .session_owner
+            .holds_turn(&run.identity));
+        assert!(run.adapter.execution.active.lock().unwrap().is_empty());
         // Cancellation never fabricates a successful settlement.
         let mut stream = run.response.into_inner();
         use tokio_stream::StreamExt;
@@ -246,19 +261,23 @@ async fn assert_disconnected_cleanup(finished: bool) {
     drop(run.response);
     tokio::task::yield_now().await;
     assert!(!run.stopped.is_cancelled());
-    run.adapter.clear_registration();
+    run.adapter.execution.clear_registration();
     let cleanup = tokio::time::timeout(Duration::from_secs(2), run.adapter.drain_disconnected())
         .await
         .unwrap();
     assert!(run.stopped.is_cancelled());
     assert_eq!(
-        run.adapter.session_owner.holds_turn(&run.identity),
+        run.adapter
+            .execution
+            .session_owner
+            .holds_turn(&run.identity),
         !finished
     );
     if finished {
         cleanup.unwrap();
         assert!(run
             .adapter
+            .execution
             .session_gate
             .authorize_active("agent", &run.identity, &run.peer)
             .unwrap());
@@ -268,6 +287,7 @@ async fn assert_disconnected_cleanup(finished: bool) {
             .is_code(ErrorCode::RunCleanupUnconfirmed));
         assert!(!run
             .adapter
+            .execution
             .session_gate
             .authorize_active("agent", &run.identity, &run.peer)
             .unwrap());

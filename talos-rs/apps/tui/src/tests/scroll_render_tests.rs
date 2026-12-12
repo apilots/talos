@@ -1036,6 +1036,10 @@ async fn test_failed_active_turn_does_not_drop_queued_message() {
         }
     }
 
+    let state = state.lock().unwrap();
+    assert_eq!(state.sent_requests.len(), 2);
+    assert!(state.sent_requests[0].client_request_id.is_some());
+    assert_eq!(state.sent_requests[0], state.sent_requests[1]);
     assert_eq!(app.message_queue.messages.len(), 1);
     assert_eq!(
         crate::message_queue::queued_message_text(&app.message_queue.messages[0]),

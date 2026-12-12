@@ -60,6 +60,10 @@ mod tests {
                 .unwrap(),
             snapshot
         );
+        for invalid_kind in [0, i32::MAX] {
+            assert!(gen::decode_browser_host_kind(invalid_kind, invalid).is_err());
+            assert!(gen::decode_browser_target_kind(invalid_kind, invalid).is_err());
+        }
         for operation in [
             BrowserOperation::Read,
             BrowserOperation::SelectTarget {

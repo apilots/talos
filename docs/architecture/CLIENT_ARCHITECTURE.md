@@ -46,6 +46,11 @@ error codes, ordering, pagination, optionality, and terminal outcomes stay
 aligned. A capability is not complete until the TypeScript SDK facades, Rust SDK,
 embedded SDK, and their product transports can all reach it.
 
+The Gateway manifest supplies each method's result type to both the JSON
+Schema `GatewayRpcResults` index and TypeScript clients. Transport adapters
+own encoded file payloads. Applications use byte-oriented SDK operations with
+progress and cancellation.
+
 ## TypeScript SDK
 
 | Package | Responsibility |
@@ -228,6 +233,11 @@ to bridge retained history. If the old terminal is absent from that bounded rang
 the newest page replaces the cached range and retains its older-page cursor;
 earlier Turns remain available through explicit paging.
 
+TUI keeps the original Start request and key until acknowledgement. After
+acknowledgement it reconnects using the accepted Turn ID and consumed cursor,
+even if the Turn has since finished. The Session subscription has its own cursor
+for queue changes and product notices.
+
 Turn-limited subscriptions end at that Turn's
 terminal fact and can miss later product notices. History notice IDs retain their historical position; live
 notices absent from the loaded page stay visible without duplication. SystemNotice
@@ -285,7 +295,9 @@ uses that account's current credential through normal request validation. Missin
 rejected or different-account credentials terminate recovery explicitly; there is
 no anonymous fallback. Logout, a new login, unsubscribe and controller shutdown
 retire subscription contexts; retired backend events are ignored. Original
-renderer unsubscribe handles continue to resolve after backend replacement.
+renderer handles stay stable across backend restarts. The controller translates
+unsubscribe requests to the current backend ID and termination notifications
+back to the original renderer ID.
 Subscriptions accept initial replay events before the subscribe response resumes;
 only delivered events advance their cursor, never an unconsumed high-water mark.
 Authenticated Desktop startup resumes the host lifecycle using the current

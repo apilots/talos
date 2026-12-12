@@ -2,9 +2,8 @@
 
 **Draft** · [PR #271](https://github.com/apilots/talos/pull/271) · `refactor/049-phase1-pb`
 
-Give each business decision one owner. Keep the execution path, supported
-clients and user-visible behavior intact. Remove duplicate implementations
-and then remove tests that observe exactly the same behavior.
+**Current scope** · Deliver the architecture upgrade. Preserve the execution
+path and business coverage. Work toward the 050 line targets is paused.
 
 | Contract | What it decides |
 | --- | --- |
@@ -21,24 +20,22 @@ includes main `92e4895f3`. It already shares the Gateway manifest, 52 unary
 Worker operations and generated subagent codecs. Worktree progress streams on
 the same service. Keep this cutover and the 62-crate layout.
 
-## Implementation order
+## Architecture delivery
 
-| Step | Work | Evidence needed to close |
-| --- | --- | --- |
-| 1 | [Check dependencies and contracts](spec/refactor-051-architecture-upgrade/design.md#a1-dependency-and-contract-boundaries) | Isolated SDK and Service dependency graphs, manifest coverage and a list of redundant API exports with their consumers. |
-| 2 | [Separate Worker execution from transport](spec/refactor-051-architecture-upgrade/design.md#a2-worker-entry) | Library, direct gRPC and reverse Connect use the same admission guard and journal. |
-| 3 | [Unify product settlement](spec/refactor-051-architecture-upgrade/design.md#a3-admission-and-settlement) | Live, interrupted and recovered invocations converge on the same durable receipt. |
-| 4 | [Resolve execution context at the Worker](spec/refactor-051-architecture-upgrade/design.md#a4-execution-context) | Compare Worker calls and effective model, workspace and permissions for the same Turn. |
-| 5 | [Bound historical reads](spec/refactor-051-architecture-upgrade/design.md#a5-history-and-projection) | Show identical snapshots and cursors with fewer rows decoded during history reads and subagent waits. |
-| 6 | [Separate submission from observation](spec/refactor-051-architecture-upgrade/design.md#a6-client-recovery) | Reconnect after ACK without another Start. Preserve Desktop termination delivery after restart. |
-| 7 | [Consolidate and verify](spec/refactor-051-architecture-upgrade/design.md#acceptance-and-delivery) | Map removed assertions to surviving observations, update net counts and run final local gates. |
+| Stage | Implementation and review evidence |
+| --- | --- |
+| [A1 · Dependencies and contracts](spec/refactor-051-architecture-upgrade/design.md#a1-dependency-and-contract-boundaries) | Check isolated product graphs. Relay is opt-in. Desktop uses one shared reservation. The Gateway manifest supplies 125 response entries, including aliases and null results. |
+| [A2 · Worker entry](spec/refactor-051-architecture-upgrade/design.md#a2-worker-entry) | Library and RPC share [WorkerExecution](talos-rs/crates/orchestration/agent/src/execution.rs). Verify admission, resource cleanup, lease revocation and backpressure across host entry points. |
+| [A3 · Settlement](spec/refactor-051-architecture-upgrade/design.md#a3-admission-and-settlement) | Service consumes one permit. Interrupted, live and recovered invocations use the [same receipt consumer](talos-rs/crates/orchestration/service/src/turn/service/completion.rs). Verify continuation, accounting, queue, compaction and clear/delete behavior. |
+| [A4 · Context](spec/refactor-051-architecture-upgrade/design.md#a4-execution-context) | Service forwards saved IDs and selection. The [Harness](talos-rs/crates/orchestration/agent/src/harness/context.rs) resolves effective inputs. Check fixed Personal Agent binding, child overrides, command replay and changed configuration. |
+| [A5 · History](spec/refactor-051-architecture-upgrade/design.md#a5-history-and-projection) | [Turn reads](talos-rs/crates/orchestration/service/src/timeline/turn_events.rs) pin the tail and decode only that Turn. Verify concurrent appends, multi-page reads and subagent waits. |
+| [A6 · Recovery](spec/refactor-051-architecture-upgrade/design.md#a6-client-recovery) | TUI resumes an acknowledged Turn without another Start. Desktop preserves renderer subscription IDs after backend replacement. Check replay, lag and unsubscribe. |
 
-The six stages and final verification are open. Start client recovery
-alongside the Worker changes once the contract checks are in place. Keep the existing
-[Session storage and fork guarantees](spec/refactor-048-incremental-session-history/design.md)
-throughout. Storage conversion belongs to 048.
+Keep [048 storage and fork guarantees](spec/refactor-048-incremental-session-history/design.md)
+throughout. Run the [local gates](spec/refactor-050-codebase-simplification/execution-plan.md#validation)
+and record the independent review in #271. Deploy Server and Worker together.
 
-## Review gate
+## Review gate at the 050 checkpoint
 
 | Tracked source | Integrated main | Reviewed branch | Net lines removed |
 | --- | ---: | ---: | ---: |
@@ -46,7 +43,7 @@ throughout. Storage conversion belongs to 048.
 | Tests, fixtures and E2E | 204,332 | 195,223 | 9,109 |
 | Total | 481,767 | 456,608 | 25,159 |
 
-The test target remains **50,000–70,000 lines and 30%–35%**. The shortfalls
+These counts predate 051. The test target remains **50,000–70,000 lines and 30%–35%**. The shortfalls
 are **40,891** and **52,191** lines at the respective lower bounds. Architecture
 changes earn only measured savings. Keep #271 Draft until both targets and the
 architecture checks pass. Reserve real-service E2E for release.

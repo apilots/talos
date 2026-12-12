@@ -9,11 +9,11 @@ mod error;
 mod event_admission;
 mod event_handle;
 mod event_sink;
+mod execution;
 mod harness;
 mod history;
 mod provider;
 mod router;
-mod rpc;
 mod session_owner;
 
 use std::sync::Arc;
@@ -34,6 +34,8 @@ pub use definition::{AgentDefinition, AgentDefinitionLoader};
 pub use error::AgentRunFailure;
 pub use event_handle::{AgentMessageBlockHandle, AgentMessageHandle};
 pub use event_sink::{AgentEventPipeline, AgentEventSink};
+pub use execution::rpc::{AgentHarnessRpcAdapter, AgentInvocationResourceBinder};
+pub use execution::{LocalResourceBinder, ResourceGuardFuture, WorkerExecution};
 pub use history::{
     SessionHistoryReadParams, SessionHistoryReadTurn, SessionHistoryReader, SessionHistoryWindow,
 };
@@ -43,7 +45,6 @@ pub use provider::{
     SessionTurnInputReceiver, SessionTurnParams, SessionTurnResult,
 };
 pub use router::AgentRouter;
-pub use rpc::{AgentHarnessRpcAdapter, AgentInvocationResourceBinder};
 pub use session_owner::{SessionLease, SessionOwner, SessionScanScope};
 
 /// Compose one execution instance with its Provider, journal and host collaborators.

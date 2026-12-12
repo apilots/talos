@@ -19,6 +19,14 @@ pub type WorktreeUpdateStream =
 /// Trusted actor and optional saved Workspace binding; never a fabricated Session.
 pub use agent_pb::WorkerEnvironmentContext;
 
+pub fn valid_environment_context(context: &WorkerEnvironmentContext) -> bool {
+    !context.user_id.trim().is_empty()
+        && context
+            .workspace_id
+            .as_ref()
+            .is_none_or(|id| !id.trim().is_empty())
+}
+
 /// Node-local environment owner. Clients hide local/direct/outbound transport.
 /// Callers authorize the selected node; network adapters additionally verify its lease
 /// and actor. Implementations own path validation and I/O, never product persistence.

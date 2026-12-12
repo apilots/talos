@@ -617,5 +617,5 @@ fn io_error(error: std::io::Error) -> TalosError {
 }
 
 #[cfg(test)]
-#[path = "rpc_session_gate_tests.rs"]
+#[path = "session_gate_tests.rs"]
 mod tests;

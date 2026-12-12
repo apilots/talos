@@ -23,17 +23,6 @@ pub fn invalid() -> TalosError {
 pub fn path(value: PathBuf) -> TalosResult<String> {
     value.into_os_string().into_string().map_err(|_| invalid())
 }
-pub fn validate_context(value: &WorkerEnvironmentContext) -> TalosResult<()> {
-    if value.user_id.trim().is_empty()
-        || value
-            .workspace_id
-            .as_ref()
-            .is_some_and(|id| id.trim().is_empty())
-    {
-        return Err(invalid());
-    }
-    Ok(())
-}
 pub(crate) fn validate_workspace(value: &WorkspaceInfoResponse) -> TalosResult<()> {
     if value.workspace_id.trim().is_empty()
         || value.root_prefix.is_empty()
@@ -47,8 +36,9 @@ pub fn decode_context(
     value: Option<pb::WorkerEnvironmentContext>,
 ) -> TalosResult<WorkerEnvironmentContext> {
     let value = value.ok_or_else(invalid)?;
-    validate_context(&value)?;
-    Ok(value)
+    crate::valid_environment_context(&value)
+        .then_some(value)
+        .ok_or_else(invalid)
 }
 pub fn encode_validated(value: PathBuf) -> TalosResult<pb::ValidatedDirectory> {
     Ok(pb::ValidatedDirectory {

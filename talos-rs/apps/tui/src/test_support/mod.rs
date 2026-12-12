@@ -67,6 +67,12 @@ impl MockGatewayClient {
                 compact_calls: 0,
                 compact_failures_remaining: 0,
                 clear_calls: 0,
+                pending_observation: None,
+                next_observation_error: None,
+                next_subscription_error: None,
+                next_history_error: None,
+                observed_turn_ids: Vec::new(),
+                subscription_cursor: None,
                 reconnect_calls: 0,
                 reconnect_gate: None,
                 reconnect_since_event_ids: Vec::new(),
@@ -463,13 +469,15 @@ impl GatewayClient for MockGatewayClient {
     async fn subscribe_session_events(
         &self,
         _session_id: &str,
+        since_event_id: Option<String>,
     ) -> TalosResult<crate::client::SessionSubscription> {
         let (sender, receiver) = mpsc::channel(32);
-        self.state
-            .lock()
-            .unwrap()
-            .message_queue_subscribers
-            .push(sender);
+        let mut state = self.state.lock().unwrap();
+        state.subscription_cursor = since_event_id;
+        if let Some(error) = state.next_subscription_error.take() {
+            return Err(error);
+        }
+        state.message_queue_subscribers.push(sender);
         Ok(crate::client::SessionSubscription::new(receiver, None))
     }
 
@@ -533,11 +541,7 @@ impl GatewayClient for MockGatewayClient {
         Ok(state.session_info(0))
     }
 
-    async fn start_turn_stream(
-        &self,
-        request: StartTurnRequest,
-        accepted_turn: Option<tokio::sync::oneshot::Sender<String>>,
-    ) -> TalosResult<mpsc::Receiver<TimelineEvent>> {
+    async fn start_turn(&self, request: StartTurnRequest) -> TalosResult<String> {
         let (delay, should_fail, gate) = {
             let mut state = self.state.lock().unwrap();
             state.sent_requests.push(request.clone());
@@ -562,10 +566,49 @@ impl GatewayClient for MockGatewayClient {
         if should_fail {
             return Err(TalosError::internal("mock stream connect failure"));
         }
-        if let Some(accepted_turn) = accepted_turn {
-            let _ = accepted_turn.send("turn-test".to_string());
-        }
+        self.state.lock().unwrap().pending_observation = Some(request);
+        Ok("turn-test".into())
+    }
 
+    async fn observe_turn(
+        &self,
+        _session_id: &str,
+        turn_id: Option<String>,
+        since_event_id: Option<String>,
+    ) -> TalosResult<mpsc::Receiver<TimelineEvent>> {
+        let request = {
+            let mut state = self.state.lock().unwrap();
+            state.observed_turn_ids.push(turn_id);
+            state.pending_observation.take()
+        };
+        let Some(request) = request else {
+            let gate = self.state.lock().unwrap().reconnect_gate.take();
+            if let Some((entered, release)) = gate {
+                entered.notify_one();
+                release.notified().await;
+            }
+            let events = {
+                let mut state = self.state.lock().unwrap();
+                state.reconnect_calls = state.reconnect_calls.saturating_add(1);
+                state.reconnect_since_event_ids.push(since_event_id.clone());
+                state.reconnect_events.clone()
+            };
+            if events.is_empty() {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::Conflict,
+                    "No active turn stream is available for this session.".to_string(),
+                ));
+            }
+            let (tx, rx) = mpsc::channel(32);
+            for event in events {
+                tx.send(event).await.unwrap();
+            }
+            drop(tx);
+            return Ok(rx);
+        };
+        if let Some(error) = self.state.lock().unwrap().next_observation_error.take() {
+            return Err(error);
+        }
         let (tx, rx) = mpsc::channel(32);
         let prompt = request
             .input
@@ -640,42 +683,18 @@ impl GatewayClient for MockGatewayClient {
         Ok(rx)
     }
 
-    async fn reconnect_active_turn_stream(
-        &self,
-        _session_id: &str,
-        since_event_id: Option<String>,
-    ) -> TalosResult<mpsc::Receiver<TimelineEvent>> {
-        let gate = self.state.lock().unwrap().reconnect_gate.take();
-        if let Some((entered, release)) = gate {
-            entered.notify_one();
-            release.notified().await;
-        }
-        let events = {
-            let mut state = self.state.lock().unwrap();
-            state.reconnect_calls = state.reconnect_calls.saturating_add(1);
-            state.reconnect_since_event_ids.push(since_event_id.clone());
-            state.reconnect_events.clone()
-        };
-        if events.is_empty() {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::Conflict,
-                "No active turn stream is available for this session.".to_string(),
-            ));
-        }
-        let (tx, rx) = mpsc::channel(32);
-        for event in events {
-            tx.send(event).await.unwrap();
-        }
-        drop(tx);
-        Ok(rx)
-    }
-
     async fn get_session_history(&self, _session_id: &str) -> TalosResult<SessionHistoryResponse> {
-        let data = self.state.lock().unwrap().session_history_turns.clone();
+        let mut state = self.state.lock().unwrap();
+        if let Some(error) = state.next_history_error.take() {
+            return Err(error);
+        }
+        let data = state.session_history_turns.clone();
         Ok(SessionHistoryResponse {
+            last_stable_event_id: data
+                .last()
+                .map(|turn| format!("ev_{}", turn.completed_event_seq)),
             data,
             next_cursor: None,
-            last_stable_event_id: None,
         })
     }
 

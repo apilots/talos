@@ -149,6 +149,33 @@ pub(super) async fn append(
     Ok(result)
 }
 
+/// Retryable effects keep their receipt open. Publish a given safe warning once
+/// after the source event, including across process restarts. A later invocation
+/// on this Turn starts a new range. The check and append are one SQLite write.
+pub(super) async fn append_settlement_warning(
+    store: &DatabaseSessionStore,
+    fact: &crate::session::WorkerSettlementRecord,
+    warning: talos_agent_api::AgentSystemNotice,
+) -> TalosResult<Option<TimelineEventRecord>> {
+    let raw = crate::sqlite_helpers::encode_json(&warning, "Worker settlement warning")?;
+    let cursor = &fact.cursor;
+    let rows = store.storage.query(
+        "INSERT INTO agent_events(session_id,turn_id,sequence,occurred_at,persisted_at,payload_json,history_generation)
+         SELECT e.session_id,e.turn_id,NULL,e.occurred_at,?4,?5,e.history_generation
+         FROM worker_event_projection p JOIN visible_agent_events e ON e.event_seq=p.product_event_seq
+         WHERE p.session_id=?1 AND p.history_generation=?2 AND p.worker_offset=?3
+           AND p.settlement_applied_at IS NULL AND p.settlement_json <> 'null'
+           AND NOT EXISTS (
+             SELECT 1 FROM visible_agent_events n
+             WHERE n.session_id=e.session_id AND n.turn_id=e.turn_id AND n.sequence IS NULL
+               AND n.event_seq>e.event_seq AND n.occurred_at=e.occurred_at AND n.payload_json=?5
+           )
+         RETURNING event_seq,session_id,turn_id,sequence,occurred_at,persisted_at,payload_json",
+        &[&cursor.session_id, &cursor.generation.to_string(), &cursor.offset.to_string(), &chrono::Utc::now().timestamp().to_string(), &raw],
+    ).await?;
+    rows.first().map(parse).transpose()
+}
+
 /// The existing receipt is the idempotency key; no separate notice registry is needed.
 pub(super) async fn complete_worker_settlement(
     store: &DatabaseSessionStore,

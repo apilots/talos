@@ -47,6 +47,12 @@ subsystem (`talos-agent-kernel`) is the private execution engine used by
 `KernelAgentProvider`; it is not the universal implementation behind every
 future Agent Provider.
 
+Each Worker host shares one `WorkerExecution` across Library, direct gRPC
+and reverse Connect. It owns the router, admission gates, lease checks and
+execution registry. Each published Agent retains its own Harness. The RPC
+adapter binds wire callbacks and translates errors. Local calls bind resource
+ports directly. Both paths use the same Session ownership and journal.
+
 ## Multiple Agents and Agent Provider SPI
 
 Multi-Agent registration and Provider implementation are separate dimensions:
@@ -75,6 +81,13 @@ Router / Coordinator resolves the initial Session binding
     v
 Later Turns dispatch with that Session's exact Agent binding
 ```
+
+The owning product service authorizes the saved Agent and Workspace IDs,
+model selection, permissions and directory intent. Worker admission resolves
+the effective Workspace and model before opening a Provider Session. The
+journal retains the resolved model for command comparison. Settings and
+creation still validate selections against the catalog. A historical product
+read can use saved identity even after the Agent is retired.
 
 Multiple Agent definitions may use the same Provider implementation with
 different identities, models, or typed Provider configuration. Workspace scope
@@ -186,8 +199,17 @@ Turn checkpoint for title and memory effects. A disconnect can use a ready
 receipt from that exact invocation to confirm cleanup after Harness removal.
 Report the original failure at its handling boundary; never reconstruct
 diagnostics from a persisted `ApiError`.
-History results are bounded projections of committed facts, not another stored
-transcript or result JSON. Provider artifacts remain private execution material.
+Service consumes the Worker permit once. It keeps the last admitted sequence
+so recovery cannot take an earlier waiting receipt from the same Turn.
+An interrupt without a live writer waits for confirmed cleanup and a durable
+terminal fact. Live completion, interruption and restart apply product effects
+through the same receipt keyed by Session, history generation and Worker offset.
+
+History readers capture the exact Turn tail and page by Agent sequence within
+that bound. The Store filters out other Turns, invisible generations and product
+notices before decoding. If the captured tail disappears the reader must
+reconcile. Subagent waits refresh on terminal delivery, timeout or a gap.
+Provider artifacts remain private execution material.
 
 | Situation | Recovery contract |
 | --- | --- |

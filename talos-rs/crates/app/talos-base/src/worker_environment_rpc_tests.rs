@@ -86,11 +86,13 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
         .with_plugin_manager(plugins),
     );
     let adapter = agent_client::AgentHarnessRpcAdapter::new(
-        auth.node_id.clone(),
-        Arc::new(std::sync::RwLock::new(config)),
-        Vec::new(),
-    )
-    .with_environment(environment.clone());
+        talos_agent::WorkerExecution::new(
+            auth.node_id.clone(),
+            Arc::new(std::sync::RwLock::new(config)),
+            Vec::new(),
+        )
+        .with_environment(environment.clone()),
+    );
     adapter
         .install_registration(
             registration,

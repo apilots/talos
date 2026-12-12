@@ -6704,7 +6704,6 @@ dependencies = [
 name = "talos-service"
 version = "0.1.21-SNAPSHOT"
 dependencies = [
- "agent-client",
  "agent-protocol",
  "async-trait",
  "base64 0.22.1",

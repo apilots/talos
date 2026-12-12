@@ -99,4 +99,22 @@ fn skills_service_lists_suggests_reads_and_resolves_from_configured_roots() {
     assert!(warnings.is_empty());
     assert_eq!(resolved.len(), 1);
     assert_eq!(resolved[0].name, "review");
+
+    let empty = SkillSelector {
+        name: None,
+        path: None,
+    };
+    let error = service
+        .read_with_request(SkillsReadRequest {
+            node_id: None,
+            selector: empty.clone(),
+        })
+        .unwrap_err();
+    assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
+    let (resolved, warnings) = service.resolve("", &[empty]).unwrap();
+    assert!(resolved.is_empty());
+    assert_eq!(
+        warnings[0].code,
+        talos_types::SkillWarningCode::SkillNotFound
+    );
 }

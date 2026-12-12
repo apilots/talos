@@ -122,13 +122,11 @@ impl TimelineEventService {
     )> {
         let mut pending_input = None;
         let mut reducer = talos_agent::AgentEventReducer::new(identity.clone());
-        let mut found_tail = false;
         super::turn_events::scan_turn_events_through(
             self.execution_store.as_ref(),
             identity,
             through_event_seq,
             |record| {
-                found_tail = record.event_seq == through_event_seq;
                 if let talos_agent_api::AgentEventPayload::WaitingForInput(pending) =
                     &record.event.payload
                 {
@@ -138,12 +136,7 @@ impl TimelineEventService {
             },
         )
         .await?;
-        if !found_tail {
-            return Err(TalosError::internal(
-                "canonical Turn checkpoint tail was not found",
-            ));
-        }
-        Ok((reducer.checkpoint(), pending_input))
+        Ok((reducer.into_checkpoint(), pending_input))
     }
 
     pub(crate) async fn scan_turn_events(
@@ -251,6 +244,22 @@ impl TimelineEventService {
         // No current subscribers is normal; replay retains the committed notice.
         let _ = self.live_tx.send(event.clone());
         Ok(event)
+    }
+
+    pub(crate) async fn publish_settlement_warning(
+        &self,
+        fact: &talos_store::session::WorkerSettlementRecord,
+        warning: talos_agent_api::AgentSystemNotice,
+    ) -> TalosResult<bool> {
+        let Some(record) = self
+            .execution_store
+            .append_settlement_warning(fact, warning)
+            .await?
+        else {
+            return Ok(false);
+        };
+        let _ = self.live_tx.send(map_timeline_record(record));
+        Ok(true)
     }
 
     /// Publish only the notice newly committed with this settlement receipt.

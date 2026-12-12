@@ -672,25 +672,6 @@ fn pb_reused_pilot_types_preserve_json_contract_and_extension_helpers() {
         serde_json::from_str(&serde_json::to_string(&skill_plugin).unwrap()).unwrap();
     assert_eq!(roundtrip_plugin, skill_plugin);
 
-    let selector = SkillSelector::selection("review", std::path::PathBuf::from("skills/review"));
-    let pb_selector = agent_pb::SkillSelector::try_from(selector.clone()).unwrap();
-    assert_eq!(SkillSelector::try_from(pb_selector).unwrap(), selector);
-    assert!(SkillSelector::try_from(agent_pb::SkillSelector::default()).is_err());
-
-    let pb_host: agent_pb::BrowserHostKind = BrowserHostKind::Desktop.into();
-    assert_eq!(
-        BrowserHostKind::try_from(pb_host).unwrap(),
-        BrowserHostKind::Desktop
-    );
-    assert!(BrowserHostKind::try_from(agent_pb::BrowserHostKind::Unspecified).is_err());
-
-    let pb_target: agent_pb::BrowserTargetKind = BrowserTargetKind::Managed.into();
-    assert_eq!(
-        BrowserTargetKind::try_from(pb_target).unwrap(),
-        BrowserTargetKind::Managed
-    );
-    assert!(BrowserTargetKind::try_from(agent_pb::BrowserTargetKind::Unspecified).is_err());
-
     let source_id = MarketplaceSourceId::from("src-1".to_string());
     assert_eq!(source_id.as_ref(), "src-1");
     assert_eq!(source_id.into_inner(), "src-1");

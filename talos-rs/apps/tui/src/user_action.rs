@@ -274,13 +274,19 @@ impl TuiApp {
         };
         self.abort_pending_stream_task();
         let since_event_id = self.last_stream_event_id.clone();
+        let turn_id = self
+            .pending_user_action
+            .as_ref()
+            .map(|action| action.turn_id.clone())
+            .or_else(|| self.active_stream_turn_id.clone());
+        self.active_stream_turn_id = turn_id.clone();
         self.last_stream_sequence = None;
         let (tx, rx) = mpsc::channel(1);
         self.pending_stream_connect = Some(rx);
         self.in_flight = true;
         let handle = tokio::spawn(async move {
             let result = client
-                .reconnect_active_turn_stream(&session_id, since_event_id)
+                .observe_turn(&session_id, turn_id, since_event_id)
                 .await;
             if tx.send(result).await.is_err() {
                 error!("failed to deliver resumed user-action stream to TUI task");

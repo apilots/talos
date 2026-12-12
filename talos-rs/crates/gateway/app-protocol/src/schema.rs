@@ -1,5 +1,5 @@
 use schemars::schema::{InstanceType, Schema, SchemaObject};
-use schemars::{schema_for, JsonSchema};
+use schemars::{gen::SchemaGenerator, JsonSchema};
 use serde::Serialize;
 
 mod automation;
@@ -156,7 +156,9 @@ pub struct AppProtocolSchemaRoot {
 }
 
 pub fn generate_json_schema() -> String {
-    let schema = schema_for!(AppProtocolSchemaRoot);
+    let mut generator = SchemaGenerator::default();
+    generator.subschema_for::<gateway_client::GatewayRpcResults>();
+    let schema = generator.into_root_schema_for::<AppProtocolSchemaRoot>();
     let value = serde_json::to_value(schema).expect("schema should serialize");
     serde_json::to_string_pretty(&value).expect("schema should format")
 }

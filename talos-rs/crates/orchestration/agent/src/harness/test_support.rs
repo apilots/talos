@@ -6,8 +6,8 @@ use talos_agent_api::{
     AgentContinuationRef, AgentMessageBlockContent, AgentMessageRole, AgentPendingInput,
     AgentStopReason, AgentTurnRef,
 };
-use talos_config::{EffectiveWorkspace, ProviderModelConfig};
-use talos_types::{ModelInfo, ModelRef, ModelSelection, TokenUsage, UserPermissionMode};
+use talos_config::EffectiveWorkspace;
+use talos_types::{ModelRef, ModelSelection, TokenUsage, UserPermissionMode};
 use tokio::sync::Notify;
 
 use super::{AgentResult, TalosError};
@@ -422,14 +422,7 @@ pub fn context(identity: AgentTurnRef) -> AgentContext {
         project_id: None,
         working_directory: None,
         environment: None,
-        model: ModelInfo::from_provider_model(
-            "test".to_string(),
-            ProviderModelConfig {
-                name: "Model".to_string(),
-                context_window: 32_768,
-                ..ProviderModelConfig::new("model")
-            },
-        ),
+        model: None,
         model_selection: ModelSelection::without_reasoning(ModelRef {
             provider: "test".to_string(),
             id: "model".to_string(),

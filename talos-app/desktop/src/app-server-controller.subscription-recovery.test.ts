@@ -5,11 +5,13 @@ import { FakeBridge } from "./app-server-controller.test-support";
 import { DesktopAppServerController } from "./app-server-controller";
 
 describe("DesktopAppServerController subscription recovery", () => {
-  it("maps renderer unsubscribe requests to the replayed subscription id", async () => {
+  it.each(["unsubscribe", "lagged"])("keeps the renderer identity after restart for %s", async (action) => {
     vi.useFakeTimers();
     const bridges: FakeBridge[] = [];
+    const terminated = vi.fn();
     const controller = new DesktopAppServerController({
       restartDelayMs: 10,
+      onSubscriptionTerminated: terminated,
       bridgeFactory: () => {
         const bridge = new FakeBridge(`bridge-${bridges.length}`);
         bridges.push(bridge);
@@ -30,6 +32,15 @@ describe("DesktopAppServerController subscription recovery", () => {
 
       bridges[0]?.emitExit();
       await vi.advanceTimersByTimeAsync(10);
+      if (action === "lagged") {
+        const notification = { sessionId: "session-1", reason: "lagged", message: "Replay needed." } as const;
+        bridges[1]?.emitSubscriptionTerminated({ ...notification, subscriptionId: "bridge-1-1" });
+        expect(terminated.mock.calls).toEqual([[{ ...notification, subscriptionId: subscription.subscriptionId }]]);
+        bridges[1]?.emitExit();
+        await vi.advanceTimersByTimeAsync(10);
+        expect(bridges[2]?.requests).toEqual([]);
+        return;
+      }
       await controller.invoke("event/unsubscribe", { subscriptionId: subscription.subscriptionId });
 
       expect(bridges[1]?.requests.at(-1)).toEqual({

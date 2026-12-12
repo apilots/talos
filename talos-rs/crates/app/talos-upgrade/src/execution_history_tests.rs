@@ -73,10 +73,10 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
             project_id: None,
             working_directory: None,
             environment: None,
-            model: talos_types::ModelInfo::from_provider_model(
+            model: Some(talos_types::ModelInfo::from_provider_model(
                 "test",
                 serde_json::from_value(serde_json::json!({"id":"model"})).unwrap(),
-            ),
+            )),
             model_selection: talos_types::ModelSelection::without_reasoning(
                 talos_types::ModelRef {
                     provider: "test".into(),

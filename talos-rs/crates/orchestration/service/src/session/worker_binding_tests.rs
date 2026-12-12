@@ -125,19 +125,35 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
         .await
         .unwrap();
     assert_eq!(context.session.workspace.workspace_id, "pc");
+    assert!(context.session.workspace.root.as_os_str().is_empty());
+    assert!(context.model.is_none());
+    assert_eq!(context.model_selection.model_ref.id, "worker-model");
+    let workspace = || async {
+        service
+            .worker_environment(&node_id, &record.user_id)
+            .await
+            .unwrap()
+            .workspace_info(SessionService::environment_context(
+                &record.user_id,
+                Some(context.session.workspace.workspace_id.clone()),
+            ))
+            .await
+    };
     assert_eq!(
-        context.session.workspace.root,
+        std::path::PathBuf::from(workspace().await.unwrap().user_workspace_dir),
         home.path().join("pc-files/user-1")
     );
-    assert_eq!(context.model.model.id, "worker-model");
     config
         .write()
         .unwrap()
         .workspaces
         .definitions
         .retain(|definition| definition.workspace_id != "pc");
-    assert!(service
-        .build_agent_session_context(&record)
+    assert_eq!(
+        service.build_agent_session_context(&record).await.unwrap(),
+        context.session
+    );
+    assert!(workspace()
         .await
         .unwrap_err()
         .is_code(talos_error::ErrorCode::InvalidRequest));

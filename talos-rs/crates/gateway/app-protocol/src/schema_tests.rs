@@ -7,6 +7,29 @@ fn json_schema_fixture_is_current() {
     let actual = std::fs::read_to_string(schema_fixture_path())
         .expect("schema fixture should be checked in");
     assert_eq!(actual, expected);
+
+    let schema: serde_json::Value = serde_json::from_str(&actual).unwrap();
+    let definitions = &schema["definitions"];
+    let requests = definitions["ClientRequestParams"]["oneOf"]
+        .as_array()
+        .unwrap();
+    let results = definitions["GatewayRpcResults"]["properties"]
+        .as_object()
+        .unwrap();
+    assert_eq!(requests.len(), results.len());
+    for request in requests {
+        let method = request["properties"]["method"]["enum"][0].as_str().unwrap();
+        assert!(results.contains_key(method), "missing result for {method}");
+    }
+    for (method, name) in [
+        ("session/delete", "SessionDeleteResponse"),
+        ("model/list", "ModelListResponse"),
+        ("config/get", "ConfigResponse"),
+    ] {
+        assert_eq!(results[method]["$ref"], format!("#/definitions/{name}"));
+        assert!(definitions[name].is_object());
+    }
+    assert_eq!(results["desktop/streamOpen"]["type"], "null");
 }
 
 #[test]

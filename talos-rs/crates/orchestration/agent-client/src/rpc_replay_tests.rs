@@ -54,7 +54,7 @@ async fn waiting_turn_rejects_new_work_and_allows_a_peer_to_resume() {
             store.clone(),
             Default::default(),
         );
-        let adapter = AgentHarnessRpcAdapter::new(
+        let adapter = talos_agent::WorkerExecution::new(
             "embedded".into(),
             config.clone(),
             vec![(TEST_AGENT_ID.into(), harness)],
@@ -66,7 +66,12 @@ async fn waiting_turn_rejects_new_work_and_allows_a_peer_to_resume() {
         };
         adapter.install_local_auth(&auth).unwrap();
         adapter
-            .local_harness(TEST_AGENT_ID.into(), auth, coordinator.clone())
+            .local_harness(
+                TEST_AGENT_ID.into(),
+                auth,
+                coordinator.clone(),
+                Arc::new(|_, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
+            )
             .unwrap()
     };
     let owner = client();

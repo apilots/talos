@@ -609,7 +609,7 @@ async fn seed_worker_fixture(
         project_id: None,
         working_directory: None,
         environment: None,
-        model: test_model_info(),
+        model: Some(test_model_info()),
         model_selection: talos_types::ModelSelection::without_reasoning(talos_types::ModelRef {
             provider: "bailian".into(),
             id: "qwen-plus".into(),

@@ -95,8 +95,11 @@ impl SubagentService {
             match received {
                 Err(_) => return self.snapshot_exact(subagent, &turn_id).await,
                 Ok(Ok(event))
-                    if event.event.identity().session_id == subagent.session_id
-                        && event.event.identity().turn_id == turn_id =>
+                    if event.event.agent_event().is_some_and(|fact| {
+                        fact.identity.session_id == subagent.session_id
+                            && fact.identity.turn_id == turn_id
+                            && fact.payload.is_terminal()
+                    }) =>
                 {
                     snapshot = self.snapshot_exact(subagent.clone(), &turn_id).await?;
                     if Self::is_terminal(&snapshot.outcome) {

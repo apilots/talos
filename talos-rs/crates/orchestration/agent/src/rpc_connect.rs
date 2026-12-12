@@ -8,7 +8,7 @@ use pb::worker_rpc_result::Response as Reply;
 impl AgentHarnessRpcAdapter {
     /// Authorize connection control frames against the adapter's current node lease.
     pub fn validate_connection_auth(&self, auth: &NodeAuth) -> TalosResult<()> {
-        self.authorize_transport(auth).map(|_| ())
+        self.execution.authorize_transport(auth).map(|_| ())
     }
 
     /// Project the existing Harness RPC through Connect without another business model.
@@ -85,6 +85,7 @@ impl AgentHarnessRpcAdapter {
         tokio::time::timeout(Duration::from_secs(30), async {
             loop {
                 if let Some(error) = self
+                    .execution
                     .cleanup_failure
                     .lock()
                     .expect("Agent cleanup lock poisoned")
@@ -93,6 +94,7 @@ impl AgentHarnessRpcAdapter {
                     return Err(error);
                 }
                 if self
+                    .execution
                     .active
                     .lock()
                     .expect("Agent active lock poisoned")

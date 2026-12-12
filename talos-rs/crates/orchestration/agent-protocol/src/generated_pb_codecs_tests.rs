@@ -177,6 +177,16 @@ fn desktop_skills_automation_and_node_codecs_round_trip_and_validate() {
         skills_req
     );
 
+    let selector = talos_types::SkillSelector::selection("review", "skills/review");
+    let encoded = generated_pb_codecs::encode_skill_selector(selector.clone()).unwrap();
+    assert_eq!(
+        generated_pb_codecs::decode_skill_selector(encoded).unwrap(),
+        selector
+    );
+    // Read rejects an empty selector, while resolve can report it as a warning.
+    let empty = generated_pb_codecs::decode_skill_selector(pb::SkillSelector::default()).unwrap();
+    assert!(empty.validate().is_err());
+
     let origin = AutomationInputOrigin {
         message_id: "msg-1".into(),
         origin: AutomationTurnOrigin::Goal {

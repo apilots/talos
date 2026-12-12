@@ -81,7 +81,6 @@ pub fn encode_context(value: AgentContext) -> TalosResult<pb::AgentContext> {
             .map(crate::environment_pb::path)
             .transpose()?,
         environment: value.environment.map(encode_environment).transpose()?,
-        model: Some(encode_model(value.model)),
         model_selection: Some(encode_model_selection(value.model_selection)),
         permission_mode: encode_permission(value.permission_mode),
     })
@@ -106,7 +105,7 @@ pub fn decode_context(
         project_id: value.project_id,
         working_directory: value.working_directory.map(PathBuf::from),
         environment: value.environment.map(decode_environment).transpose()?,
-        model: decode_model(value.model)?,
+        model: None,
         model_selection: decode_model_selection(value.model_selection)?,
         permission_mode: decode_permission(value.permission_mode)?,
     })
@@ -294,7 +293,7 @@ mod tests {
             project_id: Some("project-1".into()),
             working_directory: Some("src".into()),
             environment: None,
-            model: ModelInfo::from_provider_model(
+            model: Some(ModelInfo::from_provider_model(
                 "openai",
                 ProviderModelConfig {
                     reasoning_replay: Default::default(),
@@ -309,7 +308,7 @@ mod tests {
                     input: vec![ModelInputKind::Text, ModelInputKind::Image],
                     cost: talos_config::ModelCostConfig::default(),
                 },
-            ),
+            )),
             model_selection: ModelSelection::new(
                 ModelRef {
                     provider: "openai".into(),
@@ -330,6 +329,7 @@ mod tests {
             decoded.session.workspace.user_id,
             context.session.workspace.user_id
         );
+        assert!(decoded.model.is_none());
         assert_eq!(decoded.model_selection, context.model_selection);
         assert_eq!(decoded.permission_mode, context.permission_mode);
     }

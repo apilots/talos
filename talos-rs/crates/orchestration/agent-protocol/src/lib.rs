@@ -65,7 +65,7 @@ pub use run::{
     AgentRunIntent, AgentRunParams, AgentRunSettlement, AgentRunSettlementReceiver,
 };
 
-pub use environment::{WorkerEnvironment, WorkerEnvironmentContext};
+pub use environment::{valid_environment_context, WorkerEnvironment, WorkerEnvironmentContext};
 pub use environment_plugin_changes::{
     WorkerPluginChange, WorkerPluginInstall, WorkerPluginPrepared, WorkerPluginUpdate,
 };

@@ -538,14 +538,14 @@ fn context(identity: AgentTurnRef, workspace_root: &Path) -> AgentContext {
         project_id: None,
         working_directory: Some(workspace_root.to_path_buf()),
         environment: None,
-        model: ModelInfo::from_provider_model(
+        model: Some(ModelInfo::from_provider_model(
             "test".to_string(),
             ProviderModelConfig {
                 name: "Model".to_string(),
                 context_window: 32_768,
                 ..ProviderModelConfig::new("model")
             },
-        ),
+        )),
         model_selection: ModelSelection::without_reasoning(ModelRef {
             provider: "test".to_string(),
             id: "model".to_string(),

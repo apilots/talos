@@ -343,11 +343,7 @@ impl SessionService {
         Ok(sessions)
     }
 
-    /// Build the unique trusted execution Context for one logical Agent Turn.
-    ///
-    /// This Service boundary owns product binding and policy resolution. The
-    /// returned value crosses Coordinator, Harness, and Provider unchanged and
-    /// must never be persisted as a second Session snapshot.
+    /// Prepare a product-authorized request. The Worker owns effective model and path resolution.
     pub(crate) async fn build_agent_context(
         &self,
         record: &SessionRecord,
@@ -384,9 +380,6 @@ impl SessionService {
         };
         let info = self.session_info(record).await?;
         let model_selection = info.model_selection;
-        let model = self
-            .model_info_for_selection(&record.execution_node_id, &record.user_id, &model_selection)
-            .await?;
         let session_context = self.build_agent_session_context(record).await?;
         Ok(AgentContext {
             tree_identity: record.tree_identity.clone(),
@@ -396,7 +389,7 @@ impl SessionService {
             project_id: record.project_id.clone(),
             working_directory,
             environment: record.environment.clone(),
-            model,
+            model: None,
             model_selection,
             permission_mode: info.effective_mode,
         })

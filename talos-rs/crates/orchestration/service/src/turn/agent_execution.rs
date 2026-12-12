@@ -2,12 +2,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use talos_agent::{
-    AgentAdmissionPermit, AgentContext, AgentInputParams, AgentRunExecution, AgentRunFailure,
-    AgentRunParams, AgentRunSettlement,
+    AgentAdmissionPermit, AgentContext, AgentInputParams, AgentRunExecution, AgentRunParams,
+    AgentRunSettlement,
 };
 use talos_agent_api::{
-    AgentEventPayload, AgentInterruptOutcome, AgentMessage, AgentMessageBlockContent, AgentTurnRef,
-    AgentUserContent,
+    AgentEventPayload, AgentMessage, AgentMessageBlockContent, AgentTurnRef, AgentUserContent,
 };
 use talos_coordinator::AgentCoordinator;
 use talos_error::{ErrorCode, TalosError, TalosResult};
@@ -25,6 +24,7 @@ mod worker_projection;
 
 #[derive(Clone)]
 struct ActiveTimelineStream {
+    admitted_through: u64,
     identity: AgentTurnRef,
     session: agent_protocol::AgentSessionContext,
     input_tx: mpsc::Sender<RunningInputCommit>,
@@ -286,7 +286,7 @@ impl AgentExecutionDriver {
                 return Err(error);
             }
         };
-        self.ingest_admission(execution, scope, ExecutionPurpose::Turn)
+        self.ingest_admission(identity, execution, scope, ExecutionPurpose::Turn)
             .await
     }
 
@@ -311,6 +311,7 @@ impl AgentExecutionDriver {
         };
         let completion = self
             .ingest_admission(
+                identity,
                 execution,
                 context.session.clone(),
                 ExecutionPurpose::Compaction,
@@ -335,25 +336,6 @@ impl AgentExecutionDriver {
                 "Agent compaction cannot wait for input",
             )),
         }
-    }
-
-    /// Commit recovery only with an actual exact-Turn cleanup outcome from Coordinator.
-    /// Callers own the live writer or Session exclusion; no Context is reconstructed.
-    pub(crate) async fn settle_recovered_turn(
-        &self,
-        identity: AgentTurnRef,
-        _expected_event_seq: i64,
-        failure: AgentRunFailure,
-        cleanup: AgentInterruptOutcome,
-    ) -> TalosResult<AgentRunSettlement> {
-        if let AgentInterruptOutcome::CleanupUnconfirmed { task_count } = cleanup {
-            return Err(TalosError::new(
-                ErrorCode::RunCleanupUnconfirmed,
-                format!("Agent cleanup is unconfirmed for {task_count} task(s)"),
-            ));
-        }
-        let original = failure.into_error();
-        self.recovered_worker_settlement(&identity, &original).await
     }
 
     pub(crate) fn terminal_commit_waiter(
@@ -511,35 +493,8 @@ impl AgentExecutionDriver {
                 return Err(error);
             }
         };
-        self.ingest_admission(execution, context.session, ExecutionPurpose::Turn)
+        self.ingest_admission(identity, execution, context.session, ExecutionPurpose::Turn)
             .await
-    }
-
-    async fn ingest_admission(
-        &self,
-        execution: AgentRunExecution,
-        session: agent_protocol::AgentSessionContext,
-        purpose: ExecutionPurpose,
-    ) -> TalosResult<oneshot::Receiver<TalosResult<AgentRunSettlement>>> {
-        let identity = execution
-            .admission
-            .events
-            .first()
-            .ok_or_else(|| TalosError::internal("Worker admission is empty."))?
-            .identity
-            .clone();
-        let result = async {
-            let execution = commit_worker_admission(execution).await?;
-            if let Err(error) = self.project_worker(&session).await {
-                self.report_warning(&identity, error).await;
-            }
-            self.launch_execution(execution, session, purpose).await
-        }
-        .await;
-        if result.is_err() {
-            self.remove_live_execution(&identity);
-        }
-        result
     }
 
     async fn begin_admission(&self, identity: AgentTurnRef) -> TalosResult<()> {
@@ -657,15 +612,4 @@ fn command_identity(lease: &CommandLease) -> agent_protocol::AgentCommandIdentit
         idempotency_key: lease.idempotency_key.clone(),
         request_id: lease.request_id.clone(),
     }
-}
-
-async fn commit_worker_admission(
-    mut execution: AgentRunExecution,
-) -> TalosResult<AgentRunExecution> {
-    let permit = std::mem::replace(
-        &mut execution.admission.permit,
-        AgentAdmissionPermit::new(async { Ok(()) }),
-    );
-    permit.consume().await?;
-    Ok(execution)
 }

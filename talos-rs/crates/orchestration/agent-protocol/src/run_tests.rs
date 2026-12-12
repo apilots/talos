@@ -2,8 +2,8 @@ use talos_agent_api::{
     AgentMessage, AgentMessageBlock, AgentMessageBlockContent, AgentMessageBlockStatus,
     AgentMessageRole, AgentMessageStatus, AgentUserContent,
 };
-use talos_config::{EffectiveWorkspace, ProviderModelConfig};
-use talos_types::{ModelInfo, ModelRef, ModelSelection, UserPermissionMode};
+use talos_config::EffectiveWorkspace;
+use talos_types::{ModelRef, ModelSelection, UserPermissionMode};
 
 use crate::{AgentContext, AgentRunIntent, AgentRunParams, AgentSessionContext};
 
@@ -119,22 +119,7 @@ fn run_params() -> AgentRunParams {
             project_id: None,
             working_directory: None,
             environment: None,
-            model: ModelInfo::from_provider_model(
-                "test".to_owned(),
-                ProviderModelConfig {
-                    reasoning_replay: Default::default(),
-                    reasoning_efforts: None,
-                    request_parameters: Default::default(),
-                    id: "model".to_owned(),
-                    name: "Model".to_owned(),
-                    context_window: 32_768,
-                    reasoning: false,
-                    reasoning_effort: Default::default(),
-                    speed: Default::default(),
-                    input: Vec::new(),
-                    cost: Default::default(),
-                },
-            ),
+            model: None,
             model_selection: ModelSelection::without_reasoning(ModelRef {
                 provider: "test".to_owned(),
                 id: "model".to_owned(),

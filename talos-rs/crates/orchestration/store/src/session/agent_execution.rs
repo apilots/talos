@@ -199,6 +199,13 @@ pub trait AgentExecutionStore: Send + Sync {
         ))
     }
 
+    /// Append a warning while leaving the failed receipt available for retry.
+    async fn append_settlement_warning(
+        &self,
+        fact: &super::WorkerSettlementRecord,
+        warning: talos_agent_api::AgentSystemNotice,
+    ) -> TalosResult<Option<TimelineEventRecord>>;
+
     async fn complete_worker_settlement(
         &self,
         _cursor: &agent_protocol::AgentSessionEventCursor,
@@ -331,6 +338,21 @@ pub trait AgentExecutionStore: Send + Sync {
         &self,
         identity: &AgentTurnRef,
         limit: usize,
+    ) -> TalosResult<Vec<AgentEventRecord>> {
+        self.list_agent_turn_events_through(identity, 0, i64::MAX, limit)
+            .await
+    }
+
+    /// Capture a visible Turn tail. Store event IDs never repeat across generations.
+    async fn agent_turn_tail(&self, identity: &AgentTurnRef) -> TalosResult<Option<i64>>;
+
+    /// Page by Turn sequence, bounded by the captured Store event ID.
+    async fn list_agent_turn_events_through(
+        &self,
+        identity: &AgentTurnRef,
+        after_sequence: u64,
+        through_event_seq: i64,
+        limit: usize,
     ) -> TalosResult<Vec<AgentEventRecord>>;
 
     /// Read canonical Session facts strictly after one Store-global sequence.
@@ -343,9 +365,6 @@ pub trait AgentExecutionStore: Send + Sync {
 
     /// Resolve one Store-global sequence for cursor ownership validation.
     async fn get_agent_event(&self, event_seq: i64) -> TalosResult<Option<AgentEventRecord>>;
-
-    /// Read the newest canonical event sequence for one Session.
-    async fn get_latest_agent_event_seq(&self, session_id: &str) -> TalosResult<Option<i64>>;
 
     /// Read the newest durable terminal fact for one Session.
     async fn get_latest_agent_terminal_event(

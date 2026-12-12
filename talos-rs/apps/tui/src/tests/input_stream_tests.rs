@@ -795,8 +795,6 @@ async fn test_submit_input_keeps_text_when_queue_is_full() {
 async fn test_timeout_uses_status_hint_not_chat_block() {
     let mut app = initialized_app().await;
     app.in_flight = true;
-    app.active_message_raw = Some("slow request".to_string());
-    app.active_retry_count = 1;
     app.last_stream_event_at =
         Some(Instant::now() - STREAM_STALL_TIMEOUT - Duration::from_millis(1));
 

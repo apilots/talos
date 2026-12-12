@@ -1,8 +1,8 @@
 //! In-process boundary lifecycle for an existing Worker runtime.
 
-use agent_client::AgentHarnessRpcAdapter;
 use agent_protocol::NodeAuth;
 use std::sync::Arc;
+use talos_agent::{AgentHarnessRpcAdapter, AgentInvocationResourceBinder, WorkerExecution};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use tokio_util::sync::CancellationToken;
 
@@ -14,20 +14,26 @@ pub(crate) struct WorkerBoundary {
     scan_scope: talos_agent::SessionScanScope,
 }
 
-/// Embedded execution boundary sharing the adapter's admission and session gates.
-/// Remote registration reuses the same adapter through its outbound connection.
+/// Local and remote entries share one execution owner and its resource ports.
 pub struct WorkerRpcHost {
-    adapter: AgentHarnessRpcAdapter,
+    pub(crate) execution: WorkerExecution,
+    binder: AgentInvocationResourceBinder,
     finished: CancellationToken,
 }
 
 impl WorkerRpcHost {
     pub fn session_owner(&self) -> talos_agent::SessionOwner {
-        self.adapter.session_owner()
+        self.execution.session_owner()
+    }
+
+    pub(crate) fn local_resources(&self) -> talos_agent::LocalResourceBinder {
+        let bind = self.binder.clone();
+        Arc::new(move |auth, session| bind(auth, session, None))
     }
 
     pub fn adapter(&self) -> AgentHarnessRpcAdapter {
-        self.adapter.clone()
+        AgentHarnessRpcAdapter::new(self.execution.clone())
+            .with_resource_binder(self.binder.clone())
     }
 
     /// Observe local shutdown; embedded execution has no network listener task.
@@ -40,8 +46,8 @@ impl WorkerRpcHost {
     }
 
     pub async fn shutdown(&self) -> TalosResult<()> {
-        self.adapter.clear_local_auth();
-        self.adapter.clear_registration();
+        self.execution.clear_local_auth();
+        self.execution.clear_registration();
         self.finished.cancel();
         Ok(())
     }
@@ -49,8 +55,8 @@ impl WorkerRpcHost {
 
 impl Drop for WorkerRpcHost {
     fn drop(&mut self) {
-        self.adapter.clear_local_auth();
-        self.adapter.clear_registration();
+        self.execution.clear_local_auth();
+        self.execution.clear_registration();
         self.finished.cancel();
     }
 }
@@ -64,9 +70,8 @@ impl crate::TalosWorker {
         scan_scope: talos_agent::SessionScanScope,
     ) -> TalosResult<(Arc<WorkerRpcHost>, NodeAuth)> {
         self.execution_host("embedded", session_kind, scan_scope, || {
-            AgentHarnessRpcAdapter::new("embedded".into(), self.config(), vec![])
+            WorkerExecution::new("embedded".into(), self.config(), vec![])
                 .with_environment(self.environment())
-                .with_resource_binder(self.resource_binder())
                 .with_session_policy(session_kind, scan_scope)
                 .with_registration_revocation_hook({
                     let plugins = self.plugin_manager();
@@ -80,7 +85,7 @@ impl crate::TalosWorker {
         node_id: &str,
         kind: talos_error::SessionOwnerKind,
         scan_scope: talos_agent::SessionScanScope,
-        build: impl FnOnce() -> AgentHarnessRpcAdapter,
+        build: impl FnOnce() -> WorkerExecution,
     ) -> TalosResult<(Arc<WorkerRpcHost>, NodeAuth)> {
         let mut boundary = self
             .execution_boundary
@@ -104,7 +109,7 @@ impl crate::TalosWorker {
             }
             return Ok((existing.host.clone(), existing.auth.clone()));
         }
-        let adapter = build()
+        let execution = build()
             .with_router(self.router.clone())
             .with_execution_store(self.execution_store.clone());
         let auth = NodeAuth {
@@ -115,9 +120,10 @@ impl crate::TalosWorker {
                 uuid::Uuid::new_v4().simple()
             ),
         };
-        adapter.install_local_auth(&auth)?;
+        execution.install_local_auth(&auth)?;
         let host = Arc::new(WorkerRpcHost {
-            adapter,
+            execution,
+            binder: self.resource_binder(),
             finished: CancellationToken::new(),
         });
         *boundary = Some(WorkerBoundary {

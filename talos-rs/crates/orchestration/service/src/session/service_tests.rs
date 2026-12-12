@@ -95,7 +95,8 @@ fn create_session_params(
 #[tokio::test]
 async fn agent_context_is_built_once_from_session_authorities() {
     let config = config_with_model("anthropic", "global-model");
-    let expected_workspace = config.resolve_workspace("default", "user-1").unwrap();
+    let mut expected_workspace = config.resolve_workspace("default", "user-1").unwrap();
+    expected_workspace.root.clear();
     let (sessions, projects) = sqlite_stores().await;
     let project = seed_project(&projects, "user-1").await;
     let service = crate::test_support::session_service(sessions, projects, config).await;
@@ -127,10 +128,7 @@ async fn agent_context_is_built_once_from_session_authorities() {
         project_id: Some(project.project_id),
         working_directory: Some(std::path::PathBuf::from("/tmp/project")),
         environment: session.environment.clone(),
-        model: talos_types::ModelInfo::from_provider_model(
-            "anthropic".to_string(),
-            provider_model("global-model"),
-        ),
+        model: None,
         model_selection,
         permission_mode: UserPermissionMode::FullAccess,
     };
@@ -704,7 +702,12 @@ async fn existing_control_plane_workspace_is_not_an_implicit_working_directory()
         .build_agent_context(&session, AgentTurnRef::new(&session.id, "turn-1"))
         .await
         .unwrap();
-    assert_eq!(context.session.workspace, workspace);
+    assert_eq!(
+        context.session.workspace.workspace_id,
+        workspace.workspace_id
+    );
+    assert_eq!(context.session.workspace.user_id, workspace.user_id);
+    assert!(context.session.workspace.root.as_os_str().is_empty());
     assert_eq!(context.working_directory, None);
 }
 

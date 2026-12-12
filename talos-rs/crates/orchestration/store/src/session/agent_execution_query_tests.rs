@@ -175,12 +175,15 @@ async fn active_payload_point_reads_preserve_visibility_and_missing_payload_erro
 #[tokio::test]
 async fn projection_tail_ignores_other_generations_turns_and_unpublished_imports() {
     let (store, storage, _directory) = query_store().await;
-    store
+    let initial = store
         .project_worker_events(params(admission()))
         .await
         .unwrap();
     storage.execute("INSERT INTO sync_import_stages(id,hub_id,account_id,session_id,version_json,base_generation,base_event_seq) VALUES (1,'hub','account','session-1','{}',0,0)", &[]).await.unwrap();
     storage.execute("INSERT INTO agent_events(session_id,history_generation,turn_id,sequence,occurred_at,persisted_at,payload_json,import_id) VALUES ('session-1',1,'turn-1',99,10,10,'{}',0),('session-1',0,'other-turn',99,10,10,'{}',0),('session-1',0,'turn-1',99,10,10,'{}',1)", &[]).await.unwrap();
+    let identity = &initial.events[0].event.identity;
+    let tail = store.agent_turn_tail(identity).await.unwrap().unwrap();
+    assert_eq!(tail, initial.events[1].event_seq);
     let committed = store
         .project_worker_events(params(vec![fact(
             14,
@@ -190,6 +193,12 @@ async fn projection_tail_ignores_other_generations_turns_and_unpublished_imports
         .await
         .unwrap();
     assert_eq!(committed.events[0].event.sequence, 3);
+    // A later append must not advance a captured page or decode another Turn.
+    let page = store
+        .list_agent_turn_events_through(identity, 1, tail, 32)
+        .await
+        .unwrap();
+    assert_eq!(page, initial.events[1..]);
     storage
         .execute("UPDATE sync_import_stages SET published=1 WHERE id=1", &[])
         .await

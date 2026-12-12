@@ -178,7 +178,11 @@ impl Connected {
         home: tempfile::TempDir,
         harnesses: Vec<(String, Arc<dyn AgentHarness>)>,
     ) -> Self {
-        let adapter = AgentHarnessRpcAdapter::new(auth().node_id, config(home.path()), harnesses);
+        let adapter = AgentHarnessRpcAdapter::new(talos_agent::WorkerExecution::new(
+            auth().node_id,
+            config(home.path()),
+            harnesses,
+        ));
         register(&adapter, 90);
         let (accepted, mut ready) = mpsc::channel(1);
         let server = TlsServer::start(home, |builder| {

@@ -24,6 +24,33 @@ impl AgentExecutionDriver {
         Ok(())
     }
 
+    pub(in crate::turn) async fn report_settlement_warning(
+        &self,
+        fact: &talos_store::session::WorkerSettlementRecord,
+        error: TalosError,
+    ) {
+        if self
+            .publish_settlement_warning(fact, error.to_api_error())
+            .await
+        {
+            talos_logging::report_error(&error);
+        }
+    }
+
+    pub(in crate::turn) async fn publish_settlement_warning(
+        &self,
+        fact: &talos_store::session::WorkerSettlementRecord,
+        error: talos_error::ApiError,
+    ) -> bool {
+        self.event_service
+            .publish_settlement_warning(fact, warning(error))
+            .await
+            .unwrap_or_else(|error| {
+                talos_logging::report_error(&error);
+                true
+            })
+    }
+
     /// Completion and delivery owners report once, then publish the safe notice.
     /// Persistence failure is a separate diagnostic; never fabricate a durable cursor.
     pub(in crate::turn) async fn report_warning(&self, identity: &AgentTurnRef, error: TalosError) {
@@ -42,14 +69,18 @@ impl AgentExecutionDriver {
             .publish_notice(TimelineSystemNotice {
                 identity: identity.clone(),
                 occurred_at: chrono::Utc::now().timestamp(),
-                notice: AgentSystemNotice {
-                    level: talos_types::TalosTimelineNoticeLevel::Warning,
-                    content: SystemNoticeContent::Error(error),
-                },
+                notice: warning(error),
             })
             .await
         {
             talos_logging::report_error(&persistence_error.context("persist a product warning"));
         }
+    }
+}
+
+fn warning(error: talos_error::ApiError) -> AgentSystemNotice {
+    AgentSystemNotice {
+        level: talos_types::TalosTimelineNoticeLevel::Warning,
+        content: SystemNoticeContent::Error(error),
     }
 }
