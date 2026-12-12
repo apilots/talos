@@ -208,6 +208,7 @@ impl GatewayClient for MockGatewayClient {
             })
             .expect("mock default model should exist");
         Ok(talos_sdk::ModelListResponse {
+            agent_capabilities: None,
             agent_input: vec![],
             agent_options: vec![],
             models: state.models.clone(),

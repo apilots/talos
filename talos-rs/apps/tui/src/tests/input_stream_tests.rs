@@ -20,6 +20,7 @@ fn test_model_catalog_uses_explicit_default_instead_of_first_entry() {
     let default = mock_model_info("qwen3.6-flash", 128_000);
 
     app.apply_model_catalog(talos_sdk::ModelListResponse {
+        agent_capabilities: None,
         agent_input: vec![],
         agent_options: vec![],
         models: vec![first, default],

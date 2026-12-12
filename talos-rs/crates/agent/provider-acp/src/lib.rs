@@ -180,6 +180,7 @@ impl AgentProvider for AcpProvider {
             agent_input.push(ModelInputKind::File);
         }
         Ok(Some(talos_types::ModelListResponse {
+            agent_capabilities: None,
             agent_input,
             models: Vec::new(),
             default_model_selection: talos_types::ModelSelection {

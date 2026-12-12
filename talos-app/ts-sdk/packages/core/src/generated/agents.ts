@@ -62,6 +62,18 @@ export type AgentConfigChoice = { value: string, name: string, description: stri
 
 export type AgentConfigOption = { id: string, name: string, description: string | null, category: string | null, current: AgentConfigValue, choices: Array<AgentConfigChoice>, };
 
+export type AgentSessionCapabilities = { dynamicInput: boolean, backgroundWork: boolean, nativeHistory: boolean, accountStatus: boolean, };
+
+export type ExternalPermissionParams = { title: string, description: string | null, subject: ExternalPermissionSubject | null, options: Array<ExternalPermissionOption>, };
+
+export type ExternalPermissionSubject = { "type": "toolCall", callId: string, title: string | null, } | { "type": "command", command: string, cwd: string, toolCallId: string | null, terminalId: string | null, } | { "type": "other", kind: string, };
+
+export type ExternalPermissionOption = { id: string, label: string, kind: ExternalPermissionOptionKind, };
+
+export type ExternalPermissionOptionKind = "allowOnce" | "allowAlways" | "rejectOnce" | "rejectAlways" | "unknown";
+
+export type ExternalPermissionResponse = { "type": "selectedOption", optionId: string, } | { "type": "cancelled" };
+
 export type AgentSummary = { activity: AgentActivity | null, conversationSessionId: string | null, agentRef: AgentRef, name: string, enabled: boolean, providerKind: AgentProviderKind, definitionRevision: number, system: boolean, metadata: AgentMetadata | null, available: boolean, };
 
 export type PersonalAgentInfo = { summary: AgentSummary, definition: AgentDefinitionInfo, };

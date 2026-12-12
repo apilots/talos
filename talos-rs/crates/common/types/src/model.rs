@@ -25,6 +25,10 @@ pub struct ModelListRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelListResponse {
+    /// Negotiated operations for an Agent-owned Session, independent of model choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub agent_capabilities: Option<AgentSessionCapabilities>,
     /// Input kinds advertised by a Provider that manages its own model catalog.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<ModelInputKind>>", optional)]
@@ -34,6 +38,15 @@ pub struct ModelListResponse {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<AgentConfigOption>>", optional)]
     pub agent_options: Vec<AgentConfigOption>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSessionCapabilities {
+    pub dynamic_input: bool,
+    pub background_work: bool,
+    pub native_history: bool,
+    pub account_status: bool,
 }
 
 /// Opaque identifiers and booleans are distinct, including identifiers like "false".

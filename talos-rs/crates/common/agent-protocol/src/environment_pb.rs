@@ -82,6 +82,14 @@ pub fn decode_workspace(value: pb::WorkspaceInfo) -> TalosResult<WorkspaceInfoRe
 }
 pub fn encode_catalog(value: ModelListResponse) -> TalosResult<pb::ModelCatalog> {
     Ok(pb::ModelCatalog {
+        agent_capabilities: value
+            .agent_capabilities
+            .map(|c| pb::AgentSessionCapabilities {
+                dynamic_input: c.dynamic_input,
+                background_work: c.background_work,
+                native_history: c.native_history,
+                account_status: c.account_status,
+            }),
         agent_input: value
             .agent_input
             .into_iter()
@@ -121,6 +129,12 @@ pub fn encode_catalog(value: ModelListResponse) -> TalosResult<pb::ModelCatalog>
 }
 pub fn decode_catalog(value: pb::ModelCatalog) -> TalosResult<ModelListResponse> {
     Ok(ModelListResponse {
+        agent_capabilities: value.agent_capabilities.map(|c| AgentSessionCapabilities {
+            dynamic_input: c.dynamic_input,
+            background_work: c.background_work,
+            native_history: c.native_history,
+            account_status: c.account_status,
+        }),
         agent_input: value
             .agent_input
             .into_iter()

@@ -47,11 +47,6 @@ fn main() {
         talos_app_protocol::schema::generate_file_preview_typescript(),
     )
     .expect("file preview typescript fixture should be written");
-    fs::write(
-        ts_path.with_file_name("external-permission.ts"),
-        talos_app_protocol::schema::generate_external_permission_typescript(),
-    )
-    .expect("external permission typescript fixture should be written");
     fs::write(ts_path, talos_app_protocol::schema::generate_typescript())
         .expect("typescript fixture should be written");
 }

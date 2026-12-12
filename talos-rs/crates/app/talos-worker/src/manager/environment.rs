@@ -441,6 +441,7 @@ impl WorkerEnvironment for Manager {
             }
             let config = self.snapshot();
             Ok(ModelListResponse {
+                agent_capabilities: None,
                 agent_input: Vec::new(),
                 agent_options: Vec::new(),
                 models: resolve_model_catalog(&config.llm),
