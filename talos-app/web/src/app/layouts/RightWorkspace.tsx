@@ -93,6 +93,7 @@ export function RightWorkspace({ modal, width, maxWidth, toggleRef }: {
   const setPreviewPosition = useAppStore(state => state.setWorkspacePreviewPosition);
   const navigateWebpage = useAppStore(state => state.navigateWorkspaceWebpage);
   const visible = useAppStore(state => state.workspaceOpen);
+  const openedByAgent = useAppStore(state => Boolean(state.workspaceAgentTabId));
   const focusRevision = useAppStore(state => state.workspaceFocusRevision);
   const previousFocusRevision = useRef(focusRevision);
   const setWidth = useAppStore(state => state.setWorkspaceWidth);
@@ -142,6 +143,7 @@ export function RightWorkspace({ modal, width, maxWidth, toggleRef }: {
       if (panel.open) panel.close();
       if (visible) {
         if (modal) panel.showModal(); else panel.open = true;
+        if (opening && openedByAgent && !modal) return;
         if (changingMode && inside) {
           if (focus.isConnected && !focus.closest("[hidden], [inert]")) {
             // Native modal entry may clear a cross-origin frame's inner input.
@@ -157,7 +159,7 @@ export function RightWorkspace({ modal, width, maxWidth, toggleRef }: {
     }
     // Unmount cleanup lives above. Closing during dependency cleanup would let
     // the native dialog restore its opener before this update observes focus.
-  }, [modal, visible, toggleRef, ownerKey]);
+  }, [modal, visible, toggleRef, ownerKey, openedByAgent]);
   useEffect(() => {
     if (previousFocusRevision.current === focusRevision) return;
     previousFocusRevision.current = focusRevision;

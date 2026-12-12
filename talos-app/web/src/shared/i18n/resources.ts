@@ -27,7 +27,7 @@ export const resources = {
       },
       workspace: {
         resize: "Resize workspace", create: "New workspace tab", controls: "Workspace controls", navigation: "Application navigation", title: "Right workspace", windows: "Open windows",
-        expand: "Expand workspace", restore: "Restore workspace",
+        expand: "Expand workspace", restore: "Restore workspace", viewBrowser: "View browser",
         hide: "Hide workspace ({{count}} open windows)", show: "Show workspace ({{count}} open windows)",
         close: "Close {{name}}",
       },
@@ -521,7 +521,7 @@ export const resources = {
       },
       workspace: {
         resize: "调整工作区宽度", create: "新建工作区标签页", controls: "工作区控制", navigation: "应用导航", title: "右工作区", windows: "已打开的窗口",
-        expand: "放大工作区", restore: "还原工作区",
+        expand: "放大工作区", restore: "还原工作区", viewBrowser: "查看浏览器",
         hide: "收起工作区（{{count}} 个打开的窗口）", show: "打开工作区（{{count}} 个打开的窗口）",
         close: "关闭 {{name}}",
       },

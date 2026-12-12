@@ -130,6 +130,8 @@ impl BrowserBackend for NativeBrowser {
                 .lock()
                 .map_err(|_| TalosError::internal("Browser host lock failed."))? =
                 Some(identity.user_id.clone());
+            let turn = (target == BrowserTargetKind::Managed)
+                .then(|| AgentTurnRef::new(&identity.session_id, &identity.turn_id));
             let owner = (
                 identity.user_id.clone(),
                 identity.session_id,
@@ -183,6 +185,7 @@ impl BrowserBackend for NativeBrowser {
                     target,
                     operation: BrowserHostOperation::Execute {
                         action: action.clone(),
+                        turn,
                         target_id: state.target.clone(),
                         element: element.map(Box::new),
                         upload,

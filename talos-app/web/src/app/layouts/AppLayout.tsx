@@ -18,7 +18,6 @@ import { useDesktopBrowserWorkspace } from "@/features/web-preview";
 
 /** Five areas: app navigation, rail, project/sidebar, route content, workspace. */
 export function AppLayout() {
-  useDesktopBrowserWorkspace();
   const location = useLocation();
   const { selected: computer } = useComputers();
   const computerId = useSelectedComputerId();
@@ -38,6 +37,7 @@ export function AppLayout() {
   const { wide } = viewport;
   const agentsPage = location.pathname === "/agents" || location.pathname.startsWith("/agents/");
   const standalonePage = agentsPage || location.pathname === "/computers" || location.pathname.startsWith("/settings");
+  useDesktopBrowserWorkspace(standalonePage ? undefined : wide ? "split" : "hint");
   const taloPage = location.pathname === "/talo";
   const canUseTalo = useCanUseTalo();
   const talo = useManagedWorkerStatus(canUseTalo && taloPage && !computerId).status.data?.instance;

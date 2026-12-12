@@ -59,6 +59,26 @@ class Download extends EventEmitter {
   finish(state="completed"){this.emit("done",{},state);}
 }
 const request=(operation:AppProtocol.BrowserHostOperation):AppProtocol.BrowserHostRequest=>({userId:"alice",generation:"one",epoch:1,target:"managed",operation});
+it("signals the first managed target before loading and keeps later updates passive", async () => {
+  const url = "https://example.test/";
+  const turn = { sessionId: "chat", turnId: "first" };
+  fixture.load = address => {
+    if (address === url) expect(fixture.states.at(-1)).toMatchObject({ agentStart: { sessionId: "chat" }, revealTabId: null });
+    return Promise.resolve();
+  };
+  const result = await host.execute("open", request({ kind: "execute", turn,
+    action: { kind: "tab", action: "open", tabId: null, url }, targetId: null, element: null, upload: null }));
+  if (result.kind !== "observation") throw Error("Expected browser observation.");
+  const targetId = result.page.targetId;
+  host.workspace.bind("alice");
+  await host.execute("again", request({ kind: "execute", turn, action: { kind: "download" }, targetId, element: null, upload: null }));
+  const starts = () => fixture.states.flatMap(state => (state as { agentStart?: object }).agentStart ?? []);
+  expect(starts()).toEqual([{ sessionId: "chat", tabId: targetId }]);
+  const next = { sessionId: "chat", turnId: "second" };
+  await expect(host.execute("stale", request({ kind: "execute", turn: next, action: { kind: "navigate", url }, targetId: "closed", element: null, upload: null }))).rejects.toThrow("tab was closed");
+  await host.execute("reuse", request({ kind: "execute", turn: next, action: { kind: "download" }, targetId, element: null, upload: null }));
+  expect(starts()).toEqual(Array(2).fill({ sessionId: "chat", tabId: targetId }));
+});
 async function collect() {
   const response=await host.execute("collect",request({kind:"execute",action:{kind:"download"},targetId:null,element:null,upload:null}));
   if(response.kind!=="observation")throw Error("Expected browser observation.");
