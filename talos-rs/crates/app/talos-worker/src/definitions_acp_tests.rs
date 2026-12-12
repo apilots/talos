@@ -82,7 +82,29 @@ async fn omitted_provider_definitions_remain_manageable_without_rewriting_yaml()
 #[cfg(any(feature = "acp-codex", feature = "acp-antigravity", feature = "acp-pi"))]
 #[tokio::test]
 async fn external_definitions_share_worker_admission_and_keep_their_native_session() {
-    use talos_agent_api::AgentMessageBlockContent;
+    use talos_agent_api::{AgentEventPayload, AgentMessageBlockContent, AgentUserContent};
+
+    struct InvocationFile(&'static str);
+    impl AttachmentReader for InvocationFile {
+        fn read<'a>(
+            &'a self,
+            scope: &'a TurnFileScope,
+            ids: &'a [String],
+        ) -> AgentFuture<'a, TalosResult<Vec<ResolvedAttachment>>> {
+            Box::pin(async move {
+                assert_eq!(scope.owner_user_id, "owner");
+                assert_eq!(scope.project_id, None);
+                assert_eq!(ids, ["note"]);
+                Ok(vec![ResolvedAttachment {
+                    file_id: ids[0].clone(),
+                    filename: "note.txt".into(),
+                    media_type: "text/plain".into(),
+                    size_bytes: self.0.len() as u64,
+                    bytes: self.0.into(),
+                }])
+            })
+        }
+    }
 
     let home = tempfile::tempdir().unwrap();
     let worker = build_worker(home.path()).await;
@@ -138,11 +160,18 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
     drop(worker);
 
     let worker = build_worker(home.path()).await;
+    let (host, auth) = worker
+        .start_local(talos_error::SessionOwnerKind::Server)
+        .await
+        .unwrap();
+    let coordinator = uuid::Uuid::new_v4().to_string();
     for (id, kind) in providers {
         if !provider_available(kind) {
             continue;
         }
-        let harness = worker.router.harness(id).unwrap();
+        let harness = worker
+            .local_harness(&host, id, &auth, &coordinator)
+            .unwrap();
         use talos_types::AgentConfigValue;
         let environment = worker.environment();
         let catalog = environment
@@ -166,16 +195,65 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
         options.insert("native-fast".into(), AgentConfigValue::Boolean(true));
         params.context.model_selection = selection.clone();
         for index in 1..=2 {
+            // The same native Session must use each invocation's current file authority.
+            assert!(worker
+                .resource_bindings
+                .file_resources(&params.context.session)
+                .is_err_and(|error| error.is_code(ErrorCode::PermissionDenied)));
+            let note = if index == 1 { "initial" } else { "additional" };
+            worker.use_local_resources(move |_| {
+                Box::pin(async move {
+                    Ok(crate::TalosWorkerResources {
+                        attachment_reader: Arc::new(InvocationFile(note)),
+                        tool_image_store: Arc::new(UnusedFiles),
+                        agent_control: None,
+                        automation_control: None,
+                    })
+                })
+            });
             params.context.turn_id = format!("turn-{index}");
             params.input.turn_id = params.context.turn_id.clone();
             params.input.message_id = format!("message-{index}");
             params.input.blocks[0].block_id = format!("text-{index}");
             params.input.blocks[0].content =
-                AgentMessageBlockContent::UserContent(talos_types::AgentUserContent::Text {
-                    text: "snapshot".into(),
+                AgentMessageBlockContent::UserContent(AgentUserContent::Text {
+                    text: if index == 1 { "snapshot" } else { "cancel" }.into(),
                 });
-            let mut execution = harness.start(params.clone()).await.unwrap();
+            let mut file = params.input.blocks[0].clone();
+            file.block_id = format!("file-{index}");
+            file.content = AgentMessageBlockContent::UserContent(AgentUserContent::File {
+                file_id: "note".into(),
+            });
+            let mut initial = params.clone();
+            if index == 1 {
+                initial.input.blocks.push(file.clone());
+            }
+            let mut execution = harness.start(initial).await.unwrap();
             execution.admission.permit.consume().await.unwrap();
+            if index == 2 {
+                // The fixture keeps this prompt running until another input arrives.
+                tokio::time::timeout(std::time::Duration::from_secs(20), async {
+                    while !matches!(
+                        execution.events.recv().await.unwrap().payload,
+                        AgentEventPayload::MessageBlockStarted(_)
+                    ) {}
+                })
+                .await
+                .expect("native prompt must start before additional input");
+                let mut input = params.input.clone();
+                input.message_id = "additional".into();
+                input.blocks = vec![file];
+                let admission = harness
+                    .submit_input(AgentInputParams {
+                        command: None,
+                        agent_id: id.into(),
+                        identity: params.context.identity(),
+                        input,
+                    })
+                    .await
+                    .unwrap();
+                admission.permit.consume().await.unwrap();
+            }
             while execution.events.recv().await.is_some() {}
             let AgentRunSettlement::Finished { result, .. } =
                 execution.settlement.recv().await.unwrap()
@@ -222,13 +300,14 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
                 .count(),
             1
         );
-        assert_eq!(
-            calls
-                .iter()
-                .filter(|call| call["method"] == "session/prompt")
-                .count(),
-            2
-        );
+        let prompts = calls
+            .iter()
+            .filter(|call| call["method"] == "session/prompt")
+            .map(|call| &call["params"]["prompt"])
+            .collect::<Vec<_>>();
+        assert_eq!(prompts.len(), 3);
+        assert_eq!(prompts[0][2]["resource"]["text"], "initial");
+        assert_eq!(prompts[2][0]["resource"]["text"], "additional");
         let session = worker
             .execution_store()
             .session_scope(&params.context.session.session_id)

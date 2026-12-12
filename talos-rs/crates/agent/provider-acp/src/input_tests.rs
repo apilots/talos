@@ -76,7 +76,7 @@ async fn rich_prompt_resolves_files_in_authorized_scope_and_preserves_order() {
     let capabilities = schema::PromptCapabilities::new()
         .embedded_context(schema::PromptEmbeddedContextCapabilities::new())
         .audio(schema::PromptAudioCapabilities::new());
-    let result = prompt(&input, Some(&Files), &scope(), &capabilities)
+    let result = prompt(&input, || Ok(Arc::new(Files)), &scope(), &capabilities)
         .await
         .unwrap();
     assert_eq!(
@@ -100,7 +100,7 @@ async fn unsupported_input_is_rejected_before_sdk_prompt_submission() {
         file_id: "file-1".into(),
     }]);
     let capabilities = schema::PromptCapabilities::new();
-    let error = prompt(&file, Some(&Files), &scope(), &capabilities)
+    let error = prompt(&file, || Ok(Arc::new(Files)), &scope(), &capabilities)
         .await
         .unwrap_err();
     assert!(error.is_code(ErrorCode::UnsupportedAttachment));
@@ -111,8 +111,13 @@ async fn unsupported_input_is_rejected_before_sdk_prompt_submission() {
         mime_type: Some("audio/wav".into()),
     }]);
     let capabilities = capabilities.audio(schema::PromptAudioCapabilities::new());
-    assert!(prompt(&audio, None, &scope(), &capabilities)
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::InvalidRequest));
+    assert!(prompt(
+        &audio,
+        || panic!("unexpected file access"),
+        &scope(),
+        &capabilities
+    )
+    .await
+    .unwrap_err()
+    .is_code(ErrorCode::InvalidRequest));
 }

@@ -15,5 +15,5 @@ pub fn create(mut params: AcpProviderParams) -> TalosResult<AcpProvider> {
             params.args.push("acp".into());
         }
     }
-    AcpProvider::new(params)
+    AcpProvider::with_v1_fallback(params)
 }

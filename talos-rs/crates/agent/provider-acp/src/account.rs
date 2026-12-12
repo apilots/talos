@@ -13,14 +13,42 @@ use talos_types::{
 use crate::connection::Handle;
 
 pub(crate) async fn status(handle: &Handle) -> AgentResult<AgentAccountStatus> {
-    let capabilities = &handle.initialize.capabilities;
+    use crate::connection::Peer;
+    if !handle.capabilities().account_status {
+        return Err(TalosError::new(
+            ErrorCode::InvalidRequest,
+            "This ACP Agent does not support account status",
+        ));
+    }
+    let (connection, init) = match &handle.peer {
+        Peer::V1(peer) => {
+            use agent_client_protocol::v1::schema::{AuthState, AuthStatusRequest};
+            let response = peer
+                .connection
+                .send_request(AuthStatusRequest::new())
+                .block_task()
+                .await
+                .map_err(status_error)?;
+            let authentication = match response.state {
+                AuthState::Authenticated => AgentAuthenticationState::Authenticated,
+                AuthState::Unauthenticated => AgentAuthenticationState::Unauthenticated,
+                AuthState::NotRequired => AgentAuthenticationState::NotRequired,
+                _ => AgentAuthenticationState::Unknown,
+            };
+            return Ok(AgentAccountStatus {
+                authentication: Some(authentication),
+                quota: None,
+            });
+        }
+        Peer::V2(connection, init) => (connection, init),
+    };
+    let capabilities = &init.capabilities;
     let authentication = if capabilities
         .auth
         .as_ref()
         .is_some_and(|auth| auth.status.is_some())
     {
-        let response = handle
-            .connection
+        let response = connection
             .send_request_to(Agent, schema::AuthStatusRequest::new())
             .block_task()
             .await
@@ -35,8 +63,7 @@ pub(crate) async fn status(handle: &Handle) -> AgentResult<AgentAccountStatus> {
         None
     };
     let quota = if capabilities.quota.is_some() {
-        let response = handle
-            .connection
+        let response = connection
             .send_request_to(Agent, schema::QuotaStatusRequest::new())
             .block_task()
             .await
@@ -45,12 +72,6 @@ pub(crate) async fn status(handle: &Handle) -> AgentResult<AgentAccountStatus> {
     } else {
         None
     };
-    if authentication.is_none() && quota.is_none() {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            "This ACP Agent does not support account status",
-        ));
-    }
     Ok(AgentAccountStatus {
         authentication,
         quota,

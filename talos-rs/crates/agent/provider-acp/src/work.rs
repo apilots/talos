@@ -161,6 +161,8 @@ impl Work {
                         .retain(|id, _| self.listed.contains_key(&(Kind::Tool, id.clone())));
                     self.terminals
                         .retain(|id, _| self.listed.contains_key(&(Kind::Terminal, id.clone())));
+                    self.children
+                        .retain(|id, _| self.listed.contains_key(&(Kind::Subagent, id.clone())));
                 }
                 return self.idle && was_idle;
             }
@@ -328,7 +330,8 @@ impl Work {
                             };
                         }
                         if let Some(contents) = tool.content.value() {
-                            item.output = crate::output::tool_content(contents, &self.terminals)?;
+                            item.output =
+                                crate::output::tool_content(contents, &self.terminals, None)?;
                         }
                     }
                 }

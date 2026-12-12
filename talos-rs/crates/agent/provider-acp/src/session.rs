@@ -1,42 +1,52 @@
 use std::collections::BTreeSet;
-use std::future::{pending, Future};
+use std::future::pending;
 use std::path::PathBuf;
-use std::pin::Pin;
 use std::sync::Arc;
 
-use agent_client_protocol::v2::{schema, ActiveSession};
-use agent_client_protocol::{Agent, Error};
+use agent_client_protocol::v2::schema;
+use agent_client_protocol::Error;
 use agent_protocol::TurnFileScope;
 use talos_agent::{
-    AgentOperationControl, AgentResult, AgentSession, AgentSessionContext, SessionCompactionParams,
-    SessionCompactionResult, SessionTurnInputDelivery, SessionTurnParams, SessionTurnResult,
+    AgentFuture, AgentOperationControl, AgentResult, AgentSession, AgentSessionContext,
+    SessionCompactionParams, SessionCompactionResult, SessionTurnInputDelivery, SessionTurnParams,
+    SessionTurnResult,
 };
 use talos_agent_api::{AgentContinuationRef, AgentMessageStatus, AgentPendingInput};
 use talos_error::{ErrorCode, TalosError};
 use talos_types::{PendingUserAction, UserActionParams, UserActionState};
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::Mutex;
 
 use crate::binding::Binding;
-use crate::connection::{Handle, Incoming, NativeSession};
-use crate::interaction::Interaction;
+use crate::connection::{Handle, Incoming, NativeSession, Session};
+use crate::interaction::{Interaction, PermissionResponder};
 use crate::output::TurnOutput;
 use crate::{binding, configuration, input, interaction, ProviderInner};
 
-/// One Talos Session bound to a native ACP Session on the shared connection.
+/// A Talos Session can maintain its local binding without attaching to ACP.
 pub struct AcpSession {
     context: AgentSessionContext,
     control: AgentOperationControl,
-    connection: Handle,
     provider: Arc<ProviderInner>,
     binding_file: PathBuf,
     live: Mutex<Option<LiveSession>>,
 }
 
 struct LiveSession {
+    connection: Handle,
     binding: Binding,
     native: NativeSession,
     foreground: Option<Foreground>,
     pending: Option<PendingInteraction>,
+    prompt: PromptState,
+    // Keep the V2 acceptance across a forced drop. Rejection may be the only reply.
+    response: Option<AgentFuture<'static, Result<schema::PromptResponse, Error>>>,
+}
+
+#[derive(PartialEq, Eq)]
+enum PromptState {
+    Idle,
+    Submitted,
+    Active,
 }
 
 struct PendingInteraction {
@@ -49,22 +59,16 @@ struct PendingInteraction {
 struct Foreground {
     output: TurnOutput,
     boundary: crate::native::TurnBoundary,
-    submission: Option<Submission>,
+    delivery: Option<SessionTurnInputDelivery>,
     latest_message: Option<String>,
-    active: bool,
     echoes: BTreeSet<String>,
     completion: Option<SessionTurnResult>,
-}
-
-struct Submission {
-    response: Pin<Box<dyn Future<Output = Result<schema::PromptResponse, Error>> + Send>>,
-    delivery: Option<SessionTurnInputDelivery>,
 }
 
 /// Dropping a cancelled/failed Turn must not leave native foreground work
 /// running after Harness force-aborts its task. Waiting keeps that work alive.
 struct CancelOnDrop {
-    session: ActiveSession<Agent>,
+    session: Session,
     armed: bool,
 }
 
@@ -77,7 +81,89 @@ impl Drop for CancelOnDrop {
 }
 
 impl LiveSession {
-    async fn resume_interaction(
+    // A lost process invalidates the attachment, never the durable binding.
+    // Only a new explicit Turn may resume it. Never resubmit a failed prompt.
+    fn discard_disconnected(state: &mut Option<Self>) {
+        state.take_if(|live| live.native.incoming.is_closed());
+    }
+
+    /// A locally failed or dropped Turn can still receive updates. A rejected
+    /// V2 submission has no foreground work and need not send an idle update.
+    fn require_idle_prompt(&mut self) -> AgentResult<()> {
+        use std::task::{Context, Poll, Waker};
+        while self.prompt != PromptState::Idle {
+            match self.native.incoming.try_recv() {
+                Ok(incoming) => self.discard(incoming)?,
+                Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
+                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
+                    return Err(crate::connection::disconnected())
+                }
+            }
+        }
+        if self.prompt == PromptState::Submitted {
+            let mut cx = Context::from_waker(Waker::noop());
+            if let Some(Poll::Ready(result)) =
+                self.response.as_mut().map(|r| r.as_mut().poll(&mut cx))
+            {
+                self.response = None;
+                if result.is_err() {
+                    self.prompt = PromptState::Idle;
+                }
+            }
+        }
+        if self.prompt != PromptState::Idle {
+            return Err(busy());
+        }
+        self.response = None;
+        Ok(())
+    }
+
+    // Ignore background-only idle updates until this foreground became active.
+    fn observe_prompt(&mut self, incoming: &Incoming) -> bool {
+        match incoming {
+            Incoming::V1End(_) => self.prompt = PromptState::Idle,
+            Incoming::Update(update) => match update.as_ref() {
+                schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(_)) => {
+                    if self.prompt != PromptState::Active {
+                        return false;
+                    }
+                    self.prompt = PromptState::Idle;
+                }
+                schema::SessionUpdate::StateUpdate(
+                    schema::StateUpdate::Running(_) | schema::StateUpdate::RequiresAction(_),
+                ) => self.prompt = PromptState::Active,
+                _ => {}
+            },
+            Incoming::Interaction(_) => self.prompt = PromptState::Active,
+        }
+        true
+    }
+
+    fn discard(&mut self, incoming: Incoming) -> AgentResult<()> {
+        self.observe_prompt(&incoming);
+        if let Incoming::Interaction(interaction) = incoming {
+            interaction.cancel().map_err(crate::sdk_error)?;
+        }
+        Ok(())
+    }
+
+    fn submit(&mut self, prompt: Vec<schema::ContentBlock>) -> AgentResult<()> {
+        match &self.native.session {
+            Session::V2(session) => {
+                self.response = Some(Box::pin(session.send_prompt_blocks(prompt).block_task()));
+                if self.prompt == PromptState::Idle {
+                    self.prompt = PromptState::Submitted;
+                }
+            }
+            Session::V1(session) => {
+                session.submit(prompt).map_err(crate::sdk_error)?;
+                self.prompt = PromptState::Active;
+            }
+        }
+        Ok(())
+    }
+
+    fn resume_interaction(
         &mut self,
         turn: &SessionTurnParams,
         cwd: &std::path::Path,
@@ -95,7 +181,7 @@ impl LiveSession {
                 "ACP foreground continuation is no longer live",
             )
         })?;
-        foreground.output.rebind(turn).await?;
+        foreground.output.rebind(turn.events.clone())?;
         let pending = self.pending.as_ref().expect("validated interaction");
         if pending.interaction.cancelled() {
             return Err(TalosError::new(
@@ -119,12 +205,9 @@ impl LiveSession {
         // belongs to that work; closing the Session would also discard resources
         // that must remain usable by the next Turn.
         let cancelled = self.native.session.cancel_active_work();
-        if let Some(mut foreground) = self.foreground.take() {
-            if let Some(submission) = foreground.submission.take() {
-                if let Some(delivery) = submission.delivery {
-                    delivery.reject(crate::cancelled());
-                }
-            }
+        self.response = None;
+        if let Some(delivery) = self.foreground.take().and_then(|fg| fg.delivery) {
+            delivery.reject(crate::cancelled());
         }
         if let Some(pending) = self.pending.take() {
             pending.interaction.cancel().map_err(crate::sdk_error)?;
@@ -134,18 +217,13 @@ impl LiveSession {
         // Waiting ended the old event pipeline. Harness owns its canonical
         // cancellation settlement; consume native cleanup updates without writing
         // them through that closed sink, until the Agent confirms idle.
-        loop {
+        while self.prompt != PromptState::Idle {
             tokio::select! {
-                incoming = self.native.incoming.recv() => {
-                    match incoming.ok_or_else(crate::connection::disconnected)? {
-                        Incoming::Update(update) if matches!(*update, schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(_))) => return Ok(()),
-                        Incoming::Interaction(interaction) => interaction.cancel().map_err(crate::sdk_error)?,
-                        Incoming::Update(_) => {}
-                    }
-                }
+                incoming = self.native.incoming.recv() => self.discard(incoming.ok_or_else(crate::connection::disconnected)?)?,
                 _ = cancellation.requested() => return Err(crate::cancelled()),
             }
         }
+        Ok(())
     }
 }
 
@@ -157,14 +235,12 @@ impl AcpSession {
     pub(crate) fn new(
         context: AgentSessionContext,
         control: AgentOperationControl,
-        connection: Handle,
         provider: Arc<ProviderInner>,
     ) -> Self {
         let binding_file = binding::path(&provider.state_root, &provider.provider_id, &context);
         Self {
             context,
             control,
-            connection,
             provider,
             binding_file,
             live: Mutex::new(None),
@@ -177,22 +253,22 @@ impl AcpSession {
         &self,
     ) -> AgentResult<tokio::sync::MutexGuard<'_, Option<LiveSession>>> {
         let mut state = self.live.try_lock().map_err(|_| busy())?;
-        if let Some(live) = state.as_ref() {
+        LiveSession::discard_disconnected(&mut state);
+        if let Some(live) = state.as_mut() {
             if live.foreground.is_some()
-                || self
+                || live
                     .connection
                     .work(&live.binding.session_id)
                     .is_some_and(|work| work.lock().unwrap().has_active())
             {
                 return Err(busy());
             }
-            let session = live.native.session.clone();
-            session
+            live.require_idle_prompt()?;
+            live.native
+                .session
                 .close()
-                .block_task()
                 .await
                 .map_err(crate::sdk_error)?;
-            self.connection.remove(session.session_id());
             state.take();
         }
         Ok(state)
@@ -214,58 +290,31 @@ impl AcpSession {
         if let Some(binding) = &prior {
             binding.require_cwd(&cwd)?;
         }
+        let cancellation = turn.control.cancellation();
+        let connection = tokio::select! {
+            biased;
+            _ = cancellation.requested() => return Err(crate::cancelled()),
+            connection = self.provider.handle() => connection?,
+        };
         let native = match &prior {
-            Some(binding) => self.connection.resume(&binding.session_id, &cwd).await?,
-            None => self.connection.create(&cwd).await?,
+            Some(binding) => connection.resume(&binding.session_id, &cwd).await?,
+            None => connection.create(&cwd).await?,
         };
         let binding =
             prior.unwrap_or_else(|| Binding::new(cwd, native.session.session_id().to_string()));
         if let Err(error) = binding.save(&self.binding_file) {
-            let _ = native.session.close().block_task().await;
-            self.connection.remove(native.session.session_id());
+            let _ = native.session.close().await;
             return Err(error);
         }
         Ok(LiveSession {
+            connection,
             binding,
             native,
             foreground: None,
             pending: None,
+            prompt: PromptState::Idle,
+            response: None,
         })
-    }
-
-    async fn configure(&self, native: &NativeSession, turn: &SessionTurnParams) -> AgentResult<()> {
-        let selection = &turn.context.model_selection;
-        let values = selection
-            .agent_options
-            .as_ref()
-            .filter(|_| selection.model_ref.provider == self.provider.provider_id)
-            .ok_or_else(|| {
-                TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "Model selection belongs to another Provider",
-                )
-            })?;
-        let options = native.config_options.lock().unwrap().clone();
-        let model = configuration::model_request(
-            native.session.session_id(),
-            &options,
-            &turn.context.model_selection,
-        )?;
-        if let Some(request) = model {
-            set_option(native, request).await?;
-        }
-        for (key, value) in values {
-            let request = configuration::option_request(
-                native.session.session_id(),
-                &native.config_options.lock().unwrap(),
-                key,
-                value,
-            )?;
-            if let Some(request) = request {
-                set_option(native, request).await?;
-            }
-        }
-        Ok(())
     }
 
     async fn execute(
@@ -279,44 +328,33 @@ impl AcpSession {
         let mut cancel_sent = false;
         let mut input_open = true;
         loop {
-            if let Some(result) = foreground.completed() {
-                if self
-                    .connection
-                    .initialize
-                    .capabilities
-                    .session
-                    .as_ref()
-                    .is_some_and(|cap| cap.fork.is_some())
-                {
-                    foreground.boundary.record(
-                        &mut live.binding,
-                        &self.binding_file,
-                        &turn.context.turn_id,
-                    )?;
-                }
+            if let Some(result) = foreground.completed(live) {
                 return Ok(result);
             }
-            let accept_input = input_open && foreground.submission.is_none();
+            let accept_input = input_open && live.response.is_none();
             let response = async {
-                match foreground.submission.as_mut() {
-                    Some(submission) => submission.response.as_mut().await,
+                match live.response.as_mut() {
+                    Some(response) => response.as_mut().await,
                     None => pending().await,
                 }
             };
             tokio::select! {
                 result = response => {
-                    let submission = foreground.submission.take().expect("active submission");
+                    live.response = None;
                     match result {
                         Ok(accepted) => {
                             let id = accepted.message_id.to_string();
                             foreground.latest_message = Some(id);
-                            if let Some(delivery) = submission.delivery {
+                            if let Some(delivery) = foreground.delivery.take() {
                                 delivery.accept();
                             }
                         }
                         Err(error) => {
+                            if live.prompt == PromptState::Submitted {
+                                live.prompt = PromptState::Idle;
+                            }
                             let error = crate::sdk_error(error);
-                            if let Some(delivery) = submission.delivery {
+                            if let Some(delivery) = foreground.delivery.take() {
                                 delivery.reject(error.clone());
                             }
                             return Err(error);
@@ -331,14 +369,21 @@ impl AcpSession {
                 }
                 delivery = turn.input.receive(), if accept_input => {
                     if let Some(delivery) = delivery {
+                        if matches!(live.native.session, Session::V1(_)) {
+                            delivery.reject(TalosError::new(ErrorCode::InvalidRequest, "This ACP Agent does not support mid-Turn input"));
+                            continue;
+                        }
                         let scope = file_scope(turn);
-                        match input::prompt(delivery.input(), self.provider.attachment_reader.as_deref(), &scope, &self.connection.prompt_capabilities()).await {
+                        match input::prompt(
+                            delivery.input(),
+                            || (self.provider.attachment_reader)(&self.context),
+                            &scope,
+                            &live.connection.prompt_capabilities(),
+                        ).await {
                             Ok(prompt) => {
                                 foreground.completion = None;
-                                foreground.submission = Some(Submission {
-                                    response: Box::pin(live.native.session.send_prompt_blocks(prompt).block_task()),
-                                    delivery: Some(delivery),
-                                });
+                                live.submit(prompt)?;
+                                foreground.delivery = Some(delivery);
                             }
                             Err(error) => delivery.reject(error),
                         }
@@ -365,7 +410,20 @@ impl AcpSession {
         turn: &SessionTurnParams,
         incoming: Incoming,
     ) -> AgentResult<Option<SessionTurnResult>> {
+        if !live.observe_prompt(&incoming) {
+            return Ok(None);
+        }
         match incoming {
+            Incoming::V1End(result) => {
+                let idle = result.map_err(crate::sdk_error)?;
+                return foreground
+                    .output
+                    .update(
+                        None,
+                        schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(idle)),
+                    )
+                    .await;
+            }
             Incoming::Update(update) => {
                 let update = *update;
                 foreground.boundary.observe(&update);
@@ -381,22 +439,14 @@ impl AcpSession {
                 if let Some(id) = echoed {
                     foreground.echoes.insert(id);
                 }
-                match &update {
-                    schema::SessionUpdate::StateUpdate(
-                        schema::StateUpdate::Running(_) | schema::StateUpdate::RequiresAction(_),
-                    ) => {
-                        foreground.active = true;
-                        foreground.completion = None;
-                    }
-                    schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(_)) => {
-                        if !foreground.active {
-                            return Ok(None);
-                        }
-                        foreground.active = false;
-                    }
-                    _ => {}
+                if live.prompt == PromptState::Active {
+                    foreground.completion = None;
                 }
-                if let Some(result) = foreground.output.update(update).await? {
+                if let Some(result) = foreground
+                    .output
+                    .update(Some((&self.provider, &self.context)), update)
+                    .await?
+                {
                     foreground.completion = Some(result);
                 }
             }
@@ -411,9 +461,11 @@ impl AcpSession {
                         let (call_id, update) = match &request.subject {
                             Some(schema::RequestPermissionSubject::ToolCall(subject)) => (
                                 Some(subject.tool_call.tool_call_id.to_string()),
-                                Some(schema::SessionUpdate::ToolCallUpdate(
-                                    subject.tool_call.clone(),
-                                )),
+                                // Only V2 defines the permission subject as a tool update.
+                                // V1 may request approval without ever starting a tool.
+                                matches!(responder, PermissionResponder::V2(_)).then(|| {
+                                    schema::SessionUpdate::ToolCallUpdate(subject.tool_call.clone())
+                                }),
                             ),
                             _ => (None, None),
                         };
@@ -432,7 +484,7 @@ impl AcpSession {
                         responder,
                         ..
                     } => (
-                        responder.id(),
+                        responder.id().to_string(),
                         call_id.clone(),
                         UserActionParams::Question(question.clone()),
                         None,
@@ -440,7 +492,7 @@ impl AcpSession {
                 };
                 if let Some(update) = update {
                     foreground.boundary.observe(&update);
-                    foreground.output.update(update).await?;
+                    foreground.output.update(None, update).await?;
                 }
                 let action_id = format!("acp:{}:{}", turn.context.turn_id, id);
                 let call_id = call_id.unwrap_or_else(|| action_id.clone());
@@ -470,7 +522,8 @@ impl AcpSession {
 
 impl AgentSession for AcpSession {
     fn has_live_continuation(&self, continuation: &AgentContinuationRef) -> AgentResult<bool> {
-        let state = self.live.try_lock().map_err(|_| busy())?;
+        let mut state = self.live.try_lock().map_err(|_| busy())?;
+        LiveSession::discard_disconnected(&mut state);
         Ok(state
             .as_ref()
             .and_then(|live| live.pending.as_ref())
@@ -484,30 +537,33 @@ impl AgentSession for AcpSession {
         use talos_types::{SessionActivityAction as Action, SessionActivityResponse as Response};
         if action == Action::AccountStatus {
             return Ok(Response::AccountStatus {
-                status: crate::account::status(&self.connection).await?,
+                status: crate::account::status(&self.provider.handle().await?).await?,
             });
         }
         if action == Action::NativeHistory {
+            let connection = self.provider.handle().await?;
+            if !connection.capabilities().native_history {
+                return Err(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "This Agent cannot replay native history",
+                ));
+            }
             let _exclusive = self.detach_for_replay().await?;
             return Ok(Response::NativeHistory {
-                messages: crate::native::history(&self.connection, &self.binding_file).await?,
+                messages: crate::native::history(&connection, &self.binding_file).await?,
             });
         }
         let binding = Binding::load(&self.binding_file)?.ok_or_else(|| {
             TalosError::new(ErrorCode::ResourceNotFound, "No native Session binding")
         })?;
-        let work = self.connection.work(&binding.session_id).ok_or_else(|| {
-            TalosError::new(ErrorCode::ResourceExpired, "Native Session is not attached")
-        })?;
+        // A new process cannot observe or cancel work from a lost attachment.
+        let detached =
+            || TalosError::new(ErrorCode::ResourceExpired, "Native Session is not attached");
+        let connection = self.provider.existing_handle().await.ok_or_else(detached)?;
+        let v2 = connection.v2()?;
+        let work = connection.work(&binding.session_id).ok_or_else(detached)?;
         if let Action::CancelWork { kind, id } = action {
-            crate::work::cancel(
-                &work,
-                &self.connection.connection,
-                &binding.session_id.into(),
-                kind,
-                &id,
-            )
-            .await?;
+            crate::work::cancel(&work, v2, &binding.session_id.into(), kind, &id).await?;
             let item = work
                 .lock()
                 .unwrap()
@@ -527,13 +583,20 @@ impl AgentSession for AcpSession {
     }
 
     async fn fork(&self, target: &AgentSessionContext, at_turn_id: &str) -> AgentResult<()> {
+        let connection = self.provider.handle().await?;
+        if !connection.can_fork() {
+            return Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "ACP Agent does not support session/fork",
+            ));
+        }
         let _exclusive = self.detach_for_replay().await?;
         let target = binding::path(
             &self.provider.state_root,
             &self.provider.provider_id,
             target,
         );
-        crate::native::fork(&self.connection, &self.binding_file, &target, at_turn_id).await
+        crate::native::fork(&connection, &self.binding_file, &target, at_turn_id).await
     }
 
     async fn turn(&self, mut turn: SessionTurnParams) -> AgentResult<SessionTurnResult> {
@@ -559,6 +622,7 @@ impl AgentSession for AcpSession {
             None
         };
         let mut state = self.live.lock().await;
+        LiveSession::discard_disconnected(&mut state);
         if state.is_none() {
             if turn.continuation.is_some() {
                 return Err(TalosError::new(
@@ -587,7 +651,7 @@ impl AgentSession for AcpSession {
                     "ACP continuation targets another pending action",
                 ));
             }
-            if let Err(error) = live.resume_interaction(&turn, cwd, &self.control).await {
+            if let Err(error) = live.resume_interaction(&turn, cwd, &self.control) {
                 // Harness settles an admitted reply failure as terminal. Preserve
                 // that error even if the native connection also fails to cancel.
                 let _ = live.cancel_foreground(&turn.control).await;
@@ -601,13 +665,19 @@ impl AgentSession for AcpSession {
                     "ACP Session is waiting for its pending Turn input",
                 ));
             }
+            live.require_idle_prompt()?;
             live.binding.require_cwd(cwd)?;
-            self.configure(&live.native, &turn).await?;
+            configuration::apply(
+                &live.native,
+                &turn.context.model_selection,
+                &self.provider.provider_id,
+            )
+            .await?;
             let mut prompt = input::prompt(
                 &turn.initial_input,
-                self.provider.attachment_reader.as_deref(),
+                || (self.provider.attachment_reader)(&self.context),
                 &file_scope(&turn),
-                &self.connection.prompt_capabilities(),
+                &live.connection.prompt_capabilities(),
             )
             .await?;
             prompt.insert(0, workspace_context.expect("new Turn Workspace context"));
@@ -623,15 +693,12 @@ impl AgentSession for AcpSession {
                     ));
                 }
             }
+            live.submit(prompt)?;
             Foreground {
-                output: TurnOutput::new(&turn),
+                output: TurnOutput::new(turn.events.clone()),
                 boundary: Default::default(),
-                submission: Some(Submission {
-                    response: Box::pin(live.native.session.send_prompt_blocks(prompt).block_task()),
-                    delivery: None,
-                }),
+                delivery: None,
                 latest_message: None,
-                active: false,
                 echoes: BTreeSet::new(),
                 completion: None,
             }
@@ -641,6 +708,7 @@ impl AgentSession for AcpSession {
             armed: true,
         };
         let result = self.execute(live, &mut foreground, &mut turn).await;
+        cancel_guard.armed = live.prompt != PromptState::Idle;
         match &result {
             Ok(SessionTurnResult::WaitingForInput { .. }) => {
                 foreground.output.suspend();
@@ -652,6 +720,13 @@ impl AgentSession for AcpSession {
                     .output
                     .finish(AgentMessageStatus::Completed)
                     .await?;
+                if live.connection.can_fork() {
+                    foreground.boundary.record(
+                        &mut live.binding,
+                        &self.binding_file,
+                        &turn.context.turn_id,
+                    )?;
+                }
                 cancel_guard.armed = false;
             }
             Err(error) => {
@@ -688,6 +763,7 @@ impl AgentSession for AcpSession {
             return Err(crate::cancelled());
         }
         let mut state = self.live.lock().await;
+        LiveSession::discard_disconnected(&mut state);
         let live = state.as_mut().ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ResourceExpired,
@@ -716,14 +792,13 @@ impl AgentSession for AcpSession {
 
     async fn close(&self, control: AgentOperationControl) -> AgentResult<()> {
         let mut state = self.live.lock().await;
-        let session = state.as_ref().map(|live| live.native.session.clone());
-        if let Some(session) = session {
+        LiveSession::discard_disconnected(&mut state);
+        if let Some(live) = state.as_mut() {
             let cancellation = control.cancellation();
             tokio::select! {
-                result = session.close().block_task() => { result.map_err(crate::sdk_error)?; },
+                result = live.native.session.close() => { result.map_err(crate::sdk_error)?; },
                 _ = cancellation.requested() => return Err(crate::cancelled()),
             }
-            self.connection.remove(session.session_id());
             state.take();
         }
         Ok(())
@@ -731,8 +806,8 @@ impl AgentSession for AcpSession {
 }
 
 impl Foreground {
-    fn completed(&self) -> Option<SessionTurnResult> {
-        if self.submission.is_some() || self.active {
+    fn completed(&self, live: &LiveSession) -> Option<SessionTurnResult> {
+        if live.response.is_some() || live.prompt != PromptState::Idle {
             return None;
         }
         self.echoes.get(self.latest_message.as_ref()?)?;
@@ -745,28 +820,4 @@ fn file_scope(turn: &SessionTurnParams) -> TurnFileScope {
         owner_user_id: turn.context.session.workspace.user_id.clone(),
         project_id: turn.context.project_id.clone(),
     }
-}
-
-async fn set_option(
-    native: &NativeSession,
-    request: schema::SetSessionConfigOptionRequest,
-) -> AgentResult<()> {
-    let options = native.config_options.clone();
-    let (ready_tx, ready) = oneshot::channel();
-    native
-        .session
-        .connection()
-        .send_request_to(Agent, request)
-        .on_receiving_result(async move |result| {
-            let result = result.map(|response| {
-                *options.lock().unwrap() = response.config_options;
-            });
-            let _ = ready_tx.send(result);
-            Ok(())
-        })
-        .map_err(crate::sdk_error)?;
-    ready
-        .await
-        .map_err(|_| crate::connection::disconnected())?
-        .map_err(crate::sdk_error)
 }

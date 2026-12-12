@@ -12,5 +12,5 @@ pub fn create(mut params: AcpProviderParams) -> TalosResult<AcpProvider> {
     if params.command.as_os_str().is_empty() {
         params.command = "pi-acp".into();
     }
-    AcpProvider::new(params)
+    AcpProvider::with_v1_fallback(params)
 }

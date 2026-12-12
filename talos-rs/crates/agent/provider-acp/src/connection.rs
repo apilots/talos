@@ -1,14 +1,11 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use agent_client_protocol::schema::ProtocolVersion;
-use agent_client_protocol::v2::{
-    schema, ActiveSession, ConnectionTo, InitializeOutcome, Responder,
-};
-use agent_client_protocol::{
-    AcpAgent, AcpAgentConfig, Agent, Client, ConnectionTermination, Error,
-};
+use agent_client_protocol::v2::{schema, ActiveSession, ConnectionTo, Responder};
+use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client, ConnectTo, Error};
 use talos_agent::{AgentOperationControl, AgentResult};
 use talos_error::{ErrorCode, TalosError};
 use talos_run_control::{RunTask, RunTaskCompletion};
@@ -20,142 +17,254 @@ const SESSION_EVENT_CAPACITY: usize = 256;
 
 pub(crate) enum Incoming {
     Update(Box<schema::SessionUpdate>),
+    V1End(Box<Result<schema::IdleStateUpdate, Error>>),
     Interaction(Box<Interaction>),
 }
 
-type Routes = Arc<Mutex<HashMap<String, Route>>>;
+pub(crate) type Routes = Arc<Mutex<HashMap<String, Route>>>;
 type SessionConfigOptions = Arc<Mutex<Vec<schema::SessionConfigOption>>>;
 
 #[derive(Clone)]
-struct Route {
-    work: Arc<Mutex<crate::work::Work>>,
+pub(crate) struct Route {
+    work: Option<Arc<Mutex<crate::work::Work>>>,
     sender: mpsc::Sender<Incoming>,
     config_options: SessionConfigOptions,
+}
+
+// Keep the registration in the awaiting operation until a live Session owns it.
+// The options Arc identifies this attachment even if the driver cleared the map.
+pub(crate) struct RouteGuard {
+    routes: Routes,
+    id: schema::SessionId,
+    options: SessionConfigOptions,
+}
+
+impl Drop for RouteGuard {
+    fn drop(&mut self) {
+        let mut routes = self.routes.lock().unwrap();
+        let id = self.id.0.as_ref();
+        if routes
+            .get(id)
+            .is_some_and(|route| Arc::ptr_eq(&route.config_options, &self.options))
+        {
+            routes.remove(id);
+        }
+    }
 }
 
 /// A command-only shared SDK connection. Session event queues are native routes,
 /// not a second Talos Agent or execution index.
 #[derive(Clone)]
 pub(crate) struct Handle {
-    pub(crate) connection: ConnectionTo<Agent>,
-    pub(crate) initialize: Arc<schema::InitializeResponse>,
+    pub(crate) peer: Peer,
     routes: Routes,
 }
 
+#[derive(Clone)]
+pub(crate) enum Peer {
+    V2(ConnectionTo<Agent>, Arc<schema::InitializeResponse>),
+    V1(crate::v1::Peer),
+}
+
+#[derive(Clone)]
+pub(crate) enum Session {
+    V2(ActiveSession<Agent>),
+    V1(crate::v1::Session),
+}
+
+impl Session {
+    pub(crate) fn session_id(&self) -> &schema::SessionId {
+        match self {
+            Self::V2(session) => session.session_id(),
+            Self::V1(session) => &session.id,
+        }
+    }
+
+    pub(crate) async fn close(&self) -> Result<(), Error> {
+        match self {
+            Self::V2(session) => session.close().block_task().await.map(|_| ()),
+            Self::V1(session) => session.close().await,
+        }
+    }
+
+    pub(crate) fn cancel_active_work(&self) -> Result<(), Error> {
+        match self {
+            Self::V2(session) => session.cancel_active_work(),
+            Self::V1(session) => session.cancel(),
+        }
+    }
+}
+
 pub(crate) struct NativeSession {
-    pub(crate) session: ActiveSession<Agent>,
+    pub(crate) session: Session,
     pub(crate) incoming: mpsc::Receiver<Incoming>,
     pub(crate) config_options: SessionConfigOptions,
+    pub(crate) _route: RouteGuard,
 }
 
 pub(crate) struct Connection {
     handle: Handle,
     stop: oneshot::Sender<()>,
-    driver: RunTask<Result<ConnectionTermination, Error>>,
+    driver: RunTask<Result<(), Error>>,
+}
+
+#[derive(Clone)]
+pub(crate) struct ClientSetup {
+    pub(crate) routes: Routes,
+    pub(crate) ready: mpsc::Sender<Peer>,
+}
+
+struct V2Client(ClientSetup);
+
+impl ConnectTo<Agent> for V2Client {
+    async fn connect_to(self, agent: impl ConnectTo<Client>) -> Result<(), Error> {
+        let Self(setup) = self;
+        let update_routes = setup.routes.clone();
+        let permission_routes = setup.routes.clone();
+        let form_routes = setup.routes.clone();
+        let client = Client
+            .v2()
+            .name("talos")
+            .on_receive_notification(
+                async move |update: schema::UpdateSessionNotification, _: ConnectionTo<Agent>| {
+                    route(
+                        &update_routes,
+                        &update.session_id,
+                        Incoming::Update(Box::new(update.update)),
+                    )
+                    .await
+                },
+                agent_client_protocol::on_receive_notification!(),
+            )
+            .on_receive_request(
+                async move |request: schema::RequestPermissionRequest,
+                            responder: Responder<schema::RequestPermissionResponse>,
+                            _: ConnectionTo<Agent>| {
+                    let id = request.session_id.clone();
+                    let permission = Interaction::Permission {
+                        request: Box::new(request),
+                        responder: crate::interaction::PermissionResponder::V2(responder),
+                    };
+                    route(
+                        &permission_routes,
+                        &id,
+                        Incoming::Interaction(Box::new(permission)),
+                    )
+                    .await
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .on_receive_request(
+                async move |request: schema::CreateElicitationRequest,
+                            responder: Responder<schema::CreateElicitationResponse>,
+                            _: ConnectionTo<Agent>| {
+                    let schema::ElicitationScope::Session(scope) = request.scope() else {
+                        return responder.respond_with_error(
+                            Error::invalid_params().data("Expected a Session for ACP elicitation"),
+                        );
+                    };
+                    let Some((field, boolean, question)) = crate::interaction::question(&request)
+                    else {
+                        return responder.respond_with_error(
+                            Error::invalid_params()
+                                .data("Expected one text, choice or boolean field"),
+                        );
+                    };
+                    let interaction = Interaction::Form {
+                        field,
+                        boolean,
+                        question,
+                        call_id: scope.tool_call_id.as_ref().map(ToString::to_string),
+                        responder,
+                    };
+                    route(
+                        &form_routes,
+                        &scope.session_id,
+                        Incoming::Interaction(Box::new(interaction)),
+                    )
+                    .await
+                },
+                agent_client_protocol::on_receive_request!(),
+            );
+        client
+            .connect_with(agent, async move |connection| {
+                let request = schema::InitializeRequest::new(
+                    ProtocolVersion::V2,
+                    schema::Implementation::new("talos", env!("CARGO_PKG_VERSION")),
+                )
+                .capabilities(
+                    schema::ClientCapabilities::new().elicitation(
+                        schema::ElicitationCapabilities::new()
+                            .form(schema::ElicitationFormCapabilities::new()),
+                    ),
+                );
+                let initialize = connection.send_request(request).block_task().await?;
+                if initialize.capabilities.session.is_none() {
+                    return Err(
+                        Error::method_not_found().data("Agent does not advertise ACP V2 Sessions")
+                    );
+                }
+                setup
+                    .ready
+                    .send(Peer::V2(connection.clone(), Arc::new(initialize)))
+                    .await
+                    .map_err(|_| Error::internal_error().data("ACP startup stopped"))?;
+                connection.terminated().await;
+                Ok(())
+            })
+            .await
+    }
 }
 
 impl Connection {
     pub(crate) async fn start(
         launch: AcpAgentConfig,
+        allow_v1: bool,
         control: AgentOperationControl,
     ) -> AgentResult<Self> {
-        let (ready_tx, mut ready) = oneshot::channel();
+        let (ready_tx, mut ready) = mpsc::channel(1);
         let (stop, stop_rx) = oneshot::channel();
         let routes = Routes::default();
-        let update_routes = routes.clone();
-        let permission_routes = routes.clone();
-        let form_routes = routes.clone();
+        let client = ClientSetup {
+            routes: routes.clone(),
+            ready: ready_tx,
+        };
         let driver_routes = routes.clone();
-        let mut driver = control.tasks().spawn(move |cancellation| async move {
-            let result = Client
-                .v2()
-                .name("talos")
-                .on_receive_notification(
-                    async move |update: schema::UpdateSessionNotification, _: ConnectionTo<Agent>| {
-                        route(&update_routes, &update.session_id, Incoming::Update(Box::new(update.update))).await
-                    },
-                    agent_client_protocol::on_receive_notification!(),
+        let mut driver = control
+            .tasks()
+            .spawn(move |cancellation| async move {
+                let v2 = client.clone();
+                let mut connector = Client
+                    .protocol_connector()
+                    .with_v2(move || V2Client(v2.clone()));
+                if allow_v1 {
+                    connector = connector.with_v1(move || crate::v1::Client(client.clone()));
+                }
+                let result = tokio::select! {
+                    result = connector.connect_to(move || AcpAgent::new(launch.clone())) => result,
+                    _ = cancellation.requested() => Ok(()),
+                    _ = stop_rx => Ok(()),
+                };
+                driver_routes.lock().unwrap().clear();
+                // The SDK owns process shutdown and process-group cleanup.
+                RunTaskCompletion::Confirmed(result)
+            })
+            .map_err(|error| {
+                TalosError::new(
+                    ErrorCode::ProviderUnavailable,
+                    format!("Cannot register ACP connection task: {error:?}"),
                 )
-                .on_receive_request(
-                    async move |request: schema::RequestPermissionRequest,
-                                responder: Responder<schema::RequestPermissionResponse>,
-                                _: ConnectionTo<Agent>| {
-                        let id = request.session_id.clone();
-                        route(&permission_routes, &id, Incoming::Interaction(Box::new(Interaction::Permission { request: Box::new(request), responder }))).await
-                    },
-                    agent_client_protocol::on_receive_request!(),
-                )
-                .on_receive_request(
-                    async move |request: schema::CreateElicitationRequest,
-                                responder: Responder<schema::CreateElicitationResponse>,
-                                _: ConnectionTo<Agent>| {
-                        let schema::ElicitationScope::Session(scope) = request.scope() else {
-                            return responder.respond_with_error(Error::invalid_params().data("Unsupported ACP elicitation scope; expected a Session"));
-                        };
-                        let Some((field, boolean, question)) = crate::interaction::question(&request) else {
-                            return responder.respond_with_error(Error::invalid_params().data("Unsupported ACP elicitation; expected a single text, choice or boolean field"));
-                        };
-                        let interaction = Interaction::Form {
-                            field, boolean, question,
-                            call_id: scope.tool_call_id.as_ref().map(ToString::to_string),
-                            responder,
-                        };
-                        route(&form_routes, &scope.session_id, Incoming::Interaction(Box::new(interaction))).await
-                    },
-                    agent_client_protocol::on_receive_request!(),
-                )
-                .connect_with(AcpAgent::new(launch), async move |connection| {
-                    let setup = async {
-                        let outcome = connection
-                            .send_initialize(schema::InitializeRequest::new(
-                                ProtocolVersion::V2,
-                                schema::Implementation::new("talos", env!("CARGO_PKG_VERSION")),
-                            ).capabilities(schema::ClientCapabilities::new().elicitation(
-                                schema::ElicitationCapabilities::new().form(schema::ElicitationFormCapabilities::new())
-                            )))
-                            .block_task()
-                            .await?;
-                        let initialize = match outcome {
-                            InitializeOutcome::Initialized(response) => *response,
-                            InitializeOutcome::LowerVersion(mismatch) => {
-                                return Err(schema::Error::unsupported_protocol_version(
-                                    mismatch.requested,
-                                    &[mismatch.selected()],
-                                ).into());
-                            }
-                            _ => return Err(Error::invalid_request().data("Unsupported ACP initialization outcome")),
-                        };
-                        if initialize.capabilities.session.is_none() {
-                            return Err(Error::method_not_found().data("Agent does not advertise ACP V2 Sessions"));
-                        }
-                        ready_tx.send((connection.clone(), initialize)).map_err(|_| {
-                            Error::internal_error().data("ACP Provider setup receiver closed")
-                        })?;
-                        Ok(connection.terminated().await)
-                    };
-                    tokio::select! {
-                        result = setup => result,
-                        _ = cancellation.requested() => Ok(ConnectionTermination::LocalShutdown),
-                        _ = stop_rx => Ok(ConnectionTermination::LocalShutdown),
-                    }
-                })
-                .await;
-            driver_routes.lock().unwrap().clear();
-            // The SDK owns process shutdown and process-group cleanup.
-            RunTaskCompletion::Confirmed(result)
-        }).map_err(|error| {
-            TalosError::new(ErrorCode::ProviderUnavailable, format!("Cannot register ACP connection task: {error:?}"))
-        })?;
+            })?;
 
         let cancellation = control.cancellation();
         tokio::select! {
-            result = &mut ready => match result {
-                Ok((connection, initialize)) => Ok(Self {
-                    handle: Handle { connection, initialize: Arc::new(initialize), routes },
+            result = ready.recv() => match result {
+                Some(peer) => Ok(Self {
+                    handle: Handle { peer, routes },
                     stop,
                     driver,
                 }),
-                Err(_) => {
+                None => {
                     let _ = stop.send(());
                     driver_result(driver.await)?;
                     Err(TalosError::new(ErrorCode::ProviderUnavailable, "ACP connection ended before initialization"))
@@ -173,8 +282,8 @@ impl Connection {
         }
     }
 
-    pub(crate) fn handle(&self) -> Handle {
-        self.handle.clone()
+    pub(crate) fn handle(&self) -> Option<Handle> {
+        (!self.stop.is_closed()).then(|| self.handle.clone())
     }
 
     pub(crate) async fn shutdown(self) -> AgentResult<()> {
@@ -184,8 +293,58 @@ impl Connection {
 }
 
 impl Handle {
+    pub(crate) fn v2(&self) -> AgentResult<&ConnectionTo<Agent>> {
+        match &self.peer {
+            Peer::V2(connection, _) => Ok(connection),
+            Peer::V1(_) => Err(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Operation requires ACP V2",
+            )),
+        }
+    }
+
+    pub(crate) fn capabilities(&self) -> talos_types::AgentSessionCapabilities {
+        let v2 = matches!(self.peer, Peer::V2(..));
+        talos_types::AgentSessionCapabilities {
+            dynamic_input: v2,
+            background_work: v2,
+            native_history: match &self.peer {
+                Peer::V1(peer) => peer.capabilities.load_session,
+                Peer::V2(..) => true,
+            },
+            account_status: match &self.peer {
+                Peer::V1(peer) => peer.capabilities.auth.status.is_some(),
+                Peer::V2(_, init) => {
+                    init.capabilities
+                        .auth
+                        .as_ref()
+                        .is_some_and(|a| a.status.is_some())
+                        || init.capabilities.quota.is_some()
+                }
+            },
+        }
+    }
+
+    pub(crate) fn can_fork(&self) -> bool {
+        match &self.peer {
+            Peer::V1(peer) => {
+                peer.capabilities.load_session
+                    && peer.capabilities.session_capabilities.fork.is_some()
+            }
+            Peer::V2(_, init) => init
+                .capabilities
+                .session
+                .as_ref()
+                .is_some_and(|s| s.fork.is_some()),
+        }
+    }
+
     pub(crate) fn prompt_capabilities(&self) -> schema::PromptCapabilities {
-        self.initialize
+        let initialize = match &self.peer {
+            Peer::V2(_, initialize) => initialize,
+            Peer::V1(v1) => return v1.prompt_capabilities(),
+        };
+        initialize
             .capabilities
             .session
             .as_ref()
@@ -198,7 +357,7 @@ impl Handle {
             .lock()
             .unwrap()
             .get(id)
-            .map(|route| route.work.clone())
+            .and_then(|route| route.work.clone())
     }
 
     pub(crate) fn options(&self, id: &str) -> Option<Vec<schema::SessionConfigOption>> {
@@ -210,15 +369,25 @@ impl Handle {
     }
 
     pub(crate) async fn create(&self, cwd: &Path) -> AgentResult<NativeSession> {
-        self.start(cwd, None).await
+        match &self.peer {
+            Peer::V1(peer) => peer.open(&self.routes, cwd, None).await,
+            Peer::V2(..) => self.start(cwd, None).await,
+        }
     }
 
     pub(crate) async fn fork(
         &self,
-        request: schema::ForkSessionRequest,
-    ) -> AgentResult<NativeSession> {
-        let cwd = request.cwd.clone();
-        self.start(cwd.as_ref(), Some(request)).await
+        source: &str,
+        cwd: &Path,
+        cursor: schema::CursorId,
+    ) -> AgentResult<String> {
+        if let Peer::V1(peer) = &self.peer {
+            return peer.fork(source, cwd, cursor).await;
+        }
+        let request = schema::ForkSessionRequest::new(source.to_owned(), cwd).cursor_id(cursor);
+        let native = self.start(cwd, Some(request)).await?;
+        native.session.close().await.map_err(crate::sdk_error)?;
+        Ok(native.session.session_id().to_string())
     }
 
     async fn start(
@@ -232,12 +401,12 @@ impl Handle {
         // SDK dispatches later updates, even when the agent completes quickly.
         let pending = match fork {
             Some(request) => self
-                .connection
+                .v2()?
                 .fork_session_from(request)
                 .start_session()
                 .map(|setup| Ok((setup.session, setup.response.config_options))),
             None => self
-                .connection
+                .v2()?
                 .build_session(cwd)
                 .start_session()
                 .map(|setup| Ok((setup.session, setup.response.config_options))),
@@ -245,20 +414,21 @@ impl Handle {
         pending
             .on_receiving_result(async move |result| {
                 let result = result.and_then(|(session, options)| {
-                    let (incoming, config_options) =
-                        register(&routes, session.session_id(), options)?;
+                    let (incoming, config_options, guard) =
+                        register(&routes, session.session_id(), options, ProtocolVersion::V2)?;
                     Ok(NativeSession {
-                        session,
+                        session: Session::V2(session),
                         incoming,
                         config_options,
+                        _route: guard,
                     })
                 });
-                if let Err(Ok(native)) = ready_tx.send(result) {
-                    routes
-                        .lock()
-                        .unwrap()
-                        .remove(native.session.session_id().0.as_ref());
-                    native.session.close().detach();
+                if let Err(Ok(NativeSession {
+                    session: Session::V2(session),
+                    ..
+                })) = ready_tx.send(result)
+                {
+                    session.close().detach();
                 }
                 Ok(())
             })
@@ -276,38 +446,36 @@ impl Handle {
         id: &str,
         cwd: &Path,
     ) -> AgentResult<Vec<schema::SessionUpdate>> {
+        if let Peer::V1(peer) = &self.peer {
+            return peer.history(&self.routes, cwd, id).await;
+        }
         let id = schema::SessionId::from(id.to_owned());
-        let (mut incoming, _) = register(&self.routes, &id, vec![]).map_err(crate::sdk_error)?;
-        let request = schema::ResumeSessionRequest::new(id.clone(), cwd)
+        let (incoming, _, _route) =
+            register(&self.routes, &id, vec![], ProtocolVersion::V2).map_err(crate::sdk_error)?;
+        let request = schema::ResumeSessionRequest::new(id, cwd)
             .replay_from(schema::ReplayFrom::Start(Default::default()));
         let response = self
-            .connection
+            .v2()?
             .resume_session_from(request)
             .start_session()
             .block_task();
-        tokio::pin!(response);
         let mut updates = Vec::new();
         let mut complete = false;
-        let result = loop {
-            tokio::select! {
-                biased;
-                Some(event) = incoming.recv() => match event {
-                    Incoming::Update(update) if matches!(*update, schema::SessionUpdate::ReplayComplete(_)) => complete = true,
-                    Incoming::Update(update) if !complete => updates.push(*update),
-                    Incoming::Update(_) => {}
-                    Incoming::Interaction(interaction) => {
-                        let _ = interaction.cancel();
-                    }
-                },
-                response = &mut response => break response,
+        let setup = drain_replay(incoming, response, |update| {
+            if matches!(update, schema::SessionUpdate::ReplayComplete(_)) {
+                complete = true;
+            } else if !complete {
+                updates.push(update);
             }
-        };
-        let closed = match result {
-            Ok(setup) => setup.session.close().block_task().await.map(|_| ()),
-            Err(error) => Err(error),
-        };
-        self.remove(&id);
-        closed.map_err(crate::sdk_error)?;
+        })
+        .await
+        .map_err(crate::sdk_error)?;
+        setup
+            .session
+            .close()
+            .block_task()
+            .await
+            .map_err(crate::sdk_error)?;
         if !complete {
             return Err(TalosError::new(
                 ErrorCode::ProviderUnavailable,
@@ -318,15 +486,18 @@ impl Handle {
     }
 
     pub(crate) async fn resume(&self, id: &str, cwd: &Path) -> AgentResult<NativeSession> {
+        if let Peer::V1(peer) = &self.peer {
+            return peer.open(&self.routes, cwd, Some(id)).await;
+        }
         let session_id = schema::SessionId::from(id.to_owned());
-        let (incoming, config_options) =
-            register(&self.routes, &session_id, Vec::new()).map_err(crate::sdk_error)?;
+        let (incoming, config_options, guard) =
+            register(&self.routes, &session_id, Vec::new(), ProtocolVersion::V2)
+                .map_err(crate::sdk_error)?;
         let options = config_options.clone();
         let (ready_tx, ready) = oneshot::channel();
         let routes = self.routes.clone();
-        let registration = self
-            .connection
-            .resume_session(session_id.clone(), cwd)
+        self.v2()?
+            .resume_session(session_id, cwd)
             .start_session()
             .on_receiving_result(async move |result| {
                 let result = result.map(|setup| {
@@ -334,96 +505,109 @@ impl Handle {
                     setup.session
                 });
                 if let Err(Ok(session)) = ready_tx.send(result) {
-                    routes
-                        .lock()
-                        .unwrap()
-                        .remove(session.session_id().0.as_ref());
-                    session.close().detach();
+                    // A cancelled waiter may already have been replaced. Queue
+                    // close only while it cannot target a newer attachment.
+                    let routes = routes.lock().unwrap();
+                    if routes
+                        .get(session.session_id().0.as_ref())
+                        .is_none_or(|route| Arc::ptr_eq(&route.config_options, &options))
+                    {
+                        session.close().detach();
+                    }
                 }
                 Ok(())
-            });
-        if let Err(error) = registration {
-            self.remove(&session_id);
-            return Err(crate::sdk_error(error));
-        }
-        let result = match ready.await {
-            Ok(result) => result,
-            Err(_) => {
-                self.remove(&session_id);
-                return Err(disconnected());
-            }
-        };
-        match result {
-            Ok(session) => Ok(NativeSession {
-                session,
-                incoming,
-                config_options,
-            }),
-            Err(error) => {
-                self.remove(&session_id);
-                Err(crate::sdk_error(error))
-            }
-        }
-    }
-
-    pub(crate) fn remove(&self, id: &schema::SessionId) {
-        self.routes.lock().unwrap().remove(id.0.as_ref());
+            })
+            .map_err(crate::sdk_error)?;
+        let session = ready
+            .await
+            .map_err(|_| disconnected())?
+            .map_err(crate::sdk_error)?;
+        Ok(NativeSession {
+            session: Session::V2(session),
+            incoming,
+            config_options,
+            _route: guard,
+        })
     }
 }
 
-fn register(
+// Both protocols can replay more updates than the bounded Session queue holds.
+pub(crate) async fn drain_replay<T>(
+    mut incoming: mpsc::Receiver<Incoming>,
+    response: impl Future<Output = Result<T, Error>>,
+    mut observe: impl FnMut(schema::SessionUpdate),
+) -> Result<T, Error> {
+    tokio::pin!(response);
+    loop {
+        tokio::select! {
+            biased;
+            Some(event) = incoming.recv() => match event {
+                Incoming::Update(update) => observe(*update),
+                Incoming::Interaction(action) => { let _ = action.cancel(); }
+                Incoming::V1End(_) => {}
+            },
+            result = &mut response => return result,
+        }
+    }
+}
+
+pub(crate) fn register(
     routes: &Routes,
     id: &schema::SessionId,
     options: Vec<schema::SessionConfigOption>,
-) -> Result<(mpsc::Receiver<Incoming>, SessionConfigOptions), Error> {
-    let mut routes = routes.lock().unwrap();
-    if routes.contains_key(id.0.as_ref()) {
+    version: ProtocolVersion,
+) -> Result<(mpsc::Receiver<Incoming>, SessionConfigOptions, RouteGuard), Error> {
+    let mut entries = routes.lock().unwrap();
+    if entries.contains_key(id.0.as_ref()) {
         return Err(Error::invalid_request().data("ACP native Session is already attached"));
     }
     let (sender, receiver) = mpsc::channel(SESSION_EVENT_CAPACITY);
     let config_options = Arc::new(Mutex::new(options));
-    routes.insert(
+    entries.insert(
         id.0.to_string(),
         Route {
-            work: Default::default(),
+            work: (version == ProtocolVersion::V2).then(Default::default),
             sender,
             config_options: config_options.clone(),
         },
     );
-    Ok((receiver, config_options))
+    let guard = RouteGuard {
+        routes: routes.clone(),
+        id: id.clone(),
+        options: config_options.clone(),
+    };
+    Ok((receiver, config_options, guard))
 }
 
-async fn route(routes: &Routes, id: &schema::SessionId, incoming: Incoming) -> Result<(), Error> {
-    let route = routes.lock().unwrap().get(id.0.as_ref()).cloned();
-    match route {
-        Some(route) => {
-            match &incoming {
-                Incoming::Update(update) => {
-                    if let schema::SessionUpdate::ConfigOptionUpdate(options) = update.as_ref() {
-                        *route.config_options.lock().unwrap() = options.config_options.clone();
-                        return Ok(());
-                    }
-                    if route.work.lock().unwrap().observe(update) {
-                        return Ok(());
-                    }
-                }
-                Incoming::Interaction(_) => route.work.lock().unwrap().permission(),
+pub(crate) async fn route(
+    routes: &Routes,
+    id: &schema::SessionId,
+    incoming: Incoming,
+) -> Result<(), Error> {
+    let Some(route) = routes.lock().unwrap().get(id.0.as_ref()).cloned() else {
+        return Err(Error::invalid_request().data("ACP event targets an unattached native Session"));
+    };
+    match (&incoming, route.work) {
+        (Incoming::Update(update), work) => {
+            if let schema::SessionUpdate::ConfigOptionUpdate(options) = update.as_ref() {
+                *route.config_options.lock().unwrap() = options.config_options.clone();
+                return Ok(());
             }
-            route
-                .sender
-                .send(incoming)
-                .await
-                .map_err(Error::into_internal_error)
+            if work.is_some_and(|work| work.lock().unwrap().observe(update)) {
+                return Ok(());
+            }
         }
-        None => {
-            Err(Error::invalid_request().data("ACP event targets an unattached native Session"))
-        }
+        (Incoming::Interaction(_), Some(work)) => work.lock().unwrap().permission(),
+        _ => {}
     }
+    route
+        .sender
+        .send(incoming)
+        .await
+        .map_err(Error::into_internal_error)
 }
 
-fn driver_result(
-    result: Result<Result<ConnectionTermination, Error>, tokio::task::JoinError>,
-) -> AgentResult<()> {
+fn driver_result(result: Result<Result<(), Error>, tokio::task::JoinError>) -> AgentResult<()> {
     result
         .map_err(|error| {
             TalosError::from_source(

@@ -1,0 +1,460 @@
+//! ACP V1 differences at the SDK boundary. The shared Provider owns the
+//! routes, bindings, permission continuations, output and Turn lifecycle.
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use agent_client_protocol::{
+    schema::ProtocolVersion,
+    v1::{self, schema as api, ConnectionTo},
+    v2::schema,
+    Agent, ConnectTo, Error,
+};
+use talos_agent::AgentResult;
+use talos_error::{ErrorCode, TalosError};
+
+use crate::connection::{self, register, route, ClientSetup, Incoming, NativeSession, Routes};
+use crate::interaction::{Interaction, PermissionResponder};
+use crate::sdk_error;
+
+pub(crate) struct Client(pub(crate) ClientSetup);
+
+impl ConnectTo<Agent> for Client {
+    async fn connect_to(
+        self,
+        agent: impl ConnectTo<agent_client_protocol::Client>,
+    ) -> Result<(), Error> {
+        let ClientSetup { routes, ready } = self.0;
+        let permissions = routes.clone();
+        agent_client_protocol::Client
+            .v1()
+            .name("talos")
+            .on_receive_notification(
+                async move |event: api::SessionNotification, _: ConnectionTo<Agent>| {
+                    let id = schema::SessionId::from(event.session_id.0);
+                    if let Some(update) = update(event.update)? {
+                        route(&routes, &id, Incoming::Update(Box::new(update))).await?;
+                    }
+                    Ok(())
+                },
+                agent_client_protocol::on_receive_notification!(),
+            )
+            .on_receive_request(
+                async move |request: api::RequestPermissionRequest,
+                            responder: v1::Responder<api::RequestPermissionResponse>,
+                            _: ConnectionTo<Agent>| {
+                    let id = schema::SessionId::from(request.session_id.0);
+                    let tool = tool_update(request.tool_call)?;
+                    let title = tool
+                        .title
+                        .value()
+                        .cloned()
+                        .unwrap_or_else(|| tool.tool_call_id.to_string());
+                    let permission = schema::RequestPermissionRequest::new(
+                        id.clone(),
+                        title,
+                        shared(request.options)?,
+                    )
+                    .description(permission_diff(&tool))
+                    .subject(schema::RequestPermissionSubject::ToolCall(Box::new(
+                        schema::ToolCallPermissionSubject::new(tool),
+                    )));
+                    let interaction = Interaction::Permission {
+                        request: Box::new(permission),
+                        responder: PermissionResponder::V1(responder),
+                    };
+                    route(
+                        &permissions,
+                        &id,
+                        Incoming::Interaction(Box::new(interaction)),
+                    )
+                    .await
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .connect_with(agent, async move |connection| {
+                let init = connection
+                    .send_request(
+                        api::InitializeRequest::new(ProtocolVersion::V1)
+                            .client_capabilities(
+                                api::ClientCapabilities::new().session(
+                                    api::ClientSessionCapabilities::new()
+                                        .cursors(api::SessionCursorsCapabilities::new()),
+                                ),
+                            )
+                            .client_info(api::Implementation::new(
+                                "talos",
+                                env!("CARGO_PKG_VERSION"),
+                            )),
+                    )
+                    .block_task()
+                    .await?;
+                let peer = Peer {
+                    connection: connection.clone(),
+                    capabilities: Arc::new(init.agent_capabilities),
+                };
+                ready
+                    .send(connection::Peer::V1(peer))
+                    .await
+                    .map_err(|_| Error::internal_error().data("ACP startup stopped"))?;
+                connection.terminated().await;
+                Ok(())
+            })
+            .await
+    }
+}
+
+// Only fields with the same serialized schema use this conversion. Method
+// dispatch, version negotiation and envelope validation belong to the SDK.
+fn shared<T: serde::de::DeserializeOwned>(value: impl serde::Serialize) -> Result<T, Error> {
+    serde_json::to_value(value)
+        .and_then(serde_json::from_value)
+        .map_err(Error::into_internal_error)
+}
+
+fn chunk(chunk: api::ContentChunk) -> Result<schema::ContentChunk, Error> {
+    // V1 permits anonymous chunks. TurnOutput already scopes by Turn and role.
+    let id = chunk
+        .message_id
+        .map(|id| id.to_string())
+        .unwrap_or_default();
+    Ok(schema::ContentChunk::new(
+        shared::<schema::ContentBlock>(chunk.content)?,
+        id,
+    ))
+}
+
+fn tool_update(mut call: api::ToolCallUpdate) -> Result<schema::ToolCallUpdate, Error> {
+    // V2 skips unrecognized items when decoding a collection. Convert V1
+    // snapshots individually so a path/oldText/newText diff cannot disappear.
+    let content = call.fields.content.take();
+    let mut update: schema::ToolCallUpdate = shared(call)?;
+    if let Some(items) = content {
+        let mut blocks = Vec::with_capacity(items.len());
+        for item in items {
+            let api::ToolCallContent::Diff(diff) = item else {
+                blocks.push(shared(item)?);
+                continue;
+            };
+            let path = diff.path.to_string_lossy();
+            let old = diff.old_text.as_deref();
+            let before = old.map_or("/dev/null", |_| path.as_ref());
+            let mut patch = similar::TextDiff::configure()
+                .timeout(Duration::from_millis(50))
+                .diff_lines(old.unwrap_or_default(), &diff.new_text)
+                .unified_diff()
+                .header(before, &path)
+                .to_string();
+            // An empty new file has no hunks. Keep its path in the approval.
+            if patch.is_empty() {
+                patch = format!("--- {before}\n+++ {path}\n");
+            }
+            let change = if old.is_some() {
+                schema::DiffChange::modify(diff.path)
+            } else {
+                schema::DiffChange::add(diff.path)
+            };
+            blocks.push(schema::Diff::patch(patch, vec![change]).into());
+        }
+        update = update.content(blocks);
+    }
+    Ok(update)
+}
+
+fn permission_diff(tool: &schema::ToolCallUpdate) -> Option<String> {
+    let mut description = String::new();
+    for item in tool.content.value()? {
+        if let schema::ToolCallContent::Diff(diff) = item {
+            if let Some(patch) = &diff.patch {
+                description.push_str(&patch.text);
+            }
+        }
+    }
+    (!description.is_empty()).then_some(description)
+}
+
+fn update(update: api::SessionUpdate) -> Result<Option<schema::SessionUpdate>, Error> {
+    use api::SessionUpdate as From;
+    use schema::SessionUpdate as To;
+    Ok(Some(match update {
+        From::AgentMessageChunk(c) => To::AgentMessageChunk(chunk(c)?),
+        From::AgentThoughtChunk(c) => To::AgentThoughtChunk(chunk(c)?),
+        From::UserMessageChunk(c) => To::UserMessageChunk(chunk(c)?),
+        From::CursorUpdate(cursor) => To::CursorUpdate(shared(cursor)?),
+        From::ToolCall(call) if call.content.is_empty() => To::ToolCallUpdate(shared(call)?),
+        From::ToolCall(call) => To::ToolCallUpdate(tool_update(call.into())?),
+        From::ToolCallUpdate(call) => To::ToolCallUpdate(tool_update(call)?),
+        From::ConfigOptionUpdate(c) => {
+            To::ConfigOptionUpdate(schema::ConfigOptionUpdate::new(options(c.config_options)?))
+        }
+        _ => return Ok(None),
+    }))
+}
+
+#[derive(Clone)]
+pub(crate) struct Peer {
+    pub(crate) connection: ConnectionTo<Agent>,
+    pub(crate) capabilities: Arc<api::AgentCapabilities>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Session {
+    pub(crate) id: schema::SessionId,
+    peer: Peer,
+    routes: Routes,
+}
+
+impl Peer {
+    pub(crate) fn prompt_capabilities(&self) -> schema::PromptCapabilities {
+        let source = &self.capabilities.prompt_capabilities;
+        let mut result = schema::PromptCapabilities::new();
+        result.image = source.image.then(Default::default);
+        result.audio = source.audio.then(Default::default);
+        result.embedded_context = source.embedded_context.then(Default::default);
+        result
+    }
+
+    pub(crate) async fn discover(
+        &self,
+        cwd: &Path,
+    ) -> AgentResult<Vec<schema::SessionConfigOption>> {
+        if self.capabilities.session_capabilities.options.is_none() {
+            return Ok(Vec::new());
+        }
+        let response = self
+            .connection
+            .send_request(api::SessionOptionsRequest::new(cwd))
+            .block_task()
+            .await
+            .map_err(sdk_error)?;
+        options(response.config_options.unwrap_or_default()).map_err(sdk_error)
+    }
+
+    pub(crate) async fn open(
+        &self,
+        routes: &Routes,
+        cwd: &Path,
+        prior: Option<&str>,
+    ) -> AgentResult<NativeSession> {
+        let (id, config) = match prior {
+            None => {
+                let response = self
+                    .connection
+                    .send_request(api::NewSessionRequest::new(cwd.to_owned()))
+                    .block_task()
+                    .await
+                    .map_err(sdk_error)?;
+                (response.session_id.to_string(), response.config_options)
+            }
+            Some(id) if self.capabilities.session_capabilities.resume.is_some() => {
+                let response = self
+                    .connection
+                    .send_request(api::ResumeSessionRequest::new(
+                        id.to_owned(),
+                        cwd.to_owned(),
+                    ))
+                    .block_task()
+                    .await
+                    .map_err(sdk_error)?;
+                (id.to_owned(), response.config_options)
+            }
+            Some(id) => {
+                if !self.capabilities.load_session {
+                    return Err(TalosError::new(
+                        ErrorCode::InvalidRequest,
+                        "This Agent cannot reload the bound Session",
+                    ));
+                }
+                let (config, _) = self.load(routes, cwd, id, false).await?;
+                (id.to_owned(), config)
+            }
+        };
+        let id = schema::SessionId::from(id);
+        let config = options(config.unwrap_or_default()).map_err(sdk_error)?;
+        let (incoming, config_options, guard) =
+            register(routes, &id, config, ProtocolVersion::V1).map_err(sdk_error)?;
+        Ok(NativeSession {
+            incoming,
+            config_options,
+            _route: guard,
+            session: connection::Session::V1(Session {
+                id,
+                peer: self.clone(),
+                routes: routes.clone(),
+            }),
+        })
+    }
+
+    pub(crate) async fn fork(
+        &self,
+        source: &str,
+        cwd: &Path,
+        cursor: schema::CursorId,
+    ) -> AgentResult<String> {
+        let response = self
+            .connection
+            .send_request(
+                api::ForkSessionRequest::new(source.to_owned(), cwd)
+                    .cursor_id(api::CursorId::new(cursor.0)),
+            )
+            .block_task()
+            .await
+            .map_err(sdk_error)?;
+        let id = response.session_id.to_string();
+        self.close(&id).await.map_err(sdk_error)?;
+        Ok(id)
+    }
+
+    pub(crate) async fn history(
+        &self,
+        routes: &Routes,
+        cwd: &Path,
+        id: &str,
+    ) -> AgentResult<Vec<schema::SessionUpdate>> {
+        let (_, updates) = self.load(routes, cwd, id, true).await?;
+        self.close(id).await.map_err(sdk_error)?;
+        Ok(updates)
+    }
+
+    // In V1 the session/load response terminates replay. Drain it while
+    // waiting, because a transcript can exceed the bounded live queue.
+    async fn load(
+        &self,
+        routes: &Routes,
+        cwd: &Path,
+        id: &str,
+        collect: bool,
+    ) -> AgentResult<(
+        Option<Vec<api::SessionConfigOption>>,
+        Vec<schema::SessionUpdate>,
+    )> {
+        let (incoming, _, _route) =
+            register(routes, &id.to_owned().into(), vec![], ProtocolVersion::V1)
+                .map_err(sdk_error)?;
+        let response = self
+            .connection
+            .send_request(api::LoadSessionRequest::new(id.to_owned(), cwd.to_owned()))
+            .block_task();
+        let mut updates = Vec::new();
+        let response = connection::drain_replay(incoming, response, |update| {
+            if collect {
+                updates.push(update);
+            }
+        })
+        .await
+        .map_err(sdk_error)?;
+        Ok((response.config_options, updates))
+    }
+
+    async fn close(&self, id: &str) -> Result<(), Error> {
+        if self.capabilities.session_capabilities.close.is_some() {
+            self.connection
+                .send_request(api::CloseSessionRequest::new(id.to_owned()))
+                .block_task()
+                .await?;
+        }
+        Ok(())
+    }
+}
+
+impl Session {
+    pub(crate) fn cancel(&self) -> Result<(), Error> {
+        self.peer
+            .connection
+            .send_notification(api::CancelNotification::new(self.id.0.clone()))
+    }
+
+    pub(crate) async fn close(&self) -> Result<(), Error> {
+        self.peer.close(&self.id.0).await
+    }
+
+    pub(crate) fn submit(&self, prompt: Vec<schema::ContentBlock>) -> Result<(), Error> {
+        let routes = self.routes.clone();
+        let id = self.id.clone();
+        let request = api::PromptRequest::new(id.0.clone(), shared(prompt)?);
+        // The callback runs in wire order, after the last streamed chunk.
+        self.peer
+            .connection
+            .send_request(request)
+            .on_receiving_result(async move |result| {
+                route(
+                    &routes,
+                    &id,
+                    Incoming::V1End(Box::new(result.and_then(end))),
+                )
+                .await
+            })
+    }
+
+    pub(crate) async fn set_option(
+        &self,
+        request: schema::SetSessionConfigOptionRequest,
+    ) -> Result<Vec<schema::SessionConfigOption>, Error> {
+        let response = self
+            .peer
+            .connection
+            .send_request(api::SetSessionConfigOptionRequest::new(
+                self.id.0.clone(),
+                request.config_id.0,
+                shared::<api::SessionConfigOptionValue>(request.value)?,
+            ))
+            .block_task()
+            .await?;
+        options(response.config_options)
+    }
+}
+
+fn options(
+    input: Vec<api::SessionConfigOption>,
+) -> Result<Vec<schema::SessionConfigOption>, Error> {
+    let mut result = Vec::new();
+    for o in input {
+        let option = match o.kind {
+            api::SessionConfigKind::Boolean(b) => {
+                schema::SessionConfigOption::boolean(o.id.0, o.name, b.current_value)
+            }
+            api::SessionConfigKind::Select(s) => {
+                let choices = match s.options {
+                    api::SessionConfigSelectOptions::Ungrouped(items) => {
+                        schema::SessionConfigSelectOptions::Ungrouped(shared(items)?)
+                    }
+                    api::SessionConfigSelectOptions::Grouped(groups) => {
+                        schema::SessionConfigSelectOptions::Grouped(
+                            groups
+                                .into_iter()
+                                .map(|g| {
+                                    Ok(schema::SessionConfigSelectGroup::new(
+                                        g.group.0,
+                                        g.name,
+                                        shared(g.options)?,
+                                    ))
+                                })
+                                .collect::<Result<_, Error>>()?,
+                        )
+                    }
+                    _ => continue,
+                };
+                schema::SessionConfigOption::select(o.id.0, o.name, s.current_value.0, choices)
+            }
+            _ => continue,
+        };
+        result.push(option.description(o.description).category(shared::<
+            Option<schema::SessionConfigOptionCategory>,
+        >(o.category)?));
+    }
+    Ok(result)
+}
+
+fn end(response: api::PromptResponse) -> Result<schema::IdleStateUpdate, Error> {
+    let mut idle = schema::IdleStateUpdate::new();
+    idle.stop_reason = Some(match response.stop_reason {
+        api::StopReason::EndTurn => schema::StopReason::EndTurn,
+        api::StopReason::Refusal => schema::StopReason::Refusal,
+        api::StopReason::MaxTokens => schema::StopReason::MaxTokens,
+        api::StopReason::MaxTurnRequests => schema::StopReason::MaxTurnRequests,
+        api::StopReason::Cancelled => schema::StopReason::Cancelled,
+        _ => return Err(Error::invalid_request().data("Unsupported ACP stop reason")),
+    });
+    idle.usage = shared(response.usage)?;
+    Ok(idle)
+}

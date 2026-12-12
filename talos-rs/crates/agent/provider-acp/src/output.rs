@@ -1,12 +1,11 @@
 //! Preserve ACP update order in the canonical Harness event stream.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::work::{finished, Terminal};
 use agent_client_protocol::{schema::MaybeUndefined, v2::schema};
 use talos_agent::{
-    AgentEventSink, AgentMessageBlockHandle, AgentMessageHandle, AgentResult, SessionTurnParams,
-    SessionTurnResult,
+    AgentEventSink, AgentMessageBlockHandle, AgentMessageHandle, AgentResult, SessionTurnResult,
 };
 use talos_agent_api::{
     AgentAssistantText, AgentAssistantTextPhase, AgentMessageBlockContent,
@@ -18,9 +17,12 @@ use talos_types::{TalosContentItem, TalosToolFileDiff, TokenUsage, ToolArguments
 
 pub(crate) struct TurnOutput {
     events: Option<AgentEventSink>,
-    messages: BTreeMap<(bool, String), Message>,
+    messages: Vec<Message>,
+    message_positions: HashMap<(bool, schema::MessageId), usize>,
+    anonymous_role: Option<bool>,
     tools: BTreeMap<String, Tool>,
     terminals: BTreeMap<String, Terminal>,
+    files: crate::files::TurnFiles,
 }
 
 struct Message {
@@ -33,21 +35,26 @@ struct Tool {
     handle: AgentMessageHandle,
     snapshot: schema::ToolCallUpdate,
     detached: bool,
+    files: BTreeMap<usize, TalosContentItem>,
     blocks: Vec<AgentMessageBlockHandle>,
 }
 
 impl TurnOutput {
-    pub(crate) fn new(turn: &SessionTurnParams) -> Self {
+    pub(crate) fn new(events: AgentEventSink) -> Self {
         Self {
-            events: Some(turn.events.clone()),
-            messages: BTreeMap::new(),
+            events: Some(events),
+            messages: Vec::new(),
+            message_positions: HashMap::new(),
+            anonymous_role: None,
             tools: BTreeMap::new(),
             terminals: BTreeMap::new(),
+            files: Default::default(),
         }
     }
 
     /// Release the finished invocation's event stream while retaining resumable handles.
     pub(crate) fn suspend(&mut self) {
+        self.anonymous_role = None;
         self.events.take();
     }
 
@@ -58,12 +65,8 @@ impl TurnOutput {
     }
 
     /// Reacquire transient event handles from Harness's durable waiting checkpoint.
-    pub(crate) async fn rebind(&mut self, turn: &SessionTurnParams) -> AgentResult<()> {
-        self.rebind_events(turn.events.clone())
-    }
-
-    fn rebind_events(&mut self, events: AgentEventSink) -> AgentResult<()> {
-        for message in self.messages.values_mut() {
+    pub(crate) fn rebind(&mut self, events: AgentEventSink) -> AgentResult<()> {
+        for message in &mut self.messages {
             message.handle = events.resume_message(message.handle.message_id())?;
             for block in &mut message.blocks {
                 *block = events.resume_block(block.message_id(), block.block_id())?;
@@ -81,9 +84,16 @@ impl TurnOutput {
 
     pub(crate) async fn update(
         &mut self,
+        source: Option<(&crate::ProviderInner, &talos_agent::AgentSessionContext)>,
         update: schema::SessionUpdate,
     ) -> AgentResult<Option<SessionTurnResult>> {
         use schema::SessionUpdate;
+        if !matches!(
+            update,
+            SessionUpdate::AgentMessageChunk(_) | SessionUpdate::AgentThoughtChunk(_)
+        ) {
+            self.anonymous_role = None;
+        }
         if let SessionUpdate::StateUpdate(state) = &update {
             for item in state.background().into_iter().flatten() {
                 if let schema::BackgroundWork::ToolCall(bg) = item {
@@ -110,16 +120,14 @@ impl TurnOutput {
                 self.snapshot(true, message.message_id, message.content)
                     .await?;
             }
-            SessionUpdate::ToolCallUpdate(update) => self.tool_update(update).await?,
+            SessionUpdate::ToolCallUpdate(update) => self.tool_update(update, None, source).await?,
             SessionUpdate::ToolCallContentChunk(chunk) => {
-                let tool = self.tools.get(&chunk.tool_call_id.to_string());
-                let mut contents = tool
-                    .and_then(|tool| tool.snapshot.content.value())
-                    .cloned()
-                    .unwrap_or_default();
-                contents.push(chunk.content);
-                self.tool_update(schema::ToolCallUpdate::new(chunk.tool_call_id).content(contents))
-                    .await?;
+                self.tool_update(
+                    schema::ToolCallUpdate::new(chunk.tool_call_id),
+                    Some(chunk.content),
+                    source,
+                )
+                .await?;
             }
             SessionUpdate::TerminalUpdate(update) => {
                 let id = update.terminal_id.to_string();
@@ -138,13 +146,21 @@ impl TurnOutput {
                 self.refresh_terminal(&id).await?;
             }
             SessionUpdate::StateUpdate(schema::StateUpdate::Idle(idle)) => {
-                if let Some(usage) = idle.usage {
-                    self.events()
-                        .update_metrics(talos_agent_api::AgentRunMetrics {
-                            usage: token_usage(&usage)?,
-                            ..Default::default()
-                        })
-                        .await?;
+                if idle.usage.is_some() || !self.tools.is_empty() {
+                    let mut metrics = talos_agent_api::AgentRunMetrics::default();
+                    if let Some(usage) = idle.usage {
+                        metrics.usage = token_usage(&usage)?;
+                    }
+                    // Count each native call once, regardless of streamed updates.
+                    for tool in self.tools.values() {
+                        metrics.tool_calls += 1;
+                        match tool.snapshot.status.value() {
+                            Some(schema::ToolCallStatus::Completed) => metrics.tool_successes += 1,
+                            Some(schema::ToolCallStatus::Failed) => metrics.tool_errors += 1,
+                            _ => {}
+                        }
+                    }
+                    self.events().update_metrics(metrics).await?;
                 }
                 // Session routes only an observed active-to-idle transition here.
                 // ACP allows Agents to omit the reason even when foreground work ends.
@@ -215,7 +231,7 @@ impl TurnOutput {
                 ));
             }
         };
-        for message in self.messages.values() {
+        for message in &self.messages {
             for block in &message.blocks {
                 if status == AgentMessageStatus::Completed && !message.reasoning {
                     self.events()
@@ -256,6 +272,8 @@ impl TurnOutput {
                 .await?;
         }
         self.messages.clear();
+        self.message_positions.clear();
+        self.anonymous_role = None;
         self.tools.clear();
         Ok(())
     }
@@ -265,19 +283,31 @@ impl TurnOutput {
         reasoning: bool,
         native_id: &schema::MessageId,
     ) -> AgentResult<&mut Message> {
-        let key = (reasoning, native_id.to_string());
-        if !self.messages.contains_key(&key) {
-            let handle = self.events().start_message(AgentMessageRole::Agent).await?;
-            self.messages.insert(
-                key.clone(),
-                Message {
-                    handle,
-                    blocks: Vec::new(),
-                    reasoning,
-                },
-            );
+        // Only adjacent anonymous V1 chunks of the same role share a message.
+        let anonymous = native_id.0.is_empty();
+        let key = (reasoning, native_id.clone());
+        if anonymous && self.anonymous_role == Some(reasoning) {
+            return Ok(self
+                .messages
+                .last_mut()
+                .expect("previous anonymous message"));
         }
-        Ok(self.messages.get_mut(&key).expect("inserted ACP message"))
+        self.anonymous_role = None;
+        if let Some(&index) = self.message_positions.get(&key) {
+            return Ok(&mut self.messages[index]);
+        }
+        let handle = self.events().start_message(AgentMessageRole::Agent).await?;
+        if anonymous {
+            self.anonymous_role = Some(reasoning);
+        } else {
+            self.message_positions.insert(key, self.messages.len());
+        }
+        self.messages.push(Message {
+            handle,
+            blocks: Vec::new(),
+            reasoning,
+        });
+        Ok(self.messages.last_mut().expect("inserted ACP message"))
     }
 
     async fn chunk(&mut self, reasoning: bool, chunk: schema::ContentChunk) -> AgentResult<()> {
@@ -331,12 +361,18 @@ impl TurnOutput {
             }))
         }).map(|tool| tool.snapshot.tool_call_id.clone()).collect();
         for tool in linked {
-            self.tool_update(schema::ToolCallUpdate::new(tool)).await?;
+            self.tool_update(schema::ToolCallUpdate::new(tool), None, None)
+                .await?;
         }
         Ok(())
     }
 
-    async fn tool_update(&mut self, update: schema::ToolCallUpdate) -> AgentResult<()> {
+    async fn tool_update(
+        &mut self,
+        update: schema::ToolCallUpdate,
+        chunk: Option<schema::ToolCallContent>,
+        source: Option<(&crate::ProviderInner, &talos_agent::AgentSessionContext)>,
+    ) -> AgentResult<()> {
         let events = self.events().clone();
         let key = update.tool_call_id.to_string();
         if !self.tools.contains_key(&key) {
@@ -347,12 +383,40 @@ impl TurnOutput {
                     handle,
                     snapshot: schema::ToolCallUpdate::new(update.tool_call_id.clone()),
                     detached: false,
+                    files: Default::default(),
                     blocks: Vec::new(),
                 },
             );
         }
         let tool = self.tools.get_mut(&key).expect("inserted ACP Tool");
+        let replace = !update.content.is_undefined();
         tool.snapshot.apply_update(update);
+        let offset = if replace {
+            tool.files.clear();
+            Some(0)
+        } else if let Some(chunk) = chunk {
+            let content = &mut tool.snapshot.content;
+            if let MaybeUndefined::Value(items) = content {
+                items.push(chunk);
+                Some(items.len() - 1)
+            } else {
+                *content = MaybeUndefined::Value(vec![chunk]);
+                Some(0)
+            }
+        } else {
+            None
+        };
+        // Only newly supplied foreground output can create files. A permission
+        // description or terminal refresh cannot reuse a replaced block's ID.
+        if let (Some(offset), Some((provider, context)), MaybeUndefined::Value(contents)) =
+            (offset, source, &mut tool.snapshot.content)
+        {
+            for (index, content) in contents.iter_mut().enumerate().skip(offset) {
+                if let Some(file) = self.files.import(content, provider, context).await? {
+                    tool.files.insert(index, file);
+                }
+            }
+        }
         let snapshot = &tool.snapshot;
         let name = snapshot
             .name
@@ -375,7 +439,7 @@ impl TurnOutput {
             progress: Vec::new(),
         })];
         if let Some(output) = snapshot.content.value() {
-            let output = tool_content(output, &self.terminals)?;
+            let output = tool_content(output, &self.terminals, Some(&tool.files))?;
             content.push(AgentMessageBlockContent::ToolResult(AgentToolResult {
                 metrics: None,
                 call_id: key,
@@ -438,10 +502,15 @@ fn text_content(
 pub(crate) fn tool_content(
     contents: &[schema::ToolCallContent],
     terminals: &BTreeMap<String, Terminal>,
+    files: Option<&BTreeMap<usize, TalosContentItem>>,
 ) -> AgentResult<Vec<TalosContentItem>> {
     use schema::{DiffChangeOperation as Op, ToolCallContent as Content};
     let mut result = Vec::new();
-    for content in contents {
+    for (index, content) in contents.iter().enumerate() {
+        if let Some(file) = files.and_then(|items| items.get(&index)) {
+            result.push(file.clone());
+            continue;
+        }
         match content {
             Content::Content(content) => result.push(TalosContentItem::Text {
                 text: output_text(&content.content)?,

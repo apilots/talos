@@ -132,10 +132,46 @@ fn action_response<'a>(
     Ok(response)
 }
 
+pub(crate) enum PermissionResponder {
+    V2(Responder<schema::RequestPermissionResponse>),
+    V1(
+        agent_client_protocol::v1::Responder<
+            agent_client_protocol::v1::schema::RequestPermissionResponse,
+        >,
+    ),
+}
+
+impl PermissionResponder {
+    pub(crate) fn id(&self) -> String {
+        match self {
+            Self::V2(r) => r.id().to_string(),
+            Self::V1(r) => r.id().to_string(),
+        }
+    }
+
+    fn respond(self, reply: schema::RequestPermissionResponse) -> Result<(), Error> {
+        use agent_client_protocol::v1::schema as v1;
+        match self {
+            Self::V2(r) => r.respond(reply),
+            Self::V1(r) => {
+                let outcome = match reply.outcome {
+                    schema::RequestPermissionOutcome::Selected(s) => {
+                        v1::RequestPermissionOutcome::Selected(v1::SelectedPermissionOutcome::new(
+                            s.option_id.0,
+                        ))
+                    }
+                    _ => v1::RequestPermissionOutcome::Cancelled,
+                };
+                r.respond(v1::RequestPermissionResponse::new(outcome))
+            }
+        }
+    }
+}
+
 pub(crate) enum Interaction {
     Permission {
         request: Box<schema::RequestPermissionRequest>,
-        responder: Responder<schema::RequestPermissionResponse>,
+        responder: PermissionResponder,
     },
     Form {
         field: String,
@@ -149,7 +185,10 @@ pub(crate) enum Interaction {
 impl Interaction {
     pub(crate) fn cancelled(&self) -> bool {
         match self {
-            Self::Permission { responder, .. } => responder.cancellation().is_cancelled(),
+            Self::Permission { responder, .. } => match responder {
+                PermissionResponder::V2(r) => r.cancellation().is_cancelled(),
+                PermissionResponder::V1(r) => r.cancellation().is_cancelled(),
+            },
             Self::Form { responder, .. } => responder.cancellation().is_cancelled(),
         }
     }

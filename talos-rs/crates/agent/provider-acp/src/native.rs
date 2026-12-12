@@ -31,7 +31,8 @@ pub(crate) async fn history(
 }
 
 fn messages(updates: &[SessionUpdate]) -> Vec<NativeHistoryMessage> {
-    let mut messages = Vec::new();
+    let mut messages: Vec<NativeHistoryMessage> = Vec::new();
+    let mut anonymous_role = None;
     // ACP message IDs are unique only within a message type.
     let mut positions = HashMap::new();
     fn snapshot(content: &MaybeUndefined<Vec<ContentBlock>>) -> (bool, &[ContentBlock]) {
@@ -68,15 +69,31 @@ fn messages(updates: &[SessionUpdate]) -> Vec<NativeHistoryMessage> {
             SessionUpdate::SessionMessage(m) => ("session", &m.message_id, snapshot(&m.content)),
             _ => continue,
         };
-        let index = positions.entry((role, id)).or_insert_with_key(|(_, id)| {
+        // V1 chunks can omit their ID. Only join adjacent chunks of the
+        // same role. A display ID is never used as a native fork cursor.
+        let index = if id.0.is_empty() {
+            if anonymous_role == Some(role) {
+                messages.len() - 1
+            } else {
+                anonymous_role = Some(role);
+                messages.len()
+            }
+        } else {
+            anonymous_role = None;
+            *positions.entry((role, id)).or_insert(messages.len())
+        };
+        if index == messages.len() {
             messages.push(NativeHistoryMessage {
-                id: id.to_string(),
+                id: if id.0.is_empty() {
+                    format!("anonymous-{index}")
+                } else {
+                    id.to_string()
+                },
                 role: role.into(),
                 text: String::new(),
             });
-            messages.len() - 1
-        });
-        let text = &mut messages[*index].text;
+        }
+        let text = &mut messages[index].text;
         if replace {
             text.clear();
         }
@@ -123,6 +140,10 @@ impl TurnBoundary {
             }
             _ => return,
         };
+        if message.0.is_empty() {
+            self.last = None;
+            return;
+        }
         // Updating a prior message does not move it past a later tool or message.
         if self.seen.insert(message.clone()) {
             self.last = Some(message.clone());
@@ -144,6 +165,9 @@ fn fork_cursor(updates: Vec<SessionUpdate>, message: &str) -> Option<schema::Cur
         let SessionUpdate::CursorUpdate(cursor) = update else {
             continue;
         };
+        if cursor.cursor_id.0.is_empty() {
+            continue;
+        }
         if let Some(anchor) = cursor.anchor {
             if matches!(anchor, schema::CursorAnchor::AgentMessage(ref m)
                 if m.message_id.0.as_ref() == message && m.position == schema::CursorAnchorPosition::After)
@@ -184,19 +208,6 @@ pub(crate) async fn fork(
             "Target Session already has an ACP binding",
         ));
     }
-    if handle
-        .initialize
-        .capabilities
-        .session
-        .as_ref()
-        .and_then(|s| s.fork.as_ref())
-        .is_none()
-    {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            "ACP Agent does not support session/fork",
-        ));
-    }
     let unsupported = || {
         TalosError::new(
             ErrorCode::InvalidRequest,
@@ -206,20 +217,16 @@ pub(crate) async fn fork(
     let message = binding.turn_ends.get(at_turn_id).ok_or_else(unsupported)?;
     let updates = handle.replay(&binding.session_id, &binding.cwd).await?;
     let cursor = fork_cursor(updates, message).ok_or_else(unsupported)?;
-    let request = schema::ForkSessionRequest::new(binding.session_id, binding.cwd.as_path())
-        .cursor_id(cursor);
-    let native = handle.fork(request).await?;
-    let id = native.session.session_id();
-    let closed = native.session.close().block_task().await;
-    handle.remove(id);
-    closed.map_err(crate::sdk_error)?;
-    if id.0.as_ref() == origin.0 {
+    let id = handle
+        .fork(&binding.session_id, &binding.cwd, cursor)
+        .await?;
+    if id.is_empty() || id == origin.0 {
         return Err(TalosError::new(
             ErrorCode::Conflict,
-            "ACP fork reused its source Session ID",
+            "ACP fork did not return a new Session ID",
         ));
     }
-    let mut child = Binding::new(binding.cwd, id.to_string());
+    let mut child = Binding::new(binding.cwd, id);
     child.forked_from = Some(origin);
     child.create(target)
 }

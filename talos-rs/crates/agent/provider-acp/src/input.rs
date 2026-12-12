@@ -1,14 +1,19 @@
 //! Map authorized user content to the ACP V2 SDK prompt contract.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use agent_client_protocol::v2::schema;
 use agent_protocol::{AttachmentReader, ResolvedAttachment, TurnFileScope};
 use base64::Engine;
-use talos_agent::{AgentContext, AgentResult};
+use talos_agent::{AgentContext, AgentResult, AgentSessionContext};
 use talos_agent_api::{AgentMessage, AgentMessageBlockContent, AgentMessageRole};
 use talos_error::{ErrorCode, TalosError};
 use talos_types::{AgentMediaSource, AgentUserContent};
+
+/// Look up the current invocation's reader only when a prompt references files.
+pub(crate) type AttachmentReaderResolver =
+    Arc<dyn Fn(&AgentSessionContext) -> AgentResult<Arc<dyn AttachmentReader>> + Send + Sync>;
 
 /// Bind the same trusted Workspace documents and Memory projection used by Kernel.
 pub(crate) async fn workspace_context(
@@ -43,7 +48,7 @@ pub(crate) async fn workspace_context(
 
 pub(crate) async fn prompt(
     message: &AgentMessage,
-    reader: Option<&dyn AttachmentReader>,
+    reader: impl FnOnce() -> AgentResult<Arc<dyn AttachmentReader>>,
     scope: &TurnFileScope,
     capabilities: &schema::PromptCapabilities,
 ) -> AgentResult<Vec<schema::ContentBlock>> {
@@ -110,7 +115,7 @@ fn user_contents(message: &AgentMessage) -> AgentResult<Vec<&AgentUserContent>> 
 
 async fn read_files(
     contents: &[&AgentUserContent],
-    reader: Option<&dyn AttachmentReader>,
+    reader: impl FnOnce() -> AgentResult<Arc<dyn AttachmentReader>>,
     scope: &TurnFileScope,
 ) -> AgentResult<VecDeque<ResolvedAttachment>> {
     let ids: Vec<_> = contents
@@ -123,13 +128,7 @@ async fn read_files(
     if ids.is_empty() {
         return Ok(VecDeque::new());
     }
-    let reader = reader.ok_or_else(|| {
-        TalosError::new(
-            ErrorCode::ProviderUnavailable,
-            "External Agent attachment access is unavailable",
-        )
-    })?;
-    let files = reader.read(scope, &ids).await?;
+    let files = reader()?.read(scope, &ids).await?;
     if files.len() != ids.len() || files.iter().zip(&ids).any(|(file, id)| &file.file_id != id) {
         return Err(TalosError::internal(
             "Attachment reader did not return the requested files in order",

@@ -11,6 +11,7 @@ state = json.loads(state_path.read_text()) if state_path.exists() else {"next": 
 active = set()
 pending_permissions = {}
 late_echo_prompts = {}
+failed_imports = set()
 prompt_sequence = state.get("prompts", 0)
 
 
@@ -45,6 +46,12 @@ def text(session_id, message_id, value, snapshot=False):
                         "content": [content] if snapshot else content})
 
 
+def tool_image(session_id, data):
+    update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "bad", "name": "render",
+                        "status": "completed", "content": [{"type": "content", "content": {
+                            "type": "image", "mimeType": "image/png", "data": data}}]})
+
+
 def options(session_id=None):
     selected = state["sessions"].get(session_id, {}).get("model", "opaque-small")
     reasoning = state["sessions"].get(session_id, {}).get("reasoning", "medium")
@@ -65,6 +72,9 @@ for line in sys.stdin:
     if method is None:
         request_id = str(request["id"])
         log({"responseId": request_id, "result": request.get("result"), "error": request.get("error")})
+        if request_id == "late-approval":
+            assert request["result"]["outcome"]["outcome"] == "cancelled", request
+            continue
         pending = pending_permissions.pop(request_id, None)
         if pending is None or "error" in request:
             continue
@@ -96,7 +106,7 @@ for line in sys.stdin:
         assert os.path.isdir(params["cwd"]) and os.path.isabs(params["cwd"]), request
         state["next"] += 1
         session_id = "native-" + str(state["next"])
-        state["sessions"][session_id] = {"cwd": params["cwd"], "model": "opaque-small", "history": [], "keys": {}}
+        state["sessions"][session_id] = {"cwd": params["cwd"], "model": "opaque-small", "history": []}
         active.add(session_id)
         persist()
         respond(request, {"sessionId": session_id, "configOptions": options(session_id)})
@@ -106,7 +116,7 @@ for line in sys.stdin:
         boundary = next(i for i, (mid, _) in enumerate(source["history"]) if "after-" + mid == params["cursorId"])
         state["next"] += 1
         session_id = "native-" + str(state["next"])
-        state["sessions"][session_id] = {**source, "keys": {}, "history": source["history"][:boundary + 1]}
+        state["sessions"][session_id] = {**source, "history": source["history"][:boundary + 1]}
         active.add(session_id)
         persist()
         respond(request, {"sessionId": session_id, "configOptions": options(session_id)})
@@ -149,16 +159,13 @@ for line in sys.stdin:
         state["prompts"] = prompt_sequence
         message_id = "output-" + str(prompt_sequence)
         user_id = "input-" + str(prompt_sequence)
-        key = params.get("idempotencyKey")
         session = state["sessions"][session_id]
-        if key and key in session["keys"]:
-            respond(request, {"messageId": session["keys"][key]})
-            continue
-        if key:
-            session["keys"][key] = user_id
         prompt = params["prompt"]
         value = next((block["text"] for block in reversed(prompt) if block["type"] == "text"), "rich-input")
         persist()
+        if value == "reject":
+            send({"id": request["id"], "error": {"code": -32602, "message": "Prompt rejected"}})
+            continue
         if value in {"before-echo", "before-echo-cancel"}:
             update(session_id, {"sessionUpdate": "state_update", "state": "running", "background": []})
             text(session_id, message_id, "before user echo")
@@ -175,6 +182,17 @@ for line in sys.stdin:
             respond(request, {"messageId": user_id})
         update(session_id, {"sessionUpdate": "user_message", "messageId": user_id, "content": prompt})
         update(session_id, {"sessionUpdate": "state_update", "state": "running", "background": []})
+        if value == "bad-mime":
+            failed_imports.add(session_id)
+            tool_image(session_id, "JVBERi0xLjQK")
+            continue
+        if value == "release":
+            old = failed_imports.pop()
+            tool_image(old, "iVBORw0KGgoBAgM=")
+            send({"id": "late-approval", "method": "session/request_permission", "params": {
+                "sessionId": old, "title": "Stale approval", "options": [
+                    {"optionId": "allow", "name": "Allow once", "kind": "allow_once"}]}})
+            idle(old, "cancelled")
         if value == "cancel":
             text(session_id, message_id, "waiting for cancellation")
             continue
@@ -200,10 +218,6 @@ for line in sys.stdin:
                               {"optionId": "allow-opaque", "name": "Allow once", "kind": "allow_once"}]}})
             update(session_id, {"sessionUpdate": "state_update", "state": "requires_action", "background": []})
             continue
-        if value == "failure":
-            update(session_id, {"sessionUpdate": "state_update", "state": "idle", "stopReason": "error",
-                                "error": {"code": -32603, "message": "Fixture execution failed"}, "background": []})
-            continue
         if value == "background":
             update(session_id, {"sessionUpdate": "terminal_update", "terminalId": "term-1", "command": "build",
                                 "capabilities": {"cancel": {}}})
@@ -222,13 +236,6 @@ for line in sys.stdin:
             text(session_id, message_id, "authoritative", snapshot=True)
             text(session_id, message_id, " answer")
             value = "authoritative answer"
-        elif value == "tool":
-            update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "fixture-tool", "name": "fixture.read",
-                                "status": "in_progress", "rawInput": {"path": "fixture.txt"}})
-            update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "fixture-tool", "status": "completed",
-                                "content": [{"type": "content", "content": {"type": "text", "text": "tool result"}}]})
-            text(session_id, message_id, "tool complete")
-            value = "tool complete"
         elif value == "rich-input":
             value = "input:" + ",".join(block["type"] for block in prompt)
             text(session_id, message_id, value)
@@ -255,6 +262,9 @@ for line in sys.stdin:
     elif method == "session/cancel":
         session_id = params["sessionId"]
         assert session_id in active, request
+        if session_id in failed_imports:
+            # Defer cancellation until the other Session explicitly releases it.
+            continue
         for request_id, (pending_session, _) in list(pending_permissions.items()):
             if pending_session == session_id:
                 send({"method": "$/cancel_request", "params": {"requestId": request_id}})

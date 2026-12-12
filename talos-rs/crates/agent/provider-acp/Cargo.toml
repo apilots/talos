@@ -12,6 +12,7 @@ talos-prompt.workspace = true
 talos-memory.workspace = true
 base64.workspace = true
 sha2.workspace = true
+infer.workspace = true
 agent-client-protocol = { workspace = true, features = ["unstable_quota"] }
 agent-protocol.workspace = true
 talos-agent.workspace = true
@@ -22,10 +23,8 @@ talos-run-control.workspace = true
 talos-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+similar = "2.7"
 tokio.workspace = true
-
-[dev-dependencies]
-tempfile = "3"
 
 [lints]
 workspace = true

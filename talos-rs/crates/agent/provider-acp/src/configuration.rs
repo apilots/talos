@@ -10,12 +10,16 @@ use agent_client_protocol::Agent;
 use talos_agent::AgentResult;
 use talos_error::{ErrorCode, TalosError};
 use talos_types::{AgentConfigChoice, AgentConfigOption, AgentConfigValue, ModelSelection};
+use tokio::sync::oneshot;
 
-use crate::connection::Handle;
+use crate::connection::{Handle, NativeSession, Peer, Session};
 
 pub(crate) async fn discover(handle: &Handle, cwd: &Path) -> AgentResult<Vec<AgentConfigOption>> {
-    if handle
-        .initialize
+    let (connection, init) = match &handle.peer {
+        Peer::V1(peer) => return project(&peer.discover(cwd).await?),
+        Peer::V2(connection, init) => (connection, init),
+    };
+    if init
         .capabilities
         .session
         .as_ref()
@@ -24,8 +28,7 @@ pub(crate) async fn discover(handle: &Handle, cwd: &Path) -> AgentResult<Vec<Age
     {
         return Ok(Vec::new());
     }
-    let response = handle
-        .connection
+    let response = connection
         .send_request_to(Agent, schema::SessionOptionsRequest::new(cwd.to_path_buf()))
         .block_task()
         .await
@@ -99,7 +102,70 @@ fn choice(
     }
 }
 
-pub(crate) fn model_request(
+pub(crate) async fn apply(
+    native: &NativeSession,
+    selection: &ModelSelection,
+    provider_id: &str,
+) -> AgentResult<()> {
+    let values = selection
+        .agent_options
+        .as_ref()
+        .filter(|_| selection.model_ref.provider == provider_id)
+        .ok_or_else(|| invalid("Model selection belongs to another Provider"))?;
+    let options = native.config_options.lock().unwrap().clone();
+    let model = model_request(native.session.session_id(), &options, selection)?;
+    if let Some(request) = model {
+        set_option(native, request).await?;
+    }
+    for (key, value) in values {
+        let request = option_request(
+            native.session.session_id(),
+            &native.config_options.lock().unwrap(),
+            key,
+            value,
+        )?;
+        if let Some(request) = request {
+            set_option(native, request).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn set_option(
+    native: &NativeSession,
+    request: schema::SetSessionConfigOptionRequest,
+) -> AgentResult<()> {
+    let options = native.config_options.clone();
+    let session = match &native.session {
+        Session::V2(session) => session,
+        Session::V1(session) => {
+            let updated = session
+                .set_option(request)
+                .await
+                .map_err(crate::sdk_error)?;
+            *options.lock().unwrap() = updated;
+            return Ok(());
+        }
+    };
+    let (ready_tx, ready) = oneshot::channel();
+    session
+        .connection()
+        .send_request_to(Agent, request)
+        .on_receiving_result(async move |result| {
+            let result = result.map(|response| {
+                *options.lock().unwrap() = response.config_options;
+            });
+            let _ = ready_tx.send(result);
+            Ok(())
+        })
+        .map_err(crate::sdk_error)?;
+    ready
+        .await
+        .map_err(|_| crate::connection::disconnected())?
+        .map_err(crate::sdk_error)
+}
+
+fn model_request(
     session_id: &schema::SessionId,
     options: &[schema::SessionConfigOption],
     selection: &ModelSelection,
@@ -129,7 +195,7 @@ pub(crate) fn model_request(
     )
 }
 
-pub(crate) fn option_request(
+fn option_request(
     session_id: &schema::SessionId,
     options: &[schema::SessionConfigOption],
     id: &str,

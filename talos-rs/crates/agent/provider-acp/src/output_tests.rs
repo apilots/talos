@@ -10,11 +10,12 @@ async fn ordered_chunks_and_authoritative_replacement_replay_to_the_same_canonic
         .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
         .await
         .unwrap();
-    let mut output = TurnOutput {
-        events: Some(events),
-        messages: BTreeMap::new(),
-        tools: BTreeMap::new(),
-        terminals: BTreeMap::new(),
+    let mut output = TurnOutput::new(events);
+    let anonymous = |text: &'static str| {
+        schema::SessionUpdate::AgentMessageChunk(schema::ContentChunk::new(
+            schema::ContentBlock::from(text),
+            "",
+        ))
     };
     for update in [
         schema::SessionUpdate::AgentMessageChunk(schema::ContentChunk::new(
@@ -36,15 +37,24 @@ async fn ordered_chunks_and_authoritative_replacement_replay_to_the_same_canonic
             schema::ContentBlock::from("!"),
             "message",
         )),
+        anonymous("before"),
+        schema::SessionUpdate::ToolCallUpdate(
+            schema::ToolCallUpdate::new("tool").status(schema::ToolCallStatus::Completed),
+        ),
+        anonymous("after"),
+        anonymous("!"),
     ] {
-        assert_eq!(output.update(update).await.unwrap(), None);
+        assert_eq!(output.update(None, update).await.unwrap(), None);
     }
     for reason in [None, Some(schema::StopReason::EndTurn)] {
         assert_eq!(
             output
-                .update(schema::SessionUpdate::StateUpdate(
-                    schema::StateUpdate::Idle(schema::IdleStateUpdate::new().stop_reason(reason),)
-                ))
+                .update(
+                    None,
+                    schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(
+                        schema::IdleStateUpdate::new().stop_reason(reason),
+                    ))
+                )
                 .await
                 .unwrap(),
             Some(SessionTurnResult::Completed {
@@ -54,7 +64,7 @@ async fn ordered_chunks_and_authoritative_replacement_replay_to_the_same_canonic
     }
     output.finish(AgentMessageStatus::Completed).await.unwrap();
     let checkpoint = pipeline.checkpoint().await;
-    assert_eq!(checkpoint.messages.len(), 2);
+    assert_eq!(checkpoint.messages.len(), 5);
     assert_eq!(
         checkpoint.messages[0].blocks[0].content,
         AgentMessageBlockContent::AssistantText(AgentAssistantText {
@@ -68,6 +78,16 @@ async fn ordered_chunks_and_authoritative_replacement_replay_to_the_same_canonic
             text: "thinking".into()
         })
     );
+    for (index, expected) in [(2, "before"), (4, "after!")] {
+        assert!(matches!(
+            &checkpoint.messages[index].blocks[0].content,
+            AgentMessageBlockContent::AssistantText(text) if text.text == expected
+        ));
+    }
+    assert!(matches!(
+        &checkpoint.messages[3].blocks[0].content,
+        AgentMessageBlockContent::ToolCall(_)
+    ));
     let mut replay = AgentEventReducer::new(identity);
     replay.apply(admission).unwrap();
     let mut snapshots = 0;
@@ -77,7 +97,7 @@ async fn ordered_chunks_and_authoritative_replacement_replay_to_the_same_canonic
         }
         replay.apply(event).unwrap();
     }
-    assert_eq!(snapshots, 1);
+    assert_eq!(snapshots, 2);
     assert_eq!(replay.checkpoint(), checkpoint);
 }
 
@@ -89,45 +109,81 @@ async fn snapshot_clear_and_completed_tool_survive_later_turn_failure() {
         .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
         .await
         .unwrap();
-    let mut output = TurnOutput {
-        events: Some(events),
-        messages: BTreeMap::new(),
-        tools: BTreeMap::new(),
-        terminals: BTreeMap::new(),
-    };
+    let mut output = TurnOutput::new(events);
     output
-        .update(schema::SessionUpdate::AgentMessageChunk(
-            schema::ContentChunk::new(schema::ContentBlock::from("clear me"), "answer"),
-        ))
+        .update(
+            None,
+            schema::SessionUpdate::AgentMessageChunk(schema::ContentChunk::new(
+                schema::ContentBlock::from("clear me"),
+                "answer",
+            )),
+        )
         .await
         .unwrap();
     output
-        .update(schema::SessionUpdate::AgentMessage(
-            schema::AgentMessage::new("answer").content(MaybeUndefined::Null),
-        ))
+        .update(
+            None,
+            schema::SessionUpdate::AgentMessage(
+                schema::AgentMessage::new("answer").content(MaybeUndefined::Null),
+            ),
+        )
         .await
         .unwrap();
     output
-        .update(schema::SessionUpdate::ToolCallUpdate(
-            schema::ToolCallUpdate::new("tool")
-                .name("read")
-                .raw_input(serde_json::json!({"path":"fixture"}))
-                .status(schema::ToolCallStatus::InProgress),
-        ))
+        .update(
+            None,
+            schema::SessionUpdate::ToolCallUpdate(
+                schema::ToolCallUpdate::new("tool")
+                    .name("read")
+                    .raw_input(serde_json::json!({"path":"fixture"}))
+                    .status(schema::ToolCallStatus::InProgress),
+            ),
+        )
         .await
         .unwrap();
     output
-        .update(schema::SessionUpdate::ToolCallUpdate(
-            schema::ToolCallUpdate::new("tool")
-                .status(schema::ToolCallStatus::Completed)
-                .content(vec![schema::ToolCallContent::Content(Box::new(
-                    schema::Content::new(schema::ContentBlock::from("result")),
-                ))]),
-        ))
+        .update(
+            None,
+            schema::SessionUpdate::ToolCallUpdate(
+                schema::ToolCallUpdate::new("tool")
+                    .status(schema::ToolCallStatus::Completed)
+                    .content(vec![schema::ToolCallContent::Content(Box::new(
+                        schema::Content::new(schema::ContentBlock::from("result")),
+                    ))]),
+            ),
+        )
         .await
         .unwrap();
+    output
+        .update(
+            None,
+            schema::SessionUpdate::ToolCallUpdate(
+                schema::ToolCallUpdate::new("second").status(schema::ToolCallStatus::Failed),
+            ),
+        )
+        .await
+        .unwrap();
+    output
+        .update(
+            None,
+            schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(
+                schema::IdleStateUpdate::new()
+                    .stop_reason(schema::StopReason::Error(schema::ErrorStopReason::new())),
+            )),
+        )
+        .await
+        .unwrap_err();
     output.finish(AgentMessageStatus::Failed).await.unwrap();
     let checkpoint = pipeline.checkpoint().await;
+    assert_eq!(
+        checkpoint.metrics,
+        talos_agent_api::AgentRunMetrics {
+            tool_calls: 2,
+            tool_successes: 1,
+            tool_errors: 1,
+            ..Default::default()
+        }
+    );
     assert!(checkpoint.messages[0].blocks.is_empty());
     assert_eq!(checkpoint.messages[0].status, AgentMessageStatus::Failed);
     assert_eq!(checkpoint.messages[1].status, AgentMessageStatus::Completed);
@@ -165,16 +221,15 @@ async fn waiting_checkpoint_rebinds_open_output_handles_before_continued_chunks(
         .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
         .await
         .unwrap();
-    let mut output = TurnOutput {
-        events: Some(events),
-        messages: BTreeMap::new(),
-        tools: BTreeMap::new(),
-        terminals: BTreeMap::new(),
-    };
+    let mut output = TurnOutput::new(events);
     output
-        .update(schema::SessionUpdate::AgentMessageChunk(
-            schema::ContentChunk::new(schema::ContentBlock::from("before "), "answer"),
-        ))
+        .update(
+            None,
+            schema::SessionUpdate::AgentMessageChunk(schema::ContentChunk::new(
+                schema::ContentBlock::from("before "),
+                "answer",
+            )),
+        )
         .await
         .unwrap();
     let checkpoint = pipeline.checkpoint().await;
@@ -188,11 +243,15 @@ async fn waiting_checkpoint_rebinds_open_output_handles_before_continued_chunks(
             .is_none()
     );
     let (resumed, events, _receiver) = AgentEventPipeline::resumed(identity, checkpoint).unwrap();
-    output.rebind_events(events).unwrap();
+    output.rebind(events).unwrap();
     output
-        .update(schema::SessionUpdate::AgentMessageChunk(
-            schema::ContentChunk::new(schema::ContentBlock::from("reply"), "answer"),
-        ))
+        .update(
+            None,
+            schema::SessionUpdate::AgentMessageChunk(schema::ContentChunk::new(
+                schema::ContentBlock::from("reply"),
+                "answer",
+            )),
+        )
         .await
         .unwrap();
     output.finish(AgentMessageStatus::Completed).await.unwrap();
@@ -214,12 +273,7 @@ async fn terminal_replacement_and_chunks_preserve_diff_and_report_only_end_turn_
         .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
         .await
         .unwrap();
-    let mut output = TurnOutput {
-        events: Some(events),
-        messages: BTreeMap::new(),
-        tools: BTreeMap::new(),
-        terminals: BTreeMap::new(),
-    };
+    let mut output = TurnOutput::new(events);
     for update in [
         UsageUpdate(schema::UsageUpdate::new().used(700_u64)),
         TerminalOutputChunk(schema::TerminalOutputChunk::new("term", "c3RhbGU=")),
@@ -244,24 +298,29 @@ async fn terminal_replacement_and_chunks_preserve_diff_and_report_only_end_turn_
                 .exit_status(schema::TerminalExitStatus::new().exit_code(0_i64)),
         ),
     ] {
-        output.update(update).await.unwrap();
+        output.update(None, update).await.unwrap();
     }
     assert_eq!(
         pipeline.checkpoint().await.metrics.usage,
         TokenUsage::default()
     );
     output
-        .update(StateUpdate(schema::StateUpdate::Idle(
-            schema::IdleStateUpdate::new().usage(
-                schema::Usage::new(11, 7, 4)
-                    .thought_tokens(1_u64)
-                    .cached_read_tokens(0_u64),
-            ),
-        )))
+        .update(
+            None,
+            StateUpdate(schema::StateUpdate::Idle(
+                schema::IdleStateUpdate::new().usage(
+                    schema::Usage::new(11, 7, 4)
+                        .thought_tokens(1_u64)
+                        .cached_read_tokens(0_u64),
+                ),
+            )),
+        )
         .await
         .unwrap();
     output.finish(AgentMessageStatus::Completed).await.unwrap();
     let checkpoint = pipeline.checkpoint().await;
+    assert_eq!(checkpoint.metrics.tool_calls, 1);
+    assert_eq!(checkpoint.metrics.tool_successes, 1);
     assert_eq!(
         checkpoint.metrics.usage,
         TokenUsage {

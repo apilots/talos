@@ -12,6 +12,7 @@ use talos_config::{AgentKernelConfig, AgentProviderConfig, Config, ExternalAgent
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_llm_provider::LlmProviderRouter;
 use talos_tools::ToolRegistry;
+use talos_types::AgentProviderKind;
 
 #[derive(Clone)]
 pub(crate) struct DefinitionFactory {
@@ -33,67 +34,46 @@ impl DefinitionFactory {
         definition: talos_agent::AgentDefinition,
         config: &Config,
     ) -> TalosResult<crate::definitions::AgentRuntime> {
-        match definition.provider.clone() {
-            AgentProviderConfig::Kernel { .. } => self.prepare_kernel(definition, config),
-            AgentProviderConfig::Codex { launch } => {
-                #[cfg(feature = "acp-codex")]
-                {
-                    self.prepare_acp(
-                        definition,
-                        config,
-                        launch,
-                        talos_agent_provider_codex::create,
-                    )
-                }
-                #[cfg(not(feature = "acp-codex"))]
-                {
-                    Ok(self.prepare_unavailable(definition, launch))
-                }
-            }
-            AgentProviderConfig::Antigravity { launch } => {
-                #[cfg(feature = "acp-antigravity")]
-                {
-                    self.prepare_acp(
-                        definition,
-                        config,
-                        launch,
-                        talos_agent_provider_antigravity::create,
-                    )
-                }
-                #[cfg(not(feature = "acp-antigravity"))]
-                {
-                    Ok(self.prepare_unavailable(definition, launch))
-                }
-            }
-            AgentProviderConfig::Pi { launch } => {
-                #[cfg(feature = "acp-pi")]
-                {
-                    self.prepare_acp(definition, config, launch, talos_agent_provider_pi::create)
-                }
-                #[cfg(not(feature = "acp-pi"))]
-                {
-                    Ok(self.prepare_unavailable(definition, launch))
-                }
-            }
+        let Some(launch) = external_launch(&definition.provider) else {
+            return self.prepare_kernel(definition, config);
+        };
+        let kind = definition.provider_kind();
+        let prepare_config = external_config_prepare(kind, launch.clone());
+        #[cfg(any(feature = "acp-codex", feature = "acp-antigravity", feature = "acp-pi"))]
+        if let Some(provider) = self.prepare_acp(config, kind, launch)? {
+            return Ok(self.assemble(definition, provider, prepare_config));
         }
+
+        // Keep definitions for omitted Providers manageable without a callable route.
+        Ok(crate::definitions::AgentRuntime {
+            agent_id: definition.id.clone(),
+            harness: None,
+            definition: Arc::new(RwLock::new(definition)),
+            admission_gate: Arc::new(tokio::sync::RwLock::new(true)),
+            prepare_config,
+        })
     }
 
     #[cfg(any(feature = "acp-codex", feature = "acp-antigravity", feature = "acp-pi"))]
     fn prepare_acp(
         &self,
-        definition: AgentDefinition,
         config: &Config,
-        launch: ExternalAgentLaunchConfig,
-        create: fn(
-            talos_agent_provider_acp::AcpProviderParams,
-        ) -> TalosResult<talos_agent_provider_acp::AcpProvider>,
-    ) -> TalosResult<crate::definitions::AgentRuntime> {
-        let provider_kind = definition.provider_kind();
-        let provider_id = match provider_kind {
-            talos_types::AgentProviderKind::Codex => "codex",
-            talos_types::AgentProviderKind::Antigravity => "antigravity",
-            talos_types::AgentProviderKind::Pi => "pi",
-            talos_types::AgentProviderKind::Kernel => return Err(immutable_provider()),
+        kind: AgentProviderKind,
+        launch: &ExternalAgentLaunchConfig,
+    ) -> TalosResult<Option<talos_agent_provider_acp::AcpProvider>> {
+        use talos_agent_provider_acp::{AcpProvider, AcpProviderParams};
+
+        type Create = fn(AcpProviderParams) -> TalosResult<AcpProvider>;
+        let (provider_id, create): (&str, Create) = match kind {
+            #[cfg(feature = "acp-codex")]
+            AgentProviderKind::Codex => ("codex", talos_agent_provider_codex::create),
+            #[cfg(feature = "acp-antigravity")]
+            AgentProviderKind::Antigravity => {
+                ("antigravity", talos_agent_provider_antigravity::create)
+            }
+            #[cfg(feature = "acp-pi")]
+            AgentProviderKind::Pi => ("pi", talos_agent_provider_pi::create),
+            _ => return Ok(None),
         };
         if launch
             .command
@@ -105,36 +85,28 @@ impl DefinitionFactory {
                 "External Agent command must not be empty when configured.",
             ));
         }
-        let provider = create(talos_agent_provider_acp::AcpProviderParams {
+        create(AcpProviderParams {
             provider_id: provider_id.into(),
             command: launch.command.clone().unwrap_or_default(),
             args: launch.args.clone(),
             env: launch.env.clone(),
             state_root: config.talos_paths().data_dir.join("acp"),
-            attachment_reader: Some(self.attachment_reader.clone()),
+            file_limits: config.storage.files.limits.clone(),
+            save_file: Arc::new({
+                let bindings = self.resource_bindings.clone();
+                move |context, file, mime| {
+                    let bindings = bindings.clone();
+                    let context = context.clone();
+                    Box::pin(async move { bindings.save_tool_file(&context, file, mime).await })
+                }
+            }),
+            attachment_reader: Arc::new({
+                let bindings = self.resource_bindings.clone();
+                move |context| Ok(bindings.file_resources(context)?.attachment_reader)
+            }),
             memory_reader: self.user_workspace_memory.clone(),
-        })?;
-        Ok(self.assemble(
-            definition,
-            provider,
-            external_config_prepare(provider_kind, launch),
-        ))
-    }
-
-    #[cfg(not(all(feature = "acp-codex", feature = "acp-antigravity", feature = "acp-pi")))]
-    fn prepare_unavailable(
-        &self,
-        definition: AgentDefinition,
-        launch: ExternalAgentLaunchConfig,
-    ) -> crate::definitions::AgentRuntime {
-        let prepare_config = external_config_prepare(definition.provider_kind(), launch);
-        crate::definitions::AgentRuntime {
-            agent_id: definition.id.clone(),
-            harness: None,
-            definition: Arc::new(RwLock::new(definition)),
-            admission_gate: Arc::new(tokio::sync::RwLock::new(true)),
-            prepare_config,
-        }
+        })
+        .map(Some)
     }
 
     fn prepare_kernel(
@@ -211,7 +183,7 @@ impl DefinitionFactory {
         prepare_config: Arc<crate::definitions::ProviderConfigPrepare>,
     ) -> crate::definitions::AgentRuntime {
         let agent_id = definition.id.clone();
-        let kernel = definition.provider_kind() == talos_types::AgentProviderKind::Kernel;
+        let kernel = definition.provider_kind() == AgentProviderKind::Kernel;
         let definition = Arc::new(RwLock::new(definition));
         let admission_gate = Arc::new(tokio::sync::RwLock::new(true));
         let mut services = talos_agent::AgentHarnessServices {
@@ -292,21 +264,24 @@ impl DefinitionFactory {
     }
 }
 
+fn external_launch(provider: &AgentProviderConfig) -> Option<&ExternalAgentLaunchConfig> {
+    match provider {
+        AgentProviderConfig::Kernel { .. } => None,
+        AgentProviderConfig::Codex { launch }
+        | AgentProviderConfig::Antigravity { launch }
+        | AgentProviderConfig::Pi { launch } => Some(launch),
+    }
+}
+
 fn external_config_prepare(
-    provider_kind: talos_types::AgentProviderKind,
+    provider_kind: AgentProviderKind,
     launch: ExternalAgentLaunchConfig,
 ) -> Arc<crate::definitions::ProviderConfigPrepare> {
     Arc::new(move |_, definition| {
         if definition.provider_kind() != provider_kind {
             return Err(immutable_provider());
         }
-        let next = match &definition.provider {
-            AgentProviderConfig::Codex { launch }
-            | AgentProviderConfig::Antigravity { launch }
-            | AgentProviderConfig::Pi { launch } => launch,
-            AgentProviderConfig::Kernel { .. } => return Err(immutable_provider()),
-        };
-        if next != &launch {
+        if external_launch(&definition.provider) != Some(&launch) {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "Restart the Worker to apply external Agent launch changes.",
@@ -327,12 +302,13 @@ fn kernel_config(
     config: &Config,
     definition: &talos_agent::AgentDefinition,
 ) -> TalosResult<AgentKernelConfig> {
-    let AgentProviderConfig::Kernel { mut kernel } = definition.provider.clone() else {
+    let AgentProviderConfig::Kernel { kernel } = &definition.provider else {
         return Err(immutable_provider());
     };
+    let mut kernel = kernel.as_ref().clone();
     if definition.conversation_session_id.is_some() {
         kernel.prompt.agent_name = Some(definition.name.clone());
     }
     crate::output_logs::validate_policy(config, &kernel)?;
-    Ok(*kernel)
+    Ok(kernel)
 }
