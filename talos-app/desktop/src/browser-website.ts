@@ -4,9 +4,17 @@ import path from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
 import {app,WebContentsView,session,type BaseWindow,type DownloadItem,type Session} from "electron";
 import {trackInputs,release,type Send} from "./browser-input";
+import { BrowserFeedback, type InputFeedback } from "./browser-feedback";
 import type { AppProtocol } from "@talos/sdk-core";
 import type {DesktopBrowserBounds,DesktopBrowserTab,DesktopBrowserState} from "@talos/sdk-app-server/desktop";
-export type WebsiteTab={id:string;send:Send;view?:WebContentsView;url:()=>string;title:()=>string};
+export type WebsiteTab = {
+  id: string;
+  send: Send;
+  view?: WebContentsView;
+  url: () => string;
+  title: () => string;
+  feedback?: InputFeedback;
+};
 export const MAX_TABS=16;
 const resources=path.join(path.dirname(fileURLToPath(import.meta.url)),"browser-window");
 const homeUrl=pathToFileURL(path.join(resources,"home/home.html")).href;
@@ -25,12 +33,16 @@ export interface WebsitePreviewOptions {
 }
 /** Owns isolated website targets. Presentation never changes the operation target. */
 export class WebsiteAccount {
+  private readonly feedback = new BrowserFeedback();
   private window:BaseWindow|undefined;
   private presentation:{id:string;bounds:DesktopBrowserBounds}|undefined;
   private get detachedWhileMinimized():boolean {return this.platform==="darwin" && Boolean(this.window?.isMinimized());}
   private readonly windowClosed=()=>this.attach(undefined);
   private readonly synchronizeViews=()=>{
-    const window=this.window;if(!window || window.isDestroyed())return;
+    const window=this.window;
+    if (!window || window.isDestroyed()) { this.feedback.present(); return; }
+    const selected = this.presentation && this.views.get(this.presentation.id);
+    this.feedback.present(window.isMinimized() ? undefined : selected?.view?.webContents);
     for(const tab of this.views.values())if(tab.view) {
       // A minimized macOS native ancestor suspends its compositor even with
       // backgroundThrottling disabled. Detached targets keep painting without
@@ -135,11 +147,16 @@ export class WebsiteAccount {
       try {const result:unknown=await wc.debugger.sendCommand(method,params);if(!result||typeof result!=="object"||Array.isArray(result))throw new Error("Invalid browser command response.");return result as Record<string,unknown>;}
       finally {if(keyEvent && --keyDispatches===0 && !wc.isDestroyed())wc.setIgnoreMenuShortcuts(false);}
     };
-    const tab:WebsiteTab={id,view,send:trackInputs(send),url:()=>wc.getURL()===homeUrl?"about:blank":wc.getURL(),title:()=>wc.getTitle()};
+    const tab: WebsiteTab = {
+      id, view, send: trackInputs(send),
+      url: () => wc.getURL() === homeUrl ? "about:blank" : wc.getURL(),
+      title: () => wc.getTitle(),
+      feedback: this.preview ? undefined : this.feedback.bind(wc),
+    };
     view.setBounds({x:0,y:0,width:1180,height:752});
     this.views.set(id,tab);
     if(this.window && !this.detachedWhileMinimized)this.window.contentView.addChildView(view,0);
-    wc.once("destroyed",()=>{this.views.delete(id);this.changed();});
+    wc.once("destroyed",()=>{if(this.presentation?.id===id)this.feedback.present();this.views.delete(id);this.changed();});
     // Reapply after navigation so a detached, minimized target can capture its first frame.
     wc.on("did-finish-load",()=>wc.setBackgroundThrottling(false));
     wc.on("content-bounds-updated",event=>event.preventDefault());
@@ -187,7 +204,11 @@ export class WebsiteAccount {
     const wc=this.views.get(id)?.view?.webContents;if(!wc)throw new Error("Unknown tab.");
     let timer:ReturnType<typeof setTimeout>|undefined;
     try {
-      const image=await Promise.race([wc.capturePage(undefined,{stayHidden:true,stayAwake:true}),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error("Browser capture timed out.")),3000);})]);
+      const capture = async () => {
+        await this.feedback.beforeCapture(wc);
+        return wc.capturePage(undefined,{stayHidden:true,stayAwake:true});
+      };
+      const image=await Promise.race([capture(),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error("Browser capture timed out.")),3000);})]);
       if(image.isEmpty())throw new Error("Browser page could not be captured.");
       return image.toPNG().toString("base64");
     } finally {clearTimeout(timer);}

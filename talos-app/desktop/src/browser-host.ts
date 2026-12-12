@@ -181,6 +181,7 @@ export class DesktopBrowserHost {
       }
       if (!tab) {check();tab=await wait(()=>owner.open("about:blank",check));}
       const current=tab;
+      const feedback = !connected && operation.turn ? current.feedback : undefined;
       if (action.kind !== "tab" || action.action !== "open") onStart?.(current);
       input=current.send;
       const send:Send=(method,params)=>wait(()=>current.send(method,params));
@@ -214,6 +215,7 @@ export class DesktopBrowserHost {
           await send("Input.dispatchMouseEvent",{type:"mouseMoved",x,y});
           await send("Input.dispatchMouseEvent",{type:"mousePressed",x,y,button:"left",buttons:1,clickCount:1});
           await send("Input.dispatchMouseEvent",{type:"mouseReleased",x,y,button:"left",buttons:0,clickCount:1});
+          feedback?.click(x, y);
           await send("Runtime.evaluate",{expression:"new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(0))))",awaitPromise:true,returnByValue:true});
         } else if(action.kind==="fill") {
           if(!["input","textarea"].includes(element.tag)&&element.attributes.contenteditable!=="true")throw new Error("Select a text input or editable element.");
@@ -233,7 +235,9 @@ export class DesktopBrowserHost {
             }
           }`});
           if(selected.exceptionDetails)throw new Error("Browser text selection failed.");
+          const showCaret = await feedback?.prepareFill();
           await send("Input.insertText",{text:action.text});
+          showCaret?.();
         } else {
           const upload=operation.upload;
           if(!upload || upload.dataBase64.length>28*1024*1024)throw new Error("An authorized Turn attachment is required.");
