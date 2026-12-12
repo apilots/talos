@@ -45,7 +45,9 @@ impl TurnService {
                         | talos_error::ErrorCode::InvalidRequest
                 ) =>
             {
-                self.execution.report_settlement_warning(fact, error).await;
+                self.execution
+                    .report_settlement_warning(fact, error)
+                    .await?;
                 return Ok(());
             }
             Err(error) => return Err(error),
@@ -84,7 +86,9 @@ impl TurnService {
                     .await?;
             }
             agent_protocol::AgentSessionTitleOutcome::Failed { error } => {
-                self.execution.publish_settlement_warning(fact, error).await;
+                self.execution
+                    .publish_settlement_warning(fact, error)
+                    .await?;
             }
         }
         Ok(())

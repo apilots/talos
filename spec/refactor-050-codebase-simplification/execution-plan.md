@@ -4,12 +4,20 @@
 
 ## Decision and remaining work
 
-Keep [PR #271](https://github.com/apilots/talos/pull/271) Draft on
+Review [PR #271](https://github.com/apilots/talos/pull/271) on
 `refactor/049-phase1-pb`. The [18 journeys](design.md#workflow-reuse)
 support two assertion transfers and four groups of shared execution.
 The implementation also replaces two simulated storage implementations,
 eliminates the Agent/client cycle and shares Worker API signatures. Each
 transport, authorization, recovery and UI observation keeps its own owner.
+
+## Review after 051
+
+Relative to the 050 checkpoint below, the architecture upgrade at `8f0fed530`
+added 200 production and 262 test lines. The admission, recovery and warning
+fixes add another 65 production and 137 test lines, including the SQLite
+migration. Cumulative savings against `92e4895f3` are 15,785 production and
+8,710 test lines (24,495 total). The two test targets remain open.
 
 ## Worker protocol cutover
 
@@ -339,7 +347,7 @@ The dispositions below record the last implementation review. They carry
 forward unfinished production tasks and do not grant any additional savings.
 
 The current comparison point is integrated main `92e4895f3`. The original targets still apply.
-The maintainer requested that PR #271 remain Draft until they are met.
+The maintainer opened review while the reduction work remains paused.
 
 | ID | Review issue | Disposition | Status |
 | --- | --- | --- | --- |

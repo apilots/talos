@@ -1,5 +1,6 @@
 //! Product title delivery consumes retained Worker facts, including optional failures.
 use super::*;
+use talos_storage::Storage;
 
 #[tokio::test]
 async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblocking() {
@@ -37,12 +38,13 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
             false,
         ),
     ] {
+        let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
         let (service, store, journal) = test_application_with_worker_storage(
             TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
             Arc::new(TestAgentCoordinator {}),
             configured_test_config(),
             None,
-            Arc::new(SqliteStorage::new(":memory:").await.unwrap()),
+            storage.clone(),
             Some(Arc::new(Mutex::new(
                 crate::test_worker::AdmissionFault::TitleDeliveryBusy(if existing_title {
                     talos_error::ErrorCode::Conflict
@@ -126,11 +128,51 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
                 .len(),
             1
         );
+        if matches!(
+            outcome,
+            agent_protocol::AgentSessionTitleOutcome::Failed { .. }
+        ) {
+            storage.execute(
+                "CREATE TRIGGER reject_warning BEFORE INSERT ON agent_events WHEN NEW.sequence IS NULL
+                 BEGIN SELECT RAISE(FAIL,'warning unavailable'); END", &[],
+            ).await.unwrap();
+            service
+                .turns
+                .recover_worker_settlements(session_id, false)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                store
+                    .pending_worker_settlements(session_id)
+                    .await
+                    .unwrap()
+                    .len(),
+                1
+            );
+            storage
+                .execute("DROP TRIGGER reject_warning", &[])
+                .await
+                .unwrap();
+        }
         service
             .turns
             .recover_worker_settlements(session_id, false)
             .await
             .unwrap();
+        if let agent_protocol::AgentSessionTitleOutcome::Failed { error } = &outcome {
+            let notices = store
+                .list_turn_notices(&[identity], i64::MAX)
+                .await
+                .unwrap();
+            let expected = talos_agent_api::SystemNoticeContent::Error(error.clone());
+            let matching = notices.iter().filter(|n| {
+                matches!(
+                    &n.event, talos_agent_api::TimelineEventPayload::SystemNotice(notice)
+                        if notice.notice.content == expected
+                )
+            });
+            assert_eq!(matching.count(), 1);
+        }
         let record = store.get_session_record(session_id).await.unwrap().unwrap();
         let expected_title = if existing_title {
             "User title"

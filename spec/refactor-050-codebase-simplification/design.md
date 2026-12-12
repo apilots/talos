@@ -1,6 +1,6 @@
 # Refactor 050 · Codebase simplification and coverage ownership
 
-**Status** Draft · **Spec ID** `refactor-050` · [Plan](execution-plan.md) · [Repository plan](../../PLAN.md) · [PR #271](https://github.com/apilots/talos/pull/271)
+**Status** In review · **Spec ID** `refactor-050` · [Plan](execution-plan.md) · [Repository plan](../../PLAN.md) · [PR #271](https://github.com/apilots/talos/pull/271)
 
 ## Decision
 
@@ -9,9 +9,8 @@ members. Reduce handwritten translation and repeated execution of the same busin
 scenario. A layer owns the facts it can independently observe. Two suites can
 mention the same Turn and still catch entirely different failures.
 
-Against main `92e4895f3`, the branch saves 9,109 of 204,332 test lines.
-The original 50,000–70,000 and 30%–35% targets both remain open. Keep #271
-Draft. The [measured ledger](execution-plan.md#worker-protocol-cutover) includes
+Against main `92e4895f3`, the review branch saves 8,710 of 204,332 test lines.
+The original 50,000–70,000 and 30%–35% targets both remain open. The [measured ledger](execution-plan.md#review-after-051) includes
 new support code and distinguishes total savings from path reclassification.
 
 ## Architecture and reuse

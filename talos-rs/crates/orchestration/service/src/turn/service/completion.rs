@@ -300,7 +300,9 @@ impl TurnService {
                 let finish_result = finish_result.map(|notice| completion_notice = notice);
                 for result in [profile_result, memory_result, title_result, finish_result] {
                     if let Err(error) = result {
-                        self.execution.report_settlement_warning(&fact, error).await;
+                        self.execution
+                            .report_settlement_warning(&fact, error)
+                            .await?;
                     }
                 }
                 let dispatch_current = dispatch
@@ -311,7 +313,9 @@ impl TurnService {
                         .is_some_and(|latest| latest.event_seq == fact.record.event_seq);
                 if dispatch_current {
                     if let Err(error) = self.dispatch_finished_turn(event).await {
-                        self.execution.report_settlement_warning(&fact, error).await;
+                        self.execution
+                            .report_settlement_warning(&fact, error)
+                            .await?;
                         continue;
                     }
                 }
@@ -507,7 +511,7 @@ impl TurnService {
                             .record_managed_activity(&session.execution_node_id)
                             .await
                         {
-                            self.execution.report_settlement_warning(fact, error).await;
+                            self.execution.report_settlement_warning(fact, error).await?;
                         }
                     }
                     if let Some(automation) = self.automation.get() {
@@ -540,7 +544,7 @@ impl TurnService {
             (Err(profile), Err(automation)) => {
                 self.execution
                     .report_settlement_warning(fact, automation)
-                    .await;
+                    .await?;
                 Err(profile)
             }
             (Err(error), _) | (_, Err(error)) => Err(error),

@@ -28,27 +28,24 @@ impl AgentExecutionDriver {
         &self,
         fact: &talos_store::session::WorkerSettlementRecord,
         error: TalosError,
-    ) {
+    ) -> TalosResult<()> {
         if self
             .publish_settlement_warning(fact, error.to_api_error())
-            .await
+            .await?
         {
             talos_logging::report_error(&error);
         }
+        Ok(())
     }
 
     pub(in crate::turn) async fn publish_settlement_warning(
         &self,
         fact: &talos_store::session::WorkerSettlementRecord,
         error: talos_error::ApiError,
-    ) -> bool {
+    ) -> TalosResult<bool> {
         self.event_service
             .publish_settlement_warning(fact, warning(error))
             .await
-            .unwrap_or_else(|error| {
-                talos_logging::report_error(&error);
-                true
-            })
     }
 
     /// Completion and delivery owners report once, then publish the safe notice.

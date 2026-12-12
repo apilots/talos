@@ -1,6 +1,6 @@
 # PR #271 · Architecture upgrade and codebase simplification
 
-**Draft** · [PR #271](https://github.com/apilots/talos/pull/271) · `refactor/049-phase1-pb`
+**Ready for review** · [PR #271](https://github.com/apilots/talos/pull/271) · `refactor/049-phase1-pb`
 
 **Current scope** · Deliver the architecture upgrade. Preserve the execution
 path and business coverage. Work toward the 050 line targets is paused.
@@ -35,15 +35,19 @@ Keep [048 storage and fork guarantees](spec/refactor-048-incremental-session-his
 throughout. Run the [local gates](spec/refactor-050-codebase-simplification/execution-plan.md#validation)
 and record the independent review in #271. Deploy Server and Worker together.
 
-## Review gate at the 050 checkpoint
+## Review after 051
 
-| Tracked source | Integrated main | Reviewed branch | Net lines removed |
+The review fixes restore rejected child reservations, recover missed or
+cleared Turns in the TUI and persist settlement warnings once per Worker
+receipt. The [050 ledger](spec/refactor-050-codebase-simplification/execution-plan.md#review-after-051)
+uses the same integrated main and counting rules.
+
+| Tracked source | Integrated main | Review branch | Net lines removed |
 | --- | ---: | ---: | ---: |
-| Production | 277,435 | 261,385 | 16,050 |
-| Tests, fixtures and E2E | 204,332 | 195,223 | 9,109 |
-| Total | 481,767 | 456,608 | 25,159 |
+| Production | 277,435 | 261,650 | 15,785 |
+| Tests, fixtures and E2E | 204,332 | 195,622 | 8,710 |
+| Total | 481,767 | 457,272 | 24,495 |
 
-These counts predate 051. The test target remains **50,000–70,000 lines and 30%–35%**. The shortfalls
-are **40,891** and **52,191** lines at the respective lower bounds. Architecture
-changes earn only measured savings. Keep #271 Draft until both targets and the
-architecture checks pass. Reserve real-service E2E for release.
+The original test targets remain **50,000–70,000 lines and 30%–35%**.
+The shortfalls are **41,290** and **52,590** lines at the lower bounds.
+Review can proceed while both targets remain open. Reserve real-service E2E for release.

@@ -259,6 +259,11 @@ impl TuiApp {
                         return;
                     }
                 }
+                Ok(Err(error)) if error.is_code(ErrorCode::EventCursorExpired) => {
+                    self.finish_active_stream("turn cleared", false, false);
+                    self.handle_message_queue_disconnect(error);
+                    return;
+                }
                 Ok(Err(error)) => self.push_right_event(format!(
                     "active turn reconnect failed: {}",
                     error.to_api_error().message
@@ -299,6 +304,23 @@ impl TuiApp {
         let since_event_id = self.last_stream_event_id.clone();
         let turn_id = self.active_stream_turn_id.clone();
         let task = tokio::spawn(async move {
+            // An unbounded subscription to a cleared Turn can never receive a terminal event.
+            if let (Some(id), None) = (&turn_id, &since_event_id) {
+                let active = client.get_active_turn(&session_id).await?;
+                if active.is_none_or(|a| a.identity.turn_id != *id)
+                    && !client
+                        .get_session_history(&session_id)
+                        .await?
+                        .data
+                        .iter()
+                        .any(|t| t.identity.turn_id == *id)
+                {
+                    return Err(TalosError::new(
+                        ErrorCode::EventCursorExpired,
+                        "Turn is no longer visible",
+                    ));
+                }
+            }
             client
                 .observe_turn(&session_id, turn_id, since_event_id)
                 .await

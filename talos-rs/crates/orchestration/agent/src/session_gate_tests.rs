@@ -100,26 +100,24 @@ fn rejected_admission_restores_idle_without_releasing_another_reservation() {
     let manager = uuid::Uuid::new_v4().to_string();
     let scope = context();
     let identity = AgentTurnRef::new("session", "turn");
-    let reservation = gate
-        .reserve(
+    let reserve = || {
+        gate.reserve(
             &scope,
             &identity,
             &manager,
             &Default::default(),
             RunAdmission::NewTurn,
         )
-        .unwrap();
-    drop(reservation);
+        .unwrap()
+    };
+    drop(reserve());
     assert!(gate.read(&scope).unwrap().active_turn.is_none());
-    assert!(gate
-        .reserve(
-            &scope,
-            &identity,
-            &manager,
-            &Default::default(),
-            RunAdmission::NewTurn
-        )
-        .is_ok());
+
+    let mut reservation = reserve();
+    reservation.consuming(&identity).unwrap();
+    reservation.rollback();
+    assert!(gate.reserve_configuration().is_ok());
+    assert!(gate.read(&scope).unwrap().active_turn.is_none());
 }
 
 #[test]

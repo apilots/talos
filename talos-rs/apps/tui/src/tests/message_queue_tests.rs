@@ -321,6 +321,7 @@ async fn idle_view_displays_a_peer_turn_that_already_finished() {
         state.session_history_turns[0].completed_event_seq = 13;
         state.message_queue_subscribers[0]
             .try_send(crate::client::SessionEvent::TurnChanged {
+                terminal: true,
                 event_seq: 12,
                 event_id: "ev_12".into(),
             })
@@ -347,6 +348,39 @@ async fn idle_view_displays_a_peer_turn_that_already_finished() {
         .iter()
         .flat_map(|block| &block.lines)
         .any(|line| line.plain_text().contains("answer from peer")));
+}
+
+#[tokio::test]
+async fn reconnect_renders_completed_peer_before_observing_next_turn() {
+    let (mut app, client) = connected_app().await;
+    {
+        let mut state = client.state.lock().unwrap();
+        state.session_history_turns = completed_history_response(
+            vec![completed_text_message(
+                "reply",
+                AgentMessageRole::Agent,
+                "previous answer",
+            )],
+            None,
+        )
+        .data;
+        state.session_history_turns[0].completed_event_seq = 13;
+        state.active_turn_id = Some("turn-test".into());
+        state.reconnect_events = vec![turn_started_event("sess-test", 1)];
+        for (event_seq, terminal) in [(13, true), (14, false)] {
+            state.message_queue_subscribers[0]
+                .try_send(crate::client::SessionEvent::TurnChanged {
+                    event_seq,
+                    terminal,
+                    event_id: format!("ev_{event_seq}"),
+                })
+                .unwrap();
+        }
+    }
+    app.poll_session_events().await;
+    assert_eq!(app.active_stream_turn_id.as_deref(), Some("turn-test"));
+    assert_eq!(app.session_event_cursor.as_deref(), Some("ev_13"));
+    assert!(interactive_transcript_text(&app).contains("previous answer"));
 }
 
 #[tokio::test]

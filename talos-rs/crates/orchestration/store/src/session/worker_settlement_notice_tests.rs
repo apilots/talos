@@ -79,3 +79,36 @@ async fn settlement_notice_commits_atomically_and_replays_once() {
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].event_seq, committed.event_seq);
 }
+
+#[tokio::test]
+async fn identical_warnings_are_once_per_settlement_even_in_the_same_second() {
+    let (store, _directory) = store().await;
+    let mut events = admission();
+    events.push(waiting_fact(AgentRunMetrics::default()));
+    events.push(fact(
+        19,
+        4,
+        AgentEventPayload::TurnCompleted(AgentTurnCompleted {
+            stop_reason: AgentStopReason::EndTurn,
+        }),
+    ));
+    store.project_worker_events(params(events)).await.unwrap();
+    let pending = store.pending_worker_settlements("session-1").await.unwrap();
+    assert_eq!(pending.len(), 2);
+    let warning = talos_agent_api::AgentSystemNotice {
+        level: talos_types::TalosTimelineNoticeLevel::Warning,
+        content: talos_agent_api::SystemNoticeContent::Text("warning".into()),
+    };
+    for receipt in pending {
+        assert!(store
+            .append_settlement_warning(&receipt, warning.clone())
+            .await
+            .unwrap()
+            .is_some());
+        assert!(store
+            .append_settlement_warning(&receipt, warning.clone())
+            .await
+            .unwrap()
+            .is_none());
+    }
+}

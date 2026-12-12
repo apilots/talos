@@ -136,12 +136,17 @@ impl WorkerExecution {
                             .expect("Agent cleanup lock poisoned")
                             .get_or_insert(error.clone());
                     }
-                    if let Ok(Some(state)) =
-                        harness.read_session_execution_state(session.clone()).await
-                    {
-                        if state.active_turn.is_none()
-                            && state.history_cursor.completed_turn_id.as_deref()
-                                != Some(identity.turn_id.as_str())
+                    match harness.read_session_execution_state(session.clone()).await {
+                        // A Personal Agent child rejected at its first budget check has no
+                        // journal row. Restore the reservation without inventing a cursor.
+                        Ok(None) if error.is_code(ErrorCode::SessionBudgetExceeded) => {
+                            reservation.rollback();
+                            host.session_owner.release_turn(&identity);
+                        }
+                        Ok(Some(state))
+                            if state.active_turn.is_none()
+                                && state.history_cursor.completed_turn_id.as_deref()
+                                    != Some(identity.turn_id.as_str()) =>
                         {
                             drop(reservation);
                             host.session_owner.release_turn(&identity);
@@ -153,6 +158,7 @@ impl WorkerExecution {
                                 talos_logging::report_error(&cleanup);
                             }
                         }
+                        _ => {}
                     }
                     let _ = accepted_tx.send(Err(error));
                     host.active

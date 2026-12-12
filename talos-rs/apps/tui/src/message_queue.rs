@@ -93,10 +93,14 @@ impl TuiApp {
             loop {
                 match subscription.try_recv() {
                     Ok(crate::client::SessionEvent::TurnChanged {
+                        terminal,
                         event_id,
                         event_seq,
                     }) => {
                         subscription.pending_cursor = Some((event_seq, event_id));
+                        if terminal {
+                            subscription.terminal_seq = subscription.terminal_seq.max(event_seq);
+                        }
                         subscription.turn_change_seq = subscription.turn_change_seq.max(event_seq);
                     }
                     Ok(crate::client::SessionEvent::AutomationChanged(change)) => {
@@ -507,39 +511,40 @@ impl TuiApp {
             return;
         };
         let result: TalosResult<()> = async {
-            if let Some(active) = client.get_active_turn(&session_id).await? {
-                self.refresh_automation().await;
-                let turn_id = active.identity.turn_id;
-                let receiver = client
-                    .observe_turn(&session_id, Some(turn_id.clone()), None)
-                    .await?;
-                self.abort_pending_stream_task();
-                self.pending_stream_connect = None;
-                self.pending_stream = Some(receiver);
-                self.active_stream_turn_id = Some(turn_id);
-                self.last_stream_sequence = None;
-                self.last_stream_event_id = None;
-                self.context_compaction_stage = None;
-                self.in_flight = true;
-                self.stream_started_at = Some(Instant::now());
-                self.last_stream_event_at = Some(Instant::now());
-                self.push_right_event("queued turn stream connected".to_string());
-            } else {
+            let mut active = client.get_active_turn(&session_id).await?;
+            // A completed peer Turn can precede the active one in the same replay.
+            // Render it before the active stream advances the Session cursor.
+            let required_seq = self.session_subscription.as_ref().map_or(0, |s| {
+                if active.is_some() {
+                    s.terminal_seq
+                } else {
+                    s.turn_change_seq
+                }
+            });
+            if active.is_none()
+                || self
+                    .session_subscription
+                    .as_ref()
+                    .is_some_and(|s| required_seq > s.rendered_event_seq)
+            {
                 let history = client.get_session_history(&session_id).await?;
                 let through = history
                     .data
                     .last()
                     .map_or(0, |turn| turn.completed_event_seq);
-                if self
-                    .session_subscription
-                    .as_ref()
-                    .is_some_and(|s| s.turn_change_seq > through)
-                {
+                if required_seq > through {
                     // A reset can remove the notified Turn between the event and the read.
                     return Err(TalosError::new(
                         ErrorCode::EventCursorExpired,
                         "Session history changed during refresh",
                     ));
+                }
+                // The active Turn may have completed while fetching the snapshot.
+                if active
+                    .as_ref()
+                    .is_some_and(|a| history.data.iter().any(|t| t.identity == a.identity))
+                {
+                    active = None;
                 }
                 self.reset_chat_surface();
                 let item_count = self.replay_history_snapshot(history);
@@ -556,6 +561,24 @@ impl TuiApp {
                 self.push_right_event(format!(
                     "queue-driven turn history loaded: {item_count} items"
                 ));
+            }
+            if let Some(active) = active {
+                self.refresh_automation().await;
+                let turn_id = active.identity.turn_id;
+                let receiver = client
+                    .observe_turn(&session_id, Some(turn_id.clone()), None)
+                    .await?;
+                self.abort_pending_stream_task();
+                self.pending_stream_connect = None;
+                self.pending_stream = Some(receiver);
+                self.active_stream_turn_id = Some(turn_id);
+                self.last_stream_sequence = None;
+                self.last_stream_event_id = None;
+                self.context_compaction_stage = None;
+                self.in_flight = true;
+                self.stream_started_at = Some(Instant::now());
+                self.last_stream_event_at = Some(Instant::now());
+                self.push_right_event("queued turn stream connected".to_string());
             }
             Ok(())
         }
@@ -614,7 +637,7 @@ impl TuiApp {
         self.editing_queue_message_id = None;
     }
 
-    fn handle_message_queue_disconnect(&mut self, error: TalosError) {
+    pub(crate) fn handle_message_queue_disconnect(&mut self, error: TalosError) {
         if error.is_code(ErrorCode::EventCursorExpired) {
             self.session_event_cursor = None;
             self.session_history_expired = true;

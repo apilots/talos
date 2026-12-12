@@ -29,12 +29,14 @@ pub struct SessionSubscription {
     forward_task: Option<tokio::task::JoinHandle<()>>,
     pub(crate) rendered_event_seq: i64,
     pub(crate) turn_change_seq: i64,
+    pub(crate) terminal_seq: i64,
     pub(crate) pending_cursor: Option<(i64, String)>,
 }
 
 /// Session-scoped UI signals; canonical Turn execution keeps its existing owner.
 pub(crate) enum SessionEvent {
     TurnChanged {
+        terminal: bool,
         event_seq: i64,
         event_id: String,
     },
@@ -57,6 +59,7 @@ impl SessionSubscription {
             forward_task,
             rendered_event_seq: 0,
             turn_change_seq: 0,
+            terminal_seq: 0,
             pending_cursor: None,
         }
     }
@@ -504,7 +507,7 @@ impl<C: SdkRequestSource> GatewayClient for C {
                             talos_sdk::TimelineEventPayload::SystemNotice(notice) => SessionEvent::Notice { event_id: event.event_id, event_seq: event.event_seq, notice: Box::new(notice) },
                             talos_sdk::TimelineEventPayload::Agent(agent)
                                 if matches!(agent.payload, talos_sdk::AgentEventPayload::TurnStarted(_)) || agent.payload.is_terminal() =>
-                                    SessionEvent::TurnChanged { event_id: event.event_id, event_seq: event.event_seq },
+                                    SessionEvent::TurnChanged { event_id: event.event_id, event_seq: event.event_seq, terminal: agent.payload.is_terminal() },
                             _ => continue,
                         };
                         if sender.send(signal).await.is_err() { return; }

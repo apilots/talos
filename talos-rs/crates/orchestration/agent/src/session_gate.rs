@@ -90,6 +90,10 @@ impl Drop for Reservation {
     }
 }
 impl Reservation {
+    pub(super) fn rollback(mut self) {
+        self.consumed = false;
+    }
+
     pub(super) fn consuming(&mut self, identity: &AgentTurnRef) -> TalosResult<()> {
         self.gate.consuming(identity)?;
         self.consumed = true;

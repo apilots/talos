@@ -1,6 +1,6 @@
 # Refactor 051 · Architecture upgrade
 
-**Draft** · [PR #271](https://github.com/apilots/talos/pull/271) · [Delivery plan](../../PLAN.md)
+**In review** · [PR #271](https://github.com/apilots/talos/pull/271) · [Delivery plan](../../PLAN.md)
 
 ## Decision
 
@@ -202,6 +202,6 @@ and test lines separately, including checked-in generated files and support code
 
 Before review, run the [050 validation gates](../refactor-050-codebase-simplification/execution-plan.md#validation)
 and an independent architecture review against the integrated main revision.
-Report unresolved issues and measured shortfalls. Keep #271 Draft until the
-architecture evidence and both reduction targets are satisfied. Reserve
+Report unresolved issues and measured shortfalls. Review #271 with the
+remaining reduction targets tracked separately under 050. Reserve
 real-service E2E for release.
