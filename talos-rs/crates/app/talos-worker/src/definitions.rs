@@ -126,13 +126,9 @@ impl AgentDefinitions {
         context: &WorkerEnvironmentContext,
         id: &str,
     ) -> TalosResult<Option<talos_types::ModelListResponse>> {
-        let definition = self.read_definition(id)?;
         self.router
             .harness(id)?
-            .model_catalog(
-                self.workspace(context, id)?,
-                definition.conversation_session_id,
-            )
+            .model_catalog(self.workspace(context, id)?)
             .await
     }
 
@@ -162,7 +158,7 @@ impl AgentDefinitions {
     fn read_definition(&self, id: &str) -> TalosResult<AgentDefinitionInfo> {
         let runtime = self.runtime(id).ok_or_else(not_found)?;
         let definition = runtime.definition.read().expect("Worker definition lock");
-        Ok(info(&definition))
+        Ok(definition.info(runtime.harness.is_some()))
     }
 
     fn match_existing_create(
@@ -476,9 +472,6 @@ fn routes(runtimes: &[AgentRuntime]) -> Vec<(String, Option<Arc<dyn AgentHarness
     routes.into_iter().map(|(_, route)| route).collect()
 }
 
-pub(crate) fn info(definition: &AgentDefinition) -> AgentDefinitionInfo {
-    definition.info()
-}
 pub(crate) fn provider_available(provider_kind: AgentProviderKind) -> bool {
     match provider_kind {
         AgentProviderKind::Kernel => true,

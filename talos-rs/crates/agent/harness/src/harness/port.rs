@@ -27,14 +27,15 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
     fn model_catalog(
         &self,
         workspace: talos_config::EffectiveWorkspace,
-        session_id: Option<String>,
     ) -> AgentFuture<'_, AgentResult<Option<talos_types::ModelListResponse>>> {
         Box::pin(async move {
             let _permit = self.execution_permit().await?;
             if !self.inner.capabilities.native_sessions {
                 return Ok(None);
             }
-            self.validate_enabled()?;
+            let session_id = self
+                .enabled_definition()?
+                .and_then(|definition| definition.conversation_session_id.clone());
             self.start_provider().await?;
             self.inner
                 .provider
@@ -114,7 +115,7 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
     fn start(&self, mut params: AgentRunParams) -> AgentFuture<'_, AgentResult<AgentRunExecution>> {
         Box::pin(async move {
             let guard = self.execution_permit().await?;
-            self.validate_enabled()?;
+            self.enabled_definition()?;
             let workspace_guard = self.workspace_guard().await?;
             self.resolve_context(&mut params.context).await?;
             if let Some(prepare) = &self.inner.services.prepare_workspace {

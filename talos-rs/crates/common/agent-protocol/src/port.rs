@@ -32,11 +32,10 @@ pub trait AgentHarness: Send + Sync {
         })
     }
 
-    /// Query runtime selectors at the execution owner without creating a conversation.
+    /// Query selectors for this Agent's bound conversation without creating a Session.
     fn model_catalog(
         &self,
         _workspace: talos_config::EffectiveWorkspace,
-        _session_id: Option<String>,
     ) -> AgentFuture<'_, AgentResult<Option<talos_types::ModelListResponse>>> {
         Box::pin(async { Ok(None) })
     }

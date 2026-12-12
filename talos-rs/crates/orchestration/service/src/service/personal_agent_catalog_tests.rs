@@ -32,7 +32,6 @@ async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_rout
         color: AgentAvatarColor::Blue,
     };
     let mut expected_online = None;
-    let mut expected_provider_availability = std::collections::HashMap::new();
     for online in [true, false] {
         let created = nodes
             .create_node(
@@ -54,6 +53,7 @@ async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_rout
             enabled: true,
             description: String::new(),
             provider_kind: AgentProviderKind::Kernel,
+            provider_available: true,
             definition_revision: 1,
             system: false,
         };
@@ -64,19 +64,13 @@ async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_rout
         external.agent_id = "external".into();
         external.name = "External".into();
         external.provider_kind = AgentProviderKind::Codex;
-        let mut external_observation = agent_protocol::AgentDefinitionObservation::from(&external);
-        external_observation.provider_available = false;
+        external.provider_available = false;
+        let external_observation = agent_protocol::AgentDefinitionObservation::from(&external);
         let observations = [
             agent_protocol::AgentDefinitionObservation::from(&personal),
             agent_protocol::AgentDefinitionObservation::from(&system),
             external_observation.clone(),
         ];
-        for observed in &observations {
-            expected_provider_availability.insert(
-                (node_id.clone(), observed.agent_id.clone()),
-                observed.provider_available,
-            );
-        }
         catalog.observe(&node_id, &observations).await.unwrap();
         catalog
             .save_definition(
@@ -155,11 +149,7 @@ async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_rout
     for agent in page.data {
         assert_eq!(
             agent.available,
-            agent.agent_ref.node_id == online_node
-                && expected_provider_availability[&(
-                    agent.agent_ref.node_id.clone(),
-                    agent.agent_ref.agent_id.clone(),
-                )]
+            agent.agent_ref.node_id == online_node && agent.agent_ref.agent_id == "reviewer"
         );
         if agent.agent_ref.agent_id == "external" {
             assert_eq!(agent.metadata.unwrap().avatar, avatar);

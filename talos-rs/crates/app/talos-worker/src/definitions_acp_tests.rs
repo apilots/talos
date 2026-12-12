@@ -32,6 +32,7 @@ async fn omitted_provider_definitions_remain_manageable_without_rewriting_yaml()
         .read_definition("external")
         .unwrap();
     assert_eq!(definition.provider_kind, AgentProviderKind::Codex);
+    assert!(!definition.provider_available);
     assert_eq!(std::fs::read(config_path).unwrap(), original);
     assert!(worker
         .router

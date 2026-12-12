@@ -33,6 +33,7 @@ fn definition() -> AgentDefinitionInfo {
         enabled: true,
         description: "Review code".into(),
         provider_kind: AgentProviderKind::Kernel,
+        provider_available: true,
         definition_revision: 1,
         system: false,
     }

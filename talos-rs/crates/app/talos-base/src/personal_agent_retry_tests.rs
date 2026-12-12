@@ -34,6 +34,28 @@ async fn management_retries_confirm_commits_without_overwriting_stale_changes() 
         },
         model_selection: None,
     };
+    // A rejected create must leave the same name available to a different Agent ID.
+    let providers = runtime
+        .service
+        .list_agent_providers(
+            &actor,
+            GetNodeRequest {
+                node_id: request.agent_ref.node_id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    if let Some(omitted) = providers.data.iter().find(|provider| !provider.available) {
+        let mut unavailable = request.clone();
+        unavailable.agent_ref.agent_id = "unavailable".into();
+        unavailable.provider_kind = omitted.provider_kind;
+        assert!(runtime
+            .service
+            .create_agent(&actor, unavailable)
+            .await
+            .unwrap_err()
+            .is_code(talos_error::ErrorCode::ProviderUnavailable));
+    }
     let first = runtime
         .service
         .create_agent(&actor, request.clone())

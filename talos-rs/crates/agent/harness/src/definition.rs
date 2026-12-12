@@ -135,7 +135,7 @@ impl AgentDefinition {
         }
     }
 
-    pub fn info(&self) -> AgentDefinitionInfo {
+    pub fn info(&self, provider_available: bool) -> AgentDefinitionInfo {
         AgentDefinitionInfo {
             system: matches!(self.id.as_str(), "default" | "system"),
             agent_id: self.id.clone(),
@@ -144,6 +144,7 @@ impl AgentDefinition {
             enabled: self.enabled,
             description: self.description.clone(),
             provider_kind: self.provider_kind(),
+            provider_available,
             definition_revision: self.revision,
         }
     }

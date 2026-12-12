@@ -187,17 +187,20 @@ impl<P: AgentProvider> Harness<P> {
         Ok((execution, admission))
     }
 
-    pub(super) fn validate_enabled(&self) -> AgentResult<()> {
-        if self.inner.services.binding.as_ref().is_some_and(|binding| {
-            let definition = binding.definition.read().expect("Agent definition lock");
-            definition.conversation_session_id.is_some() && !definition.enabled
-        }) {
+    pub(super) fn enabled_definition(
+        &self,
+    ) -> AgentResult<Option<std::sync::RwLockReadGuard<'_, crate::AgentDefinition>>> {
+        let Some(binding) = &self.inner.services.binding else {
+            return Ok(None);
+        };
+        let definition = binding.definition.read().expect("Agent definition lock");
+        if definition.conversation_session_id.is_some() && !definition.enabled {
             return Err(talos_error::TalosError::new(
                 talos_error::ErrorCode::Conflict,
                 "This Personal Agent is disabled.",
             ));
         }
-        Ok(())
+        Ok(Some(definition))
     }
 
     pub(super) async fn workspace_guard(&self) -> AgentResult<Option<talos_fs::FileLock>> {
@@ -265,7 +268,7 @@ fn bind_session(
         &session.agent_id,
         definition.workspace_scope,
     )?;
-    session.definition = Some(definition.info());
+    session.definition = Some(definition.info(/* provider_available */ true));
     Ok(session)
 }
 

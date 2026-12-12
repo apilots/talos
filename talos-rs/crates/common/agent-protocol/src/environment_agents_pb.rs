@@ -34,6 +34,7 @@ pub(crate) fn definition_info_pb(value: AgentDefinitionInfo) -> pb::AgentDefinit
         enabled: value.enabled,
         description: value.description,
         provider_kind: encode_agent_provider(value.provider_kind),
+        provider_available: Some(value.provider_available),
         definition_revision: value.definition_revision,
         system: value.system,
     }
@@ -41,13 +42,17 @@ pub(crate) fn definition_info_pb(value: AgentDefinitionInfo) -> pb::AgentDefinit
 pub fn decode_agent_definition_info(
     value: pb::AgentDefinitionInfo,
 ) -> TalosResult<AgentDefinitionInfo> {
+    let provider_kind = decode_agent_provider(value.provider_kind)?;
     Ok(AgentDefinitionInfo {
         conversation_session_id: value.conversation_session_id,
         agent_id: value.agent_id,
         name: value.name,
         enabled: value.enabled,
         description: value.description,
-        provider_kind: decode_agent_provider(value.provider_kind)?,
+        provider_kind,
+        provider_available: value
+            .provider_available
+            .unwrap_or(provider_kind == AgentProviderKind::Kernel),
         definition_revision: value.definition_revision,
         system: value.system,
     })
@@ -75,7 +80,7 @@ pub fn encode_list_agent_definitions_result(
                 name: value.name,
                 enabled: value.enabled,
                 provider_kind: encode_agent_provider(value.provider_kind),
-                provider_available: value.provider_available,
+                provider_available: Some(value.provider_available),
                 definition_revision: value.definition_revision,
                 system: value.system,
                 conversation_session_id: value.conversation_session_id,
@@ -91,12 +96,15 @@ pub fn decode_list_agent_definitions_result(
             .data
             .into_iter()
             .map(|value| {
+                let provider_kind = decode_agent_provider(value.provider_kind)?;
                 Ok(AgentDefinitionObservation {
                     agent_id: value.agent_id,
                     name: value.name,
                     enabled: value.enabled,
-                    provider_kind: decode_agent_provider(value.provider_kind)?,
-                    provider_available: value.provider_available,
+                    provider_kind,
+                    provider_available: value
+                        .provider_available
+                        .unwrap_or(provider_kind == AgentProviderKind::Kernel),
                     definition_revision: value.definition_revision,
                     system: value.system,
                     conversation_session_id: value.conversation_session_id,
