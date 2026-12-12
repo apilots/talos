@@ -249,7 +249,7 @@ fn run(worker: &crate::TalosWorker, agent_id: &str, session_id: &str) -> AgentRu
                 Some(config.talos_paths().talos_home.join("project"))
             },
             environment: None,
-            model,
+            model: Some(model),
             model_selection,
             permission_mode: Default::default(),
         },

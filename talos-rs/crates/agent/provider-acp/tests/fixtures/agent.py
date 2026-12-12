@@ -53,7 +53,9 @@ def options(session_id=None):
          "options": [{"groupId": "fixture", "name": "Fixture models", "options": [
              {"value": "opaque-small", "name": "Small"}, {"value": "opaque-large", "name": "Large"}]}]},
         {"configId": "native-thinking", "name": "Thinking", "category": "thought_level", "type": "select", "currentValue": reasoning,
-         "options": [{"value": value, "name": value.title()} for value in ["light", "medium", "high", "xhigh", "max"]]},
+         "options": [{"value": value, "name": value.title()} for value in ["light", "medium", "high", "r7"]]},
+        {"configId": "native-fast", "name": "Fast", "type": "boolean",
+         "currentValue": state["sessions"].get(session_id, {}).get("fast", False)},
     ]
 
 
@@ -64,9 +66,14 @@ for line in sys.stdin:
         request_id = str(request["id"])
         log({"responseId": request_id, "result": request.get("result"), "error": request.get("error")})
         pending = pending_permissions.pop(request_id, None)
-        if pending is None:
+        if pending is None or "error" in request:
             continue
         session_id, message_id = pending
+        if request_id.startswith("form-"):
+            assert request["result"] == {"action": "accept", "content": {"color": "r"}}, request
+            text(session_id, message_id, "color:r")
+            idle(session_id)
+            continue
         outcome = request.get("result", {}).get("outcome", {})
         selected = outcome.get("optionId", outcome.get("outcome", "error"))
         text(session_id, message_id, "permission:" + selected)
@@ -76,7 +83,12 @@ for line in sys.stdin:
     log({"method": method, "params": params})
     if method == "initialize":
         respond(request, {"protocolVersion": 2, "info": {"name": "talos-acp-fixture", "version": "1"},
-                          "capabilities": {"session": {"prompt": {"image": {}, "audio": {}, "embeddedContext": {}}, "options": {}}}})
+                          "capabilities": {"auth": {"status": {}}, "quota": {}, "session": {"prompt": {"image": {}, "audio": {}, "embeddedContext": {}}, "options": {}, "fork": {}}}})
+    elif method == "auth/status":
+        respond(request, {"state": "authenticated"})
+    elif method == "quota/status":
+        respond(request, {"pools": [{"poolId": "plan", "state": "available",
+                                     "meters": [{"meterId": "week", "window": "P7D", "usedPercent": 36.5}]}]})
     elif method == "session/options":
         assert os.path.isdir(params["cwd"]) and os.path.isabs(params["cwd"]), request
         respond(request, {"configOptions": options()})
@@ -85,6 +97,16 @@ for line in sys.stdin:
         state["next"] += 1
         session_id = "native-" + str(state["next"])
         state["sessions"][session_id] = {"cwd": params["cwd"], "model": "opaque-small", "history": [], "keys": {}}
+        active.add(session_id)
+        persist()
+        respond(request, {"sessionId": session_id, "configOptions": options(session_id)})
+    elif method == "session/fork":
+        source = state["sessions"][params["sessionId"]]
+        assert params["cwd"] == source["cwd"]
+        boundary = next(i for i, (mid, _) in enumerate(source["history"]) if "after-" + mid == params["cursorId"])
+        state["next"] += 1
+        session_id = "native-" + str(state["next"])
+        state["sessions"][session_id] = {**source, "keys": {}, "history": source["history"][:boundary + 1]}
         active.add(session_id)
         persist()
         respond(request, {"sessionId": session_id, "configOptions": options(session_id)})
@@ -105,14 +127,18 @@ for line in sys.stdin:
             assert replay_from == {"type": "start"}, request
             for message_id, value in history:
                 text(session_id, message_id, value, snapshot=True)
+                if message_id.startswith("output-"):
+                    update(session_id, {"sessionUpdate": "cursor_update", "cursorId": "after-" + message_id,
+                                        "capabilities": {"fork": {}}, "anchor": {
+                                            "type": "agent_message", "messageId": message_id, "position": "after"}})
             update(session_id, {"sessionUpdate": "replay_complete"})
         idle(session_id)
         respond(request, {"configOptions": options(session_id)})
     elif method == "session/set_config_option":
         session_id = params["sessionId"]
         assert session_id in active, request
-        assert params["type"] == "id", request
-        field = {"native-model": "model", "native-thinking": "reasoning"}[params["configId"]]
+        assert params["type"] == ("boolean" if params["configId"] == "native-fast" else "id"), request
+        field = {"native-model": "model", "native-thinking": "reasoning", "native-fast": "fast"}[params["configId"]]
         state["sessions"][session_id][field] = params["value"]
         persist()
         respond(request, {"configOptions": options(session_id)})
@@ -152,6 +178,19 @@ for line in sys.stdin:
         if value == "cancel":
             text(session_id, message_id, "waiting for cancellation")
             continue
+        if value == "form":
+            request_id = "form-" + str(prompt_sequence)
+            pending_permissions[request_id] = (session_id, message_id)
+            send({"id": request_id, "method": "elicitation/create", "params": {"mode": "form", "sessionId": session_id,
+                  "message": "Choose a color", "requestedSchema": {"type": "object", "properties": {
+                      "color": {"type": "string", "title": "Color", "oneOf": [
+                          {"const": "r", "title": "Red"}, {"const": "b", "title": "Blue"}]}}, "required": ["color"]}}})
+            update(session_id, {"sessionUpdate": "state_update", "state": "requires_action", "background": []})
+            continue
+        if value == "withdraw-approval":
+            (request_id,) = pending_permissions
+            send({"method": "$/cancel_request", "params": {"requestId": request_id}})
+            del pending_permissions[request_id]
         if value == "permissions":
             request_id = "permission-" + session_id + "-" + str(prompt_sequence)
             pending_permissions[request_id] = (session_id, message_id)
@@ -164,6 +203,19 @@ for line in sys.stdin:
         if value == "failure":
             update(session_id, {"sessionUpdate": "state_update", "state": "idle", "stopReason": "error",
                                 "error": {"code": -32603, "message": "Fixture execution failed"}, "background": []})
+            continue
+        if value == "background":
+            update(session_id, {"sessionUpdate": "terminal_update", "terminalId": "term-1", "command": "build",
+                                "capabilities": {"cancel": {}}})
+            update(session_id, {"sessionUpdate": "terminal_output_chunk", "terminalId": "term-1", "data": "YQ=="})
+            update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "job-1", "name": "watch",
+                                "status": "in_progress", "capabilities": {"cancel": {}}})
+            text(session_id, message_id, "started")
+            update(session_id, {"sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn",
+                                "usage": {"totalTokens": 10, "inputTokens": 6, "outputTokens": 4},
+                                "background": [{"type": "terminal", "terminalId": "term-1"},
+                                               {"type": "tool_call", "toolCallId": "job-1"}]})
+            update(session_id, {"sessionUpdate": "terminal_output_chunk", "terminalId": "term-1", "data": "Yg=="})
             continue
         if value == "snapshot":
             text(session_id, message_id, "stale")
@@ -187,6 +239,19 @@ for line in sys.stdin:
         idle(session_id)
         if value == "fast":
             respond(request, {"messageId": user_id})
+    elif method == "terminal/cancel":
+        session_id = params["sessionId"]
+        assert params["terminalId"] == "term-1"
+        update(session_id, {"sessionUpdate": "terminal_update", "terminalId": "term-1", "exitStatus": {"signal": "TERM"}})
+        update(session_id, {"sessionUpdate": "state_update", "state": "idle",
+                            "background": [{"type": "tool_call", "toolCallId": "job-1"}]})
+        respond(request, {})
+    elif method == "tool_call/cancel":
+        session_id = params["sessionId"]
+        assert params["toolCallId"] == "job-1"
+        update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "job-1", "status": "cancelled"})
+        idle(session_id)
+        respond(request, {})
     elif method == "session/cancel":
         session_id = params["sessionId"]
         assert session_id in active, request
@@ -201,6 +266,9 @@ for line in sys.stdin:
             respond(prompt_request, {"messageId": user_id})
     elif method == "session/close":
         active.discard(params["sessionId"])
+        for request_id, (pending_session, _) in list(pending_permissions.items()):
+            if pending_session == params["sessionId"]:
+                del pending_permissions[request_id]
         respond(request, {})
     elif method == "$/cancel_request":
         continue

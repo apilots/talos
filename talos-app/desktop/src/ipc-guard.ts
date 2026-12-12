@@ -167,6 +167,7 @@ const messageQueueMessageParams = (params: unknown) =>
   messageQueueSessionParams(params) && hasString(params, "messageId");
 
 const DESKTOP_RENDERER_METHOD_GUARDS = {
+  "agentProvider/list": (params) => hasString(params, "nodeId"),
   "agent/list": agentListParams,
   "agent/read": agentReadParams,
   "agent/create": agentCreateParams,
@@ -242,6 +243,13 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
   "session/close": sessionParams,
   "session/compact": sessionParams,
   "session/delete": sessionParams,
+  "session/activity": (params) => {
+    if (!isRecord(params) || !sessionParams(params) || !isRecord(params.action)) return false;
+    const { type, kind, id } = params.action;
+    return type === "accountStatus" || type === "nativeHistory" || type === "backgroundWork"
+      || (type === "cancelWork" && (kind === "tool" || kind === "terminal" || kind === "subagent")
+        && typeof id === "string" && id.trim().length > 0);
+  },
   "session/history": sessionParams,
   "session/list": emptyParams,
   "session/patch": sessionParams,

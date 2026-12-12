@@ -1,12 +1,15 @@
 //! Shared ACP V2 SDK-backed Talos Agent Provider.
 
+mod account;
 mod binding;
 mod configuration;
 mod connection;
 mod input;
 mod interaction;
+mod native;
 mod output;
 mod session;
+mod work;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -53,6 +56,21 @@ struct ProviderInner {
 }
 
 impl AcpProvider {
+    async fn handle(&self) -> AgentResult<connection::Handle> {
+        self.inner
+            .connection
+            .lock()
+            .await
+            .as_ref()
+            .map(connection::Connection::handle)
+            .ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::ProviderUnavailable,
+                    "ACP Provider has not started",
+                )
+            })
+    }
+
     /// Prepare an instance without starting a process or reading native history.
     pub fn new(params: AcpProviderParams) -> AgentResult<Self> {
         if params.provider_id.trim().is_empty() || params.command.as_os_str().is_empty() {
@@ -79,7 +97,11 @@ impl AcpProvider {
                 capabilities: AgentCapabilities {
                     rich_input: vec![AgentUserContentKind::File, AgentUserContentKind::Audio],
                     dynamic_input: true,
-                    user_actions: vec![AgentUserActionKind::ExternalPermission],
+                    native_sessions: true,
+                    user_actions: vec![
+                        AgentUserActionKind::ExternalPermission,
+                        AgentUserActionKind::Question,
+                    ],
                     ..AgentCapabilities::default()
                 },
                 connection: Mutex::new(None),
@@ -104,22 +126,83 @@ impl AgentProvider for AcpProvider {
         Ok(())
     }
 
+    async fn model_catalog(
+        &self,
+        workspace: &talos_config::EffectiveWorkspace,
+        agent_id: &str,
+        session_id: Option<&str>,
+    ) -> AgentResult<Option<talos_types::ModelListResponse>> {
+        let connection = self.handle().await?;
+        let live = if let Some(session_id) = session_id {
+            let path = binding::path(
+                &self.inner.state_root,
+                &self.inner.provider_id,
+                &AgentSessionContext {
+                    workspace: workspace.clone(),
+                    agent_id: agent_id.into(),
+                    session_id: session_id.into(),
+                    definition: None,
+                },
+            );
+            binding::Binding::load(&path)?
+                .and_then(|binding| connection.options(&binding.session_id))
+        } else {
+            None
+        };
+        let agent_options = match live {
+            Some(options) => configuration::project(&options)?,
+            None => {
+                talos_fs::create_directory(&workspace.root, true)?;
+                configuration::discover(&connection, &workspace.root).await?
+            }
+        };
+        let id = agent_options
+            .iter()
+            .find_map(|option| match &option.current {
+                talos_types::AgentConfigValue::Id(id)
+                    if option.category.as_deref() == Some("model") =>
+                {
+                    Some(id.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_default();
+        use talos_types::ModelInputKind;
+        let prompt = connection.prompt_capabilities();
+        let mut agent_input = vec![ModelInputKind::Text];
+        if prompt.image.is_some() {
+            agent_input.push(ModelInputKind::Image);
+        }
+        if prompt.audio.is_some() {
+            agent_input.push(ModelInputKind::Audio);
+        }
+        if prompt.embedded_context.is_some() {
+            agent_input.push(ModelInputKind::File);
+        }
+        Ok(Some(talos_types::ModelListResponse {
+            agent_input,
+            models: Vec::new(),
+            default_model_selection: talos_types::ModelSelection {
+                model_ref: talos_types::ModelRef {
+                    provider: self.inner.provider_id.clone(),
+                    id,
+                },
+                reasoning_effort: None,
+                agent_options: Some(BTreeMap::new()),
+            },
+            agent_options,
+        }))
+    }
+
     async fn session(
         &self,
         context: AgentSessionContext,
         control: AgentOperationControl,
     ) -> AgentResult<Self::Session> {
-        let connection = self.inner.connection.lock().await;
-        let connection = connection.as_ref().ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::ProviderUnavailable,
-                "ACP Provider has not started",
-            )
-        })?;
         Ok(AcpSession::new(
             context,
             control,
-            connection.handle(),
+            self.handle().await?,
             self.inner.clone(),
         ))
     }

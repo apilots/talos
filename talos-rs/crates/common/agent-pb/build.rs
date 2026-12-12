@@ -36,6 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .boxed(".talos.agent.v1.CreateNodeResponse.result")
         .boxed(".talos.agent.v1.DisablePluginResponse.result")
         .boxed(".talos.agent.v1.EnablePluginResponse.result")
+        .boxed(".talos.agent.v1.FormDreamMemoryResponse.result.formed")
         .boxed(".talos.agent.v1.GetConfigResponse.result")
         .boxed(".talos.agent.v1.GetNodeResponse.result")
         .boxed(".talos.agent.v1.ImportMcpServerResponse.result")

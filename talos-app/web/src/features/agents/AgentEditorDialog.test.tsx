@@ -15,7 +15,7 @@ vi.mock("../computers/hooks", () => ({
 }));
 vi.mock("../chat", () => ({ useModelsQuery: models.query }));
 vi.mock("../chat/api", () => ({ generateSessionId: () => "new-agent" }));
-vi.mock("../chat/components/ComposerModelPicker", () => ({ ComposerModelPicker: ({ selectedModel, disabled }: { selectedModel?: string; disabled?: boolean }) => <output aria-label="Selected model" data-disabled={disabled}>{selectedModel}</output> }));
+
 vi.mock("./AgentAvatar", () => ({ AgentAvatar: () => null }));
 beforeEach(() => {
   api.agentProviders.list.mockResolvedValue({ data: [
@@ -36,6 +36,7 @@ it("uses Worker availability for Provider options and clears the old model when 
   const scroll = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
   Element.prototype.scrollIntoView = vi.fn();
   const modelSelection = { modelRef: { provider: "openai", id: "old-model" }, reasoningEffort: "high" as const };
+  models.query.mockReturnValue({ data: { models: [{ provider: "openai", id: "old-model", name: "Existing" }], defaultModelSelection: modelSelection } });
   const original = { ...source, summary: { ...source.summary, metadata: {
     agentRef: source.summary.agentRef, avatar: { type: "preset" as const, shape: "orbit" as const, color: "ink" as const },
     modelSelection, metadataRevision: 1, createdAt: 1, updatedAt: 1,
@@ -47,14 +48,14 @@ it("uses Worker availability for Provider options and clears the old model when 
   try {
     render(<QueryClientProvider client={cache}><AgentEditorDialog value={original} duplicate onSaved={() => {}} onClose={() => {}} /></QueryClientProvider>);
     await screen.findByDisplayValue("# Identity");
-    expect(screen.getByLabelText("Selected model").textContent).toBe("openai:old-model");
+    expect(screen.getByRole("button", { name: /Existing/ })).toBeTruthy();
     fireEvent.keyDown(screen.getByRole("combobox", { name: "Agent Provider" }), { key: "ArrowDown" });
     const codex = await screen.findByRole("option", { name: "Codex" });
     expect(codex.getAttribute("aria-disabled")).not.toBe("true");
     expect(screen.getByRole("option", { name: "Antigravity" }).getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(codex);
-    expect(screen.getByLabelText("Selected model").textContent).toBe("");
-    expect(screen.getByLabelText("Selected model").getAttribute("data-disabled")).toBe("true");
+    expect(screen.getByRole("button", { name: "Provider default" })).toHaveProperty("disabled", true);
+    expect(models.query).toHaveBeenLastCalledWith("", undefined);
     fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
     await waitFor(() => expect(api.agents.create).toHaveBeenCalledWith(expect.objectContaining({ providerKind: "codex", modelSelection: null })));
   } finally {
@@ -63,6 +64,30 @@ it("uses Worker availability for Provider options and clears the old model when 
     if (scroll) Object.defineProperty(Element.prototype, "scrollIntoView", scroll);
     else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
   }
+});
+
+it("edits native choices on the assembled Agent without changing Provider", async () => {
+  const original: AppProtocol.PersonalAgentInfo = {
+    ...source, summary: { ...source.summary, providerKind: "codex" }, definition: { ...source.definition, providerKind: "codex" },
+  };
+  const selection = { modelRef: { provider: "fixture", id: "" }, reasoningEffort: null, agentOptions: {} };
+  models.query.mockReturnValue({ data: { models: [], defaultModelSelection: selection,
+    agentOptions: [{ id: "fast", name: "Fast", current: false, choices: [] }] } });
+  api.workspaceDocs.get.mockResolvedValue({ doc: { content: "# Identity", version_token: "v1" } });
+  api.agents.update.mockResolvedValue(original);
+  const cache = new QueryClient();
+  render(<QueryClientProvider client={cache}><AgentEditorDialog value={original} onSaved={() => {}} onClose={() => {}} /></QueryClientProvider>);
+  await screen.findByDisplayValue("# Identity");
+  await waitFor(() => expect(models.query).toHaveBeenCalledWith("worker", "source"));
+  const trigger = screen.getByRole("button", { name: "Provider default" });
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("button", { name: "Fast Off" }));
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(api.agents.update).toHaveBeenCalledWith(expect.objectContaining({
+    modelSelection: { ...selection, agentOptions: { fast: true } },
+  })));
+  cache.clear();
 });
 
 it("edits an unavailable Provider definition without changing its binding", async () => {

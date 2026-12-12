@@ -67,7 +67,9 @@ impl Fixture {
         let mut params = run_params(identity.clone(), &format!("input-{turn_id}"));
         params.context.session = self.session.clone();
         params.context.session.session_id = session_id.into();
-        params.context.model.model.id = "opaque-small".into();
+        params.context.model = None;
+        params.context.model_selection.model_ref.provider = "fixture".into();
+        params.context.model_selection.agent_options = Some(BTreeMap::new());
         params.context.model_selection.model_ref.id = "opaque-small".into();
         params.context.permission_mode = talos_types::UserPermissionMode::AskForApproval;
         params.input.blocks = vec![block(AgentUserContent::Text { text: text.into() })];
@@ -251,35 +253,47 @@ async fn acp_snapshot_is_canonical_through_worker_rpc_replay_and_history() {
 #[tokio::test]
 async fn acp_permission_waits_and_resumes_with_the_exact_native_option() {
     let fixture = Fixture::new().await;
-    let params = fixture.params("session-1", "permission-turn", "permissions");
-    let (events, settlement) = invoke(fixture.harness.as_ref(), params.clone()).await;
-    assert!(matches!(
-        settlement,
-        AgentRunSettlement::WaitingForInput { .. }
-    ));
-    let pending = events
-        .iter()
-        .find_map(|event| match &event.payload {
-            AgentEventPayload::WaitingForInput(AgentPendingInput::UserAction { action }) => {
-                Some(action.clone())
-            }
-            _ => None,
-        })
-        .unwrap();
-    let mut reply = params;
-    reply.intent = agent_protocol::AgentRunIntent::RespondUserAction;
-    reply.input.message_id = "permission-reply".into();
-    reply.input.blocks = vec![block(AgentUserContent::UserActionResponse {
-        action_id: pending.action_id,
-        response: UserActionResponse::ExternalPermission(
-            ExternalPermissionResponse::SelectedOption {
+    for (prompt, response, answer) in [
+        (
+            "permissions",
+            UserActionResponse::ExternalPermission(ExternalPermissionResponse::SelectedOption {
                 option_id: "allow-opaque".into(),
-            },
+            }),
+            "permission:allow-opaque",
         ),
-    })];
-    let (events, settlement) = invoke(fixture.harness.as_ref(), reply).await;
-    finished(settlement);
-    assert!(events.iter().any(|event| matches!(&event.payload, AgentEventPayload::MessageCompleted(message) if text(message) == "permission:allow-opaque")));
+        (
+            "form",
+            UserActionResponse::Question(talos_types::QuestionAnswer::SelectedOption {
+                option_id: "r".into(),
+            }),
+            "color:r",
+        ),
+    ] {
+        let mut params = fixture.params("session-1", prompt, prompt);
+        let (events, settlement) = invoke(fixture.harness.as_ref(), params.clone()).await;
+        assert!(
+            matches!(settlement, AgentRunSettlement::WaitingForInput { .. }),
+            "{events:?}"
+        );
+        let action_id = events
+            .iter()
+            .find_map(|event| match &event.payload {
+                AgentEventPayload::WaitingForInput(AgentPendingInput::UserAction { action }) => {
+                    Some(action.action_id.clone())
+                }
+                _ => None,
+            })
+            .unwrap();
+        params.intent = agent_protocol::AgentRunIntent::RespondUserAction;
+        params.input.message_id = format!("{prompt}-reply");
+        params.input.blocks = vec![block(AgentUserContent::UserActionResponse {
+            action_id,
+            response,
+        })];
+        let (events, settlement) = invoke(fixture.harness.as_ref(), params).await;
+        finished(settlement);
+        assert!(events.iter().any(|event| matches!(&event.payload, AgentEventPayload::MessageCompleted(message) if text(message) == answer)));
+    }
     let cancelled = fixture.params("session-1", "cancel-approval", "permissions");
     let identity = cancelled.context.identity();
     let (_, settlement) = invoke(fixture.harness.as_ref(), cancelled).await;
@@ -305,6 +319,58 @@ async fn acp_permission_waits_and_resumes_with_the_exact_native_option() {
     let (_, settlement) = invoke(
         fixture.harness.as_ref(),
         fixture.params("session-1", "after-approval-cancel", "fast"),
+    )
+    .await;
+    finished(settlement);
+    fixture
+        .harness
+        .shutdown(Duration::from_secs(5))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn acp_withdrawn_approval_expires_and_releases_the_session() {
+    let fixture = Fixture::new().await;
+    let mut params = fixture.params("session-1", "approval", "permissions");
+    let (_, settlement) = invoke(fixture.harness.as_ref(), params.clone()).await;
+    let AgentRunSettlement::WaitingForInput { event, .. } = settlement else {
+        panic!("expected pending approval");
+    };
+    let AgentEventPayload::WaitingForInput(AgentPendingInput::UserAction { action }) =
+        event.payload
+    else {
+        panic!("expected a permission request");
+    };
+
+    // A round trip on the shared connection orders the Agent's withdrawal
+    // before the late user reply without relying on a timer.
+    let (_, settlement) = invoke(
+        fixture.harness.as_ref(),
+        fixture.params("session-2", "barrier", "withdraw-approval"),
+    )
+    .await;
+    finished(settlement);
+
+    params.intent = agent_protocol::AgentRunIntent::RespondUserAction;
+    params.input.message_id = "late-reply".into();
+    params.input.blocks = vec![block(AgentUserContent::UserActionResponse {
+        action_id: action.action_id,
+        response: UserActionResponse::ExternalPermission(
+            ExternalPermissionResponse::SelectedOption {
+                option_id: "allow-opaque".into(),
+            },
+        ),
+    })];
+    let (_, settlement) = invoke(fixture.harness.as_ref(), params).await;
+    let AgentRunSettlement::Finished { result, .. } = settlement else {
+        panic!("a withdrawn approval must terminate the Turn");
+    };
+    assert!(result.unwrap_err().is_code(ErrorCode::ResourceExpired));
+
+    let (_, settlement) = invoke(
+        fixture.harness.as_ref(),
+        fixture.params("session-1", "after-withdrawal", "fast"),
     )
     .await;
     finished(settlement);
@@ -437,4 +503,167 @@ async fn acp_cancellation_leaves_other_sessions_and_the_connection_usable() {
         .shutdown(Duration::from_secs(5))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn native_replay_and_exact_fork_preserve_the_canonical_journal() {
+    use talos_types::{SessionActivityAction, SessionActivityResponse};
+    let fixture = Fixture::new().await;
+    let harness = fixture.harness.as_ref();
+    let params = fixture.params("session-1", "source-turn", "snapshot");
+    let identity = params.context.identity();
+    let (events, settlement) = invoke(harness, params).await;
+    finished(settlement);
+    let SessionActivityResponse::NativeHistory { messages } = harness
+        .session_activity(
+            fixture.session.clone(),
+            SessionActivityAction::NativeHistory,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected native history")
+    };
+    assert_eq!(messages.len(), 301);
+    assert_eq!(messages[0].text, "authoritative answer");
+    assert_eq!(
+        fixture.journal.turn_events(&identity).await.unwrap(),
+        events
+    );
+    let target = fixture.params("forked", "next-turn", "fast");
+    harness
+        .fork_session_history(agent_protocol::AgentSessionForkParams {
+            source: fixture.session.clone(),
+            target: target.context.session.clone(),
+            at_turn_id: "source-turn".into(),
+        })
+        .await
+        .unwrap();
+    finished(invoke(harness, target).await.1);
+    let log = std::fs::read_to_string(&fixture.log).unwrap();
+    let calls = log
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    let fork = calls
+        .iter()
+        .find(|call| call["method"] == "session/fork")
+        .unwrap();
+    assert_eq!(fork["params"]["cursorId"], "after-output-1");
+    assert_eq!(calls.last().unwrap()["params"]["sessionId"], "native-2");
+    harness.shutdown(Duration::from_secs(5)).await.unwrap();
+}
+
+#[tokio::test]
+async fn session_background_output_and_cancellation_survive_turn_settlement() {
+    use talos_types::{
+        AgentWorkKind, SessionActivityAction as Action, SessionActivityResponse as Response,
+        TalosContentItem,
+    };
+    let fixture = Fixture::new().await;
+    let harness = fixture.harness.as_ref();
+    let (events, settlement) =
+        invoke(harness, fixture.params("session-1", "start", "background")).await;
+    finished(settlement);
+    let activity = |action| harness.session_activity(fixture.session.clone(), action);
+    let metrics = fixture
+        .journal
+        .history_metrics(&events[0].identity)
+        .await
+        .unwrap();
+    assert_eq!(metrics.usage.total_tokens, 10);
+    let Response::AccountStatus { status } = activity(Action::AccountStatus).await.unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        status.authentication,
+        Some(talos_types::AgentAuthenticationState::Authenticated)
+    );
+    assert_eq!(status.quota.unwrap()[0].meters[0].used_percent, Some(36.5));
+    let Response::BackgroundWork { items } = activity(Action::BackgroundWork).await.unwrap() else {
+        panic!()
+    };
+    assert_eq!(items.len(), 2);
+    assert!(items.iter().all(|item| item.cancellable), "{items:?}");
+    let Response::CancelWork { item } = activity(Action::CancelWork {
+        kind: AgentWorkKind::Terminal,
+        id: "term-1".into(),
+    })
+    .await
+    .unwrap() else {
+        panic!()
+    };
+    assert!(
+        matches!(item.output.first(), Some(TalosContentItem::BashOutput {stdout, ..}) if stdout=="ab"),
+        "{item:?}"
+    );
+    let Response::BackgroundWork { items } = activity(Action::BackgroundWork).await.unwrap() else {
+        panic!()
+    };
+    assert!(items
+        .iter()
+        .any(|item| item.id == "job-1" && item.cancellable));
+    activity(Action::CancelWork {
+        kind: AgentWorkKind::Tool,
+        id: "job-1".into(),
+    })
+    .await
+    .unwrap();
+    assert!(!fixture.methods().iter().any(|m| m == "session/cancel"));
+    finished(
+        invoke(harness, fixture.params("session-1", "continue", "fast"))
+            .await
+            .1,
+    );
+    harness.shutdown(Duration::from_secs(5)).await.unwrap();
+}
+
+#[tokio::test]
+async fn inspecting_a_restarted_session_does_not_restore_its_lost_approval() {
+    let fixture = Fixture::new().await;
+    let params = fixture.params("session-1", "approval", "permissions");
+    let identity = params.context.identity();
+    let (_, settlement) = invoke(fixture.harness.as_ref(), params).await;
+    assert!(matches!(
+        settlement,
+        AgentRunSettlement::WaitingForInput { .. }
+    ));
+    fixture
+        .harness
+        .shutdown(Duration::from_secs(5))
+        .await
+        .unwrap();
+
+    let reopened = talos_agent::create_agent_harness(
+        TEST_AGENT_ID.into(),
+        make_provider(fixture._home.path(), &fixture.log),
+        fixture.journal.clone(),
+        Default::default(),
+    );
+    reopened
+        .session_activity(
+            fixture.session.clone(),
+            talos_types::SessionActivityAction::AccountStatus,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        reopened
+            .interrupt(AgentInterruptParams {
+                agent_id: TEST_AGENT_ID.into(),
+                identity
+            })
+            .await
+            .unwrap(),
+        AgentInterruptOutcome::Cancelled
+    );
+    finished(
+        invoke(
+            reopened.as_ref(),
+            fixture.params("session-1", "next", "fast"),
+        )
+        .await
+        .1,
+    );
+    reopened.shutdown(Duration::from_secs(5)).await.unwrap();
 }

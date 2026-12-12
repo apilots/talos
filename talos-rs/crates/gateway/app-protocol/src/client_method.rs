@@ -106,6 +106,8 @@ pub enum ClientMethod {
     SessionRebuildView,
     #[serde(rename = "session/active_turn")]
     SessionActiveTurn,
+    #[serde(rename = "session/activity")]
+    SessionActivity,
     #[serde(rename = "session/history")]
     SessionHistory,
     #[serde(rename = "timeline/recover")]
@@ -314,6 +316,7 @@ impl ClientMethod {
             Self::SessionFork => "session/fork",
             Self::SessionRebuildView => "session/rebuildView",
             Self::SessionActiveTurn => "session/active_turn",
+            Self::SessionActivity => "session/activity",
             Self::SessionHistory => "session/history",
             Self::TimelineRecover => "timeline/recover",
             Self::ProjectCreate => "project/create",
@@ -456,6 +459,7 @@ impl FromStr for ClientMethod {
             "session/fork" => Ok(Self::SessionFork),
             "session/rebuildView" => Ok(Self::SessionRebuildView),
             "session/active_turn" => Ok(Self::SessionActiveTurn),
+            "session/activity" => Ok(Self::SessionActivity),
             "session/history" => Ok(Self::SessionHistory),
             "timeline/recover" => Ok(Self::TimelineRecover),
             "project/create" => Ok(Self::ProjectCreate),

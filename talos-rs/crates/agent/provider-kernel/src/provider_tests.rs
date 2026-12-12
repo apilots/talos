@@ -537,7 +537,7 @@ fn context(identity: AgentTurnRef, workspace_root: &Path) -> AgentContext {
         project_id: None,
         working_directory: Some(workspace_root.to_path_buf()),
         environment: None,
-        model: ModelInfo::from_provider_model(
+        model: Some(ModelInfo::from_provider_model(
             "test".to_string(),
             ProviderModelConfig {
                 reasoning_replay: Default::default(),
@@ -552,7 +552,7 @@ fn context(identity: AgentTurnRef, workspace_root: &Path) -> AgentContext {
                 input: Vec::new(),
                 cost: Default::default(),
             },
-        ),
+        )),
         model_selection: ModelSelection::without_reasoning(ModelRef {
             provider: "test".to_string(),
             id: "model".to_string(),

@@ -74,7 +74,7 @@ pub fn encode_context(value: AgentContext) -> TalosResult<pb::AgentContext> {
         project_id: value.project_id,
         working_directory: value.working_directory.map(path_text).transpose()?,
         environment: value.environment.map(encode_environment).transpose()?,
-        model: Some(encode_model(value.model)),
+        model: value.model.map(encode_model),
         model_selection: Some(encode_model_selection(value.model_selection)),
         permission_mode: encode_permission(value.permission_mode),
     })
@@ -99,7 +99,10 @@ pub fn decode_context(
         project_id: value.project_id,
         working_directory: value.working_directory.map(PathBuf::from),
         environment: value.environment.map(decode_environment).transpose()?,
-        model: decode_model(value.model)?,
+        model: value
+            .model
+            .map(|model| decode_model(Some(model)))
+            .transpose()?,
         model_selection: decode_model_selection(value.model_selection)?,
         permission_mode: decode_permission(value.permission_mode)?,
     })
@@ -221,8 +224,34 @@ fn decode_environment(value: pb::SessionEnvironment) -> TalosResult<TalosSession
     })
 }
 
+pub(crate) fn encode_config_value(value: talos_types::AgentConfigValue) -> pb::AgentConfigValue {
+    use pb::agent_config_value::Value;
+    pb::AgentConfigValue {
+        value: Some(match value {
+            talos_types::AgentConfigValue::Id(id) => Value::Id(id),
+            talos_types::AgentConfigValue::Boolean(value) => Value::Boolean(value),
+        }),
+    }
+}
+
+pub(crate) fn decode_config_value(
+    value: pb::AgentConfigValue,
+) -> TalosResult<talos_types::AgentConfigValue> {
+    use pb::agent_config_value::Value;
+    Ok(match value.value.ok_or_else(invalid)? {
+        Value::Id(id) => talos_types::AgentConfigValue::Id(id),
+        Value::Boolean(value) => talos_types::AgentConfigValue::Boolean(value),
+    })
+}
+
 pub fn encode_model_selection(value: ModelSelection) -> pb::ModelSelection {
     pb::ModelSelection {
+        agent_options: value.agent_options.map(|options| pb::AgentConfigValues {
+            values: options
+                .into_iter()
+                .map(|(id, value)| (id, encode_config_value(value)))
+                .collect(),
+        }),
         provider: value.model_ref.provider,
         model_id: value.model_ref.id,
         reasoning_effort: value.reasoning_effort.map(encode_reasoning),
@@ -231,10 +260,20 @@ pub fn encode_model_selection(value: ModelSelection) -> pb::ModelSelection {
 
 pub fn decode_model_selection(value: Option<pb::ModelSelection>) -> TalosResult<ModelSelection> {
     let value = value.ok_or_else(invalid)?;
-    if value.provider.is_empty() || value.model_id.is_empty() {
+    if value.provider.is_empty() || (value.model_id.is_empty() && value.agent_options.is_none()) {
         return Err(invalid());
     }
     Ok(ModelSelection {
+        agent_options: value
+            .agent_options
+            .map(|options| {
+                options
+                    .values
+                    .into_iter()
+                    .map(|(id, value)| Ok((id, decode_config_value(value)?)))
+                    .collect::<TalosResult<_>>()
+            })
+            .transpose()?,
         model_ref: ModelRef {
             provider: value.provider,
             id: value.model_id,
@@ -362,7 +401,7 @@ fn decode_reasoning(value: i32) -> TalosResult<ReasoningEffort> {
     }
 }
 
-fn encode_input_kind(value: ModelInputKind) -> i32 {
+pub(crate) fn encode_input_kind(value: ModelInputKind) -> i32 {
     match value {
         ModelInputKind::Text => pb::ModelInputKind::Text as i32,
         ModelInputKind::Image => pb::ModelInputKind::Image as i32,
@@ -372,7 +411,7 @@ fn encode_input_kind(value: ModelInputKind) -> i32 {
     }
 }
 
-fn decode_input_kind(value: i32) -> TalosResult<ModelInputKind> {
+pub(crate) fn decode_input_kind(value: i32) -> TalosResult<ModelInputKind> {
     match pb::ModelInputKind::try_from(value) {
         Ok(pb::ModelInputKind::Text) => Ok(ModelInputKind::Text),
         Ok(pb::ModelInputKind::Image) => Ok(ModelInputKind::Image),
@@ -427,7 +466,7 @@ mod tests {
             project_id: Some("project-1".into()),
             working_directory: Some("src".into()),
             environment: None,
-            model: ModelInfo::from_provider_model(
+            model: Some(ModelInfo::from_provider_model(
                 "openai",
                 ProviderModelConfig {
                     reasoning_replay: Default::default(),
@@ -442,7 +481,7 @@ mod tests {
                     input: vec![ModelInputKind::Text, ModelInputKind::Image],
                     cost: ModelCostConfig::default(),
                 },
-            ),
+            )),
             model_selection: ModelSelection::new(
                 ModelRef {
                     provider: "openai".into(),

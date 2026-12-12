@@ -124,6 +124,7 @@ pub struct AppProtocolSchemaRoot {
     pub trajectory_readtool_response: talos_agent_api::trajectory::TrajectoryReadToolResponse,
     pub trajectory_readpayload_response: talos_agent_api::trajectory::TrajectoryReadPayloadResponse,
     pub trajectory_payload: talos_agent_api::trajectory::TrajectoryPayload,
+    pub session_activity_response: talos_types::SessionActivityResponse,
     pub session_history_response: talos_agent_api::SessionHistoryResponse,
     pub session_active_turn_response: talos_agent_api::SessionActiveTurnResponse,
     pub pending_user_action: talos_types::PendingUserAction,

@@ -137,7 +137,7 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
         context.session.workspace.root,
         home.path().join("pc-files/user-1")
     );
-    assert_eq!(context.model.model.id, "worker-model");
+    assert_eq!(context.model.unwrap().model.id, "worker-model");
     config
         .write()
         .unwrap()

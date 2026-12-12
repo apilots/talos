@@ -100,6 +100,7 @@ static TEST_AGENT_CAPABILITIES: std::sync::LazyLock<agent_protocol::AgentCapabil
         user_actions: Vec::new(),
         durable_continuation: true,
         context_compaction: true,
+        native_sessions: false,
     });
 
 pub(super) struct TestAgentSession {

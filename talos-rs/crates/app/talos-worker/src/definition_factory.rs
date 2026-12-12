@@ -211,70 +211,76 @@ impl DefinitionFactory {
         prepare_config: Arc<crate::definitions::ProviderConfigPrepare>,
     ) -> crate::definitions::AgentRuntime {
         let agent_id = definition.id.clone();
+        let kernel = definition.provider_kind() == talos_types::AgentProviderKind::Kernel;
         let definition = Arc::new(RwLock::new(definition));
         let admission_gate = Arc::new(tokio::sync::RwLock::new(true));
-        let title_requests = Arc::new(agent_protocol::NodeAdmissionGates::default());
+        let mut services = talos_agent::AgentHarnessServices {
+            binding: Some(talos_agent::AgentHarnessBinding {
+                definition: definition.clone(),
+                config: self.config.clone(),
+            }),
+            execution_gate: Some(self.plugin_manager.execution_gate()),
+            admission_gate: Some(admission_gate.clone()),
+            workspace_lock: Some(Arc::new({
+                let worktrees = self.worktrees.clone();
+                move || {
+                    let worktrees = worktrees.clone();
+                    Box::pin(async move { worktrees.execution_guard().await })
+                }
+            })),
+            prepare_workspace: Some(Arc::new({
+                let worktrees = self.worktrees.clone();
+                move |context| {
+                    let worktrees = worktrees.clone();
+                    Box::pin(async move { worktrees.prepare_admission(&context).await })
+                }
+            })),
+            finish_turn: Some(Arc::new({
+                let browser = self.browser.clone();
+                move |identity| browser.finish_turn(&identity.session_id, &identity.turn_id)
+            })),
+            workspace_memory_reader: Some(self.user_workspace_memory.clone()),
+            workspace_memory_writer: Some(self.user_workspace_memory.clone()),
+            ..Default::default()
+        };
+        // Never send a native Agent's transcript to the Worker's built-in LLM.
+        if kernel {
+            services.terminal_observer = Some(Arc::new({
+                let reflection = crate::memory_reflection::UserWorkspaceMemoryReflection {
+                    config: self.config.clone(),
+                    provider: self.llm_provider_router.clone(),
+                    history: self.execution_store.clone(),
+                    memory: self.user_workspace_memory.clone(),
+                };
+                move |context, event| {
+                    let reflection = reflection.clone();
+                    Box::pin(async move { reflection.reflect(&context, &event).await })
+                }
+            }));
+            let title_requests = Arc::new(agent_protocol::NodeAdmissionGates::default());
+            services.generate_title = Some(Arc::new({
+                let config = self.config.clone();
+                let router = self.llm_provider_router.clone();
+                let history = self.execution_store.clone();
+                move |params| {
+                    let config = config.clone();
+                    let router = router.clone();
+                    let history = history.clone();
+                    let requests = title_requests.clone();
+                    Box::pin(async move {
+                        crate::session_title::generate_title(
+                            &config, &router, &history, &requests, params,
+                        )
+                        .await
+                    })
+                }
+            }));
+        }
         let harness = create_agent_harness(
             agent_id.clone(),
             provider,
             self.execution_store.clone(),
-            talos_agent::AgentHarnessServices {
-                binding: Some(talos_agent::AgentHarnessBinding {
-                    definition: definition.clone(),
-                    config: self.config.clone(),
-                }),
-                execution_gate: Some(self.plugin_manager.execution_gate()),
-                admission_gate: Some(admission_gate.clone()),
-                workspace_lock: Some(Arc::new({
-                    let worktrees = self.worktrees.clone();
-                    move || {
-                        let worktrees = worktrees.clone();
-                        Box::pin(async move { worktrees.execution_guard().await })
-                    }
-                })),
-                prepare_workspace: Some(Arc::new({
-                    let worktrees = self.worktrees.clone();
-                    move |context| {
-                        let worktrees = worktrees.clone();
-                        Box::pin(async move { worktrees.prepare_admission(&context).await })
-                    }
-                })),
-                finish_turn: Some(Arc::new({
-                    let browser = self.browser.clone();
-                    move |identity| browser.finish_turn(&identity.session_id, &identity.turn_id)
-                })),
-                terminal_observer: Some(Arc::new({
-                    let reflection = crate::memory_reflection::UserWorkspaceMemoryReflection {
-                        config: self.config.clone(),
-                        provider: self.llm_provider_router.clone(),
-                        history: self.execution_store.clone(),
-                        memory: self.user_workspace_memory.clone(),
-                    };
-                    move |context, event| {
-                        let reflection = reflection.clone();
-                        Box::pin(async move { reflection.reflect(&context, &event).await })
-                    }
-                })),
-                generate_title: Some(Arc::new({
-                    let config = self.config.clone();
-                    let router = self.llm_provider_router.clone();
-                    let history = self.execution_store.clone();
-                    move |params| {
-                        let config = config.clone();
-                        let router = router.clone();
-                        let history = history.clone();
-                        let requests = title_requests.clone();
-                        Box::pin(async move {
-                            crate::session_title::generate_title(
-                                &config, &router, &history, &requests, params,
-                            )
-                            .await
-                        })
-                    }
-                })),
-                workspace_memory_reader: Some(self.user_workspace_memory.clone()),
-                workspace_memory_writer: Some(self.user_workspace_memory.clone()),
-            },
+            services,
         );
         crate::definitions::AgentRuntime {
             agent_id,

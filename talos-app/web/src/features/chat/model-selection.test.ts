@@ -57,7 +57,7 @@ describe("model selection", () => {
 
   it("returns only attachment inputs declared by the model", () => {
     expect(
-      supportedAttachmentKinds({ input: ["text", "image", "audio", "file"] } as ModelInfo),
+      supportedAttachmentKinds(["text", "image", "audio", "file"]),
     ).toEqual(["image", "file"]);
     expect(supportedAttachmentKinds(undefined)).toEqual([]);
   });

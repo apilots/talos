@@ -6,12 +6,7 @@ impl AgentEnvironmentClient {
         &self,
         context: WorkerEnvironmentContext,
         request: talos_types::WorktreeRequest,
-    ) -> AgentFuture<
-        '_,
-        TalosResult<
-            futures_util::stream::BoxStream<'static, TalosResult<talos_types::WorktreeUpdate>>,
-        >,
-    > {
+    ) -> AgentFuture<'_, TalosResult<agent_protocol::WorktreeUpdateStream>> {
         Box::pin(async move {
             use agent_protocol::environment_worktree_operation_pb as worktree_wire;
             let request = pb::WorktreeOperationRequest {

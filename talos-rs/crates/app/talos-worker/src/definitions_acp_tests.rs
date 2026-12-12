@@ -86,8 +86,6 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
     let home = tempfile::tempdir().unwrap();
     let worker = build_worker(home.path()).await;
     let mut config = worker.config().read().unwrap().clone();
-    config.llm.model = "opaque-small".into();
-    config.llm.anthropic.models[0].id = "opaque-small".into();
     let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../agent/provider-acp/tests/fixtures/agent.py");
     let providers = [
@@ -144,7 +142,28 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
             continue;
         }
         let harness = worker.router.harness(id).unwrap();
+        use talos_types::AgentConfigValue;
+        let environment = worker.environment();
+        let catalog = environment
+            .list_models(context(), Some(id.to_owned()))
+            .await
+            .unwrap();
+        assert!(catalog
+            .agent_input
+            .contains(&talos_types::ModelInputKind::File));
+        assert!(catalog
+            .agent_input
+            .contains(&talos_types::ModelInputKind::Image));
+        assert!(catalog.models.is_empty());
         let mut params = run(&worker, id, "ignored-personal-session");
+        params.context.model = None;
+        let mut selection = catalog.default_model_selection;
+        assert_eq!(selection.model_ref.id, "opaque-small");
+        selection.model_ref.id = "opaque-large".into();
+        let options = selection.agent_options.as_mut().unwrap();
+        options.insert("native-thinking".into(), AgentConfigValue::Id("r7".into()));
+        options.insert("native-fast".into(), AgentConfigValue::Boolean(true));
+        params.context.model_selection = selection.clone();
         for index in 1..=2 {
             params.context.turn_id = format!("turn-{index}");
             params.input.turn_id = params.context.turn_id.clone();
@@ -164,11 +183,37 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
             };
             result.unwrap();
         }
+        let current = environment
+            .list_models(context(), Some(id.to_owned()))
+            .await
+            .unwrap();
+        assert_eq!(
+            current.default_model_selection.model_ref,
+            selection.model_ref
+        );
+        for (name, value) in selection.agent_options.unwrap() {
+            assert_eq!(
+                current
+                    .agent_options
+                    .iter()
+                    .find(|option| option.id == name)
+                    .unwrap()
+                    .current,
+                value
+            );
+        }
         let calls = std::fs::read_to_string(home.path().join(format!("{id}.jsonl")))
             .unwrap()
             .lines()
             .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
             .collect::<Vec<_>>();
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| call["method"] == "session/set_config_option")
+                .count(),
+            3
+        );
         assert_eq!(
             calls
                 .iter()

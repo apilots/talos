@@ -6,7 +6,8 @@ import { AgentDetails } from "./AgentDetails";
 
 const api = vi.hoisted(() => ({
   sessions: {
-    get: () => ({ session: { id: "s1", title: "Review" } }),
+    get: () => ({ session: { id: "s1", title: "Review", nodeId: "local", agentId: "reviewer" } }),
+    activity: vi.fn(),
     activeTurn: vi.fn(),
     cancel: vi.fn(),
   },
@@ -57,5 +58,39 @@ it("previews the selected Agent memory without editing controls", async () => {
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("button", { name: /edit|save/i })).toBeNull();
     expect(api.workspaceDocs.put).not.toHaveBeenCalled();
+  } finally { view.unmount(); cache.clear(); }
+});
+
+it("shows native output, cancels only the selected work kind and reads history on demand", async () => {
+  api.sessions.activeTurn.mockResolvedValue({ activeTurn: null });
+  const terminal = {
+    id: "shared", kind: "terminal", title: "Build", status: "running", cancellable: true,
+    output: [{ type: "bash_output", stdout: "Built one package", stderr: "", status: "running" }],
+  };
+  api.sessions.activity.mockResolvedValueOnce({ type: "backgroundWork", items: [
+    { kind: "tool", id: "shared", title: "Review file", status: null, cancellable: false, output: [] }, terminal,
+  ] }).mockResolvedValueOnce({ type: "cancelWork", item: { ...terminal, status: "cancelled", cancellable: false } })
+    .mockResolvedValueOnce({ type: "nativeHistory", messages: [{ id: "m1", role: "assistant", text: "Provider-only message" }] });
+  const cache = new QueryClient();
+  const view = render(<QueryClientProvider client={cache}>
+    <AgentDetails active computer={{ displayName: "Local", available: true }} agent={{
+      agentRef: { agentId: "reviewer", nodeId: "local" }, conversationSessionId: "s1",
+      name: "Reviewer", providerKind: "codex", enabled: true, available: true,
+      definitionRevision: 1, system: false, activity: null, metadata: null,
+    }} />
+  </QueryClientProvider>);
+  try {
+    fireEvent.click(await screen.findByText("Output"));
+    expect(screen.getByText("Built one package")).toBeTruthy();
+    expect(screen.getByText("Tool")).toBeTruthy();
+    expect(api.sessions.activity).toHaveBeenCalledExactlyOnceWith({ sessionId: "s1", action: { type: "backgroundWork" } });
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await screen.findByText("Terminal · Cancelled");
+    expect(api.sessions.activity).toHaveBeenLastCalledWith({ sessionId: "s1", action: { type: "cancelWork", kind: "terminal", id: "shared" } });
+    expect(screen.getByText("Review file")).toBeTruthy();
+    fireEvent.click(screen.getByText("Provider history"));
+    await screen.findByText("Provider-only message");
+    expect(api.sessions.activity).toHaveBeenCalledTimes(3);
+    expect(api.sessions.activity).toHaveBeenLastCalledWith({ sessionId: "s1", action: { type: "nativeHistory" } });
   } finally { view.unmount(); cache.clear(); }
 });

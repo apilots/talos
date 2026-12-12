@@ -21,7 +21,7 @@ export function useConfiguredSessionModelSelection({
   const selectionExists = selection
     ? Boolean(modelInfoForRef(catalog?.models, selection.modelRef))
     : false;
-  const needsDefaultSelection = Boolean(selection && catalog && !selectionExists);
+  const needsDefaultSelection = Boolean(selection && catalog && !selection.agentOptions && !catalog.defaultModelSelection.agentOptions && !selectionExists);
   const resolvedSelection = needsDefaultSelection ? catalog?.defaultModelSelection : selection;
   const repairKey = needsDefaultSelection && catalog && selection
     ? `${sessionId}:${modelRefKey(selection.modelRef)}:${modelRefKey(catalog.defaultModelSelection.modelRef)}:${catalog.defaultModelSelection.reasoningEffort ?? "none"}`

@@ -6204,6 +6204,7 @@ dependencies = [
  "sha2 0.10.9",
  "talos-agent",
  "talos-agent-api",
+ "talos-config",
  "talos-error",
  "talos-fs",
  "talos-memory",

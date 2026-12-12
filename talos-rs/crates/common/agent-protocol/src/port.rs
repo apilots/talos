@@ -18,6 +18,29 @@ pub type AgentFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// bounded Provider lifecycle. They must not own product persistence, queues,
 /// complete Session aggregates, transport DTOs, or Provider-native APIs.
 pub trait AgentHarness: Send + Sync {
+    /// Local execution-owner operation. WorkerEnvironment carries authorized remote requests.
+    fn session_activity(
+        &self,
+        _session: AgentSessionContext,
+        _action: talos_types::SessionActivityAction,
+    ) -> AgentFuture<'_, AgentResult<talos_types::SessionActivityResponse>> {
+        Box::pin(async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::ServiceUnavailable,
+                "Provider Session activity is unavailable.",
+            ))
+        })
+    }
+
+    /// Query runtime selectors at the execution owner without creating a conversation.
+    fn model_catalog(
+        &self,
+        _workspace: talos_config::EffectiveWorkspace,
+        _session_id: Option<String>,
+    ) -> AgentFuture<'_, AgentResult<Option<talos_types::ModelListResponse>>> {
+        Box::pin(async { Ok(None) })
+    }
+
     /// Copy a Session's completed prefix into a separately owned Worker Session.
     fn fork_session_history(
         &self,

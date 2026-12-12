@@ -136,6 +136,33 @@
       ],
       "type": "object"
     },
+    "AgentAccountStatus": {
+      "description": "Provider-reported account facts, independent of the current Session's token usage.",
+      "properties": {
+        "authentication": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentAuthenticationState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "None when the Provider does not support authentication status."
+        },
+        "quota": {
+          "description": "None when unsupported. An empty list means the Provider reported no pools.",
+          "items": {
+            "$ref": "#/definitions/AgentQuotaPool"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "AgentActivity": {
       "additionalProperties": false,
       "description": "Authorized directory activity of the fixed conversation; lastActivityAt uses Unix seconds.",
@@ -175,6 +202,25 @@
         "finalAnswer"
       ],
       "type": "string"
+    },
+    "AgentAuthenticationState": {
+      "oneOf": [
+        {
+          "enum": [
+            "unauthenticated",
+            "notRequired",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Credentials are configured. Their validity is not guaranteed.",
+          "enum": [
+            "authenticated"
+          ],
+          "type": "string"
+        }
+      ]
     },
     "AgentAvatar": {
       "oneOf": [
@@ -253,6 +299,17 @@
         "wedge"
       ],
       "type": "string"
+    },
+    "AgentConfigValue": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "boolean"
+        }
+      ],
+      "description": "Opaque identifiers and booleans are distinct, including identifiers like \"false\"."
     },
     "AgentContextCompaction": {
       "additionalProperties": false,
@@ -1410,6 +1467,91 @@
       ],
       "type": "object"
     },
+    "AgentQuotaMeter": {
+      "properties": {
+        "limit": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "remaining": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "resetsAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "used": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "usedPercent": {
+          "description": "Directly reported percentage, which may exceed 100.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "window": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "AgentQuotaPool": {
+      "properties": {
+        "meters": {
+          "items": {
+            "$ref": "#/definitions/AgentQuotaMeter"
+          },
+          "type": "array"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentQuotaPoolState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "meters"
+      ],
+      "type": "object"
+    },
+    "AgentQuotaPoolState": {
+      "enum": [
+        "available",
+        "exhausted",
+        "unavailable",
+        "unknown"
+      ],
+      "type": "string"
+    },
     "AgentReadRequest": {
       "additionalProperties": false,
       "properties": {
@@ -2112,6 +2254,56 @@
         "content"
       ],
       "type": "object"
+    },
+    "AgentWorkItem": {
+      "properties": {
+        "cancellable": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/AgentWorkKind"
+        },
+        "output": {
+          "items": {
+            "$ref": "#/definitions/TalosContentItem"
+          },
+          "type": "array"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TalosToolTaskStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "cancellable",
+        "id",
+        "kind",
+        "output"
+      ],
+      "type": "object"
+    },
+    "AgentWorkKind": {
+      "enum": [
+        "tool",
+        "terminal",
+        "subagent"
+      ],
+      "type": "string"
     },
     "ApiError": {
       "additionalProperties": false,
@@ -5212,6 +5404,24 @@
             },
             "params": {
               "$ref": "#/definitions/SessionActiveTurnRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "session/activity"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SessionActivityParams"
             }
           },
           "required": [
@@ -11269,6 +11479,13 @@
     },
     "ModelListRequest": {
       "properties": {
+        "agentId": {
+          "description": "A bound Agent may expose its own selectors instead of the configured LLM catalog.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "nodeId": {
           "default": null,
           "description": "Omitted or null preserves the existing target selection.",
@@ -11346,6 +11563,16 @@
       "additionalProperties": false,
       "description": "Selects a model and the reasoning policy applied to requests using it.",
       "properties": {
+        "agentOptions": {
+          "additionalProperties": {
+            "$ref": "#/definitions/AgentConfigValue"
+          },
+          "description": "Present only for Provider-managed choices. An empty model ID delegates selection to the Provider when it has not advertised a model selector.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "modelRef": {
           "$ref": "#/definitions/ModelRef"
         },
@@ -11371,6 +11598,26 @@
         "fast"
       ],
       "type": "string"
+    },
+    "NativeHistoryMessage": {
+      "description": "Read-only native transcript, separate from the Talos execution journal.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "role",
+        "text"
+      ],
+      "type": "object"
     },
     "NodeCredential": {
       "description": "A one-time management response that must never be logged or re-readable.",
@@ -13764,6 +14011,177 @@
         }
       },
       "type": "object"
+    },
+    "SessionActivityAction": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "accountStatus"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "nativeHistory"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": {
+              "enum": [
+                "backgroundWork"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "$ref": "#/definitions/AgentWorkKind"
+            },
+            "type": {
+              "enum": [
+                "cancelWork"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SessionActivityParams": {
+      "additionalProperties": false,
+      "description": "Public Session operations never accept a Worker, owner or Agent selector.",
+      "properties": {
+        "action": {
+          "$ref": "#/definitions/SessionActivityAction"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action",
+        "sessionId"
+      ],
+      "type": "object"
+    },
+    "SessionActivityResponse": {
+      "oneOf": [
+        {
+          "properties": {
+            "status": {
+              "$ref": "#/definitions/AgentAccountStatus"
+            },
+            "type": {
+              "enum": [
+                "accountStatus"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "messages": {
+              "items": {
+                "$ref": "#/definitions/NativeHistoryMessage"
+              },
+              "type": "array"
+            },
+            "type": {
+              "enum": [
+                "nativeHistory"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "messages",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "items": {
+              "items": {
+                "$ref": "#/definitions/AgentWorkItem"
+              },
+              "type": "array"
+            },
+            "type": {
+              "enum": [
+                "backgroundWork"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "items",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "item": {
+              "$ref": "#/definitions/AgentWorkItem"
+            },
+            "type": {
+              "enum": [
+                "cancelWork"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "item",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "SessionAutomationReadRequest": {
       "properties": {
@@ -18296,6 +18714,9 @@
     "session_active_turn_response": {
       "$ref": "#/definitions/SessionActiveTurnResponse"
     },
+    "session_activity_response": {
+      "$ref": "#/definitions/SessionActivityResponse"
+    },
     "session_automation_read_request": {
       "$ref": "#/definitions/SessionAutomationReadRequest"
     },
@@ -18465,6 +18886,7 @@
     "server_notification",
     "server_request",
     "session_active_turn_response",
+    "session_activity_response",
     "session_automation_read_request",
     "session_automation_snapshot",
     "session_get_response",

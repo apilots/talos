@@ -1,4 +1,4 @@
-//! Typed forwarding for the current personal Agent management methods.
+//! Typed forwarding for Gateway methods that directly call Service.
 macro_rules! gateway_implementation {
     ($($method:ident($request:ty) -> $response:ty;)* ; $($other:tt)*) => {
         #[async_trait::async_trait]

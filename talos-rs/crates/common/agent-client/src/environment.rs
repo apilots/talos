@@ -125,6 +125,17 @@ impl WorkerEnvironment for AgentEnvironmentClient {
         self.history_state(session)
     }
     environment_method!(
+        session_activity,
+        SessionActivityRequest,
+        SessionActivityResponse,
+        SessionActivityRequest,
+        SessionActivity,
+        session_activity_response,
+        Value,
+        encode_session_activity_params,
+        decode_session_activity_result
+    );
+    environment_method!(
         list_agent_providers,
         agent_protocol::AgentProviderListParams,
         talos_types::AgentProviderListResponse,
@@ -667,6 +678,7 @@ impl WorkerEnvironment for AgentEnvironmentClient {
     fn list_models(
         &self,
         context: WorkerEnvironmentContext,
+        agent_id: Option<String>,
     ) -> AgentFuture<'_, TalosResult<ModelListResponse>> {
         Box::pin(async move {
             invoke!(
@@ -676,7 +688,7 @@ impl WorkerEnvironment for AgentEnvironmentClient {
                 pb::ListWorkerModelsRequest {
                     auth: Some(node_pb::encode_auth(self.auth.clone())),
                     context: Some(wire::encode_context(context)),
-                    params: Some(pb::ModelListParams {})
+                    params: Some(pb::ModelListParams { agent_id })
                 },
                 list_worker_models_response,
                 Catalog,
@@ -744,12 +756,7 @@ impl WorkerEnvironment for AgentEnvironmentClient {
         &self,
         context: WorkerEnvironmentContext,
         request: talos_types::WorktreeRequest,
-    ) -> AgentFuture<
-        '_,
-        TalosResult<
-            futures_util::stream::BoxStream<'static, TalosResult<talos_types::WorktreeUpdate>>,
-        >,
-    > {
+    ) -> AgentFuture<'_, TalosResult<agent_protocol::WorktreeUpdateStream>> {
         self.worktree_updates(context, request)
     }
 

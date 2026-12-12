@@ -159,7 +159,9 @@ async fn pending_legacy_artifact_repair_uses_canonical_waiting_action_after_priv
         "invocation",
         ExecutionBranch::ReactiveLoop,
         EventAuthor::Agent,
-        KernelTranscriptPayload::UserActionRequest { payload: request },
+        KernelTranscriptPayload::UserActionRequest {
+            payload: Box::new(request),
+        },
     );
     let complete = serde_json::json!({"kind":"transcript","record":transcript});
     let mut incomplete = complete.clone();

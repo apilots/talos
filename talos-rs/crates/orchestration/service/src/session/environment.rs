@@ -41,17 +41,23 @@ impl SessionService {
         self.authorize_worker(node_id, user_id).await?;
         self.coordinator.worker_environment(node_id, user_id).await
     }
-    pub(super) async fn model_info_for_selection(
-        &self,
-        node_id: &str,
-        user_id: &str,
+    pub(super) fn resolve_catalog_selection(
+        catalog: talos_types::ModelListResponse,
         selection: &ModelSelection,
-    ) -> TalosResult<ModelInfo> {
-        let catalog = self
-            .worker_environment(node_id, user_id)
-            .await?
-            .list_models(Self::environment_context(user_id, None))
-            .await?;
+    ) -> TalosResult<Option<ModelInfo>> {
+        // The Provider owns option semantics, which can change after selecting a model.
+        let default = &catalog.default_model_selection;
+        if default.agent_options.is_some() {
+            if selection.agent_options.is_none()
+                || selection.model_ref.provider != default.model_ref.provider
+            {
+                return Err(TalosError::new(
+                    talos_error::ErrorCode::InvalidRequest,
+                    "Model selection does not belong to the bound Agent Provider",
+                ));
+            }
+            return Ok(None);
+        }
         let model = catalog
             .models
             .into_iter()
@@ -66,7 +72,7 @@ impl SessionService {
                 })
             })?;
         selection.resolve_reasoning(&model)?;
-        Ok(model)
+        Ok(Some(model))
     }
     /// Resolve only the saved Workspace ID. Never rebind to a changed Worker default.
     pub(crate) async fn build_agent_session_context(

@@ -89,32 +89,12 @@ where
         Ok(AgentAdmission { events, permit })
     }
 
-    pub(super) fn validate_fresh_input_capabilities(
-        &self,
-        input: &AgentMessage,
-    ) -> AgentResult<()> {
-        self.validate_content_capabilities(input)
-    }
-
-    pub(super) fn validate_continuation_input_capabilities(
-        &self,
-        input: &AgentMessage,
-        session_id: &str,
-    ) -> AgentResult<()> {
-        self.require_capability(
-            self.inner.sessions.contains_key(session_id)
-                || self.inner.capabilities.durable_continuation,
-            "durableContinuation",
-        )?;
-        self.validate_content_capabilities(input)
-    }
-
     fn validate_running_input_capabilities(&self, input: &AgentMessage) -> AgentResult<()> {
         self.require_capability(self.inner.capabilities.dynamic_input, "dynamicInput")?;
         self.validate_content_capabilities(input)
     }
 
-    fn validate_content_capabilities(&self, input: &AgentMessage) -> AgentResult<()> {
+    pub(super) fn validate_content_capabilities(&self, input: &AgentMessage) -> AgentResult<()> {
         for block in &input.blocks {
             let AgentMessageBlockContent::UserContent(content) = &block.content else {
                 return Err(TalosError::new(
@@ -183,7 +163,11 @@ where
         self.require_user_action_kind(kind)
     }
 
-    fn require_capability(&self, supported: bool, capability_name: &str) -> AgentResult<()> {
+    pub(super) fn require_capability(
+        &self,
+        supported: bool,
+        capability_name: &str,
+    ) -> AgentResult<()> {
         if supported {
             return Ok(());
         }

@@ -364,6 +364,7 @@ fn test_session_usage_serializes_tokens_and_nullable_camel_case_context() {
 fn test_session_override_policy_accepts_model_selection() {
     let conf = SessionConf {
         model_selection: Some(ModelSelection {
+            agent_options: None,
             model_ref: ModelRef {
                 provider: "openai".to_string(),
                 id: "gpt-4o".to_string(),
@@ -379,6 +380,7 @@ fn test_session_override_policy_accepts_model_selection() {
 #[test]
 fn test_session_override_policy_builds_model_selection_conf() {
     let selection = ModelSelection {
+        agent_options: None,
         model_ref: ModelRef {
             provider: "openai".to_string(),
             id: "gpt-4o".to_string(),
@@ -412,6 +414,7 @@ fn test_model_selection_uses_configured_default_effort_when_created_from_model()
 #[test]
 fn test_model_selection_resolves_explicit_effort() {
     let selection = ModelSelection {
+        agent_options: None,
         model_ref: ModelRef {
             provider: "openai".to_string(),
             id: "gpt-5.5".to_string(),
@@ -429,6 +432,7 @@ fn test_model_selection_resolves_explicit_effort() {
 #[test]
 fn test_model_selection_resolves_disabled_reasoning() {
     let selection = ModelSelection {
+        agent_options: None,
         model_ref: ModelRef {
             provider: "ollama".to_string(),
             id: "qwen".to_string(),
@@ -443,6 +447,7 @@ fn test_model_selection_resolves_disabled_reasoning() {
 #[test]
 fn test_model_selection_rejects_explicit_effort_for_unsupported_model() {
     let selection = ModelSelection {
+        agent_options: None,
         model_ref: ModelRef {
             provider: "ollama".to_string(),
             id: "qwen".to_string(),
@@ -461,6 +466,7 @@ fn test_model_selection_rejects_explicit_effort_for_unsupported_model() {
 #[test]
 fn test_model_selection_serializes_as_single_wire_object() {
     let selection = ModelSelection {
+        agent_options: None,
         model_ref: ModelRef {
             provider: "openai".to_string(),
             id: "gpt-5.5".to_string(),

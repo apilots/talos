@@ -69,6 +69,7 @@ impl WorkerEnvironment for LocalEnvironment {
         })
     }
 
+    local_environment!(session_activity, (params: talos_types::SessionActivityRequest), talos_types::SessionActivityResponse, false);
     local_environment!(list_agent_providers, (params: agent_protocol::AgentProviderListParams), talos_types::AgentProviderListResponse, false);
     local_environment!(list_agent_definitions, (params: agent_protocol::AgentDefinitionListParams), agent_protocol::AgentDefinitionListResult, false);
     local_environment!(read_agent_definition, (params: agent_protocol::AgentDefinitionReadParams), talos_types::AgentDefinitionInfo, false);
@@ -116,7 +117,7 @@ impl WorkerEnvironment for LocalEnvironment {
     local_environment!(read_workspace_doc, (params: WorkspaceDocReadRequest), WorkspaceDocReadResponse, false);
     local_environment!(write_workspace_doc, (params: WorkspaceDocWriteRequest), WorkspaceDocWriteResponse, false);
     local_environment!(workspace_info, (), WorkspaceInfoResponse, false);
-    local_environment!(list_models, (), ModelListResponse, false);
+    local_environment!(list_models, (agent_id: Option<String>), ModelListResponse, false);
     local_environment!(preview_resource, (params: talos_types::WorkerPreviewRequest), talos_types::WorkerPreviewResponse, false);
     local_environment!(read_directory, (params: FsDirectoryReadRequest), FsDirectorySnapshot, false);
     local_environment!(create_directory, (params: FsDirectoryCreateRequest), FsDirectoryCreateResponse, false);

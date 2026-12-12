@@ -16,6 +16,8 @@ export {
   supportedAttachmentKinds,
   modelInfoForRef,
   modelPickerOptions,
+  agentModelSelection,
+  agentModelName,
   modelRefForKey,
   modelRefKey,
   modelSelectionForRef,

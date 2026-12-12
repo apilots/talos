@@ -21,6 +21,7 @@ fn session_info() -> SessionInfo {
         source_type: talos_types::talos::SessionSourceType::Cli,
         source_provider: talos_types::talos::SessionSourceProvider::Cli,
         model_selection: ModelSelection {
+            agent_options: None,
             model_ref: ModelRef {
                 provider: "mock".to_string(),
                 id: "qwen-plus".to_string(),

@@ -15,6 +15,9 @@ mod tool_content;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use context::{
+    decode_config_value, decode_input_kind, encode_config_value, encode_input_kind,
+};
 pub use context::{
     decode_context, decode_metrics, decode_model, decode_model_selection, decode_session_context,
     decode_turn_ref, encode_context, encode_metrics, encode_model, encode_model_selection,
@@ -33,6 +36,7 @@ pub use run::{
     encode_command, encode_input_params, encode_interrupt_outcome, encode_interrupt_params,
     encode_run_params, encode_settlement,
 };
+pub(crate) use tool_content::{decode_task_status, encode_task_status};
 pub use tool_content::{decode_tool_content, encode_tool_content};
 
 use talos_error::{ErrorCode, TalosError};

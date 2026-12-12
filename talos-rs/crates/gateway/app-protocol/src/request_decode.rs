@@ -132,6 +132,9 @@ impl ClientRequest {
             ClientMethod::SessionActiveTurn => {
                 ClientRequestParams::SessionActiveTurn(decode(params_value)?)
             }
+            ClientMethod::SessionActivity => {
+                ClientRequestParams::SessionActivity(decode(params_value)?)
+            }
             ClientMethod::SessionHistory => {
                 ClientRequestParams::SessionHistory(decode(params_value)?)
             }

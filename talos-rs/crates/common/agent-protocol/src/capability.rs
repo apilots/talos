@@ -29,4 +29,6 @@ pub struct AgentCapabilities {
     /// Pending input can resume after its live Session handle is lost.
     pub durable_continuation: bool,
     pub context_compaction: bool,
+    /// The Provider owns native Session state and its model selectors.
+    pub native_sessions: bool,
 }

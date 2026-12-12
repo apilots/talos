@@ -19,6 +19,20 @@ impl<P> Harness<P>
 where
     P: AgentProvider,
 {
+    pub(super) async fn start_provider(&self) -> AgentResult<()> {
+        self.inner
+            .provider_started
+            .get_or_try_init(|| {
+                self.inner
+                    .provider
+                    .start(AgentOperationControl::from_run_control(
+                        &self.inner.provider_control,
+                    ))
+            })
+            .await?;
+        Ok(())
+    }
+
     pub(super) async fn session(
         &self,
         context: AgentSessionContext,
@@ -40,16 +54,7 @@ where
             operation_id: format!("session_handle_{}", Uuid::new_v4().simple()),
         }));
         let acquisition = async {
-            self.inner
-                .provider_started
-                .get_or_try_init(|| {
-                    self.inner
-                        .provider
-                        .start(AgentOperationControl::from_run_control(
-                            &self.inner.provider_control,
-                        ))
-                })
-                .await?;
+            self.start_provider().await?;
             self.inner
                 .provider
                 .session(

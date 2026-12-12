@@ -104,6 +104,7 @@ impl KernelAgentProvider {
             ],
             durable_continuation: true,
             context_compaction: true,
+            native_sessions: false,
         };
         Ok(Self {
             agent_id: params.agent_id,

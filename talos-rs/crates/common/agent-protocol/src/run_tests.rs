@@ -119,7 +119,7 @@ fn run_params() -> AgentRunParams {
             project_id: None,
             working_directory: None,
             environment: None,
-            model: ModelInfo::from_provider_model(
+            model: Some(ModelInfo::from_provider_model(
                 "test".to_owned(),
                 ProviderModelConfig {
                     reasoning_replay: Default::default(),
@@ -134,7 +134,7 @@ fn run_params() -> AgentRunParams {
                     input: Vec::new(),
                     cost: Default::default(),
                 },
-            ),
+            )),
             model_selection: ModelSelection::without_reasoning(ModelRef {
                 provider: "test".to_owned(),
                 id: "model".to_owned(),

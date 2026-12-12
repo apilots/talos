@@ -302,7 +302,7 @@ fn decode_search_match(value: pb::SearchMatch) -> TalosToolSearchMatch {
     }
 }
 
-fn encode_task_status(value: TalosToolTaskStatus) -> i32 {
+pub(crate) fn encode_task_status(value: TalosToolTaskStatus) -> i32 {
     match value {
         TalosToolTaskStatus::Queued => pb::TaskStatus::Queued as i32,
         TalosToolTaskStatus::Running => pb::TaskStatus::Running as i32,
@@ -313,7 +313,7 @@ fn encode_task_status(value: TalosToolTaskStatus) -> i32 {
     }
 }
 
-fn decode_task_status(value: i32) -> TalosResult<TalosToolTaskStatus> {
+pub(crate) fn decode_task_status(value: i32) -> TalosResult<TalosToolTaskStatus> {
     match pb::TaskStatus::try_from(value) {
         Ok(pb::TaskStatus::Queued) => Ok(TalosToolTaskStatus::Queued),
         Ok(pb::TaskStatus::Running) => Ok(TalosToolTaskStatus::Running),

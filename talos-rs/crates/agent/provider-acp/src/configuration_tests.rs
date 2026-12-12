@@ -1,48 +1,92 @@
 use super::*;
 use talos_types::ModelRef;
 
-fn selection(model: &str, effort: Option<ReasoningEffort>) -> ModelSelection {
-    ModelSelection::new(
-        ModelRef {
+fn selection(model: &str) -> ModelSelection {
+    ModelSelection {
+        model_ref: ModelRef {
             provider: "fixture".into(),
             id: model.into(),
         },
-        effort,
+        reasoning_effort: None,
+        agent_options: Some(Default::default()),
+    }
+}
+
+fn model_option() -> schema::SessionConfigOption {
+    schema::SessionConfigOption::select(
+        "native-model",
+        "Model",
+        "opaque-small",
+        vec![schema::SessionConfigSelectGroup::new(
+            "fixture",
+            "Models",
+            vec![
+                schema::SessionConfigSelectOption::new("opaque-small", "Small"),
+                schema::SessionConfigSelectOption::new("opaque-large", "Large")
+                    .description("Larger context".to_owned()),
+            ],
+        )],
     )
+    .category(Category::Model)
+    .description("Active model".to_owned())
 }
 
 #[test]
-fn model_and_reasoning_use_advertised_typed_values_without_encoding_selectors() {
-    let session = schema::SessionId::new("native-1");
-    let options = vec![
-        schema::SessionConfigOption::select(
-            "native-model",
-            "Model",
-            "opaque-small",
-            vec![schema::SessionConfigSelectGroup::new(
-                "fixture",
-                "Models",
-                vec![
-                    schema::SessionConfigSelectOption::new("opaque-small", "Small"),
-                    schema::SessionConfigSelectOption::new("opaque-large", "Large"),
-                ],
-            )],
-        )
-        .category(SessionConfigOptionCategory::Model),
-        schema::SessionConfigOption::select(
-            "native-reasoning",
-            "Reasoning",
-            "medium",
-            vec![
-                schema::SessionConfigSelectOption::new("medium", "Medium"),
-                schema::SessionConfigSelectOption::new("high", "High"),
-            ],
-        )
-        .category(SessionConfigOptionCategory::ThoughtLevel),
+fn projection_preserves_native_labels_groups_and_current_values() {
+    let options = [
+        model_option(),
+        schema::SessionConfigOption::boolean("toggle", "Fast", true)
+            .category(Category::Other("_vendor".into())),
     ];
-    let selection = selection("opaque-large", Some(ReasoningEffort::High));
     assert_eq!(
-        model_request(&session, &options, &selection).unwrap(),
+        project(&options).unwrap(),
+        vec![
+            AgentConfigOption {
+                id: "native-model".into(),
+                name: "Model".into(),
+                description: Some("Active model".into()),
+                category: Some("model".into()),
+                current: AgentConfigValue::Id("opaque-small".into()),
+                choices: vec![
+                    AgentConfigChoice {
+                        value: "opaque-small".into(),
+                        name: "Small".into(),
+                        description: None,
+                        group: Some("Models".into()),
+                        group_id: Some("fixture".into()),
+                    },
+                    AgentConfigChoice {
+                        value: "opaque-large".into(),
+                        name: "Large".into(),
+                        description: Some("Larger context".into()),
+                        group: Some("Models".into()),
+                        group_id: Some("fixture".into()),
+                    },
+                ],
+            },
+            AgentConfigOption {
+                id: "toggle".into(),
+                name: "Fast".into(),
+                description: None,
+                category: Some("_vendor".into()),
+                current: AgentConfigValue::Boolean(true),
+                choices: vec![],
+            },
+        ]
+    );
+}
+
+#[test]
+fn explicit_model_uses_only_the_unique_advertised_model_selector() {
+    let session = schema::SessionId::new("native-1");
+    let options = [model_option()];
+    assert_eq!(model_request(&session, &[], &selection("")).unwrap(), None);
+    assert_eq!(
+        model_request(&session, &options, &selection("opaque-small")).unwrap(),
+        None
+    );
+    assert_eq!(
+        model_request(&session, &options, &selection("opaque-large")).unwrap(),
         Some(schema::SetSessionConfigOptionRequest::new(
             session.clone(),
             "native-model",
@@ -51,45 +95,75 @@ fn model_and_reasoning_use_advertised_typed_values_without_encoding_selectors() 
             },
         ))
     );
+    let mut second = model_option();
+    second.config_id = "second".into();
+    for invalid in [vec![], vec![model_option(), second]] {
+        assert!(
+            model_request(&session, &invalid, &selection("opaque-large"))
+                .unwrap_err()
+                .is_code(ErrorCode::InvalidRequest)
+        );
+    }
+    assert!(option_request(
+        &session,
+        &options,
+        "native-model",
+        &AgentConfigValue::Id("opaque-large".into())
+    )
+    .is_err());
+}
+
+#[test]
+fn native_thought_level_uses_opaque_ids_from_the_latest_snapshot() {
+    let session = schema::SessionId::new("native-1");
+    let option = |id: &str| {
+        schema::SessionConfigOption::select(
+            "effort",
+            "Thinking",
+            "r0",
+            vec![
+                schema::SessionConfigSelectOption::new("r0", "Default"),
+                schema::SessionConfigSelectOption::new(id, "High"),
+            ],
+        )
+        .category(Category::ThoughtLevel)
+    };
+    let value = AgentConfigValue::Id("r7".into());
+    assert!(option_request(&session, &[option("r4")], "effort", &value).is_err());
     assert_eq!(
-        reasoning_request(&session, &options, &selection).unwrap(),
+        option_request(&session, &[option("r7")], "effort", &value).unwrap(),
         Some(schema::SetSessionConfigOptionRequest::new(
             session,
-            "native-reasoning",
-            schema::SessionConfigOptionValue::Id {
-                value: "high".into()
-            },
+            "effort",
+            schema::SessionConfigOptionValue::Id { value: "r7".into() },
         ))
     );
 }
 
 #[test]
-fn missing_or_ambiguous_model_selection_is_explicit_and_selected_value_needs_no_mutation() {
+fn boolean_changes_require_a_unique_id_and_a_typed_value() {
     let session = schema::SessionId::new("native-1");
-    let option = schema::SessionConfigOption::select(
-        "model",
-        "Model",
-        "opaque",
-        vec![schema::SessionConfigSelectOption::new("opaque", "Default")],
-    )
-    .category(SessionConfigOptionCategory::Model);
-    assert!(model_request(&session, &[], &selection("opaque", None))
-        .unwrap_err()
-        .is_code(ErrorCode::InvalidRequest));
+    let option = schema::SessionConfigOption::boolean("fast", "Fast", false);
+    let options = std::slice::from_ref(&option);
+    let enabled = AgentConfigValue::Boolean(true);
     assert_eq!(
-        model_request(
-            &session,
-            std::slice::from_ref(&option),
-            &selection("opaque", None)
-        )
-        .unwrap(),
+        option_request(&session, options, "fast", &enabled).unwrap(),
+        Some(schema::SetSessionConfigOptionRequest::new(
+            session.clone(),
+            "fast",
+            schema::SessionConfigOptionValue::Boolean { value: true },
+        ))
+    );
+    assert_eq!(
+        option_request(&session, options, "fast", &AgentConfigValue::Boolean(false)).unwrap(),
         None
     );
-    assert!(model_request(
+    assert!(option_request(
         &session,
-        &[option.clone(), option],
-        &selection("opaque", None)
+        options,
+        "fast",
+        &AgentConfigValue::Id("true".into())
     )
-    .unwrap_err()
-    .is_code(ErrorCode::InvalidRequest));
+    .is_err());
+    assert!(option_request(&session, &[option.clone(), option], "fast", &enabled).is_err());
 }

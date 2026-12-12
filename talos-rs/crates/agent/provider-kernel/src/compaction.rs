@@ -62,6 +62,7 @@ async fn compact_mapped(
         ))
         .await?;
 
+    let model = context.configured_model()?;
     let report = tokio::select! {
         result = compact_session_memory(
             MemoryFormationParams {
@@ -74,9 +75,9 @@ async fn compact_mapped(
                 memory_progress_store: provider.memory_progress_store.as_ref(),
                 kernel_config: &config,
             },
-            &context.model.model.id,
+            &model.model.id,
             llm_provider,
-            MemoryCompactionPolicy::for_model_compaction(&context.model),
+            MemoryCompactionPolicy::for_model_compaction(model),
         ) => result?,
         () = control.cancellation().requested() => {
             return Err(TalosError::new(

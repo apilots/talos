@@ -1,103 +1,213 @@
-//! Apply the standard model selection through ACP's typed configuration options.
+//! Discover and apply native ACP options without creating a Session for discovery.
+
+use std::collections::HashSet;
+use std::path::Path;
 
 use agent_client_protocol::v2::schema::{
-    self, SessionConfigKind, SessionConfigOptionCategory, SessionConfigSelectOptions,
+    self, SessionConfigKind, SessionConfigOptionCategory as Category, SessionConfigSelectOptions,
 };
+use agent_client_protocol::Agent;
 use talos_agent::AgentResult;
 use talos_error::{ErrorCode, TalosError};
-use talos_types::{ModelSelection, ReasoningEffort};
+use talos_types::{AgentConfigChoice, AgentConfigOption, AgentConfigValue, ModelSelection};
+
+use crate::connection::Handle;
+
+pub(crate) async fn discover(handle: &Handle, cwd: &Path) -> AgentResult<Vec<AgentConfigOption>> {
+    if handle
+        .initialize
+        .capabilities
+        .session
+        .as_ref()
+        .and_then(|session| session.options.as_ref())
+        .is_none()
+    {
+        return Ok(Vec::new());
+    }
+    let response = handle
+        .connection
+        .send_request_to(Agent, schema::SessionOptionsRequest::new(cwd.to_path_buf()))
+        .block_task()
+        .await
+        .map_err(crate::sdk_error)?;
+    project(&response.config_options)
+}
+
+pub(crate) fn project(
+    options: &[schema::SessionConfigOption],
+) -> AgentResult<Vec<AgentConfigOption>> {
+    let mut result = Vec::new();
+    let mut ids = HashSet::new();
+    for option in options {
+        if !ids.insert(&option.config_id) {
+            return Err(invalid(format!(
+                "Duplicate ACP option ID `{}`",
+                option.config_id
+            )));
+        }
+        let mut choices = Vec::new();
+        let current = match &option.kind {
+            SessionConfigKind::Select(select) => {
+                match &select.options {
+                    SessionConfigSelectOptions::Ungrouped(items) => {
+                        choices.extend(items.iter().map(|item| choice(item, None)));
+                    }
+                    SessionConfigSelectOptions::Grouped(groups) => {
+                        for group in groups {
+                            choices
+                                .extend(group.options.iter().map(|item| choice(item, Some(group))));
+                        }
+                    }
+                    _ => continue,
+                }
+                AgentConfigValue::Id(select.current_value.to_string())
+            }
+            SessionConfigKind::Boolean(toggle) => AgentConfigValue::Boolean(toggle.current_value),
+            _ => continue,
+        };
+        let category = match &option.category {
+            Some(Category::Model) => Some("model"),
+            Some(Category::ModelConfig) => Some("model_config"),
+            Some(Category::ThoughtLevel) => Some("thought_level"),
+            Some(Category::Mode) => Some("mode"),
+            Some(Category::Speed) => Some("speed"),
+            Some(Category::Other(name)) => Some(name.as_str()),
+            _ => None,
+        };
+        result.push(AgentConfigOption {
+            id: option.config_id.to_string(),
+            name: option.name.clone(),
+            description: option.description.clone(),
+            category: category.map(str::to_owned),
+            current,
+            choices,
+        });
+    }
+    Ok(result)
+}
+
+fn choice(
+    item: &schema::SessionConfigSelectOption,
+    group: Option<&schema::SessionConfigSelectGroup>,
+) -> AgentConfigChoice {
+    AgentConfigChoice {
+        value: item.value.to_string(),
+        name: item.name.clone(),
+        description: item.description.clone(),
+        group: group.map(|group| group.name.clone()),
+        group_id: group.map(|group| group.group_id.to_string()),
+    }
+}
 
 pub(crate) fn model_request(
     session_id: &schema::SessionId,
     options: &[schema::SessionConfigOption],
     selection: &ModelSelection,
 ) -> AgentResult<Option<schema::SetSessionConfigOptionRequest>> {
-    select_request(
-        session_id,
-        options,
-        SessionConfigOptionCategory::Model,
-        &selection.model_ref.id,
-    )
-}
-
-pub(crate) fn reasoning_request(
-    session_id: &schema::SessionId,
-    options: &[schema::SessionConfigOption],
-    selection: &ModelSelection,
-) -> AgentResult<Option<schema::SetSessionConfigOptionRequest>> {
-    let Some(effort) = selection.reasoning_effort else {
+    if selection.reasoning_effort.is_some() {
+        return Err(invalid(
+            "ACP reasoning requires an advertised native option",
+        ));
+    }
+    if selection.model_ref.id.is_empty() {
         return Ok(None);
+    }
+    let mut models = options
+        .iter()
+        .filter(|option| option.category == Some(Category::Model));
+    let Some(model) = models.next() else {
+        return Err(invalid("ACP Agent does not advertise a model selector"));
     };
-    let value = match effort {
-        ReasoningEffort::Light => "light",
-        ReasoningEffort::Medium => "medium",
-        ReasoningEffort::High => "high",
-        ReasoningEffort::XHigh => "xhigh",
-        ReasoningEffort::Max => "max",
-    };
-    select_request(
+    if models.next().is_some() {
+        return Err(invalid("ACP Agent advertises ambiguous model selectors"));
+    }
+    let option = unique_option(options, &model.config_id.0)?;
+    request(
         session_id,
-        options,
-        SessionConfigOptionCategory::ThoughtLevel,
-        value,
+        option,
+        &AgentConfigValue::Id(selection.model_ref.id.clone()),
     )
 }
 
-fn select_request(
+pub(crate) fn option_request(
     session_id: &schema::SessionId,
     options: &[schema::SessionConfigOption],
-    category: SessionConfigOptionCategory,
-    value: &str,
+    id: &str,
+    value: &AgentConfigValue,
 ) -> AgentResult<Option<schema::SetSessionConfigOptionRequest>> {
+    let option = unique_option(options, id)?;
+    if option.category == Some(Category::Model) {
+        return Err(invalid("Select the ACP model through the model ID"));
+    }
+    request(session_id, option, value)
+}
+
+fn unique_option<'a>(
+    options: &'a [schema::SessionConfigOption],
+    id: &str,
+) -> AgentResult<&'a schema::SessionConfigOption> {
     let mut matches = options
         .iter()
-        .filter(|option| option.category.as_ref() == Some(&category));
-    let option = matches.next().ok_or_else(|| {
-        TalosError::new(
-            ErrorCode::InvalidRequest,
-            format!("This ACP Provider cannot map {category:?} selection without an explicit semantic category"),
-        )
-    })?;
+        .filter(|option| option.config_id.0.as_ref() == id);
+    let Some(option) = matches.next() else {
+        return Err(invalid(format!("Unknown ACP option `{id}`")));
+    };
     if matches.next().is_some() {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            format!("ACP Agent advertises ambiguous {category:?} selectors"),
-        ));
+        return Err(invalid(format!("Duplicate ACP option ID `{id}`")));
     }
-    let SessionConfigKind::Select(select) = &option.kind else {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            format!("ACP {category:?} selector does not accept an ID value"),
-        ));
+    Ok(option)
+}
+
+fn request(
+    session_id: &schema::SessionId,
+    option: &schema::SessionConfigOption,
+    value: &AgentConfigValue,
+) -> AgentResult<Option<schema::SetSessionConfigOptionRequest>> {
+    let id = &option.config_id;
+    let native = match (&option.kind, value) {
+        (SessionConfigKind::Select(select), AgentConfigValue::Id(value)) => {
+            let advertised =
+                |item: &&schema::SessionConfigSelectOption| item.value.0.as_ref() == value;
+            let count = match &select.options {
+                SessionConfigSelectOptions::Ungrouped(items) => {
+                    items.iter().filter(advertised).count()
+                }
+                SessionConfigSelectOptions::Grouped(groups) => groups
+                    .iter()
+                    .flat_map(|group| &group.options)
+                    .filter(advertised)
+                    .count(),
+                _ => 0,
+            };
+            if count != 1 {
+                return Err(invalid(format!(
+                    "ACP option `{id}` does not uniquely advertise `{value}`"
+                )));
+            }
+            if select.current_value.0.as_ref() == value {
+                return Ok(None);
+            }
+            schema::SessionConfigOptionValue::Id {
+                value: value.clone().into(),
+            }
+        }
+        (SessionConfigKind::Boolean(toggle), AgentConfigValue::Boolean(value)) => {
+            if toggle.current_value == *value {
+                return Ok(None);
+            }
+            schema::SessionConfigOptionValue::Boolean { value: *value }
+        }
+        _ => return Err(invalid(format!("Invalid value type for ACP option `{id}`"))),
     };
-    let advertised = match &select.options {
-        SessionConfigSelectOptions::Ungrouped(choices) => choices
-            .iter()
-            .filter(|choice| choice.value.0.as_ref() == value)
-            .count(),
-        SessionConfigSelectOptions::Grouped(groups) => groups
-            .iter()
-            .flat_map(|group| &group.options)
-            .filter(|choice| choice.value.0.as_ref() == value)
-            .count(),
-        _ => 0,
-    };
-    if advertised != 1 {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            format!("ACP {category:?} selector does not uniquely advertise `{value}`"),
-        ));
-    }
-    if select.current_value.0.as_ref() == value {
-        return Ok(None);
-    }
     Ok(Some(schema::SetSessionConfigOptionRequest::new(
         session_id.clone(),
         option.config_id.clone(),
-        schema::SessionConfigOptionValue::Id {
-            value: value.into(),
-        },
+        native,
     )))
+}
+
+fn invalid(message: impl Into<String>) -> TalosError {
+    TalosError::new(ErrorCode::InvalidRequest, message)
 }
 
 #[cfg(test)]

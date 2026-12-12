@@ -363,6 +363,37 @@ impl TalosService {
         self.session_for_client(actor, info).await
     }
 
+    pub async fn session_activity(
+        &self,
+        actor: &Actor,
+        params: talos_types::SessionActivityParams,
+    ) -> ServiceResult<talos_types::SessionActivityResponse> {
+        let session = self.access.load_session(actor, &params.session_id).await?;
+        self.sessions
+            .ensure_execution_supported(&session.id)
+            .await?;
+        self.sessions
+            .ensure_execution_product_binding(&session)
+            .await?;
+        let (_admission, environment) = self
+            .active_worker_environment(actor, Some(&session.execution_node_id))
+            .await?;
+        environment
+            .session_activity(
+                agent_protocol::WorkerEnvironmentContext {
+                    user_id: session.user_id,
+                    username: actor.username.clone(),
+                    workspace_id: Some(session.workspace_id),
+                },
+                talos_types::SessionActivityRequest {
+                    session_id: session.id,
+                    agent_id: session.agent_id,
+                    action: params.action,
+                },
+            )
+            .await
+    }
+
     pub async fn get_session_history(
         &self,
         actor: &Actor,

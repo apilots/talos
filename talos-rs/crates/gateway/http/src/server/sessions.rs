@@ -65,6 +65,23 @@ pub(super) async fn get_session_handler(
     Ok(api_success(session))
 }
 
+pub(super) async fn session_activity_handler(
+    State(state): State<Arc<HttpApiState>>,
+    actor: axum::extract::Extension<RequestIdentity>,
+    Path(session_id): Path<String>,
+    Json(action): Json<talos_types::SessionActivityAction>,
+) -> Result<JsonResponse<talos_types::SessionActivityResponse>, ApiError> {
+    let response = state
+        .gateway
+        .session_activity(
+            &shared_actor(&actor.0),
+            talos_types::SessionActivityParams { session_id, action },
+        )
+        .await
+        .map_err(ApiError::from_talos_error)?;
+    Ok(api_success(response))
+}
+
 pub(super) async fn get_session_history_handler(
     State(state): State<Arc<HttpApiState>>,
     actor: axum::extract::Extension<RequestIdentity>,

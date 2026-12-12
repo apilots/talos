@@ -343,6 +343,12 @@ pub trait Gateway: Send + Sync {
         request: SessionGetRequest,
     ) -> TalosResult<SessionGetResponse>;
 
+    async fn session_activity(
+        &self,
+        actor: &Actor,
+        request: talos_types::SessionActivityParams,
+    ) -> TalosResult<talos_types::SessionActivityResponse>;
+
     async fn get_session_history(
         &self,
         actor: &Actor,

@@ -1,5 +1,6 @@
 import type {
   ModelInfo,
+  ModelListResponse,
   ModelRef,
   ModelSelection,
   ReasoningEffort,
@@ -8,6 +9,24 @@ import type {
 import type { ReasoningLevel } from "@/shared/types/ui";
 
 export type SupportedAttachmentKind = "image" | "file";
+
+export interface AgentModelControls {
+  options: NonNullable<ModelListResponse["agentOptions"]>;
+  selection?: ModelSelection;
+  onChange: (selection: ModelSelection) => void;
+}
+
+export function agentModelSelection(catalog?: ModelListResponse, saved?: ModelSelection) {
+  const fallback = catalog?.defaultModelSelection;
+  if (!fallback) return saved?.agentOptions ? saved : undefined;
+  if (!fallback.agentOptions) return undefined;
+  return saved?.agentOptions && saved.modelRef.provider === fallback.modelRef.provider ? saved : fallback;
+}
+
+export function agentModelName({ options, selection }: Pick<AgentModelControls, "options" | "selection">) {
+  const id = selection?.modelRef.id;
+  return id ? options.find(option => option.category === "model")?.choices.find(choice => choice.value === id)?.name ?? id : undefined;
+}
 
 export interface ComposerModelOption {
   id: string;
@@ -20,9 +39,9 @@ export interface ComposerModelOption {
 }
 
 export function supportedAttachmentKinds(
-  model: ModelInfo | undefined,
+  input: ModelInfo["input"] | undefined,
 ): SupportedAttachmentKind[] {
-  return (model?.input ?? []).filter(
+  return (input ?? []).filter(
     (kind): kind is SupportedAttachmentKind => kind === "image" || kind === "file",
   );
 }

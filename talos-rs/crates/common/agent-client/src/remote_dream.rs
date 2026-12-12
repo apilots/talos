@@ -30,7 +30,7 @@ impl RemoteAgentClient {
                     .ok_or_else(transport_closed)?;
                 match frame.result.ok_or_else(invalid_response)? {
                     pb::form_dream_memory_response::Result::Formed(value) => {
-                        agent_protocol::dream_pb::decode_result(value)
+                        agent_protocol::dream_pb::decode_result(*value)
                     }
                     pb::form_dream_memory_response::Result::Failure(value) => {
                         Err(error_pb::decode_failure(value)?)

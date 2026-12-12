@@ -80,7 +80,7 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
             project_id: None,
             working_directory: None,
             environment: None,
-            model,
+            model: Some(model),
             model_selection,
             permission_mode: Default::default(),
         },

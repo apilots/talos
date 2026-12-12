@@ -24,6 +24,7 @@ impl RecordingProvider {
                     agent_protocol::AgentUserActionKind::SandboxApproval,
                 ],
                 context_compaction: false,
+                native_sessions: false,
             },
         }
     }

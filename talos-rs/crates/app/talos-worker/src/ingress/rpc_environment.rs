@@ -74,6 +74,15 @@ macro_rules! environment_rpc {
 #[tonic::async_trait]
 impl pb::worker_environment_rpc_server::WorkerEnvironmentRpc for AgentHarnessRpcAdapter {
     environment_rpc!(
+        session_activity,
+        SessionActivityRequest,
+        SessionActivityResponse,
+        session_activity_response,
+        Value,
+        decode_session_activity_params,
+        encode_session_activity_result
+    );
+    environment_rpc!(
         list_agent_providers,
         ListAgentProvidersRequest,
         ListAgentProvidersResponse,
@@ -544,8 +553,8 @@ impl pb::worker_environment_rpc_server::WorkerEnvironmentRpc for AgentHarnessRpc
         let request = request.into_inner();
         let result = async {
             let (lease, context, environment) = self.environment_context(request.auth, request.context)?;
-            request.params.ok_or_else(wire::invalid)?;
-            let operation = environment.list_models(context);
+            let params = request.params.ok_or_else(wire::invalid)?;
+            let operation = environment.list_models(context, params.agent_id);
             let value = tokio::select! { biased; _ = lease.ended() => return Err(unauthenticated()), value = operation => value? };
             wire::encode_catalog(value)
         }.await;

@@ -1,10 +1,48 @@
 use super::context::{guard_admission, guard_execution};
 use super::Harness;
-use crate::AgentProvider;
+use crate::{AgentProvider, AgentSession};
 use agent_protocol::*;
 use std::time::Duration;
 use talos_error::{ErrorCode, TalosError};
 impl<P: AgentProvider> AgentHarness for Harness<P> {
+    fn session_activity(
+        &self,
+        session: AgentSessionContext,
+        action: talos_types::SessionActivityAction,
+    ) -> AgentFuture<'_, AgentResult<talos_types::SessionActivityResponse>> {
+        Box::pin(async move {
+            let _permit = self.execution_permit().await?;
+            self.validate_agent_id(&session.agent_id)?;
+            let saved = self.saved_session(&session).await?.ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::ResourceNotFound,
+                    "No admitted Session for this Agent.",
+                )
+            })?;
+            let handle = self.session(saved, &self.inner.provider_control).await?;
+            handle.session.activity(action).await
+        })
+    }
+
+    fn model_catalog(
+        &self,
+        workspace: talos_config::EffectiveWorkspace,
+        session_id: Option<String>,
+    ) -> AgentFuture<'_, AgentResult<Option<talos_types::ModelListResponse>>> {
+        Box::pin(async move {
+            let _permit = self.execution_permit().await?;
+            if !self.inner.capabilities.native_sessions {
+                return Ok(None);
+            }
+            self.validate_enabled()?;
+            self.start_provider().await?;
+            self.inner
+                .provider
+                .model_catalog(&workspace, &self.inner.agent_id, session_id.as_deref())
+                .await
+        })
+    }
+
     fn form_dream_memory(
         &self,
         params: agent_protocol::DreamMemoryParams,
@@ -216,7 +254,15 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
             target.workspace = source.workspace.clone();
             self.inner
                 .execution_store
-                .fork_session_history(&source, &target, &params.at_turn_id)
+                .fork_session_history(&source, &target, &params.at_turn_id, async {
+                    if self.inner.capabilities.native_sessions {
+                        let cached = self
+                            .session(source.clone(), &self.inner.provider_control)
+                            .await?;
+                        cached.session.fork(&target, &params.at_turn_id).await?;
+                    }
+                    Ok(())
+                })
                 .await
         })
     }

@@ -35,6 +35,19 @@ impl<P> Harness<P>
 where
     P: AgentProvider,
 {
+    fn has_live_continuation(
+        &self,
+        session_id: &str,
+        pending: &talos_agent_api::AgentContinuationRef,
+    ) -> AgentResult<bool> {
+        self.inner
+            .sessions
+            .get(session_id)
+            .map_or(Ok(false), |cached| {
+                cached.session.has_live_continuation(pending)
+            })
+    }
+
     /// Admit one logical Turn and return its paused execution delivery.
     pub async fn start(&self, mut params: AgentRunParams) -> AgentResult<AgentRunExecution> {
         params.validate()?;
@@ -53,20 +66,20 @@ where
                 .map(|state| state.history_cursor)
                 .unwrap_or_default(),
         );
-        if params.intent == agent_protocol::AgentRunIntent::RespondUserAction {
-            self.validate_continuation_input_capabilities(
-                &params.input,
-                &params.context.session.session_id,
-            )?;
-        } else {
-            self.validate_fresh_input_capabilities(&params.input)?;
-        }
         let restored =
             super::recording::waiting_run_state(&self.inner.execution_store, &params).await?;
         let (checkpoint, continuation) = match restored {
             Some(state) => (Some(state.checkpoint), Some(state.continuation)),
             None => (None, None),
         };
+        if let Some(pending) = &continuation {
+            self.require_capability(
+                self.inner.capabilities.durable_continuation
+                    || self.has_live_continuation(&params.context.session.session_id, pending)?,
+                "durableContinuation",
+            )?;
+        }
+        self.validate_content_capabilities(&params.input)?;
         let identity = params.context.identity();
         let control = Arc::new(ActiveRunControl::new(identity.clone()));
         self.reserve(&identity, control.clone())?;
@@ -176,12 +189,12 @@ where
                     agent_protocol::AgentExecutionSettlement::WaitingForInput { .. },
                 )) = self.inner.execution_store.settlement(&identity).await?
                 {
-                    if self.inner.sessions.contains_key(&identity.session_id) {
-                        let continuation = self
-                            .inner
-                            .execution_store
-                            .waiting_continuation(&session, &identity, event.sequence)
-                            .await?;
+                    let continuation = self
+                        .inner
+                        .execution_store
+                        .waiting_continuation(&session, &identity, event.sequence)
+                        .await?;
+                    if self.has_live_continuation(&identity.session_id, &continuation)? {
                         self.run_session_operation(
                             session.clone(),
                             super::SessionOperationKind::CancelWaiting(continuation),

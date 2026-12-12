@@ -35,13 +35,13 @@ import { useSelectedComputerId, useEnvironmentKey, useProductScope } from "@/fea
 import { normalizeProjects } from "@/shared/store/ui-slice";
 import type { ProjectView } from "@/shared/types/ui";
 
-export function useModelsQuery(nodeId?: string) {
+export function useModelsQuery(nodeId?: string, agentId?: string) {
   const selected = useSelectedComputerId();
   const scope = useProductScope();
   const target = nodeId ?? selected;
   return useQuery({
-    queryKey: chatKeys.models(JSON.stringify([scope, target])),
-    queryFn: () => listModels(target),
+    queryKey: chatKeys.models(JSON.stringify(agentId ? [scope, target, agentId] : [scope, target])),
+    queryFn: () => listModels(target, agentId),
     enabled: Boolean(target),
     staleTime: 60_000,
   });
@@ -188,7 +188,8 @@ export function useUpdateSessionModelMutation(sessionId: string) {
           const failedSelectionIsCurrent =
             currentSelection?.modelRef.provider === modelSelection.modelRef.provider &&
             currentSelection.modelRef.id === modelSelection.modelRef.id &&
-            currentSelection.reasoningEffort === modelSelection.reasoningEffort;
+            currentSelection.reasoningEffort === modelSelection.reasoningEffort &&
+            JSON.stringify(currentSelection.agentOptions) === JSON.stringify(modelSelection.agentOptions);
           return failedSelectionIsCurrent ? context.previousSession : current;
         });
       }

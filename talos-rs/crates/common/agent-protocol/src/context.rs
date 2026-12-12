@@ -36,12 +36,22 @@ pub struct AgentContext {
     pub project_id: Option<String>,
     pub working_directory: Option<PathBuf>,
     pub environment: Option<TalosSessionEnvironment>,
-    pub model: ModelInfo,
+    /// Only configured LLMs have Talos-owned context and pricing metadata.
+    pub model: Option<ModelInfo>,
     pub model_selection: ModelSelection,
     pub permission_mode: UserPermissionMode,
 }
 
 impl AgentContext {
+    pub fn configured_model(&self) -> talos_error::TalosResult<&ModelInfo> {
+        self.model.as_ref().ok_or_else(|| {
+            talos_error::TalosError::new(
+                talos_error::ErrorCode::ProviderUnavailable,
+                "A configured language model is required",
+            )
+        })
+    }
+
     /// Derive the single canonical Turn identity from the nested Context.
     pub fn identity(&self) -> AgentTurnRef {
         AgentTurnRef::new(&self.session.session_id, &self.turn_id)

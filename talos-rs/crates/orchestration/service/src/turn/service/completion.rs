@@ -7,7 +7,7 @@ pub(super) struct ProfileTurnContext {
     execution_node_id: String,
     user_id: String,
     request_id: String,
-    model_ref: ModelRef,
+    model_ref: Option<ModelRef>,
     timezone: String,
 }
 
@@ -25,9 +25,8 @@ impl TurnService {
                 .conf
                 .model_selection
                 .as_ref()
-                .expect("loaded Session must have a model selection")
-                .model_ref
-                .clone(),
+                .map(|selection| selection.model_ref.clone())
+                .filter(|model| !model.id.is_empty()),
             timezone: self.base_config.agent.kernel.timezone.clone(),
         }
     }
@@ -281,11 +280,18 @@ impl TurnService {
                         fact.cursor.session_id, fact.cursor.generation, fact.cursor.offset
                     ),
                 );
-                context.model_ref = fact.execution_model.ok_or_else(|| {
-                    TalosError::internal(
+                if fact.execution_model.is_none()
+                    && session
+                        .conf
+                        .model_selection
+                        .as_ref()
+                        .is_some_and(|selection| selection.agent_options.is_none())
+                {
+                    return Err(TalosError::internal(
                         "Worker normal Turn is missing its admitted model selection.",
-                    )
-                })?;
+                    ));
+                }
+                context.model_ref = fact.execution_model;
                 let profile_result = Self::record_profile_turn_usage(
                     self.profile_store.as_ref(),
                     &context,
@@ -438,6 +444,11 @@ impl TurnService {
         event: &talos_agent_api::AgentEvent,
         metrics: &AgentRunMetrics,
     ) -> TalosResult<()> {
+        // A Provider can manage its own model without reporting its identity.
+        // Keep Session metrics, but never attribute them to a guessed model.
+        let Some(model_ref) = &context.model_ref else {
+            return Ok(());
+        };
         let stop_reason = match &event.payload {
             CanonicalAgentEventPayload::WaitingForInput(_) => {
                 talos_types::talos::StopReason::WaitingUserAction
@@ -474,7 +485,7 @@ impl TurnService {
                 session_id: event.identity.session_id.clone(),
                 turn_id: event.identity.turn_id.clone(),
                 request_id: context.request_id.clone(),
-                model_ref: context.model_ref.clone(),
+                model_ref: model_ref.clone(),
                 usage: metrics.usage.clone(),
                 usage_available: metrics.usage.is_available(),
                 stop_reason,

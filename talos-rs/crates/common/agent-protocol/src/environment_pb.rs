@@ -10,7 +10,10 @@ pub use crate::environment_docs_pb::*;
 pub use crate::environment_memory_pb::*;
 pub use crate::environment_plugin_changes_pb::*;
 pub use crate::environment_plugins_pb::*;
+#[path = "environment_session_pb.rs"]
+mod session;
 pub use crate::environment_skills_pb::*;
+pub use session::*;
 #[path = "environment_worktree_pb.rs"]
 mod worktree;
 use crate::{harness_pb, WorkerEnvironmentContext};
@@ -79,6 +82,33 @@ pub fn decode_workspace(value: pb::WorkspaceInfo) -> TalosResult<WorkspaceInfoRe
 }
 pub fn encode_catalog(value: ModelListResponse) -> TalosResult<pb::ModelCatalog> {
     Ok(pb::ModelCatalog {
+        agent_input: value
+            .agent_input
+            .into_iter()
+            .map(harness_pb::encode_input_kind)
+            .collect(),
+        agent_options: value
+            .agent_options
+            .into_iter()
+            .map(|option| pb::AgentConfigOption {
+                id: option.id,
+                name: option.name,
+                category: option.category,
+                description: option.description,
+                current: Some(harness_pb::encode_config_value(option.current)),
+                choices: option
+                    .choices
+                    .into_iter()
+                    .map(|choice| pb::AgentConfigChoice {
+                        name: choice.name,
+                        value: choice.value,
+                        description: choice.description,
+                        group: choice.group,
+                        group_id: choice.group_id,
+                    })
+                    .collect(),
+            })
+            .collect(),
         models: value
             .models
             .into_iter()
@@ -91,6 +121,35 @@ pub fn encode_catalog(value: ModelListResponse) -> TalosResult<pb::ModelCatalog>
 }
 pub fn decode_catalog(value: pb::ModelCatalog) -> TalosResult<ModelListResponse> {
     Ok(ModelListResponse {
+        agent_input: value
+            .agent_input
+            .into_iter()
+            .map(harness_pb::decode_input_kind)
+            .collect::<TalosResult<_>>()?,
+        agent_options: value
+            .agent_options
+            .into_iter()
+            .map(|option| {
+                Ok(AgentConfigOption {
+                    id: option.id,
+                    name: option.name,
+                    category: option.category,
+                    description: option.description,
+                    current: harness_pb::decode_config_value(option.current.ok_or_else(invalid)?)?,
+                    choices: option
+                        .choices
+                        .into_iter()
+                        .map(|choice| AgentConfigChoice {
+                            name: choice.name,
+                            value: choice.value,
+                            description: choice.description,
+                            group: choice.group,
+                            group_id: choice.group_id,
+                        })
+                        .collect(),
+                })
+            })
+            .collect::<TalosResult<_>>()?,
         models: value
             .models
             .into_iter()

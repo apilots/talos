@@ -52,9 +52,9 @@ impl AgentHarnessRpcAdapter {
                 result = harness.form_dream_memory(params) => result,
             };
             let result = match result {
-                Ok(result) => pb::form_dream_memory_response::Result::Formed(
+                Ok(result) => pb::form_dream_memory_response::Result::Formed(Box::new(
                     agent_protocol::dream_pb::encode_result(result),
-                ),
+                )),
                 Err(error) => pb::form_dream_memory_response::Result::Failure(failure(&error)),
             };
             let _ = lease

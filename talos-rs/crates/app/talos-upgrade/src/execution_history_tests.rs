@@ -181,10 +181,10 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
             project_id: None,
             working_directory: None,
             environment: None,
-            model: talos_types::ModelInfo::from_provider_model(
+            model: Some(talos_types::ModelInfo::from_provider_model(
                 "test",
                 serde_json::from_value(serde_json::json!({"id":"model"})).unwrap(),
-            ),
+            )),
             model_selection: talos_types::ModelSelection::without_reasoning(
                 talos_types::ModelRef {
                     provider: "test".into(),
@@ -285,6 +285,8 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
             "continuation".into(),
             serde_json::to_value(continuation).unwrap(),
         );
+        // Keep legacy key order distinct even when the ACP SDK enables serde_json/preserve_order.
+        legacy.sort_all_objects();
         sqlx::query("INSERT INTO worker_admissions(session_id,generation,turn_id,input_id,request_json,first_offset,last_offset) VALUES ('session',0,'turn',?,?,?,?)")
             .bind(input_id).bind(legacy.to_string()).bind(offset).bind(offset).execute(&pool).await.unwrap();
     }

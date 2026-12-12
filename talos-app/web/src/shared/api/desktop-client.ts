@@ -125,6 +125,7 @@ export function createDesktopTalosClient(
         client.clearSession(request),
       fork: (request: Parameters<TalosWebClient["sessions"]["fork"]>[0]) =>
         client.forkSession(request),
+      activity: request => client.sessionActivity(request),
       activeTurn: (request: Parameters<TalosWebClient["sessions"]["activeTurn"]>[0]) =>
         client.getActiveTurn(request),
       history: (

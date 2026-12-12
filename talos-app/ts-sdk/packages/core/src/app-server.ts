@@ -404,6 +404,10 @@ export class AppServerClient {
     return this.getActiveTurn({ sessionId });
   }
 
+  sessionActivity(params: AppProtocol.SessionActivityParams): Promise<AppProtocol.SessionActivityResponse> {
+    return this.transport.request("session/activity", params);
+  }
+
   getSessionHistory(params: AppProtocol.SessionHistoryRequest): Promise<SessionHistoryResponse> {
     return this.transport.request<SessionHistoryResponse>("session/history", params);
   }

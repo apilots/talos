@@ -33,6 +33,17 @@ macro_rules! plugin_environment_method {
     };
 }
 impl WorkerEnvironment for Manager {
+    fn session_activity(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: SessionActivityRequest,
+    ) -> AgentFuture<'_, TalosResult<SessionActivityResponse>> {
+        Box::pin(async move {
+            actor(&context)?;
+            self.agents()?.session_activity(context, params).await
+        })
+    }
+
     fn list_agent_providers(
         &self,
         context: WorkerEnvironmentContext,
@@ -419,11 +430,19 @@ impl WorkerEnvironment for Manager {
     fn list_models(
         &self,
         context: WorkerEnvironmentContext,
+        agent_id: Option<String>,
     ) -> AgentFuture<'_, TalosResult<ModelListResponse>> {
         Box::pin(async move {
             actor(&context)?;
+            if let (Some(id), Some(agents)) = (agent_id, &self.definitions) {
+                if let Some(catalog) = agents.model_catalog(&context, &id).await? {
+                    return Ok(catalog);
+                }
+            }
             let config = self.snapshot();
             Ok(ModelListResponse {
+                agent_input: Vec::new(),
+                agent_options: Vec::new(),
                 models: resolve_model_catalog(&config.llm),
                 default_model_selection: resolve_default_model_selection(&config.llm)?,
             })

@@ -311,10 +311,16 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
             .unwrap(),
         providers
     );
-    let catalog = environment.list_models(context.clone()).await.unwrap();
-    assert_eq!(direct.list_models(context.clone()).await.unwrap(), catalog);
+    let catalog = environment
+        .list_models(context.clone(), None)
+        .await
+        .unwrap();
     assert_eq!(
-        outbound.list_models(context.clone()).await.unwrap(),
+        direct.list_models(context.clone(), None).await.unwrap(),
+        catalog
+    );
+    assert_eq!(
+        outbound.list_models(context.clone(), None).await.unwrap(),
         catalog
     );
     let created = outbound

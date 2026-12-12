@@ -88,7 +88,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
     if (isTaloSession || agentRef) return;
     if (session?.nodeId) selectComputer(scope, session.nodeId);
   }, [isTaloSession, session?.nodeId, sessionId, scope, selectComputer, agentRef]);
-  const { data: modelCatalog } = useModelsQuery(nodeId);
+  const { data: modelCatalog } = useModelsQuery(agentRef?.nodeId ?? nodeId ?? "", agentRef?.agentId ?? session?.agentId ?? undefined);
   const computerOffline = computer?.status !== "disabled" &&
     (computerError ? isServiceUnavailable(computerError) : computer?.available === false);
   const stageOfflineAttachments = Boolean(!canSend && isDesktopRuntime() && session?.sessionKind === "standard" &&

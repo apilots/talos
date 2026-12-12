@@ -1,8 +1,7 @@
 # Third-party Agent Providers through ACP
 
-Status: in progress. The execution foundation and shared SDK-backed execution
-passed isolated acceptance. Vendor assembly, optional builds and management
-integration are under verification. See the local implementation plan for evidence.
+Status: implemented for isolated acceptance. SDK simulation and real adapter
+compatibility are separate gates. Deployment requires a V2-capable adapter.
 
 ## Outcome and deployment
 
@@ -70,7 +69,7 @@ Composition may construct a local Worker through its supported construction API.
 ```text
 talos-rs/crates/
   common/
-    agent-api/                 # canonical product DTOs and events
+    agent-api/                 # canonical Agent messages and events
     agent-protocol/            # existing shared Worker ports and execution contracts
     agent-pb/                  # generated wire types
     agent-client/              # shared transport/proxies; no concrete Harness owner
@@ -108,8 +107,9 @@ existing Worker-owned execution storage, not a second journal implementation.
 Shared means used across business boundaries, not merely used by several files:
 Provider internals stay within the Agent domain.
 
-Public DTOs remain in `talos-agent-api`; reuse `agent-protocol` for shared execution
-ports and context. Neither imports Worker, Service, Harness or vendor implementations.
+Canonical Agent events and messages live in `talos-agent-api`. Product DTOs live in
+`talos-types`. Shared execution ports and context live in `agent-protocol`. None of
+them import Worker, Service, Harness or vendor implementations.
 Use existing canonical definitions rather than copying/redeclaring types. Pure
 shared reducers and resource contracts belong with those shared contracts. An RPC
 adapter with concrete Harness/Worker dependencies belongs on the Worker side, not
@@ -142,7 +142,10 @@ agent/provider-acp/src/
   input.rs                # trusted context and rich input mapping
   output.rs               # standard events, outcomes and updates
   interaction.rs          # permissions and user input mapping
-  resources.rs            # authorized file/terminal resources
+  binding.rs              # private native binding and precise fork anchors
+  native.rs               # explicit replay and fork
+  work.rs                 # task and terminal snapshots, targeted cancellation
+  account.rs              # declared authentication and quota facts
 agent/provider-{codex,antigravity,pi}/src/lib.rs
                           # construction and actual vendor differences
 ```
@@ -158,11 +161,13 @@ impl AcpProvider {
 }
 impl AgentProvider for AcpProvider {
     type Session = AcpSession;
-    // existing capabilities, session, form_dream_memory, shutdown;
-    // start owns resources shared by its Sessions under Harness task control
+    // start and shutdown own the shared connection under Harness task control.
+    // model_catalog discovers options without a prompt. session binds a handle.
 }
 impl AgentSession for AcpSession {
-    // existing turn, compact, clear, close; cancel_waiting revokes live pending work
+    // turn consumes the admitted input. has_live_continuation checks the exact action.
+    // cancel_waiting revokes live work. activity reads or cancels scoped work.
+    // fork requires an exact anchor. clear and close release native state.
 }
 // each vendor library: configure and return the same implementation
 pub fn create(params: AcpProviderParams) -> AgentResult<AcpProvider>;
@@ -223,8 +228,8 @@ preserve applied migration checksums, existing metadata and historical definitio
 
 ## SDK, lifecycle and persistence
 
-Use the maintained Rust SDK's V2 API; pin SDK/schema/features together during
-implementation. Protocol negotiation, compatibility, framing and process
+Use the V2 API of `agent-client-protocol` 5.9.0 with the locked schema
+1.25.0. The SDK marks this API as preview (`unstable_protocol_v2`). Protocol negotiation, compatibility, framing and process
 communication belong to the SDK, not to Talos version branches or fallback code.
 Map SDK failures through existing typed errors; do not infer support from version
 strings. Model discovery must not silently send a prompt or start a conversation.
@@ -236,10 +241,10 @@ maps their output. Required admission persistence precedes execution startup.
 Keep the admission/events/settlement contract intact.
 
 A waiting invocation releases its finished event stream while retaining only
-Provider-private interaction state. A live typed reply does not require recovery
-after losing its Session handle. The durable-continuation capability gates that
-recovery boundary. Cancelling waiting input first revokes live Provider work,
-then commits the canonical cancellation through Harness.
+Provider-private interaction state. An inspection handle alone cannot resume an approval.
+The Provider must still hold the matching responder or support durable continuation.
+An expired reply releases the foreground. After a restart, the user can interrupt a
+lost approval through the journal. If a live responder exists, cancel it first.
 
 An Agent definition is a persistent route, not a permanently running process.
 Provider owns process/connection lifetime under existing task controls and may
@@ -260,22 +265,44 @@ Talos IDs or a replacement history store. Failed resume is explicit, never an
 unannounced new Session. Native history is an explicit capability; importing it
 must not fabricate canonical Talos provenance.
 
+## Product contracts
+
+- `agentProvider/list` and `GET /v1/computers/:node_id/agent-providers` expose
+  Providers compiled into the selected Worker. This check does not run executables
+  or certify installation, negotiation, account status or model availability.
+- `model/list` scopes discovery to a Computer and Agent, optionally a Session.
+  A live native option set takes precedence over SDK discovery. The client uses
+  the same selector for typed choices and switches. `ModelSelection.agentOptions`
+  retains opaque IDs and typed values. An empty map requests native defaults.
+  No synthetic LLM entry is required. `agentInput` declares supported attachments
+  independently. Native Sessions use their advertised settings for permissions.
+- `session/activity` and `POST /v1/sessions/:session_id/activity` use the existing
+  authorized Session route. The action is one of `backgroundWork`, `cancelWork`
+  (kind and exact ID), `nativeHistory` or `accountStatus`. The caller cannot
+  supply an arbitrary native Session ID. The UI reads private history and account
+  facts on demand. Activity previews are bounded and do not replace the journal.
+- Personal Agents retain one fixed Session without a project binding. Fork applies
+  to eligible ordinary Sessions only. It needs the native capability and a verified
+  end-of-Turn cursor. Explicit replay requires an idle Session and does not import
+  messages into canonical history. Private bindings under `$TALOS_HOME/data/acp`
+  contain native coordinates, cwd and anchors. No credentials or transcripts.
+
 ## Capability coverage
 
 Map every existing upper-level operation through its owning API. Extend a shared
 contract only for a concrete missing business operation with a real caller. Reuse
 domain types; no independent native RPC suite or JSON-encoded model selectors.
 
-| Area | Required mapping |
+| Area | Mapping and limits |
 | --- | --- |
 | Models/configuration | One client interaction; normalize discovered options, selected model and applied values in Provider |
 | Sessions | Create, resume, close, clear and native Fork where supported |
 | History/artifacts | Canonical history, explicit native history, authorized resources and shared Library |
-| Input/output | Rich input, ordered output and authoritative replacement updates |
-| Interactions | Approval/form choices, interaction identity, reply and cancellation |
-| Work/terminals | Background status/output/lifetime and precise item cancellation where supported |
-| Usage/account | Actual reported facts and provenance; unknown differs from unsupported |
-| Auxiliary operations | Compaction, title generation, Dream/Memory and other Kernel-facing operations individually |
+| Input/output | Negotiated file, image and audio input. Ordered chunks, replacements, diffs, embedded text and resource references. No video input or binary output import |
+| Interactions | Native option IDs and single-field text, choice or boolean forms. Unsupported constraints and multi-field forms are rejected |
+| Work/terminals | Observe tools, terminals and child Sessions. Cancel only an advertised, active item. No general host shell API |
+| Usage/account | Reported token usage, authentication and quota meters. Omit private identity, raw diagnostics and inferred subscription information |
+| Auxiliary operations | No explicit compaction, Kernel skill selection or Dream formation through ACP. Reuse Workspace Memory reads. Worker assembly reserves built-in title generation and automatic Memory reflection for Kernel to avoid sending external transcripts to another LLM |
 
 For each Provider, record supported, explicitly unsupported and unverified
 separately. Unsupported operations return the existing typed result, never Kernel
@@ -303,5 +330,6 @@ behavior. Do not duplicate SDK wire-parser or compatibility tests.
 
 Validate personal-computer builds with one vendor and all vendors, and cloud
 products without ACP. Verify actual dependency graphs and builds, not tests of
-feature names. Vendor acceptance later uses pre-authenticated commands and minimal
-low-cost requests, separate from simulated evidence. Vendor execution is deferred until the mocked-process integration gate passes.
+feature names. After the simulation gate, probe adapters in an isolated home without a
+prompt. Report negotiated capabilities separately from authenticated Turn tests.
+Use minimal low-cost prompts only for authorized, pre-authenticated acceptance.

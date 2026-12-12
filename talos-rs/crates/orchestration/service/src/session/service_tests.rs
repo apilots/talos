@@ -365,10 +365,10 @@ async fn agent_context_is_built_once_from_session_authorities() {
         project_id: Some("project-1".to_string()),
         working_directory: Some(std::path::PathBuf::from("/tmp/project")),
         environment: session.environment.clone(),
-        model: talos_types::ModelInfo::from_provider_model(
+        model: Some(talos_types::ModelInfo::from_provider_model(
             "anthropic".to_string(),
             provider_model("global-model"),
-        ),
+        )),
         model_selection,
         permission_mode: UserPermissionMode::FullAccess,
     };

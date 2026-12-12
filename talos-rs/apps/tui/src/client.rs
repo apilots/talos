@@ -294,7 +294,7 @@ impl<C: SdkRequestSource> GatewayClient for C {
     }
     async fn list_models(&self) -> TalosResult<ModelListResponse> {
         let mut client = self.request().await;
-        SdkGatewayClient::list_models(client.client(), ModelListRequest { node_id: None }).await
+        SdkGatewayClient::list_models(client.client(), ModelListRequest::default()).await
     }
 
     async fn read_auth_session(&self) -> TalosResult<AuthSessionReadResponse> {

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use agent_client_protocol::v2::{schema, ActiveSession, Responder};
+use agent_client_protocol::v2::{schema, ActiveSession};
 use agent_client_protocol::{Agent, Error};
 use agent_protocol::TurnFileScope;
 use talos_agent::{
@@ -18,6 +18,7 @@ use tokio::sync::{oneshot, Mutex};
 
 use crate::binding::Binding;
 use crate::connection::{Handle, Incoming, NativeSession};
+use crate::interaction::Interaction;
 use crate::output::TurnOutput;
 use crate::{binding, configuration, input, interaction, ProviderInner};
 
@@ -35,19 +36,19 @@ struct LiveSession {
     binding: Binding,
     native: NativeSession,
     foreground: Option<Foreground>,
-    permission: Option<Permission>,
+    pending: Option<PendingInteraction>,
 }
 
-struct Permission {
+struct PendingInteraction {
     action_id: String,
-    request: schema::RequestPermissionRequest,
-    responder: Responder<schema::RequestPermissionResponse>,
+    interaction: Interaction,
 }
 
 /// SDK submission identity and the last observed foreground activity.
 /// Acceptance, user echoes and completion can arrive in either order.
 struct Foreground {
     output: TurnOutput,
+    boundary: crate::native::TurnBoundary,
     submission: Option<Submission>,
     latest_message: Option<String>,
     active: bool,
@@ -75,6 +76,83 @@ impl Drop for CancelOnDrop {
     }
 }
 
+impl LiveSession {
+    async fn resume_interaction(
+        &mut self,
+        turn: &SessionTurnParams,
+        cwd: &std::path::Path,
+        session_control: &AgentOperationControl,
+    ) -> AgentResult<()> {
+        if turn.control.cancellation().is_requested()
+            || session_control.cancellation().is_requested()
+        {
+            return Err(crate::cancelled());
+        }
+        self.binding.require_cwd(cwd)?;
+        let foreground = self.foreground.as_mut().ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::ResourceExpired,
+                "ACP foreground continuation is no longer live",
+            )
+        })?;
+        foreground.output.rebind(turn).await?;
+        let pending = self.pending.as_ref().expect("validated interaction");
+        if pending.interaction.cancelled() {
+            return Err(TalosError::new(
+                ErrorCode::ResourceExpired,
+                "ACP Agent cancelled the pending interaction",
+            ));
+        }
+        let response = pending
+            .interaction
+            .response(&pending.action_id, &turn.initial_input)?;
+        self.pending
+            .take()
+            .expect("validated interaction")
+            .interaction
+            .respond(response)
+            .map_err(crate::sdk_error)
+    }
+
+    async fn cancel_foreground(&mut self, control: &AgentOperationControl) -> AgentResult<()> {
+        // Cancel only this native Session's foreground work. The exact interaction
+        // belongs to that work; closing the Session would also discard resources
+        // that must remain usable by the next Turn.
+        let cancelled = self.native.session.cancel_active_work();
+        if let Some(mut foreground) = self.foreground.take() {
+            if let Some(submission) = foreground.submission.take() {
+                if let Some(delivery) = submission.delivery {
+                    delivery.reject(crate::cancelled());
+                }
+            }
+        }
+        if let Some(pending) = self.pending.take() {
+            pending.interaction.cancel().map_err(crate::sdk_error)?;
+        }
+        cancelled.map_err(crate::sdk_error)?;
+        let cancellation = control.cancellation();
+        // Waiting ended the old event pipeline. Harness owns its canonical
+        // cancellation settlement; consume native cleanup updates without writing
+        // them through that closed sink, until the Agent confirms idle.
+        loop {
+            tokio::select! {
+                incoming = self.native.incoming.recv() => {
+                    match incoming.ok_or_else(crate::connection::disconnected)? {
+                        Incoming::Update(update) if matches!(*update, schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(_))) => return Ok(()),
+                        Incoming::Interaction(interaction) => interaction.cancel().map_err(crate::sdk_error)?,
+                        Incoming::Update(_) => {}
+                    }
+                }
+                _ = cancellation.requested() => return Err(crate::cancelled()),
+            }
+        }
+    }
+}
+
+fn busy() -> TalosError {
+    TalosError::new(ErrorCode::Conflict, "Native Session is busy")
+}
+
 impl AcpSession {
     pub(crate) fn new(
         context: AgentSessionContext,
@@ -91,6 +169,33 @@ impl AcpSession {
             binding_file,
             live: Mutex::new(None),
         }
+    }
+
+    /// Native replay requires an exclusive attachment. Never detach a live
+    /// foreground, approval, or Session with background work.
+    async fn detach_for_replay(
+        &self,
+    ) -> AgentResult<tokio::sync::MutexGuard<'_, Option<LiveSession>>> {
+        let mut state = self.live.try_lock().map_err(|_| busy())?;
+        if let Some(live) = state.as_ref() {
+            if live.foreground.is_some()
+                || self
+                    .connection
+                    .work(&live.binding.session_id)
+                    .is_some_and(|work| work.lock().unwrap().has_active())
+            {
+                return Err(busy());
+            }
+            let session = live.native.session.clone();
+            session
+                .close()
+                .block_task()
+                .await
+                .map_err(crate::sdk_error)?;
+            self.connection.remove(session.session_id());
+            state.take();
+        }
+        Ok(state)
     }
 
     async fn ensure_native(&self, turn: &SessionTurnParams) -> AgentResult<LiveSession> {
@@ -113,10 +218,8 @@ impl AcpSession {
             Some(binding) => self.connection.resume(&binding.session_id, &cwd).await?,
             None => self.connection.create(&cwd).await?,
         };
-        let binding = prior.unwrap_or_else(|| Binding {
-            cwd,
-            session_id: native.session.session_id().to_string(),
-        });
+        let binding =
+            prior.unwrap_or_else(|| Binding::new(cwd, native.session.session_id().to_string()));
         if let Err(error) = binding.save(&self.binding_file) {
             let _ = native.session.close().block_task().await;
             self.connection.remove(native.session.session_id());
@@ -126,11 +229,22 @@ impl AcpSession {
             binding,
             native,
             foreground: None,
-            permission: None,
+            pending: None,
         })
     }
 
     async fn configure(&self, native: &NativeSession, turn: &SessionTurnParams) -> AgentResult<()> {
+        let selection = &turn.context.model_selection;
+        let values = selection
+            .agent_options
+            .as_ref()
+            .filter(|_| selection.model_ref.provider == self.provider.provider_id)
+            .ok_or_else(|| {
+                TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "Model selection belongs to another Provider",
+                )
+            })?;
         let options = native.config_options.lock().unwrap().clone();
         let model = configuration::model_request(
             native.session.session_id(),
@@ -140,14 +254,16 @@ impl AcpSession {
         if let Some(request) = model {
             set_option(native, request).await?;
         }
-        let options = native.config_options.lock().unwrap().clone();
-        let reasoning = configuration::reasoning_request(
-            native.session.session_id(),
-            &options,
-            &turn.context.model_selection,
-        )?;
-        if let Some(request) = reasoning {
-            set_option(native, request).await?;
+        for (key, value) in values {
+            let request = configuration::option_request(
+                native.session.session_id(),
+                &native.config_options.lock().unwrap(),
+                key,
+                value,
+            )?;
+            if let Some(request) = request {
+                set_option(native, request).await?;
+            }
         }
         Ok(())
     }
@@ -164,6 +280,20 @@ impl AcpSession {
         let mut input_open = true;
         loop {
             if let Some(result) = foreground.completed() {
+                if self
+                    .connection
+                    .initialize
+                    .capabilities
+                    .session
+                    .as_ref()
+                    .is_some_and(|cap| cap.fork.is_some())
+                {
+                    foreground.boundary.record(
+                        &mut live.binding,
+                        &self.binding_file,
+                        &turn.context.turn_id,
+                    )?;
+                }
                 return Ok(result);
             }
             let accept_input = input_open && foreground.submission.is_none();
@@ -202,7 +332,7 @@ impl AcpSession {
                 delivery = turn.input.receive(), if accept_input => {
                     if let Some(delivery) = delivery {
                         let scope = file_scope(turn);
-                        match input::prompt(delivery.input(), self.provider.attachment_reader.as_deref(), &scope, &self.prompt_capabilities()).await {
+                        match input::prompt(delivery.input(), self.provider.attachment_reader.as_deref(), &scope, &self.connection.prompt_capabilities()).await {
                             Ok(prompt) => {
                                 foreground.completion = None;
                                 foreground.submission = Some(Submission {
@@ -237,6 +367,8 @@ impl AcpSession {
     ) -> AgentResult<Option<SessionTurnResult>> {
         match incoming {
             Incoming::Update(update) => {
+                let update = *update;
+                foreground.boundary.observe(&update);
                 let echoed = match &update {
                     schema::SessionUpdate::UserMessage(message) => {
                         Some(message.message_id.to_string())
@@ -268,36 +400,53 @@ impl AcpSession {
                     foreground.completion = Some(result);
                 }
             }
-            Incoming::Permission { request, responder } => {
-                if responder.cancellation().is_cancelled() {
-                    responder
-                        .respond(interaction::response_outcome(
-                            talos_types::ExternalPermissionResponse::Cancelled,
-                        ))
-                        .map_err(crate::sdk_error)?;
+            Incoming::Interaction(interaction) => {
+                let interaction = *interaction;
+                if interaction.cancelled() {
+                    interaction.cancel().map_err(crate::sdk_error)?;
                     return Ok(None);
                 }
-                if let Some(schema::RequestPermissionSubject::ToolCall(subject)) = &request.subject
-                {
-                    foreground
-                        .output
-                        .update(schema::SessionUpdate::ToolCallUpdate(
-                            subject.tool_call.clone(),
-                        ))
-                        .await?;
-                }
-                let action_id = format!("acp:{}:{}", turn.context.turn_id, responder.id());
-                let params = interaction::request_params(&request);
-                let call_id = match params.subject.as_deref() {
-                    Some(talos_types::ExternalPermissionSubject::ToolCall { call_id, .. }) => {
-                        call_id.clone()
+                let (id, call_id, params, update) = match &interaction {
+                    Interaction::Permission { request, responder } => {
+                        let (call_id, update) = match &request.subject {
+                            Some(schema::RequestPermissionSubject::ToolCall(subject)) => (
+                                Some(subject.tool_call.tool_call_id.to_string()),
+                                Some(schema::SessionUpdate::ToolCallUpdate(
+                                    subject.tool_call.clone(),
+                                )),
+                            ),
+                            _ => (None, None),
+                        };
+                        (
+                            responder.id(),
+                            call_id,
+                            UserActionParams::ExternalPermission(interaction::request_params(
+                                request,
+                            )),
+                            update,
+                        )
                     }
-                    _ => action_id.clone(),
+                    Interaction::Form {
+                        question,
+                        call_id,
+                        responder,
+                        ..
+                    } => (
+                        responder.id(),
+                        call_id.clone(),
+                        UserActionParams::Question(question.clone()),
+                        None,
+                    ),
                 };
-                live.permission = Some(Permission {
+                if let Some(update) = update {
+                    foreground.boundary.observe(&update);
+                    foreground.output.update(update).await?;
+                }
+                let action_id = format!("acp:{}:{}", turn.context.turn_id, id);
+                let call_id = call_id.unwrap_or_else(|| action_id.clone());
+                live.pending = Some(PendingInteraction {
                     action_id: action_id.clone(),
-                    request,
-                    responder,
+                    interaction,
                 });
                 return Ok(Some(SessionTurnResult::WaitingForInput {
                     pending: Box::new(AgentPendingInput::UserAction {
@@ -306,7 +455,7 @@ impl AcpSession {
                             call_id,
                             item_id: None,
                             state: UserActionState::Pending,
-                            params: UserActionParams::ExternalPermission(params),
+                            params,
                         },
                     }),
                     continuation: AgentContinuationRef {
@@ -317,19 +466,76 @@ impl AcpSession {
         }
         Ok(None)
     }
-
-    fn prompt_capabilities(&self) -> schema::PromptCapabilities {
-        self.connection
-            .initialize
-            .capabilities
-            .session
-            .as_ref()
-            .and_then(|session| session.prompt.clone())
-            .unwrap_or_default()
-    }
 }
 
 impl AgentSession for AcpSession {
+    fn has_live_continuation(&self, continuation: &AgentContinuationRef) -> AgentResult<bool> {
+        let state = self.live.try_lock().map_err(|_| busy())?;
+        Ok(state
+            .as_ref()
+            .and_then(|live| live.pending.as_ref())
+            .is_some_and(|pending| pending.action_id == continuation.opaque_id))
+    }
+
+    async fn activity(
+        &self,
+        action: talos_types::SessionActivityAction,
+    ) -> AgentResult<talos_types::SessionActivityResponse> {
+        use talos_types::{SessionActivityAction as Action, SessionActivityResponse as Response};
+        if action == Action::AccountStatus {
+            return Ok(Response::AccountStatus {
+                status: crate::account::status(&self.connection).await?,
+            });
+        }
+        if action == Action::NativeHistory {
+            let _exclusive = self.detach_for_replay().await?;
+            return Ok(Response::NativeHistory {
+                messages: crate::native::history(&self.connection, &self.binding_file).await?,
+            });
+        }
+        let binding = Binding::load(&self.binding_file)?.ok_or_else(|| {
+            TalosError::new(ErrorCode::ResourceNotFound, "No native Session binding")
+        })?;
+        let work = self.connection.work(&binding.session_id).ok_or_else(|| {
+            TalosError::new(ErrorCode::ResourceExpired, "Native Session is not attached")
+        })?;
+        if let Action::CancelWork { kind, id } = action {
+            crate::work::cancel(
+                &work,
+                &self.connection.connection,
+                &binding.session_id.into(),
+                kind,
+                &id,
+            )
+            .await?;
+            let item = work
+                .lock()
+                .unwrap()
+                .items()?
+                .into_iter()
+                .find(|item| item.kind == kind && item.id == id)
+                .ok_or_else(|| {
+                    TalosError::new(
+                        ErrorCode::ResourceExpired,
+                        "Native work is no longer available",
+                    )
+                })?;
+            return Ok(Response::CancelWork { item });
+        }
+        let items = work.lock().unwrap().items()?;
+        Ok(Response::BackgroundWork { items })
+    }
+
+    async fn fork(&self, target: &AgentSessionContext, at_turn_id: &str) -> AgentResult<()> {
+        let _exclusive = self.detach_for_replay().await?;
+        let target = binding::path(
+            &self.provider.state_root,
+            &self.provider.provider_id,
+            target,
+        );
+        crate::native::fork(&self.connection, &self.binding_file, &target, at_turn_id).await
+    }
+
     async fn turn(&self, mut turn: SessionTurnParams) -> AgentResult<SessionTurnResult> {
         if turn.context.session != self.context {
             return Err(TalosError::new(
@@ -337,7 +543,9 @@ impl AgentSession for AcpSession {
                 "ACP Turn targets another bound Session",
             ));
         }
-        if turn.control.cancellation().is_requested() || self.control.cancellation().is_requested()
+        if turn.continuation.is_none()
+            && (turn.control.cancellation().is_requested()
+                || self.control.cancellation().is_requested())
         {
             return Err(crate::cancelled());
         }
@@ -352,6 +560,12 @@ impl AgentSession for AcpSession {
         };
         let mut state = self.live.lock().await;
         if state.is_none() {
+            if turn.continuation.is_some() {
+                return Err(TalosError::new(
+                    ErrorCode::ResourceExpired,
+                    "ACP interaction continuation is no longer live",
+                ));
+            }
             *state = Some(self.ensure_native(&turn).await?);
         }
         let live = state.as_mut().expect("native Session");
@@ -360,60 +574,40 @@ impl AgentSession for AcpSession {
             .working_directory
             .as_deref()
             .unwrap_or(&self.context.workspace.root);
-        live.binding.require_cwd(cwd)?;
         let mut foreground = if let Some(continuation) = &turn.continuation {
-            let permission = live.permission.as_ref().ok_or_else(|| {
+            let pending = live.pending.as_ref().ok_or_else(|| {
                 TalosError::new(
                     ErrorCode::ResourceExpired,
-                    "ACP permission continuation is no longer live",
+                    "ACP interaction continuation is no longer live",
                 )
             })?;
-            if continuation.opaque_id != permission.action_id {
+            if continuation.opaque_id != pending.action_id {
                 return Err(TalosError::new(
                     ErrorCode::Conflict,
                     "ACP continuation targets another pending action",
                 ));
             }
-            if permission.responder.cancellation().is_cancelled() {
-                return Err(TalosError::new(
-                    ErrorCode::ResourceExpired,
-                    "ACP Agent cancelled the pending permission",
-                ));
-            }
-            let response = interaction::permission_response(
-                &permission.request,
-                &permission.action_id,
-                &turn.initial_input,
-            )?;
-            let mut foreground = live.foreground.take().ok_or_else(|| {
-                TalosError::new(
-                    ErrorCode::ResourceExpired,
-                    "ACP foreground continuation is no longer live",
-                )
-            })?;
-            if let Err(error) = foreground.output.rebind(&turn).await {
-                live.foreground = Some(foreground);
+            if let Err(error) = live.resume_interaction(&turn, cwd, &self.control).await {
+                // Harness settles an admitted reply failure as terminal. Preserve
+                // that error even if the native connection also fails to cancel.
+                let _ = live.cancel_foreground(&turn.control).await;
                 return Err(error);
             }
-            let permission = live.permission.take().expect("validated permission");
-            permission
-                .responder
-                .respond(response)
-                .map_err(crate::sdk_error)?;
-            foreground
+            live.foreground.take().expect("resumed foreground")
         } else {
-            if live.foreground.is_some() || live.permission.is_some() {
+            if live.foreground.is_some() || live.pending.is_some() {
                 return Err(TalosError::new(
                     ErrorCode::ActiveTurnRunning,
                     "ACP Session is waiting for its pending Turn input",
                 ));
             }
+            live.binding.require_cwd(cwd)?;
             self.configure(&live.native, &turn).await?;
             let mut prompt = input::prompt(
                 &turn.initial_input,
                 self.provider.attachment_reader.as_deref(),
                 &file_scope(&turn),
-                &self.prompt_capabilities(),
+                &self.connection.prompt_capabilities(),
             )
             .await?;
             prompt.insert(0, workspace_context.expect("new Turn Workspace context"));
@@ -421,20 +615,17 @@ impl AgentSession for AcpSession {
             // All preceding replay/state updates are already queued here; discard
             // that prefix before publishing this Turn's prompt, not after its echo.
             while let Ok(incoming) = live.native.incoming.try_recv() {
-                if let Incoming::Permission { responder, .. } = incoming {
-                    responder
-                        .respond(interaction::response_outcome(
-                            talos_types::ExternalPermissionResponse::Cancelled,
-                        ))
-                        .map_err(crate::sdk_error)?;
+                if let Incoming::Interaction(interaction) = incoming {
+                    interaction.cancel().map_err(crate::sdk_error)?;
                     return Err(TalosError::new(
                         ErrorCode::ResourceExpired,
-                        "ACP resumed a permission without a live Talos continuation",
+                        "ACP resumed an interaction without a live Talos continuation",
                     ));
                 }
             }
             Foreground {
                 output: TurnOutput::new(&turn),
+                boundary: Default::default(),
                 submission: Some(Submission {
                     response: Box::pin(live.native.session.send_prompt_blocks(prompt).block_task()),
                     delivery: None,
@@ -503,58 +694,19 @@ impl AgentSession for AcpSession {
                 "ACP waiting continuation is no longer live",
             )
         })?;
-        let permission = live.permission.as_ref().ok_or_else(|| {
+        let pending = live.pending.as_ref().ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ResourceExpired,
-                "ACP permission continuation is no longer live",
+                "ACP interaction continuation is no longer live",
             )
         })?;
-        if permission.action_id != continuation.opaque_id {
+        if pending.action_id != continuation.opaque_id {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
                 "ACP cancellation targets another pending action",
             ));
         }
-        // Cancel only this native Session's foreground work. The exact permission
-        // belongs to that work; closing the Session would also discard resources
-        // that must remain usable by the next Turn.
-        live.native
-            .session
-            .cancel_active_work()
-            .map_err(crate::sdk_error)?;
-        let permission = live.permission.take().expect("validated permission");
-        if let Some(mut foreground) = live.foreground.take() {
-            if let Some(submission) = foreground.submission.take() {
-                if let Some(delivery) = submission.delivery {
-                    delivery.reject(crate::cancelled());
-                }
-            }
-        }
-        permission
-            .responder
-            .respond(interaction::response_outcome(
-                talos_types::ExternalPermissionResponse::Cancelled,
-            ))
-            .map_err(crate::sdk_error)?;
-        // Waiting ended the old event pipeline. Harness owns its canonical
-        // cancellation settlement; consume native cleanup updates without writing
-        // them through that closed sink, until the Agent confirms idle.
-        loop {
-            tokio::select! {
-                incoming = live.native.incoming.recv() => {
-                    match incoming.ok_or_else(crate::connection::disconnected)? {
-                        Incoming::Update(schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(_))) => return Ok(()),
-                        Incoming::Permission { responder, .. } => {
-                            responder.respond(interaction::response_outcome(
-                                talos_types::ExternalPermissionResponse::Cancelled,
-                            )).map_err(crate::sdk_error)?;
-                        }
-                        Incoming::Update(_) => {}
-                    }
-                }
-                _ = cancellation.requested() => return Err(crate::cancelled()),
-            }
-        }
+        live.cancel_foreground(&control).await
     }
 
     async fn clear(&self, control: AgentOperationControl) -> AgentResult<()> {

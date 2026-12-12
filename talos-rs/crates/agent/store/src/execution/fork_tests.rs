@@ -62,12 +62,12 @@ async fn fork_reads_its_own_committed_prefix_after_the_parent_is_retired() {
         .unwrap();
 
     store
-        .fork_session_history(&source, &target, "turn")
+        .fork_session_history(&source, &target, "turn", async { Ok(()) })
         .await
         .unwrap();
     store.retire(&source).await.unwrap();
     store
-        .fork_session_history(&source, &target, "turn")
+        .fork_session_history(&source, &target, "turn", async { Ok(()) })
         .await
         .unwrap();
     let result = store

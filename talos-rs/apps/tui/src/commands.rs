@@ -354,6 +354,7 @@ impl TuiApp {
         let talos_sdk::ModelListResponse {
             models,
             default_model_selection,
+            ..
         } = catalog;
         let model_keys = models
             .iter()

@@ -223,6 +223,16 @@ pub trait AgentProvider: Clone + Send + Sync + 'static {
         async { Ok(()) }
     }
 
+    /// Providers with their own model catalog can discover it without a prompt.
+    fn model_catalog(
+        &self,
+        _workspace: &talos_config::EffectiveWorkspace,
+        _agent_id: &str,
+        _session_id: Option<&str>,
+    ) -> impl Future<Output = AgentResult<Option<talos_types::ModelListResponse>>> + Send {
+        async { Ok(None) }
+    }
+
     /// Acquire or reconstruct one in-process Agent Session handle.
     ///
     /// The supplied control owns Session-lifetime work and remains valid until
@@ -267,6 +277,14 @@ pub trait AgentSession: Send + Sync + 'static {
         turn: SessionTurnParams,
     ) -> impl Future<Output = AgentResult<SessionTurnResult>> + Send;
 
+    /// A cached Session may have been opened for inspection after a restart.
+    fn has_live_continuation(
+        &self,
+        _continuation: &talos_agent_api::AgentContinuationRef,
+    ) -> AgentResult<bool> {
+        Ok(false)
+    }
+
     /// Revoke live Provider work retained by a settled waiting invocation.
     /// Providers with only Talos-owned durable continuation state have no live work to stop.
     fn cancel_waiting(
@@ -275,6 +293,32 @@ pub trait AgentSession: Send + Sync + 'static {
         _control: AgentOperationControl,
     ) -> impl Future<Output = AgentResult<()>> + Send {
         async { Ok(()) }
+    }
+
+    fn activity(
+        &self,
+        _action: talos_types::SessionActivityAction,
+    ) -> impl Future<Output = AgentResult<talos_types::SessionActivityResponse>> + Send {
+        async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "This Provider has no native Session activity.",
+            ))
+        }
+    }
+
+    /// Create the native counterpart of a verified canonical fork.
+    fn fork(
+        &self,
+        _target: &AgentSessionContext,
+        _at_turn_id: &str,
+    ) -> impl Future<Output = AgentResult<()>> + Send {
+        async {
+            Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "This Provider does not support native Session forks.",
+            ))
+        }
     }
 
     /// Compact Provider-owned context for this Session.

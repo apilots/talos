@@ -384,9 +384,16 @@ impl SessionService {
         };
         let info = self.session_info(record).await?;
         let model_selection = info.model_selection;
-        let model = self
-            .model_info_for_selection(&record.execution_node_id, &record.user_id, &model_selection)
-            .await?;
+        let model = if model_selection.agent_options.is_some() {
+            None
+        } else {
+            let catalog = self
+                .worker_environment(&record.execution_node_id, &record.user_id)
+                .await?
+                .list_models(Self::environment_context(&record.user_id, None), None)
+                .await?;
+            Self::resolve_catalog_selection(catalog, &model_selection)?
+        };
         let session_context = self.build_agent_session_context(record).await?;
         Ok(AgentContext {
             tree_identity: record.tree_identity.clone(),
@@ -622,16 +629,15 @@ impl SessionService {
         let session_id = params
             .session_id
             .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
-        let requested_selection = params.model_selection;
-        let effective_selection = match requested_selection {
-            Some(selection) => selection,
-            None => {
-                worker
-                    .list_models(Self::environment_context(&params.user_id, None))
-                    .await?
-                    .default_model_selection
-            }
-        };
+        let catalog = worker
+            .list_models(
+                Self::environment_context(&params.user_id, Some(params.workspace_id.clone())),
+                Some(params.target_agent.clone()),
+            )
+            .await?;
+        let effective_selection = params
+            .model_selection
+            .unwrap_or_else(|| catalog.default_model_selection.clone());
         let base_conf =
             SessionConfigOverridePolicy::single_model_selection_conf(&effective_selection);
         let conf = params
@@ -642,12 +648,7 @@ impl SessionService {
         SessionConfigOverridePolicy::validate_conf(&conf)?;
         let stored_selection = SessionConfigOverridePolicy::extract_model_selection(&conf)?
             .unwrap_or(effective_selection);
-        self.model_info_for_selection(
-            &params.execution_node_id,
-            &params.user_id,
-            &stored_selection,
-        )
-        .await?;
+        Self::resolve_catalog_selection(catalog, &stored_selection)?;
         let now = chrono::Utc::now().timestamp_millis();
         let source = params.source;
         let record = SessionRecord {
@@ -685,13 +686,21 @@ impl SessionService {
     ) -> TalosResult<Option<SessionRecord>> {
         if let Some(conf) = patch.conf.as_ref() {
             SessionConfigOverridePolicy::validate_conf(conf)?;
-        }
-        let patch_conf = patch.conf.as_ref().cloned().unwrap_or_default();
-        record.conf = SessionConfigOverridePolicy::merge_conf(&record.conf, &patch_conf);
-        let next_selection = SessionConfigOverridePolicy::extract_model_selection(&record.conf)?;
-        if let Some(selection) = next_selection.as_ref() {
-            self.model_info_for_selection(&record.execution_node_id, &record.user_id, selection)
-                .await?;
+            if let Some(selection) = &conf.model_selection {
+                let catalog = self
+                    .worker_environment(&record.execution_node_id, &record.user_id)
+                    .await?
+                    .list_models(
+                        Self::environment_context(
+                            &record.user_id,
+                            Some(record.workspace_id.clone()),
+                        ),
+                        Some(record.agent_id.clone()),
+                    )
+                    .await?;
+                Self::resolve_catalog_selection(catalog, selection)?;
+            }
+            record.conf = SessionConfigOverridePolicy::merge_conf(&record.conf, conf);
         }
         if let Some(current_directory_patch) = &patch.current_directory {
             match current_directory_patch {

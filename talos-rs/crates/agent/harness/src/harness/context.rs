@@ -135,9 +135,13 @@ impl<P: AgentProvider> Harness<P> {
         let Some(binding) = &self.inner.services.binding else {
             return Ok(());
         };
+        if self.inner.capabilities.native_sessions {
+            context.model = None;
+            return Ok(());
+        }
         let config = binding.config.read().expect("Worker config lock poisoned");
         let catalog = talos_types::resolve_model_catalog(&config.llm);
-        context.model = catalog
+        let model = catalog
             .into_iter()
             .find(|model| {
                 model.provider == context.model_selection.model_ref.provider
@@ -149,7 +153,8 @@ impl<P: AgentProvider> Harness<P> {
                     "The requested model is not configured on this Computer",
                 )
             })?;
-        context.model_selection.resolve_reasoning(&context.model)?;
+        context.model_selection.resolve_reasoning(&model)?;
+        context.model = Some(model);
         Ok(())
     }
     pub(super) fn unadmitted_personal_child(&self, session: &AgentSessionContext) -> bool {

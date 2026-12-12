@@ -14,14 +14,13 @@ use talos_error::{ErrorCode, TalosError};
 use talos_run_control::{RunTask, RunTaskCompletion};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::interaction::Interaction;
+
 const SESSION_EVENT_CAPACITY: usize = 256;
 
 pub(crate) enum Incoming {
-    Update(schema::SessionUpdate),
-    Permission {
-        request: schema::RequestPermissionRequest,
-        responder: Responder<schema::RequestPermissionResponse>,
-    },
+    Update(Box<schema::SessionUpdate>),
+    Interaction(Box<Interaction>),
 }
 
 type Routes = Arc<Mutex<HashMap<String, Route>>>;
@@ -29,6 +28,7 @@ type SessionConfigOptions = Arc<Mutex<Vec<schema::SessionConfigOption>>>;
 
 #[derive(Clone)]
 struct Route {
+    work: Arc<Mutex<crate::work::Work>>,
     sender: mpsc::Sender<Incoming>,
     config_options: SessionConfigOptions,
 }
@@ -64,6 +64,7 @@ impl Connection {
         let routes = Routes::default();
         let update_routes = routes.clone();
         let permission_routes = routes.clone();
+        let form_routes = routes.clone();
         let driver_routes = routes.clone();
         let mut driver = control.tasks().spawn(move |cancellation| async move {
             let result = Client
@@ -71,7 +72,7 @@ impl Connection {
                 .name("talos")
                 .on_receive_notification(
                     async move |update: schema::UpdateSessionNotification, _: ConnectionTo<Agent>| {
-                        route(&update_routes, &update.session_id, Incoming::Update(update.update)).await
+                        route(&update_routes, &update.session_id, Incoming::Update(Box::new(update.update))).await
                     },
                     agent_client_protocol::on_receive_notification!(),
                 )
@@ -80,7 +81,26 @@ impl Connection {
                                 responder: Responder<schema::RequestPermissionResponse>,
                                 _: ConnectionTo<Agent>| {
                         let id = request.session_id.clone();
-                        route(&permission_routes, &id, Incoming::Permission { request, responder }).await
+                        route(&permission_routes, &id, Incoming::Interaction(Box::new(Interaction::Permission { request: Box::new(request), responder }))).await
+                    },
+                    agent_client_protocol::on_receive_request!(),
+                )
+                .on_receive_request(
+                    async move |request: schema::CreateElicitationRequest,
+                                responder: Responder<schema::CreateElicitationResponse>,
+                                _: ConnectionTo<Agent>| {
+                        let schema::ElicitationScope::Session(scope) = request.scope() else {
+                            return responder.respond_with_error(Error::invalid_params().data("Unsupported ACP elicitation scope; expected a Session"));
+                        };
+                        let Some((field, boolean, question)) = crate::interaction::question(&request) else {
+                            return responder.respond_with_error(Error::invalid_params().data("Unsupported ACP elicitation; expected a single text, choice or boolean field"));
+                        };
+                        let interaction = Interaction::Form {
+                            field, boolean, question,
+                            call_id: scope.tool_call_id.as_ref().map(ToString::to_string),
+                            responder,
+                        };
+                        route(&form_routes, &scope.session_id, Incoming::Interaction(Box::new(interaction))).await
                     },
                     agent_client_protocol::on_receive_request!(),
                 )
@@ -90,7 +110,9 @@ impl Connection {
                             .send_initialize(schema::InitializeRequest::new(
                                 ProtocolVersion::V2,
                                 schema::Implementation::new("talos", env!("CARGO_PKG_VERSION")),
-                            ))
+                            ).capabilities(schema::ClientCapabilities::new().elicitation(
+                                schema::ElicitationCapabilities::new().form(schema::ElicitationFormCapabilities::new())
+                            )))
                             .block_task()
                             .await?;
                         let initialize = match outcome {
@@ -162,23 +184,71 @@ impl Connection {
 }
 
 impl Handle {
+    pub(crate) fn prompt_capabilities(&self) -> schema::PromptCapabilities {
+        self.initialize
+            .capabilities
+            .session
+            .as_ref()
+            .and_then(|session| session.prompt.clone())
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn work(&self, id: &str) -> Option<Arc<Mutex<crate::work::Work>>> {
+        self.routes
+            .lock()
+            .unwrap()
+            .get(id)
+            .map(|route| route.work.clone())
+    }
+
+    pub(crate) fn options(&self, id: &str) -> Option<Vec<schema::SessionConfigOption>> {
+        self.routes
+            .lock()
+            .unwrap()
+            .get(id)
+            .map(|route| route.config_options.lock().unwrap().clone())
+    }
+
     pub(crate) async fn create(&self, cwd: &Path) -> AgentResult<NativeSession> {
+        self.start(cwd, None).await
+    }
+
+    pub(crate) async fn fork(
+        &self,
+        request: schema::ForkSessionRequest,
+    ) -> AgentResult<NativeSession> {
+        let cwd = request.cwd.clone();
+        self.start(cwd.as_ref(), Some(request)).await
+    }
+
+    async fn start(
+        &self,
+        cwd: &Path,
+        fork: Option<schema::ForkSessionRequest>,
+    ) -> AgentResult<NativeSession> {
         let routes = self.routes.clone();
         let (ready_tx, ready) = oneshot::channel();
         // The ordered response callback installs the native route before the
         // SDK dispatches later updates, even when the agent completes quickly.
-        self.connection
-            .build_session(cwd)
-            .start_session()
+        let pending = match fork {
+            Some(request) => self
+                .connection
+                .fork_session_from(request)
+                .start_session()
+                .map(|setup| Ok((setup.session, setup.response.config_options))),
+            None => self
+                .connection
+                .build_session(cwd)
+                .start_session()
+                .map(|setup| Ok((setup.session, setup.response.config_options))),
+        };
+        pending
             .on_receiving_result(async move |result| {
-                let result = result.and_then(|setup| {
-                    let (incoming, config_options) = register(
-                        &routes,
-                        setup.session.session_id(),
-                        setup.response.config_options,
-                    )?;
+                let result = result.and_then(|(session, options)| {
+                    let (incoming, config_options) =
+                        register(&routes, session.session_id(), options)?;
                     Ok(NativeSession {
-                        session: setup.session,
+                        session,
                         incoming,
                         config_options,
                     })
@@ -197,6 +267,54 @@ impl Handle {
             .await
             .map_err(|_| disconnected())?
             .map_err(crate::sdk_error)
+    }
+
+    /// Drain replay while waiting for the SDK response: a transcript may be
+    /// larger than the live queue. Only the prefix ending at ReplayComplete counts.
+    pub(crate) async fn replay(
+        &self,
+        id: &str,
+        cwd: &Path,
+    ) -> AgentResult<Vec<schema::SessionUpdate>> {
+        let id = schema::SessionId::from(id.to_owned());
+        let (mut incoming, _) = register(&self.routes, &id, vec![]).map_err(crate::sdk_error)?;
+        let request = schema::ResumeSessionRequest::new(id.clone(), cwd)
+            .replay_from(schema::ReplayFrom::Start(Default::default()));
+        let response = self
+            .connection
+            .resume_session_from(request)
+            .start_session()
+            .block_task();
+        tokio::pin!(response);
+        let mut updates = Vec::new();
+        let mut complete = false;
+        let result = loop {
+            tokio::select! {
+                biased;
+                Some(event) = incoming.recv() => match event {
+                    Incoming::Update(update) if matches!(*update, schema::SessionUpdate::ReplayComplete(_)) => complete = true,
+                    Incoming::Update(update) if !complete => updates.push(*update),
+                    Incoming::Update(_) => {}
+                    Incoming::Interaction(interaction) => {
+                        let _ = interaction.cancel();
+                    }
+                },
+                response = &mut response => break response,
+            }
+        };
+        let closed = match result {
+            Ok(setup) => setup.session.close().block_task().await.map(|_| ()),
+            Err(error) => Err(error),
+        };
+        self.remove(&id);
+        closed.map_err(crate::sdk_error)?;
+        if !complete {
+            return Err(TalosError::new(
+                ErrorCode::ProviderUnavailable,
+                "Incomplete native Session replay",
+            ));
+        }
+        Ok(updates)
     }
 
     pub(crate) async fn resume(&self, id: &str, cwd: &Path) -> AgentResult<NativeSession> {
@@ -267,6 +385,7 @@ fn register(
     routes.insert(
         id.0.to_string(),
         Route {
+            work: Default::default(),
             sender,
             config_options: config_options.clone(),
         },
@@ -278,8 +397,17 @@ async fn route(routes: &Routes, id: &schema::SessionId, incoming: Incoming) -> R
     let route = routes.lock().unwrap().get(id.0.as_ref()).cloned();
     match route {
         Some(route) => {
-            if let Incoming::Update(schema::SessionUpdate::ConfigOptionUpdate(update)) = &incoming {
-                *route.config_options.lock().unwrap() = update.config_options.clone();
+            match &incoming {
+                Incoming::Update(update) => {
+                    if let schema::SessionUpdate::ConfigOptionUpdate(options) = update.as_ref() {
+                        *route.config_options.lock().unwrap() = options.config_options.clone();
+                        return Ok(());
+                    }
+                    if route.work.lock().unwrap().observe(update) {
+                        return Ok(());
+                    }
+                }
+                Incoming::Interaction(_) => route.work.lock().unwrap().permission(),
             }
             route
                 .sender

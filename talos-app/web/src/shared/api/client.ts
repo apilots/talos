@@ -44,6 +44,7 @@ export type TalosWebClient = {
     | "compact"
     | "clear"
     | "fork"
+    | "activity"
     | "activeTurn"
     | "history"
     | "recoverTimeline"

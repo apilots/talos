@@ -78,6 +78,24 @@ describe("ChatSessionPage", () => {
     await waitFor(() => expect(apiMocks.files).toHaveBeenCalledWith({ limit: 100 }));
   });
 
+  it("patches the bound Session without replacing native settings with catalog defaults", () => {
+    mocks.realComposer = true;
+    const modelSelection = { modelRef: { provider: "fixture", id: "" }, reasoningEffort: null, agentOptions: { mode: "deep" } };
+    mocks.session = { ...mocks.session as object, agentId: "reviewer", modelSelection };
+    mocks.catalog.mockReturnValue({
+      models: [], agentInput: ["text", "file"], defaultModelSelection: { ...modelSelection, agentOptions: {} },
+      agentOptions: [{ id: "fast", name: "Fast", description: null, current: false, category: null, choices: [] }],
+    });
+    renderSessionPage();
+    expect(mocks.catalog).toHaveBeenCalledWith("embedded", "reviewer");
+    expect(mocks.mutateModel).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /^(Ask for approval|Approve for me|Full access)$/ })).toBeNull();
+    expect(mocks.composerProps).toMatchObject({ supportedAttachmentKinds: ["file"] });
+    fireEvent.click(screen.getByRole("button", { name: "Provider default" }));
+    fireEvent.click(screen.getByRole("button", { name: "Fast Off" }));
+    expect(mocks.mutateModel).toHaveBeenCalledWith({ ...modelSelection, agentOptions: { mode: "deep", fast: true } }, expect.anything());
+  });
+
   it("keeps model and project changes local before the session exists", () => {
     mocks.session = undefined;
 

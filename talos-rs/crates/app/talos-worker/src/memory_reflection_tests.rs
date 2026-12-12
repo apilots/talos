@@ -193,7 +193,7 @@ async fn disabled_reflection_does_not_call_the_model() {
         project_id: None,
         working_directory: None,
         environment: None,
-        model,
+        model: Some(model),
         model_selection: talos_types::ModelSelection::without_reasoning(talos_types::ModelRef {
             provider: "test".into(),
             id: "model".into(),
@@ -349,7 +349,7 @@ async fn reflect_large_local_turn(successful_memory_tool: bool) {
         project_id: None,
         working_directory: None,
         environment: None,
-        model,
+        model: Some(model),
         model_selection: talos_types::ModelSelection::without_reasoning(talos_types::ModelRef {
             provider: "test".into(),
             id: "model".into(),

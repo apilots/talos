@@ -124,6 +124,8 @@ import type {
   SessionCloseResponse,
   SessionDeleteRequest,
   SessionDeleteResponse,
+  SessionActivityParams,
+  SessionActivityResponse,
   SessionGetRequest,
   SessionGetResponse,
   SessionActiveTurnResponse,
@@ -408,6 +410,11 @@ export class TalosClient {
       this.http.request<SessionListResponse>(this.urlWithQuery("/v1/sessions", query && {
         ...query, includeAgentIdentity: query.includeAgentIdentity || undefined,
       })),
+    activity: ({ sessionId, action }: SessionActivityParams): Promise<SessionActivityResponse> =>
+      this.http.request<SessionActivityResponse>(this.url(`/v1/sessions/${encodeURIComponent(sessionId)}/activity`), {
+        method: "POST",
+        body: JSON.stringify(action),
+      }),
     get: (request: SessionGetRequest): Promise<SessionGetResponse> =>
       this.http.request<SessionGetResponse>(this.urlWithQuery(`/v1/sessions/${request.sessionId}`,
         request.includeAgentIdentity ? { includeAgentIdentity: true } : undefined)),

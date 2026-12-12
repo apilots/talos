@@ -17,6 +17,7 @@ pub use crate::ServiceGateway;
 mod forwarding;
 
 gateway_implementation! {
+    session_activity(SessionActivityParams) -> SessionActivityResponse;
     list_agent_providers(GetNodeRequest) -> AgentProviderListResponse;
     list_agents(AgentListRequest) -> AgentListResponse;
     read_agent(AgentReadRequest) -> PersonalAgentInfo;
@@ -25,6 +26,10 @@ gateway_implementation! {
     delete_agent(AgentDeleteRequest) -> AgentDeleteResponse;
     list_computers(ComputerListRequest) -> ComputerListResponse;
     read_computer(GetNodeRequest) -> NodeInfo;
+    read_turn_trajectory(talos_agent_api::trajectory::TrajectoryReadTurnRequest) -> talos_agent_api::trajectory::TrajectoryReadTurnResponse;
+    read_request_trajectory(talos_agent_api::trajectory::TrajectoryReadModelRequestRequest) -> talos_agent_api::trajectory::TrajectoryReadModelRequestResponse;
+    read_tool_trajectory(talos_agent_api::trajectory::TrajectoryReadToolRequest) -> talos_agent_api::trajectory::TrajectoryReadToolResponse;
+    read_trajectory_payload(talos_agent_api::trajectory::TrajectoryReadPayloadRequest) -> talos_agent_api::trajectory::TrajectoryReadPayloadResponse;
     ;
     async fn session_automation(
         &self,
@@ -264,34 +269,6 @@ gateway_implementation! {
         actor: &Actor,
     ) -> TalosResult<talos_agent_api::trajectory::TrajectoryCapabilitiesResponse> {
         self.service.trajectory_capabilities(actor).await
-    }
-    async fn read_turn_trajectory(
-        &self,
-        actor: &Actor,
-        request: talos_agent_api::trajectory::TrajectoryReadTurnRequest,
-    ) -> TalosResult<talos_agent_api::trajectory::TrajectoryReadTurnResponse> {
-        self.service.read_turn_trajectory(actor, request).await
-    }
-    async fn read_request_trajectory(
-        &self,
-        actor: &Actor,
-        request: talos_agent_api::trajectory::TrajectoryReadModelRequestRequest,
-    ) -> TalosResult<talos_agent_api::trajectory::TrajectoryReadModelRequestResponse> {
-        self.service.read_request_trajectory(actor, request).await
-    }
-    async fn read_tool_trajectory(
-        &self,
-        actor: &Actor,
-        request: talos_agent_api::trajectory::TrajectoryReadToolRequest,
-    ) -> TalosResult<talos_agent_api::trajectory::TrajectoryReadToolResponse> {
-        self.service.read_tool_trajectory(actor, request).await
-    }
-    async fn read_trajectory_payload(
-        &self,
-        actor: &Actor,
-        request: talos_agent_api::trajectory::TrajectoryReadPayloadRequest,
-    ) -> TalosResult<talos_agent_api::trajectory::TrajectoryReadPayloadResponse> {
-        self.service.read_trajectory_payload(actor, request).await
     }
     async fn list_sessions(
         &self,

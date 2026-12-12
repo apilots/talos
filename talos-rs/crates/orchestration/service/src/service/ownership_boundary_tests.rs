@@ -78,6 +78,18 @@ async fn product_ownership_rejects_personal_worker_without_relay_scope() {
         )
         .await
         .unwrap();
+    let cancellation = talos_types::SessionActivityParams {
+        session_id: session.id.clone(),
+        action: talos_types::SessionActivityAction::CancelWork {
+            kind: talos_types::AgentWorkKind::Terminal,
+            id: "task-1".into(),
+        },
+    };
+    assert!(service
+        .session_activity(&Actor::regular("other-owner"), cancellation)
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::ResourceNotFound));
     let mut record = store
         .get_session_record(&session.id)
         .await
@@ -104,6 +116,17 @@ async fn product_ownership_rejects_personal_worker_without_relay_scope() {
     record.execution_node_id = created.node.node_id;
     store.insert_session_record(&record).await.unwrap();
     assert!(service.get_session(&actor, &record.id).await.is_ok());
+    assert!(service
+        .session_activity(
+            &actor,
+            talos_types::SessionActivityParams {
+                session_id: record.id.clone(),
+                action: talos_types::SessionActivityAction::NativeHistory,
+            },
+        )
+        .await
+        .unwrap_err()
+        .is_code(talos_error::ErrorCode::PermissionDenied));
     assert!(service
         .sessions
         .ensure_execution_product_binding(&record)

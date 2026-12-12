@@ -77,6 +77,7 @@ impl FakeProvider {
                 },
                 durable_continuation: true,
                 context_compaction: true,
+                native_sessions: false,
             },
             started: Arc::new(AtomicBool::new(false)),
             continuations: Default::default(),
@@ -427,7 +428,7 @@ pub(super) fn context(identity: AgentTurnRef) -> AgentContext {
         project_id: None,
         working_directory: None,
         environment: None,
-        model: ModelInfo::from_provider_model(
+        model: Some(ModelInfo::from_provider_model(
             "test".to_string(),
             ProviderModelConfig {
                 reasoning_replay: Default::default(),
@@ -442,7 +443,7 @@ pub(super) fn context(identity: AgentTurnRef) -> AgentContext {
                 input: Vec::new(),
                 cost: Default::default(),
             },
-        ),
+        )),
         model_selection: ModelSelection::without_reasoning(ModelRef {
             provider: "test".to_string(),
             id: "model".to_string(),

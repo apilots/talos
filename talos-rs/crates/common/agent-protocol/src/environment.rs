@@ -64,6 +64,13 @@ pub trait WorkerEnvironment: Send + Sync {
         })
     }
 
+    /// Access live Provider activity using a Server-authorized Session binding.
+    fn session_activity(
+        &self,
+        context: WorkerEnvironmentContext,
+        params: talos_types::SessionActivityRequest,
+    ) -> AgentFuture<'_, AgentResult<talos_types::SessionActivityResponse>>;
+
     /// Read Provider execution support from the selected Worker.
     fn list_agent_providers(
         &self,
@@ -312,6 +319,7 @@ pub trait WorkerEnvironment: Send + Sync {
     fn list_models(
         &self,
         context: WorkerEnvironmentContext,
+        agent_id: Option<String>,
     ) -> AgentFuture<'_, AgentResult<ModelListResponse>>;
     fn preview_resource(
         &self,

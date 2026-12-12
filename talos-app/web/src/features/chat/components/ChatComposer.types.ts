@@ -14,7 +14,7 @@ import type { ComposerSessionCommandId } from "./composer-input/composer-suggest
 import type { ComposerAttachmentKind } from "./useComposerAttachments";
 import type { ComposerGitSettingsProps } from "./ComposerGitSettings";
 import type { ComposerComputerPickerProps } from "./ComposerComputerPicker";
-import type { ComposerModelOption } from "../model-selection";
+import type { AgentModelControls, ComposerModelOption } from "../model-selection";
 import type {
   ComposerCommandResponseState,
   ComposerStatusSnapshot,
@@ -62,6 +62,7 @@ export interface ChatComposerProps {
   contextUsage?: import("@talos/sdk-browser").SessionInfo["usage"]["context"];
   sessionTotalTokens?: number;
   models: ComposerModelOption[];
+  agentControls?: AgentModelControls;
   selectedModel?: string;
   onModelChange?: (model: string) => void;
   projects: ProjectView[];

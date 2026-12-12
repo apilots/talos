@@ -23,11 +23,27 @@ message WorkspaceInfo {
   string root_prefix = 2;
   string user_workspace_dir = 3;
 }
-message ModelListParams {
+message ModelListParams { optional string agent_id = 1; }
+message AgentConfigChoice {
+  string value = 1;
+  string name = 2;
+  optional string description = 3;
+  optional string group_id = 4;
+  optional string group = 5;
+}
+message AgentConfigOption {
+  string id = 1;
+  string name = 2;
+  optional string description = 3;
+  optional string category = 4;
+  AgentConfigValue current = 5;
+  repeated AgentConfigChoice choices = 6;
 }
 message ModelCatalog {
   repeated ModelInfo models = 1;
   ModelSelection default_model_selection = 2;
+  repeated AgentConfigOption agent_options = 3;
+  repeated ModelInputKind agent_input = 4;
 }
 message PreviewOpenParams { string root = 1; string path = 2; int64 expires_at = 3; }
 message PreviewReadParams { string handle = 1; string path = 2; uint64 offset = 3; uint32 limit = 4; }
@@ -383,6 +399,75 @@ message CompleteMcpAuthenticationRequest {
 message CompleteMcpAuthenticationResponse {
   oneof result { McpAuthenticationResult value = 1; Failure failure = 2; }
 }
+enum AgentWorkKind {
+  AGENT_WORK_KIND_UNSPECIFIED = 0;
+  AGENT_WORK_KIND_TOOL = 1;
+  AGENT_WORK_KIND_TERMINAL = 2;
+  AGENT_WORK_KIND_SUBAGENT = 3;
+}
+message CancelWork { AgentWorkKind kind = 1; string id = 2; }
+message SessionActivityParams {
+  string agent_id = 1;
+  string session_id = 2;
+  oneof action {
+    Empty native_history = 3;
+    Empty background_work = 4;
+    CancelWork cancel_work = 5;
+    Empty account_status = 6;
+  }
+}
+message NativeHistoryMessage { string id = 1; string role = 2; string text = 3; }
+message NativeHistory { repeated NativeHistoryMessage messages = 1; }
+message AgentWorkItem {
+  AgentWorkKind kind = 1;
+  string id = 2;
+  optional string title = 3;
+  optional TaskStatus status = 4;
+  bool cancellable = 5;
+  repeated ToolContent output = 6;
+}
+message BackgroundWork { repeated AgentWorkItem items = 1; }
+message AgentAccountStatus {
+  enum Authentication {
+    UNKNOWN = 0;
+    AUTHENTICATED = 1;
+    UNAUTHENTICATED = 2;
+    NOT_REQUIRED = 3;
+  }
+  optional Authentication authentication = 1;
+  AgentQuota quota = 2;
+}
+message AgentQuota { repeated AgentQuotaPool pools = 1; }
+message AgentQuotaPool {
+  enum State {
+    UNKNOWN = 0;
+    AVAILABLE = 1;
+    EXHAUSTED = 2;
+    UNAVAILABLE = 3;
+  }
+  optional State state = 1;
+  repeated AgentQuotaMeter meters = 2;
+}
+message AgentQuotaMeter {
+  optional double used_percent = 1;
+  optional string window = 2;
+  optional string resets_at = 3;
+  optional double used = 4;
+  optional double limit = 5;
+  optional double remaining = 6;
+  optional string unit = 7;
+}
+message SessionActivityResult {
+  oneof activity {
+    NativeHistory native_history = 1;
+    BackgroundWork background_work = 2;
+    AgentWorkItem cancel_work = 3;
+    AgentAccountStatus account_status = 4;
+  }
+}
+message SessionActivityRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; SessionActivityParams params = 3; }
+message SessionActivityResponse { oneof result { SessionActivityResult value = 1; Failure failure = 2; } }
+
 message ListAgentProvidersRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; AgentProviderListParams params = 3; }
 message ListAgentProvidersResponse { oneof result { AgentProviderList value = 1; Failure failure = 2; } }
 message ListAgentDefinitionsRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; AgentDefinitionListParams params = 3; }
@@ -397,6 +482,7 @@ message DeleteAgentDefinitionRequest { NodeAuth auth = 1; WorkerEnvironmentConte
 message DeleteAgentDefinitionResponse { oneof result { Empty value = 1; Failure failure = 2; } }
 
 service WorkerEnvironmentRpc {
+  rpc SessionActivity(SessionActivityRequest) returns (SessionActivityResponse);
   rpc ListAgentProviders(ListAgentProvidersRequest) returns (ListAgentProvidersResponse);
   rpc ListAgentDefinitions(ListAgentDefinitionsRequest) returns (ListAgentDefinitionsResponse);
   rpc ReadAgentDefinition(ReadAgentDefinitionRequest) returns (ReadAgentDefinitionResponse);

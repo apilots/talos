@@ -101,6 +101,7 @@ static RECORDING_CAPABILITIES: agent_protocol::AgentCapabilities =
         user_actions: Vec::new(),
         durable_continuation: true,
         context_compaction: false,
+        native_sessions: false,
     };
 
 struct RecordingAgentSession {

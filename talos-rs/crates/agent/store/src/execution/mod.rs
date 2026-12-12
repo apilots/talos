@@ -196,7 +196,8 @@ fn command_metadata(
                     message_id: params.input.message_id.clone(),
                     origin,
                 }),
-            Some(params.context.model_selection.model_ref.clone()),
+            (!params.context.model_selection.model_ref.id.is_empty())
+                .then(|| params.context.model_selection.model_ref.clone()),
         ),
         agent_protocol::AgentExecutionCommand::Input { params } => {
             (&params.input.message_id, params.command.clone(), None, None)

@@ -6,9 +6,12 @@ use std::{
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
+// A missing Harness denotes a known Agent whose Provider is unavailable.
+type Routes = HashMap<String, Option<Arc<dyn AgentHarness>>>;
+
 #[derive(Clone, Default)]
 pub struct AgentRouter {
-    routes: Arc<RwLock<HashMap<String, Option<Arc<dyn AgentHarness>>>>>,
+    routes: Arc<RwLock<Routes>>,
 }
 
 impl AgentRouter {

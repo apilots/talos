@@ -16,6 +16,7 @@ impl WorkerExecutionStore {
         source: &AgentSessionContext,
         target: &AgentSessionContext,
         turn: &str,
+        prepare_target: impl std::future::Future<Output = TalosResult<()>> + Send,
     ) -> TalosResult<i64> {
         if source.session_id == target.session_id
             || source.workspace != target.workspace
@@ -108,6 +109,10 @@ impl WorkerExecutionStore {
             })
             .collect::<Vec<_>>();
         snapshot.commit().await.map_err(database_error)?;
+
+        // Both Session gates are held, but no SQLite transaction spans Provider I/O.
+        // A rejected native boundary must not publish a canonical child.
+        prepare_target.await?;
 
         let parent = source.session_id.clone();
         let child = target.session_id.clone();

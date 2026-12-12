@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::work::{finished, Terminal};
 use agent_client_protocol::{schema::MaybeUndefined, v2::schema};
 use talos_agent::{
     AgentEventSink, AgentMessageBlockHandle, AgentMessageHandle, AgentResult, SessionTurnParams,
@@ -13,12 +14,13 @@ use talos_agent_api::{
     AgentReasoning, AgentStopReason, AgentToolCall, AgentToolCallArguments, AgentToolResult,
 };
 use talos_error::{ErrorCode, TalosError};
-use talos_types::{TalosContentItem, ToolArguments};
+use talos_types::{TalosContentItem, TalosToolFileDiff, TokenUsage, ToolArguments};
 
 pub(crate) struct TurnOutput {
     events: Option<AgentEventSink>,
     messages: BTreeMap<(bool, String), Message>,
     tools: BTreeMap<String, Tool>,
+    terminals: BTreeMap<String, Terminal>,
 }
 
 struct Message {
@@ -30,6 +32,7 @@ struct Message {
 struct Tool {
     handle: AgentMessageHandle,
     snapshot: schema::ToolCallUpdate,
+    detached: bool,
     blocks: Vec<AgentMessageBlockHandle>,
 }
 
@@ -39,6 +42,7 @@ impl TurnOutput {
             events: Some(turn.events.clone()),
             messages: BTreeMap::new(),
             tools: BTreeMap::new(),
+            terminals: BTreeMap::new(),
         }
     }
 
@@ -81,11 +85,14 @@ impl TurnOutput {
     ) -> AgentResult<Option<SessionTurnResult>> {
         use schema::SessionUpdate;
         if let SessionUpdate::StateUpdate(state) = &update {
-            if state.background().is_some_and(|work| !work.is_empty()) {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "ACP background work is not supported by this Provider",
-                ));
+            for item in state.background().into_iter().flatten() {
+                if let schema::BackgroundWork::ToolCall(bg) = item {
+                    if let Some(tool) = self.tools.get_mut(bg.tool_call_id.0.as_ref()) {
+                        // Subsequent updates now belong to the Session, even if
+                        // this item finishes before foreground idle.
+                        tool.detached = true;
+                    }
+                }
             }
         }
         match update {
@@ -114,7 +121,31 @@ impl TurnOutput {
                 self.tool_update(schema::ToolCallUpdate::new(chunk.tool_call_id).content(contents))
                     .await?;
             }
+            SessionUpdate::TerminalUpdate(update) => {
+                let id = update.terminal_id.to_string();
+                self.terminals
+                    .entry(id.clone())
+                    .or_default()
+                    .update(&update)?;
+                self.refresh_terminal(&id).await?;
+            }
+            SessionUpdate::TerminalOutputChunk(chunk) => {
+                let id = chunk.terminal_id.to_string();
+                self.terminals
+                    .entry(id.clone())
+                    .or_default()
+                    .append(&chunk.data)?;
+                self.refresh_terminal(&id).await?;
+            }
             SessionUpdate::StateUpdate(schema::StateUpdate::Idle(idle)) => {
+                if let Some(usage) = idle.usage {
+                    self.events()
+                        .update_metrics(talos_agent_api::AgentRunMetrics {
+                            usage: token_usage(&usage)?,
+                            ..Default::default()
+                        })
+                        .await?;
+                }
                 // Session routes only an observed active-to-idle transition here.
                 // ACP allows Agents to omit the reason even when foreground work ends.
                 let reason = idle.stop_reason.unwrap_or(schema::StopReason::EndTurn);
@@ -147,16 +178,11 @@ impl TurnOutput {
                         ));
                     }
                 };
-                if self.tools.values().any(|tool| {
-                    !matches!(
-                        tool.snapshot.status.value(),
-                        Some(
-                            schema::ToolCallStatus::Completed
-                                | schema::ToolCallStatus::Failed
-                                | schema::ToolCallStatus::Cancelled
-                        )
-                    )
-                }) {
+                if self
+                    .tools
+                    .values()
+                    .any(|tool| !tool.detached && !finished(&tool.snapshot))
+                {
                     return Err(TalosError::new(
                         ErrorCode::InvalidRequest,
                         "ACP foreground ended with unfinished Tool work",
@@ -298,6 +324,18 @@ impl TurnOutput {
         Ok(())
     }
 
+    async fn refresh_terminal(&mut self, id: &str) -> AgentResult<()> {
+        let linked: Vec<_> = self.tools.values().filter(|tool| {
+            tool.snapshot.content.value().is_some_and(|contents| contents.iter().any(|item| {
+                matches!(item, schema::ToolCallContent::Terminal(t) if t.terminal_id.0.as_ref() == id)
+            }))
+        }).map(|tool| tool.snapshot.tool_call_id.clone()).collect();
+        for tool in linked {
+            self.tool_update(schema::ToolCallUpdate::new(tool)).await?;
+        }
+        Ok(())
+    }
+
     async fn tool_update(&mut self, update: schema::ToolCallUpdate) -> AgentResult<()> {
         let events = self.events().clone();
         let key = update.tool_call_id.to_string();
@@ -308,6 +346,7 @@ impl TurnOutput {
                 Tool {
                     handle,
                     snapshot: schema::ToolCallUpdate::new(update.tool_call_id.clone()),
+                    detached: false,
                     blocks: Vec::new(),
                 },
             );
@@ -336,10 +375,7 @@ impl TurnOutput {
             progress: Vec::new(),
         })];
         if let Some(output) = snapshot.content.value() {
-            let output = output
-                .iter()
-                .map(tool_content)
-                .collect::<AgentResult<Vec<_>>>()?;
+            let output = tool_content(output, &self.terminals)?;
             content.push(AgentMessageBlockContent::ToolResult(AgentToolResult {
                 metrics: None,
                 call_id: key,
@@ -356,42 +392,133 @@ impl TurnOutput {
     }
 }
 
+// Only use the data supplied by the Agent. A resource link grants no read access.
+pub(crate) fn content_text(content: &schema::ContentBlock) -> Option<std::borrow::Cow<'_, str>> {
+    match content {
+        schema::ContentBlock::Text(text) => Some(text.text.as_str().into()),
+        schema::ContentBlock::ResourceLink(link) => {
+            Some(format!("{} ({})", link.name, link.uri).into())
+        }
+        schema::ContentBlock::Resource(resource) => match &resource.resource {
+            schema::EmbeddedResourceResource::TextResourceContents(text) => {
+                Some(text.text.as_str().into())
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn output_text(content: &schema::ContentBlock) -> AgentResult<String> {
+    content_text(content)
+        .map(|text| text.into_owned())
+        .ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::UnsupportedMediaType,
+                "Unsupported ACP output content",
+            )
+        })
+}
+
 fn text_content(
     content: schema::ContentBlock,
     reasoning: bool,
 ) -> AgentResult<AgentMessageBlockContent> {
-    let schema::ContentBlock::Text(text) = content else {
-        return Err(TalosError::new(
-            ErrorCode::UnsupportedMediaType,
-            "ACP rich message output is not supported by this Provider",
-        ));
-    };
+    let text = output_text(&content)?;
     Ok(if reasoning {
-        AgentMessageBlockContent::Reasoning(AgentReasoning { text: text.text })
+        AgentMessageBlockContent::Reasoning(AgentReasoning { text })
     } else {
         AgentMessageBlockContent::AssistantText(AgentAssistantText {
             phase: AgentAssistantTextPhase::Pending,
-            text: text.text,
+            text,
         })
     })
 }
 
-fn tool_content(content: &schema::ToolCallContent) -> AgentResult<TalosContentItem> {
-    match content {
-        schema::ToolCallContent::Content(content) => match &content.content {
-            schema::ContentBlock::Text(text) => Ok(TalosContentItem::Text {
-                text: text.text.clone(),
+pub(crate) fn tool_content(
+    contents: &[schema::ToolCallContent],
+    terminals: &BTreeMap<String, Terminal>,
+) -> AgentResult<Vec<TalosContentItem>> {
+    use schema::{DiffChangeOperation as Op, ToolCallContent as Content};
+    let mut result = Vec::new();
+    for content in contents {
+        match content {
+            Content::Content(content) => result.push(TalosContentItem::Text {
+                text: output_text(&content.content)?,
             }),
-            _ => Err(TalosError::new(
-                ErrorCode::UnsupportedMediaType,
-                "ACP rich Tool output is not supported by this Provider",
-            )),
-        },
-        _ => Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            "ACP Tool output type is not supported by this Provider",
-        )),
+            Content::Terminal(term) => {
+                if let Some(snapshot) = terminals.get(term.terminal_id.0.as_ref()) {
+                    result.push(snapshot.content());
+                } else {
+                    result.push(TalosContentItem::Text {
+                        text: format!("Terminal {}", term.terminal_id),
+                    });
+                }
+            }
+            Content::Session(child) => result.push(TalosContentItem::Text {
+                text: format!("Session {}", child.session_id),
+            }),
+            Content::Diff(diff) => {
+                let mut files = Vec::new();
+                for change in &diff.changes {
+                    let (path, old_path) = match &change.operation {
+                        Op::Add(p) | Op::Delete(p) | Op::Modify(p) => (&p.path, None),
+                        Op::Copy(p) | Op::Move(p) => {
+                            (&p.path, Some(p.old_path.0.display().to_string()))
+                        }
+                        _ => {
+                            return Err(TalosError::new(
+                                ErrorCode::UnsupportedMediaType,
+                                "Unsupported ACP diff operation",
+                            ))
+                        }
+                    };
+                    files.push(TalosToolFileDiff {
+                        path: path.0.display().to_string(),
+                        old_path,
+                        hunks: Vec::new(),
+                        truncated: false,
+                    });
+                }
+                if !files.is_empty() {
+                    result.push(TalosContentItem::Diff { files });
+                }
+                // ACP patches are optional and span files. Preserve the exact
+                // patch separately without inventing per-file hunk boundaries.
+                if let Some(patch) = &diff.patch {
+                    result.push(TalosContentItem::Text {
+                        text: patch.text.clone(),
+                    });
+                }
+            }
+            _ => {
+                return Err(TalosError::new(
+                    ErrorCode::UnsupportedMediaType,
+                    "Unsupported ACP Tool output",
+                ))
+            }
+        }
     }
+    Ok(result)
+}
+
+fn token_usage(usage: &schema::Usage) -> AgentResult<TokenUsage> {
+    let count = |n: u64| {
+        u32::try_from(n).map_err(|_| {
+            TalosError::new(
+                ErrorCode::InvalidRequest,
+                "ACP token count exceeds the supported range",
+            )
+        })
+    };
+    Ok(TokenUsage {
+        input_tokens: count(usage.input_tokens)?,
+        output_tokens: count(usage.output_tokens)?,
+        total_tokens: count(usage.total_tokens)?,
+        reasoning_tokens: usage.thought_tokens.map(count).transpose()?,
+        cache_creation_input_tokens: usage.cached_write_tokens.map(count).transpose()?,
+        cache_read_input_tokens: usage.cached_read_tokens.map(count).transpose()?,
+    })
 }
 
 #[cfg(test)]

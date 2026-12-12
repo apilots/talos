@@ -154,6 +154,7 @@ impl AgentHarnessRpcAdapter {
             Call::ReadSkill(value) => unary!(value, read_skill, ReadSkill),
             Call::ResolveSkills(value) => unary!(value, resolve_skills, ResolveSkills),
             Call::WorkspaceInfo(value) => unary!(value, get_workspace_info, WorkspaceInfo),
+            Call::SessionActivity(value) => unary!(value, session_activity, SessionActivity),
             Call::ListAgentProviders(value) => {
                 unary!(value, list_agent_providers, ListAgentProviders)
             }

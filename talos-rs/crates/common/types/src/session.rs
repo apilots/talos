@@ -16,6 +16,81 @@ pub struct SessionWorktreeBinding {
     pub git_common_directory: PathBuf,
 }
 
+#[derive(
+    Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq, PartialOrd, Ord,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentWorkKind {
+    Tool,
+    Terminal,
+    Subagent,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentWorkItem {
+    pub kind: AgentWorkKind,
+    pub id: String,
+    pub title: Option<String>,
+    pub status: Option<crate::TalosToolTaskStatus>,
+    pub cancellable: bool,
+    pub output: Vec<crate::TalosContentItem>,
+}
+
+/// Read-only native transcript, separate from the Talos execution journal.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+pub struct NativeHistoryMessage {
+    pub id: String,
+    pub role: String,
+    pub text: String,
+}
+
+/// Public Session operations never accept a Worker, owner or Agent selector.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SessionActivityParams {
+    pub session_id: String,
+    pub action: SessionActivityAction,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub enum SessionActivityAction {
+    AccountStatus,
+    NativeHistory,
+    BackgroundWork,
+    CancelWork {
+        kind: crate::AgentWorkKind,
+        id: String,
+    },
+}
+
+/// Worker request bound to the Agent in the authorized Session record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionActivityRequest {
+    pub agent_id: String,
+    pub session_id: String,
+    pub action: SessionActivityAction,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum SessionActivityResponse {
+    AccountStatus {
+        status: AgentAccountStatus,
+    },
+    NativeHistory {
+        messages: Vec<crate::NativeHistoryMessage>,
+    },
+    BackgroundWork {
+        items: Vec<crate::AgentWorkItem>,
+    },
+    CancelWork {
+        item: crate::AgentWorkItem,
+    },
+}
+
 pub const DEFAULT_SESSION_TITLE: &str = "Untitled Session";
 
 pub fn normalize_session_title(title: &str) -> Option<String> {
@@ -108,10 +183,15 @@ impl SessionConfigOverridePolicy {
     pub fn validate_conf(conf: &SessionConf) -> crate::TalosResult<()> {
         if let Some(model_selection) = conf.model_selection.as_ref() {
             let model_ref = &model_selection.model_ref;
-            if model_ref.provider.trim().is_empty() || model_ref.id.trim().is_empty() {
+            if model_ref.provider.trim().is_empty()
+                || (model_ref.id.trim().is_empty()
+                    && (!model_ref.id.is_empty() || model_selection.agent_options.is_none()))
+                || (model_selection.agent_options.is_some()
+                    && model_selection.reasoning_effort.is_some())
+            {
                 return Err(talos_error::TalosError::new(
                     talos_error::ErrorCode::InvalidRequest,
-                    "session model selection provider and id must not be empty".to_string(),
+                    "Invalid Session model selection",
                 ));
             }
         }
@@ -679,3 +759,52 @@ pub enum SessionTreeIdentity {
 #[cfg(test)]
 #[path = "session_compatibility_tests.rs"]
 mod compatibility_tests;
+
+/// Provider-reported account facts, independent of the current Session's token usage.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentAccountStatus {
+    /// None when the Provider does not support authentication status.
+    pub authentication: Option<AgentAuthenticationState>,
+    /// None when unsupported. An empty list means the Provider reported no pools.
+    pub quota: Option<Vec<AgentQuotaPool>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentAuthenticationState {
+    /// Credentials are configured. Their validity is not guaranteed.
+    Authenticated,
+    Unauthenticated,
+    NotRequired,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentQuotaPool {
+    pub state: Option<AgentQuotaPoolState>,
+    pub meters: Vec<AgentQuotaMeter>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentQuotaPoolState {
+    Available,
+    Exhausted,
+    Unavailable,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentQuotaMeter {
+    pub window: Option<String>,
+    pub resets_at: Option<String>,
+    pub used: Option<f64>,
+    pub limit: Option<f64>,
+    pub remaining: Option<f64>,
+    pub unit: Option<String>,
+    /// Directly reported percentage, which may exceed 100.
+    pub used_percent: Option<f64>,
+}

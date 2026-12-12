@@ -41,6 +41,7 @@ pub fn encode_page(value: AgentSessionEventsResult) -> TalosResult<pb::AgentSess
                     .transpose()?
                     .unwrap_or_default(),
                 execution_model: record.execution_model.map(|model| pb::ModelSelection {
+                    agent_options: None,
                     provider: model.provider,
                     model_id: model.id,
                     reasoning_effort: None,
@@ -200,6 +201,7 @@ pub(crate) fn encode_memory_usage(
     pb::AgentMemoryModelUsage {
         request_id: value.request_id,
         model_ref: Some(pb::ModelSelection {
+            agent_options: None,
             provider: value.model_ref.provider,
             model_id: value.model_ref.id,
             reasoning_effort: None,
