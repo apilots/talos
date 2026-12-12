@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { unwrapTalosApiResponse } from "@talos/sdk-core";
-import type { DesktopBrowserRequest } from "@talos/sdk-app-server/desktop";
+import type { DesktopBrowserRequest, DesktopBrowserState } from "@talos/sdk-app-server/desktop";
 import { getDesktopBridge } from "@/shared/api/desktop-client";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
@@ -24,23 +24,24 @@ export function useWorkspaceWebpageCreation() {
 }
 
 /** Subscribe before binding so target creation during authentication is not lost. */
-export function useDesktopBrowserWorkspace() {
+export function useDesktopBrowserWorkspace(presentation?: "split" | "hint") {
   const browser = getDesktopBridge()?.browserWorkspace;
   const scope = useAppStore(state => connectionScope(state.connection));
   const ready = useAppStore(state => ["authenticated", "open"].includes(state.connection.authStatus));
+  const sync = useEffectEvent((state: DesktopBrowserState) => useAppStore.getState().syncDesktopBrowser(state, presentation));
   useEffect(() => {
     if (!browser || !ready) return;
     let stopped = false, sessionId: string | undefined;
-    const receive = (state: import("@talos/sdk-app-server/desktop").DesktopBrowserState) => {
+    const receive = (state: DesktopBrowserState) => {
       if (stopped) return;
-      useAppStore.getState().syncDesktopBrowser(state);
+      sync(state);
       sessionId = useAppStore.getState().desktopBrowser?.sessionId;
     };
     const unsubscribe = browser.onState(receive);
     const connection = useAppStore.getState().connection;
     const token = connection.authStatus === "open" ? "" : connection.authToken;
     void browser.request({ kind: "bind", actorCredentials: token ? { credential: { type: "existing_session_token", token } } : null }).then(response => {
-      const state = unwrapTalosApiResponse<import("@talos/sdk-app-server/desktop").DesktopBrowserState | null>(response);
+      const state = unwrapTalosApiResponse<DesktopBrowserState | null>(response);
       if (!state) return;
       if (stopped) void browser.request({ kind: "unbind", sessionId: state.sessionId });
       else receive(state);

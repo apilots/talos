@@ -17,6 +17,7 @@
   },
   "cases": {
     "04_desktop_mcp.sh": {
+      "python_modules": ["yaml", "playwright"],
       "binaries": [
         "app_server"
       ]

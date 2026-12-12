@@ -4,7 +4,8 @@ import path from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
 import {app,WebContentsView,session,type BaseWindow,type DownloadItem,type Session} from "electron";
 import {trackInputs,release,type Send} from "./browser-input";
-import type {DesktopBrowserBounds,DesktopBrowserTab} from "@talos/sdk-app-server/desktop";
+import type { AppProtocol } from "@talos/sdk-core";
+import type {DesktopBrowserBounds,DesktopBrowserTab,DesktopBrowserState} from "@talos/sdk-app-server/desktop";
 export type WebsiteTab={id:string;send:Send;view?:WebContentsView;url:()=>string;title:()=>string};
 export const MAX_TABS=16;
 const resources=path.join(path.dirname(fileURLToPath(import.meta.url)),"browser-window");
@@ -40,13 +41,22 @@ export class WebsiteAccount {
     }
   };
   private readonly views=new Map<string,WebsiteTab>();
+  private readonly lastPresentedTurn = new Map<string, string>();
   private readonly partition:string;
   error:string|null=null;
   private downloadSession:Session|undefined;
   private readonly downloads=new Map<DownloadItem,string>();
   private downloadPath:string|undefined;
   get downloadDirectory():string {return this.downloadPath??=downloadRoot(this.user);}
-  constructor(private readonly user:string,private readonly changed:()=>void=()=>{},private readonly platform:NodeJS.Platform=process.platform,private readonly preview?:WebsitePreviewOptions) {this.partition=preview?.partition??`persist:talos-browser-${createHash("sha256").update(user).digest("hex").slice(0,32)}`;}
+  constructor(private readonly user:string,private readonly changed:(agentStart?: DesktopBrowserState["agentStart"])=>void=()=>{},private readonly platform:NodeJS.Platform=process.platform,private readonly preview?:WebsitePreviewOptions) {this.partition=preview?.partition??`persist:talos-browser-${createHash("sha256").update(user).digest("hex").slice(0,32)}`;}
+  /** Record a turn only when a target exists. Renderer rebinds must respect manual collapse. */
+  firstTarget({sessionId, turnId}: AppProtocol.AgentTurnRef) {
+    if (this.lastPresentedTurn.get(sessionId) === turnId) return;
+    return (tab: WebsiteTab) => {
+      this.lastPresentedTurn.set(sessionId, turnId);
+      this.changed({ sessionId, tabId: tab.id });
+    };
+  }
   private checkedUrl(url:string):string {
     if(this.preview && new URL(url).protocol==="talos-preview:")return new URL(url).href;
     return checkedUrl(url);
@@ -103,7 +113,7 @@ export class WebsiteAccount {
   snapshot():DesktopBrowserTab[] {
     return [...this.views.values()].map(tab=>({id:tab.id,title:tab.title()||"New tab",url:tab.url(),back:tab.view?.webContents.navigationHistory.canGoBack()??false,forward:tab.view?.webContents.navigationHistory.canGoForward()??false,loading:tab.view?.webContents.isLoading()??false}));
   }
-  async open(url:string,check:()=>void=()=>{}):Promise<WebsiteTab> {
+  async open(url:string,check:()=>void=()=>{},onCreated?:(tab:WebsiteTab)=>void):Promise<WebsiteTab> {
     check();if(this.views.size>=MAX_TABS)throw new Error("Browser tab capacity exceeded.");
     this.checkedUrl(url);
     const browserSession=session.fromPartition(this.partition);
@@ -145,7 +155,8 @@ export class WebsiteAccount {
       if(this.preview && wc.getURL().startsWith("talos-preview:") && /^https?:/.test(target)){event.preventDefault();this.preview.onPopup(target);}
     }catch{event.preventDefault();}};
     wc.on("will-navigate",navigation);wc.on("will-redirect",navigation);
-    this.changed();check();await wc.loadURL(url==="about:blank"?homeUrl:this.checkedUrl(url));check();this.changed();return tab;
+    if (onCreated) onCreated(tab); else this.changed();
+    check();await wc.loadURL(url==="about:blank"?homeUrl:this.checkedUrl(url));check();this.changed();return tab;
   }
   attach(window:BaseWindow|undefined):void {
     if(this.window===window)return;
@@ -194,6 +205,6 @@ export class WebsiteAccount {
       try {rmSync(directory,{recursive:true,force:true});}catch(error){this.failDownload(error);}
     }
     for(const tab of this.views.values())tab.view?.webContents.close({waitForBeforeUnload:false});
-    this.views.clear();this.changed();
+    this.views.clear();this.lastPresentedTurn.clear();this.changed();
   }
 }
