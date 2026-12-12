@@ -1,6 +1,7 @@
 use super::*;
 use crate::tests::Backend;
 use std::sync::atomic::Ordering;
+use tokio::sync::mpsc;
 
 fn request(runtime: &BrowserRuntime, viewer_id: &str) -> WorkerDesktopOpen {
     WorkerDesktopOpen {
