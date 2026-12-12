@@ -25,6 +25,11 @@ fn decode_protocol(value: i32) -> TalosResult<LlmProtocol> {
 }
 fn encode_provider(name: &str, value: ProviderConfig) -> pb::ProviderConfig {
     pb::ProviderConfig {
+        http_retry: Some(pb::ProviderHttpRetry {
+            max_attempts: value.http_retry.max_attempts,
+            default_delay_seconds: value.http_retry.default_delay_seconds,
+            max_delay_seconds: value.http_retry.max_delay_seconds,
+        }),
         tls_insecure_skip_verify: value.tls_insecure_skip_verify,
         http_timeouts: value.http_timeouts.map(|value| pb::ProviderHttpTimeouts {
             connect_secs: value.connect_secs,
@@ -45,6 +50,19 @@ fn encode_provider(name: &str, value: ProviderConfig) -> pb::ProviderConfig {
 fn decode_provider(value: Option<pb::ProviderConfig>) -> TalosResult<ProviderConfig> {
     let value = value.ok_or_else(invalid)?;
     Ok(ProviderConfig {
+        http_retry: value
+            .http_retry
+            .map(|value| -> TalosResult<_> {
+                let retry = ProviderHttpRetry {
+                    max_attempts: value.max_attempts,
+                    default_delay_seconds: value.default_delay_seconds,
+                    max_delay_seconds: value.max_delay_seconds,
+                };
+                retry.validate()?;
+                Ok(retry)
+            })
+            .transpose()?
+            .unwrap_or_default(),
         tls_insecure_skip_verify: value.tls_insecure_skip_verify,
         http_timeouts: value
             .http_timeouts

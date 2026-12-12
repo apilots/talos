@@ -154,6 +154,7 @@ impl SessionConfigOverridePolicy {
         conf.user_permission_mode.unwrap_or_else(|| {
             UserPermissionMode::from(
                 &base_config
+                    .worker
                     .agent
                     .kernel
                     .tools
@@ -174,12 +175,12 @@ impl SessionConfigOverridePolicy {
             .as_ref()
             .map(|selection| selection.model_ref.provider.clone())
         {
-            config.llm.provider = provider;
+            config.worker.llm.provider = provider;
         }
         let model = model_selection
             .map(|selection| selection.model_ref.id)
-            .unwrap_or_else(|| base_config.llm.model.clone());
-        config.llm.model = model;
+            .unwrap_or_else(|| base_config.worker.llm.model.clone());
+        config.worker.llm.model = model;
         Ok(config)
     }
 }

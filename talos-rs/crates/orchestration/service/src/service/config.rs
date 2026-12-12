@@ -6,11 +6,11 @@ use talos_types::*;
 impl TalosService {
     /// Selects the owning product's configuration backend independently of its Workers.
     #[must_use]
-    pub fn with_product_config_store(
+    pub fn with_management_config_store(
         mut self,
         store: std::sync::Arc<dyn talos_config::ConfigStore>,
     ) -> Self {
-        self.product_config_store = store;
+        self.management_config_store = store;
         self
     }
 
@@ -22,7 +22,7 @@ impl TalosService {
         if request.path == ConfigPath::SessionMessageSendPolicy {
             self.access.ensure_product_config_access(actor).await?;
             return self
-                .product_config_store
+                .management_config_store
                 .load_session_message_send_policy()
                 .map(|policy| ConfigResponse::SessionMessageSendPolicy { policy });
         }
@@ -39,7 +39,7 @@ impl TalosService {
     ) -> TalosResult<ConfigResponse> {
         if let ConfigValue::SessionMessageSendPolicy(policy) = &request.value {
             self.access.ensure_product_config_access(actor).await?;
-            self.product_config_store
+            self.management_config_store
                 .save_session_message_send_policy(*policy)?;
             return Ok(ConfigResponse::SessionMessageSendPolicy { policy: *policy });
         }

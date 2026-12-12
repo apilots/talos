@@ -906,14 +906,20 @@ async fn directory_refresh_retires_own_deleted_registration_without_ui_polling()
             &talos_config::AgentNodeRunnerConfig {
                 transport: Some(talos_config::AgentNodeTransport::Outbound),
                 node_id: "slow".into(),
-                control_plane_endpoint: fixture.runtime.config.cloud.agent_base_url.clone(),
+                control_plane_endpoint: fixture.runtime.config.common.cloud.agent_base_url.clone(),
                 credential_file: fixture
                     .runtime
                     .config
                     .talos_paths()
                     .conf_dir
                     .join("node.credential"),
-                trusted_ca_file: fixture.runtime.config.cloud.agent_trusted_ca_file.clone(),
+                trusted_ca_file: fixture
+                    .runtime
+                    .config
+                    .common
+                    .cloud
+                    .agent_trusted_ca_file
+                    .clone(),
             },
             "controlled-worker-credential",
         )

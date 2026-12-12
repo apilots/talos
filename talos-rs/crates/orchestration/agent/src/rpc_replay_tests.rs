@@ -45,9 +45,12 @@ fn counted_binder() -> (Arc<ResourceCounts>, crate::AgentInvocationResourceBinde
 async fn waiting_turn_rejects_new_work_and_allows_a_peer_to_resume() {
     let home = tempfile::tempdir().unwrap();
     let store = Arc::new(
-        talos_store::execution::WorkerExecutionStore::open(&home.path().join("worker.sqlite"))
-            .await
-            .unwrap(),
+        talos_store::execution::WorkerExecutionStore::open(
+            &home.path().join("worker.sqlite"),
+            &Default::default(),
+        )
+        .await
+        .unwrap(),
     );
     let config = Arc::new(std::sync::RwLock::new(
         Config::default()

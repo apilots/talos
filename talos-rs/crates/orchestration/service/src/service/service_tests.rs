@@ -256,11 +256,11 @@ struct TestAuthService;
 
 pub(super) fn configured_test_config() -> TalosConfig {
     let mut config = TalosConfig::default();
-    config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
+    config.worker.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
         reasoning_replay: Default::default(),
         reasoning_efforts: None,
         request_parameters: Default::default(),
-        id: config.llm.model.clone(),
+        id: config.worker.llm.model.clone(),
         name: "Default test model".to_string(),
         context_window: 32_768,
         reasoning: false,
@@ -275,6 +275,7 @@ pub(super) fn configured_test_config() -> TalosConfig {
 fn configured_test_config_with_turn_model() -> TalosConfig {
     let mut config = configured_test_config();
     config
+        .worker
         .llm
         .anthropic
         .models
@@ -558,9 +559,10 @@ async fn test_application_with_worker_storage(
     let profile_store: Arc<dyn ProfileStore> = Arc::new(DatabaseProfileStore::new(&storage));
     let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
     let file_store = Arc::new(DatabaseFileStore::new(&storage));
-    let nodes = crate::AgentNodeService::new(Arc::new(
-        talos_store::node::DatabaseAgentNodeStore::new(&storage),
-    ));
+    let nodes = crate::AgentNodeService::new(
+        Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage)),
+        std::num::NonZeroU32::new(90).unwrap(),
+    );
     let project_store = Arc::new(StorageProjectStore::new(storage).await.unwrap());
     let file_operator = Operator::new(Memory::default()).unwrap().finish();
     let files = Arc::new(

@@ -51,7 +51,11 @@ impl DesktopFixture {
         .await
         .unwrap();
         let store = Arc::new(DatabaseAgentNodeStore::new(&storage));
-        let nodes = AgentNodeService::new(store.clone()).with_agent_catalog_store(Arc::new(
+        let nodes = AgentNodeService::new(
+            store.clone(),
+            talos_config::ServerRuntimePolicy::default().node_lease_seconds,
+        )
+        .with_agent_catalog_store(Arc::new(
             talos_store::personal_agent::StorageAgentMetadataStore::new(storage.clone()),
         ));
         let sessions = Arc::new(DatabaseSessionStore::new(storage).await.unwrap());
@@ -97,15 +101,15 @@ impl DesktopFixture {
         let mut config = Config::default().with_runtime_paths(paths);
         config.apply_derived_paths();
         if let Some(cloud_api) = cloud_api {
-            config.cloud.api_base_url = cloud_api;
-            config.gateway.auth = true;
+            config.common.cloud.api_base_url = cloud_api;
+            config.server.gateway.auth = true;
         }
-        config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
+        config.worker.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
             reasoning_replay: Default::default(),
             reasoning_efforts: None,
             request_parameters: Default::default(),
-            id: config.llm.model.clone(),
-            name: config.llm.model.clone(),
+            id: config.worker.llm.model.clone(),
+            name: config.worker.llm.model.clone(),
             context_window: 32768,
             reasoning: false,
             reasoning_effort: Default::default(),
@@ -113,8 +117,8 @@ impl DesktopFixture {
             input: Vec::new(),
             cost: Default::default(),
         }];
-        config.cloud.agent_base_url = format!("https://{address}");
-        config.cloud.agent_trusted_ca_file = Some(cert);
+        config.common.cloud.agent_base_url = format!("https://{address}");
+        config.common.cloud.agent_trusted_ca_file = Some(cert);
         persist_desktop_config(&config);
         let mut runtime = crate::build_application_runtime_with_migration_dir(
             config.clone(),
@@ -144,7 +148,7 @@ impl DesktopFixture {
         CloudSessionCache::for_talos_home(self.home.path())
             .store(&CloudSessionCacheEntry {
                 schema_version: 2,
-                cloud_api_base_url: self.config.cloud.api_base_url.clone(),
+                cloud_api_base_url: self.config.common.cloud.api_base_url.clone(),
                 access_token: user_id.into(),
                 token_type: "Bearer".into(),
                 expires_at_ms: Some(now + 60_000),
@@ -164,7 +168,7 @@ impl DesktopFixture {
         let account = AccountService::new(
             Arc::new(TestAuth),
             Arc::new(OpenModeUserService),
-            self.config.cloud.api_base_url.clone(),
+            self.config.common.cloud.api_base_url.clone(),
         );
         account
             .set_cloud_session_cache(CloudSessionCache::for_talos_home(self.home.path()))
@@ -245,9 +249,9 @@ async fn desktop_worker_identity_returns_local_system_info_without_server_or_enr
             .system_info()
             .clone(),
         node_id: Some("embedded".into()),
-        control_plane_endpoint: Some(fixture.config.cloud.agent_base_url.clone()),
+        control_plane_endpoint: Some(fixture.config.common.cloud.agent_base_url.clone()),
         control_plane_trusted_ca_pem: crate::desktop_worker::control_plane_trusted_ca_pem(
-            &fixture.config.cloud,
+            &fixture.config.common.cloud,
         )
         .unwrap(),
     };
@@ -305,6 +309,7 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
     );
     let trust = fixture
         .config
+        .common
         .cloud
         .agent_trusted_ca_file
         .as_deref()
@@ -404,9 +409,8 @@ async fn desktop_enrollment_registers_reuses_renamed_uuid_and_recovers_credentia
     let yaml = std::fs::read_to_string(fixture.config.source_path()).unwrap();
     assert!(yaml.contains(&node_id));
     let saved = YamlConfigStore::new(fixture.config.source_path())
-        .load_agent_node()
+        .load_worker_registration()
         .unwrap()
-        .runner
         .unwrap();
     let secret = std::fs::read_to_string(&saved.credential_file).unwrap();
     assert!(!yaml.contains(&secret));
@@ -662,7 +666,7 @@ async fn desktop_pending_first_enrollment_requires_explicit_owned_uuid() {
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
-    assert!(store.load_agent_node().unwrap().runner.is_none());
+    assert!(store.load_worker_registration().unwrap().is_none());
     let identity = host
         .enroll_worker(Some(created.node.node_id.clone()), None)
         .await

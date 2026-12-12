@@ -19,7 +19,7 @@ pub(crate) fn validate_policy(
     config: &Config,
     kernel: &talos_config::AgentKernelConfig,
 ) -> TalosResult<()> {
-    if kernel.tools.bash.output_log != config.agent.kernel.tools.bash.output_log {
+    if kernel.tools.bash.output_log != config.worker.agent.kernel.tools.bash.output_log {
         return Err(TalosError::new(ErrorCode::InvalidRequest,
             "Bash output retention and quotas must use the execution node policy shared by all Agents."));
     }
@@ -59,7 +59,7 @@ async fn run_round(
         GuardTaskReason::Restart => "restart",
     };
     let started = Instant::now();
-    let policy = &initial.agent.kernel.tools.bash.output_log;
+    let policy = &initial.worker.agent.kernel.tools.bash.output_log;
     tracing::info!(target: "talos::output_logs", reason,
         retention_days = policy.retention_days, max_workspace_bytes = policy.max_workspace_bytes,
         max_file_bytes = policy.max_file_bytes, interval_secs = policy.cleanup_interval_secs,
@@ -147,7 +147,7 @@ async fn run_round(
             {
                 continue;
             }
-            current.agent.kernel.tools.bash.output_log.clone()
+            current.worker.agent.kernel.tools.bash.output_log.clone()
         };
         let result = entry
             .scan

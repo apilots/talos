@@ -19,6 +19,9 @@ fn retry_after_respects_server_delay_and_never_shortens_long_delays() {
             builder = builder.header("retry-after", value);
         }
         let response = Response::from(builder.body("").unwrap());
-        assert_eq!(retry_after(&response), expected);
+        assert_eq!(
+            retry_after(&response, &ProviderHttpRetry::default()),
+            expected
+        );
     }
 }

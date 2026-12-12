@@ -8,6 +8,7 @@ use serde::{de::DeserializeOwned, Serialize};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_storage::WorkerExecutionStorageConfig;
 
 mod dream;
 mod history;
@@ -101,16 +102,22 @@ fn decode<T: DeserializeOwned>(value: &str) -> TalosResult<T> {
     serde_json::from_str(value)
         .map_err(|error| TalosError::internal_with_source("Decode Worker execution state.", error))
 }
-fn connection_options(path: &Path) -> SqliteConnectOptions {
+fn connection_options(path: &Path, policy: &WorkerExecutionStorageConfig) -> SqliteConnectOptions {
     SqliteConnectOptions::new()
         .filename(path)
         .foreign_keys(true)
-        .busy_timeout(std::time::Duration::from_secs(10))
+        .busy_timeout(std::time::Duration::from_secs(u64::from(
+            policy.busy_timeout_seconds,
+        )))
 }
 
-async fn connect(options: SqliteConnectOptions) -> TalosResult<SqlitePool> {
+async fn connect(
+    options: SqliteConnectOptions,
+    policy: &WorkerExecutionStorageConfig,
+) -> TalosResult<SqlitePool> {
+    policy.validate()?;
     SqlitePoolOptions::new()
-        .max_connections(4)
+        .max_connections(policy.max_connections)
         .connect_with(options)
         .await
         .map_err(database_error)

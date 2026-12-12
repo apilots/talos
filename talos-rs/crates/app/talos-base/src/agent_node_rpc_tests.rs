@@ -159,7 +159,7 @@ async fn rpc_adapter_enforces_user_owner_and_node_lease_boundaries() {
     .await
     .unwrap();
     let store = Arc::new(DatabaseAgentNodeStore::new(&storage));
-    let nodes = AgentNodeService::new(store.clone());
+    let nodes = AgentNodeService::new(store.clone(), std::num::NonZeroU32::new(90).unwrap());
     let coordinator = Arc::new(CoordinatorImpl::new(
         Arc::new(talos_router::RouterImpl::new()),
         Arc::new(DatabaseSessionStore::new(storage).await.unwrap()),
@@ -330,7 +330,7 @@ async fn tls_client_and_runner_register_then_unregister_over_grpc() {
     .await
     .unwrap();
     let store = Arc::new(DatabaseAgentNodeStore::new(&storage));
-    let nodes = AgentNodeService::new(store.clone());
+    let nodes = AgentNodeService::new(store.clone(), std::num::NonZeroU32::new(90).unwrap());
     let sessions = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
     let created = nodes
         .create_node(

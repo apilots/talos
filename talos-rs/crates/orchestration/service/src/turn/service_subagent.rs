@@ -2,7 +2,13 @@ use super::*;
 
 impl TurnService {
     pub(crate) fn validate_subagent_depth(&self, path: &talos_types::AgentPath) -> TalosResult<()> {
-        let limit = self.base_config.agent.subagent_admission.max_depth.get();
+        let limit = self
+            .base_config
+            .worker
+            .agent
+            .subagent_admission
+            .max_depth
+            .get();
         if path.depth() > limit {
             return Err(TalosError::new(
                 talos_error::ErrorCode::SessionBudgetExceeded,

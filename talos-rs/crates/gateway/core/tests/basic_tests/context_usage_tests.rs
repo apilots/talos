@@ -265,7 +265,7 @@ fn build_agent(
         description: "Context usage integration test agent".to_string(),
         llm_provider_router: provider_router,
         tool_registry: registry,
-        kernel_config: config.agent.kernel.clone(),
+        kernel_config: config.worker.agent.kernel.clone(),
         skill_roots_resolver: empty_skill_roots_resolver(),
         session_artifact_store: Arc::new(FileKernelSessionArtifactStore),
         session_history_reader: history.clone(),
@@ -283,7 +283,7 @@ fn build_agent(
 async fn multi_round_usage_persists_the_last_request_context_through_session_get() {
     let workspace_root = tempfile::tempdir().expect("test Workspace should be created");
     let mut config = test_config();
-    config.workspaces.definitions = vec![talos_config::WorkspaceDefinition::new(
+    config.worker.workspaces.definitions = vec![talos_config::WorkspaceDefinition::new(
         "default",
         workspace_root.path(),
     )];
@@ -291,14 +291,26 @@ async fn multi_round_usage_persists_the_last_request_context_through_session_get
         .resolve_workspace("default", "user-1")
         .expect("test user Workspace should resolve");
     std::fs::create_dir_all(&workspace.root).expect("test user Workspace should be created");
-    config.agent.kernel.prompt.bootstrap.enabled = false;
-    config.agent.kernel.prompt.window.compaction_buffer_tokens = 8;
-    config.agent.kernel.prompt.window.reserved_output_tokens =
-        talos_config::ReservedOutputPolicy::Fixed { tokens: 32 };
+    config.worker.agent.kernel.prompt.bootstrap.enabled = false;
+    config
+        .worker
+        .agent
+        .kernel
+        .prompt
+        .window
+        .compaction_buffer_tokens = 8;
+    config
+        .worker
+        .agent
+        .kernel
+        .prompt
+        .window
+        .reserved_output_tokens = talos_config::ReservedOutputPolicy::Fixed { tokens: 32 };
     let (storage, store) = test_session_storage().await;
     let journal = Arc::new(
         talos_store::execution::WorkerExecutionStore::open(
             &workspace_root.path().join("worker.sqlite"),
+            &Default::default(),
         )
         .await
         .unwrap(),

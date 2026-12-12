@@ -700,7 +700,7 @@ tls_insecure_skip_verify: boolean,
 /**
  * Optional HTTP policy; native adapters retain their defaults when absent.
  */
-http_timeouts?: ProviderHttpTimeouts | null,
+http_timeouts?: ProviderHttpTimeouts | null, http_retry?: ProviderHttpRetry,
 /**
  * API key
  */
@@ -736,6 +736,8 @@ stream_idle_secs: number,
  */
 stream_total_secs: number, };
 
+export type ProviderHttpRetry = { max_attempts: number, default_delay_seconds: number, max_delay_seconds: number, };
+
 export type ProviderConfig = {
 /**
  * Disable HTTPS certificate and hostname verification for this provider.
@@ -744,7 +746,7 @@ tls_insecure_skip_verify: boolean,
 /**
  * Optional HTTP policy; native adapters retain their defaults when absent.
  */
-http_timeouts?: ProviderHttpTimeouts | null,
+http_timeouts?: ProviderHttpTimeouts | null, http_retry?: ProviderHttpRetry,
 /**
  * API key
  */

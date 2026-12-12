@@ -67,8 +67,8 @@ def docker_personal(files, base, worker_model, image, docker, container_args):
     config = yaml.safe_load((files / "talos.yaml").read_text())
     endpoint = config.pop("talos")["worker"]["runtime"]["control_plane_endpoint"]
     model_url = worker_model["custom_providers"][MODEL_PROVIDER]["base_url"]
-    config["llm"] = worker_model
-    config["cloud"].update(api_base_url=model_url.removesuffix("/v1"), agent_base_url=endpoint,
+    config["worker"]["llm"] = worker_model
+    config["common"]["cloud"].update(api_base_url=model_url.removesuffix("/v1"), agent_base_url=endpoint,
                            agent_trusted_ca_file="/home/talos/.talos/conf/tls.crt")
     name = "talo-parity-personal-" + uuid.uuid4().hex[:8]
     volume = name + "-home"
@@ -80,13 +80,13 @@ def docker_personal(files, base, worker_model, image, docker, container_args):
     def provision():
         created = create_computer(base)
         node = created["node"]["nodeId"]
-        config["agent_node"] = {"runner": {
+        config["worker"]["registration"] = {
             "node_id": node,
             "control_plane_endpoint": endpoint,
             "credential_file": "/home/talos/.talos/conf/node.credential",
             "trusted_ca_file": "/home/talos/.talos/conf/tls.crt",
             "transport": "outbound",
-        }}
+        }
         (seed / "talos.yaml").write_text(yaml.safe_dump(config))
         credential = seed / "node.credential"
         credential.touch(mode=0o600)

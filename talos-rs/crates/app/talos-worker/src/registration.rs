@@ -30,8 +30,8 @@ impl RegisteredWorker {
         config: Config,
         on_failure: Option<Arc<dyn Fn(TalosError) + Send + Sync>>,
     ) -> TalosResult<Self> {
-        config.agent_node.validate(&config.gateway)?;
-        let runner = config.agent_node.runner.clone().ok_or_else(|| {
+        config.validate_runtime()?;
+        let runner = config.worker.registration.clone().ok_or_else(|| {
             TalosError::new(ErrorCode::InvalidRequest, "Worker identity is missing")
         })?;
         let (worker, adapter, node, lease_updates) =
@@ -54,7 +54,7 @@ impl RegisteredWorker {
         access_token: &str,
         account_id: &str,
     ) -> TalosResult<agent_protocol::NodeInfo> {
-        let client = registration_client(config, runner).await?;
+        let client = registration_client(runner).await?;
         let token = match read_credential(&runner.credential_file, &config.talos_paths().conf_dir) {
             Ok(token) => token,
             Err(error) => {
@@ -92,7 +92,7 @@ impl RegisteredWorker {
             .read()
             .expect("Worker config lock poisoned")
             .clone();
-        let client = registration_client(&config, runner).await?;
+        let client = registration_client(runner).await?;
         let credential = read_credential(&runner.credential_file, &config.talos_paths().conf_dir)?;
         let adapter = rpc.adapter();
         let resources = AgentSessionDataClient::connect(
@@ -240,7 +240,7 @@ pub(crate) async fn prepare_registered_worker(
     tokio::sync::watch::Receiver<Option<agent_client::AgentNodeLeaseUpdate>>,
 )> {
     let credential = read_credential(&runner.credential_file, &config.talos_paths().conf_dir)?;
-    let node_client = registration_client(&config, runner).await?;
+    let node_client = registration_client(runner).await?;
     let trust = registration_trust(runner)?;
     let resources = AgentSessionDataClient::connect(
         &runner.control_plane_endpoint,
@@ -331,13 +331,8 @@ pub(crate) async fn prepare_registered_worker(
     Ok((worker, adapter, node, lease_updates))
 }
 
-async fn registration_client(
-    config: &Config,
-    runner: &AgentNodeRunnerConfig,
-) -> TalosResult<AgentNodeClient> {
-    let mut node_config = config.agent_node.clone();
-    node_config.runner = Some(runner.clone());
-    node_config.validate(&config.gateway)?;
+async fn registration_client(runner: &AgentNodeRunnerConfig) -> TalosResult<AgentNodeClient> {
+    runner.validate()?;
     match runner.transport() {
         AgentNodeTransport::Outbound => {
             AgentNodeClient::connect_websocket(

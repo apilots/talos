@@ -488,6 +488,7 @@ pub(super) async fn execution_store() -> (
     let store = Arc::new(
         talos_store::execution::WorkerExecutionStore::open(
             &directory.path().join("execution.sqlite"),
+            &Default::default(),
         )
         .await
         .unwrap(),

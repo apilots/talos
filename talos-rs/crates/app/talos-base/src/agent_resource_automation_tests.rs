@@ -44,7 +44,10 @@ async fn automation_requires_the_exact_registered_worker_invocation() {
     .await
     .unwrap();
     let pool = storage.pool().clone();
-    let nodes = AgentNodeService::new(Arc::new(DatabaseAgentNodeStore::new(&storage)));
+    let nodes = AgentNodeService::new(
+        Arc::new(DatabaseAgentNodeStore::new(&storage)),
+        std::num::NonZeroU32::new(90).unwrap(),
+    );
     let sessions = Arc::new(DatabaseSessionStore::new(storage).await.unwrap());
     let created = nodes
         .create_node(

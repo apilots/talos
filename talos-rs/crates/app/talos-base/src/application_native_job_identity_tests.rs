@@ -10,7 +10,7 @@ async fn enrolled_native_jobs_share_public_identity_across_local_entries() {
             &talos_config::AgentNodeRunnerConfig {
                 transport: Some(talos_config::AgentNodeTransport::Outbound),
                 node_id: computer.clone(),
-                control_plane_endpoint: config.cloud.agent_base_url.clone(),
+                control_plane_endpoint: config.common.cloud.agent_base_url.clone(),
                 credential_file: config
                     .source_path()
                     .parent()

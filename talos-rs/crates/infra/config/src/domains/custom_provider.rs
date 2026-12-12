@@ -57,6 +57,9 @@ impl LlmConfig {
 
     /// Validates user-owned instance metadata and provider request extensions.
     pub fn validate_providers(&self) -> TalosResult<()> {
+        for (_, provider) in self.providers() {
+            provider.http_retry.validate()?;
+        }
         for (id, entry) in &self.custom_providers {
             let valid_id = id.len() <= 64
                 && id.starts_with(|c: char| c.is_ascii_lowercase())

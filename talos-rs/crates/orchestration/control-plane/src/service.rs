@@ -24,8 +24,6 @@ use crate::Actor;
 use agent_protocol::NodeAdmissionGates as KeyedGates;
 pub use managed_worker::ensure_managed_worker_access;
 
-const LEASE_SECONDS: i64 = 90;
-
 /// Withdraws the live publication installed by the transport owner.
 /// The callback must release only its own registration, and must not reenter NodeService.
 pub type AgentNodeRevocationHook =
@@ -51,6 +49,7 @@ mod management;
 pub struct AgentNodeService {
     agent_catalog: Option<Arc<talos_store::personal_agent::StorageAgentMetadataStore>>,
     store: Arc<dyn AgentNodeStore>,
+    lease_seconds: std::num::NonZeroU32,
     directory_observer: Arc<std::sync::RwLock<Option<crate::NodeDirectoryObserver>>>,
     current: Arc<Mutex<HashMap<String, CurrentRegistration>>>,
     lifecycle: Arc<KeyedGates>,
@@ -91,9 +90,10 @@ impl AgentNodeService {
             .collect()
     }
 
-    pub fn new(store: Arc<dyn AgentNodeStore>) -> Self {
+    pub fn new(store: Arc<dyn AgentNodeStore>, lease_seconds: std::num::NonZeroU32) -> Self {
         Self {
             store,
+            lease_seconds,
             agent_catalog: None,
             directory_observer: Default::default(),
             current: Arc::new(Mutex::new(HashMap::new())),
@@ -429,7 +429,7 @@ impl AgentNodeService {
             ));
         }
         let credential_expires_at = node.credential_expires_at.ok_or_else(unauthenticated)?;
-        let expires_at = (now_at + LEASE_SECONDS).min(credential_expires_at);
+        let expires_at = (now_at + i64::from(self.lease_seconds.get())).min(credential_expires_at);
         let token = new_token()?;
         let token_hash = hash_token(&token);
         let registered = self
@@ -478,8 +478,8 @@ impl AgentNodeService {
         let _lifecycle = self.lock_lifecycle(node_id).await;
         let now_at = now();
         let node = self.store.get(node_id).await?.ok_or_else(unauthenticated)?;
-        let expires_at =
-            (now_at + LEASE_SECONDS).min(node.credential_expires_at.ok_or_else(unauthenticated)?);
+        let expires_at = (now_at + i64::from(self.lease_seconds.get()))
+            .min(node.credential_expires_at.ok_or_else(unauthenticated)?);
         let renewed = self
             .store
             .renew(RenewNodeParams {

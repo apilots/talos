@@ -29,7 +29,7 @@ from pathlib import Path
 import yaml
 
 config = yaml.safe_load(Path(sys.argv[1]).read_text())
-assert config["llm"]["deepseek"]["base_url"].rstrip("/") == "https://api.deepseek.com"
+assert config["worker"]["llm"]["deepseek"]["base_url"].rstrip("/") == "https://api.deepseek.com"
 workspace = Path(os.environ["CASE_WORKSPACE"])
 (workspace / "source.txt").write_text(secrets.token_hex(16) + "\n")
 prompts = [

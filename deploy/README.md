@@ -55,7 +55,7 @@ embedded Worker; later logins preserve that personal owner, independently of
 subsequent administrator role changes. It uses `direct` gRPC Connect on the
 existing Server TLS endpoint, and private loopback for its own local calls.
 
-Worker connection policy uses `agent_node.runner.transport` with exactly two
+Worker connection policy uses `worker.registration.transport` with exactly two
 values. `outbound` (the default) selects WSS; `direct` selects TLS gRPC Connect.
 Both register and open a Worker-initiated bidirectional task/event stream to
 `control_plane_endpoint`. The Server accepts both on its existing TLS listener
@@ -65,15 +65,16 @@ Neither carrier requires a reachable Worker listener. Transport is independent
 of Computer ownership and managed Talo Runtime selection.
 
 Configuration, models and MCP operations authorize the selected Computer owner.
-Authentication is controlled by `gateway.auth`.
+Authentication is controlled by `server.gateway.auth`.
 
 Managed `$TALOS_HOME/conf/talos.yaml` is normalized against the bundled template
 before loading, with a backup before changes. Obsolete mode keys are removed;
 node identity and credentials are preserved. Obsolete Desktop recovery flags are
 removed without migrating their value. Explicit
-`TALOS_CONFIG` files are operator-owned and skip normalization: remove obsolete
-keys when updating those files, including the retired
-`agent_node.control_plane.trusted_node_ca_file` Server-dialback setting, keeping
+`TALOS_CONFIG` files are operator-owned and skip normalization: move legacy flat
+settings into the six groups documented in the [configuration contract](../docs/development/DEVELOPMENT.md#runtime-configuration)
+before starting the new binary. Remove obsolete keys, including the retired
+`server.control_plane.trusted_node_ca_file` Server-dialback setting, keeping
 the existing runner and credential files.
 Registration and its control-plane TLS/authentication settings are validated together;
 an upgrade that cannot preserve a saved Worker identity stops without rewriting

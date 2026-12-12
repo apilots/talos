@@ -300,14 +300,16 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
         .unwrap();
     pool.close().await;
 
-    let Err(error) = WorkerExecutionStore::open(&path).await else {
+    let Err(error) = WorkerExecutionStore::open(&path, &Default::default()).await else {
         panic!("The Store accepted an execution database that requires Upgrade.");
     };
     assert!(error.is_code(ErrorCode::InvalidRequest));
 
     run_worker_execution_upgrade(&path).await.unwrap();
     run_worker_execution_upgrade(&path).await.unwrap();
-    let store = WorkerExecutionStore::open(&path).await.unwrap();
+    let store = WorkerExecutionStore::open(&path, &Default::default())
+        .await
+        .unwrap();
     let pool = SqlitePoolOptions::new()
         .connect_with(SqliteConnectOptions::new().filename(&path).read_only(true))
         .await
@@ -518,7 +520,9 @@ async fn version_two_upgrade_preserves_waiting_execution_and_command_replay() {
         payload
     );
     drop(store);
-    let reopened = WorkerExecutionStore::open(&path).await.unwrap();
+    let reopened = WorkerExecutionStore::open(&path, &Default::default())
+        .await
+        .unwrap();
     assert_eq!(
         reopened
             .admission(&session(), &events[0].identity, &start_command)

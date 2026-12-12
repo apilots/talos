@@ -15,12 +15,12 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
             "workspace-1",
             home.path(),
         ));
-    config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
+    config.worker.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
         reasoning_replay: Default::default(),
         reasoning_efforts: None,
         request_parameters: Default::default(),
-        id: config.llm.model.clone(),
-        name: config.llm.model.clone(),
+        id: config.worker.llm.model.clone(),
+        name: config.worker.llm.model.clone(),
         context_window: 32768,
         reasoning: false,
         reasoning_effort: Default::default(),
@@ -53,8 +53,8 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
     .await
     .unwrap();
     let (agent_id, harness) = &worker.harnesses()[0];
-    let model_selection = talos_types::resolve_default_model_selection(&config.llm).unwrap();
-    let model = talos_types::resolve_model_catalog(&config.llm)
+    let model_selection = talos_types::resolve_default_model_selection(&config.worker.llm).unwrap();
+    let model = talos_types::resolve_model_catalog(&config.worker.llm)
         .into_iter()
         .find(|model| {
             model.provider == model_selection.model_ref.provider

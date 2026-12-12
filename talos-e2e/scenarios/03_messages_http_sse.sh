@@ -160,7 +160,7 @@ import sys
 import yaml
 
 database_path, session_id, config_path = sys.argv[1:]
-inner_model = yaml.safe_load(Path(config_path).read_text())["agent"]["inner_model"]
+inner_model = yaml.safe_load(Path(config_path).read_text())["worker"]["agent"]["inner_model"]
 provider, model = inner_model["provider"], inner_model["id"]
 with sqlite3.connect(database_path) as connection:
     rows = connection.execute(

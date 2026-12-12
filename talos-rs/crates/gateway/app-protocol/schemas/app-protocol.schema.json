@@ -7249,6 +7249,18 @@
             "null"
           ]
         },
+        "http_retry": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ProviderHttpRetry"
+            }
+          ],
+          "default": {
+            "default_delay_seconds": 5,
+            "max_attempts": 6,
+            "max_delay_seconds": 60
+          }
+        },
         "http_timeouts": {
           "anyOf": [
             {
@@ -9160,6 +9172,11 @@
           "default": {
             "api_key": null,
             "base_url": null,
+            "http_retry": {
+              "default_delay_seconds": 5,
+              "max_attempts": 6,
+              "max_delay_seconds": 60
+            },
             "http_timeouts": null,
             "models": [],
             "protocol": null,
@@ -9176,6 +9193,11 @@
           "default": {
             "api_key": null,
             "base_url": null,
+            "http_retry": {
+              "default_delay_seconds": 5,
+              "max_attempts": 6,
+              "max_delay_seconds": 60
+            },
             "http_timeouts": null,
             "models": [],
             "protocol": null,
@@ -9200,6 +9222,11 @@
           "default": {
             "api_key": null,
             "base_url": null,
+            "http_retry": {
+              "default_delay_seconds": 5,
+              "max_attempts": 6,
+              "max_delay_seconds": 60
+            },
             "http_timeouts": null,
             "models": [],
             "protocol": null,
@@ -9221,6 +9248,11 @@
           "default": {
             "api_key": null,
             "base_url": null,
+            "http_retry": {
+              "default_delay_seconds": 5,
+              "max_attempts": 6,
+              "max_delay_seconds": 60
+            },
             "http_timeouts": null,
             "models": [],
             "protocol": null,
@@ -9237,6 +9269,11 @@
           "default": {
             "api_key": null,
             "base_url": null,
+            "http_retry": {
+              "default_delay_seconds": 5,
+              "max_attempts": 6,
+              "max_delay_seconds": 60
+            },
             "http_timeouts": null,
             "models": [],
             "protocol": null,
@@ -9253,6 +9290,11 @@
           "default": {
             "api_key": null,
             "base_url": null,
+            "http_retry": {
+              "default_delay_seconds": 5,
+              "max_attempts": 6,
+              "max_delay_seconds": 60
+            },
             "http_timeouts": null,
             "models": [],
             "protocol": null,
@@ -12283,6 +12325,18 @@
             "null"
           ]
         },
+        "http_retry": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ProviderHttpRetry"
+            }
+          ],
+          "default": {
+            "default_delay_seconds": 5,
+            "max_attempts": 6,
+            "max_delay_seconds": 60
+          }
+        },
         "http_timeouts": {
           "anyOf": [
             {
@@ -12319,6 +12373,31 @@
           "default": false,
           "description": "Disable HTTPS certificate and hostname verification for this provider.",
           "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "ProviderHttpRetry": {
+      "additionalProperties": false,
+      "description": "Retry only eligible HTTP rejections; never retry an accepted response or transport failure.",
+      "properties": {
+        "default_delay_seconds": {
+          "default": 5,
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "max_attempts": {
+          "default": 6,
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "max_delay_seconds": {
+          "default": 60,
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
         }
       },
       "type": "object"

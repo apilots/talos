@@ -85,7 +85,7 @@ async fn dream_markdown_is_written_to_the_actor_workspace() {
             talos_config::DEFAULT_WORKSPACE_ID,
             workspace.path().to_path_buf(),
         ));
-    config.memory.memory_dirname = "journal".to_string();
+    config.worker.memory.memory_dirname = "journal".to_string();
     let service = MemoryService::new(
         config,
         Arc::new(
@@ -216,11 +216,11 @@ async fn retained_tool_and_dream_readers_follow_worker_configuration_reload() {
     let dream_reader = service.clone();
     {
         let mut config = config.write().unwrap();
-        config.workspaces = WorkspaceConfig {
+        config.worker.workspaces = WorkspaceConfig {
             default_workspace_id: "reloaded".into(),
             definitions: vec![WorkspaceDefinition::new("reloaded", "new-files")],
         };
-        config.memory.memory_dirname = "journal".into();
+        config.worker.memory.memory_dirname = "journal".into();
     }
     let content = dream_memory_for_workspace(
         "reloaded",

@@ -31,6 +31,12 @@ impl Drop for Fixture {
 }
 impl Fixture {
     async fn new(role: talos_types::NodeType) -> Self {
+        Self::with_policy(role, Default::default()).await
+    }
+    async fn with_policy(
+        role: talos_types::NodeType,
+        policy: talos_types::RelayServerPolicy,
+    ) -> Self {
         let home = tempfile::tempdir().unwrap();
         let storage = SqliteStorage::new(home.path().join("directory.db").to_str().unwrap())
             .await
@@ -40,7 +46,10 @@ impl Fixture {
         talos_store::migration::run_migrations(storage.pool(), &migrations)
             .await
             .unwrap();
-        let nodes = AgentNodeService::new(Arc::new(DatabaseAgentNodeStore::new(&storage)));
+        let nodes = AgentNodeService::new(
+            Arc::new(DatabaseAgentNodeStore::new(&storage)),
+            std::num::NonZeroU32::new(90).unwrap(),
+        );
         let owner = Actor::regular("alice");
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -80,7 +89,7 @@ impl Fixture {
             node_id: credential.node_id,
             token: lease.lease_token,
         };
-        let relay = RelayServer::new(nodes.clone());
+        let relay = RelayServer::new(nodes.clone(), policy);
         let shutdown = CancellationToken::new();
         let router = relay.routes(shutdown.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -450,17 +459,29 @@ fn chrono_now() -> i64 {
 
 #[tokio::test]
 async fn silent_product_socket_expires_while_node_lease_heartbeats_remain_valid() {
-    let fixture = Fixture::new(talos_types::NodeType::Personal).await;
+    let fixture = Fixture::with_policy(
+        talos_types::NodeType::Personal,
+        talos_types::RelayServerPolicy {
+            heartbeat_interval_seconds: 1,
+            heartbeat_timeout_seconds: 2,
+            ..Default::default()
+        },
+    )
+    .await;
     let mut host = fixture.host().await;
     let pending = fixture.request("/v1/waiting", Body::empty());
     next_request(&mut host).await;
-    loop {
-        let frame = host.next().await.unwrap().unwrap();
-        if matches!(frame, Message::Ping(_)) {
-            break;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let frame = host.next().await.unwrap().unwrap();
+            if matches!(frame, Message::Ping(_)) {
+                break;
+            }
+            assert!(matches!(frame, Message::Text(_)));
         }
-        assert!(matches!(frame, Message::Text(_)));
-    }
+    })
+    .await
+    .expect("configured heartbeat interval must be used");
     // Do not poll or flush this socket again: its Pong stays unsent.
     let principal = fixture
         .nodes
@@ -477,7 +498,7 @@ async fn silent_product_socket_expires_while_node_lease_heartbeats_remain_valid(
         )
         .await
         .unwrap();
-    let error = tokio::time::timeout(Duration::from_secs(40), pending)
+    let error = tokio::time::timeout(Duration::from_secs(3), pending)
         .await
         .unwrap()
         .unwrap()

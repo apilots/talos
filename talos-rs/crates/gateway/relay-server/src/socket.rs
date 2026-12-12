@@ -21,13 +21,17 @@ impl RelayServer {
         mut socket: WebSocket,
         shutdown: CancellationToken,
     ) -> TalosResult<()> {
-        let hello = tokio::time::timeout(Duration::from_secs(10), socket.recv())
-            .await
-            .map_err(|_| invalid("Product relay authentication timed out."))?
-            .ok_or_else(state::unavailable)?
-            .map_err(|error| {
-                TalosError::internal_with_source("Read product relay authentication.", error)
-            })?;
+        let policy = self.inner.policy;
+        let hello = tokio::time::timeout(
+            Duration::from_secs(u64::from(policy.handshake_timeout_seconds)),
+            socket.recv(),
+        )
+        .await
+        .map_err(|_| invalid("Product relay authentication timed out."))?
+        .ok_or_else(state::unavailable)?
+        .map_err(|error| {
+            TalosError::internal_with_source("Read product relay authentication.", error)
+        })?;
         let HostToRelay::Hello {
             version: _,
             auth,
@@ -71,8 +75,9 @@ impl RelayServer {
             let mut nonce = 0_u64;
             let mut pending_probe = None;
             let mut interval = tokio::time::interval_at(
-                tokio::time::Instant::now() + Duration::from_secs(15),
-                Duration::from_secs(15),
+                tokio::time::Instant::now()
+                    + Duration::from_secs(u64::from(policy.heartbeat_interval_seconds)),
+                Duration::from_secs(u64::from(policy.heartbeat_interval_seconds)),
             );
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
@@ -84,8 +89,8 @@ impl RelayServer {
                     _=tokio::time::sleep_until(deadline),if pending_probe.is_some()=>return Err(TalosError::new(ErrorCode::Timeout,"Product relay liveness timed out.")),
                     _=interval.tick(),if pending_probe.is_none()=>{
                         nonce=nonce.checked_add(1).ok_or_else(state::unavailable)?;
-                        tokio::time::timeout(Duration::from_secs(30),sink.send(Message::Ping(nonce.to_be_bytes().to_vec()))).await.map_err(|error|TalosError::from_source(ErrorCode::Timeout,"Product relay write timed out.",error))?.map_err(|error|TalosError::internal_with_source("Probe product relay liveness.",error))?;
-                        pending_probe=Some((nonce,tokio::time::Instant::now()+Duration::from_secs(30)));continue;
+                        tokio::time::timeout(Duration::from_secs(u64::from(policy.write_timeout_seconds)),sink.send(Message::Ping(nonce.to_be_bytes().to_vec()))).await.map_err(|error|TalosError::from_source(ErrorCode::Timeout,"Product relay write timed out.",error))?.map_err(|error|TalosError::internal_with_source("Probe product relay liveness.",error))?;
+                        pending_probe=Some((nonce,tokio::time::Instant::now()+Duration::from_secs(u64::from(policy.heartbeat_timeout_seconds))));continue;
                     },
                     frame=receivers.next(&mut position)=>frame.ok_or_else(state::unavailable)?,
                 };
@@ -95,18 +100,21 @@ impl RelayServer {
                 if bytes.len() > RELAY_MAX_FRAME_BYTES {
                     return Err(invalid("Product relay frame exceeds the transport limit."));
                 }
-                tokio::time::timeout(Duration::from_secs(30), sink.send(Message::Text(bytes)))
-                    .await
-                    .map_err(|error| {
-                        TalosError::from_source(
-                            ErrorCode::Timeout,
-                            "Product relay write timed out.",
-                            error,
-                        )
-                    })?
-                    .map_err(|error| {
-                        TalosError::internal_with_source("Write product relay frame.", error)
-                    })?;
+                tokio::time::timeout(
+                    Duration::from_secs(u64::from(policy.write_timeout_seconds)),
+                    sink.send(Message::Text(bytes)),
+                )
+                .await
+                .map_err(|error| {
+                    TalosError::from_source(
+                        ErrorCode::Timeout,
+                        "Product relay write timed out.",
+                        error,
+                    )
+                })?
+                .map_err(|error| {
+                    TalosError::internal_with_source("Write product relay frame.", error)
+                })?;
             }
         };
         let reader = async {
@@ -130,7 +138,9 @@ impl RelayServer {
             Ok(())
         };
         let validity = async {
-            let mut interval = tokio::time::interval(Duration::from_secs(1));
+            let mut interval = tokio::time::interval(Duration::from_secs(u64::from(
+                policy.lease_check_interval_seconds,
+            )));
             loop {
                 interval.tick().await;
                 self.inner

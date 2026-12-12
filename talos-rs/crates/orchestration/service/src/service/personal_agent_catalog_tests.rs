@@ -20,9 +20,10 @@ async fn catalog_keeps_online_and_offline_remote_agents_and_excludes_system_rout
     )
     .await;
     let catalog = Arc::new(StorageAgentMetadataStore::new(storage.clone()));
-    let nodes = crate::AgentNodeService::new(Arc::new(
-        talos_store::node::DatabaseAgentNodeStore::new(&storage),
-    ));
+    let nodes = crate::AgentNodeService::new(
+        Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage)),
+        talos_config::ServerRuntimePolicy::default().node_lease_seconds,
+    );
     service.nodes = nodes.clone().into();
     service = service.with_agent_management(catalog.clone());
     let actor = Actor::regular("user-1").with_access_token("user-1");

@@ -12,7 +12,7 @@ from unittest.mock import patch
 from harbor.models.model_api_format import ModelApiFormat
 from harbor.utils.trajectory_validator import TrajectoryValidator
 
-from arena_agent import VERSION, CustomAgent, download, talos_environment
+from arena_agent import VERSION, CustomAgent, download, talos_environment, benchmark_configuration
 import payload
 
 CATALOG = Path(__file__).resolve().parents[2] / "conf/talos.yaml"
@@ -22,14 +22,31 @@ class BenchmarkConfigTests(unittest.TestCase):
     def test_arena_profile_defaults_match_arena_rules(self):
         profile = Path(__file__).resolve().parents[2] / "conf/talos-bench.yaml"
         config = yaml.safe_load(profile.read_text())
-        self.assertFalse(config["memory"]["reflection_enabled"])
-        self.assertEqual(config["agent"]["kernel"]["output"],
+        self.assertFalse(config["worker"]["memory"]["reflection_enabled"])
+        self.assertEqual(config["worker"]["agent"]["kernel"]["output"],
                          {"max_tokens": 131072, "upper_limit": 131072})
-        self.assertEqual((config["llm"]["provider"], config["llm"]["model"]),
+        self.assertEqual((config["worker"]["llm"]["provider"], config["worker"]["llm"]["model"]),
                          ("deepseek", "deepseek-flash"))
-        model = next(item for item in config["llm"]["deepseek"]["models"]
+        model = next(item for item in config["worker"]["llm"]["deepseek"]["models"]
                      if item["id"] == "deepseek-flash")
         self.assertEqual(model["reasoning_effort"], "max")
+
+        # Current and pinned released products keep their own native schema.
+        for installed in [
+            {"agent": {"kernel": {}}, "gateway": {}, "cloud": {}, "logging": {}, "native_marker": 1},
+            {"worker": {"agent": {"kernel": {}}}, "server": {}, "common": {}, "logging": {}, "native_marker": 1},
+        ]:
+            actual = benchmark_configuration(installed, config)
+            owned = "worker" in installed
+            execution = actual["worker"] if owned else actual
+            self.assertEqual(actual["native_marker"], 1)
+            self.assertEqual(execution["agent"]["kernel"]["output"], config["worker"]["agent"]["kernel"]["output"])
+            self.assertEqual(execution["llm"]["model"], "deepseek-flash")
+            self.assertFalse(execution["memory"]["reflection_enabled"])
+            self.assertFalse(actual["logging"]["upstream_request_id"])
+            self.assertNotIn("llm", actual if owned else actual.get("worker", {}))
+            self.assertEqual("common" in actual, owned)
+            self.assertEqual("http_retry" in execution["llm"]["deepseek"], owned)
 
 
 class ConnectionTests(unittest.TestCase):

@@ -22,7 +22,7 @@ async fn owner_registration_restart_and_credential_rotation() {
     .await
     .unwrap();
     let store = Arc::new(DatabaseAgentNodeStore::new(&storage));
-    let service = AgentNodeService::new(store.clone());
+    let service = AgentNodeService::new(store.clone(), std::num::NonZeroU32::new(45).unwrap());
     let owner = Actor::regular("user-1");
     let other = Actor::regular("user-2");
     let administrator = Actor::regular("admin").with_role(UserRole::Admin);
@@ -109,6 +109,10 @@ async fn owner_registration_restart_and_credential_rotation() {
         .await
         .unwrap_err()
         .is_code(ErrorCode::PermissionDenied));
+    assert_eq!(
+        registration.validity.expires_at - registration.validity.server_at,
+        45
+    );
     let lease_auth = NodeAuth {
         node_id: node_id.clone(),
         token: registration.lease_token.clone(),
@@ -186,7 +190,7 @@ async fn owner_registration_restart_and_credential_rotation() {
             .unwrap()
             .available
     );
-    let restarted = AgentNodeService::new(store);
+    let restarted = AgentNodeService::new(store, std::num::NonZeroU32::new(90).unwrap());
     let lease_principal = restarted.authenticate_lease(&lease_auth).await.unwrap();
     let heartbeat = restarted
         .heartbeat(

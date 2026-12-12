@@ -789,9 +789,12 @@ async fn library_client_in(
 ) -> (FakeProvider, AgentHarnessRpcAdapter, Arc<dyn AgentHarness>) {
     let provider = FakeProvider::new(mode);
     let journal = Arc::new(
-        talos_store::execution::WorkerExecutionStore::open(&home.join("worker.sqlite"))
-            .await
-            .unwrap(),
+        talos_store::execution::WorkerExecutionStore::open(
+            &home.join("worker.sqlite"),
+            &Default::default(),
+        )
+        .await
+        .unwrap(),
     );
     let durable: Arc<dyn AgentHarness> = Arc::new(Harness::new(
         TEST_AGENT_ID.into(),

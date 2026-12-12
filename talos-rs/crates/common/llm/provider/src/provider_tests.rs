@@ -238,13 +238,6 @@ fn test_chat_request_builder() {
 }
 
 #[test]
-fn test_provider_config() {
-    let config = ProviderRuntimeConfig::anthropic("test-key");
-    assert_eq!(config.name, "anthropic");
-    assert!(config.base_url.contains("anthropic.com"));
-}
-
-#[test]
 fn test_function_call_roundtrip() {
     let call = FunctionCall::new("call_1", "read", serde_json::json!({"path": "/tmp/a"}));
     let encoded = serde_json::to_string(&call).unwrap();

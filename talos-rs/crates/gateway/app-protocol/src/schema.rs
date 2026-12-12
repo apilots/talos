@@ -424,6 +424,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<talos_types::LlmConfig>());
     output.push_str(&export::<talos_types::CustomProviderConfig>());
     output.push_str(&export::<talos_types::ProviderHttpTimeouts>());
+    output.push_str(&export::<talos_types::ProviderHttpRetry>());
     output.push_str(&export::<talos_types::ProviderConfig>());
     output.push_str(&export::<talos_types::ProviderModelConfig>());
     output.push_str(&export::<talos_types::LlmProtocol>());

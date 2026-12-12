@@ -16,18 +16,21 @@ fn model_environment_overrides_apply_to_the_selected_provider_only() {
     )
     .unwrap();
     let native = load_config_at(path.clone(), paths.clone()).unwrap();
-    assert_eq!(native.llm.model, "deepseek-flash");
+    assert_eq!(native.worker.llm.model, "deepseek-flash");
     assert_eq!(
-        native.llm.deepseek.base_url.as_deref(),
+        native.worker.llm.deepseek.base_url.as_deref(),
         Some("https://api.deepseek.com")
     );
     assert_eq!(
-        native.llm.deepseek.models[0].reasoning_effort,
+        native.worker.llm.deepseek.models[0].reasoning_effort,
         crate::ReasoningEffort::High
     );
-    assert_eq!(native.llm.deepseek.api_key.as_deref(), Some("test-native"));
+    assert_eq!(
+        native.worker.llm.deepseek.api_key.as_deref(),
+        Some("test-native")
+    );
     let mut separate_inner: serde_yaml::Value = serde_yaml::from_str(&yaml).unwrap();
-    separate_inner["agent"]["inner_model"]["id"] = "deepseek-v4-pro".into();
+    separate_inner["worker"]["agent"]["inner_model"]["id"] = "deepseek-v4-pro".into();
     std::fs::write(&path, serde_yaml::to_string(&separate_inner).unwrap()).unwrap();
     std::fs::write(
         &paths.env_file,
@@ -36,7 +39,7 @@ fn model_environment_overrides_apply_to_the_selected_provider_only() {
     .unwrap();
     let endpoint_only = load_config_at(path.clone(), paths.clone()).unwrap();
     assert_eq!(
-        endpoint_only.agent.inner_model.unwrap().id,
+        endpoint_only.worker.agent.inner_model.unwrap().id,
         "deepseek-v4-pro"
     );
     std::fs::write(&path, &yaml).unwrap();
@@ -65,20 +68,23 @@ fn model_environment_overrides_apply_to_the_selected_provider_only() {
         selected
             .models
             .iter()
-            .find(|model| model.id == custom.llm.model)
+            .find(|model| model.id == custom.worker.llm.model)
             .unwrap()
             .reasoning_effort,
         crate::ReasoningEffort::Max
     );
-    assert_eq!(custom.agent.inner_model.unwrap().provider, "baseten");
+    assert_eq!(custom.worker.agent.inner_model.unwrap().provider, "baseten");
     assert_eq!(
-        custom.llm.deepseek.models[0].reasoning_effort,
+        custom.worker.llm.deepseek.models[0].reasoning_effort,
         crate::ReasoningEffort::High
     );
 
     std::fs::write(&paths.env_file, "TALOS_LLM_PROVIDER=baseten\n").unwrap();
     let defaults = load_config_at(path.clone(), paths.clone()).unwrap();
-    assert_eq!(defaults.llm.model, "deepseek-ai/DeepSeek-V4.1-Flash-1017");
+    assert_eq!(
+        defaults.worker.llm.model,
+        "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+    );
     assert_eq!(
         defaults
             .current_provider_config()
@@ -107,7 +113,7 @@ fn config_load_preserves_ordered_path_entries_and_rejects_malformed_entries() {
     let valid = vec![dir.path().join("first bin"), dir.path().join("second bin")];
     let load = |path_prepend: Vec<PathBuf>| {
         let mut config = Config::default();
-        config.agent.kernel.tools.environment.path_prepend = path_prepend;
+        config.worker.agent.kernel.tools.environment.path_prepend = path_prepend;
         let mut value = serde_json::to_value(config).unwrap();
         value["logging"].as_object_mut().unwrap().remove("file");
         value["storage"]
@@ -119,7 +125,10 @@ fn config_load_preserves_ordered_path_entries_and_rejects_malformed_entries() {
     };
 
     let loaded = load(valid.clone()).unwrap();
-    assert_eq!(loaded.agent.kernel.tools.environment.path_prepend, valid);
+    assert_eq!(
+        loaded.worker.agent.kernel.tools.environment.path_prepend,
+        valid
+    );
 
     #[cfg(unix)]
     let unjoinable = dir.path().join("malformed:bin");
@@ -134,7 +143,7 @@ fn config_load_preserves_ordered_path_entries_and_rejects_malformed_entries() {
         let error = load(vec![valid[0].clone(), bad_entry]).unwrap_err();
         assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
         let message = error.to_api_error().message;
-        assert!(message.contains("agent.kernel.tools.environment.path_prepend[1]"));
+        assert!(message.contains("worker.agent.kernel.tools.environment.path_prepend[1]"));
         assert!(!message.contains("malformed"));
     }
 }
@@ -145,7 +154,7 @@ fn config_file_failures_preserve_the_filesystem_cause_and_public_explanation() {
     let paths = TalosPaths::from_home(directory.path().join("home"));
     paths.ensure_base_dirs().unwrap();
     std::fs::create_dir(&paths.config_file).unwrap();
-    let resource = write_resource_template(directory.path(), "gateway: {}\n");
+    let resource = write_resource_template(directory.path(), "server:\n  gateway: {}\n");
     let template = default_config_template_path(resource);
     let config = Config::default();
     let yaml = serde_yaml::to_string(&config).unwrap();
@@ -184,7 +193,7 @@ fn first_run_files_create_config_and_env_secret() {
     let paths = TalosPaths::from_home(dir.path().join(".talos"));
     let resource_dir = write_resource_template(
         dir.path(),
-        "gateway:\n  auth: true\nllm:\n  anthropic:\n    api_key: ${TALOS_LLM_ANTHROPIC_API_KEY}\n",
+        "worker:\n  llm:\n    anthropic:\n      api_key: ${TALOS_LLM_ANTHROPIC_API_KEY}\nserver:\n  gateway:\n    auth: true\n",
     );
 
     paths
@@ -210,11 +219,15 @@ fn first_run_files_create_config_and_env_secret() {
 fn first_run_files_do_not_overwrite_existing_config_or_secret() {
     let dir = tempfile::tempdir().expect("temp dir should be created");
     let paths = TalosPaths::from_home(dir.path().join(".talos"));
-    let resource_dir = write_resource_template(dir.path(), "gateway:\n  auth: true\n");
+    let resource_dir = write_resource_template(dir.path(), "server:\n  gateway:\n    auth: true\n");
     paths
         .ensure_base_dirs()
         .expect("base dirs should be created");
-    std::fs::write(&paths.config_file, "gateway:\n  host: custom\n").expect("config should write");
+    std::fs::write(
+        &paths.config_file,
+        "server:\n  gateway:\n    host: custom\n",
+    )
+    .expect("config should write");
     std::fs::write(&paths.env_file, "TALOS_CLOUD_API_TOKEN=existing\n").expect("env should write");
 
     if !paths.config_file.exists() {
@@ -228,7 +241,7 @@ fn first_run_files_do_not_overwrite_existing_config_or_secret() {
 
     let config = std::fs::read_to_string(&paths.config_file).expect("config should read");
     let env = std::fs::read_to_string(&paths.env_file).expect("env should read");
-    assert_eq!(config, "gateway:\n  host: custom\n");
+    assert_eq!(config, "server:\n  gateway:\n    host: custom\n");
     assert_eq!(env, "TALOS_CLOUD_API_TOKEN=existing\n");
 }
 

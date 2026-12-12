@@ -133,7 +133,9 @@ impl Manager {
         if let agent_protocol::McpOAuthCallbackTarget::ControlPlaneRelay { uri } =
             &params.callback_target
         {
-            if uri != &talos_mcp::mcp_relay_callback_uri(&self.snapshot().cloud.agent_base_url)? {
+            if uri
+                != &talos_mcp::mcp_relay_callback_uri(&self.snapshot().common.cloud.agent_base_url)?
+            {
                 return Err(TalosError::new(
                     ErrorCode::PermissionDenied,
                     "MCP callback origin is not the configured control plane.",

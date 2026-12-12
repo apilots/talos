@@ -42,7 +42,7 @@ def configuration(cluster):
     catalog = data(http(f'{cluster.url}/v1/models?{qa}', token=token))
     require(any(model['name'] == marker for model in catalog['models']), 'Committed model metadata was not published on Worker')
     persisted = yaml.safe_load(Path(a['env']['TALOS_CONFIG']).read_text())
-    require(any(model['name'] == marker for model in persisted['llm'][cluster.model['provider']]['models']), 'Configuration was not persisted on selected Worker')
+    require(any(model['name'] == marker for model in persisted["worker"]["llm"][cluster.model['provider']]['models']), 'Configuration was not persisted on selected Worker')
     require(Path(cluster.server_env['TALOS_CONFIG']).read_bytes() == before_server, 'Control-plane configuration was modified')
     require(not any(model['name'] == marker for model in data(http(f'{cluster.url}/v1/models?{qb}', token=token))['models']), 'Configuration leaked to another Worker')
     passed('config_commit_and_runtime_publication_are_node_local')
@@ -119,8 +119,8 @@ def configuration(cluster):
 
     # Reload a new Workspace definition through the same port; adapter must observe live config.
     saved = yaml.safe_load(config_path.read_text())
-    saved['workspaces']['default_workspace_id'] = 'reloaded'
-    saved['workspaces']['definitions'].append({'workspace_id': 'reloaded', 'root_prefix': 'reloaded-files'})
+    saved["worker"]["workspaces"]["default_workspace_id"] = 'reloaded'
+    saved["worker"]["workspaces"]["definitions"].append({'workspace_id': 'reloaded', 'root_prefix': 'reloaded-files'})
     config_path.write_text(yaml.safe_dump(saved, sort_keys=False))
     data(http(f'{cluster.url}/v1/config/reload?{qa}', {}, token))
     info = data(http(f'{cluster.url}/v1/workspace/info?{qa}', token=token))

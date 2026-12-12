@@ -42,8 +42,7 @@ impl ApplicationHost {
             return Ok(true);
         }
         let local = talos_config::YamlConfigStore::new(self.config.source_path())
-            .load_agent_node()?
-            .runner
+            .load_worker_registration()?
             .map_or_else(|| "embedded".into(), |runner| runner.node_id);
         use talos_store::node::AgentNodeStore;
         Ok(self
@@ -111,8 +110,8 @@ impl ApplicationHost {
         }
         let config = self.config.reload()?;
         let Some(runner) = config
-            .agent_node
-            .runner
+            .worker
+            .registration
             .as_ref()
             .filter(|runner| runner.node_id == node_id)
         else {
@@ -191,7 +190,7 @@ async fn verify_saved_computer(
     runner: &AgentNodeRunnerConfig,
 ) -> TalosResult<()> {
     let token = actor.access_token.as_deref().expect("verified token");
-    if runner.control_plane_endpoint != config.cloud.agent_base_url {
+    if runner.control_plane_endpoint != config.common.cloud.agent_base_url {
         return Err(TalosError::new(
             ErrorCode::Conflict,
             "Saved Worker belongs to another control plane",
@@ -220,6 +219,7 @@ fn local_computer_denied(actor: &Actor, computer_id: &str) -> TalosError {
 
 pub(crate) async fn gateway_client(config: &talos_config::Config) -> TalosResult<AgentNodeClient> {
     let certificate = config
+        .common
         .cloud
         .agent_trusted_ca_file
         .as_ref()
@@ -232,7 +232,7 @@ pub(crate) async fn gateway_client(config: &talos_config::Config) -> TalosResult
             )
         })?;
     AgentNodeClient::connect(
-        &config.cloud.agent_base_url,
+        &config.common.cloud.agent_base_url,
         certificate.map_or(AgentTlsTrust::SystemRoots, AgentTlsTrust::Certificate),
     )
     .await

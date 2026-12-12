@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
-use super::agent_node::{AgentNodeConfig, AgentNodeRunnerConfig};
-use super::network::{GatewayConfig, LlmConfig};
+use super::agent_node::AgentNodeRunnerConfig;
+use super::network::LlmConfig;
 use crate::{Config, ModelRef, WorkspaceConfig};
 
 #[path = "kubernetes_worker.rs"]
@@ -13,20 +13,6 @@ pub use kubernetes::{
     read_pasted_kubeconfig, write_pasted_kubeconfig, KubeconfigSource, KubernetesConfig,
     KubernetesCredential,
 };
-
-/// Runtime configuration is opt-in. An ordinary Server or Worker remains unchanged.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct TalosRuntimeConfig {
-    pub worker: WorkerRuntimeSelection,
-    pub server: ServerRuntimeSelection,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct WorkerRuntimeSelection {
-    pub runtime: Option<WorkerRuntimeConfig>,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -121,15 +107,11 @@ impl Default for DockerEngineConfig {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct ServerRuntimeSelection {
-    pub runtime: ServerRuntimePolicy,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ServerRuntimePolicy {
+    pub shutdown_wait_seconds: u32,
+    pub node_lease_seconds: std::num::NonZeroU32,
     pub idle_timeout_seconds: u32,
     pub request_wait_seconds: u32,
     pub start_timeout_seconds: u32,
@@ -139,6 +121,8 @@ pub struct ServerRuntimePolicy {
 impl Default for ServerRuntimePolicy {
     fn default() -> Self {
         Self {
+            shutdown_wait_seconds: 900,
+            node_lease_seconds: std::num::NonZeroU32::new(90).expect("positive default lease"),
             idle_timeout_seconds: 900,
             request_wait_seconds: 45,
             start_timeout_seconds: 120,
@@ -147,17 +131,16 @@ impl Default for ServerRuntimePolicy {
     }
 }
 
-impl TalosRuntimeConfig {
+impl crate::ServerConfig {
     pub(crate) fn validate(&self, config: &Config) -> TalosResult<()> {
-        let Some(runtime) = &self.worker.runtime else {
-            return Ok(());
-        };
         let invalid = |message| TalosError::new(ErrorCode::InvalidRequest, message);
-        if !config.gateway.auth || config.agent_node.control_plane.is_none() {
-            return Err(invalid("The managed Worker runtime requires an authenticated Server with an Agent node control plane."));
+        let policy = &self.runtime;
+        // The existing Runner renews credentials every 30 seconds.
+        if policy.node_lease_seconds.get() <= 30 {
+            return Err(invalid("server.runtime.node_lease_seconds must exceed the 30-second Worker renewal cadence."));
         }
-        let policy = &self.server.runtime;
-        if policy.request_wait_seconds == 0
+        if policy.shutdown_wait_seconds == 0
+            || policy.request_wait_seconds == 0
             || policy.request_wait_seconds > policy.start_timeout_seconds
             || policy.wake_cooldown_seconds == 0
         {
@@ -165,8 +148,14 @@ impl TalosRuntimeConfig {
         }
         if policy.idle_timeout_seconds == 0 {
             return Err(invalid(
-                "talos.server.runtime.idle_timeout_seconds must be positive.",
+                "server.runtime.idle_timeout_seconds must be positive.",
             ));
+        }
+        let Some(runtime) = &self.managed_workers else {
+            return Ok(());
+        };
+        if !config.server.gateway.auth || config.server.control_plane.is_none() {
+            return Err(invalid("The managed Worker runtime requires an authenticated Server with an Agent node control plane."));
         }
         match runtime.kind {
             WorkerRuntimeKind::DockerEngine => {
@@ -249,27 +238,29 @@ pub fn managed_worker_seed_config(runner: AgentNodeRunnerConfig) -> TalosResult<
         name: &'static str,
         inner_model: Option<ModelRef>,
     }
-
+    #[derive(Serialize)]
+    struct ExecutionSeed {
+        agent: AgentSeed,
+        workspaces: WorkspaceConfig,
+        llm: LlmConfig,
+        registration: AgentNodeRunnerConfig,
+    }
     #[derive(Serialize)]
     struct WorkerSeed {
-        workspaces: WorkspaceConfig,
-        agent: AgentSeed,
-        gateway: GatewayConfig,
-        llm: LlmConfig,
-        agent_node: AgentNodeConfig,
+        worker: ExecutionSeed,
+        server: crate::ServerConfig,
     }
-
     serde_yaml::to_string(&WorkerSeed {
-        workspaces: WorkspaceConfig::default(),
-        agent: AgentSeed {
-            name: "talos-worker",
-            // Override the packaged default until this Worker has its own model.
-            inner_model: None,
+        worker: ExecutionSeed {
+            workspaces: WorkspaceConfig::default(),
+            agent: AgentSeed {
+                name: "talos-worker",
+                inner_model: None,
+            },
+            llm: LlmConfig::default(),
+            registration: runner,
         },
-        gateway: GatewayConfig::default(),
-        llm: LlmConfig::default(),
-        agent_node: AgentNodeConfig {
-            runner: Some(runner),
+        server: crate::ServerConfig {
             ..Default::default()
         },
     })

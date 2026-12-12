@@ -26,9 +26,10 @@ pub(crate) fn spawn(
     host_id: String,
     mut leases: watch::Receiver<Option<AgentNodeLeaseUpdate>>,
     router: Router,
+    policy: talos_config::domains::cloud::RelayClientPolicy,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let result = client(&trust);
+        let result = client(&trust, &policy);
         let http = match result {
             Ok(value) => value,
             Err(error) => {
@@ -61,8 +62,8 @@ pub(crate) fn spawn(
                 lease.auth.clone(),
                 &host_id,
                 router.clone(),
-                connection.clone(),
-                receivers,
+                (connection.clone(), receivers),
+                &policy,
             );
             tokio::pin!(session);
             let mut deadline = lease.deadline;
@@ -85,15 +86,20 @@ pub(crate) fn spawn(
             connection.fail_all().await;
             tokio::select! {
                 changed=leases.changed()=>if changed.is_err(){break},
-                _=tokio::time::sleep(Duration::from_secs(1))=>{},
+                _=tokio::time::sleep(Duration::from_secs(u64::from(policy.reconnect_delay_seconds)))=>{},
             }
         }
     })
 }
-fn client(trust: &AgentTlsTrust) -> TalosResult<reqwest::Client> {
+fn client(
+    trust: &AgentTlsTrust,
+    policy: &talos_config::domains::cloud::RelayClientPolicy,
+) -> TalosResult<reqwest::Client> {
     let mut builder = reqwest::Client::builder()
         .http1_only()
-        .connect_timeout(Duration::from_secs(10))
+        .connect_timeout(Duration::from_secs(u64::from(
+            policy.connect_timeout_seconds,
+        )))
         .redirect(reqwest::redirect::Policy::none());
     if let AgentTlsTrust::Certificate(pem) = trust {
         builder = builder.tls_built_in_root_certs(false);
@@ -117,22 +123,26 @@ async fn connected(
     auth: agent_protocol::NodeAuth,
     host_id: &str,
     router: Router,
-    connection: Arc<Connection>,
-    mut receivers: state::Receivers,
+    session: (Arc<Connection>, state::Receivers),
+    policy: &talos_config::domains::cloud::RelayClientPolicy,
 ) -> TalosResult<()> {
-    let mut socket = tokio::time::timeout(Duration::from_secs(10), async {
-        http.get(endpoint)
-            .upgrade()
-            .web_socket_config(
-                tungstenite::protocol::WebSocketConfig::default()
-                    .max_message_size(Some(RELAY_MAX_FRAME_BYTES))
-                    .max_frame_size(Some(RELAY_MAX_FRAME_BYTES)),
-            )
-            .send()
-            .await?
-            .into_websocket()
-            .await
-    })
+    let (connection, mut receivers) = session;
+    let mut socket = tokio::time::timeout(
+        Duration::from_secs(u64::from(policy.handshake_timeout_seconds)),
+        async {
+            http.get(endpoint)
+                .upgrade()
+                .web_socket_config(
+                    tungstenite::protocol::WebSocketConfig::default()
+                        .max_message_size(Some(RELAY_MAX_FRAME_BYTES))
+                        .max_frame_size(Some(RELAY_MAX_FRAME_BYTES)),
+                )
+                .send()
+                .await?
+                .into_websocket()
+                .await
+        },
+    )
     .await
     .map_err(|error| {
         TalosError::from_source(
@@ -155,17 +165,20 @@ async fn connected(
         ))
         .await
         .map_err(socket_error)?;
-    let first = tokio::time::timeout(Duration::from_secs(10), socket.next())
-        .await
-        .map_err(|error| {
-            TalosError::from_source(
-                ErrorCode::Timeout,
-                "Product relay readiness timed out.",
-                error,
-            )
-        })?
-        .ok_or_else(state::unavailable)?
-        .map_err(socket_error)?;
+    let first = tokio::time::timeout(
+        Duration::from_secs(u64::from(policy.handshake_timeout_seconds)),
+        socket.next(),
+    )
+    .await
+    .map_err(|error| {
+        TalosError::from_source(
+            ErrorCode::Timeout,
+            "Product relay readiness timed out.",
+            error,
+        )
+    })?
+    .ok_or_else(state::unavailable)?
+    .map_err(socket_error)?;
     if !matches!(
         decode(first)?,
         Some(RelayToHost::Ready {
@@ -182,8 +195,9 @@ async fn connected(
         let mut nonce = 0_u64;
         let mut pending_probe = None;
         let mut interval = tokio::time::interval_at(
-            tokio::time::Instant::now() + Duration::from_secs(15),
-            Duration::from_secs(15),
+            tokio::time::Instant::now()
+                + Duration::from_secs(u64::from(policy.heartbeat_interval_seconds)),
+            Duration::from_secs(u64::from(policy.heartbeat_interval_seconds)),
         );
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -195,8 +209,8 @@ async fn connected(
                 _=tokio::time::sleep_until(deadline),if pending_probe.is_some()=>return Err(TalosError::new(ErrorCode::Timeout,"Product relay liveness timed out.")),
                 _=interval.tick(),if pending_probe.is_none()=>{
                     nonce=nonce.checked_add(1).ok_or_else(state::unavailable)?;
-                    tokio::time::timeout(Duration::from_secs(30),sink.send(Message::Ping(nonce.to_be_bytes().to_vec().into()))).await.map_err(|error|TalosError::from_source(ErrorCode::Timeout,"Product relay write timed out.",error))?.map_err(socket_error)?;
-                    pending_probe=Some((nonce,tokio::time::Instant::now()+Duration::from_secs(30)));continue;
+                    tokio::time::timeout(Duration::from_secs(u64::from(policy.write_timeout_seconds)),sink.send(Message::Ping(nonce.to_be_bytes().to_vec().into()))).await.map_err(|error|TalosError::from_source(ErrorCode::Timeout,"Product relay write timed out.",error))?.map_err(socket_error)?;
+                    pending_probe=Some((nonce,tokio::time::Instant::now()+Duration::from_secs(u64::from(policy.heartbeat_timeout_seconds))));continue;
                 },
                 frame=receivers.next(&mut position)=>frame.ok_or_else(state::unavailable)?,
             };
@@ -206,16 +220,15 @@ async fn connected(
             if bytes.len() > RELAY_MAX_FRAME_BYTES {
                 return Err(invalid("Product relay frame exceeds its limit."));
             }
-            tokio::time::timeout(Duration::from_secs(30), sink.send(Message::Text(bytes)))
-                .await
-                .map_err(|error| {
-                    TalosError::from_source(
-                        ErrorCode::Timeout,
-                        "Product relay write timed out.",
-                        error,
-                    )
-                })?
-                .map_err(socket_error)?;
+            tokio::time::timeout(
+                Duration::from_secs(u64::from(policy.write_timeout_seconds)),
+                sink.send(Message::Text(bytes)),
+            )
+            .await
+            .map_err(|error| {
+                TalosError::from_source(ErrorCode::Timeout, "Product relay write timed out.", error)
+            })?
+            .map_err(socket_error)?;
         }
     };
     let reader = async {

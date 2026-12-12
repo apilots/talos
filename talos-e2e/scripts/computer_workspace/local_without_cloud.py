@@ -14,7 +14,7 @@ try:
     env = cluster.config(cluster.server_home, {})
     path = Path(env['TALOS_CONFIG'])
     config = yaml.safe_load(path.read_text())
-    config['gateway']['auth'] = False
+    config["server"]["gateway"]["auth"] = False
     path.write_text(yaml.safe_dump(config, sort_keys=False))
     env['HOME'] = str(cluster.server_home)
     def start():

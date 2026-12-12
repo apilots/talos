@@ -267,6 +267,7 @@ async fn kernel_provider_keeps_streaming_while_live_input_waits_for_a_safe_bound
     let journal = Arc::new(
         talos_store::execution::WorkerExecutionStore::open(
             &temp_dir.path().join("execution.sqlite"),
+            &Default::default(),
         )
         .await
         .unwrap(),
@@ -408,6 +409,7 @@ async fn kernel_provider_clear_session_deletes_only_private_artifacts() {
         Arc::new(
             talos_store::execution::WorkerExecutionStore::open(
                 &temp_dir.path().join("execution.sqlite"),
+                &Default::default(),
             )
             .await
             .unwrap(),

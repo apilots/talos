@@ -15,7 +15,7 @@ class WorkspaceCluster(Cluster):
         if 'runner' in node_config:
             path = Path(env['TALOS_CONFIG'])
             config = yaml.safe_load(path.read_text())
-            config['workspaces'] = {
+            config["worker"]["workspaces"] = {
                 'default_workspace_id': f'pc-{home.name}',
                 'definitions': [
                     {'workspace_id': f'pc-{home.name}', 'root_prefix': 'pc-files'},
@@ -98,7 +98,7 @@ def workspace(cluster):
             f'Project read changed with the Worker offline: {offline!r}, expected {stored_project!r}')
     config_path = Path(selected['env']['TALOS_CONFIG'])
     config = yaml.safe_load(config_path.read_text())
-    config['workspaces']['default_workspace_id'] = 'next'
+    config["worker"]["workspaces"]["default_workspace_id"] = 'next'
     config_path.write_text(yaml.safe_dump(config, sort_keys=False))
     cluster.start_worker('alice-b')
     wait_for(lambda: cluster.info('alice-b').get('available'), 'Worker restart with changed default')
@@ -109,7 +109,7 @@ def workspace(cluster):
     passed('offline_metadata_restart_and_saved_workspace_binding')
 
     cluster.stop(selected['process'])
-    config['workspaces']['definitions'] = [item for item in config['workspaces']['definitions'] if item['workspace_id'] == 'next']
+    config["worker"]["workspaces"]["definitions"] = [item for item in config["worker"]["workspaces"]["definitions"] if item['workspace_id'] == 'next']
     config_path.write_text(yaml.safe_dump(config, sort_keys=False))
     cluster.start_worker('alice-b')
     wait_for(lambda: cluster.info('alice-b').get('available'), 'Worker restart after Workspace removal')

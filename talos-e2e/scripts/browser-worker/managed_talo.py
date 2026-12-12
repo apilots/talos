@@ -142,25 +142,23 @@ def server_files(files, gateway, rpc_port, model_port, worker_image):
     ], check=True, capture_output=True)
     key.chmod(0o644)  # Disposable fixture key, mounted read-only for the image's UID.
     profile = configure(yaml.safe_load((ROOT / "conf/talos-dev.yaml").read_text()), files, 8080, 18080)
-    profile["gateway"]["host"] = "0.0.0.0"
-    profile["agent_node"] = {"control_plane": {
+    profile["server"]["gateway"]["host"] = "0.0.0.0"
+    profile["server"]["control_plane"] = {
         "bind_address": "0.0.0.0:9443",
         "tls_certificate_file": "/fixture/server.crt",
         "tls_private_key_file": "/fixture/server.key",
-    }}
-    profile["cloud"].update(agent_base_url="https://127.0.0.1:9443", agent_trusted_ca_file="/fixture/server.crt")
-    profile["talos"] = {
-        "worker": {"runtime": {
+    }
+    profile["common"]["cloud"].update(agent_base_url="https://127.0.0.1:9443", agent_trusted_ca_file="/fixture/server.crt")
+    profile["server"]["managed_workers"] = {
             "kind": "DockerEngine",
             "image": worker_image,
             "control_plane_endpoint": f"https://{gateway}:{rpc_port}",
             "trusted_ca_file": "/fixture/server.crt",
-        }},
-        "server": {"runtime": {"idle_timeout_seconds": 12}},
-    }
+        }
+    profile["server"]["runtime"] = {"idle_timeout_seconds": 12}
     (files / "talos.yaml").write_text(yaml.safe_dump(profile, sort_keys=False))
-    profile["llm"]["custom_providers"][MODEL_PROVIDER]["base_url"] = f"http://{gateway}:{model_port}/v1"
-    return profile["llm"]
+    profile["worker"]["llm"]["custom_providers"][MODEL_PROVIDER]["base_url"] = f"http://{gateway}:{model_port}/v1"
+    return profile["worker"]["llm"]
 
 
 def managed_resource(kind, instance):
@@ -523,14 +521,14 @@ def run_native_stage(files, base, rpc_port, issuer_port, stage):
         cert = files / "server.crt"
         start_ingress(stack, home, ingress, base, rpc_port, cert, files / "server.key")
         profile = config(home, 8080, issuer_port)
-        profile["cloud"].update(agent_base_url=ingress, agent_trusted_ca_file=str(cert))
+        profile["common"]["cloud"].update(agent_base_url=ingress, agent_trusted_ca_file=str(cert))
         (home / "conf").mkdir()
         cfg = home / "conf/talos.yaml"
         cfg.write_text(yaml.safe_dump(profile))
         auth = home / "auth"
         auth.mkdir(mode=0o700)
         session = auth / "cloud-session.json"
-        session.write_text(json.dumps({"schema_version": 2, "cloud_api_base_url": profile["cloud"]["api_base_url"],
+        session.write_text(json.dumps({"schema_version": 2, "cloud_api_base_url": profile["common"]["cloud"]["api_base_url"],
             "access_token": TOKEN, "token_type": "Bearer", "expires_at_ms": int(time.time() * 1000)+3600000,
             "last_used_at_ms": int(time.time() * 1000), "user": ACCOUNTS[TOKEN]}))
         session.chmod(0o600)

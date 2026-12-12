@@ -15,7 +15,7 @@ impl Fixture {
         let repo = root.join("repo");
         repository(&repo).await;
         let store = Arc::new(
-            WorkerExecutionStore::open(&root.join("worker.sqlite"))
+            WorkerExecutionStore::open(&root.join("worker.sqlite"), &Default::default())
                 .await
                 .unwrap(),
         );
@@ -144,9 +144,12 @@ async fn creation_persists_binding_and_replays_the_same_checkout_after_restart()
     assert!(binding.checkout_root.starts_with(f.home.join("worktrees")));
     let reopened = WorkerWorktreeService::new(
         Arc::new(
-            WorkerExecutionStore::open(&f._directory.path().join("worker.sqlite"))
-                .await
-                .unwrap(),
+            WorkerExecutionStore::open(
+                &f._directory.path().join("worker.sqlite"),
+                &Default::default(),
+            )
+            .await
+            .unwrap(),
         ),
         f.home,
     );
@@ -334,9 +337,10 @@ async fn peer_cannot_claim_checkout_between_removal_check_and_git_remove() {
     use std::{os::unix::fs::PermissionsExt, time::Duration};
     const PEER_ROOT: &str = "TALOS_TEST_WORKTREE_REMOVAL_ROOT";
     if let Some(root) = std::env::var_os(PEER_ROOT).map(PathBuf::from) {
-        let store = WorkerExecutionStore::open_current(&root.join("worker.sqlite"))
-            .await
-            .unwrap();
+        let store =
+            WorkerExecutionStore::open_current(&root.join("worker.sqlite"), &Default::default())
+                .await
+                .unwrap();
         let owner = WorkerWorktreeService::new(Arc::new(store), root.join(".talos"));
         execute(
             &owner,

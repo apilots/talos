@@ -221,7 +221,7 @@ fn maintained_yaml_templates_publish_identical_tool_defaults() {
             .join(name);
         let value: serde_yaml::Value =
             serde_yaml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        let tools = &value["agent"]["kernel"]["tools"];
+        let tools = &value["worker"]["agent"]["kernel"]["tools"];
         assert!(tools.get("local_exec").is_none());
         assert_eq!(
             tools["environment"]["path_prepend"],

@@ -57,7 +57,16 @@ fn connection(url: &str, timeouts: ProviderHttpTimeouts) -> ProtocolProvider {
         json!({"base_url":url,"http_timeouts":timeouts,"models":[{"id":"opaque"}]}),
     )
     .unwrap();
-    ProtocolProvider::new("test-connection", LlmProtocol::Chat, &config, "opaque").unwrap()
+    let mut provider =
+        ProtocolProvider::new("test-connection", LlmProtocol::Chat, &config, "opaque").unwrap();
+    // Loopback fixtures must not route connection failures through an ambient system proxy.
+    provider.clients = ProviderHttpClients::new(
+        || reqwest::Client::builder().no_proxy(),
+        Some(&timeouts),
+        crate::http::TlsVerification::Verify,
+    )
+    .unwrap();
+    provider
 }
 
 fn short_timeouts() -> ProviderHttpTimeouts {
@@ -429,14 +438,16 @@ async fn waiting_for_response_headers_is_bounded_and_classified() {
 #[tokio::test(flavor = "current_thread")]
 async fn model_http_classifies_connection_and_status_without_logging_json_decode() {
     let (log, _guard) = capture_logs();
-    // Port zero cannot be a listening TCP endpoint.
-    let url = "http://127.0.0.1:0";
+    // Use a closed real port: some HTTP stacks interpret port zero as an HTTP endpoint.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    drop(listener);
     let request = || ChatRequest::new_user("fixture-private-prompt", "opaque");
-    let error = connection(url, short_timeouts())
+    let error = connection(&url, short_timeouts())
         .chat(request())
         .await
         .unwrap_err();
-    assert_eq!(error.error_code(), ErrorCode::InternalError);
+    assert_eq!(error.error_code(), ErrorCode::InternalError, "{error:?}");
 
     for (status, expected) in [
         ("429 Too Many Requests", ErrorCode::UsageLimitExceeded),

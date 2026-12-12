@@ -203,7 +203,7 @@ async fn worker_runtime_settings_require_the_authenticated_server_admin() {
 #[tokio::test]
 async fn socket_enabled_server_guards_default_and_explicit_embedded_workspace_access() {
     let mut config = test_config();
-    config.talos.worker.runtime = Some(talos_config::WorkerRuntimeConfig {
+    config.server.managed_workers = Some(talos_config::WorkerRuntimeConfig {
         kind: talos_config::domains::managed_worker::WorkerRuntimeKind::DockerEngine,
         image: "example.test/worker@sha256:0000000000000000000000000000000000000000000000000000000000000000".into(),
         control_plane_endpoint: "https://agent.example.test".into(),

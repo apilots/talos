@@ -141,11 +141,11 @@ impl HostFixture {
         paths.ensure_base_dirs().unwrap();
         let mut config = Config::default().with_runtime_paths(paths);
         config.apply_derived_paths();
-        config.gateway.auth = true;
-        config.agent.kernel.tools.enable_mcp_tools = false;
-        config.automation.dream_memory_maintenance.cron = CRON.into();
-        config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
-            id: config.llm.model.clone(),
+        config.server.gateway.auth = true;
+        config.worker.agent.kernel.tools.enable_mcp_tools = false;
+        config.management.automation.dream_memory_maintenance.cron = CRON.into();
+        config.worker.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
+            id: config.worker.llm.model.clone(),
             name: "Native control fixture".into(),
             context_window: 32768,
             reasoning: false,

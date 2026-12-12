@@ -7,19 +7,30 @@ async fn join_never_creates_the_directory_database_or_ledger() {
         dir.path().join("execution.sqlite"),
         dir.path().join("absent/execution.sqlite"),
     ] {
-        assert!(WorkerExecutionStore::open_current(&path).await.is_err());
+        assert!(
+            WorkerExecutionStore::open_current(&path, &Default::default())
+                .await
+                .is_err()
+        );
     }
     assert_eq!(dir.path().read_dir().unwrap().count(), 0);
 
     let path = dir.path().join("execution.sqlite");
-    let pool = connect(connection_options(&path).create_if_missing(true))
-        .await
-        .unwrap();
+    let pool = connect(
+        connection_options(&path, &Default::default()).create_if_missing(true),
+        &Default::default(),
+    )
+    .await
+    .unwrap();
     sqlx::query("CREATE TABLE unrelated(id INTEGER)")
         .execute(&pool)
         .await
         .unwrap();
-    assert!(WorkerExecutionStore::open_current(&path).await.is_err());
+    assert!(
+        WorkerExecutionStore::open_current(&path, &Default::default())
+            .await
+            .is_err()
+    );
     let tables: Vec<String> =
         sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='table'")
             .fetch_all(&pool)
@@ -44,13 +55,13 @@ async fn join_rejects_inexact_ledgers_without_changing_them() {
     ] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("execution.sqlite");
-        let owner = WorkerExecutionStore::open(&path).await.unwrap();
+        let owner = WorkerExecutionStore::open(&path, &Default::default()).await.unwrap();
         sqlx::query(mutation).execute(&owner.pool).await.unwrap();
         let ledger = || sqlx::query_as::<_, (i64,i64,Vec<u8>)>("SELECT version,success,checksum FROM _sqlx_migrations ORDER BY version").fetch_all(&owner.pool);
         let damaged = ledger().await.unwrap();
-        let error = WorkerExecutionStore::open_current(&path).await.err().expect("join must fail closed");
+        let error = WorkerExecutionStore::open_current(&path, &Default::default()).await.err().expect("join must fail closed");
         assert!(error.is_code(ErrorCode::InvalidRequest) && error.to_string().contains(reason), "{error}");
-        let preflight = WorkerExecutionStore::verify_upgrade_source(&path).await;
+        let preflight = WorkerExecutionStore::verify_upgrade_source(&path, &Default::default()).await;
         // Only a truncated tail is a valid older prefix. A gap in the middle,
         // dirty row, changed checksum or future migration cannot be upgraded.
         assert_eq!(preflight.is_ok(), valid_prefix);
@@ -62,12 +73,24 @@ async fn join_rejects_inexact_ledgers_without_changing_them() {
 async fn shared_join_is_writable_but_cannot_recover_another_writers_log() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("execution.sqlite");
-    let owner = WorkerExecutionStore::open(&path).await.unwrap();
+    let policy = WorkerExecutionStorageConfig {
+        max_connections: 2,
+        busy_timeout_seconds: 3,
+    };
+    let owner = WorkerExecutionStore::open(&path, &policy).await.unwrap();
     let ranges = owner
         .turn_log
         .append("unpublished", 0, 0, &[b"42".to_vec()])
         .unwrap();
-    let joined = WorkerExecutionStore::open_current(&path).await.unwrap();
+    let joined = WorkerExecutionStore::open_current(&path, &policy)
+        .await
+        .unwrap();
+    assert_eq!(joined.pool.options().get_max_connections(), 2);
+    let busy: i64 = sqlx::query_scalar("PRAGMA busy_timeout")
+        .fetch_one(&joined.pool)
+        .await
+        .unwrap();
+    assert_eq!(busy, 3000);
     assert!(joined
         .recover_turn_logs()
         .await

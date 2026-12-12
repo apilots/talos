@@ -115,20 +115,27 @@ async fn gateway_timeout_recovery_applies_to_non_streaming_requests() {
 
 #[tokio::test]
 async fn exhausted_gateway_retries_keep_the_final_typed_error() {
-    let (url, requests, server) =
-        gateway(vec![502, 503, 502, 503, 502, 504, 200], RESPONSES_STREAM).await;
-    let provider = OpenAIProvider::new(OpenAIConfig::new("test-key").with_base_url(url));
-    let error = provider
-        .stream_model_blocks(ChatRequest::new_user("task", "test"))
-        .await
-        .err()
-        .unwrap();
-    assert_eq!(error.error_code(), talos_error::ErrorCode::Timeout);
-    assert!(error
-        .diagnostic_message()
-        .contains("upstream_request_id=req-504"));
-    assert_eq!(requests.lock().unwrap().len(), 6);
-    server.abort();
+    for max_attempts in [1_u32, 3, 6] {
+        let (url, requests, server) =
+            gateway(vec![504; max_attempts as usize + 1], RESPONSES_STREAM).await;
+        let provider = OpenAIProvider::new(OpenAIConfig::new("test-key").with_base_url(url))
+            .with_http_retry(talos_llm_provider::http::ProviderHttpRetry {
+                max_attempts,
+                default_delay_seconds: 1,
+                max_delay_seconds: 3,
+            });
+        let error = provider
+            .stream_model_blocks(ChatRequest::new_user("task", "test"))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error.error_code(), talos_error::ErrorCode::Timeout);
+        assert!(error
+            .diagnostic_message()
+            .contains("upstream_request_id=req-504"));
+        assert_eq!(requests.lock().unwrap().len(), max_attempts as usize);
+        server.abort();
+    }
 }
 
 #[tokio::test]

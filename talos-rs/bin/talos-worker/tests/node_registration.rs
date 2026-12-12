@@ -102,7 +102,7 @@ async fn verify_node_lifecycle(configuration: Configuration) {
         sessions.clone(),
         store.clone(),
     ));
-    let nodes = AgentNodeService::new(store.clone());
+    let nodes = AgentNodeService::new(store.clone(), std::num::NonZeroU32::new(90).unwrap());
     let created = nodes
         .create_node(
             &Actor::regular("user-1"),
@@ -125,15 +125,34 @@ async fn verify_node_lifecycle(configuration: Configuration) {
         std::fs::set_permissions(&credential_path, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
     let config_path = conf.join("talos.yaml");
-    std::fs::write(
-        &config_path,
-        format!(
-            "workspaces:\n  default_workspace_id: default\n  definitions:\n    - workspace_id: default\n      root_prefix: workspace-talos\nagent:\n  name: talos\ngateway:\n  host: 127.0.0.1\n  port: 8080\n  auth: true\nllm:\n  provider: openai\n  model: test\nagent_node:\n  runner:\n    transport: direct\n    node_id: {node_id}\n    control_plane_endpoint: https://{address}\n    credential_file: {:?}\n    trusted_ca_file: {:?}\n",
-            credential_path.display().to_string(),
-            certificate_path.display().to_string(),
-        ),
-    )
-    .unwrap();
+    let registration = format!(
+        "    transport: direct\n    node_id: {node_id}\n    control_plane_endpoint: https://{address}\n    credential_file: {:?}\n    trusted_ca_file: {:?}\n",
+        credential_path.display().to_string(),
+        certificate_path.display().to_string(),
+    );
+    let template = format!(
+        r#"common: {{}}
+management: {{}}
+server:
+  gateway:
+    host: 127.0.0.1
+    port: 8080
+    auth: true
+worker:
+  workspaces:
+    default_workspace_id: default
+    definitions:
+      - workspace_id: default
+        root_prefix: workspace-talos
+  agent:
+    name: talos
+  llm:
+    provider: openai
+    model: test
+  registration:
+{registration}"#
+    );
+    std::fs::write(&config_path, &template).unwrap();
 
     let stop_control = CancellationToken::new();
     let control = control_server(
@@ -158,9 +177,30 @@ async fn verify_node_lifecycle(configuration: Configuration) {
         Configuration::Managed => {
             let resource = directory.path().join("resources");
             std::fs::create_dir_all(resource.join("conf")).unwrap();
-            let template = std::fs::read_to_string(&config_path).unwrap();
             std::fs::write(resource.join("conf/talos.yaml"), &template).unwrap();
-            let old = format!("mode: cloud\n{template}\ndesktop:\n  connection_mode: local\n  enrollment_pending: true\n");
+            let old = format!(
+                r#"mode: cloud
+agent_node:
+  runner:
+{registration}desktop:
+  connection_mode: local
+  enrollment_pending: true
+agent:
+  name: talos
+llm:
+  provider: openai
+  model: test
+workspaces:
+  default_workspace_id: default
+  definitions:
+    - workspace_id: default
+      root_prefix: workspace-talos
+gateway:
+  host: 127.0.0.1
+  port: 8080
+  auth: true
+"#
+            );
             std::fs::write(&config_path, old).unwrap();
             // Simulate termination after durable identity/credential persistence
             // but before cleanup. Startup must register the same identity unaided.
@@ -201,9 +241,17 @@ async fn verify_node_lifecycle(configuration: Configuration) {
     .unwrap();
     assert_eq!(std::fs::read(&credential_path).unwrap(), saved_credential);
     if matches!(configuration, Configuration::Managed) {
-        let upgraded = std::fs::read_to_string(&config_path).unwrap();
-        assert!(upgraded.contains(&node_id));
-        assert!(upgraded.contains("transport: direct"));
+        let upgraded = talos_config::YamlConfigStore::new(config_path.clone())
+            .load_worker_registration()
+            .unwrap()
+            .expect("upgraded configuration must preserve Worker registration");
+        assert_eq!(upgraded.node_id, node_id);
+        assert_eq!(
+            upgraded.transport(),
+            talos_config::AgentNodeTransport::Direct
+        );
+        assert_eq!(upgraded.credential_file, credential_path);
+        assert_eq!(upgraded.trusted_ca_file.as_ref(), Some(&certificate_path));
         assert!(std::fs::read_dir(&conf).unwrap().any(|entry| entry
             .unwrap()
             .file_name()
@@ -212,7 +260,7 @@ async fn verify_node_lifecycle(configuration: Configuration) {
     }
     stop_control.cancel();
     control_task.await.unwrap().unwrap();
-    let restarted = AgentNodeService::new(store.clone());
+    let restarted = AgentNodeService::new(store.clone(), std::num::NonZeroU32::new(90).unwrap());
     let stop_restarted = CancellationToken::new();
     let control = control_server(&control_config, restarted, coordinator.clone(), sessions);
     let control_task = tokio::spawn(control.run(stop_restarted.clone()));

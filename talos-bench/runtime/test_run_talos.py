@@ -48,7 +48,7 @@ class ReflectionConfigTests(unittest.TestCase):
 
                     def run_command(command, *, env, **kwargs):
                         config = json.loads(Path(env["TALOS_CONFIG"]).read_text())
-                        self.assertEqual(config["memory"]["reflection_enabled"], expected)
+                        self.assertEqual(config["worker"]["memory"]["reflection_enabled"], expected)
                         return SimpleNamespace(returncode=0)
 
                     environment = {} if value is None else {"TALOS_BENCH_MEMORY_REFLECTION": value}

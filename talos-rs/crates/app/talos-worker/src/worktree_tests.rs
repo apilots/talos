@@ -54,9 +54,12 @@ async fn deferred_tool_discovers_the_worker_and_binds_without_a_product_callback
             .success());
     }
     let store = Arc::new(
-        talos_store::execution::WorkerExecutionStore::open(&root.join("worker.sqlite"))
-            .await
-            .unwrap(),
+        talos_store::execution::WorkerExecutionStore::open(
+            &root.join("worker.sqlite"),
+            &Default::default(),
+        )
+        .await
+        .unwrap(),
     );
     admit_turn(&store, &scope(), 0, 10, false).await;
     let service = Arc::new(WorkerWorktreeService::new(store, root.join(".talos")));

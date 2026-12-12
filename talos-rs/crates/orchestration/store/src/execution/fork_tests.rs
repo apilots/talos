@@ -3,9 +3,10 @@ use super::*;
 #[tokio::test]
 async fn fork_reads_its_own_committed_prefix_after_the_parent_is_retired() {
     let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-        .await
-        .unwrap();
+    let store =
+        WorkerExecutionStore::open(&directory.path().join("worker.sqlite"), &Default::default())
+            .await
+            .unwrap();
     let source = session();
     let target = AgentSessionContext {
         definition: None,

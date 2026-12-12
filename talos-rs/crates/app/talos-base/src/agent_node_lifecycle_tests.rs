@@ -34,7 +34,11 @@ impl Fixture {
         let catalog = Arc::new(talos_store::personal_agent::StorageAgentMetadataStore::new(
             storage.clone(),
         ));
-        let nodes = AgentNodeService::new(store.clone()).with_agent_catalog_store(catalog.clone());
+        let nodes = AgentNodeService::new(
+            store.clone(),
+            talos_config::ServerRuntimePolicy::default().node_lease_seconds,
+        )
+        .with_agent_catalog_store(catalog.clone());
         let sessions = Arc::new(DatabaseSessionStore::new(storage).await.unwrap());
         let publisher = RemoteNodePublisher {
             coordinator_id: uuid::Uuid::new_v4().to_string(),
@@ -219,7 +223,10 @@ async fn outbound_registration_renews_without_publishing_and_preserves_uuid_on_r
     ));
 
     // A new control service uses persisted identity and credentials, but has no live connection.
-    let restarted_nodes = AgentNodeService::new(fixture.store.clone());
+    let restarted_nodes = AgentNodeService::new(
+        fixture.store.clone(),
+        talos_config::ServerRuntimePolicy::default().node_lease_seconds,
+    );
     let restarted_publisher = RemoteNodePublisher {
         coordinator_id: uuid::Uuid::new_v4().to_string(),
         connections: Arc::default(),

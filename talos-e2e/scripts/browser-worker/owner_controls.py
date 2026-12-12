@@ -39,10 +39,10 @@ def start_server(stack, directory):
         check=True, capture_output=True)
     key.chmod(0o644)  # Disposable certificate read by the packaged non-root user.
     profile = config(directory, 8080, 18080)
-    profile['gateway']['host'] = '0.0.0.0'
-    profile['cloud'].update(agent_base_url='https://127.0.0.1:9443',
+    profile["server"]["gateway"]["host"] = '0.0.0.0'
+    profile["common"]["cloud"].update(agent_base_url='https://127.0.0.1:9443',
                             agent_trusted_ca_file='/fixture/tls.crt', web_base_url=issuer)
-    profile['agent_node']['control_plane'] = {
+    profile["server"]["control_plane"] = {
         'bind_address': '0.0.0.0:9443', 'tls_certificate_file': '/fixture/tls.crt',
         'tls_private_key_file': '/fixture/tls.key',
     }
@@ -170,7 +170,7 @@ def web_acceptance(web, computer, display_name):
 class Desktop:
     def __init__(self, stack, home, issuer, ingress, cert):
         profile = config(home, 8080, int(issuer.rsplit(':', 1)[1]))
-        profile['cloud'].update(agent_base_url=ingress, agent_trusted_ca_file=str(cert))
+        profile["common"]["cloud"].update(agent_base_url=ingress, agent_trusted_ca_file=str(cert))
         path = home / 'conf/talos.yaml'
         path.parent.mkdir()
         path.write_text(yaml.safe_dump(profile))

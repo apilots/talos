@@ -119,10 +119,10 @@ describe("custom provider configuration", () => {
 it("preserves HTTP deadlines when editing a connection and explicit efforts when editing a model", () => {
   const onSave = vi.fn();
   const http_timeouts = { connect_secs: 5, response_secs: 120, stream_idle_secs: 60, stream_total_secs: 600 };
-  render(<CustomProviderModal initial={{ name: "Local", protocol: "chat", base_url: "http://localhost:8000/v1", models: [], http_timeouts, tls_insecure_skip_verify: true }} onSave={onSave} onClose={() => {}} />);
+  render(<CustomProviderModal initial={{ name: "Local", protocol: "chat", base_url: "http://localhost:8000/v1", models: [], http_timeouts, http_retry: { max_attempts: 2, default_delay_seconds: 1, max_delay_seconds: 3 }, tls_insecure_skip_verify: true }} onSave={onSave} onClose={() => {}} />);
   fireEvent.change(screen.getByLabelText("Display name"), { target: { value: "Edited" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ name: "Edited", http_timeouts, tls_insecure_skip_verify: true }));
+  expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ name: "Edited", http_timeouts, http_retry: { max_attempts: 2, default_delay_seconds: 1, max_delay_seconds: 3 }, tls_insecure_skip_verify: true }));
   const original = { ...formToModel({ ...emptyModelForm, id: "opaque", reasoning: true }), reasoning_efforts: ["light", "medium", "xhigh"] as const };
   const model = { ...original, reasoning_efforts: [...original.reasoning_efforts] };
   expect(formToModel(modelToForm(model), model).reasoning_efforts).toEqual(["light", "medium", "xhigh"]);

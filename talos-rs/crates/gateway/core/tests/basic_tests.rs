@@ -41,9 +41,9 @@ fn test_config_reload_hook(config: TalosConfig) -> ConfigReloadHook {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
         match trigger {
-            ConfigReloadTrigger::Llm(llm) => next.llm = *llm,
+            ConfigReloadTrigger::Llm(llm) => next.worker.llm = *llm,
             ConfigReloadTrigger::WebSearch(web_search) => {
-                next.agent.kernel.tools.web_search = *web_search;
+                next.worker.agent.kernel.tools.web_search = *web_search;
             }
             ConfigReloadTrigger::Explicit => {}
         }
@@ -106,10 +106,13 @@ async fn test_worker_coordinator(
     journal: Arc<talos_store::execution::WorkerExecutionStore>,
 ) -> Arc<CoordinatorImpl> {
     let nodes = Arc::new(talos_store::node::DatabaseAgentNodeStore::new(storage));
-    talos_service::AgentNodeService::new(nodes.clone())
-        .register_embedded(true)
-        .await
-        .unwrap();
+    talos_service::AgentNodeService::new(
+        nodes.clone(),
+        talos_config::ServerRuntimePolicy::default().node_lease_seconds,
+    )
+    .register_embedded(true)
+    .await
+    .unwrap();
     let router = talos_router::RouterImpl::new();
     talos_router::Router::add_binding(
         &router,
@@ -124,7 +127,7 @@ async fn test_worker_coordinator(
     .unwrap();
     let coordinator = Arc::new(CoordinatorImpl::new(Arc::new(router), store, nodes));
     let settings = talos_worker::config::ConfigService::new(
-        Arc::new(InMemoryLlmConfigStore::new(config.llm.clone())),
+        Arc::new(InMemoryLlmConfigStore::new(config.worker.llm.clone())),
         Arc::new(tokio::sync::RwLock::new(())),
         test_config_reload_hook(config.clone()),
     );
@@ -210,9 +213,12 @@ async fn test_gateway() -> ServiceGateway {
     let (storage, store) = test_session_storage().await;
     let directory = tempfile::tempdir().unwrap();
     let journal = Arc::new(
-        talos_store::execution::WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-            .await
-            .unwrap(),
+        talos_store::execution::WorkerExecutionStore::open(
+            &directory.path().join("worker.sqlite"),
+            &Default::default(),
+        )
+        .await
+        .unwrap(),
     );
     let harness = talos_agent::create_agent_harness(
         "default".into(),
@@ -254,9 +260,10 @@ async fn test_gateway_with_coordinator(
 ) -> ServiceGateway {
     let profile_store: Arc<dyn ProfileStore> = Arc::new(DatabaseProfileStore::new(&storage));
     let file_store = Arc::new(DatabaseFileStore::new(&storage));
-    let nodes = talos_service::AgentNodeService::new(Arc::new(
-        talos_store::node::DatabaseAgentNodeStore::new(&storage),
-    ));
+    let nodes = talos_service::AgentNodeService::new(
+        Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage)),
+        talos_config::ServerRuntimePolicy::default().node_lease_seconds,
+    );
     let project_store_impl = Arc::new(StorageProjectStore::new(storage).await.unwrap());
     let session_store: Arc<dyn SessionStore> = store.clone();
     let project_store: Arc<dyn ProjectStore> = project_store_impl.clone();
@@ -298,13 +305,13 @@ mod context_usage_tests;
 
 fn test_config() -> TalosConfig {
     let mut config = TalosConfig::default();
-    config.llm.provider = "anthropic".to_string();
-    config.llm.model = "claude-3-5-sonnet".to_string();
-    config.llm.anthropic.models = vec![ProviderModelConfig {
+    config.worker.llm.provider = "anthropic".to_string();
+    config.worker.llm.model = "claude-3-5-sonnet".to_string();
+    config.worker.llm.anthropic.models = vec![ProviderModelConfig {
         reasoning_replay: Default::default(),
         reasoning_efforts: None,
         request_parameters: Default::default(),
-        id: config.llm.model.clone(),
+        id: config.worker.llm.model.clone(),
         name: "Claude 3.5 Sonnet".to_string(),
         context_window: 32_768,
         reasoning: false,

@@ -136,8 +136,8 @@ fn apply_runtime_options_updates_gateway_and_logging() {
 
     let updated = apply_runtime_options(config, Some(&options));
 
-    assert_eq!(updated.gateway.host, "127.0.0.1");
-    assert_eq!(updated.gateway.port, 18080);
+    assert_eq!(updated.server.gateway.host, "127.0.0.1");
+    assert_eq!(updated.server.gateway.port, 18080);
     assert!(!updated.logging.stdout);
 }
 
@@ -159,7 +159,7 @@ fn canonical(path: PathBuf) -> PathBuf {
 
 fn isolate_runtime_workspace(config: &mut Config, label: &str) -> PathBuf {
     let workspace = temp_test_dir(label);
-    config.agent.kernel.workspace_dir = workspace.to_string_lossy().to_string();
+    config.worker.agent.kernel.workspace_dir = workspace.to_string_lossy().to_string();
     *config = config
         .clone()
         .with_runtime_paths(TalosPaths::from_home(workspace.clone()));
@@ -186,16 +186,16 @@ fn provider_model(id: &str) -> ProviderModelConfig {
 async fn application_runtime_builds_when_model_key_is_missing() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "runtime-missing-key");
-    config.gateway.auth = false;
+    config.server.gateway.auth = false;
     config.storage.connection_string = ":memory:".to_string();
-    config.llm.anthropic.models = vec![provider_model(&config.llm.model)];
-    config.llm.anthropic.api_key = None;
+    config.worker.llm.anthropic.models = vec![provider_model(&config.worker.llm.model)];
+    config.worker.llm.anthropic.api_key = None;
 
     let runtime = build_application_runtime_with_migration_dir(config, &test_migrations_dir())
         .await
         .expect("runtime should start before model setup is complete");
 
-    assert_eq!(runtime.config.llm.provider, "anthropic");
+    assert_eq!(runtime.config.worker.llm.provider, "anthropic");
     runtime.shutdown().await.unwrap();
     let _ = fs::remove_dir_all(workspace);
 }
@@ -204,7 +204,7 @@ async fn application_runtime_builds_when_model_key_is_missing() {
 async fn database_migration_failure_stops_before_product_upgrades_and_runtime() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "runtime-migration-failure");
-    config.gateway.auth = false;
+    config.server.gateway.auth = false;
     config.storage.connection_string = ":memory:".to_string();
     let missing_migrations = workspace.join("missing-migrations");
 
@@ -223,7 +223,11 @@ async fn database_migration_failure_stops_before_product_upgrades_and_runtime() 
 #[test]
 fn runtime_config_rejects_invalid_profile_usage_retention() {
     let mut config = Config::default();
-    config.automation.profile_usage_retention.retention_days = 0;
+    config
+        .management
+        .automation
+        .profile_usage_retention
+        .retention_days = 0;
 
     let error = match config.validate_runtime() {
         Ok(_) => panic!("invalid Profile retention should fail runtime validation"),
@@ -239,11 +243,11 @@ fn runtime_config_rejects_invalid_profile_usage_retention() {
 async fn application_runtime_registers_configured_default_agent() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "runtime-agent");
-    config.gateway.auth = false;
+    config.server.gateway.auth = false;
     config.storage.connection_string = ":memory:".to_string();
-    config.llm.model = "global-model".to_string();
-    config.llm.anthropic.models = vec![provider_model("global-model")];
-    config.agent.agents = vec![AgentDefinitionConfig {
+    config.worker.llm.model = "global-model".to_string();
+    config.worker.llm.anthropic.models = vec![provider_model("global-model")];
+    config.worker.agents = vec![AgentDefinitionConfig {
         conversation_session_id: None,
         revision: 1,
         workspace_scope: Default::default(),
@@ -252,7 +256,7 @@ async fn application_runtime_registers_configured_default_agent() {
         enabled: true,
         description: Some("Review agent".to_string()),
         provider: Some(AgentProviderConfig::Kernel {
-            kernel: config.agent.kernel.clone(),
+            kernel: config.worker.agent.kernel.clone(),
         }),
     }];
 
@@ -273,11 +277,11 @@ async fn application_runtime_registers_configured_default_agent() {
 async fn application_runtime_routes_new_sessions_to_enabled_agent_and_keeps_disabled_route() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "runtime-disabled-agent");
-    config.gateway.auth = false;
+    config.server.gateway.auth = false;
     config.storage.connection_string = ":memory:".to_string();
-    config.llm.model = "global-model".to_string();
-    config.llm.anthropic.models = vec![provider_model("global-model")];
-    config.agent.agents = vec![
+    config.worker.llm.model = "global-model".to_string();
+    config.worker.llm.anthropic.models = vec![provider_model("global-model")];
+    config.worker.agents = vec![
         AgentDefinitionConfig {
             conversation_session_id: None,
             revision: 1,
@@ -297,7 +301,7 @@ async fn application_runtime_routes_new_sessions_to_enabled_agent_and_keeps_disa
             enabled: true,
             description: None,
             provider: Some(AgentProviderConfig::Kernel {
-                kernel: config.agent.kernel.clone(),
+                kernel: config.worker.agent.kernel.clone(),
             }),
         },
     ];
@@ -342,7 +346,7 @@ async fn product_management_assembly_does_not_open_the_live_worker_namespace() {
     use talos_fs::FileSystem;
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "product-only-management");
-    config.gateway.auth = false;
+    config.server.gateway.auth = false;
     config.storage.connection_string = workspace.join("management.sqlite").to_string_lossy().into();
     let execution_dir = config.talos_paths().data_dir.join("worker");
     let lock = execution_dir.join("execution.lock");
@@ -413,10 +417,10 @@ async fn product_management_assembly_does_not_open_the_live_worker_namespace() {
 async fn personal_product_assembly_has_no_registration_or_managed_worker_authority() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "personal-no-control-plane");
-    config.gateway.auth = false;
-    config.agent_node.embedded_worker = false;
+    config.server.gateway.auth = false;
+    config.server.embedded_worker = false;
     config.storage.connection_string = workspace.join("personal.sqlite").to_string_lossy().into();
-    config.llm.anthropic.models = vec![provider_model(&config.llm.model)];
+    config.worker.llm.anthropic.models = vec![provider_model(&config.worker.llm.model)];
     std::fs::create_dir_all(config.source_path().parent().unwrap()).unwrap();
     config.save(config.source_path().to_str().unwrap()).unwrap();
     let runtime = super::application_runtime::build_application_runtime_with_policy(
@@ -465,9 +469,9 @@ async fn personal_product_assembly_has_no_registration_or_managed_worker_authori
 async fn server_product_assembly_shares_control_plane_admission_with_product_operations() {
     let mut config = Config::default();
     let workspace = isolate_runtime_workspace(&mut config, "server-control-plane-gates");
-    config.gateway.auth = false;
+    config.server.gateway.auth = false;
     config.storage.connection_string = workspace.join("server.sqlite").to_string_lossy().into();
-    config.llm.anthropic.models = vec![provider_model(&config.llm.model)];
+    config.worker.llm.anthropic.models = vec![provider_model(&config.worker.llm.model)];
     let runtime = super::application_runtime::build_application_runtime_with_policy(
         config,
         Some(&test_migrations_dir()),

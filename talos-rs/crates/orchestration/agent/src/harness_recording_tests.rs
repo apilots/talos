@@ -17,7 +17,7 @@ async fn fixture(
 ) {
     let directory = tempfile::tempdir().unwrap();
     let store = Arc::new(
-        WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        WorkerExecutionStore::open(&directory.path().join("worker.sqlite"), &Default::default())
             .await
             .unwrap(),
     );
@@ -271,7 +271,7 @@ async fn restarted_worker_restores_waiting_input_from_its_own_journal() {
     drop(store);
 
     let store = Arc::new(
-        WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        WorkerExecutionStore::open(&directory.path().join("worker.sqlite"), &Default::default())
             .await
             .unwrap(),
     );
@@ -435,7 +435,7 @@ async fn recreated_worker_resolves_private_waiting_state_without_exporting_it() 
     drop(store);
 
     let store = Arc::new(
-        WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
+        WorkerExecutionStore::open(&directory.path().join("worker.sqlite"), &Default::default())
             .await
             .unwrap(),
     );

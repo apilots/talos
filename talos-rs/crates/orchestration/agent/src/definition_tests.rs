@@ -4,8 +4,11 @@ use super::*;
 
 #[test]
 fn loader_builds_synthesized_default_definition() {
-    let config = AgentConfig {
-        name: "Talos".to_string(),
+    let config = WorkerConfig {
+        agent: AgentConfig {
+            name: "Talos".to_string(),
+            ..Default::default()
+        },
         ..Default::default()
     };
 
@@ -20,8 +23,11 @@ fn loader_builds_synthesized_default_definition() {
 #[test]
 fn loader_resolves_explicit_agent_definition() {
     let kernel = AgentKernelConfig::default();
-    let config = AgentConfig {
-        kernel: kernel.clone(),
+    let config = WorkerConfig {
+        agent: AgentConfig {
+            kernel: kernel.clone(),
+            ..Default::default()
+        },
         agents: vec![AgentDefinitionConfig {
             revision: 1,
             workspace_scope: Default::default(),
@@ -46,7 +52,7 @@ fn loader_resolves_explicit_agent_definition() {
 
 #[test]
 fn loader_rejects_duplicate_agent_ids() {
-    let config = AgentConfig {
+    let config = WorkerConfig {
         agents: vec![
             AgentDefinitionConfig {
                 revision: 1,
@@ -79,11 +85,14 @@ fn loader_rejects_duplicate_agent_ids() {
 
 #[test]
 fn managed_personal_definition_keeps_implicit_default_dynamic() {
-    let mut config = AgentConfig {
-        name: "Configured name".into(),
+    let mut config = WorkerConfig {
+        agent: AgentConfig {
+            name: "Configured name".into(),
+            ..Default::default()
+        },
         ..Default::default()
     };
-    config.kernel.prompt.agent_name = Some("Configured prompt".into());
+    config.agent.kernel.prompt.agent_name = Some("Configured prompt".into());
     config.agents.push(AgentDefinitionConfig {
         id: "personal".into(),
         name: "Personal".into(),
@@ -103,13 +112,13 @@ fn managed_personal_definition_keeps_implicit_default_dynamic() {
     assert!(matches!(
         &default.provider,
         AgentProviderConfig::Kernel { kernel }
-            if kernel.prompt.agent_name == config.kernel.prompt.agent_name
+            if kernel.prompt.agent_name == config.agent.kernel.prompt.agent_name
     ));
 }
 
 #[test]
 fn legacy_static_definition_keeps_its_explicit_list_when_personal_agents_exist() {
-    let config = AgentConfig {
+    let config = WorkerConfig {
         agents: vec![
             AgentDefinitionConfig {
                 id: "legacy".into(),

@@ -106,7 +106,7 @@ pub(crate) fn load_config_at(config_path: PathBuf, paths: TalosPaths) -> TalosRe
     let mut config = resolve_env_placeholders(config, &runtime_env)?.with_runtime_paths(paths);
     apply_model_environment(&mut config, &runtime_env)?;
     crate::startup_logging::apply_logging_environment(&mut config.logging, &runtime_env);
-    config.agent.kernel.tools.environment.validate()?;
+    config.worker.agent.kernel.tools.environment.validate()?;
     config.source_path = Some(config_path);
     config.apply_derived_paths();
     config.attach_runtime_env(runtime_env);
@@ -127,8 +127,9 @@ fn apply_model_environment(config: &mut Config, env: &RuntimeEnv) -> TalosResult
         return Ok(());
     }
 
-    let llm = &mut config.llm;
+    let llm = &mut config.worker.llm;
     let inner_model_tracks_default = config
+        .worker
         .agent
         .inner_model
         .as_ref()
@@ -183,7 +184,7 @@ fn apply_model_environment(config: &mut Config, env: &RuntimeEnv) -> TalosResult
     llm.provider.clone_from(&selection.provider);
     llm.model.clone_from(&selection.id);
     if inner_model_tracks_default {
-        config.agent.inner_model = Some(selection);
+        config.worker.agent.inner_model = Some(selection);
     }
     Ok(())
 }
@@ -475,10 +476,10 @@ pub(crate) fn resolve_env_placeholders(
     mut config: Config,
     runtime_env: &RuntimeEnv,
 ) -> TalosResult<Config> {
-    let definitions = resolve_agent_definitions(&config.agent.agents, runtime_env)?;
-    config.agent.agents.clear();
+    let definitions = resolve_agent_definitions(&config.worker.agents, runtime_env)?;
+    config.worker.agents.clear();
     let mut config: Config = resolve_value_from_env(&config, runtime_env)?;
-    config.agent.agents = definitions;
+    config.worker.agents = definitions;
     Ok(config)
 }
 

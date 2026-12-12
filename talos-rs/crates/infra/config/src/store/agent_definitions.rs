@@ -40,7 +40,7 @@ impl YamlConfigStore {
             .ok_or_else(invalid_edit)?;
         if let Some(previous) = next.get_mut(index) {
             let sequence = mapping
-                .get_mapping("agent")
+                .get_mapping("worker")
                 .and_then(|agent| agent.get_sequence("agents"))
                 .ok_or_else(invalid_edit)?;
             if let Some(replacement) = replacement {
@@ -85,16 +85,16 @@ fn append_definition(
     })?;
     let sequence = doc.as_sequence().ok_or_else(invalid_edit)?;
     if empty {
-        if let Some(agent) = root.get_mapping("agent") {
+        if let Some(agent) = root.get_mapping("worker") {
             agent.set("agents", sequence);
         } else {
             let agent = Mapping::new();
             agent.set("agents", sequence);
-            root.set("agent", agent);
+            root.set("worker", agent);
         }
     } else {
         let entry = sequence.get(0).ok_or_else(invalid_edit)?;
-        root.get_mapping("agent")
+        root.get_mapping("worker")
             .and_then(|agent| agent.get_sequence("agents"))
             .ok_or_else(invalid_edit)?
             .push(entry);
@@ -131,7 +131,7 @@ fn edit_definition(
 }
 
 fn definitions(root: &Value) -> TalosResult<Vec<AgentDefinitionConfig>> {
-    match root.get("agent").and_then(|agent| agent.get("agents")) {
+    match root.get("worker").and_then(|agent| agent.get("agents")) {
         None | Some(Value::Null) => Ok(Vec::new()),
         Some(value) => serde_yaml::from_value(value.clone()).map_err(|error| {
             TalosError::internal_with_source("Read executable Agent definitions.", error)
@@ -141,10 +141,10 @@ fn definitions(root: &Value) -> TalosResult<Vec<AgentDefinitionConfig>> {
 
 fn without_definitions(mut root: Value) -> Value {
     if let Some(mapping) = root.as_mapping_mut() {
-        if let Some(agent) = mapping.get_mut("agent").and_then(Value::as_mapping_mut) {
+        if let Some(agent) = mapping.get_mut("worker").and_then(Value::as_mapping_mut) {
             agent.remove("agents");
             if agent.is_empty() {
-                mapping.remove("agent");
+                mapping.remove("worker");
             }
         }
     }

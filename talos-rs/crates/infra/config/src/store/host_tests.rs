@@ -9,7 +9,7 @@ fn identity_survives_restart_and_preserves_other_configuration() {
     let path = conf.join("talos.yaml");
     std::fs::write(
         &path,
-        "timezone: Asia/Shanghai\ncloud:\n  agent_base_url: https://agent.talos.love\n",
+        "common:\n  timezone: Asia/Shanghai\n  cloud:\n    agent_base_url: https://agent.talos.love\n",
     )
     .unwrap();
     let store = YamlConfigStore::new(path.clone());
@@ -27,7 +27,11 @@ fn identity_survives_restart_and_preserves_other_configuration() {
         .unwrap();
     let reopened = YamlConfigStore::new(path.clone());
     assert_eq!(
-        reopened.load_agent_node().unwrap().runner.unwrap().node_id,
+        reopened
+            .load_worker_registration()
+            .unwrap()
+            .unwrap()
+            .node_id,
         runner.node_id
     );
     assert!(!reopened.node_enrollment_pending().unwrap());
@@ -78,7 +82,7 @@ fn failed_credential_save_keeps_uuid_for_recovery() {
     assert!(reopened.node_enrollment_pending().unwrap());
     assert!(reopened.begin_node_enrollment(None).is_err());
     assert_eq!(
-        store.load_agent_node().unwrap().runner.unwrap().node_id,
+        store.load_worker_registration().unwrap().unwrap().node_id,
         "stable-uuid"
     );
     std::fs::remove_dir(&runner.credential_file).unwrap();

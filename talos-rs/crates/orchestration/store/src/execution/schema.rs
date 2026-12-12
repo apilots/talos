@@ -3,29 +3,33 @@ use super::*;
 impl WorkerExecutionStore {
     /// Under exclusive startup ownership, certify the source before the offline
     /// upgrader writes any staged Turn records. A valid older prefix may upgrade.
-    pub async fn verify_upgrade_source(path: &Path) -> TalosResult<()> {
+    pub async fn verify_upgrade_source(
+        path: &Path,
+        policy: &WorkerExecutionStorageConfig,
+    ) -> TalosResult<()> {
         if !tokio::fs::try_exists(path).await.map_err(|error| {
             TalosError::internal_with_source("Inspect Worker execution database.", error)
         })? {
             return Ok(());
         }
-        let pool = connect(connection_options(path).read_only(true)).await?;
+        let pool = connect(connection_options(path, policy).read_only(true), policy).await?;
         let result = validate_ledger(&pool, OpenMode::ExclusiveInitializer).await;
         pool.close().await;
         result.map(|_| ())
     }
 
     /// Only a maintenance owner may open or upgrade the database this way.
-    pub async fn open(path: &Path) -> TalosResult<Self> {
+    pub async fn open(path: &Path, policy: &WorkerExecutionStorageConfig) -> TalosResult<Self> {
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await.map_err(|error| {
                 TalosError::internal_with_source("Create Worker execution directory.", error)
             })?;
         }
         let pool = connect(
-            connection_options(path)
+            connection_options(path, policy)
                 .create_if_missing(true)
                 .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal),
+            policy,
         )
         .await?;
         if validate_ledger(&pool, OpenMode::ExclusiveInitializer)
@@ -45,8 +49,15 @@ impl WorkerExecutionStore {
 
     /// Join without creating storage, changing journal mode, migrating, or repairing logs.
     /// The caller must hold the namespace lease while validating and using the store.
-    pub async fn open_current(path: &Path) -> TalosResult<Self> {
-        let pool = connect(connection_options(path).create_if_missing(false)).await?;
+    pub async fn open_current(
+        path: &Path,
+        policy: &WorkerExecutionStorageConfig,
+    ) -> TalosResult<Self> {
+        let pool = connect(
+            connection_options(path, policy).create_if_missing(false),
+            policy,
+        )
+        .await?;
         validate_ledger(&pool, OpenMode::SharedJoin).await?;
         Ok(Self::from_pool(path, pool, OpenMode::SharedJoin))
     }

@@ -3,9 +3,10 @@ use super::*;
 #[tokio::test]
 async fn maximum_execution_event_can_be_paged_and_overflow_is_rejected_atomically() {
     let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-        .await
-        .unwrap();
+    let store =
+        WorkerExecutionStore::open(&directory.path().join("worker.sqlite"), &Default::default())
+            .await
+            .unwrap();
     admit(&store).await;
     let AgentExecutionCommand::Input { params } = command() else {
         unreachable!()
@@ -156,9 +157,10 @@ async fn maximum_execution_event_can_be_paged_and_overflow_is_rejected_atomicall
 #[tokio::test]
 async fn larger_capture_survives_store_and_wire_round_trip_and_rejects_overflow() {
     let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-        .await
-        .unwrap();
+    let store =
+        WorkerExecutionStore::open(&directory.path().join("worker.sqlite"), &Default::default())
+            .await
+            .unwrap();
     admit(&store).await;
     let (mut capture, _) = history_supplement();
     capture.payloads.clear();

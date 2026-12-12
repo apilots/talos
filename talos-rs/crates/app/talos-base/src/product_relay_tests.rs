@@ -18,13 +18,13 @@ use tower::ServiceExt;
 async fn runtime(label: &str, owner: NodeType) -> TalosApplicationRuntime {
     let mut config = Config::default();
     isolate_runtime_workspace(&mut config, label);
-    config.gateway.auth = false;
+    config.server.gateway.auth = false;
     config.storage.connection_string = ":memory:".into();
-    config.llm.anthropic.api_key = None;
-    config.llm.anthropic.models = vec![provider_model(&config.llm.model)];
+    config.worker.llm.anthropic.api_key = None;
+    config.worker.llm.anthropic.models = vec![provider_model(&config.worker.llm.model)];
     config.storage.files.preview_base_url = Some("https://preview.example.test/".into());
-    config.agent.kernel.plugins.sources.clear();
-    config.agent.kernel.plugins.roots.clear();
+    config.worker.agent.kernel.plugins.sources.clear();
+    config.worker.agent.kernel.plugins.roots.clear();
     super::mcp_tests::save(&config);
     crate::application_runtime::build_application_runtime_with_policy(
         config,
@@ -160,6 +160,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         .unwrap();
     let relay = talos_relay_server::RelayServer::new(
         server.node_service.clone().expect("Server authority"),
+        Default::default(),
     );
     let product = Arc::new(
         crate::server_product_routing::ServerProductRouter::with_relay(
@@ -201,6 +202,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         host.host_id.clone(),
         leases,
         http(&host, "native-token").router(),
+        Default::default(),
     );
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -710,7 +712,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
             .unwrap();
         let callback =
             reqwest::Url::parse(authorization.headers()["location"].to_str().unwrap()).unwrap();
-        let expected = reqwest::Url::parse(&server.config.cloud.agent_base_url).unwrap();
+        let expected = reqwest::Url::parse(&server.config.common.cloud.agent_base_url).unwrap();
         assert_eq!(callback.host_str(), expected.host_str());
         let mut wrong = callback.clone();
         let pairs: Vec<_> = wrong
@@ -802,6 +804,7 @@ async fn server_routes_personal_product_and_preview_without_copying_its_business
         host.host_id.clone(),
         leases_tx.subscribe(),
         http(&host, "native-token").router(),
+        Default::default(),
     );
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {

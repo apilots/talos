@@ -17,8 +17,6 @@ use tracing::{info, warn};
 use super::dream_memory_maintenance::DreamMemoryMaintenance;
 use super::TalosApplicationRuntime;
 
-const BACKGROUND_TASK_DRAIN_TIMEOUT: Duration = Duration::from_secs(60);
-
 #[cfg(feature = "server")]
 pub(super) async fn shutdown_signal() {
     let ctrl_c = async {
@@ -46,15 +44,20 @@ pub(super) async fn shutdown_signal() {
 
 impl TalosApplicationRuntime {
     pub async fn shutdown(&self) -> TalosResult<()> {
+        let drain_timeout = Duration::from_secs(u64::from(
+            self.host
+                .config
+                .management
+                .background_task_drain_timeout_seconds,
+        ));
         let automation_result = self.automation.shutdown().await;
         self.service.begin_execution_drain();
         let execution_result = match &self.worker {
-            Some(worker) => worker.stop_execution(BACKGROUND_TASK_DRAIN_TIMEOUT).await,
+            Some(worker) => worker.stop_execution(drain_timeout).await,
             None => Ok(()),
         };
         // Cursor recovery still needs the registered Harness until delivery finishes.
-        let delivery_result =
-            drain_product_delivery(&self.service, BACKGROUND_TASK_DRAIN_TIMEOUT).await;
+        let delivery_result = drain_product_delivery(&self.service, drain_timeout).await;
         let registration_result = match self.worker_registration.lock().await.take() {
             Some(registration) => registration.shutdown().await,
             None => Ok(()),
@@ -64,11 +67,7 @@ impl TalosApplicationRuntime {
             None => Ok(()),
         };
         let drain_result = match &self.worker {
-            Some(worker) => {
-                worker
-                    .shutdown_harnesses(BACKGROUND_TASK_DRAIN_TIMEOUT)
-                    .await
-            }
+            Some(worker) => worker.shutdown_harnesses(drain_timeout).await,
             None => Ok(()),
         };
         let result = match (automation_result, drain_result) {
@@ -194,6 +193,7 @@ pub(super) async fn shutdown_server(
     automation: &Automation,
     service: &talos_service::TalosService,
     lifecycle: &Arc<ServerLifecycle>,
+    drain_timeout: Duration,
 ) -> TalosResult<()> {
     if lifecycle.current() == ServerLifecycleState::Stopped {
         return Ok(());
@@ -204,27 +204,18 @@ pub(super) async fn shutdown_server(
     lifecycle.store(ServerLifecycleState::Draining);
 
     info!(
-        timeout_secs = BACKGROUND_TASK_DRAIN_TIMEOUT.as_secs(),
+        timeout_secs = drain_timeout.as_secs(),
         "draining background tasks before shutdown"
     );
     let result = automation.shutdown().await;
     service.begin_execution_drain();
     let result = match worker {
-        Some(worker) => combine(
-            result,
-            worker.stop_execution(BACKGROUND_TASK_DRAIN_TIMEOUT).await,
-        ),
+        Some(worker) => combine(result, worker.stop_execution(drain_timeout).await),
         None => result,
     };
-    let result = combine(
-        result,
-        drain_product_delivery(service, BACKGROUND_TASK_DRAIN_TIMEOUT).await,
-    );
+    let result = combine(result, drain_product_delivery(service, drain_timeout).await);
     if let Some(worker) = worker {
-        if let Err(err) = worker
-            .shutdown_harnesses(BACKGROUND_TASK_DRAIN_TIMEOUT)
-            .await
-        {
+        if let Err(err) = worker.shutdown_harnesses(drain_timeout).await {
             warn!(error = %err, "background task drain failed on shutdown");
         }
     }

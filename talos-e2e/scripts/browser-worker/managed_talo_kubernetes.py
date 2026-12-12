@@ -167,15 +167,14 @@ class Fixture:
         server_image = self.import_image(SERVER_IMAGE, "server")
         self.worker_image = self.import_image(WORKER_IMAGE, "worker")
         profile = configure(yaml.safe_load((ROOT / "conf/talos-dev.yaml").read_text()), self.files, 8080, 18080)
-        profile["gateway"]["host"] = "0.0.0.0"
-        profile["agent_node"] = {"control_plane": {
+        profile["server"]["gateway"]["host"] = "0.0.0.0"
+        profile["server"]["control_plane"] = {
             "bind_address": "0.0.0.0:9443",
             "tls_certificate_file": "/run/talos-tls/tls.crt",
             "tls_private_key_file": "/run/talos-tls/tls.key",
-        }}
-        profile["cloud"].update(agent_base_url=f"https://{HOST}:9443", agent_trusted_ca_file="/run/talos-tls/ca.crt")
-        profile["talos"] = {
-            "worker": {"runtime": {
+        }
+        profile["common"]["cloud"].update(agent_base_url=f"https://{HOST}:9443", agent_trusted_ca_file="/run/talos-tls/ca.crt")
+        profile["server"]["managed_workers"] = {
                 "kind": "Kubernetes", "image": self.worker_image,
                 "control_plane_endpoint": f"https://{HOST}:9443",
                 "trusted_ca_file": "/run/talos-tls/ca.crt",
@@ -183,22 +182,21 @@ class Fixture:
                     "namespace": "talos", "storage_class": STORAGE_CLASS,
                     "seccomp_profile": "talos/chromium-seccomp.json", "home_quota_enforced": True,
                 },
-            }},
-            "server": {"runtime": {"idle_timeout_seconds": 12}},
-        }
+            }
+        profile["server"]["runtime"] = {"idle_timeout_seconds": 12}
         if preflight:
-            profile["talos"]["worker"]["runtime"]["kubernetes"].update(
+            profile["server"]["managed_workers"]["kubernetes"].update(
                 kubeconfig_source="InCluster", kubeconfig_path="/var/run/secrets/talos-kubernetes/kubeconfig",
             )
         else:
-            runtime = profile["talos"]["worker"]["runtime"]
+            runtime = profile["server"]["managed_workers"]
             runtime["kubernetes"]["worker"] = {
                 field: runtime.pop(field) for field in ("image", "control_plane_endpoint", "trusted_ca_file")
             }
             runtime["kubernetes"]["resources"] = {"shm_bytes": 512 * 1024 * 1024}
         config = self.files / "talos.yaml"
         config.write_text(yaml.safe_dump(profile, sort_keys=False))
-        self.worker_model = profile["llm"]
+        self.worker_model = profile["worker"]["llm"]
         self.worker_model["custom_providers"][MODEL_PROVIDER]["base_url"] = f"http://{HOST}:18080/v1"
         self.create("configmap", SERVICE + "-bootstrap", f"--from-file={config}")
         self.create("secret", "generic", SERVICE + "-tls", "--type=kubernetes.io/tls",
@@ -302,7 +300,7 @@ class Fixture:
         created = create_computer(self.base)
         node = created["node"]["nodeId"]
         profile = yaml.safe_load((DEPLOY / "manual-worker/talos.yaml.example").read_text())
-        profile["llm"] = self.worker_model
+        profile["worker"]["llm"] = self.worker_model
         config = self.files / "personal.yaml"
         config.write_text(yaml.safe_dump(profile))
         credential = self.files / "node.credential"
@@ -477,7 +475,7 @@ def run_preflight(fixture):
     persisted = fixture.kube("exec", "deployment/" + SERVICE, "-c", "server", "--", "cat",
                              "/home/talos/.talos/conf/talos.yaml")
     assert token not in persisted
-    runtime = yaml.safe_load(persisted)["talos"]["worker"]["runtime"]
+    runtime = yaml.safe_load(persisted)["server"]["managed_workers"]
     assert runtime["kind"] == "Kubernetes"
     assert runtime["control_plane_endpoint"] == active["profile"]["worker"]["controlPlaneEndpoint"]
     assert runtime["kubernetes"]["worker"]["control_plane_endpoint"] == worker["controlPlaneEndpoint"]

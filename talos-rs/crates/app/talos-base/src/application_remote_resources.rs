@@ -18,10 +18,10 @@ impl GatewayPeerAccess {
         peer: &str,
     ) -> TalosResult<talos_sdk::AppServerClient> {
         let ca = talos_service::read_worker_trusted_ca(
-            self.config.cloud.agent_trusted_ca_file.as_deref(),
+            self.config.common.cloud.agent_trusted_ca_file.as_deref(),
         )?;
         talos_sdk::AppServerClient::connect_source_product_http(
-            &self.config.cloud.agent_base_url,
+            &self.config.common.cloud.agent_base_url,
             self.token(owner).await?,
             peer.into(),
             ca.as_deref(),
@@ -197,8 +197,8 @@ impl talos_service::ComputerManagement for GatewayPeerAccess {
                     if host
                         .config
                         .reload()?
-                        .agent_node
-                        .runner
+                        .worker
+                        .registration
                         .as_ref()
                         .is_some_and(|runner| runner.node_id == request.node_id) =>
                 {
@@ -217,8 +217,8 @@ impl talos_service::ComputerManagement for GatewayPeerAccess {
                 None if self
                     .config
                     .reload()?
-                    .agent_node
-                    .runner
+                    .worker
+                    .registration
                     .as_ref()
                     .is_some_and(|runner| runner.node_id == request.node_id) =>
                 {

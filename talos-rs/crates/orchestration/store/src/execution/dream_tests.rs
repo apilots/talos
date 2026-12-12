@@ -5,7 +5,9 @@ async fn dream_usage_replays_after_restart_and_is_isolated_by_session_generation
     use agent_protocol::{DreamMemoryFormation, DreamMemoryParams};
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("worker.sqlite");
-    let store = WorkerExecutionStore::open(&path).await.unwrap();
+    let store = WorkerExecutionStore::open(&path, &Default::default())
+        .await
+        .unwrap();
     assert!(store
         .read_dream_formation(&DreamMemoryParams {
             session: session(),
@@ -91,7 +93,9 @@ async fn dream_usage_replays_after_restart_and_is_isolated_by_session_generation
         .await
         .unwrap();
     store.pool.close().await;
-    let reopened = WorkerExecutionStore::open(&path).await.unwrap();
+    let reopened = WorkerExecutionStore::open(&path, &Default::default())
+        .await
+        .unwrap();
     let replay = reopened.read_dream_formation(&params).await.unwrap();
     assert_eq!(
         replay,

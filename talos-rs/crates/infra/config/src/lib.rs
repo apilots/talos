@@ -18,7 +18,7 @@
 //! use talos_config::Config;
 //!
 //! let config = Config::load().unwrap();
-//! println!("Agent name: {}", config.agent.name);
+//! println!("Agent name: {}", config.worker.agent.name);
 //! ```
 
 use schemars::JsonSchema;
@@ -30,6 +30,7 @@ use talos_logging::LoggingConfig;
 use ts_rs::TS;
 
 pub mod domains;
+pub use domains::{CommonConfig, ManagementConfig, ServerConfig, WorkerConfig};
 pub mod env;
 pub mod loader;
 mod startup_logging;
@@ -46,13 +47,11 @@ pub use domains::agent::{
     validate_agent_id, AgentConfig, AgentDefinitionConfig, AgentProviderConfig,
     AgentWorkspaceScope, MessageQueueConfig, PlannerMode, SessionMessageSendPolicy,
 };
-pub use domains::agent_node::{
-    AgentNodeConfig, AgentNodeControlConfig, AgentNodeRunnerConfig, AgentNodeTransport,
-};
+pub use domains::agent_node::{AgentNodeControlConfig, AgentNodeRunnerConfig, AgentNodeTransport};
 pub use domains::automation::{
     AutomationConfig, DreamMemoryMaintenanceConfig, ProfileUsageRetentionConfig,
 };
-pub use domains::cloud::{CloudAuthConfig, CloudConfig};
+pub use domains::cloud::CloudConfig;
 pub use domains::custom_provider::{
     custom_provider_key_env, is_managed_request_parameter, CustomProviderConfig,
 };
@@ -61,7 +60,7 @@ pub use domains::kernel::{
     AgentKernelCompactionConfig, AgentKernelConfig, AgentKernelOutputConfig,
 };
 pub use domains::managed_worker::{
-    managed_worker_seed_config, ServerRuntimePolicy, TalosRuntimeConfig, WorkerRuntimeConfig,
+    managed_worker_seed_config, ServerRuntimePolicy, WorkerRuntimeConfig,
 };
 pub use domains::memory::MemoryConfig;
 pub use domains::model_selection::{ModelSelectionCapabilities, ReasoningControl};
@@ -69,7 +68,7 @@ pub use domains::network::{
     allowed_llm_protocols, default_llm_protocol, effective_llm_protocol,
     llm_provider_supports_protocol, provider_protocol_capabilities, ChannelConfig, ChannelsConfig,
     DmPolicy, DmScope, GatewayConfig, GroupPolicy, LlmConfig, LlmProtocol, ModelCostConfig,
-    ModelInputKind, ModelRef, ModelSpeed, ProviderConfig, ProviderHttpTimeouts,
+    ModelInputKind, ModelRef, ModelSpeed, ProviderConfig, ProviderHttpRetry, ProviderHttpTimeouts,
     ProviderModelConfig, ProviderProtocolCapabilities, ReasoningEffort, ReasoningReplay,
     TelegramAccountConfig, TelegramChannelsConfig, TelegramGroupConfig, TelegramMode,
     TelegramTopicConfig,
@@ -85,7 +84,7 @@ pub use domains::prompt::{
 pub use domains::skills::SkillsRuntimeConfig;
 pub use domains::storage::{
     DatabaseType, FileStorageBackendConfig, FileStorageConfig, FileStorageLimits,
-    FsFileStorageConfig, S3FileStorageConfig, StorageBackendConfig,
+    FsFileStorageConfig, S3FileStorageConfig, StorageBackendConfig, WorkerExecutionStorageConfig,
 };
 pub use domains::tools::{
     BashOutputLogConfig, BashToolConfig, DynamicToolConfig, DynamicToolTimeoutBehavior,
@@ -112,7 +111,7 @@ pub use workspace::{
     WorkspaceConfig, WorkspaceDefinition, DEFAULT_WORKSPACE_ID,
 };
 
-/// 主配置结构
+/// One owned configuration tree shared by product compositions.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -122,61 +121,18 @@ pub struct Config {
     #[serde(skip)]
     runtime_paths: Option<TalosPaths>,
 
-    /// Global timezone used for user-visible time rendering.
-    #[serde(default = "default_timezone")]
-    pub timezone: String,
-
-    /// Opt-in managed Worker runtime and Server policy.
     #[serde(default)]
-    pub talos: TalosRuntimeConfig,
-
-    /// Scheduled maintenance configuration.
+    pub common: CommonConfig,
     #[serde(default)]
-    pub automation: AutomationConfig,
-
-    /// Long-term memory file layout and file-list limits.
+    pub management: ManagementConfig,
     #[serde(default)]
-    pub memory: MemoryConfig,
-
-    /// Product-managed logical Workspace definitions and default routing.
+    pub server: ServerConfig,
     #[serde(default)]
-    pub workspaces: WorkspaceConfig,
-
-    /// Agent 配置
-    #[serde(default)]
-    pub agent: AgentConfig,
-
-    /// Distributed Agent node control and runner configuration.
-    #[serde(default)]
-    pub agent_node: AgentNodeConfig,
-
-    /// Gateway 配置
-    #[serde(default)]
-    pub gateway: GatewayConfig,
-
-    /// Cloud control-plane configuration.
-    #[serde(default)]
-    pub cloud: CloudConfig,
-
-    /// Filesystem-facing UI capabilities.
-    #[serde(default)]
-    pub fs: FsConfig,
-
-    /// 渠道配置
-    #[serde(default)]
-    pub channels: ChannelsConfig,
-
-    /// 日志配置
+    pub worker: WorkerConfig,
     #[serde(default)]
     pub logging: LoggingConfig,
-
-    /// Storage backend configuration
     #[serde(default)]
     pub storage: StorageBackendConfig,
-
-    /// LLM 配置
-    #[serde(default)]
-    pub llm: LlmConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
@@ -204,20 +160,12 @@ impl Default for Config {
         let mut config = Self {
             source_path: None,
             runtime_paths: None,
-            timezone: default_timezone(),
-            talos: TalosRuntimeConfig::default(),
-            automation: AutomationConfig::default(),
-            memory: MemoryConfig::default(),
-            workspaces: WorkspaceConfig::default(),
-            agent: AgentConfig::default(),
-            agent_node: AgentNodeConfig::default(),
-            gateway: GatewayConfig::default(),
-            cloud: CloudConfig::default(),
-            fs: FsConfig::default(),
-            channels: ChannelsConfig::default(),
+            common: CommonConfig::default(),
             logging: LoggingConfig::default(),
             storage: StorageBackendConfig::default(),
-            llm: LlmConfig::default(),
+            management: ManagementConfig::default(),
+            server: ServerConfig::default(),
+            worker: WorkerConfig::default(),
         };
         config.apply_derived_paths();
         config
@@ -240,7 +188,7 @@ pub fn parse_timezone(input: &str) -> TalosResult<TalosTimezone> {
 impl Config {
     /// Attach runtime-only environment values loaded by the configuration layer.
     pub fn attach_runtime_env(&mut self, runtime_env: RuntimeEnv) {
-        self.agent.kernel.runtime_env = runtime_env;
+        self.worker.agent.kernel.runtime_env = runtime_env;
     }
 
     pub fn talos_paths(&self) -> TalosPaths {
@@ -250,7 +198,7 @@ impl Config {
     }
 
     pub fn default_workspace_id(&self) -> &str {
-        &self.workspaces.default_workspace_id
+        &self.worker.workspaces.default_workspace_id
     }
 
     pub fn resolve_workspace(
@@ -258,18 +206,20 @@ impl Config {
         workspace_id: &str,
         user_id: &str,
     ) -> TalosResult<EffectiveWorkspace> {
-        self.workspaces
+        self.worker
+            .workspaces
             .resolve(&self.talos_paths(), workspace_id, user_id)
     }
 
     pub fn workspace_root_prefix(&self, workspace_id: &str) -> TalosResult<PathBuf> {
-        self.workspaces
+        self.worker
+            .workspaces
             .root_prefix(&self.talos_paths(), workspace_id)
     }
 
     /// Replace configured Workspace definitions for an embedded runtime or test.
     pub fn with_workspace_definition(mut self, definition: WorkspaceDefinition) -> Self {
-        self.workspaces = WorkspaceConfig {
+        self.worker.workspaces = WorkspaceConfig {
             default_workspace_id: definition.workspace_id.clone(),
             definitions: vec![definition],
         };
@@ -301,15 +251,15 @@ impl Config {
                 paths.data_dir.join(root)
             };
         }
-        self.agent.kernel.timezone = self.timezone.clone();
+        self.worker.agent.kernel.timezone = self.common.timezone.clone();
     }
 
     pub fn current_provider_config(&self) -> Option<&ProviderConfig> {
-        self.provider_config(&self.llm.provider)
+        self.provider_config(&self.worker.llm.provider)
     }
 
     pub fn provider_config(&self, provider: &str) -> Option<&ProviderConfig> {
-        provider_config_for_llm(&self.llm, provider)
+        provider_config_for_llm(&self.worker.llm, provider)
     }
 
     /// Load configuration.
@@ -347,7 +297,7 @@ impl Config {
         &self,
         definitions: &[AgentDefinitionConfig],
     ) -> TalosResult<Vec<AgentDefinitionConfig>> {
-        loader::resolve_agent_definitions(definitions, &self.agent.kernel.runtime_env)
+        loader::resolve_agent_definitions(definitions, &self.worker.agent.kernel.runtime_env)
     }
 
     /// Return the file that produced this configuration instance.
@@ -368,7 +318,7 @@ impl Config {
     }
 
     pub fn model_readiness(&self) -> ModelReadiness {
-        model_readiness_for_llm(&self.llm)
+        model_readiness_for_llm(&self.worker.llm)
     }
 }
 
@@ -391,7 +341,7 @@ pub fn model_readiness_for_llm(llm: &LlmConfig) -> ModelReadiness {
             && !llm_provider_supports_protocol(&provider_name, protocol)
         {
             issues.push(format!(
-                "llm.{}.protocol '{}' is not supported",
+                "worker.llm.{}.protocol '{}' is not supported",
                 provider_name, protocol
             ));
         }
@@ -402,10 +352,10 @@ pub fn model_readiness_for_llm(llm: &LlmConfig) -> ModelReadiness {
             Some(api_key)
                 if !api_key.trim().is_empty() && !validate::is_unresolved_placeholder(api_key) => {}
             Some(_) => issues.push(format!(
-                "llm.{}.api_key is empty or unresolved placeholder",
+                "worker.llm.{}.api_key is empty or unresolved placeholder",
                 provider_name
             )),
-            None => issues.push(format!("llm.{}.api_key is required", provider_name)),
+            None => issues.push(format!("worker.llm.{}.api_key is required", provider_name)),
         }
     }
 
@@ -414,21 +364,21 @@ pub fn model_readiness_for_llm(llm: &LlmConfig) -> ModelReadiness {
             if base_url.trim().is_empty() || validate::is_unresolved_placeholder(base_url) =>
         {
             issues.push(format!(
-                "llm.{}.base_url is empty or unresolved placeholder",
+                "worker.llm.{}.base_url is empty or unresolved placeholder",
                 provider_name
             ));
         }
         None if provider_name == "bailian" || provider_name == "ollama" => {
-            issues.push(format!("llm.{}.base_url is required", provider_name));
+            issues.push(format!("worker.llm.{}.base_url is required", provider_name));
         }
         _ => {}
     }
 
     if llm.model.trim().is_empty() || validate::is_unresolved_placeholder(&llm.model) {
-        issues.push("llm.model is empty or unresolved placeholder".to_string());
+        issues.push("worker.llm.model is empty or unresolved placeholder".to_string());
     } else if !provider.models.iter().any(|model| model.id == llm.model) {
         issues.push(format!(
-            "llm.model '{}' is not configured under llm.{}.models",
+            "worker.llm.model '{}' is not configured under llm.{}.models",
             llm.model, provider_name
         ));
     }
@@ -464,3 +414,7 @@ pub fn provider_config_for_llm<'a>(
 mod tests;
 
 pub use domains::mcp_auth::{McpAuthentication, McpCredentialBinding, McpOAuthConfig};
+
+#[cfg(test)]
+#[path = "template_tests.rs"]
+mod template_tests;

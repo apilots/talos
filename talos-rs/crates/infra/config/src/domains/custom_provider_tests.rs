@@ -73,7 +73,7 @@ fn custom_secret_is_redacted_preserved_cleared_and_removed() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("talos.yaml");
     let env = dir.path().join(".env");
-    std::fs::write(&path, "llm: {}\n").unwrap();
+    std::fs::write(&path, "worker:\n  llm: {}\n").unwrap();
     let store = YamlConfigStore::with_env_path(path.clone(), env.clone());
     let mut config = configured();
     config

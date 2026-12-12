@@ -81,7 +81,7 @@ mod personal_agents;
 #[derive(Clone)]
 pub struct TalosService {
     agent_metadata: Option<Arc<talos_store::personal_agent::StorageAgentMetadataStore>>,
-    product_config_store: Arc<dyn talos_config::ConfigStore>,
+    management_config_store: Arc<dyn talos_config::ConfigStore>,
     file_preview_base_url: Option<String>,
     file_previews:
         Arc<std::sync::Mutex<std::collections::HashMap<String, Arc<file_preview::PreviewGrant>>>>,
@@ -176,7 +176,7 @@ impl TalosService {
         user_service: Arc<dyn UserService>,
     ) -> Self {
         let nodes = nodes.into();
-        let restrict_embedded = base_config.talos.worker.runtime.is_some();
+        let restrict_embedded = base_config.server.managed_workers.is_some();
         let sessions = SessionService::new(
             session_store.clone(),
             project_store.clone(),
@@ -192,7 +192,10 @@ impl TalosService {
         let execution_gate = nodes.admission_gates();
         let projects = Arc::new(ProjectService::new(project_store.clone()));
         let message_queue = SessionMessageQueueService::new(
-            base_config.agent.message_queue.max_messages_per_session,
+            base_config
+                .management
+                .message_queue
+                .max_messages_per_session,
         )
         .expect("message queue config must be validated before service assembly");
         let turns = TurnService::new(
@@ -216,7 +219,7 @@ impl TalosService {
         );
 
         Self {
-            product_config_store: Arc::new(talos_config::YamlConfigStore::with_env_path(
+            management_config_store: Arc::new(talos_config::YamlConfigStore::with_env_path(
                 base_config.source_path(),
                 base_config.talos_paths().env_file,
             )),
@@ -225,7 +228,7 @@ impl TalosService {
             file_previews: Default::default(),
             management_host: Default::default(),
             native_jobs: Default::default(),
-            oauth_relay_origin: base_config.cloud.agent_base_url.clone(),
+            oauth_relay_origin: base_config.common.cloud.agent_base_url.clone(),
             node_type: talos_types::NodeType::Managed,
             oauth_routes: Arc::default(),
             oauth_capacity: Arc::new(tokio::sync::Semaphore::new(32)),
@@ -243,14 +246,14 @@ impl TalosService {
             account: AccountService::new(
                 auth_service,
                 user_service,
-                base_config.cloud.api_base_url.clone(),
+                base_config.common.cloud.api_base_url.clone(),
             ),
             turns,
             profile: ProfileService::new(
                 session_store.clone(),
                 project_store,
                 profile_store,
-                base_config.agent.kernel.timezone.clone(),
+                base_config.worker.agent.kernel.timezone.clone(),
             ),
             events: TimelineSubscriptionService::new(event_service.clone()),
             history,
@@ -780,5 +783,5 @@ impl TalosService {
 mod tests;
 
 #[cfg(test)]
-#[path = "product_config_tests.rs"]
-mod product_config_tests;
+#[path = "management_config_tests.rs"]
+mod management_config_tests;

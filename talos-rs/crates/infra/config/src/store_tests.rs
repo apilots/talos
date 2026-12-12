@@ -17,7 +17,7 @@ fn write_yaml(content: &str) -> NamedTempFile {
 #[test]
 fn session_message_send_policy_defaults_to_queue_and_preserves_queue_capacity() {
     let file = write_yaml(
-        "agent:\n  message_queue:\n    max_messages_per_session: 4\ngateway:\n  port: 8080\n",
+        "management:\n  message_queue:\n    max_messages_per_session: 4\nserver:\n  gateway:\n    port: 8080\n",
     );
     let store = YamlConfigStore::new(file.path().to_path_buf());
     assert_eq!(
@@ -31,14 +31,14 @@ fn session_message_send_policy_defaults_to_queue_and_preserves_queue_capacity() 
     let saved = std::fs::read_to_string(file.path()).unwrap();
     let root = parse_yaml_root(&saved).unwrap();
     assert_eq!(
-        root["agent"]["message_queue"]["max_messages_per_session"].as_u64(),
+        root["management"]["message_queue"]["max_messages_per_session"].as_u64(),
         Some(4)
     );
     assert_eq!(
-        root["agent"]["message_queue"]["default_send_policy"].as_str(),
+        root["management"]["message_queue"]["default_send_policy"].as_str(),
         Some("steer")
     );
-    assert_eq!(root["gateway"]["port"].as_u64(), Some(8080));
+    assert_eq!(root["server"]["gateway"]["port"].as_u64(), Some(8080));
     assert_eq!(
         YamlConfigStore::new(file.path().to_path_buf())
             .load_session_message_send_policy()
@@ -49,75 +49,79 @@ fn session_message_send_policy_defaults_to_queue_and_preserves_queue_capacity() 
 
 fn minimal_yaml_with_llm(api_key: &str) -> String {
     format!(
-        r#"gateway:
-  port: 8080
-llm:
-  provider: anthropic
-  model: claude-3-5-sonnet
-  anthropic:
-    api_key: {api_key}
-    models:
-      - id: claude-3-5-sonnet
-        name: Claude 3.5 Sonnet
-        context_window: 200000
-        reasoning: true
-        reasoning_effort: medium
-        speed: standard
-        input: [text]
-        cost: {{ input: 0, output: 0, cache_read: 0, cache_write: 0 }}
-  openai:
-    models: []
-  bailian:
-    models: []
-  deepseek:
-    api_key: ${{TALOS_LLM_DEEPSEEK_API_KEY}}
-    models: []
-  ollama:
-    models: []
-  openrouter:
-    models: []
+        r#"worker:
+  llm:
+    provider: anthropic
+    model: claude-3-5-sonnet
+    anthropic:
+      api_key: {api_key}
+      models:
+        - id: claude-3-5-sonnet
+          name: Claude 3.5 Sonnet
+          context_window: 200000
+          reasoning: true
+          reasoning_effort: medium
+          speed: standard
+          input: [text]
+          cost: {{input: 0, output: 0, cache_read: 0, cache_write: 0}}
+    openai:
+      models: []
+    bailian:
+      models: []
+    deepseek:
+      api_key: ${{TALOS_LLM_DEEPSEEK_API_KEY}}
+      models: []
+    ollama:
+      models: []
+    openrouter:
+      models: []
+server:
+  gateway:
+    port: 8080
 "#
     )
 }
 
 fn minimal_yaml_with_llm_and_web_search(web_search_api_key: &str) -> String {
     format!(
-        r#"gateway:
-  port: 8080
-agent:
-  name: talos
-  kernel:
-    tools:
-      web_search:
-        provider: brave
-        firecrawl:
-          api_key: {web_search_api_key}
-          base_url: https://firecrawl.example
-          timeout_ms: 11000
-        brave:
-          api_key: ${{TALOS_WEB_SEARCH_BRAVE_API_KEY}}
-          base_url: https://brave.example
-          timeout_ms: 12000
-        tavily:
-          api_key: ${{TALOS_WEB_SEARCH_TAVILY_API_KEY}}
-          base_url: https://tavily.example
-          timeout_ms: 13000
-llm:
-  provider: anthropic
-  model: claude-3-5-sonnet
-  anthropic:
-    api_key: ${{TALOS_LLM_ANTHROPIC_API_KEY}}
-    models: []
-  openai:
-    models: []
-  bailian:
-    models: []
-  deepseek:
-    models: []
-  ollama:
-    models: []
-  openrouter:
-    models: []
+        r#"worker:
+  agent:
+    name: talos
+    kernel:
+      tools:
+        web_search:
+          provider: brave
+          firecrawl:
+            api_key: {web_search_api_key}
+            base_url: https://firecrawl.example
+            timeout_ms: 11000
+          brave:
+            api_key: ${{TALOS_WEB_SEARCH_BRAVE_API_KEY}}
+            base_url: https://brave.example
+            timeout_ms: 12000
+          tavily:
+            api_key: ${{TALOS_WEB_SEARCH_TAVILY_API_KEY}}
+            base_url: https://tavily.example
+            timeout_ms: 13000
+  llm:
+    provider: anthropic
+    model: claude-3-5-sonnet
+    anthropic:
+      api_key: ${{TALOS_LLM_ANTHROPIC_API_KEY}}
+      models: []
+    openai:
+      models: []
+    bailian:
+      models: []
+    deepseek:
+      models: []
+    ollama:
+      models: []
+    openrouter:
+      models: []
+server:
+  gateway:
+    port: 8080
 "#
     )
 }
@@ -242,7 +246,7 @@ fn test_save_then_load_raw_roundtrip() {
 
 #[test]
 fn test_save_adds_llm_section_when_missing() {
-    let file = write_yaml("gateway:\n  port: 8080\n");
+    let file = write_yaml("server:\n  gateway:\n    port: 8080\n");
     let store = store_for(&file);
     let llm = LlmConfig::default();
     store.save(&llm).unwrap();
@@ -365,7 +369,8 @@ fn test_save_web_search_writes_provider_keys_to_env_and_yaml_placeholders() {
     let raw: crate::Config =
         serde_yaml::from_str(&std::fs::read_to_string(file.path()).unwrap()).unwrap();
     assert_eq!(
-        raw.agent
+        raw.worker
+            .agent
             .kernel
             .tools
             .web_search
@@ -375,11 +380,25 @@ fn test_save_web_search_writes_provider_keys_to_env_and_yaml_placeholders() {
         Some("${TALOS_WEB_SEARCH_FIRECRAWL_API_KEY}")
     );
     assert_eq!(
-        raw.agent.kernel.tools.web_search.brave.api_key.as_deref(),
+        raw.worker
+            .agent
+            .kernel
+            .tools
+            .web_search
+            .brave
+            .api_key
+            .as_deref(),
         Some("${TALOS_WEB_SEARCH_BRAVE_API_KEY}")
     );
     assert_eq!(
-        raw.agent.kernel.tools.web_search.tavily.api_key.as_deref(),
+        raw.worker
+            .agent
+            .kernel
+            .tools
+            .web_search
+            .tavily
+            .api_key
+            .as_deref(),
         Some("${TALOS_WEB_SEARCH_TAVILY_API_KEY}")
     );
 }
