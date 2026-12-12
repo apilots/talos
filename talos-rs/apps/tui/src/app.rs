@@ -50,6 +50,8 @@ impl TuiApp {
             available_model_info: vec![],
             available_models: vec![],
             session_id: None,
+            resumed_session: false,
+            native_model_request: None,
             connection_status: "disconnected".to_string(),
             right_panel_events: vec![],
             rendered_chat_lines: vec![],

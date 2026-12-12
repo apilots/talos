@@ -310,6 +310,31 @@ async fn test_submit_input_sends_model_and_directory_after_first_turn() {
 }
 
 #[tokio::test]
+async fn resumed_session_inherits_its_workspace_and_model() {
+    let client = Arc::new(MockGatewayClient::new());
+    let mut app = TuiApp::new_with_gateway_client(client.clone());
+    app.initialize_session().await;
+    let mut session = client.get_session("sess-test").await.unwrap();
+    session.agent_id = Some("reviewer".into());
+    session.model_selection.agent_options = Some(Default::default());
+    app.current_project_id = Some("unrelated".into());
+    app.load_session_history(session);
+    app.input_buffer = "/model".into();
+    app.submit_input().await.unwrap();
+    assert!(app.model_picker.is_none());
+    app.input_buffer = "continue".into();
+    app.submit_input().await.unwrap();
+    tokio::task::yield_now().await;
+
+    let state = client.state.lock().unwrap();
+    let request = state.sent_requests.last().unwrap();
+    assert_eq!(request.session_id, state.session_id);
+    assert_eq!(request.current_directory, None);
+    assert_eq!(request.project_id, None);
+    assert_eq!(request.model_selection, None);
+}
+
+#[tokio::test]
 async fn worktree_request_is_submitted_to_shared_turn_admission() {
     let client = Arc::new(MockGatewayClient::new());
     let mut app = TuiApp::new_with_gateway_client(client.clone());

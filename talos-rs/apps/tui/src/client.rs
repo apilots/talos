@@ -117,7 +117,7 @@ pub trait GatewayClient: Send + Sync {
         &self,
         request: talos_sdk::SkillsListRequest,
     ) -> TalosResult<talos_sdk::SkillsListResponse>;
-    async fn list_models(&self) -> TalosResult<ModelListResponse>;
+    async fn list_models(&self, request: ModelListRequest) -> TalosResult<ModelListResponse>;
     async fn read_auth_session(&self) -> TalosResult<AuthSessionReadResponse>;
     async fn suggest_skills(&self, query: &str) -> TalosResult<Vec<SkillSuggestion>>;
     /// Uploads one composer attachment and returns its stable file metadata.
@@ -335,9 +335,9 @@ impl<C: SdkRequestSource> GatewayClient for C {
         let mut client = self.request().await;
         SdkGatewayClient::list_skills(client.client(), request).await
     }
-    async fn list_models(&self) -> TalosResult<ModelListResponse> {
+    async fn list_models(&self, request: ModelListRequest) -> TalosResult<ModelListResponse> {
         let mut client = self.request().await;
-        SdkGatewayClient::list_models(client.client(), ModelListRequest::default()).await
+        SdkGatewayClient::list_models(client.client(), request).await
     }
 
     async fn read_auth_session(&self) -> TalosResult<AuthSessionReadResponse> {
@@ -370,15 +370,21 @@ impl<C: SdkRequestSource> GatewayClient for C {
 
     async fn list_sessions(&self) -> TalosResult<Vec<SessionInfo>> {
         let mut client = self.request().await;
-        SdkGatewayClient::list_sessions(client.client(), SessionListRequest::default())
-            .await
-            .map(|response| {
-                response
-                    .sessions
-                    .into_iter()
-                    .map(|entry| entry.session)
-                    .collect()
-            })
+        SdkGatewayClient::list_sessions(
+            client.client(),
+            SessionListRequest {
+                include_agent_identity: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .map(|response| {
+            response
+                .sessions
+                .into_iter()
+                .map(|entry| entry.session)
+                .collect()
+        })
     }
 
     async fn get_session(&self, session_id: &str) -> TalosResult<SessionInfo> {

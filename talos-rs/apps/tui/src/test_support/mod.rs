@@ -171,7 +171,10 @@ impl GatewayClient for MockGatewayClient {
     ) -> TalosResult<talos_sdk::SkillsListResponse> {
         self.system_skills()
     }
-    async fn list_models(&self) -> TalosResult<talos_sdk::ModelListResponse> {
+    async fn list_models(
+        &self,
+        _: talos_sdk::ModelListRequest,
+    ) -> TalosResult<talos_sdk::ModelListResponse> {
         let mut state = self.state.lock().unwrap();
         if state.list_models_failures_remaining > 0 {
             state.list_models_failures_remaining -= 1;
