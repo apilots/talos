@@ -74,6 +74,15 @@ impl SessionService {
         selection.resolve_reasoning(&model)?;
         Ok(Some(model))
     }
+    /// A claimed Session keeps its original filesystem namespace independently of its owner.
+    pub(crate) async fn workspace_user_id(&self, record: &SessionRecord) -> TalosResult<String> {
+        Ok(self
+            .session_store
+            .get_workspace_user_id(&record.id)
+            .await?
+            .unwrap_or_else(|| record.user_id.clone()))
+    }
+
     /// Resolve only the saved Workspace ID. Never rebind to a changed Worker default.
     pub(crate) async fn build_agent_session_context(
         &self,
@@ -82,11 +91,7 @@ impl SessionService {
         if record.agent_id.trim().is_empty() {
             return Err(TalosError::internal("Session is missing its Agent binding"));
         }
-        let namespace = self
-            .session_store
-            .get_workspace_user_id(&record.id)
-            .await?
-            .unwrap_or_else(|| record.user_id.clone());
+        let namespace = self.workspace_user_id(record).await?;
         let workspace = self
             .worker_environment(&record.execution_node_id, &record.user_id)
             .await?

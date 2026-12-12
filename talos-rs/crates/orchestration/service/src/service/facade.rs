@@ -381,7 +381,7 @@ impl TalosService {
         environment
             .session_activity(
                 agent_protocol::WorkerEnvironmentContext {
-                    user_id: session.user_id,
+                    user_id: self.sessions.workspace_user_id(&session).await?,
                     username: actor.username.clone(),
                     workspace_id: Some(session.workspace_id),
                 },

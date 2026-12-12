@@ -138,6 +138,16 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
         home.path().join("pc-files/user-1")
     );
     assert_eq!(context.model.unwrap().model.id, "worker-model");
+    let mut fork = record.clone();
+    fork.id = "retained-namespace".into();
+    service
+        .session_store
+        .insert_session_with_fork_boundary(&fork, "anonymous", 1)
+        .await
+        .unwrap();
+    let scope = service.build_agent_session_context(&fork).await.unwrap();
+    assert_eq!(scope.workspace.user_id, "anonymous");
+    assert_eq!(scope.workspace.root, home.path().join("pc-files/anonymous"));
     config
         .write()
         .unwrap()
