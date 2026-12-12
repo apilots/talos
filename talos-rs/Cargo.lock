@@ -43,9 +43,14 @@ name = "agent-pb"
 version = "0.1.21-SNAPSHOT"
 dependencies = [
  "prost",
+ "prost-build",
+ "prost-types",
+ "schemars 0.8.22",
+ "serde",
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
+ "ts-rs",
 ]
 
 [[package]]
@@ -55,6 +60,7 @@ dependencies = [
  "agent-pb",
  "futures-util",
  "prost",
+ "prost-types",
  "serde",
  "serde_json",
  "talos-agent-api",
@@ -6289,6 +6295,7 @@ dependencies = [
  "talos-agent-api",
  "talos-agent-kernel",
  "talos-agent-provider-kernel",
+ "talos-app-protocol",
  "talos-auth",
  "talos-config",
  "talos-coordinator",
@@ -6677,6 +6684,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "futures-util",
+ "talos-app-protocol",
  "talos-auth",
  "talos-base",
  "talos-error",
@@ -6901,6 +6909,7 @@ dependencies = [
 name = "talos-types"
 version = "0.1.21-SNAPSHOT"
 dependencies = [
+ "agent-pb",
  "bytes",
  "schemars 0.8.22",
  "serde",

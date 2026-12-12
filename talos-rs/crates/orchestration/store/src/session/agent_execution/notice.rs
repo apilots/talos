@@ -1,6 +1,6 @@
 //! Product notices share the append-only log, not Agent lifecycle ownership.
 
-use talos_agent_api::{AgentEvent, AgentTurnRef, TimelineEventPayload, TimelineSystemNotice};
+use talos_agent_api::{AgentTurnRef, TimelineEventPayload, TimelineSystemNotice};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::Row;
 
@@ -213,17 +213,7 @@ pub(super) async fn complete_worker_settlement(
 
 pub(crate) fn parse(row: &Row) -> TalosResult<TimelineEventRecord> {
     if row.get_i64("sequence").is_some() {
-        let record = parse_event_record(row)?;
-        return Ok(TimelineEventRecord {
-            event_seq: record.event_seq,
-            persisted_at: record.persisted_at,
-            event: TimelineEventPayload::Agent(AgentEvent {
-                identity: record.identity,
-                sequence: record.sequence,
-                occurred_at: record.occurred_at,
-                payload: record.payload,
-            }),
-        });
+        return parse_event_record(row).map(Into::into);
     }
     let missing = || TalosError::internal("The stored session notice is incomplete.");
     let raw = row.get_string("payload_json").ok_or_else(missing)?;

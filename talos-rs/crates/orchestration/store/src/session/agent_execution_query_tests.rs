@@ -4,24 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use talos_agent_api::{ActiveTurnState, AgentPendingInput};
 
 async fn query_store() -> (DatabaseSessionStore, Arc<SqliteStorage>, tempfile::TempDir) {
-    let directory = tempfile::tempdir().unwrap();
-    let storage = Arc::new(
-        SqliteStorage::new_with_max_connections(
-            directory.path().join("queries.db").to_str().unwrap(),
-            1,
-        )
-        .await
-        .unwrap(),
-    );
-    run_migrations(storage.pool(), &test_migrations_dir())
-        .await
-        .unwrap();
-    let store = DatabaseSessionStore::new(storage.clone()).await.unwrap();
-    store
-        .insert_session_record(&session_record())
-        .await
-        .unwrap();
-    (store, storage, directory)
+    file_backed_session_store("queries.db", &session_record()).await
 }
 
 // Count VM work on this test's single connection, without wall-clock thresholds.
@@ -117,7 +100,7 @@ async fn projecting_the_next_sequence_does_not_scan_turn_history() {
         )])),
     )
     .await;
-    assert_eq!(large.unwrap().events[0].sequence, 2052);
+    assert_eq!(large.unwrap().events[0].event.sequence, 2052);
     assert!(
         large_steps <= small_steps + 1000,
         "projection grew from {small_steps} to {large_steps} SQLite steps"
@@ -131,18 +114,7 @@ async fn active_payload_point_reads_preserve_visibility_and_missing_payload_erro
         assert_eq!(result.unwrap(), None);
     }
     let mut events = admission();
-    let mut waiting = fact(
-        14,
-        3,
-        AgentEventPayload::WaitingForInput(AgentPendingInput::Message {
-            action_id: "action-1".into(),
-            prompt: "Continue?".into(),
-        }),
-    );
-    waiting.settlement = Some(AgentExecutionSettlement::WaitingForInput {
-        metrics: AgentRunMetrics::default(),
-    });
-    events.push(waiting);
+    events.push(waiting_fact(AgentRunMetrics::default()));
     let committed = store.project_worker_events(params(events)).await.unwrap();
     let expected = committed.active_turn.unwrap();
     assert_eq!(expected.current_action_id.as_deref(), Some("action-1"));
@@ -217,7 +189,7 @@ async fn projection_tail_ignores_other_generations_turns_and_unpublished_imports
         )]))
         .await
         .unwrap();
-    assert_eq!(committed.events[0].sequence, 3);
+    assert_eq!(committed.events[0].event.sequence, 3);
     storage
         .execute("UPDATE sync_import_stages SET published=1 WHERE id=1", &[])
         .await

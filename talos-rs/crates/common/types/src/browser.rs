@@ -26,6 +26,58 @@ pub enum BrowserTargetKind {
     Connected,
 }
 
+impl From<BrowserHostKind> for agent_pb::BrowserHostKind {
+    fn from(value: BrowserHostKind) -> Self {
+        match value {
+            BrowserHostKind::Docker => Self::Docker,
+            BrowserHostKind::Desktop => Self::Desktop,
+            BrowserHostKind::Native => Self::Native,
+            BrowserHostKind::Server => Self::Server,
+        }
+    }
+}
+
+impl TryFrom<agent_pb::BrowserHostKind> for BrowserHostKind {
+    type Error = crate::TalosError;
+
+    fn try_from(value: agent_pb::BrowserHostKind) -> Result<Self, Self::Error> {
+        match value {
+            agent_pb::BrowserHostKind::Docker => Ok(Self::Docker),
+            agent_pb::BrowserHostKind::Desktop => Ok(Self::Desktop),
+            agent_pb::BrowserHostKind::Native => Ok(Self::Native),
+            agent_pb::BrowserHostKind::Server => Ok(Self::Server),
+            agent_pb::BrowserHostKind::Unspecified => Err(crate::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Browser host kind is unspecified",
+            )),
+        }
+    }
+}
+
+impl From<BrowserTargetKind> for agent_pb::BrowserTargetKind {
+    fn from(value: BrowserTargetKind) -> Self {
+        match value {
+            BrowserTargetKind::Managed => Self::Managed,
+            BrowserTargetKind::Connected => Self::Connected,
+        }
+    }
+}
+
+impl TryFrom<agent_pb::BrowserTargetKind> for BrowserTargetKind {
+    type Error = crate::TalosError;
+
+    fn try_from(value: agent_pb::BrowserTargetKind) -> Result<Self, Self::Error> {
+        match value {
+            agent_pb::BrowserTargetKind::Managed => Ok(Self::Managed),
+            agent_pb::BrowserTargetKind::Connected => Ok(Self::Connected),
+            agent_pb::BrowserTargetKind::Unspecified => Err(crate::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Browser target kind is unspecified",
+            )),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum BrowserReadiness {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::start_turn_request;
 use talos_agent_api::{AgentTurnRef, SubmitTurnInput, SubmitTurnInputRequest};
 
 #[tokio::test]
@@ -13,18 +14,7 @@ async fn provider_execution_outlives_request_cancellation_after_admission() {
             submit_test_start(
                 &service,
                 test_session(),
-                StartTurnRequest {
-                    agent_id: None,
-                    git_placement: None,
-                    node_id: None,
-                    session_id: "s1".to_string(),
-                    input: test_user_input("keep running after disconnect"),
-                    model_selection: None,
-                    user_permission_mode: None,
-                    project_id: None,
-                    current_directory: None,
-                    client_request_id: None,
-                },
+                start_turn_request("s1", "keep running after disconnect"),
                 None,
             )
             .await
@@ -69,18 +59,7 @@ async fn running_input_replays_the_committed_response_without_delivering_twice()
     let started = submit_test_start(
         &service,
         test_session(),
-        StartTurnRequest {
-            agent_id: None,
-            git_placement: None,
-            node_id: None,
-            session_id: "s1".to_string(),
-            input: test_user_input("running"),
-            model_selection: None,
-            user_permission_mode: None,
-            project_id: None,
-            current_directory: None,
-            client_request_id: None,
-        },
+        start_turn_request("s1", "running"),
         None,
     )
     .await
@@ -117,18 +96,7 @@ async fn durable_input_delivery_outlives_the_request_owner() {
     let started = submit_test_start(
         &service,
         test_session(),
-        StartTurnRequest {
-            agent_id: None,
-            git_placement: None,
-            node_id: None,
-            session_id: "s1".to_string(),
-            input: test_user_input("running"),
-            model_selection: None,
-            user_permission_mode: None,
-            project_id: None,
-            current_directory: None,
-            client_request_id: None,
-        },
+        start_turn_request("s1", "running"),
         None,
     )
     .await
@@ -196,18 +164,7 @@ async fn queued_input_replays_without_redelivering_or_requiring_the_consumed_mes
     let started = submit_test_start(
         &service,
         test_session(),
-        StartTurnRequest {
-            agent_id: None,
-            git_placement: None,
-            node_id: None,
-            session_id: "s1".to_string(),
-            input: test_user_input("running"),
-            model_selection: None,
-            user_permission_mode: None,
-            project_id: None,
-            current_directory: None,
-            client_request_id: None,
-        },
+        start_turn_request("s1", "running"),
         None,
     )
     .await
@@ -247,18 +204,7 @@ async fn queued_input_returns_durable_acceptance_when_provider_delivery_later_fa
     let started = submit_test_start(
         &service,
         test_session(),
-        StartTurnRequest {
-            agent_id: None,
-            git_placement: None,
-            node_id: None,
-            session_id: "s1".to_string(),
-            input: test_user_input("running"),
-            model_selection: None,
-            user_permission_mode: None,
-            project_id: None,
-            current_directory: None,
-            client_request_id: None,
-        },
+        start_turn_request("s1", "running"),
         None,
     )
     .await
@@ -305,12 +251,12 @@ async fn steer_accepts_text_and_files_but_rejects_skills_without_consuming_them(
         .build_agent_context(&other, identity.clone())
         .await
         .unwrap();
-    let event = CanonicalAgentEvent {
-        identity: identity.clone(),
-        sequence: 1,
-        occurred_at: 1,
-        payload: CanonicalAgentEventPayload::TurnStarted(talos_agent_api::AgentTurnStarted {}),
-    };
+    let event = crate::test_support::canonical_event(
+        identity.clone(),
+        1,
+        1,
+        CanonicalAgentEventPayload::TurnStarted(talos_agent_api::AgentTurnStarted {}),
+    );
     let mut reducer = talos_agent::AgentEventReducer::new(identity);
     reducer.apply(event.clone()).unwrap();
     let journal = agent_execution
@@ -338,18 +284,7 @@ async fn steer_accepts_text_and_files_but_rejects_skills_without_consuming_them(
     let started = submit_test_start(
         &service,
         test_session(),
-        StartTurnRequest {
-            agent_id: None,
-            git_placement: None,
-            node_id: None,
-            session_id: "s1".to_string(),
-            input: test_user_input("running"),
-            model_selection: None,
-            user_permission_mode: None,
-            project_id: None,
-            current_directory: None,
-            client_request_id: None,
-        },
+        start_turn_request("s1", "running"),
         None,
     )
     .await

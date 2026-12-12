@@ -86,6 +86,21 @@ export function useSessionMessageQueue(sessionId: string, pollWhileIdle = false)
     }
   }, []);
 
+  const runQueueAction = useCallback(
+    async <T,>(operation: () => Promise<T>, fallbackMessage: string) => {
+      try {
+        const response = await operation();
+        await syncRef.current?.refresh();
+        setError(undefined);
+        return response;
+      } catch (operationError) {
+        setError(userVisibleError(operationError, fallbackMessage));
+        throw operationError;
+      }
+    },
+    [],
+  );
+
   return {
     onOpen,
     onMessageQueueChanged,
@@ -104,34 +119,22 @@ export function useSessionMessageQueue(sessionId: string, pollWhileIdle = false)
       applyMutation(async () => (await getTalosClient({ sessionId })).messageQueue.delete({ sessionId, messageId })),
     reorder: (messageIds: string[]) =>
       applyMutation(async () => (await getTalosClient({ sessionId })).messageQueue.reorder({ sessionId, messageIds })),
-    steer: async (messageId: string, turnId: string) => {
-      try {
-        const response = await (await getTalosClient({ sessionId })).turns.input({
+    steer: (messageId: string, turnId: string) =>
+      runQueueAction(
+        async () => (await getTalosClient({ sessionId })).turns.input({
           identity: { sessionId, turnId },
           input: { type: "queuedMessage", messageId },
           clientRequestId: null,
-        });
-        await syncRef.current?.refresh();
-        setError(undefined);
-        return response;
-      } catch (operationError) {
-        setError(userVisibleError(operationError, "Failed to steer queued message."));
-        throw operationError;
-      }
-    },
-    start: async (messageId?: string) => {
-      try {
-        const response = await (await getTalosClient({ sessionId })).messageQueue.start({
+        }),
+        "Failed to steer queued message.",
+      ),
+    start: (messageId?: string) =>
+      runQueueAction(
+        async () => (await getTalosClient({ sessionId })).messageQueue.start({
           sessionId,
           messageId: messageId ?? null,
-        });
-        await syncRef.current?.refresh();
-        setError(undefined);
-        return response;
-      } catch (operationError) {
-        setError(userVisibleError(operationError, "Failed to start queued message."));
-        throw operationError;
-      }
-    },
+        }),
+        "Failed to start queued message.",
+      ),
   };
 }

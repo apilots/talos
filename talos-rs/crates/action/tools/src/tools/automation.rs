@@ -7,7 +7,7 @@ use talos_types::{
 };
 
 use crate::output_budget::{bounded_json, MAX_MODEL_TOOL_BYTES};
-use crate::spec::{ToolBehaviorFlags, ToolParallelism, ToolResultPolicy};
+use crate::spec::{ToolBehaviorFlags, ToolParallelism};
 use crate::{Tool, ToolContext, ToolOutputPayload};
 
 // Leave room for the existing result envelope in the final model projection.
@@ -56,21 +56,10 @@ impl Tool for AutomationTool {
     }
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {
-        ToolBehaviorFlags {
-            read_only: false,
-            destructive: false,
-            concurrency_safe: false,
-            requires_user_interaction: false,
-        }
+        ToolBehaviorFlags::default()
     }
 
-    fn result_policy(&self) -> ToolResultPolicy {
-        ToolResultPolicy {
-            max_inline_bytes: MAX_RESULT_BYTES,
-            persist_large_output: false,
-            preview_lines: 20,
-        }
-    }
+    output_budget!(MAX_RESULT_BYTES, preview_lines = 20, persist = false);
 
     fn validate_input(&self, input: &Value) -> TalosResult<()> {
         action(input).map(|_| ())

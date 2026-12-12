@@ -3,14 +3,7 @@ use talos_storage::SqliteStorage;
 use talos_types::{AgentAvatarColor, AgentAvatarShape, AgentDefinitionInfo};
 
 async fn store() -> (Arc<SqliteStorage>, StorageAgentMetadataStore) {
-    let storage = Arc::new(
-        SqliteStorage::new_with_max_connections(":memory:", 1)
-            .await
-            .unwrap(),
-    );
-    crate::migration::run_migrations(storage.pool(), &crate::migration::test_migrations_dir())
-        .await
-        .unwrap();
+    let storage = crate::in_memory_storage().await.unwrap();
     (storage.clone(), StorageAgentMetadataStore::new(storage))
 }
 fn target() -> AgentRef {

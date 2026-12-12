@@ -43,11 +43,7 @@ class DeviceIssuer(Fixture):
         buttons = ''.join(f'<button name="account" value="{name}">{name}</button>' for name in USERS)
         body = (f'<form action="/device"><input type="hidden" name="session_id" '
                 f'value="{escape(session)}">{buttons}</form>').encode()
-        self.send_response(HTTPStatus.OK)
-        self.send_header('Content-Type', 'text/html; charset=utf-8')
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        self.send_bytes(HTTPStatus.OK, body, 'text/html; charset=utf-8')
 
     def do_POST(self):
         if self.path not in ('/v1/auth/device/start', '/v1/auth/device/poll'):

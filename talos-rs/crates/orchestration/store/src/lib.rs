@@ -9,6 +9,9 @@ pub mod project;
 pub mod session;
 
 pub mod execution;
+mod sqlite_helpers;
+
+pub use sqlite_helpers::{in_memory_storage, in_memory_storage_with_max_connections};
 
 #[cfg(test)]
 extern crate self as talos_store;

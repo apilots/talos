@@ -7,9 +7,9 @@ from pathlib import Path
 import selectors
 import shutil
 import signal
-import socket
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -21,6 +21,9 @@ from google.protobuf import descriptor_pb2, descriptor_pool, json_format, messag
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "talos-e2e/scripts"))
+from lifecycle import stop_processes
+from e2e_net import create_test_server_certificate, allocate_ephemeral_port, http_json_response, wait_for as net_wait_for
 REPORT = Path(os.environ['TALOS_SCENARIO_REPORT_DIR'])
 
 
@@ -30,17 +33,10 @@ def require(condition, message):
 
 
 def wait_for(probe, description, seconds=40):
-    deadline = time.monotonic() + seconds
-    last_error = None
-    while time.monotonic() < deadline:
-        try:
-            result = probe()
-            if result:
-                return result
-        except (OSError, grpc.RpcError) as error:
-            last_error = type(error).__name__
-        time.sleep(0.25)
-    raise AssertionError(f'{description} timed out; last transport error={last_error}')
+    return net_wait_for(
+        probe, description, seconds=seconds, interval=0.25,
+        error_types=(OSError, grpc.RpcError), include_last_error=True,
+    )
 
 
 def wait_for_enrolled_computer(read_local_id, description):
@@ -54,22 +50,11 @@ def wait_for_enrolled_computer(read_local_id, description):
 
 
 def free_port():
-    with socket.socket() as listener:
-        listener.bind(('127.0.0.1', 0))
-        return listener.getsockname()[1]
+    return allocate_ephemeral_port()
 
 
 def http(url, body=None, token=None, timeout=30, *, method=None):
-    headers = {'Content-Type': 'application/json'}
-    if token:
-        headers['Authorization'] = f'Bearer {token}'
-    request = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(), headers=headers, method=method)
-    try:
-        response = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=timeout)
-    except urllib.error.HTTPError as error:
-        response = error
-    with response:
-        return json.load(response)
+    return http_json_response(url, body, token=token, timeout=timeout, method=method)[1]
 
 
 def data(response):
@@ -96,12 +81,7 @@ class Cluster:
         self.server_home = self.root / 'server'
         self.cert = self.root / 'tls.crt'
         self.key = self.root / 'tls.key'
-        subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
-                        '-keyout', str(self.key), '-out', str(self.cert), '-days', '1',
-                        '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=' + certificate_san,
-                        '-addext', 'basicConstraints=critical,CA:FALSE',
-                        '-addext', 'keyUsage=critical,digitalSignature,keyEncipherment',
-                        '-addext', 'extendedKeyUsage=serverAuth'], check=True, capture_output=True)
+        create_test_server_certificate(self.cert, self.key, "127.0.0.1", certificate_san)
         proto = ROOT / 'talos-rs/crates/orchestration/agent-pb/proto'
         descriptor = self.root / 'agent.pb'
         subprocess.run(['protoc', f'-I{proto}', '--include_imports', f'--descriptor_set_out={descriptor}',
@@ -142,14 +122,7 @@ class Cluster:
 
     @staticmethod
     def stop(process):
-        if process.poll() is not None:
-            return
-        process.send_signal(signal.SIGINT)
-        try:
-            process.wait(timeout=12)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=5)
+        stop_processes([process], sig=signal.SIGINT, grace=12, kill_timeout=5)
 
     def config(self, home, node_config):
         conf = home / 'conf'

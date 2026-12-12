@@ -3,13 +3,15 @@
 Only the model protocol is controlled. All business mutations and observations
 use the real SDK; files coordinate model streaming with the test driver.
 """
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 import json
 import re
 import sys
 import threading
 import time
+
+from e2e_net import JsonFixtureHandler
 
 MODEL = "automation-controlled"
 PROVIDER = "automation-fixture"
@@ -80,10 +82,7 @@ def serve(directory, address=("127.0.0.1", 0), model=MODEL, key=KEY):
             with (directory / name).open("a") as output:
                 output.write(json.dumps(value) + "\n")
 
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *_args):
-            pass
-
+    class Handler(JsonFixtureHandler):
         def chunk(self, delta, finish=None):
             value = {"id": "automation-fixture", "object": "chat.completion.chunk",
                      "created": 1, "model": model,
@@ -113,23 +112,19 @@ def serve(directory, address=("127.0.0.1", 0), model=MODEL, key=KEY):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             try:
                 if self.path == "/v1/auth/introspect":
-                    raw = json.dumps({"active": body.get("token") == "user-1",
+                    self.send_json(200, {"active": body.get("token") == "user-1",
                         "user": {"user_id": "user-1", "email": "fixture@example.invalid", "username": "fixture",
                                  "role": "user", "type": "free", "status": "active"},
                         "capabilities": {"is_admin": False, "role": "user", "scopes": ["sessions:read", "sessions:write"]},
-                        "entitlement": {"can_use": True, "plan": "free", "reason": None}, "expires_at_ms": None}).encode()
-                    self.send_response(200); self.send_header("Content-Type", "application/json")
-                    self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
+                        "entitlement": {"can_use": True, "plan": "free", "reason": None}, "expires_at_ms": None})
                     return
                 assert self.path == "/v1/chat/completions"
                 assert self.headers.get("Authorization") == f"Bearer {key}"
                 assert body["model"] == model
                 if not body.get("stream"):
-                    raw = json.dumps({"id": "aux", "model": model, "choices": [{"index": 0,
+                    self.send_json(200, {"id": "aux", "model": model, "choices": [{"index": 0,
                         "message": {"role": "assistant", "content": '{"operation":"noop"}'},
-                        "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}).encode()
-                    self.send_response(200); self.send_header("Content-Type", "application/json")
-                    self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
+                        "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}})
                     return
                 messages = body["messages"]
                 matches = MARKER.findall(json.dumps(messages))

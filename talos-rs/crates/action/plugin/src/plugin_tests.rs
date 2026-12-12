@@ -1,3 +1,4 @@
+use crate::test_support::local_source;
 use crate::{
     test_support::{manager_with_state, write_skill, LocalSkillSourceFixture},
     PluginManager, PluginStateStore,
@@ -68,14 +69,7 @@ fn refresh_scans_local_mcp_source_and_rejects_unsupported_transport() {
 
     let manager = manager_with_state(PluginStateStore::new(temp.path().join("state")));
     let added = manager
-        .add_source(PluginSourceAddRequest {
-            node_id: None,
-            source: MarketplaceSourceInput::LocalFolder {
-                path: repo,
-                sparse_paths: vec!["mcp".to_string()],
-            },
-            refresh: true,
-        })
+        .add_source(local_source(repo, &["mcp"], true))
         .expect("MCP source should add and refresh");
 
     assert_eq!(added.plugins.len(), 1);
@@ -199,14 +193,7 @@ fn refresh_updates_user_source_timestamp() {
     std::fs::create_dir_all(&repo).expect("repo dir should be created");
     let manager = manager_with_state(PluginStateStore::new(temp.path()));
     let added = manager
-        .add_source(PluginSourceAddRequest {
-            node_id: None,
-            source: MarketplaceSourceInput::LocalFolder {
-                path: repo,
-                sparse_paths: Vec::new(),
-            },
-            refresh: false,
-        })
+        .add_source(local_source(repo, &[], false))
         .expect("source should add");
 
     let refreshed = manager
@@ -403,14 +390,7 @@ fn reads_marketplace_and_installed_mcp_manifest() {
 
     let manager = manager_with_state(PluginStateStore::new(temp.path().join("state")));
     let added = manager
-        .add_source(PluginSourceAddRequest {
-            node_id: None,
-            source: MarketplaceSourceInput::LocalFolder {
-                path: repo,
-                sparse_paths: vec!["mcp".to_string()],
-            },
-            refresh: true,
-        })
+        .add_source(local_source(repo, &["mcp"], true))
         .expect("MCP source should add");
     let plugin = added.plugins[0].clone();
 
@@ -516,14 +496,7 @@ This document is intentionally longer than the test limit.
     );
     let manager = manager_with_state(fixture.state.clone()).with_max_skill_md_bytes(32);
     let added = manager
-        .add_source(PluginSourceAddRequest {
-            node_id: None,
-            source: MarketplaceSourceInput::LocalFolder {
-                path: fixture.repo.clone(),
-                sparse_paths: vec!["skills".to_string()],
-            },
-            refresh: true,
-        })
+        .add_source(local_source(fixture.repo.clone(), &["skills"], true))
         .expect("source should add");
 
     let err = manager
@@ -725,14 +698,7 @@ Manual body.
         PluginStateStore::new(temp.path().join("state")),
     );
     manager
-        .add_source(PluginSourceAddRequest {
-            node_id: None,
-            source: MarketplaceSourceInput::LocalFolder {
-                path: repo,
-                sparse_paths: vec!["skills".to_string()],
-            },
-            refresh: true,
-        })
+        .add_source(local_source(repo, &["skills"], true))
         .expect("local source should add and refresh");
 
     let search = manager
@@ -779,14 +745,7 @@ Escaped skill.
 
     let manager = manager_with_state(PluginStateStore::new(temp.path().join("state")));
     let err = manager
-        .add_source(PluginSourceAddRequest {
-            node_id: None,
-            source: MarketplaceSourceInput::LocalFolder {
-                path: repo,
-                sparse_paths: vec!["linked".to_string()],
-            },
-            refresh: true,
-        })
+        .add_source(local_source(repo, &["linked"], true))
         .expect_err("sparse path symlink escape should be rejected");
 
     assert!(err.is_code(talos_error::ErrorCode::InvalidRequest));

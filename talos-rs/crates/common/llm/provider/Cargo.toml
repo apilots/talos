@@ -7,6 +7,9 @@ license.workspace = true
 description = "Talos - LLM Provider Trait"
 repository.workspace = true
 
+[features]
+test-support = []
+
 [dependencies]
 # Async
 tokio = { workspace = true }

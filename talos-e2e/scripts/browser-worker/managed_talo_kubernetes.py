@@ -14,6 +14,7 @@ import time
 import yaml
 
 from fixture import MODEL_PROVIDER, ACCOUNTS, REPORT, ROOT, TOKEN, configure, data, free_port, http, http_response, wait
+from e2e_net import create_test_server_certificate
 from managed_talo import FIXTURE_PROGRAM, LABEL, RECOVERY, SERVER_IMAGE, WORKER_IMAGE, exercise
 from managed_talo_personal import create_computer, remove_computer, verify_personal_capabilities, wait_available
 
@@ -143,11 +144,7 @@ class Fixture:
     def make_tls(self):
         cert = self.files / "tls.crt"
         key = self.files / "tls.key"
-        command("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-                "-subj", f"/CN={HOST}", "-addext", f"subjectAltName=DNS:{HOST}",
-                "-addext", "basicConstraints=critical,CA:FALSE",
-                "-addext", "keyUsage=critical,digitalSignature,keyEncipherment",
-                "-addext", "extendedKeyUsage=serverAuth", "-keyout", str(key), "-out", str(cert))
+        create_test_server_certificate(cert, key, HOST, f"DNS:{HOST}", timeout=300)
         return cert, key
 
     def import_image(self, image, component):
@@ -211,7 +208,7 @@ class Fixture:
         self.rollout(SERVICE)
 
     def add_fixture(self, overlay, server_image, preflight):
-        for source in ("fixture.py", "../lifecycle.py", "managed_talo_access.py"):
+        for source in ("fixture.py", "../e2e_net.py", "../lifecycle.py", "managed_talo_access.py"):
             source = Path(__file__).parent / source
             shutil.copyfile(source, overlay / source.name)
         (overlay / "fixture_program.py").write_text(FIXTURE_PROGRAM)
@@ -221,7 +218,7 @@ class Fixture:
         doc["images"] = [{"name": "ghcr.io/apilots/talos-server", "newName": repository, "digest": digest}]
         doc["configMapGenerator"] = [{
             "name": "talos-e2e-fixture", "files": [
-                "fixture.py", "fixture_program.py", "lifecycle.py", "managed_talo_access.py",
+                "fixture.py", "fixture_program.py", "e2e_net.py", "lifecycle.py", "managed_talo_access.py",
             ],
         }]
         doc["generatorOptions"] = {"disableNameSuffixHash": True}

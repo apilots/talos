@@ -60,25 +60,11 @@ fn supplement(name: &str) -> SessionHistorySupplement {
         .into(),
     }
 }
-async fn finish(store: &TestStore, sequence: u64) {
-    store
-        .project_test_events(TestWorkerEvents::new(vec![event(
-            sequence,
-            AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                stop_reason: AgentStopReason::EndTurn,
-            }),
-        )]))
-        .await
-        .unwrap();
-}
 
 #[tokio::test]
 async fn sealed_worker_metadata_preserves_waiting_history_and_rejects_changed_replay() {
     let store = store().await;
-    store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
+    store.admit_turn().await;
     let identity = AgentTurnRef::new("session-1", "turn-1");
     let before = store.list_agent_turn_events(&identity, 10).await.unwrap();
     assert!(store
@@ -166,11 +152,8 @@ async fn sealed_worker_metadata_preserves_waiting_history_and_rejects_changed_re
 #[tokio::test]
 async fn old_null_content_is_distinct_from_corrupt_saved_content() {
     let store = store().await;
-    let _admitted = store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
-    finish(&store, 3).await;
+    store.admit_turn().await;
+    store.complete_turn(3, AgentRunMetrics::default()).await;
     let identity = AgentTurnRef::new("session-1", "turn-1");
     assert_eq!(
         store
@@ -241,10 +224,7 @@ async fn old_null_content_is_distinct_from_corrupt_saved_content() {
 #[tokio::test]
 async fn invalid_worker_capture_rolls_back_the_terminal_projection_atomically() {
     let store = store().await;
-    store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
+    store.admit_turn().await;
     let identity = AgentTurnRef::new("session-1", "turn-1");
     let before = store.list_agent_turn_events(&identity, 10).await.unwrap();
     let source = store.worker_event_cursor("session-1").await.unwrap();

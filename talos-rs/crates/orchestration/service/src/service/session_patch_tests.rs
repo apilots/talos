@@ -4,9 +4,7 @@ use super::*;
 async fn personal_conversation_rejects_directory_writes_before_persistence() {
     let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
     let (service, store) = test_application_with_storage(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
+        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
         None,
@@ -16,10 +14,7 @@ async fn personal_conversation_rejects_directory_writes_before_persistence() {
     let actor = Actor::regular("member-user");
     let session_id = "personal-conversation";
     service
-        .create_session(
-            &actor,
-            create_session_params(session_id, request_source(), None),
-        )
+        .create_http_session(&actor, session_id)
         .await
         .unwrap();
     let original = store.get_session_record(session_id).await.unwrap().unwrap();
@@ -88,10 +83,7 @@ async fn personal_conversation_rejects_directory_writes_before_persistence() {
 
     // A different Session on the same Agent keeps its normal directory behavior.
     service
-        .create_session(
-            &actor,
-            create_session_params("ordinary-session", request_source(), None),
-        )
+        .create_http_session(&actor, "ordinary-session")
         .await
         .unwrap();
     let patched = service
@@ -115,19 +107,10 @@ async fn personal_conversation_rejects_directory_writes_before_persistence() {
 
 #[tokio::test]
 async fn patch_session_updates_permission_mode_when_idle() {
-    let (service, _store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::ExecutionFailed,
-        }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, _store) = test_application_mode(TestAgentExecutionMode::ExecutionFailed).await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
-            &actor,
-            create_session_params("session-patch-permission", request_source(), None),
-        )
+        .create_http_session(&actor, "session-patch-permission")
         .await
         .expect("session should be created");
 
@@ -162,19 +145,10 @@ async fn patch_session_updates_permission_mode_when_idle() {
 
 #[tokio::test]
 async fn patch_session_rejects_running_active_turn() {
-    let (service, store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::ExecutionFailed,
-        }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, store) = test_application_mode(TestAgentExecutionMode::ExecutionFailed).await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
-            &actor,
-            create_session_params("session-patch-active", request_source(), None),
-        )
+        .create_http_session(&actor, "session-patch-active")
         .await
         .expect("session should be created");
     let identity = talos_agent_api::AgentTurnRef::new("session-patch-active", "turn-existing");
@@ -198,19 +172,10 @@ async fn patch_session_rejects_running_active_turn() {
 #[tokio::test]
 async fn patch_session_toggles_pinned_while_active_turn_is_running_without_updating_last_activity()
 {
-    let (service, store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::ExecutionFailed,
-        }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, store) = test_application_mode(TestAgentExecutionMode::ExecutionFailed).await;
     let actor = Actor::regular("member-user");
     let created = service
-        .create_session(
-            &actor,
-            create_session_params("session-pin-active", request_source(), None),
-        )
+        .create_http_session(&actor, "session-pin-active")
         .await
         .expect("session should be created");
     assert!(!created.pinned);

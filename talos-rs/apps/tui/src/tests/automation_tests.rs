@@ -75,17 +75,13 @@ async fn slash_selection_is_a_protected_draft_consumed_once_and_busy_submission_
     let (mut app, client) = connected(None).await;
     app.in_flight = true;
     app.active_message = Some("original User task".into());
-    app.handle_input(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press(&mut app, KeyCode::Char('/')).await;
     app.command_autocomplete_selected = app
         .command_suggestions
         .iter()
         .position(|s| s.name == "loop")
         .unwrap();
-    app.handle_input(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press(&mut app, KeyCode::Enter).await;
     assert!(app.input_buffer.is_empty());
     assert_eq!(app.selected_skills[0].scope, SkillScope::System);
     assert_eq!(
@@ -93,13 +89,9 @@ async fn slash_selection_is_a_protected_draft_consumed_once_and_busy_submission_
         PathBuf::from("/test/system/loop/SKILL.md")
     );
     for value in "Check CI".chars() {
-        app.handle_input(KeyEvent::new(KeyCode::Char(value), KeyModifiers::NONE))
-            .await
-            .unwrap();
+        press(&mut app, KeyCode::Char(value)).await;
     }
-    app.handle_input(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press(&mut app, KeyCode::Enter).await;
     assert!(app.selected_skills.is_empty());
     assert!(client.state.lock().unwrap().sent_requests.is_empty());
     assert!(app.message_queue.messages[0]
@@ -149,12 +141,8 @@ async fn goal_and_loop_running_keep_ordinary_send_in_queue_and_explicit_steer_in
             .unwrap()
             .submitted_turn_inputs
             .is_empty());
-        app.handle_input(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL))
-            .await
-            .unwrap();
-        app.handle_input(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-            .await
-            .unwrap();
+        press_with(&mut app, KeyCode::Char('q'), KeyModifiers::CONTROL).await;
+        press(&mut app, KeyCode::Enter).await;
         let state = client.state.lock().unwrap();
         assert_eq!(state.submitted_turn_inputs.len(), 1);
         assert_eq!(state.submitted_turn_inputs[0].identity.turn_id, "running-1");
@@ -187,12 +175,8 @@ async fn goal_edit_preserves_budget_and_loop_edit_changes_only_later_configurati
     client.state.lock().unwrap().automation = Some(snapshot(AutomationMode::Loop));
     app.refresh_automation().await;
     app.begin_automation_edit(EditTarget::Loop(loop_fixture()));
-    app.handle_input(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
-        .await
-        .unwrap();
-    app.handle_input(KeyEvent::new(KeyCode::Down, KeyModifiers::CONTROL))
-        .await
-        .unwrap();
+    press(&mut app, KeyCode::Tab).await;
+    press_with(&mut app, KeyCode::Down, KeyModifiers::CONTROL).await;
     app.save_automation_edit().await.unwrap();
     assert!(
         matches!(&client.state.lock().unwrap().automation_requests.last().unwrap().action,AutomationAction::Loop {action:LoopAction::Edit {loop_id,expected_revision:3,schedule:LoopSchedule::FixedInterval {minutes:1},..}} if loop_id=="loop-1")
@@ -320,16 +304,10 @@ async fn native_job_management_uses_returned_computer_and_instance_without_roles
 async fn bare_goal_after_dismissing_suggestions_reads_without_activating_a_skill() {
     let (mut app, client) = connected(Some(snapshot(AutomationMode::Goal))).await;
     for value in "/goal".chars() {
-        app.handle_input(KeyEvent::new(KeyCode::Char(value), KeyModifiers::NONE))
-            .await
-            .unwrap();
+        press(&mut app, KeyCode::Char(value)).await;
     }
-    app.handle_input(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
-        .await
-        .unwrap();
-    app.handle_input(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press(&mut app, KeyCode::Esc).await;
+    press(&mut app, KeyCode::Enter).await;
     assert!(app.selected_skills.is_empty());
     assert!(app.tasks_expanded);
     assert!(client.state.lock().unwrap().automation_requests.is_empty());
@@ -397,9 +375,7 @@ async fn clearing_only_the_draft_mode_keeps_prompt_and_running_goal() {
     app.stage_automation_mode(AutomationMode::Goal)
         .await
         .unwrap();
-    app.handle_input(KeyEvent::new(KeyCode::Backspace, KeyModifiers::ALT))
-        .await
-        .unwrap();
+    press_with(&mut app, KeyCode::Backspace, KeyModifiers::ALT).await;
     assert!(app.selected_skills.is_empty());
     assert_eq!(app.input_buffer, "Keep this draft");
     assert!(client.state.lock().unwrap().automation_requests.is_empty());
@@ -514,9 +490,7 @@ async fn completed_goal_leaves_composer_but_remains_readable_and_paused_goal_sta
     assert!(app.automation_targets().is_empty());
     assert_eq!(app.task_panel_height(), 0);
     assert!(app.selected_automation.is_none());
-    app.handle_input(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press(&mut app, KeyCode::Char('x')).await;
     assert_eq!(app.input_buffer, "x");
     app.execute_command("/goal").await.unwrap();
     assert!(text(&app).contains("Goal goal-1 · Complete"));

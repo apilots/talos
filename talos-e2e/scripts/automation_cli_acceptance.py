@@ -13,6 +13,8 @@ import subprocess
 import time
 import uuid
 
+from lifecycle import stop_processes
+
 
 class Acceptance:
     def __init__(self, args):
@@ -195,16 +197,7 @@ class Acceptance:
                               "createdObject": reference, "ownerExit": child.returncode, "state": task})
 
     def close(self):
-        for child in self.children:
-            if child.poll() is None:
-                child.terminate()
-        for child in self.children:
-            if child.poll() is None:
-                try:
-                    child.wait(10)
-                except subprocess.TimeoutExpired:
-                    child.kill()
-                    child.wait()
+        stop_processes(self.children, grace=10)
         for handle in self.handles:
             handle.close()
 

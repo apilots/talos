@@ -3,7 +3,8 @@ use crate::test_support::mock_model_info;
 
 #[tokio::test]
 async fn test_app_server_initialize_reports_error_after_three_model_load_retries() {
-    let mut app = crate::test_support::create_app_server_app_with_model_list_failures(4);
+    let (mut app, state) = crate::test_support::mock_app();
+    state.lock().unwrap().list_models_failures_remaining = 4;
     app.initialize_session().await;
     assert_eq!(app.connection_status, "error");
     assert_eq!(app.session_id, None);

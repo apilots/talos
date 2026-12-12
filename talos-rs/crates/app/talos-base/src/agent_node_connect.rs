@@ -127,6 +127,7 @@ impl NodeControlRpc {
                                 error_pb::encode_failure(&error),
                             )),
                             stream_heartbeat: false,
+                            capabilities: Vec::new(),
                         },
                     )),
                 };
@@ -203,7 +204,11 @@ impl NodeControlRpc {
             .revoke_publication(&auth)
             .await
             .map_err(control_status)?;
-        let (connection, output) = AgentExecutionConnection::accept(auth.clone(), input);
+        let (connection, output) = AgentExecutionConnection::accept_with_capabilities(
+            auth.clone(),
+            first.capabilities,
+            input,
+        );
         let revoke = self
             .remote_publisher
             .publish(

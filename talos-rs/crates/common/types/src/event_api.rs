@@ -39,36 +39,7 @@ pub enum ContextCompactionOutcome {
     FailedInternalError,
 }
 
-/// Public metrics for a context compaction maintenance item.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-pub struct ContextCompactionMetrics {
-    #[serde(default)]
-    #[ts(type = "number | null")]
-    pub covers_from_seq: Option<u64>,
-    #[serde(default)]
-    #[ts(type = "number | null")]
-    pub covers_until_seq: Option<u64>,
-    pub pre_compaction_total_tokens: u32,
-    pub post_compaction_total_tokens: u32,
-    pub compaction_input_tokens: u32,
-    pub compaction_output_tokens: u32,
-    pub trimmed_context_unit_count: u32,
-    #[serde(default)]
-    #[ts(type = "number | null")]
-    pub raw_tail_preferred_count: Option<u32>,
-    #[serde(default)]
-    #[ts(type = "number | null")]
-    pub raw_tail_backfilled_count: Option<u32>,
-    #[serde(default)]
-    #[ts(type = "number | null")]
-    pub working_context_input_messages: Option<u32>,
-    #[serde(default)]
-    #[ts(type = "number | null")]
-    pub working_context_compacted_messages: Option<u32>,
-    #[serde(default)]
-    #[ts(type = "number | null")]
-    pub working_context_preserved_recent_exchanges: Option<u32>,
-}
+pub use agent_pb::CompactionMetrics as ContextCompactionMetrics;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { createElement, type PropsWithChildren } from "react";
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
+import { QueryClient, useQuery } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { chatKeys } from "./useChatQueries";
@@ -10,7 +10,7 @@ afterEach(cleanup);
 
 it("coalesces activity bursts and refreshes changes arriving during the current read", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
+  const wrapper = createQueryWrapper(client);
   let revision = 0;
   const releases: Array<() => void> = [];
   const read = vi.fn(async () => {
@@ -41,7 +41,7 @@ it("coalesces activity bursts and refreshes changes arriving during the current 
 
 it("keeps a new Session refresh independent from the previous Session's pending read", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
+  const wrapper = createQueryWrapper(client);
   let release!: () => void;
   const oldRead = vi.fn(() => new Promise<number>(resolve => { release = () => resolve(1); }));
   const nextRead = vi.fn(() => Promise.resolve(2));
@@ -63,7 +63,7 @@ it("keeps a new Session refresh independent from the previous Session's pending 
 
 it("retains a notification delivered as the final read settles", async () => {
   const client = new QueryClient();
-  const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
+  const wrapper = createQueryWrapper(client);
   let revision = 0;
   let finish!: () => void;
   const firstRead = new Promise<void>(resolve => { finish = resolve; });
@@ -91,7 +91,7 @@ it("retains a notification delivered as the final read settles", async () => {
 
 it("refreshes metadata without reloading the subscribed Session history", async () => {
   const client = new QueryClient();
-  const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
+  const wrapper = createQueryWrapper(client);
   const readHistory = vi.fn(() => Promise.resolve(1));
   const { result } = renderHook(() => {
     const invalidation = useSessionQueryInvalidation("session-a");

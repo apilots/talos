@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
+use crate::test_support::{last_projected_event, ProjectTestWorkerEvents, TestWorkerEvents};
 use talos_agent_api::{AgentTurnRef, SubmitTurnInput, SubmitTurnInputRequest};
 
 #[tokio::test]
@@ -105,12 +105,12 @@ async fn dynamic_tool_response_resumes_without_product_continuation_state() {
         .await
         .unwrap();
     assert!(events.iter().any(|event| matches!(
-        &event.payload,
+        &event.event.payload,
         CanonicalAgentEventPayload::MessageCompleted(message)
             if message.message_id == "msg_action_action-1"
     )));
     assert!(matches!(
-        events.last().map(|event| &event.payload),
+        events.last().map(|event| &event.event.payload),
         Some(CanonicalAgentEventPayload::TurnCompleted(_))
     ));
 }
@@ -159,7 +159,7 @@ async fn sandbox_cancel_is_one_canonical_response_and_one_terminal_fact() {
         events
             .iter()
             .filter(|event| matches!(
-                &event.payload,
+                &event.event.payload,
                 CanonicalAgentEventPayload::MessageCompleted(message)
                     if message.message_id == "msg_action_action-1"
             ))
@@ -170,7 +170,7 @@ async fn sandbox_cancel_is_one_canonical_response_and_one_terminal_fact() {
         events
             .iter()
             .filter(|event| matches!(
-                event.payload,
+                event.event.payload,
                 CanonicalAgentEventPayload::TurnCompleted(_)
                     | CanonicalAgentEventPayload::TurnFailed(_)
             ))
@@ -215,26 +215,22 @@ async fn settle_pending_turn(store: &DatabaseSessionStore) {
         .expect("waiting canonical Turn should exist");
     let events = store.list_agent_turn_events(&identity, 64).await.unwrap();
     store
-        .project_test_events(TestWorkerEvents::new(vec![CanonicalAgentEvent {
-            identity,
-            sequence: events.last().unwrap().sequence.saturating_add(1),
-            occurred_at: 10,
-            payload: CanonicalAgentEventPayload::TurnFailed(AgentTurnFailed {
-                error: talos_error::ApiError {
-                    code: talos_error::ErrorCode::Cancelled,
-                    message: "settled before response".to_string(),
-                    localization: None,
-                },
-                retryable: false,
-            }),
-        }]))
+        .project_test_events(TestWorkerEvents::new(vec![
+            crate::test_support::canonical_event(
+                identity,
+                events.last().unwrap().event.sequence.saturating_add(1),
+                10,
+                CanonicalAgentEventPayload::TurnFailed(AgentTurnFailed {
+                    error: talos_error::ApiError {
+                        code: talos_error::ErrorCode::Cancelled,
+                        message: "settled before response".to_string(),
+                        localization: None,
+                    },
+                    retryable: false,
+                }),
+            ),
+        ]))
         .await
-        .map(|commit| {
-            commit
-                .events
-                .into_iter()
-                .last()
-                .expect("terminal Worker projection")
-        })
+        .map(last_projected_event)
         .expect("terminal canonical fact should commit");
 }

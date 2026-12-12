@@ -26,9 +26,7 @@ impl AutomationSkillResolver for EnqueueUserSkills {
 }
 async fn enqueue_during_resolution_fixture() -> (TalosService, Arc<DatabaseSessionStore>) {
     let (service, store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
+        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
         configured_test_config(),
     )
     .await;

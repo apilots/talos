@@ -2,6 +2,33 @@ use super::*;
 use crate::types::CommandSuggestion;
 use talos_sdk::ReasoningEffort;
 
+async fn create_initialized_mock_app() -> (TuiApp, Arc<std::sync::Mutex<MockGatewayState>>) {
+    let (mut app, state) = mock_app();
+    app.initialize_session().await;
+    (app, state)
+}
+
+async fn create_in_flight_app() -> TuiApp {
+    let mut app = initialized_app().await;
+    app.in_flight = true;
+    app.session_id = Some("sess-test".to_string());
+    app
+}
+
+async fn submit_command_and_tick(app: &mut TuiApp, input: &str) -> bool {
+    app.input_buffer = input.to_string();
+    app.cursor_index = app.input_buffer.chars().count();
+    let should_quit = app.submit_input().await.unwrap();
+    for _ in 0..10 {
+        app.on_tick().await;
+        tokio::task::yield_now().await;
+        if app.pending_command_update.is_none() {
+            break;
+        }
+    }
+    should_quit
+}
+
 #[test]
 fn test_command_suggestions_expose_sessions_without_history_alias() {
     let commands = CommandSuggestion::all()
@@ -111,20 +138,14 @@ fn test_short_long_single_line_paste_wraps_inside_draft() {
 async fn test_tab_reports_inline_tool_details_without_pasted_behavior() {
     let mut app = create_embedded_app();
 
-    let _ = app
-        .handle_input(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    let _ = press(&mut app, KeyCode::Tab).await;
     assert!(app
         .status_hint
         .as_ref()
         .map(|(message, _)| message.contains("Tool details are shown inline"))
         .unwrap_or(false));
 
-    let _ = app
-        .handle_input(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT))
-        .await
-        .unwrap();
+    let _ = press_with(&mut app, KeyCode::BackTab, KeyModifiers::SHIFT).await;
     assert!(app
         .status_hint
         .as_ref()
@@ -140,10 +161,7 @@ async fn test_backspace_at_empty_input_removes_last_pasted_block() {
     app.input_buffer = app.pasted_blocks[0].marker.clone();
     app.cursor_index = app.input_buffer.chars().count();
 
-    let _ = app
-        .handle_input(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    let _ = press(&mut app, KeyCode::Backspace).await;
 
     assert_eq!(app.pasted_blocks.len(), 2);
     assert_eq!(
@@ -164,16 +182,10 @@ async fn test_backspace_at_empty_input_removes_last_pasted_block() {
 
 #[tokio::test]
 async fn test_escape_without_in_flight_clears_pasted_block_selection_only() {
-    let client = Arc::new(MockGatewayClient::new());
-    let state = client.state.clone();
-    let gateway_client: Arc<dyn GatewayClient> = client;
-    let mut app = TuiApp::new_with_gateway_client(gateway_client);
+    let (mut app, state) = mock_app();
     app.selected_pasted_block = Some(0);
 
-    let _ = app
-        .handle_input(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    let _ = press(&mut app, KeyCode::Esc).await;
 
     assert!(app.selected_pasted_block.is_none());
     assert!(state.lock().unwrap().cancelled_sessions.is_empty());
@@ -193,8 +205,7 @@ fn test_finish_active_stream_clears_live_turn_metrics() {
 
 #[tokio::test]
 async fn test_submit_input_composes_pasted_blocks_into_plain_text_message() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
+    let mut app = initialized_app().await;
     let pasted = format!("{}\n{}", "A".repeat(420), "B".repeat(420));
     app.input_buffer = "Explain this log\n\n".to_string();
     app.cursor_index = app.input_buffer.chars().count();
@@ -219,11 +230,7 @@ async fn test_submit_input_composes_pasted_blocks_into_plain_text_message() {
 
 #[tokio::test]
 async fn test_submit_input_sends_structured_skill_selection() {
-    let client = Arc::new(MockGatewayClient::new());
-    let state = client.state.clone();
-    let gateway_client: Arc<dyn GatewayClient> = client;
-    let mut app = TuiApp::new_with_gateway_client(gateway_client);
-    app.initialize_session().await;
+    let (mut app, state) = create_initialized_mock_app().await;
     app.session_id = Some("sess-test".to_string());
     app.input_buffer = "please use $web-design-guidelines".to_string();
     app.selected_skills = vec![SkillSuggestion {
@@ -265,11 +272,7 @@ async fn test_submit_input_sends_structured_skill_selection() {
 
 #[tokio::test]
 async fn test_submit_input_sends_model_and_directory_after_first_turn() {
-    let client = Arc::new(MockGatewayClient::new());
-    let state = client.state.clone();
-    let gateway_client: Arc<dyn GatewayClient> = client;
-    let mut app = TuiApp::new_with_gateway_client(gateway_client);
-    app.initialize_session().await;
+    let (mut app, state) = create_initialized_mock_app().await;
     app.session_id = Some("sess-test".to_string());
     app.current_model = "qwen-plus".to_string();
     app.startup_directory = PathBuf::from("/tmp/talos-tui");
@@ -346,8 +349,7 @@ fn test_compose_user_input_text_expands_pasted_blocks_without_markers() {
 
 #[tokio::test]
 async fn test_submit_input_restores_pasted_blocks_when_queue_is_full() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
+    let mut app = initialized_app().await;
 
     assert!(app.send_user_message("m1".to_string()).await.unwrap());
     for index in 2..=11 {
@@ -400,7 +402,8 @@ async fn test_app_server_initialize_loads_models_without_session() {
 
 #[tokio::test]
 async fn test_app_server_initialize_retries_model_loading_before_succeeding() {
-    let mut app = create_app_server_app_with_model_list_failures(3);
+    let (mut app, state) = mock_app();
+    state.lock().unwrap().list_models_failures_remaining = 3;
 
     app.initialize_session().await;
 
@@ -428,8 +431,7 @@ async fn test_app_server_initialize_does_not_create_session() {
 
 #[tokio::test]
 async fn test_model_command_updates_app_server_session_model() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
+    let mut app = initialized_app().await;
     app.input_buffer = "/model mock:gpt-5.3 medium".to_string();
     app.cursor_index = app.input_buffer.chars().count();
     let should_quit = app.submit_input().await.unwrap();
@@ -449,23 +451,10 @@ async fn test_model_command_updates_app_server_session_model() {
 
 #[tokio::test]
 async fn test_compact_command_triggers_session_compaction() {
-    let client = Arc::new(MockGatewayClient::new());
-    let state = client.state.clone();
-    let gateway_client: Arc<dyn GatewayClient> = client;
-    let mut app = TuiApp::new_with_gateway_client(gateway_client);
+    let (mut app, state) = mock_app();
     app.initialize_session().await;
     app.session_id = Some("sess-test".to_string());
-    app.input_buffer = "/compact".to_string();
-    app.cursor_index = app.input_buffer.chars().count();
-
-    let should_quit = app.submit_input().await.unwrap();
-    for _ in 0..10 {
-        app.on_tick().await;
-        tokio::task::yield_now().await;
-        if app.pending_command_update.is_none() {
-            break;
-        }
-    }
+    let should_quit = submit_command_and_tick(&mut app, "/compact").await;
 
     assert!(!should_quit);
     assert_eq!(state.lock().unwrap().compact_calls, 1);
@@ -476,11 +465,7 @@ async fn test_compact_command_triggers_session_compaction() {
 
 #[tokio::test]
 async fn test_clear_command_resets_local_chat_and_session_usage() {
-    let client = Arc::new(MockGatewayClient::new());
-    let state = client.state.clone();
-    let gateway_client: Arc<dyn GatewayClient> = client;
-    let mut app = TuiApp::new_with_gateway_client(gateway_client);
-    app.initialize_session().await;
+    let (mut app, state) = create_initialized_mock_app().await;
     app.session_id = Some("sess-test".to_string());
     app.session_usage = TokenUsage {
         input_tokens: 20,
@@ -491,17 +476,7 @@ async fn test_clear_command_resets_local_chat_and_session_usage() {
         cache_read_input_tokens: Some(6),
     };
     app.render_runtime.append_system_notice("old answer");
-    app.input_buffer = "/clear".to_string();
-    app.cursor_index = app.input_buffer.chars().count();
-
-    let should_quit = app.submit_input().await.unwrap();
-    for _ in 0..10 {
-        app.on_tick().await;
-        tokio::task::yield_now().await;
-        if app.pending_command_update.is_none() {
-            break;
-        }
-    }
+    let should_quit = submit_command_and_tick(&mut app, "/clear").await;
 
     assert!(!should_quit);
     assert_eq!(state.lock().unwrap().clear_calls, 1);
@@ -548,17 +523,7 @@ async fn test_status_command_displays_cache_usage_metrics() {
         cache_creation_input_tokens: Some(2),
         cache_read_input_tokens: Some(3),
     };
-    app.input_buffer = "/status".to_string();
-    app.cursor_index = app.input_buffer.chars().count();
-
-    let should_quit = app.submit_input().await.unwrap();
-    for _ in 0..10 {
-        app.on_tick().await;
-        tokio::task::yield_now().await;
-        if app.pending_command_update.is_none() {
-            break;
-        }
-    }
+    let should_quit = submit_command_and_tick(&mut app, "/status").await;
 
     assert!(!should_quit);
     let status_text = interactive_transcript_text(&app);
@@ -581,8 +546,7 @@ async fn test_status_command_displays_cache_usage_metrics() {
 
 #[tokio::test]
 async fn test_start_turn_stream_updates_final_answer_block() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
+    let mut app = initialized_app().await;
     assert!(app.send_user_message("hello".to_string()).await.unwrap());
 
     for _ in 0..40 {
@@ -601,8 +565,7 @@ async fn test_start_turn_stream_updates_final_answer_block() {
 
 #[tokio::test]
 async fn test_thinking_block_is_not_created_before_first_delta() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
+    let mut app = initialized_app().await;
     assert!(app.send_user_message("hello".to_string()).await.unwrap());
 
     assert!(app.in_flight);
@@ -613,8 +576,7 @@ async fn test_thinking_block_is_not_created_before_first_delta() {
 
 #[tokio::test]
 async fn test_reasoning_delta_renders_plain_text_and_preserves_paragraphs() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
+    let mut app = initialized_app().await;
     app.session_id = Some("sess-test".to_string());
 
     app.handle_stream_event(reasoning_block_started_event(
@@ -757,16 +719,7 @@ async fn test_modes_alias_works_as_models() {
     client.state.lock().unwrap().models[0]
         .model
         .reasoning_effort = ReasoningEffort::Light;
-    app.input_buffer = "/modes".to_string();
-    app.cursor_index = app.input_buffer.chars().count();
-    let _ = app.submit_input().await.unwrap();
-    for _ in 0..10 {
-        app.on_tick().await;
-        tokio::task::yield_now().await;
-        if app.pending_command_update.is_none() {
-            break;
-        }
-    }
+    let _ = submit_command_and_tick(&mut app, "/modes").await;
     assert!(interactive_transcript_text(&app).contains("Available models"));
     assert_eq!(app.reasoning_effort_override, Some(ReasoningEffort::High));
     assert_eq!(
@@ -777,8 +730,7 @@ async fn test_modes_alias_works_as_models() {
 
 #[tokio::test]
 async fn test_queued_messages_do_not_add_system_noise_blocks() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
+    let mut app = initialized_app().await;
 
     assert!(app.send_user_message("m1".to_string()).await.unwrap());
     let before = app.render_runtime.store().blocks().len();
@@ -788,8 +740,7 @@ async fn test_queued_messages_do_not_add_system_noise_blocks() {
 
 #[tokio::test]
 async fn test_submit_input_queues_without_adding_user_block() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
+    let mut app = initialized_app().await;
 
     app.input_buffer = "m1".to_string();
     app.cursor_index = app.input_buffer.chars().count();
@@ -816,8 +767,7 @@ async fn test_submit_input_queues_without_adding_user_block() {
 
 #[tokio::test]
 async fn test_submit_input_keeps_text_when_queue_is_full() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
+    let mut app = initialized_app().await;
 
     assert!(app.send_user_message("m1".to_string()).await.unwrap());
     for index in 2..=11 {
@@ -843,8 +793,7 @@ async fn test_submit_input_keeps_text_when_queue_is_full() {
 
 #[tokio::test]
 async fn test_timeout_uses_status_hint_not_chat_block() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
+    let mut app = initialized_app().await;
     app.in_flight = true;
     app.active_message_raw = Some("slow request".to_string());
     app.active_retry_count = 1;
@@ -864,8 +813,7 @@ async fn test_timeout_uses_status_hint_not_chat_block() {
 
 #[tokio::test]
 async fn test_stale_timeline_events_are_ignored() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
+    let mut app = initialized_app().await;
     app.in_flight = true;
     app.active_stream_turn_id = Some("turn-test".to_string());
     app.last_stream_sequence = Some(3);
@@ -884,8 +832,7 @@ async fn test_stale_timeline_events_are_ignored() {
 
 #[tokio::test]
 async fn test_duplicate_stream_sequence_is_ignored() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
+    let mut app = initialized_app().await;
     app.in_flight = true;
     app.session_id = Some("sess-test".to_string());
     app.active_stream_turn_id = Some("turn-test".to_string());
@@ -907,10 +854,7 @@ async fn test_duplicate_stream_sequence_is_ignored() {
 
 #[tokio::test]
 async fn test_stale_tool_event_does_not_advance_sequence_or_block_valid_output() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
-    app.in_flight = true;
-    app.session_id = Some("sess-test".to_string());
+    let mut app = create_in_flight_app().await;
     app.active_stream_turn_id = Some("turn-test".to_string());
     app.last_stream_sequence = Some(3);
 
@@ -949,10 +893,7 @@ async fn test_stale_tool_event_does_not_advance_sequence_or_block_valid_output()
 
 #[tokio::test]
 async fn test_tool_result_updates_the_call_linked_by_call_id() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
-    app.in_flight = true;
-    app.session_id = Some("sess-test".to_string());
+    let mut app = create_in_flight_app().await;
     app.render_runtime.append_user_input("Fetch asset size");
 
     app.handle_stream_event(tool_call_block_started_event(
@@ -983,10 +924,7 @@ async fn test_tool_result_updates_the_call_linked_by_call_id() {
 
 #[tokio::test]
 async fn test_tool_progress_updates_transcript_projection() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
-    app.in_flight = true;
-    app.session_id = Some("sess-test".to_string());
+    let mut app = create_in_flight_app().await;
 
     app.handle_stream_event(tool_call_block_started_event(
         "msg-tool-progress",
@@ -1038,8 +976,7 @@ async fn test_tool_progress_updates_transcript_projection() {
 
 #[tokio::test]
 async fn test_turn_completed_finishes_stream_without_output_delta() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
+    let mut app = initialized_app().await;
     app.in_flight = true;
     app.received_output_delta = false;
     app.session_id = Some("sess-test".to_string());
@@ -1052,10 +989,7 @@ async fn test_turn_completed_finishes_stream_without_output_delta() {
 
 #[tokio::test]
 async fn test_execution_summary_stays_in_right_panel_not_transcript() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
-    app.in_flight = true;
-    app.session_id = Some("sess-test".to_string());
+    let mut app = create_in_flight_app().await;
 
     app.handle_stream_event(execution_summary_completed_event(
         "msg-summary",
@@ -1070,106 +1004,222 @@ async fn test_execution_summary_stays_in_right_panel_not_transcript() {
         .iter()
         .any(|line| line.contains("execution summary: Kernel summary: executed 1 tool call(s).")));
 }
+struct StreamDriver<'a> {
+    app: &'a mut TuiApp,
+    session_id: &'a str,
+    message_id: &'a str,
+    next_seq: u64,
+}
+
+impl<'a> StreamDriver<'a> {
+    fn new(app: &'a mut TuiApp, message_id: &'a str) -> Self {
+        Self {
+            app,
+            session_id: "sess-test",
+            message_id,
+            next_seq: 1,
+        }
+    }
+
+    fn seq(&mut self) -> u64 {
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        seq
+    }
+
+    fn app(&self) -> &TuiApp {
+        self.app
+    }
+
+    fn push(&mut self, event: TimelineEvent) {
+        self.app.handle_stream_event(event);
+    }
+
+    fn commentary_start(&mut self) {
+        let seq = self.seq();
+        self.push(commentary_block_started_event(
+            self.message_id,
+            self.session_id,
+            seq,
+        ));
+    }
+
+    fn commentary_delta(&mut self, delta: &str) {
+        let seq = self.seq();
+        self.push(commentary_delta_event(
+            self.message_id,
+            self.session_id,
+            seq,
+            delta,
+        ));
+    }
+
+    fn pending_start(&mut self) {
+        let seq = self.seq();
+        self.push(pending_assistant_block_started_event(
+            self.message_id,
+            self.session_id,
+            seq,
+        ));
+    }
+
+    fn pending_delta(&mut self, delta: &str) {
+        let seq = self.seq();
+        self.push(pending_assistant_text_delta_event(
+            self.message_id,
+            self.session_id,
+            seq,
+            delta,
+        ));
+    }
+
+    fn phase_delta(&mut self, phase: AgentAssistantTextPhase) {
+        let seq = self.seq();
+        self.push(assistant_phase_delta_event(
+            self.message_id,
+            self.session_id,
+            seq,
+            phase,
+        ));
+    }
+
+    fn block_start(&mut self, block_id: &str, phase: AgentAssistantTextPhase) {
+        let seq = self.seq();
+        self.push(assistant_block_started_event_with_phase(
+            self.message_id,
+            self.session_id,
+            seq,
+            block_id,
+            phase,
+            "",
+        ));
+    }
+
+    fn block_delta(&mut self, block_id: &str, delta: &str) {
+        let seq = self.seq();
+        self.push(block_text_delta_event(
+            self.message_id,
+            self.session_id,
+            seq,
+            block_id,
+            delta,
+        ));
+    }
+
+    fn block_phase(&mut self, block_id: &str, phase: AgentAssistantTextPhase) {
+        let seq = self.seq();
+        self.push(assistant_phase_delta_event_for_block(
+            self.message_id,
+            self.session_id,
+            seq,
+            block_id,
+            phase,
+        ));
+    }
+
+    fn block_completed(&mut self, block_id: &str, text: &str) {
+        let seq = self.seq();
+        self.push(assistant_block_completed_event_for_block(
+            self.message_id,
+            self.session_id,
+            seq,
+            block_id,
+            text,
+        ));
+    }
+
+    fn assistant_start(&mut self) {
+        let seq = self.seq();
+        self.push(assistant_block_started_event(
+            self.message_id,
+            self.session_id,
+            seq,
+        ));
+    }
+
+    fn assistant_delta(&mut self, delta: &str) {
+        let seq = self.seq();
+        self.push(assistant_text_delta_event(
+            self.message_id,
+            self.session_id,
+            seq,
+            delta,
+        ));
+    }
+
+    fn assistant_completed(&mut self, text: &str) {
+        let seq = self.seq();
+        self.push(assistant_block_completed_event(
+            self.message_id,
+            self.session_id,
+            seq,
+            text,
+        ));
+    }
+
+    fn tool_start(&mut self, call_id: &str, name: &str, args: serde_json::Value) {
+        let seq = self.seq();
+        self.push(tool_call_block_started_event(
+            self.message_id,
+            self.session_id,
+            seq,
+            call_id,
+            name,
+            args,
+        ));
+    }
+
+    fn turn_done(&mut self) {
+        let seq = self.seq();
+        self.push(turn_completed_event(self.session_id, seq));
+    }
+}
+
 #[tokio::test]
 async fn test_commentary_stream_does_not_update_final_answer_block() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
-    app.in_flight = true;
-    app.session_id = Some("sess-test".to_string());
+    let mut app = create_in_flight_app().await;
+    let mut stream = StreamDriver::new(&mut app, "msg-commentary");
+    stream.commentary_start();
+    stream.commentary_delta("I will inspect the workspace.");
 
-    app.handle_stream_event(commentary_block_started_event(
-        "msg-commentary",
-        "sess-test",
-        1,
-    ));
-    app.handle_stream_event(commentary_delta_event(
-        "msg-commentary",
-        "sess-test",
-        2,
-        "I will inspect the workspace.",
-    ));
-
-    let transcript = interactive_transcript_text(&app);
-    assert!(transcript.contains("I will inspect the workspace."));
+    assert!(interactive_transcript_text(&app).contains("I will inspect the workspace."));
     assert!(!app.received_output_delta);
 }
 
 #[tokio::test]
 async fn test_unknown_stream_moves_to_final_answer_when_committed_final() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
-    app.in_flight = true;
-    app.session_id = Some("sess-test".to_string());
-
-    app.handle_stream_event(pending_assistant_block_started_event(
-        "msg-unknown",
-        "sess-test",
-        1,
-    ));
-    app.handle_stream_event(pending_assistant_text_delta_event(
-        "msg-unknown",
-        "sess-test",
-        2,
-        "Final answer text.",
-    ));
-
-    assert!(interactive_transcript_text(&app).contains("Final answer text."));
-
-    app.handle_stream_event(assistant_phase_delta_event(
-        "msg-unknown",
-        "sess-test",
-        3,
-        AgentAssistantTextPhase::FinalAnswer,
-    ));
-
-    assert!(interactive_transcript_text(&app).contains("Final answer text."));
-    assert!(app.received_output_delta);
+    for (phase, expects_output_delta, delta_text) in [
+        (
+            AgentAssistantTextPhase::FinalAnswer,
+            true,
+            "Final answer text.",
+        ),
+        (
+            AgentAssistantTextPhase::Commentary,
+            false,
+            "I will inspect the workspace.",
+        ),
+    ] {
+        let mut app = create_in_flight_app().await;
+        let mut stream = StreamDriver::new(&mut app, "msg-unknown");
+        stream.pending_start();
+        stream.pending_delta(delta_text);
+        assert!(interactive_transcript_text(stream.app()).contains(delta_text));
+        stream.phase_delta(phase);
+        assert!(interactive_transcript_text(stream.app()).contains(delta_text));
+        assert_eq!(stream.app().received_output_delta, expects_output_delta);
+    }
 }
 
 #[tokio::test]
 async fn test_interleaved_unknown_items_do_not_share_live_blocks() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
-    app.in_flight = true;
-    app.session_id = Some("sess-test".to_string());
-
-    app.handle_stream_event(assistant_block_started_event_with_phase(
-        "msg-unknown",
-        "sess-test",
-        1,
-        "unknown-a",
-        AgentAssistantTextPhase::Pending,
-        "",
-    ));
-    app.handle_stream_event(block_text_delta_event(
-        "msg-unknown",
-        "sess-test",
-        2,
-        "unknown-a",
-        "First commentary. ",
-    ));
-    app.handle_stream_event(assistant_block_started_event_with_phase(
-        "msg-unknown",
-        "sess-test",
-        3,
-        "unknown-b",
-        AgentAssistantTextPhase::Pending,
-        "",
-    ));
-    app.handle_stream_event(block_text_delta_event(
-        "msg-unknown",
-        "sess-test",
-        4,
-        "unknown-b",
-        "Final candidate.",
-    ));
-    app.handle_stream_event(assistant_phase_delta_event_for_block(
-        "msg-unknown",
-        "sess-test",
-        5,
-        "unknown-b",
-        AgentAssistantTextPhase::FinalAnswer,
-    ));
+    let mut app = create_in_flight_app().await;
+    let mut stream = StreamDriver::new(&mut app, "msg-unknown");
+    stream.block_start("unknown-a", AgentAssistantTextPhase::Pending);
+    stream.block_delta("unknown-a", "First commentary. ");
+    stream.block_start("unknown-b", AgentAssistantTextPhase::Pending);
+    stream.block_delta("unknown-b", "Final candidate.");
+    stream.block_phase("unknown-b", AgentAssistantTextPhase::FinalAnswer);
 
     let transcript = interactive_transcript_text(&app);
     assert!(transcript.contains("First commentary."));
@@ -1179,135 +1229,46 @@ async fn test_interleaved_unknown_items_do_not_share_live_blocks() {
 
 #[tokio::test]
 async fn test_completed_final_content_updates_committed_unknown_final() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
-    app.in_flight = true;
-    app.session_id = Some("sess-test".to_string());
-
-    app.handle_stream_event(assistant_block_started_event_with_phase(
-        "msg-final",
-        "sess-test",
-        1,
-        "unknown-final",
-        AgentAssistantTextPhase::Pending,
-        "",
-    ));
-    app.handle_stream_event(block_text_delta_event(
-        "msg-final",
-        "sess-test",
-        2,
-        "unknown-final",
-        "Partial final",
-    ));
-    app.handle_stream_event(assistant_phase_delta_event_for_block(
-        "msg-final",
-        "sess-test",
-        3,
-        "unknown-final",
-        AgentAssistantTextPhase::FinalAnswer,
-    ));
-    app.handle_stream_event(assistant_block_completed_event_for_block(
-        "msg-final",
-        "sess-test",
-        4,
-        "unknown-final",
-        "Partial final with canonical suffix.",
-    ));
+    let mut app = create_in_flight_app().await;
+    let mut stream = StreamDriver::new(&mut app, "msg-final");
+    stream.block_start("unknown-final", AgentAssistantTextPhase::Pending);
+    stream.block_delta("unknown-final", "Partial final");
+    stream.block_phase("unknown-final", AgentAssistantTextPhase::FinalAnswer);
+    stream.block_completed("unknown-final", "Partial final with canonical suffix.");
 
     assert!(interactive_transcript_text(&app).contains("Partial final with canonical suffix."));
 }
 
 #[tokio::test]
-async fn test_unknown_stream_stays_thinking_when_committed_commentary() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
-    app.in_flight = true;
-    app.session_id = Some("sess-test".to_string());
-
-    app.handle_stream_event(pending_assistant_block_started_event(
-        "msg-unknown",
-        "sess-test",
-        1,
-    ));
-    app.handle_stream_event(pending_assistant_text_delta_event(
-        "msg-unknown",
-        "sess-test",
-        2,
-        "I will inspect the workspace.",
-    ));
-    app.handle_stream_event(assistant_phase_delta_event(
-        "msg-unknown",
-        "sess-test",
-        3,
-        AgentAssistantTextPhase::Commentary,
-    ));
-
-    assert!(interactive_transcript_text(&app).contains("I will inspect the workspace."));
-    assert!(!app.received_output_delta);
-}
-
-#[tokio::test]
 async fn test_tool_using_stream_projects_final_answer_during_tool_activity() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
-    app.in_flight = true;
-    app.session_id = Some("sess-test".to_string());
+    let mut app = create_in_flight_app().await;
+    let mut stream = StreamDriver::new(&mut app, "msg-tools");
+    stream.assistant_start();
+    stream.assistant_delta("Draft summary");
+    assert!(interactive_transcript_text(stream.app()).contains("Draft summary"));
+    assert!(stream.app().received_output_delta);
 
-    app.handle_stream_event(assistant_block_started_event("msg-tools", "sess-test", 1));
-    app.handle_stream_event(assistant_text_delta_event(
-        "msg-tools",
-        "sess-test",
-        2,
-        "Draft summary",
-    ));
-    assert!(interactive_transcript_text(&app).contains("Draft summary"));
-    assert!(app.received_output_delta);
-
-    app.handle_stream_event(tool_call_block_started_event(
-        "msg-tools",
-        "sess-test",
-        3,
+    stream.tool_start(
         "call-buffer",
         "read",
         serde_json::json!({"path":"/tmp/example.txt"}),
-    ));
-    app.handle_stream_event(assistant_text_delta_event(
-        "msg-tools",
-        "sess-test",
-        4,
-        "\nFinal answer",
-    ));
+    );
+    stream.assistant_delta("\nFinal answer");
+    assert!(interactive_transcript_text(stream.app()).contains("Draft summary\nFinal answer"));
+    assert!(stream.app().received_output_delta);
 
-    assert!(interactive_transcript_text(&app).contains("Draft summary\nFinal answer"));
-    assert!(app.received_output_delta);
-
-    app.handle_stream_event(assistant_block_completed_event(
-        "msg-tools",
-        "sess-test",
-        5,
-        "Draft summary\nFinal answer",
-    ));
-
-    app.handle_stream_event(turn_completed_event("sess-test", 6));
-
-    assert!(interactive_transcript_text(&app).contains("Draft summary\nFinal answer"));
-    assert!(app.received_output_delta);
+    stream.assistant_completed("Draft summary\nFinal answer");
+    stream.turn_done();
+    assert!(interactive_transcript_text(stream.app()).contains("Draft summary\nFinal answer"));
+    assert!(stream.app().received_output_delta);
 }
 
 #[tokio::test]
 async fn test_completed_final_text_renders_when_no_delta_arrived() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
-    app.in_flight = true;
-    app.session_id = Some("sess-test".to_string());
-
-    app.handle_stream_event(assistant_block_started_event("msg-final", "sess-test", 1));
-    app.handle_stream_event(assistant_block_completed_event(
-        "msg-final",
-        "sess-test",
-        2,
-        "Final summary from completed content.",
-    ));
+    let mut app = create_in_flight_app().await;
+    let mut stream = StreamDriver::new(&mut app, "msg-final");
+    stream.assistant_start();
+    stream.assistant_completed("Final summary from completed content.");
 
     assert!(interactive_transcript_text(&app).contains("Final summary from completed content."));
     assert!(app.received_output_delta);
@@ -1315,18 +1276,10 @@ async fn test_completed_final_text_renders_when_no_delta_arrived() {
 
 #[tokio::test]
 async fn test_stream_event_updates_live_projection() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
-    app.in_flight = true;
-    app.session_id = Some("sess-test".to_string());
-
-    app.handle_stream_event(assistant_block_started_event("msg-follow", "sess-test", 1));
-    app.handle_stream_event(assistant_text_delta_event(
-        "msg-follow",
-        "sess-test",
-        2,
-        "hello",
-    ));
+    let mut app = create_in_flight_app().await;
+    let mut stream = StreamDriver::new(&mut app, "msg-follow");
+    stream.assistant_start();
+    stream.assistant_delta("hello");
 
     assert!(interactive_transcript_text(&app).contains("hello"));
 }

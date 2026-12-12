@@ -54,6 +54,12 @@ impl StorageProjectStore {
         Ok(Self { storage })
     }
 
+    /// Creates an isolated migrated SQLite `:memory:` project store for tests.
+    pub async fn in_memory() -> TalosResult<Self> {
+        let storage = crate::sqlite_helpers::in_memory_sqlite().await?;
+        Self::new(Arc::new(storage)).await
+    }
+
     fn parse_project_record(row: &Row) -> ProjectRecord {
         ProjectRecord {
             execution_node_id: row.get_string("execution_node_id").unwrap_or_default(),

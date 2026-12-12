@@ -34,6 +34,16 @@ impl TestWorkerEvents {
 
 pub(crate) use talos_store::session::WorkerProjectionCommit;
 
+pub(crate) fn last_projected_event(
+    commit: WorkerProjectionCommit,
+) -> talos_store::session::AgentEventRecord {
+    commit
+        .events
+        .into_iter()
+        .last()
+        .expect("terminal Worker projection")
+}
+
 pub(crate) trait ProjectTestWorkerEvents {
     fn project_test_events(
         &self,

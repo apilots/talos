@@ -3,13 +3,66 @@ use std::path::PathBuf;
 
 use anyhow::{ensure, Context, Result};
 use talos_sdk::{
-    AppServerClient, GatewayClient, MarketplaceSourceInput, PluginDisableRequest,
-    PluginEnableRequest, PluginInstallConflictPolicy, PluginInstallRequest, PluginInstallTarget,
-    PluginKind, PluginListRequest, PluginReadRequest, PluginSearchRefreshPolicy,
-    PluginSearchRequest, PluginSourceAddRequest, PluginSourceListRequest,
-    PluginSourceRefreshRequest, PluginSourceRemoveRequest, PluginStatus, PluginUninstallRequest,
-    PluginUpdateConflictPolicy, PluginUpdateRequest,
+    AppServerClient, GatewayClient, MarketplaceSource, MarketplaceSourceInput, Plugin,
+    PluginDisableRequest, PluginEnableRequest, PluginInstallConflictPolicy, PluginInstallRequest,
+    PluginInstallTarget, PluginKind, PluginListRequest, PluginReadRequest,
+    PluginSearchRefreshPolicy, PluginSearchRequest, PluginSearchStatusFilter,
+    PluginSourceAddRequest, PluginSourceListRequest, PluginSourceRefreshRequest,
+    PluginSourceRemoveRequest, PluginStatus, PluginUninstallRequest, PluginUpdateConflictPolicy,
+    PluginUpdateRequest,
 };
+
+pub(super) async fn search_local_uninstalled_plugins(
+    client: &mut AppServerClient,
+    scenario: &str,
+    path: PathBuf,
+    sparse_path: &str,
+    kind: PluginKind,
+    query: &str,
+) -> Result<(MarketplaceSource, Vec<Plugin>)> {
+    let added = client
+        .add_plugin_source(PluginSourceAddRequest {
+            node_id: None,
+            source: MarketplaceSourceInput::LocalFolder {
+                path,
+                sparse_paths: vec![sparse_path.to_owned()],
+            },
+            refresh: false,
+        })
+        .await?;
+
+    eprintln!("{scenario} plugin source refresh");
+    let refreshed = client
+        .refresh_plugin_source(PluginSourceRefreshRequest {
+            node_id: None,
+            source_id: added.source.id.clone(),
+        })
+        .await?;
+    ensure!(
+        refreshed.warnings.is_empty(),
+        "plugin.source.refresh returned warnings: {:?}",
+        refreshed.warnings
+    );
+
+    eprintln!("{scenario} plugin search");
+    let search = client
+        .search_plugins(PluginSearchRequest {
+            node_id: None,
+            query: Some(query.to_owned()),
+            source_id: Some(added.source.id.clone()),
+            kind: Some(kind),
+            status: Some(PluginSearchStatusFilter::NotInstalled),
+            refresh: PluginSearchRefreshPolicy::CacheOnly,
+            limit: Some(8),
+        })
+        .await?;
+    ensure!(
+        search.warnings.is_empty(),
+        "plugin.search returned warnings: {:?}",
+        search.warnings
+    );
+    Ok((added.source, search.plugins))
+}
 
 pub(super) async fn run(client: &mut AppServerClient) -> Result<()> {
     let catalog = PathBuf::from(

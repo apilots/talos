@@ -2,6 +2,40 @@
 
 use super::*;
 
+impl AgentHarnessRpcAdapter {
+    async fn serve_maintenance(
+        &self,
+        request: Request<pb::SessionRequest>,
+        operation: SessionMaintenance,
+    ) -> Result<Response<pb::EmptyResponse>, Status> {
+        let request = request.into_inner();
+        let auth = node_pb::decode_auth(request.auth).map_err(status_from_error)?;
+        self.authorize(&auth).map_err(status_from_error)?;
+        let params = harness_pb::decode_session_context(
+            request.params,
+            &self.config.read().expect("Worker config lock poisoned"),
+        )
+        .map_err(status_from_error)?;
+        let peer = self
+            .coordinator_id(request.caller.as_ref(), &params)
+            .map_err(status_from_error)?;
+        let expected_history_cursor = agent_protocol::execution_state_pb::decode_history_cursor(
+            request.expected_history_cursor.ok_or_else(|| {
+                status_from_error(TalosError::new(
+                    ErrorCode::InvalidRequest,
+                    "Session history cursor is required",
+                ))
+            })?,
+        )
+        .map_err(status_from_error)?;
+        let result = self
+            .maintain_session(params, expected_history_cursor, peer, operation)
+            .await
+            .map_err(status_from_error)?;
+        Ok(Response::new(empty_response(result)))
+    }
+}
+
 #[tonic::async_trait]
 impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
     async fn fork_session_history(
@@ -183,123 +217,24 @@ impl pb::agent_harness_rpc_server::AgentHarnessRpc for AgentHarnessRpcAdapter {
         &self,
         request: Request<pb::SessionRequest>,
     ) -> Result<Response<pb::EmptyResponse>, Status> {
-        let request = request.into_inner();
-        let auth = node_pb::decode_auth(request.auth).map_err(status_from_error)?;
-        self.authorize(&auth).map_err(status_from_error)?;
-        let params = harness_pb::decode_session_context(
-            request.params,
-            &self.config.read().expect("Worker config lock poisoned"),
-        )
-        .map_err(status_from_error)?;
-        let peer = self
-            .coordinator_id(request.caller.as_ref(), &params)
-            .map_err(status_from_error)?;
-        let expected_history_cursor = agent_protocol::execution_state_pb::decode_history_cursor(
-            request.expected_history_cursor.ok_or_else(|| {
-                status_from_error(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "Session history cursor is required",
-                ))
-            })?,
-        )
-        .map_err(status_from_error)?;
-        let harness = self.harness(&params.agent_id).map_err(status_from_error)?;
-        if self
-            .already_cleared(&params, &expected_history_cursor, &harness)
+        self.serve_maintenance(request, SessionMaintenance::Clear)
             .await
-            .map_err(status_from_error)?
-        {
-            let result = async {
-                harness
-                    .clear_session(params.clone(), expected_history_cursor)
-                    .await?;
-                self.finish_clear(&params, &harness).await
-            }
-            .await;
-            return Ok(Response::new(empty_response(result)));
-        }
-        let (_ownership, _reservation, harness) = self
-            .prepare_maintenance(&params, peer, &expected_history_cursor)
-            .await
-            .map_err(status_from_error)?;
-        let result = async {
-            harness
-                .clear_session(params.clone(), expected_history_cursor)
-                .await?;
-            self.finish_clear(&params, &harness).await
-        }
-        .await;
-        Ok(Response::new(empty_response(result)))
     }
 
     async fn retire_session(
         &self,
         request: Request<pb::SessionRequest>,
     ) -> Result<Response<pb::EmptyResponse>, Status> {
-        let request = request.into_inner();
-        let auth = node_pb::decode_auth(request.auth).map_err(status_from_error)?;
-        self.authorize(&auth).map_err(status_from_error)?;
-        let params = harness_pb::decode_session_context(
-            request.params,
-            &self.config.read().expect("Worker config lock poisoned"),
-        )
-        .map_err(status_from_error)?;
-        let peer = self
-            .coordinator_id(request.caller.as_ref(), &params)
-            .map_err(status_from_error)?;
-        let expected_history_cursor = agent_protocol::execution_state_pb::decode_history_cursor(
-            request.expected_history_cursor.ok_or_else(|| {
-                status_from_error(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "Session history cursor is required",
-                ))
-            })?,
-        )
-        .map_err(status_from_error)?;
-        let (_ownership, _reservation, harness) = self
-            .prepare_maintenance(&params, peer, &expected_history_cursor)
+        self.serve_maintenance(request, SessionMaintenance::Retire)
             .await
-            .map_err(status_from_error)?;
-        let result = async {
-            harness
-                .retire_session(params.clone(), expected_history_cursor)
-                .await?;
-            self.finish_clear(&params, &harness).await
-        }
-        .await;
-        Ok(Response::new(empty_response(result)))
     }
 
     async fn close_session(
         &self,
         request: Request<pb::SessionRequest>,
     ) -> Result<Response<pb::EmptyResponse>, Status> {
-        let request = request.into_inner();
-        let auth = node_pb::decode_auth(request.auth).map_err(status_from_error)?;
-        self.authorize(&auth).map_err(status_from_error)?;
-        let params = harness_pb::decode_session_context(
-            request.params,
-            &self.config.read().expect("Worker config lock poisoned"),
-        )
-        .map_err(status_from_error)?;
-        let peer = self
-            .coordinator_id(request.caller.as_ref(), &params)
-            .map_err(status_from_error)?;
-        let expected_history_cursor = agent_protocol::execution_state_pb::decode_history_cursor(
-            request.expected_history_cursor.ok_or_else(|| {
-                status_from_error(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "Session history cursor is required",
-                ))
-            })?,
-        )
-        .map_err(status_from_error)?;
-        let (_ownership, _reservation, harness) = self
-            .prepare_maintenance(&params, peer, &expected_history_cursor)
+        self.serve_maintenance(request, SessionMaintenance::Close)
             .await
-            .map_err(status_from_error)?;
-        let result = harness.close_session(params, expected_history_cursor).await;
-        Ok(Response::new(empty_response(result)))
     }
 
     async fn read_workspace_memory(

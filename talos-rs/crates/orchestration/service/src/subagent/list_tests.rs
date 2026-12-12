@@ -2,20 +2,18 @@ use super::*;
 
 #[tokio::test]
 async fn list_returns_the_complete_deterministic_agent_tree() {
-    let services = test_services().await;
-    let parent = create_parent(&services).await;
-    let (child, child_turn_id) = create_running_child(&services, parent.clone()).await;
+    let (services, parent, child, child_turn_id) = running_child_fixture().await;
     let grandchild = services
         .subagents
-        .spawn(SpawnSubagentRequest {
-            caller: AgentCaller {
+        .spawn(spawn_request(
+            AgentCaller {
                 session_id: child.session_id.clone(),
                 turn_id: child_turn_id,
                 agent_id: "reviewer".to_string(),
             },
-            task_name: "analysis".to_string(),
-            prompt: "Inspect the API".to_string(),
-        })
+            "analysis",
+            "Inspect the API",
+        ))
         .await
         .unwrap();
     let tree = services
@@ -35,29 +33,23 @@ async fn list_returns_the_complete_deterministic_agent_tree() {
 
 #[tokio::test]
 async fn list_from_a_subagent_exposes_only_its_descendants() {
-    let services = test_services().await;
-    let parent = create_parent(&services).await;
-    let (child, child_turn_id) = create_running_child(&services, parent.clone()).await;
+    let (services, parent, child, child_turn_id) = running_child_fixture().await;
     let grandchild = services
         .subagents
-        .spawn(SpawnSubagentRequest {
-            caller: AgentCaller {
+        .spawn(spawn_request(
+            AgentCaller {
                 session_id: child.session_id.clone(),
                 turn_id: child_turn_id.clone(),
                 agent_id: "reviewer".to_string(),
             },
-            task_name: "analysis".to_string(),
-            prompt: "Inspect the API".to_string(),
-        })
+            "analysis",
+            "Inspect the API",
+        ))
         .await
         .unwrap();
     let sibling = services
         .subagents
-        .spawn(SpawnSubagentRequest {
-            caller: parent,
-            task_name: "implementation".to_string(),
-            prompt: "Implement the API".to_string(),
-        })
+        .spawn(spawn_request(parent, "implementation", "Implement the API"))
         .await
         .unwrap();
 

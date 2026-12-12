@@ -2,6 +2,12 @@
 //!
 //! The existing product messages and events remain in `talos-agent-api`.
 
+#[doc(hidden)]
+pub mod generated_pb_codecs {
+    include!(concat!(env!("OUT_DIR"), "/generated_pb_codecs.rs"));
+}
+include!(concat!(env!("OUT_DIR"), "/generated_rpc_routes.rs"));
+
 pub mod automation_pb;
 mod capability;
 mod checkpoint;
@@ -22,7 +28,6 @@ mod environment;
 mod environment_browser_pb;
 mod environment_config_pb;
 mod environment_docs_pb;
-mod environment_memory_pb;
 mod environment_oauth;
 mod environment_oauth_pb;
 pub mod environment_pb;
@@ -41,7 +46,9 @@ mod run;
 
 pub type AgentResult<T> = talos_error::TalosResult<T>;
 
-pub use capability::{AgentCapabilities, AgentUserActionKind, AgentUserContentKind};
+pub use capability::{
+    worker_capability, AgentCapabilities, AgentUserActionKind, AgentUserContentKind,
+};
 pub use checkpoint::AgentRunCheckpoint;
 pub use context::{AgentContext, AgentSessionContext};
 pub use node::{
@@ -104,9 +111,12 @@ pub mod environment_worktree_operation_pb;
 
 pub use environment::WorktreeUpdateStream;
 
+#[cfg(test)]
+#[path = "generated_pb_codecs_tests.rs"]
+mod generated_pb_codecs_tests;
+
 mod agent_definitions;
 pub use agent_definitions::*;
 mod agent_publication;
 pub use agent_publication::*;
-
 mod environment_agents_pb;

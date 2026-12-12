@@ -45,3 +45,6 @@ mod definitions;
 #[cfg(test)]
 #[path = "harness_replay_tests.rs"]
 mod harness_replay_tests;
+
+#[cfg(test)]
+mod test_support;

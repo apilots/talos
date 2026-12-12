@@ -1,18 +1,29 @@
 syntax = "proto3";
 package talos.agent.v1;
-import "auth.proto";
+import "common/primitives.proto";
+import "common/error.proto";
+import "common/auth.proto";
 import "harness.proto";
-import "environment.proto";
+import "environment_agents.proto";
+import "fs.proto";
+import "plugins.proto";
+import "config.proto";
 import "memory.proto";
-import "types.proto";
-import "resources.proto";
-import "automation.proto";
+import "desktop.proto";
+import "talos.proto";
 
 // Heartbeat frames are enabled only when Connect and Ready both opt in.
-message ConnectNodeRequest { NodeAuth auth = 1; Empty params = 2; bool stream_heartbeat = 3; }
+message ConnectNodeRequest {
+  NodeAuth auth = 1;
+  Empty params = 2;
+  bool stream_heartbeat = 3;
+  // Optional module capability list advertised by the Worker; empty means full built-in capabilities.
+  repeated string capabilities = 4;
+}
 message ConnectNodeResponse {
   oneof result { Empty ready = 1; Failure failure = 2; }
   bool stream_heartbeat = 3;
+  repeated string capabilities = 4;
 }
 message NodeToControlFrame {
   oneof body {
@@ -38,44 +49,21 @@ message WorkerRpcCall {
   uint64 timeout_ms = 4;
   // First frame only: bounded number of unconsumed response messages.
   uint32 response_window = 5;
-  // Only reverse resource calls carry this context on their first frame.
+  reserved 45 to 49, 101, 104 to 110, 118, 126;
+  reserved 60, 65, 66;
+  reserved "list_plugin_sources", "list_plugins", "read_plugin";
+  reserved 61, 62, 63, 64, 67, 68, 69, 70, 71, 72, 73, 74, 75, 77, 120, 121;
+  reserved "add_plugin_source", "refresh_plugin_source", "remove_plugin_source", "search_plugins", "install_plugin", "update_plugin", "uninstall_plugin", "enable_plugin", "disable_plugin", "list_mcp_servers", "read_mcp_authentication", "update_mcp_credentials", "import_mcp_server", "complete_mcp_authentication", "prepare_plugin_change", "cancel_plugin_change";
+  reserved 76;
+  reserved "start_mcp_authentication";
   oneof request {
+    TalosRequest talos = 200;
     ForkSessionHistoryRequest fork_session_history = 134;
     ReadSessionEventsRequest read_session_events = 128;
     ReadExecutionPayloadRequest read_execution_payload = 130;
-    ExecuteAutomationRequest execute_automation = 126;
     SetRegistrationAdmissionRequest set_registration_admission = 117;
     ReadSessionExecutionStateRequest read_session_execution_state = 114;
-    ResolveAttachmentsRequest resolve_attachments = 101;
-    SpawnSubagentRequest spawn_subagent = 104;
-    SendSubagentMessageRequest send_subagent_message = 105;
-    WaitSubagentRequest wait_subagent = 106;
-    InterruptSubagentRequest interrupt_subagent = 107;
-    FollowUpSubagentRequest follow_up_subagent = 108;
-    ListSubagentsRequest list_subagents = 109;
-    SaveToolImageRequest save_tool_image = 110;
-    CompleteMcpAuthenticationRequest complete_mcp_authentication = 77;
-    StartMcpAuthenticationRequest start_mcp_authentication = 76;
-    ImportMcpServerRequest import_mcp_server = 75;
-    UpdateMcpCredentialsRequest update_mcp_credentials = 74;
-    ReadMcpAuthenticationRequest read_mcp_authentication = 73;
-    BrowserRpcRequest browser = 118;
     DesktopOpenRpcRequest desktop_open = 119;
-    ListMcpServersRequest list_mcp_servers = 72;
-    DisablePluginRequest disable_plugin = 71;
-    EnablePluginRequest enable_plugin = 70;
-    UninstallPluginRequest uninstall_plugin = 69;
-    UpdatePluginRequest update_plugin = 68;
-    InstallPluginRequest install_plugin = 67;
-    PreparePluginChangeRequest prepare_plugin_change = 120;
-    CancelPluginChangeRequest cancel_plugin_change = 121;
-    ReadPluginRequest read_plugin = 66;
-    ListPluginsRequest list_plugins = 65;
-    SearchPluginsRequest search_plugins = 64;
-    RemovePluginSourceRequest remove_plugin_source = 63;
-    RefreshPluginSourceRequest refresh_plugin_source = 62;
-    AddPluginSourceRequest add_plugin_source = 61;
-    ListPluginSourcesRequest list_plugin_sources = 60;
     ReloadConfigRequest reload_config = 53;
     DeleteConfigRequest delete_config = 52;
     UpdateConfigRequest update_config = 51;
@@ -97,11 +85,6 @@ message WorkerRpcCall {
     WriteMemoryFileRequest write_memory_file = 42;
     SearchMemoryRequest search_memory = 43;
     GetMemoryRequest get_memory = 44;
-    ListSkillsRequest list_skills = 45;
-    RefreshSkillsRequest refresh_skills = 46;
-    SuggestSkillsRequest suggest_skills = 47;
-    ReadSkillRequest read_skill = 48;
-    ResolveSkillsRequest resolve_skills = 49;
     GetWorkspaceInfoRequest workspace_info = 30;
     DeleteAgentDefinitionRequest delete_agent_definition = 205;
     UpdateAgentDefinitionRequest update_agent_definition = 204;
@@ -127,42 +110,20 @@ message WorkerRpcResult {
   uint64 call_id = 1;
   uint64 sequence = 2;
   bool completed = 3;
+  reserved 45 to 49, 101, 104 to 110, 118, 126;
+  reserved 60, 65, 66;
+  reserved "list_plugin_sources", "list_plugins", "read_plugin";
+  reserved 61, 62, 63, 64, 67, 68, 69, 70, 71, 72, 73, 74, 75, 77, 120, 121;
+  reserved "add_plugin_source", "refresh_plugin_source", "remove_plugin_source", "search_plugins", "install_plugin", "update_plugin", "uninstall_plugin", "enable_plugin", "disable_plugin", "list_mcp_servers", "read_mcp_authentication", "update_mcp_credentials", "import_mcp_server", "complete_mcp_authentication", "prepare_plugin_change", "cancel_plugin_change";
+  reserved 76;
+  reserved "start_mcp_authentication";
   oneof response {
+    TalosResponse talos = 200;
     ForkSessionHistoryResponse session_fork = 134;
     ReadSessionEventsResponse session_events = 128;
     ReadExecutionPayloadResponse execution_payload = 130;
-    ExecuteAutomationResponse execute_automation = 126;
     SessionExecutionStateResponse session_execution_state = 114;
-    ResolveAttachmentsResponse resolve_attachments = 101;
-    SpawnSubagentResponse spawn_subagent = 104;
-    SendSubagentMessageResponse send_subagent_message = 105;
-    SubagentSnapshotResponse wait_subagent = 106;
-    SubagentSnapshotResponse interrupt_subagent = 107;
-    SubagentSnapshotResponse follow_up_subagent = 108;
-    ListSubagentsResponse list_subagents = 109;
-    SaveToolImageResponse save_tool_image = 110;
-    CompleteMcpAuthenticationResponse complete_mcp_authentication = 77;
-    StartMcpAuthenticationResponse start_mcp_authentication = 76;
-    ImportMcpServerResponse import_mcp_server = 75;
-    UpdateMcpCredentialsResponse update_mcp_credentials = 74;
-    ReadMcpAuthenticationResponse read_mcp_authentication = 73;
-    BrowserRpcResponse browser = 118;
     DesktopOpenRpcResponse desktop_open = 119;
-    ListMcpServersResponse list_mcp_servers = 72;
-    DisablePluginResponse disable_plugin = 71;
-    EnablePluginResponse enable_plugin = 70;
-    UninstallPluginResponse uninstall_plugin = 69;
-    UpdatePluginResponse update_plugin = 68;
-    InstallPluginResponse install_plugin = 67;
-    PreparePluginChangeResponse prepare_plugin_change = 120;
-    CancelPluginChangeResponse cancel_plugin_change = 121;
-    ReadPluginResponse read_plugin = 66;
-    ListPluginsResponse list_plugins = 65;
-    SearchPluginsResponse search_plugins = 64;
-    RemovePluginSourceResponse remove_plugin_source = 63;
-    RefreshPluginSourceResponse refresh_plugin_source = 62;
-    AddPluginSourceResponse add_plugin_source = 61;
-    ListPluginSourcesResponse list_plugin_sources = 60;
     ReloadConfigResponse reload_config = 53;
     DeleteConfigResponse delete_config = 52;
     UpdateConfigResponse update_config = 51;
@@ -181,11 +142,6 @@ message WorkerRpcResult {
     WriteMemoryFileResponse write_memory_file = 42;
     SearchMemoryResponse search_memory = 43;
     GetMemoryResponse get_memory = 44;
-    ListSkillsResponse list_skills = 45;
-    RefreshSkillsResponse refresh_skills = 46;
-    SuggestSkillsResponse suggest_skills = 47;
-    ReadSkillResponse read_skill = 48;
-    ResolveSkillsResponse resolve_skills = 49;
     GetWorkspaceInfoResponse workspace_info = 30;
     DeleteAgentDefinitionResponse delete_agent_definition = 205;
     UpdateAgentDefinitionResponse update_agent_definition = 204;

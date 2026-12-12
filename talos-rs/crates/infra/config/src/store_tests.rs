@@ -212,17 +212,10 @@ fn test_save_then_load_raw_roundtrip() {
     llm.provider = "bailian".to_string();
     llm.model = "qwen-max".to_string();
     llm.anthropic.models.push(ProviderModelConfig {
-        reasoning_replay: Default::default(),
-        reasoning_efforts: None,
-        request_parameters: Default::default(),
-        id: "test-model".to_string(),
         name: "Test Model".to_string(),
         context_window: 32768,
-        reasoning: false,
-        reasoning_effort: Default::default(),
-        speed: Default::default(),
         input: vec![],
-        cost: Default::default(),
+        ..ProviderModelConfig::new("test-model")
     });
     store.save(&llm).unwrap();
 

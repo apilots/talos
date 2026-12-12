@@ -5,6 +5,8 @@ mod attachment;
 mod error;
 pub use error::transport_error;
 pub mod http;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub use http::ProviderHttpTimeouts;
 pub use talos_types::LlmProtocol;
 mod message;

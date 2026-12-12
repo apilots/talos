@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
-import { createElement, type PropsWithChildren } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,23 +21,6 @@ vi.mock("@/shared/api/client", () => ({
 vi.mock("@/features/chat", () => ({
   useConnectionKey: () => "test-connection",
 }));
-
-function createWrapper() {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: false,
-      },
-      mutations: {
-        retry: false,
-      },
-    },
-  });
-
-  return function Wrapper({ children }: PropsWithChildren) {
-    return createElement(QueryClientProvider, { client: queryClient }, children);
-  };
-}
 
 describe("useWorkspaceDocsPage", () => {
   beforeEach(() => {
@@ -69,7 +51,7 @@ describe("useWorkspaceDocsPage", () => {
 
   it("loads the selected workspace document", async () => {
     const { result } = renderHook(() => useWorkspaceDocsPage(), {
-      wrapper: createWrapper(),
+      wrapper: createQueryWrapper(),
     });
 
     await waitFor(() => {
@@ -80,7 +62,7 @@ describe("useWorkspaceDocsPage", () => {
 
   it("saves the current workspace document with version matching", async () => {
     const { result } = renderHook(() => useWorkspaceDocsPage(), {
-      wrapper: createWrapper(),
+      wrapper: createQueryWrapper(),
     });
 
     await waitFor(() => {

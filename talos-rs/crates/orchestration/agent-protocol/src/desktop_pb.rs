@@ -1,5 +1,10 @@
 //! Closed desktop-media projections; no endpoints, raw CDP or untyped control payloads.
+pub use crate::generated_pb_codecs::{
+    encode_desktop_binding as encode_binding, encode_desktop_open_params,
+};
+
 use crate::environment_pb::invalid;
+use crate::generated_pb_codecs as gen;
 use agent_pb as pb;
 use talos_error::TalosResult;
 use talos_types::{BrowserInputMode, DesktopStreamBinding, WorkerDesktopOpen};
@@ -34,65 +39,19 @@ pub fn validate_binding(value: &DesktopStreamBinding) -> TalosResult<()> {
     }
 }
 
-pub fn encode_binding(value: DesktopStreamBinding) -> TalosResult<pb::DesktopBinding> {
-    validate_binding(&value)?;
-    Ok(pb::DesktopBinding {
-        stream_id: value.stream_id,
-        target_id: value.target_id,
-        viewer_id: value.viewer_id,
-        generation: value.generation,
-        input_mode: match value.input_mode {
-            BrowserInputMode::ReadOnly => pb::DesktopInputMode::ReadOnly,
-            BrowserInputMode::Control => pb::DesktopInputMode::Control,
-        } as i32,
-        controller_id: value.controller_id,
-        input_epoch: value.input_epoch,
-    })
-}
-pub fn decode_binding(value: Option<pb::DesktopBinding>) -> TalosResult<DesktopStreamBinding> {
-    let value = value.ok_or_else(invalid)?;
-    let value = DesktopStreamBinding {
-        stream_id: value.stream_id,
-        target_id: value.target_id,
-        viewer_id: value.viewer_id,
-        generation: value.generation,
-        input_mode: match pb::DesktopInputMode::try_from(value.input_mode).map_err(|_| invalid())? {
-            pb::DesktopInputMode::ReadOnly => BrowserInputMode::ReadOnly,
-            pb::DesktopInputMode::Control => BrowserInputMode::Control,
-            _ => return Err(invalid()),
-        },
-        controller_id: value.controller_id,
-        input_epoch: value.input_epoch,
-    };
-    validate_binding(&value)?;
-    Ok(value)
-}
-pub fn encode_desktop_open_params(
-    value: WorkerDesktopOpen,
-) -> TalosResult<pb::WorkerDesktopOpenParams> {
+pub(crate) fn validate_open_params(value: &WorkerDesktopOpen) -> TalosResult<()> {
     if uuid::Uuid::parse_str(&value.nonce).is_err() {
         return Err(invalid());
     }
-    Ok(pb::WorkerDesktopOpenParams {
-        binding: Some(encode_binding(value.binding)?),
-        nonce: value.nonce,
-    })
+    Ok(())
 }
+
+pub fn decode_binding(value: Option<pb::DesktopBinding>) -> TalosResult<DesktopStreamBinding> {
+    gen::decode_desktop_binding(value.ok_or_else(invalid)?)
+}
+
 pub fn decode_desktop_open_params(
     value: Option<pb::WorkerDesktopOpenParams>,
 ) -> TalosResult<WorkerDesktopOpen> {
-    let value = value.ok_or_else(invalid)?;
-    if uuid::Uuid::parse_str(&value.nonce).is_err() {
-        return Err(invalid());
-    }
-    Ok(WorkerDesktopOpen {
-        binding: decode_binding(value.binding)?,
-        nonce: value.nonce,
-    })
-}
-pub fn encode_desktop_open_result(_: ()) -> TalosResult<pb::Empty> {
-    Ok(pb::Empty {})
-}
-pub fn decode_desktop_open_result(_: pb::Empty) -> TalosResult<()> {
-    Ok(())
+    gen::decode_desktop_open_params(value.ok_or_else(invalid)?)
 }

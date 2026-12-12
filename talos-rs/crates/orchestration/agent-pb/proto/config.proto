@@ -1,0 +1,72 @@
+syntax = "proto3";
+package talos.agent.v1;
+import "common/primitives.proto";
+import "common/error.proto";
+import "common/auth.proto";
+
+enum ConfigPath {
+  CONFIG_PATH_UNSPECIFIED = 0;
+  CONFIG_PATH_LLM = 1;
+  CONFIG_PATH_WEB_SEARCH = 2;
+  CONFIG_PATH_SESSION_MESSAGE_SEND_POLICY = 3;
+}
+
+enum SessionMessageSendPolicy {
+  SESSION_MESSAGE_SEND_POLICY_UNSPECIFIED = 0;
+  SESSION_MESSAGE_SEND_POLICY_QUEUE = 1;
+  SESSION_MESSAGE_SEND_POLICY_STEER = 2;
+}
+enum LlmProtocol { LLM_PROTOCOL_UNSPECIFIED = 0; LLM_PROTOCOL_CHAT = 1; LLM_PROTOCOL_RESPONSES = 2; LLM_PROTOCOL_MESSAGES = 3; }
+enum WebSearchProvider { WEB_SEARCH_PROVIDER_UNSPECIFIED = 0; WEB_SEARCH_PROVIDER_FIRECRAWL = 1; WEB_SEARCH_PROVIDER_BRAVE = 2; WEB_SEARCH_PROVIDER_TAVILY = 3; }
+message ProviderConfig {
+  optional string api_key = 1; optional string base_url = 2; optional LlmProtocol protocol = 3;
+  repeated ModelInfo models = 4; ProviderHttpTimeouts http_timeouts = 5; bool tls_insecure_skip_verify = 6;
+}
+message ProviderHttpTimeouts {
+  uint64 connect_secs = 1; uint64 response_secs = 2; uint64 stream_idle_secs = 3; uint64 stream_total_secs = 4;
+}
+message CustomProviderConfig {
+  string name = 1; ProviderConfig config = 3;
+}
+message LlmConfig {
+  string provider = 1; string model = 2;
+  map<string, CustomProviderConfig> custom_providers = 9;
+  ProviderConfig anthropic = 3; ProviderConfig openai = 4; ProviderConfig bailian = 5;
+  ProviderConfig deepseek = 6; ProviderConfig ollama = 7; ProviderConfig openrouter = 8;
+}
+message WebSearchProviderConfig { optional string api_key = 1; optional string base_url = 2; uint64 timeout_ms = 3; }
+message WebSearchConfig { WebSearchProvider provider = 1; WebSearchProviderConfig firecrawl = 2; WebSearchProviderConfig brave = 3; WebSearchProviderConfig tavily = 4; }
+message ConfigGetParams { ConfigPath path = 1; }
+message ConfigUpdateParams {
+  oneof value {
+    LlmConfig llm = 1;
+    WebSearchConfig web_search = 2;
+    SessionMessageSendPolicy session_message_send_policy = 3;
+  }
+}
+message ConfigDeleteParams { string path = 1; }
+message ModelReadiness { bool ready = 1; string provider = 2; string model = 3; repeated string issues = 4; }
+message ProviderKeyStatus { bool api_key_configured = 1; }
+message ProviderProtocolCapabilities { LlmProtocol default_protocol = 1; repeated LlmProtocol protocols = 2; }
+message LlmConfigRead { LlmConfig config = 1; ModelReadiness model_readiness = 2; map<string, ProviderKeyStatus> provider_keys = 3; map<string, ProviderProtocolCapabilities> provider_capabilities = 4; }
+message ConfigRead {
+  oneof value {
+    LlmConfigRead llm = 1;
+    WebSearchConfig web_search = 2;
+    SessionMessageSendPolicy session_message_send_policy = 3;
+  }
+}
+message ConfigDeleted { bool success = 1; }
+message ConfigReloaded { bool success = 1; }
+
+message GetConfigRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; ConfigGetParams params = 3; }
+message GetConfigResponse { oneof result { ConfigRead config = 1; Failure failure = 2; } }
+
+message UpdateConfigRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; ConfigUpdateParams params = 3; }
+message UpdateConfigResponse { oneof result { ConfigRead config = 1; Failure failure = 2; } }
+
+message DeleteConfigRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; ConfigDeleteParams params = 3; }
+message DeleteConfigResponse { oneof result { ConfigDeleted deleted = 1; Failure failure = 2; } }
+
+message ReloadConfigRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; Empty params = 3; }
+message ReloadConfigResponse { oneof result { ConfigReloaded reloaded = 1; Failure failure = 2; } }

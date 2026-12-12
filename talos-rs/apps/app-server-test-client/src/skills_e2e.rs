@@ -1,10 +1,9 @@
+use crate::plugin_lifecycle::search_local_uninstalled_plugins;
 use anyhow::{anyhow, Context, Result};
 use talos_sdk::{
-    AgentUserContent, AgentUserInput, AppServerClient, GatewayClient, MarketplaceSourceInput,
-    ModelSelection, PluginDocumentMediaType, PluginDocumentRole, PluginInstallConflictPolicy,
-    PluginInstallRequest, PluginInstallTarget, PluginKind, PluginReadRequest,
-    PluginSearchRefreshPolicy, PluginSearchRequest, PluginSearchStatusFilter,
-    PluginSourceAddRequest, PluginSourceRefreshRequest, SkillScope, SkillSelector, SkillSummary,
+    AgentUserContent, AgentUserInput, AppServerClient, GatewayClient, ModelSelection,
+    PluginDocumentMediaType, PluginDocumentRole, PluginInstallConflictPolicy, PluginInstallRequest,
+    PluginInstallTarget, PluginKind, PluginReadRequest, SkillScope, SkillSelector, SkillSummary,
     SkillsListRequest, SkillsReadRequest, SkillsResolveRequest, SkillsSuggestRequest,
     StartTurnRequest,
 };
@@ -60,52 +59,16 @@ async fn configured_root_skill_e2e(client: &mut AppServerClient) -> Result<()> {
 
 async fn plugin_installed_skill_e2e(client: &mut AppServerClient) -> Result<()> {
     eprintln!("skills-e2e plugin source add");
-    let source_repo = plugin_marketplace_fixture_path()?;
-    let added = client
-        .add_plugin_source(PluginSourceAddRequest {
-            node_id: None,
-            source: MarketplaceSourceInput::LocalFolder {
-                path: source_repo,
-                sparse_paths: vec!["skills".to_string()],
-            },
-            refresh: false,
-        })
-        .await?;
-
-    eprintln!("skills-e2e plugin source refresh");
-    let refreshed = client
-        .refresh_plugin_source(PluginSourceRefreshRequest {
-            node_id: None,
-            source_id: added.source.id.clone(),
-        })
-        .await?;
-    if !refreshed.warnings.is_empty() {
-        return Err(anyhow!(
-            "plugin.source.refresh returned warnings: {:?}",
-            refreshed.warnings
-        ));
-    }
-
-    eprintln!("skills-e2e plugin search");
-    let search = client
-        .search_plugins(PluginSearchRequest {
-            node_id: None,
-            query: Some("localizer".to_string()),
-            source_id: Some(added.source.id),
-            kind: Some(PluginKind::Skill),
-            status: Some(PluginSearchStatusFilter::NotInstalled),
-            refresh: PluginSearchRefreshPolicy::CacheOnly,
-            limit: Some(8),
-        })
-        .await?;
-    if !search.warnings.is_empty() {
-        return Err(anyhow!(
-            "plugin.search returned warnings: {:?}",
-            search.warnings
-        ));
-    }
-    let plugin = search
-        .plugins
+    let (_, plugins) = search_local_uninstalled_plugins(
+        client,
+        "skills-e2e",
+        plugin_marketplace_fixture_path()?,
+        "skills",
+        PluginKind::Skill,
+        "localizer",
+    )
+    .await?;
+    let plugin = plugins
         .into_iter()
         .find(|plugin| plugin.metadata.name == "e2e-plugin-localizer")
         .ok_or_else(|| anyhow!("e2e-plugin-localizer plugin was not found by search"))?;

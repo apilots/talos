@@ -12,7 +12,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 8px 16px;
-  border-bottom: 1px solid rgb(var(--color-divider));
+  border-bottom: var(--trace-divider);
 }
 .tracing-ledger-toolbar > div {
   display: flex;
@@ -25,12 +25,17 @@
   font-weight: 600;
   flex-shrink: 0;
 }
-.tracing-ledger-toolbar small {
-  font-size: var(--trace-meta);
-  color: rgb(var(--color-muted));
+.tracing-ledger-toolbar small,
+.tracing-row-main strong,
+.tracing-row-text,
+.tracing-row-main small {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.tracing-ledger-toolbar small {
+  font-size: var(--trace-meta);
+  color: rgb(var(--color-muted));
 }
 .tracing-ledger-list {
   overflow: auto;
@@ -46,7 +51,7 @@
   line-height: 18px;
   color: rgb(var(--color-muted));
   padding: 8px 16px;
-  border-top: 1px solid rgb(var(--color-divider));
+  border-top: var(--trace-divider);
 }
 .tracing-turn > summary {
   position: sticky;
@@ -60,8 +65,7 @@
   font-weight: 500;
   background: rgb(var(--color-surface));
   cursor: pointer;
-  list-style: none;
-  border-bottom: 1px solid rgb(var(--color-divider));
+  border-bottom: var(--trace-divider);
 }
 .tracing-turn > summary > span {
   display: inline-flex;
@@ -90,9 +94,8 @@
   min-height: 42px;
   padding: 10px 16px;
   cursor: pointer;
-  list-style: none;
   color: rgb(var(--color-muted));
-  border-bottom: 1px solid rgb(var(--color-divider));
+  border-bottom: var(--trace-divider);
   font-size: var(--trace-meta);
 }
 .tracing-feedback > summary small {
@@ -106,7 +109,7 @@
   flex-wrap: wrap;
   padding: 12px 16px;
   background: rgb(var(--color-surface) / 0.65);
-  border-bottom: 1px solid rgb(var(--color-divider));
+  border-bottom: var(--trace-divider);
   gap: 6px 12px;
 }
 .tracing-request-heading strong {
@@ -128,7 +131,7 @@
   font-size: var(--trace-meta);
   color: rgb(var(--color-muted));
   overflow-wrap: anywhere;
-  border-bottom: 1px solid rgb(var(--color-divider));
+  border-bottom: var(--trace-divider);
 }
 .tracing-row {
   display: grid;
@@ -138,7 +141,7 @@
   width: 100%;
   text-align: left;
   padding: 12px 14px;
-  border-bottom: 1px solid rgb(var(--color-divider));
+  border-bottom: var(--trace-divider);
   border-left: 2px solid transparent;
   min-height: 56px;
   scroll-margin-block: 48px 12px;
@@ -158,27 +161,18 @@
   font-size: var(--trace-text);
   font-weight: 500;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .tracing-row-text {
   flex: 1;
   min-width: 96px;
   font-size: var(--trace-text);
   color: rgb(var(--color-muted));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .tracing-row-main small {
   width: 100%;
   font-size: var(--trace-meta);
   color: rgb(var(--color-muted));
   line-height: 18px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .tracing-row-main small:empty {
   display: none;
@@ -207,14 +201,12 @@
   min-height: 22px;
   max-width: 100%;
   padding: 2px 5px;
-  border: 1px solid rgb(var(--color-divider));
+  border: var(--trace-divider);
   border-radius: 5px;
   background: rgb(var(--color-surface) / 0.75);
   color: rgb(var(--color-ink));
   font:
-    500 10.5px/16px "IBM Plex Mono",
-    ui-monospace,
-    monospace;
+    500 10.5px/16px var(--trace-mono);
   letter-spacing: 0.015em;
   white-space: nowrap;
 }

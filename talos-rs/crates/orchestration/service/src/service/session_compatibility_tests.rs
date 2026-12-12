@@ -3,13 +3,7 @@ use talos_types::SessionGetRequest;
 
 #[tokio::test]
 async fn mixed_session_reads_include_agent_identity_only_after_explicit_opt_in() {
-    let (service, store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, store) = test_application_mode(TestAgentExecutionMode::Accepted).await;
     let actor = Actor::regular("user-1");
     let ordinary = service
         .access

@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { AppProtocol } from "@talos/sdk-core";
-import type { DesktopRendererBridge } from "@talos/sdk-app-server/desktop";
+import { bridgeWithInvoke, bridgeWithResponses } from "./desktop-client.test-support";
 
 import { createDesktopTalosClient } from "./desktop-client";
 
 describe("createDesktopTalosClient", () => {
   it("preserves the selected Worker across directory, environment and metadata calls", async () => {
     const calls: Array<{ method: AppProtocol.ClientMethod; params: unknown }> = [];
-    const client = createDesktopTalosClient(bridgeWithInvoke( function <T>(method: AppProtocol.ClientMethod, params?: unknown): Promise<T> {
+    const client = createDesktopTalosClient(bridgeWithInvoke(function <T>(method: AppProtocol.ClientMethod, params?: unknown): Promise<T> {
       calls.push({ method, params }); return Promise.resolve({} as T);
     }));
     const target = { nodeId: "worker-b" };
@@ -24,7 +24,7 @@ describe("createDesktopTalosClient", () => {
 
   it("submits typed Turn input through the app-server transport", async () => {
     const calls: Array<{ method: AppProtocol.ClientMethod; params: unknown }> = [];
-    const bridge = bridgeWithInvoke( function <T>(
+    const bridge = bridgeWithInvoke(function <T>(
       method: AppProtocol.ClientMethod,
       params?: unknown,
     ): Promise<T> {
@@ -53,7 +53,7 @@ describe("createDesktopTalosClient", () => {
 
   it("forwards request-object params without nesting session and project ids", async () => {
     const calls: Array<{ method: AppProtocol.ClientMethod; params: unknown }> = [];
-    const bridge = bridgeWithInvoke( function <T>(
+    const bridge = bridgeWithInvoke(function <T>(
       method: AppProtocol.ClientMethod,
       params?: unknown,
     ): Promise<T> {
@@ -169,7 +169,7 @@ describe("createDesktopTalosClient", () => {
 
   it("passes memory search filters to the desktop bridge", async () => {
     const calls: Array<{ method: AppProtocol.ClientMethod; params: unknown }> = [];
-    const bridge = bridgeWithInvoke( function <T>(
+    const bridge = bridgeWithInvoke(function <T>(
       method: AppProtocol.ClientMethod,
       params?: unknown,
     ): Promise<T> {
@@ -203,7 +203,7 @@ describe("createDesktopTalosClient", () => {
 
   it("passes memory file request objects to the desktop bridge", async () => {
     const calls: Array<{ method: AppProtocol.ClientMethod; params: unknown }> = [];
-    const bridge = bridgeWithInvoke( function <T>(
+    const bridge = bridgeWithInvoke(function <T>(
       method: AppProtocol.ClientMethod,
       params?: unknown,
     ): Promise<T> {
@@ -251,7 +251,7 @@ describe("createDesktopTalosClient", () => {
 
   it("forwards the canonical start-turn request without source metadata", async () => {
     const calls: Array<{ method: AppProtocol.ClientMethod; params: unknown }> = [];
-    const bridge = bridgeWithInvoke( function <T>(
+    const bridge = bridgeWithInvoke(function <T>(
       method: AppProtocol.ClientMethod,
       params?: unknown,
     ): Promise<T> {
@@ -297,22 +297,3 @@ describe("createDesktopTalosClient", () => {
   });
 
 });
-
-function bridgeWithInvoke(invoke: <T>(method: AppProtocol.ClientMethod, params?: unknown) => Promise<T>): DesktopRendererBridge {
-  return {
-    invoke: async <T>(method: AppProtocol.ClientMethod, params: unknown) => ({ status: "success", data: await invoke<T>(method, params) }),
-    onEvent: () => () => undefined,
-    onSubscriptionTerminated: () => () => undefined,
-  };
-}
-
-function bridgeWithResponses(
-  responses: Partial<Record<AppProtocol.ClientMethod, unknown>>,
-): DesktopRendererBridge {
-  return bridgeWithInvoke( function <T>(method: AppProtocol.ClientMethod, params?: unknown) {
-    if (Object.prototype.hasOwnProperty.call(responses, method)) {
-      return Promise.resolve(responses[method] as T);
-    }
-    return Promise.reject(new Error(`unexpected method: ${method} ${JSON.stringify(params)}`));
-  });
-}

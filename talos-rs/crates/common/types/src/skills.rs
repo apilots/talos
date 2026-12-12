@@ -15,6 +15,37 @@ pub enum SkillScope {
     System,
 }
 
+pub use agent_pb::SkillMetadata;
+
+pub trait SkillScopeExt {
+    fn priority(self) -> u8;
+    fn source_hint(self) -> &'static str;
+}
+
+impl SkillScopeExt for SkillScope {
+    fn priority(self) -> u8 {
+        SkillScope::priority(self)
+    }
+
+    fn source_hint(self) -> &'static str {
+        SkillScope::source_hint(self)
+    }
+}
+
+pub trait SkillMetadataExt {
+    fn is_empty(&self) -> bool;
+}
+
+impl SkillMetadataExt for SkillMetadata {
+    fn is_empty(&self) -> bool {
+        self.display_name.is_none()
+            && self.icon.is_none()
+            && self.author.is_none()
+            && self.version.is_none()
+            && self.argument_hint.is_none()
+    }
+}
+
 impl SkillScope {
     pub fn priority(self) -> u8 {
         match self {
@@ -126,30 +157,6 @@ pub struct SkillSource {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
-pub struct SkillMetadata {
-    #[serde(default)]
-    pub display_name: Option<String>,
-    #[serde(default)]
-    pub icon: Option<String>,
-    #[serde(default)]
-    pub author: Option<String>,
-    #[serde(default)]
-    pub version: Option<String>,
-    #[serde(default)]
-    pub argument_hint: Option<String>,
-}
-
-impl SkillMetadata {
-    pub fn is_empty(&self) -> bool {
-        self.display_name.is_none()
-            && self.icon.is_none()
-            && self.author.is_none()
-            && self.version.is_none()
-            && self.argument_hint.is_none()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct SkillSummary {
     pub name: String,
     pub description: String,
@@ -242,6 +249,43 @@ impl SkillSelector {
         } else {
             Err("skill selector requires name, path, or both")
         }
+    }
+}
+
+impl TryFrom<agent_pb::SkillSelector> for SkillSelector {
+    type Error = crate::TalosError;
+
+    fn try_from(value: agent_pb::SkillSelector) -> Result<Self, Self::Error> {
+        let selector = Self {
+            name: value.name,
+            path: value.path.map(PathBuf::from),
+        };
+        selector.validate().map_err(|message| {
+            crate::TalosError::new(talos_error::ErrorCode::InvalidRequest, message)
+        })?;
+        Ok(selector)
+    }
+}
+
+impl TryFrom<SkillSelector> for agent_pb::SkillSelector {
+    type Error = crate::TalosError;
+
+    fn try_from(value: SkillSelector) -> Result<Self, Self::Error> {
+        let path = value
+            .path
+            .map(|p| {
+                p.into_os_string().into_string().map_err(|_| {
+                    crate::TalosError::new(
+                        talos_error::ErrorCode::InvalidRequest,
+                        "Skill path is not valid UTF-8",
+                    )
+                })
+            })
+            .transpose()?;
+        Ok(Self {
+            name: value.name,
+            path,
+        })
     }
 }
 

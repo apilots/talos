@@ -1,17 +1,5 @@
 use super::*;
 
-fn completed() -> Vec<AgentCommittedEvent> {
-    let mut events = admission();
-    events.push(fact(
-        14,
-        3,
-        AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-            stop_reason: AgentStopReason::EndTurn,
-        }),
-    ));
-    events
-}
-
 async fn begin(s: &DatabaseSessionStore) -> String {
     s.begin_worker_projection_rebuild(WorkerProjectionRebuildParams {
         session_id: "session-1".into(),
@@ -69,7 +57,7 @@ async fn rebuild_restores_missing_events_and_summary_without_reapplying_product_
         session_id: "session-1".into(),
         last_activity: 90000,
         change: crate::session::SessionRecordPatch::Settings {
-            conf: SessionConf::default(),
+            conf: talos_types::SessionConf::default(),
             current_directory: Some("/user/settings".into()),
             pinned: Some(true),
         },
@@ -105,11 +93,7 @@ async fn rebuild_restores_missing_events_and_summary_without_reapplying_product_
         .await
         .unwrap();
     s.storage.execute("UPDATE sessions SET message_count=999,latest_turn_seq=999 WHERE session_key='session-1'", &[]).await.unwrap();
-    let rebuild = begin(&s).await;
-    s.stage_worker_projection_rebuild(&rebuild, params(events))
-        .await
-        .unwrap();
-    let repaired = s.finish_worker_projection_rebuild(&rebuild).await.unwrap();
+    let repaired = rebuild_from(&s, events).await.unwrap();
     assert_eq!(repaired.event_count, 3);
     assert_eq!(repaired.cursor, original.cursor);
     let restored = s
@@ -225,35 +209,33 @@ async fn interrupted_staging_and_expired_source_leave_the_old_view_visible() {
 
 #[tokio::test]
 async fn rebuild_rejects_missing_receipt_mapping_before_touching_the_view() {
+    assert_rebuild_conflict("DELETE FROM worker_event_projection WHERE worker_offset=9").await;
+}
+
+async fn rebuild_from(
+    s: &DatabaseSessionStore,
+    events: Vec<AgentCommittedEvent>,
+) -> TalosResult<WorkerProjectionRebuildResult> {
+    let rebuild = begin(s).await;
+    s.stage_worker_projection_rebuild(&rebuild, params(events))
+        .await
+        .unwrap();
+    s.finish_worker_projection_rebuild(&rebuild).await
+}
+
+async fn assert_rebuild_conflict(corrupt_mapping: &str) {
     let (s, _dir) = store().await;
     let events = completed();
     s.project_worker_events(params(events.clone()))
         .await
         .unwrap();
-    s.storage
-        .execute(
-            "DELETE FROM worker_event_projection WHERE worker_offset=9",
-            &[],
-        )
-        .await
-        .unwrap();
-    let before = s
-        .list_agent_turn_events(&AgentTurnRef::new("session-1", "turn-1"), 10)
-        .await
-        .unwrap();
-    let rebuild = begin(&s).await;
-    s.stage_worker_projection_rebuild(&rebuild, params(events))
-        .await
-        .unwrap();
-    assert!(s
-        .finish_worker_projection_rebuild(&rebuild)
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::Conflict));
+    s.storage.execute(corrupt_mapping, &[]).await.unwrap();
+    let identity = AgentTurnRef::new("session-1", "turn-1");
+    let before = s.list_agent_turn_events(&identity, 10).await.unwrap();
+    let error = rebuild_from(&s, events).await.unwrap_err();
+    assert!(error.is_code(ErrorCode::Conflict));
     assert_eq!(
-        s.list_agent_turn_events(&AgentTurnRef::new("session-1", "turn-1"), 10)
-            .await
-            .unwrap(),
+        s.list_agent_turn_events(&identity, 10).await.unwrap(),
         before
     );
 }
@@ -283,18 +265,7 @@ async fn waiting_view_rebuild_preserves_turn_action_and_cancellation_identity_be
     for cancel in [false, true] {
         let (s, _dir) = store().await;
         let mut events = admission();
-        let mut waiting = fact(
-            14,
-            3,
-            AgentEventPayload::WaitingForInput(talos_agent_api::AgentPendingInput::Message {
-                action_id: "action-1".into(),
-                prompt: "Continue?".into(),
-            }),
-        );
-        waiting.settlement = Some(AgentExecutionSettlement::WaitingForInput {
-            metrics: AgentRunMetrics::default(),
-        });
-        events.push(waiting);
+        events.push(waiting_fact(AgentRunMetrics::default()));
         let original = s
             .project_worker_events(params(events.clone()))
             .await
@@ -314,11 +285,7 @@ async fn waiting_view_rebuild_preserves_turn_action_and_cancellation_identity_be
             )
             .await
             .unwrap();
-        let rebuild = begin(&s).await;
-        s.stage_worker_projection_rebuild(&rebuild, params(events))
-            .await
-            .unwrap();
-        let repaired = s.finish_worker_projection_rebuild(&rebuild).await.unwrap();
+        let repaired = rebuild_from(&s, events).await.unwrap();
         let active = s.get_agent_active_turn("session-1").await.unwrap().unwrap();
         assert_eq!(active.identity, identity);
         assert_eq!(active.current_action_id.as_deref(), Some("action-1"));
@@ -339,7 +306,7 @@ async fn waiting_view_rebuild_preserves_turn_action_and_cancellation_identity_be
         )]);
         next.after_cursor = Some(repaired.cursor);
         let continued = s.project_worker_events(next).await.unwrap();
-        assert_eq!(continued.events[0].identity, identity);
+        assert_eq!(continued.events[0].event.identity, identity);
         assert!(continued.active_turn.is_none());
         assert_eq!(
             s.pending_worker_settlements("session-1")
@@ -394,11 +361,7 @@ async fn rebuild_preserves_current_loop_controls_and_profiles_while_mapping_a_ne
         .unwrap()
         .remove(0)
         .values;
-    let rebuild = begin(&s).await;
-    s.stage_worker_projection_rebuild(&rebuild, params(events))
-        .await
-        .unwrap();
-    s.finish_worker_projection_rebuild(&rebuild).await.unwrap();
+    rebuild_from(&s, events).await.unwrap();
     assert_eq!(automation.loop_task("loop-1").await.unwrap(), loop_before);
     let pending = s
         .storage
@@ -430,37 +393,10 @@ async fn rebuild_preserves_current_loop_controls_and_profiles_while_mapping_a_ne
 
 #[tokio::test]
 async fn rebuild_requires_the_original_timestamp_before_replacing_any_rows() {
-    let (s, _dir) = store().await;
-    let events = completed();
-    s.project_worker_events(params(events.clone()))
-        .await
-        .unwrap();
-    s.storage
-        .execute(
-            "UPDATE worker_event_projection SET product_persisted_at=NULL WHERE worker_offset=9",
-            &[],
-        )
-        .await
-        .unwrap();
-    let before = s
-        .list_agent_turn_events(&AgentTurnRef::new("session-1", "turn-1"), 10)
-        .await
-        .unwrap();
-    let rebuild = begin(&s).await;
-    s.stage_worker_projection_rebuild(&rebuild, params(events))
-        .await
-        .unwrap();
-    assert!(s
-        .finish_worker_projection_rebuild(&rebuild)
-        .await
-        .unwrap_err()
-        .is_code(ErrorCode::Conflict));
-    assert_eq!(
-        s.list_agent_turn_events(&AgentTurnRef::new("session-1", "turn-1"), 10)
-            .await
-            .unwrap(),
-        before
-    );
+    assert_rebuild_conflict(
+        "UPDATE worker_event_projection SET product_persisted_at=NULL WHERE worker_offset=9",
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -496,25 +432,14 @@ async fn rebuild_rejects_missing_start_business_watermark_after_waiting_settleme
             objective_revision: 1,
         },
     });
-    let mut waiting = fact(
-        14,
-        3,
-        AgentEventPayload::WaitingForInput(talos_agent_api::AgentPendingInput::Message {
-            action_id: "action-1".into(),
-            prompt: "Continue?".into(),
-        }),
-    );
-    waiting.settlement = Some(AgentExecutionSettlement::WaitingForInput {
-        metrics: AgentRunMetrics {
-            usage: talos_types::TokenUsage {
-                input_tokens: 17,
-                total_tokens: 17,
-                ..Default::default()
-            },
+    events.push(waiting_fact(AgentRunMetrics {
+        usage: talos_types::TokenUsage {
+            input_tokens: 17,
+            total_tokens: 17,
             ..Default::default()
         },
-    });
-    events.push(waiting);
+        ..Default::default()
+    }));
     let commit = s
         .project_worker_events(params(events.clone()))
         .await
@@ -553,14 +478,7 @@ async fn rebuild_rejects_missing_start_business_watermark_after_waiting_settleme
         .unwrap()
         .remove(0)
         .values;
-    let rebuild = begin(&s).await;
-    s.stage_worker_projection_rebuild(&rebuild, params(events))
-        .await
-        .unwrap();
-    let error = s
-        .finish_worker_projection_rebuild(&rebuild)
-        .await
-        .unwrap_err();
+    let error = rebuild_from(&s, events).await.unwrap_err();
     assert!(error.is_code(ErrorCode::Conflict));
     assert_eq!(s.list_agent_turn_events(&identity, 10).await.unwrap(), view);
     assert_eq!(s.get_agent_active_turn("session-1").await.unwrap(), active);

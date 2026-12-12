@@ -5,10 +5,7 @@ use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::session::{AgentActiveTurnRecord, AgentEventRecord, AgentExecutionStore};
 use tokio::sync::broadcast;
 
-use super::{
-    mapping::{map_timeline_event, map_timeline_record},
-    TimelineEventId,
-};
+use super::{mapping::map_timeline_record, TimelineEventId};
 
 const MAX_TIMELINE_READ_LIMIT: usize = 10_000;
 
@@ -126,23 +123,18 @@ impl TimelineEventService {
         let mut pending_input = None;
         let mut reducer = talos_agent::AgentEventReducer::new(identity.clone());
         let mut found_tail = false;
-        super::scan_turn_events(
+        super::turn_events::scan_turn_events_through(
             self.execution_store.as_ref(),
             identity,
             through_event_seq,
             |record| {
                 found_tail = record.event_seq == through_event_seq;
                 if let talos_agent_api::AgentEventPayload::WaitingForInput(pending) =
-                    &record.payload
+                    &record.event.payload
                 {
                     pending_input = Some(pending.clone());
                 }
-                reducer.apply(talos_agent_api::AgentEvent {
-                    identity: record.identity,
-                    sequence: record.sequence,
-                    occurred_at: record.occurred_at,
-                    payload: record.payload,
-                })
+                reducer.apply(record.event)
             },
         )
         .await?;
@@ -154,21 +146,12 @@ impl TimelineEventService {
         Ok((reducer.checkpoint(), pending_input))
     }
 
-    /// Scan one Turn at the current Session tail for a bounded consumer projection.
     pub(crate) async fn scan_turn_events(
         &self,
         identity: &AgentTurnRef,
-        mut visit: impl FnMut(TimelineEvent) -> TalosResult<()> + Send,
+        visit: impl FnMut(talos_agent_api::AgentEvent) -> TalosResult<()> + Send,
     ) -> TalosResult<()> {
-        let tail = self
-            .execution_store
-            .get_latest_agent_event_seq(&identity.session_id)
-            .await?
-            .unwrap_or_default();
-        super::scan_turn_events(self.execution_store.as_ref(), identity, tail, |record| {
-            visit(map_timeline_event(record))
-        })
-        .await
+        super::scan_turn_events(self.execution_store.as_ref(), identity, visit).await
     }
 
     pub async fn latest_event_id(&self, session_id: &str) -> TalosResult<Option<TimelineEventId>> {
@@ -317,11 +300,10 @@ impl TimelineEventService {
     pub(crate) async fn get_latest_terminal_event(
         &self,
         session_id: &str,
-    ) -> TalosResult<Option<TimelineEvent>> {
+    ) -> TalosResult<Option<AgentEventRecord>> {
         self.execution_store
             .get_latest_agent_terminal_event(session_id)
             .await
-            .map(|record| record.map(map_timeline_event))
     }
 
     pub(crate) async fn list_latest_terminal_events(
@@ -329,7 +311,7 @@ impl TimelineEventService {
         session_id: &str,
         before_event_seq: Option<i64>,
         limit: usize,
-    ) -> TalosResult<Vec<TimelineEvent>> {
+    ) -> TalosResult<Vec<AgentEventRecord>> {
         self.execution_store
             .list_latest_agent_terminal_events(
                 session_id,
@@ -337,7 +319,6 @@ impl TimelineEventService {
                 limit.clamp(1, MAX_TIMELINE_READ_LIMIT),
             )
             .await
-            .map(|records| records.into_iter().map(map_timeline_event).collect())
     }
 
     pub(crate) async fn list_terminal_events_after(
@@ -346,7 +327,7 @@ impl TimelineEventService {
         after_event_seq: i64,
         through_event_seq: Option<i64>,
         limit: usize,
-    ) -> TalosResult<Vec<TimelineEvent>> {
+    ) -> TalosResult<Vec<AgentEventRecord>> {
         self.execution_store
             .list_agent_terminal_events_after(
                 session_id,
@@ -355,7 +336,6 @@ impl TimelineEventService {
                 limit.clamp(1, MAX_TIMELINE_READ_LIMIT),
             )
             .await
-            .map(|records| records.into_iter().map(map_timeline_event).collect())
     }
 
     /// Publish records returned by one successful Store commit.
@@ -366,7 +346,7 @@ impl TimelineEventService {
         records
             .into_iter()
             .map(|record| {
-                let event = map_timeline_event(record);
+                let event = map_timeline_record(record);
                 let _ = self.live_tx.send(event.clone());
                 event
             })

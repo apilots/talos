@@ -6,82 +6,58 @@ use crate::{
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct AgentKernelCompactionConfig {
-    #[serde(default)]
     pub model: Option<String>,
 
-    #[serde(default = "default_kernel_compaction_trigger_ratio_percent")]
     pub trigger_ratio_percent: u8,
 
-    #[serde(default = "default_kernel_compaction_hard_ratio_percent")]
     pub hard_ratio_percent: u8,
 
-    #[serde(default = "default_kernel_compaction_recent_messages_keep")]
     pub recent_messages_keep: usize,
 
-    #[serde(default = "default_kernel_compaction_recent_messages_max_chars")]
     pub recent_messages_max_chars: usize,
 
-    #[serde(default = "default_kernel_compaction_compacted_recent_messages_keep")]
     pub compacted_recent_messages_keep: usize,
 
-    #[serde(default = "default_kernel_compaction_compacted_recent_messages_max_chars")]
     pub compacted_recent_messages_max_chars: usize,
 
-    #[serde(default = "default_kernel_compaction_recent_summaries_keep")]
     pub recent_summaries_keep: usize,
 
-    #[serde(default = "default_kernel_compaction_summary_max_chars")]
     pub summary_max_chars: usize,
 
-    #[serde(default = "default_kernel_compaction_compacted_summary_max_chars")]
     pub compacted_summary_max_chars: usize,
 
-    #[serde(default = "default_kernel_compaction_source_recent_messages_limit")]
     pub source_recent_messages_limit: usize,
 
-    #[serde(default = "default_kernel_compaction_source_recent_tool_results_limit")]
     pub source_recent_tool_results_limit: usize,
 
-    #[serde(default = "default_kernel_compaction_tool_output_keep_last")]
     pub tool_output_keep_last: usize,
 
-    #[serde(default = "default_kernel_compaction_tool_output_max_chars")]
     pub tool_output_max_chars: usize,
 
-    #[serde(default = "default_kernel_compaction_compacted_tool_output_max_chars")]
     pub compacted_tool_output_max_chars: usize,
 
-    #[serde(default = "default_kernel_compaction_source_recent_tool_exchanges_limit")]
     pub source_recent_tool_exchanges_limit: usize,
 
-    #[serde(default = "default_kernel_compaction_tool_exchange_keep_last")]
     pub tool_exchange_keep_last: usize,
 
-    #[serde(default = "default_kernel_compaction_tool_exchange_max_chars")]
     pub tool_exchange_max_chars: usize,
 
-    #[serde(default = "default_kernel_compaction_compacted_tool_exchange_max_chars")]
     pub compacted_tool_exchange_max_chars: usize,
 
-    #[serde(default = "default_kernel_compaction_retrieved_memories_keep")]
     pub retrieved_memories_keep: usize,
 
-    #[serde(default = "default_kernel_compaction_retrieved_memory_max_chars")]
     pub retrieved_memory_max_chars: usize,
 
-    #[serde(default = "default_kernel_compaction_compacted_retrieved_memory_max_chars")]
     pub compacted_retrieved_memory_max_chars: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct AgentKernelOutputConfig {
-    #[serde(default = "default_kernel_output_max_tokens")]
     pub max_tokens: u32,
 
-    #[serde(default = "default_kernel_output_upper_limit")]
     pub upper_limit: u32,
 }
 
@@ -91,146 +67,47 @@ impl AgentKernelOutputConfig {
     }
 }
 
-fn default_kernel_output_max_tokens() -> u32 {
-    32_000
-}
-
-fn default_kernel_output_upper_limit() -> u32 {
-    64_000
-}
-
 impl Default for AgentKernelOutputConfig {
     fn default() -> Self {
         Self {
-            max_tokens: default_kernel_output_max_tokens(),
-            upper_limit: default_kernel_output_upper_limit(),
+            max_tokens: 32_000,
+            upper_limit: 64_000,
         }
     }
-}
-
-fn default_kernel_compaction_trigger_ratio_percent() -> u8 {
-    85
-}
-
-fn default_kernel_compaction_hard_ratio_percent() -> u8 {
-    95
-}
-
-fn default_kernel_compaction_recent_messages_keep() -> usize {
-    24
-}
-
-fn default_kernel_compaction_recent_messages_max_chars() -> usize {
-    4_000
-}
-
-fn default_kernel_compaction_compacted_recent_messages_keep() -> usize {
-    2
-}
-
-fn default_kernel_compaction_compacted_recent_messages_max_chars() -> usize {
-    1_200
-}
-
-fn default_kernel_compaction_recent_summaries_keep() -> usize {
-    2
-}
-
-fn default_kernel_compaction_summary_max_chars() -> usize {
-    1_200
-}
-
-fn default_kernel_compaction_compacted_summary_max_chars() -> usize {
-    800
-}
-
-fn default_kernel_compaction_source_recent_messages_limit() -> usize {
-    48
-}
-
-fn default_kernel_compaction_source_recent_tool_results_limit() -> usize {
-    12
-}
-
-fn default_kernel_compaction_tool_output_keep_last() -> usize {
-    2
-}
-
-fn default_kernel_compaction_tool_output_max_chars() -> usize {
-    2_000
-}
-
-fn default_kernel_compaction_compacted_tool_output_max_chars() -> usize {
-    600
-}
-
-fn default_kernel_compaction_source_recent_tool_exchanges_limit() -> usize {
-    12
-}
-
-fn default_kernel_compaction_tool_exchange_keep_last() -> usize {
-    2
-}
-
-fn default_kernel_compaction_tool_exchange_max_chars() -> usize {
-    600
-}
-
-fn default_kernel_compaction_compacted_tool_exchange_max_chars() -> usize {
-    300
-}
-
-fn default_kernel_compaction_retrieved_memories_keep() -> usize {
-    4
-}
-
-fn default_kernel_compaction_retrieved_memory_max_chars() -> usize {
-    2_000
-}
-
-fn default_kernel_compaction_compacted_retrieved_memory_max_chars() -> usize {
-    800
 }
 
 impl Default for AgentKernelCompactionConfig {
     fn default() -> Self {
         Self {
             model: None,
-            trigger_ratio_percent: default_kernel_compaction_trigger_ratio_percent(),
-            hard_ratio_percent: default_kernel_compaction_hard_ratio_percent(),
-            recent_messages_keep: default_kernel_compaction_recent_messages_keep(),
-            recent_messages_max_chars: default_kernel_compaction_recent_messages_max_chars(),
-            compacted_recent_messages_keep:
-                default_kernel_compaction_compacted_recent_messages_keep(),
-            compacted_recent_messages_max_chars:
-                default_kernel_compaction_compacted_recent_messages_max_chars(),
-            recent_summaries_keep: default_kernel_compaction_recent_summaries_keep(),
-            summary_max_chars: default_kernel_compaction_summary_max_chars(),
-            compacted_summary_max_chars: default_kernel_compaction_compacted_summary_max_chars(),
-            source_recent_messages_limit: default_kernel_compaction_source_recent_messages_limit(),
-            source_recent_tool_results_limit:
-                default_kernel_compaction_source_recent_tool_results_limit(),
-            tool_output_keep_last: default_kernel_compaction_tool_output_keep_last(),
-            tool_output_max_chars: default_kernel_compaction_tool_output_max_chars(),
-            compacted_tool_output_max_chars:
-                default_kernel_compaction_compacted_tool_output_max_chars(),
-            source_recent_tool_exchanges_limit:
-                default_kernel_compaction_source_recent_tool_exchanges_limit(),
-            tool_exchange_keep_last: default_kernel_compaction_tool_exchange_keep_last(),
-            tool_exchange_max_chars: default_kernel_compaction_tool_exchange_max_chars(),
-            compacted_tool_exchange_max_chars:
-                default_kernel_compaction_compacted_tool_exchange_max_chars(),
-            retrieved_memories_keep: default_kernel_compaction_retrieved_memories_keep(),
-            retrieved_memory_max_chars: default_kernel_compaction_retrieved_memory_max_chars(),
-            compacted_retrieved_memory_max_chars:
-                default_kernel_compaction_compacted_retrieved_memory_max_chars(),
+            trigger_ratio_percent: 85,
+            hard_ratio_percent: 95,
+            recent_messages_keep: 24,
+            recent_messages_max_chars: 4_000,
+            compacted_recent_messages_keep: 2,
+            compacted_recent_messages_max_chars: 1_200,
+            recent_summaries_keep: 2,
+            summary_max_chars: 1_200,
+            compacted_summary_max_chars: 800,
+            source_recent_messages_limit: 48,
+            source_recent_tool_results_limit: 12,
+            tool_output_keep_last: 2,
+            tool_output_max_chars: 2_000,
+            compacted_tool_output_max_chars: 600,
+            source_recent_tool_exchanges_limit: 12,
+            tool_exchange_keep_last: 2,
+            tool_exchange_max_chars: 600,
+            compacted_tool_exchange_max_chars: 300,
+            retrieved_memories_keep: 4,
+            retrieved_memory_max_chars: 2_000,
+            compacted_retrieved_memory_max_chars: 800,
         }
     }
 }
 
 /// Kernel Provider configuration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct AgentKernelConfig {
     /// Runtime environment loaded by the Talos configuration layer.
     #[serde(skip)]
@@ -241,64 +118,37 @@ pub struct AgentKernelConfig {
     pub workspace_dir: String,
 
     /// Maximum parallel tool executions
-    #[serde(default = "default_kernel_tool_parallelism")]
     pub tool_parallelism: usize,
 
     /// Maximum bytes returned by each tool execution payload
-    #[serde(default = "default_kernel_tool_result_max_bytes")]
     pub tool_result_max_bytes: usize,
 
     /// Trigger context compaction when session memory exceeds this threshold
-    #[serde(default = "default_kernel_context_compaction_max_bytes")]
     pub context_compaction_max_bytes: usize,
 
     /// Runtime timezone propagated from top-level config.
-    #[serde(default = "default_timezone")]
     pub timezone: String,
 
     /// Planner mode used by the general turn policy.
-    #[serde(default = "default_kernel_planner_mode")]
     pub planner_mode: PlannerMode,
 
     /// Prompt builder defaults
-    #[serde(default)]
     pub prompt: AgentKernelPromptConfig,
 
     /// LLM response output token policy.
-    #[serde(default)]
     pub output: AgentKernelOutputConfig,
 
     /// Context compaction policy and model override.
-    #[serde(default)]
     pub compaction: AgentKernelCompactionConfig,
 
     /// Tools runtime defaults
-    #[serde(default)]
     pub tools: ToolsRuntimeConfig,
 
     /// Skills runtime defaults
-    #[serde(default)]
     pub skills: SkillsRuntimeConfig,
 
     /// Plugin manager runtime defaults
-    #[serde(default)]
     pub plugins: PluginsRuntimeConfig,
-}
-
-fn default_kernel_tool_parallelism() -> usize {
-    3
-}
-
-fn default_kernel_tool_result_max_bytes() -> usize {
-    64 * 1024
-}
-
-fn default_kernel_context_compaction_max_bytes() -> usize {
-    256 * 1024
-}
-
-fn default_kernel_planner_mode() -> PlannerMode {
-    PlannerMode::BuiltIn
 }
 
 impl Default for AgentKernelConfig {
@@ -306,11 +156,11 @@ impl Default for AgentKernelConfig {
         Self {
             runtime_env: RuntimeEnv::default(),
             workspace_dir: String::new(),
-            tool_parallelism: default_kernel_tool_parallelism(),
-            tool_result_max_bytes: default_kernel_tool_result_max_bytes(),
-            context_compaction_max_bytes: default_kernel_context_compaction_max_bytes(),
+            tool_parallelism: 3,
+            tool_result_max_bytes: 64 * 1024,
+            context_compaction_max_bytes: 256 * 1024,
             timezone: default_timezone(),
-            planner_mode: default_kernel_planner_mode(),
+            planner_mode: PlannerMode::BuiltIn,
             prompt: AgentKernelPromptConfig::default(),
             output: AgentKernelOutputConfig::default(),
             compaction: AgentKernelCompactionConfig::default(),

@@ -6,27 +6,17 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct ToolsRuntimeConfig {
-    #[serde(default)]
     pub environment: ToolEnvironmentConfig,
-    #[serde(default)]
     pub sandbox_policy: ToolSandboxPolicy,
-    #[serde(default)]
     pub bash: BashToolConfig,
-    #[serde(default)]
     pub file: FileToolConfig,
-    #[serde(default)]
     pub web_search: WebSearchToolConfig,
-    #[serde(default)]
     pub mcp_runtime: McpToolConfig,
-    #[serde(default)]
     pub dynamic: DynamicToolConfig,
-    #[serde(default = "default_true")]
     pub enable_mcp_tools: bool,
-    #[serde(default)]
     pub enable_dynamic_tools: bool,
-    #[serde(default = "default_true")]
     pub enable_collaboration_tools: bool,
 }
 
@@ -49,11 +39,10 @@ impl Default for ToolsRuntimeConfig {
 
 /// Worker-local environment settings for Bash and Grep.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct ToolEnvironmentConfig {
     /// Ordered absolute directories placed before discovered and inherited PATH entries.
     /// Directories need not exist at configuration load time. Changes take effect on Worker restart.
-    #[serde(default)]
     pub path_prepend: Vec<PathBuf>,
 }
 
@@ -179,27 +168,13 @@ impl Serialize for WebSearchProviderRuntimeConfig {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ToolSandboxPolicy {
-    #[serde(default)]
     pub user_permission_mode: ToolUserPermissionModeConfig,
-    #[serde(default)]
     pub default_mode: ToolSandboxModeConfig,
-    #[serde(default)]
     pub network: ToolSandboxNetworkConfig,
-    #[serde(default)]
     pub platform: ToolSandboxPlatformConfig,
-}
-
-impl Default for ToolSandboxPolicy {
-    fn default() -> Self {
-        Self {
-            user_permission_mode: ToolUserPermissionModeConfig::default(),
-            default_mode: ToolSandboxModeConfig::UseDefault,
-            network: ToolSandboxNetworkConfig::default(),
-            platform: ToolSandboxPlatformConfig::default(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -231,18 +206,16 @@ pub enum ToolSandboxNetworkConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(default)]
 pub struct ToolSandboxPlatformConfig {
-    #[serde(default)]
     pub linux_helper_executable: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BashToolConfig {
-    #[serde(default = "default_kernel_tool_result_max_bytes")]
     pub max_output_bytes: usize,
-    #[serde(default = "default_tools_exec_timeout_ms")]
     pub default_timeout_ms: u64,
-    #[serde(default)]
     pub output_log: BashOutputLogConfig,
 }
 
@@ -290,38 +263,35 @@ impl Default for BashOutputLogConfig {
 impl Default for BashToolConfig {
     fn default() -> Self {
         Self {
-            max_output_bytes: default_kernel_tool_result_max_bytes(),
-            default_timeout_ms: default_tools_exec_timeout_ms(),
+            max_output_bytes: 64 * 1024,
+            default_timeout_ms: 60_000,
             output_log: BashOutputLogConfig::default(),
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FileToolConfig {
-    #[serde(default = "default_tools_file_read_limit")]
     pub default_read_limit: usize,
-    #[serde(default = "default_tools_file_search_limit")]
     pub default_search_limit: usize,
-    #[serde(default = "default_tools_file_list_limit")]
     pub default_list_limit: usize,
 }
 
 impl Default for FileToolConfig {
     fn default() -> Self {
         Self {
-            default_read_limit: default_tools_file_read_limit(),
-            default_search_limit: default_tools_file_search_limit(),
-            default_list_limit: default_tools_file_list_limit(),
+            default_read_limit: 200,
+            default_search_limit: 200,
+            default_list_limit: 200,
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct McpToolConfig {
-    #[serde(default = "default_true")]
     pub enable_tools: bool,
-    #[serde(default = "default_true")]
     pub enable_resource_tools: bool,
 }
 
@@ -335,17 +305,16 @@ impl Default for McpToolConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DynamicToolConfig {
-    #[serde(default = "default_tools_dynamic_timeout_ms")]
     pub response_timeout_ms: u64,
-    #[serde(default)]
     pub on_timeout: DynamicToolTimeoutBehavior,
 }
 
 impl Default for DynamicToolConfig {
     fn default() -> Self {
         Self {
-            response_timeout_ms: default_tools_dynamic_timeout_ms(),
+            response_timeout_ms: 300_000,
             on_timeout: DynamicToolTimeoutBehavior::default(),
         }
     }
@@ -359,36 +328,8 @@ pub enum DynamicToolTimeoutBehavior {
     AbortTurn,
 }
 
-fn default_true() -> bool {
-    true
-}
-
-fn default_kernel_tool_result_max_bytes() -> usize {
-    64 * 1024
-}
-
-fn default_tools_exec_timeout_ms() -> u64 {
-    60_000
-}
-
 fn default_tools_web_search_timeout_ms() -> u64 {
     15_000
-}
-
-fn default_tools_dynamic_timeout_ms() -> u64 {
-    300_000
-}
-
-fn default_tools_file_read_limit() -> usize {
-    200
-}
-
-fn default_tools_file_search_limit() -> usize {
-    200
-}
-
-fn default_tools_file_list_limit() -> usize {
-    200
 }
 
 #[cfg(test)]

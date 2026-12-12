@@ -8,98 +8,22 @@ source "${SCRIPT_DIR}/../../scripts/common.sh"
 require_command curl
 require_command python3
 
-if ! has_real_llm_key; then
-  echo "CASE web_fetch_real_llm_precheck FAIL missing provider key in .env"
-  exit 1
-fi
-echo "CASE web_fetch_real_llm_precheck PASS key_detected=true"
+require_e2e_llm_key "web_fetch_real_llm_precheck"
 
 build_binaries
 start_server
 trap stop_server EXIT
 
-models_json="$(curl -sS "${GATEWAY_URL}/v1/models")"
-primary_model="$(select_e2e_model_from_json "${models_json}")"
-primary_provider="$(select_e2e_model_provider_from_json "${models_json}" "${primary_model}")"
-if [[ -z "${primary_model}" || -z "${primary_provider}" ]]; then
-  echo "CASE web_fetch_select_model FAIL models=${models_json}"
-  exit 1
-fi
-export PRIMARY_MODEL="${primary_model}"
-export PRIMARY_PROVIDER="${primary_provider}"
-echo "CASE web_fetch_select_model PASS model=${primary_model}"
+select_e2e_primary_model "web_fetch"
 
-build_session_start_defaults() {
-  python3 - <<'PY'
-import json
-import os
-
-payload = {
-    "modelSelection": {"modelRef": {"provider": os.environ["PRIMARY_PROVIDER"], "id": os.environ["PRIMARY_MODEL"]}, "reasoningEffort": None},
-}
-print(json.dumps(payload, ensure_ascii=False))
-PY
-}
-
-build_payload() {
-  local input_text="$1"
-  INPUT_TEXT="$input_text" python3 - <<'PY'
-import json
-import os
-
-payload = {
-    "input": {"content": [{"type": "text", "text": os.environ["INPUT_TEXT"]}]},
-}
-print(json.dumps(payload, ensure_ascii=False))
-PY
-}
-
-extract_output_text() {
-  local response_json="$1"
-  RESPONSE_JSON="${response_json}" python3 - <<'PY'
-import json
-import os
-
-raw = os.environ.get("RESPONSE_JSON", "")
-try:
-    data = json.loads(raw)
-except Exception:
-    print("")
-    raise SystemExit(0)
-
-for item in data.get("output", []):
-    if item.get("type") == "output_text":
-        print(item.get("text", ""))
-        raise SystemExit(0)
-print(data.get("output_text", ""))
-PY
-}
-
-session_payload="$(build_session_start_defaults)"
-session_id="$(new_session_id)"
-remember_session_start_defaults "${session_id}" "${session_payload}"
-session_json="{\"id\":\"${session_id}\"}"
-session_id="$(session_id_from_json "${session_json}")"
-if [[ -z "${session_id}" ]]; then
-  echo "CASE web_fetch_session_id FAIL response=${session_json}"
-  exit 1
-fi
-echo "CASE web_fetch_session_id PASS session_id=${session_id}"
+prepare_scenario_session session_id "web_fetch_session_id"
 
 fetch_input="You must call tool 'WebFetch' exactly once with url https://example.com and max_chars 1500. After the tool call, respond with exactly WEB_FETCH_OK:Example Domain"
 fetch_payload="$(build_payload "${fetch_input}")"
 fetch_json="$(send_message_response "${session_id}" "${fetch_payload}" "fetch")"
 log_case_json "tool_web_fetch" "${fetch_payload}" "${fetch_json}"
 
-fetch_output="$(extract_output_text "${fetch_json}")"
-if [[ -z "${fetch_output}" || "${fetch_output}" == Error:* ]]; then
-  echo "CASE tool_web_fetch FAIL response=${fetch_json}"
-  exit 1
-fi
-if ! echo "${fetch_output}" | grep -Fq "WEB_FETCH_OK:Example Domain"; then
-  echo "CASE tool_web_fetch FAIL missing_title output=${fetch_output}"
-  exit 1
-fi
+check_tool_output fetch_output "tool_web_fetch" "${fetch_json}" "WEB_FETCH_OK:Example Domain" missing_title
 
 WEB_FETCH_JSON="${fetch_json}" python3 - <<'PY'
 import json

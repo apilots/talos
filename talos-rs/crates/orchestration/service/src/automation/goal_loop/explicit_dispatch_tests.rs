@@ -106,9 +106,7 @@ async fn direct_creation_after_old_cancel_starts_only_its_due_work() {
 #[tokio::test]
 async fn deferred_creation_does_not_resume_user_queue_or_override_a_new_cancel() {
     let (service, store, journal) = test_application_with_worker(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
+        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )

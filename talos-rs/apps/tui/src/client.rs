@@ -203,12 +203,45 @@ enum SdkRequest<'a, C> {
     Independent(C),
 }
 
-impl<C> SdkRequest<'_, C> {
+impl<C: SdkGatewayClient> SdkRequest<'_, C> {
     fn client(&mut self) -> &mut C {
         match self {
             Self::Locked(guard) => guard,
             Self::Independent(client) => client,
         }
+    }
+
+    async fn patch_conf(mut self, session_id: &str, conf: SessionConf) -> TalosResult<SessionInfo> {
+        self.client()
+            .patch_session(SessionPatchRequest {
+                session_id: session_id.to_owned(),
+                conf: Some(conf),
+                ..Default::default()
+            })
+            .await
+            .map(|response| response.session)
+    }
+
+    // Keep the original request handle across admission or active-turn lookup
+    // and subscription. Session-wide subscriptions outlive individual Turns.
+    async fn timeline(
+        mut self,
+        session_id: String,
+        turn_id: Option<String>,
+        since_event_id: Option<String>,
+    ) -> TalosResult<mpsc::Receiver<TimelineEvent>> {
+        let subscription = self
+            .client()
+            .open_timeline_stream(SubscribeTimelineRequest {
+                session_id,
+                close_on_terminal: Some(turn_id.is_some()),
+                turn_id,
+                since_event_id,
+                replay_limit: Some(256),
+                close_when_idle: Some(false),
+            })
+            .await?;
+        Ok(subscription.stream.into_inner())
     }
 }
 
@@ -488,21 +521,16 @@ impl<C: SdkRequestSource> GatewayClient for C {
         session_id: &str,
         model_selection: &ModelSelection,
     ) -> TalosResult<SessionInfo> {
-        let mut client = self.request().await;
-        SdkGatewayClient::patch_session(
-            client.client(),
-            SessionPatchRequest {
-                session_id: session_id.to_string(),
-                conf: Some(SessionConf {
+        self.request()
+            .await
+            .patch_conf(
+                session_id,
+                SessionConf {
                     model_selection: Some(model_selection.clone()),
-                    ..SessionConf::default()
-                }),
-                current_directory: None,
-                pinned: None,
-            },
-        )
-        .await
-        .map(|response| response.session)
+                    ..Default::default()
+                },
+            )
+            .await
     }
 
     async fn update_session_permission_mode(
@@ -510,21 +538,16 @@ impl<C: SdkRequestSource> GatewayClient for C {
         session_id: &str,
         mode: UserPermissionMode,
     ) -> TalosResult<SessionInfo> {
-        let mut client = self.request().await;
-        SdkGatewayClient::patch_session(
-            client.client(),
-            SessionPatchRequest {
-                session_id: session_id.to_string(),
-                conf: Some(SessionConf {
+        self.request()
+            .await
+            .patch_conf(
+                session_id,
+                SessionConf {
                     user_permission_mode: Some(mode),
-                    ..SessionConf::default()
-                }),
-                current_directory: None,
-                pinned: None,
-            },
-        )
-        .await
-        .map(|response| response.session)
+                    ..Default::default()
+                },
+            )
+            .await
     }
 
     async fn compact_session(&self, session_id: &str) -> TalosResult<SessionInfo> {
@@ -587,23 +610,13 @@ impl<C: SdkRequestSource> GatewayClient for C {
             request.client_request_id = Some(format!("tui-{}", uuid::Uuid::new_v4().simple()));
         }
         let mut client = self.request().await;
-        let response = SdkGatewayClient::start_turn(client.client(), request).await?;
+        let response = client.client().start_turn(request).await?;
         if let Some(accepted_turn) = accepted_turn {
             let _ = accepted_turn.send(response.turn_id.clone());
         }
-        let subscription = SdkGatewayClient::open_timeline_stream(
-            client.client(),
-            SubscribeTimelineRequest {
-                session_id,
-                turn_id: Some(response.turn_id),
-                since_event_id: None,
-                replay_limit: Some(256),
-                close_when_idle: Some(false),
-                close_on_terminal: Some(true),
-            },
-        )
-        .await?;
-        Ok(subscription.stream.into_inner())
+        client
+            .timeline(session_id, Some(response.turn_id), None)
+            .await
     }
 
     async fn reconnect_active_turn_stream(
@@ -612,33 +625,26 @@ impl<C: SdkRequestSource> GatewayClient for C {
         since_event_id: Option<String>,
     ) -> TalosResult<mpsc::Receiver<TimelineEvent>> {
         let mut client = self.request().await;
-        let active_turn = SdkGatewayClient::get_active_turn(
-            client.client(),
-            SessionActiveTurnRequest {
+        let active_turn = client
+            .client()
+            .get_active_turn(SessionActiveTurnRequest {
                 session_id: session_id.to_string(),
-            },
-        )
-        .await?
-        .active_turn;
+            })
+            .await?
+            .active_turn;
         let Some(active_turn) = active_turn else {
             return Err(TalosError::new(
                 talos_error::ErrorCode::Conflict,
                 "No active turn stream is available for this session.".to_string(),
             ));
         };
-        let subscription = SdkGatewayClient::open_timeline_stream(
-            client.client(),
-            SubscribeTimelineRequest {
-                session_id: session_id.to_string(),
-                turn_id: Some(active_turn.active_turn.identity.turn_id),
+        client
+            .timeline(
+                session_id.into(),
+                Some(active_turn.active_turn.identity.turn_id),
                 since_event_id,
-                replay_limit: Some(256),
-                close_when_idle: Some(false),
-                close_on_terminal: Some(true),
-            },
-        )
-        .await?;
-        Ok(subscription.stream.into_inner())
+            )
+            .await
     }
 
     async fn subscribe_session_timeline(
@@ -646,20 +652,10 @@ impl<C: SdkRequestSource> GatewayClient for C {
         session_id: &str,
         since_event_id: Option<String>,
     ) -> TalosResult<mpsc::Receiver<TimelineEvent>> {
-        let mut client = self.request().await;
-        let subscription = SdkGatewayClient::open_timeline_stream(
-            client.client(),
-            SubscribeTimelineRequest {
-                session_id: session_id.to_string(),
-                turn_id: None,
-                since_event_id,
-                replay_limit: Some(256),
-                close_when_idle: Some(false),
-                close_on_terminal: Some(false),
-            },
-        )
-        .await?;
-        Ok(subscription.stream.into_inner())
+        self.request()
+            .await
+            .timeline(session_id.into(), None, since_event_id)
+            .await
     }
 
     async fn recover_timeline(

@@ -273,6 +273,20 @@ impl ToolOutputPayload {
         }
     }
 
+    pub fn success_json_with_content_items<T: Serialize>(
+        value: &T,
+        context: &str,
+        content_items: Vec<TalosContentItem>,
+    ) -> TalosResult<Self> {
+        let structured = serde_json::to_value(value).map_err(|err| {
+            TalosError::new(
+                talos_error::ErrorCode::ToolExecutionFailed,
+                format!("{context}: {err}"),
+            )
+        })?;
+        Ok(Self::success_with_content_items(structured, content_items))
+    }
+
     pub fn failure_with_content_items(value: Value, content_items: Vec<TalosContentItem>) -> Self {
         Self::Function {
             content: value.to_string(),
@@ -444,21 +458,17 @@ impl ToolOutputPayload {
                         policy: None,
                     }
                 } else {
-                    let error = if let Some(structured) = structured_content.as_ref() {
-                        structured_error_from_value(structured).unwrap_or_else(|| {
-                            ToolResultError::from_message(if content.trim().is_empty() {
-                                "tool execution failed"
-                            } else {
-                                content
-                            })
-                        })
-                    } else {
+                    let fallback = || {
                         ToolResultError::from_message(if content.trim().is_empty() {
                             "tool execution failed"
                         } else {
                             content
                         })
                     };
+                    let error = structured_content
+                        .as_ref()
+                        .and_then(structured_error_from_value)
+                        .unwrap_or_else(fallback);
                     ToolResultEnvelope {
                         status: status_for_error_kind(error.error_kind),
                         structured_content: structured_content.clone(),
@@ -480,25 +490,24 @@ impl ToolOutputPayload {
                 uri,
                 mime_type,
                 content,
-            } => ToolResultEnvelope {
-                status: ToolResultStatus::Success,
-                structured_content: Some(serde_json::json!({
+            } => {
+                let value = serde_json::json!({
                     "uri": uri,
                     "mime_type": mime_type,
                     "content": content,
-                })),
-                content_items: vec![TalosContentItem::Json {
-                    value: JsonContentValue::from(serde_json::json!({
-                        "uri": uri,
-                        "mime_type": mime_type,
-                        "content": content,
-                    })),
-                }],
-                compact_summary: Some(build_compact_summary(content, "returned resource")),
-                error: None,
-                pending: None,
-                policy: None,
-            },
+                });
+                ToolResultEnvelope {
+                    status: ToolResultStatus::Success,
+                    structured_content: Some(value.clone()),
+                    content_items: vec![TalosContentItem::Json {
+                        value: JsonContentValue::from(value),
+                    }],
+                    compact_summary: Some(build_compact_summary(content, "returned resource")),
+                    error: None,
+                    pending: None,
+                    policy: None,
+                }
+            }
             Self::Mcp {
                 content,
                 is_error,
@@ -694,166 +703,13 @@ impl ToolDispatchOutcome {
     }
 }
 
-fn extract_error_message(value: Option<&Value>) -> Option<String> {
-    value
-        .and_then(|payload| payload.get("error"))
-        .and_then(Value::as_str)
-        .map(str::to_string)
-}
-
-impl ToolResultError {
-    pub fn from_message(message: impl AsRef<str>) -> Self {
-        let error_kind = TalosToolErrorKind::RuntimeFailure;
-        Self {
-            message: message.as_ref().trim().to_string(),
-            error_kind,
-            retryable: is_retryable(error_kind),
-            suggested_action: suggested_action_for_error(error_kind).to_string(),
-            gate_source: None,
-        }
-    }
-
-    pub fn next_turn_payload(&self) -> NextTurnFailurePayload {
-        NextTurnFailurePayload {
-            error_kind: self.error_kind,
-            retryable: self.retryable,
-            suggested_action: self.suggested_action.clone(),
-            strategy: strategy_for_error(self.error_kind).to_string(),
-            gate_source: self.gate_source.clone(),
-        }
-    }
-}
-
-impl ToolResultEnvelope {
-    pub fn semantic_events(&self) -> Vec<&'static str> {
-        match self.status {
-            ToolResultStatus::Pending => vec!["tool_use_progress"],
-            ToolResultStatus::Success => vec!["tool_use_summary", "tool_use_complete"],
-            ToolResultStatus::Rejected => vec!["tool_use_rejected", "tool_use_complete"],
-            ToolResultStatus::Failure => vec!["tool_use_error", "tool_use_complete"],
-        }
-    }
-
-    pub fn next_turn_failure_payload(&self) -> Option<NextTurnFailurePayload> {
-        self.error.as_ref().map(|error| error.next_turn_payload())
-    }
-}
-
-pub(crate) fn structured_error_from_value(value: &Value) -> Option<ToolResultError> {
-    let message = value
-        .get("error")
-        .or_else(|| value.get("message"))?
-        .as_str()?
-        .to_string();
-    let error_kind = value
-        .get("error_kind")
-        .and_then(|kind| serde_json::from_value::<TalosToolErrorKind>(kind.clone()).ok())
-        .unwrap_or(TalosToolErrorKind::RuntimeFailure);
-    let retryable = value
-        .get("retryable")
-        .and_then(Value::as_bool)
-        .unwrap_or_else(|| is_retryable(error_kind));
-    let suggested_action = value
-        .get("suggested_action")
-        .and_then(Value::as_str)
-        .unwrap_or_else(|| suggested_action_for_error(error_kind))
-        .to_string();
-    let gate_source = value
-        .get("gate_source")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    Some(ToolResultError {
-        message,
-        error_kind,
-        retryable,
-        suggested_action,
-        gate_source,
-    })
-}
-
-fn is_retryable(kind: TalosToolErrorKind) -> bool {
-    matches!(
-        kind,
-        TalosToolErrorKind::ValidationFailure
-            | TalosToolErrorKind::RuntimeFailure
-            | TalosToolErrorKind::StaleWriteFailure
-    )
-}
-
-fn status_for_error_kind(kind: TalosToolErrorKind) -> ToolResultStatus {
-    match kind {
-        TalosToolErrorKind::PermissionRejection
-        | TalosToolErrorKind::GovernanceRejection
-        | TalosToolErrorKind::DeferredToolUnavailable => ToolResultStatus::Rejected,
-        TalosToolErrorKind::ValidationFailure
-        | TalosToolErrorKind::StaleWriteFailure
-        | TalosToolErrorKind::RuntimeFailure => ToolResultStatus::Failure,
-    }
-}
-
-fn suggested_action_for_error(kind: TalosToolErrorKind) -> &'static str {
-    match kind {
-        TalosToolErrorKind::ValidationFailure => "fix the arguments and retry",
-        TalosToolErrorKind::PermissionRejection | TalosToolErrorKind::GovernanceRejection => {
-            "choose a less privileged tool or adjust the configured tool policy"
-        }
-        TalosToolErrorKind::StaleWriteFailure => "re-read the target file before retrying",
-        TalosToolErrorKind::DeferredToolUnavailable => {
-            "use ToolSearch or start a new turn to activate the deferred tool"
-        }
-        TalosToolErrorKind::RuntimeFailure => "narrow scope, retry, or choose a different tool",
-    }
-}
-
-fn strategy_for_error(kind: TalosToolErrorKind) -> &'static str {
-    match kind {
-        TalosToolErrorKind::ValidationFailure => "retry",
-        TalosToolErrorKind::PermissionRejection | TalosToolErrorKind::GovernanceRejection => {
-            "reject"
-        }
-        TalosToolErrorKind::StaleWriteFailure => "retry",
-        TalosToolErrorKind::DeferredToolUnavailable => "replan",
-        TalosToolErrorKind::RuntimeFailure => "retry",
-    }
-}
-
-fn canonical_success_content(content: &str, structured_content: Option<&Value>) -> Value {
-    structured_content
-        .cloned()
-        .unwrap_or_else(|| json!({ "result": content }))
-}
-
-fn build_compact_summary(content: &str, fallback: &str) -> String {
-    let compact = content.split_whitespace().collect::<Vec<_>>().join(" ");
-    if compact.is_empty() {
-        return fallback.to_string();
-    }
-    let mut chars = compact.chars();
-    let preview = chars.by_ref().take(120).collect::<String>();
-    if chars.next().is_some() {
-        format!("{preview}...")
-    } else {
-        preview
-    }
-}
-
-fn build_content_items_summary(
-    content_items: &[TalosContentItem],
-    content: &str,
-    fallback: &str,
-) -> String {
-    let rendered = content_items
-        .iter()
-        .map(TalosContentItem::display_text)
-        .filter(|item| !item.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join("\n");
-    if rendered.trim().is_empty() {
-        build_compact_summary(content, fallback)
-    } else {
-        build_compact_summary(&rendered, fallback)
-    }
-}
+#[path = "output_helpers.rs"]
+mod helpers;
+pub(crate) use helpers::structured_error_from_value;
+use helpers::{
+    build_compact_summary, build_content_items_summary, canonical_success_content,
+    extract_error_message, status_for_error_kind,
+};
 
 #[cfg(test)]
 #[path = "output_tests.rs"]

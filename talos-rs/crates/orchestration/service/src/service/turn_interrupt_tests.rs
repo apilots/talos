@@ -3,19 +3,14 @@ use super::*;
 #[tokio::test]
 async fn interrupt_turn_without_matching_active_turn_returns_not_found() {
     let (service, _store) = test_application_with_coordinator(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::ExecutionFailed,
-        }),
+        TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )
     .await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
-            &actor,
-            create_session_params("session-interrupt-idempotent", request_source(), None),
-        )
+        .create_http_session(&actor, "session-interrupt-idempotent")
         .await
         .expect("session should be created");
 
@@ -38,9 +33,7 @@ async fn interrupt_turn_without_matching_active_turn_returns_not_found() {
 #[tokio::test]
 async fn interrupt_turn_unknown_session_returns_not_found() {
     let (service, _store) = test_application_with_coordinator(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::ExecutionFailed,
-        }),
+        TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
         Arc::new(TestAgentCoordinator {}),
         configured_test_config(),
     )

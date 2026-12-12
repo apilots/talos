@@ -1,7 +1,7 @@
 //! HTTP adapts the common preview API; resource origins carry only a scoped lease.
 use super::{
     access::shared_actor,
-    errors::{api_success, ApiError, JsonResponse},
+    errors::{api_success, ApiError},
     state::HttpApiState,
 };
 use axum::body::Body;
@@ -38,31 +38,9 @@ pub(super) async fn prepare(
     Ok(response)
 }
 
-pub(super) async fn read(
-    State(state): State<Arc<HttpApiState>>,
-    Extension(identity): Extension<RequestIdentity>,
-    Json(request): Json<FilePreviewReadRequest>,
-) -> Result<JsonResponse<FilePreviewContent>, ApiError> {
-    Ok(api_success(
-        state
-            .gateway
-            .read_file_preview(&shared_actor(&identity), request)
-            .await
-            .map_err(ApiError::from_talos_error)?,
-    ))
-}
-pub(super) async fn close(
-    State(state): State<Arc<HttpApiState>>,
-    Extension(identity): Extension<RequestIdentity>,
-    Json(request): Json<FilePreviewCloseRequest>,
-) -> Result<JsonResponse<FilePreviewCloseResponse>, ApiError> {
-    Ok(api_success(
-        state
-            .gateway
-            .close_file_preview(&shared_actor(&identity), request)
-            .await
-            .map_err(ApiError::from_talos_error)?,
-    ))
+gateway_http_handlers! {
+    json pub(super) read => read_file_preview;
+    json pub(super) close => close_file_preview;
 }
 
 pub(super) async fn resource_delivery(

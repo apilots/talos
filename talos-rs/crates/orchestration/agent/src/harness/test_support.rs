@@ -11,10 +11,14 @@ use tokio::sync::Notify;
 
 use super::{AgentResult, TalosError};
 use crate::{
-    AgentCapabilities, AgentContext, AgentOperationControl, AgentProvider, AgentRunParams,
-    AgentSession, AgentSessionContext, SessionCompactionParams, SessionCompactionResult,
-    SessionTurnParams, SessionTurnResult,
+    AgentCapabilities, AgentContext, AgentOperationControl, AgentProvider, AgentSession,
+    AgentSessionContext, SessionCompactionParams, SessionCompactionResult, SessionTurnParams,
+    SessionTurnResult,
 };
+
+#[path = "test_support/turn.rs"]
+mod turn;
+pub(super) use turn::*;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum FakeMode {
@@ -384,17 +388,6 @@ impl AgentSession for FakeSession {
     }
 }
 
-pub(super) fn run_params(identity: AgentTurnRef, message_id: &str) -> AgentRunParams {
-    AgentRunParams {
-        subagent_limit: None,
-        command: None,
-        automation_origin: None,
-        context: context(identity.clone()),
-        input: user_message(&identity, message_id),
-        intent: agent_protocol::AgentRunIntent::Start,
-    }
-}
-
 pub(super) const TEST_AGENT_ID: &str = "agent-1";
 
 pub(super) fn user_message(
@@ -429,17 +422,9 @@ pub(super) fn context(identity: AgentTurnRef) -> AgentContext {
         model: ModelInfo::from_provider_model(
             "test".to_string(),
             ProviderModelConfig {
-                reasoning_replay: Default::default(),
-                reasoning_efforts: None,
-                request_parameters: Default::default(),
-                id: "model".to_string(),
                 name: "Model".to_string(),
                 context_window: 32_768,
-                reasoning: false,
-                reasoning_effort: Default::default(),
-                speed: Default::default(),
-                input: Vec::new(),
-                cost: Default::default(),
+                ..ProviderModelConfig::new("model")
             },
         ),
         model_selection: ModelSelection::without_reasoning(ModelRef {
@@ -495,31 +480,10 @@ pub(super) async fn execution_store() -> (
     (directory, store)
 }
 
-pub(super) fn response_params(
-    identity: AgentTurnRef,
-    message_id: &str,
-    action_id: &str,
-) -> AgentRunParams {
-    let mut params = run_params(identity, message_id);
-    params.intent = agent_protocol::AgentRunIntent::RespondUserAction;
-    params
-        .input
-        .blocks
-        .push(talos_agent_api::AgentMessageBlock {
-            block_id: format!("{message_id}-response"),
-            status: talos_agent_api::AgentMessageBlockStatus::Completed,
-            started_at: 1,
-            completed_at: Some(1),
-            content: AgentMessageBlockContent::UserContent(
-                talos_agent_api::AgentUserContent::UserActionResponse {
-                    action_id: action_id.into(),
-                    response: talos_types::UserActionResponse::Question(
-                        talos_types::QuestionAnswer::FreeForm {
-                            text: "Continue".into(),
-                        },
-                    ),
-                },
-            ),
-        });
-    params
+pub(super) async fn harness_fixture(
+    provider: FakeProvider,
+) -> (tempfile::TempDir, super::Harness<FakeProvider>) {
+    let (directory, journal) = execution_store().await;
+    let harness = super::Harness::new(TEST_AGENT_ID.to_string(), provider, journal);
+    (directory, harness)
 }

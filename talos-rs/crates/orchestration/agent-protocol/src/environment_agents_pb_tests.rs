@@ -1,4 +1,6 @@
 use super::*;
+use crate::{AgentDefinitionListResult, AgentDefinitionObservation};
+use talos_types::{AgentDefinitionInfo, AgentProviderKind};
 #[test]
 fn complete_definition_round_trip_preserves_setup_and_revision() {
     let definition = AgentDefinitionInfo {
@@ -12,8 +14,7 @@ fn complete_definition_round_trip_preserves_setup_and_revision() {
         system: false,
     };
     assert_eq!(
-        decode_agent_definition_info(encode_agent_definition_info(definition.clone()).unwrap())
-            .unwrap(),
+        decode_agent_definition_info(definition_info_pb(definition.clone())).unwrap(),
         definition
     );
 }
@@ -31,16 +32,17 @@ fn definition_list_round_trip_preserves_only_observation_fields() {
         }],
     };
     assert_eq!(
-        decode_list_agent_definitions_result(
-            encode_list_agent_definitions_result(result.clone()).unwrap()
-        )
-        .unwrap(),
+        gen::decode_agent_definitions(gen::encode_agent_definitions_infallible(result.clone()))
+            .unwrap(),
         result
     );
 }
 #[test]
 fn unknown_provider_is_rejected_at_the_transport_boundary() {
-    assert!(decode_agent_provider(99)
-        .unwrap_err()
-        .is_code(talos_error::ErrorCode::InvalidRequest));
+    assert!(decode_agent_definition_info(pb::AgentDefinitionInfo {
+        provider_kind: 99,
+        ..Default::default()
+    })
+    .unwrap_err()
+    .is_code(talos_error::ErrorCode::InvalidRequest));
 }

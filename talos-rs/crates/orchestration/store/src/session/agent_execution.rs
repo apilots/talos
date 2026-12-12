@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use talos_agent_api::{ActiveTurnState, AgentEventPayload, AgentTurnRef};
+use talos_agent_api::{ActiveTurnState, AgentEvent, AgentTurnRef, TimelineEventPayload};
 use talos_error::{TalosError, TalosResult};
 pub use talos_types::IdempotentCommand;
 use talos_types::TurnCommandStatus;
@@ -14,21 +14,23 @@ mod supplement;
 
 /// Store metadata for either execution or product facts; Service owns wire IDs.
 #[derive(Debug, Clone, PartialEq)]
-pub struct TimelineEventRecord {
+pub struct TimelineEventRecord<E = TimelineEventPayload> {
     pub event_seq: i64,
     pub persisted_at: i64,
-    pub event: talos_agent_api::TimelineEventPayload,
+    pub event: E,
 }
 
-/// Private normalized persistence record for one canonical Agent event.
-#[derive(Debug, Clone, PartialEq)]
-pub struct AgentEventRecord {
-    pub event_seq: i64,
-    pub identity: AgentTurnRef,
-    pub sequence: u64,
-    pub occurred_at: i64,
-    pub persisted_at: i64,
-    pub payload: AgentEventPayload,
+/// Agent-only reads never include product notices.
+pub type AgentEventRecord = TimelineEventRecord<AgentEvent>;
+
+impl From<AgentEventRecord> for TimelineEventRecord {
+    fn from(record: AgentEventRecord) -> Self {
+        Self {
+            event_seq: record.event_seq,
+            persisted_at: record.persisted_at,
+            event: TimelineEventPayload::Agent(record.event),
+        }
+    }
 }
 
 /// Private nonterminal index for one logical Agent Turn.
@@ -349,7 +351,12 @@ pub trait AgentExecutionStore: Send + Sync {
     async fn get_latest_agent_terminal_event(
         &self,
         session_id: &str,
-    ) -> TalosResult<Option<AgentEventRecord>>;
+    ) -> TalosResult<Option<AgentEventRecord>> {
+        Ok(self
+            .list_latest_agent_terminal_events(session_id, None, 1)
+            .await?
+            .pop())
+    }
 
     /// Read the newest terminal facts before one optional Store-global sequence.
     ///

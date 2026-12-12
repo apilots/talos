@@ -50,15 +50,9 @@ pub(super) async fn available(runtime: &crate::TalosApplicationRuntime, server: 
 
 pub(super) fn save(config: &Config) {
     fs::create_dir_all(config.talos_paths().conf_dir).unwrap();
-    let mut document = serde_json::to_value(config).unwrap();
-    document["logging"].as_object_mut().unwrap().remove("file");
-    document["storage"]
-        .as_object_mut()
-        .unwrap()
-        .remove("connection_string");
-    fs::write(
+    std::fs::write(
         config.source_path(),
-        serde_json::to_vec_pretty(&document).unwrap(),
+        serde_json::to_vec_pretty(&crate::tests::fixture_config_json(config)).unwrap(),
     )
     .unwrap();
 }

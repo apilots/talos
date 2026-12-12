@@ -1,6 +1,5 @@
 use super::*;
-use crate::{Attachment, AttachmentKind};
-use bytes::Bytes;
+use crate::protocols::test_fixtures::attachment_request;
 
 #[tokio::test]
 async fn messages_stream_error_has_safe_request_diagnostics() {
@@ -37,31 +36,8 @@ async fn messages_stream_error_has_safe_request_diagnostics() {
 
 #[test]
 fn request_encodes_ordered_text_image_and_document_blocks() {
-    let message = ChatMessage::user_with_attachments(
-        "inspect",
-        vec![
-            Attachment {
-                file_id: Some("local-observation-id".into()),
-                kind: AttachmentKind::Image,
-                filename: "pixel.png".to_string(),
-                media_type: "image/png".to_string(),
-                bytes: Bytes::from_static(&[1, 2, 3]),
-            },
-            Attachment {
-                file_id: Some("local-observation-id".into()),
-                kind: AttachmentKind::File,
-                filename: "note.pdf".to_string(),
-                media_type: "application/pdf".to_string(),
-                bytes: Bytes::from_static(&[4, 5, 6]),
-            },
-        ],
-    )
-    .expect("attachments should be valid");
     let encoded = request(
-        ChatRequest::builder()
-            .model("claude-test")
-            .messages(vec![message])
-            .build(),
+        attachment_request("claude-test"),
         None,
         MessagesRequestOptions::default(),
     )

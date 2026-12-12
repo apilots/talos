@@ -395,7 +395,7 @@ mod affinity_tests {
         CreateNodeParams, DatabaseAgentNodeStore, HeartbeatNodeParams, LeaseCheck,
         RegisterNodeParams,
     };
-    use talos_store::session::{DatabaseSessionStore, MockSessionStore};
+    use talos_store::session::DatabaseSessionStore;
 
     use super::*;
     use crate::test_support::{harness_factory, TestHarness};
@@ -452,13 +452,31 @@ mod affinity_tests {
             .await
             .unwrap();
         let store = Arc::new(DatabaseSessionStore::new(storage).await.unwrap());
-        let mut record = MockSessionStore::new()
-            .get_session_record("session-1")
-            .await
-            .unwrap()
-            .unwrap();
-        record.user_id = "user-1".into();
-        record.execution_node_id = "z-laptop".into();
+        let record = talos_store::session::SessionRecord {
+            session_kind: talos_types::SessionKind::Standard,
+            id: "session-1".into(),
+            agent_id: "default".into(),
+            execution_node_id: "z-laptop".into(),
+            tree_identity: talos_store::session::SessionTreeIdentity::Primary,
+            title: talos_types::DEFAULT_SESSION_TITLE.into(),
+            user_id: "user-1".into(),
+            source_type: talos_types::talos::SessionSourceType::System,
+            source_provider: talos_types::talos::SessionSourceProvider::System,
+            channel_id: Some("default".into()),
+            thread_id: None,
+            environment: None,
+            created_at: 0,
+            last_activity: 0,
+            message_count: 0,
+            latest_turn_seq: 0,
+            memory_processed_until_event_seq: 0,
+            usage: Default::default(),
+            conf: Default::default(),
+            workspace_id: "default".into(),
+            project_id: None,
+            current_directory: None,
+            pinned: false,
+        };
         store.insert_session_record(&record).await.unwrap();
 
         let coordinator = CoordinatorImpl::new(

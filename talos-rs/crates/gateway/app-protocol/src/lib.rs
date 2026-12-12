@@ -1,12 +1,24 @@
 pub mod errors;
 pub mod events;
 pub mod jsonrpc;
+#[macro_use]
+pub mod manifest;
 pub mod notifications;
 pub mod relay;
 pub mod requests;
 pub mod schema;
 pub mod server_requests;
 pub mod version;
+
+#[doc(hidden)]
+pub mod __reexports {
+    pub use crate::requests::{
+        FileUploadParams, InitializeParams, InitializeResponse, ManagedWorkerParams,
+    };
+    pub use talos_agent_api;
+    pub use talos_auth;
+    pub use talos_types;
+}
 
 pub use errors::{AppServerErrorBody, AppServerErrorCode};
 pub use events::{EventSubscriptionId, TimelineEventNotification};

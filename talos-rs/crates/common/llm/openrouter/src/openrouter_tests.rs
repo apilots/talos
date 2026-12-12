@@ -1,48 +1,9 @@
 use super::*;
+use talos_llm_provider::test_support::{collect_model_events as collect_events, spawn_sse_server};
 use talos_llm_provider::{
-    Attachment, AttachmentKind, ChatMessage, FunctionCall, LlmProvider, ModelBlockStream,
-    ModelBlockStreamEvent, ReasoningBlock, ReasoningContinuation, ReasoningEffort,
-    ReasoningTextBlock,
+    Attachment, AttachmentKind, ChatMessage, FunctionCall, LlmProvider, ModelBlockStreamEvent,
+    ReasoningBlock, ReasoningContinuation, ReasoningEffort, ReasoningTextBlock,
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
-
-async fn spawn_sse_server(body: String) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("test server should bind");
-    let address = listener
-        .local_addr()
-        .expect("test server address should exist");
-    tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.expect("request should arrive");
-        let mut buffer = vec![0; 4096];
-        let read = socket.read(&mut buffer).await.expect("request should read");
-        assert!(read > 0, "request should not be empty");
-        let response = format!(
-            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        socket
-            .write_all(response.as_bytes())
-            .await
-            .expect("response should write");
-    });
-    format!("http://{address}")
-}
-
-async fn collect_events(mut stream: ModelBlockStream) -> Vec<ModelBlockStreamEvent> {
-    let mut events = Vec::new();
-    while let Some(event) = stream.next().await {
-        let event = event.expect("stream event should succeed");
-        let done = matches!(event, ModelBlockStreamEvent::Done { .. });
-        events.push(event);
-        if done {
-            break;
-        }
-    }
-    events
-}
 
 fn reasoning_request(effort: ReasoningEffort) -> ChatRequest {
     ChatRequest::builder()

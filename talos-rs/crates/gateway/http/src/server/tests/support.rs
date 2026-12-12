@@ -1,7 +1,6 @@
 use super::*;
 use opendal::{services::Memory, Operator};
 use std::collections::BTreeMap;
-use std::path::Path;
 use talos_agent::AgentEventPipeline;
 use talos_agent_api::{
     AgentAssistantText, AgentAssistantTextPhase, AgentEventPayload as CanonicalAgentEventPayload,
@@ -10,14 +9,114 @@ use talos_agent_api::{
     AgentToolCall, AgentToolCallArguments, AgentToolCallArgumentsDelta, AgentToolProgress,
     AgentTurnRef, AgentTurnStarted,
 };
+use talos_app_protocol::requests::ClientRequestParams;
+use talos_app_server::{AppServerApplication, TalosApplicationAdapter};
 use talos_service::FileService;
 use talos_store::file::DatabaseFileStore;
-use talos_store::migration::run_migrations;
 use talos_store::project::ProjectStore;
 use talos_store::session::{
     DatabaseSessionStore, SessionRecord, SessionStore, SessionTreeIdentity,
 };
 use talos_types::talos::{SessionSourceProvider, SessionSourceType, TalosToolProgressKind};
+
+pub(super) fn test_router(state: Arc<HttpApiState>) -> Router {
+    HttpServer::product_routes()
+        .layer(axum::Extension(test_auth()))
+        .with_state(state)
+}
+
+pub(super) fn auth_router(state: Arc<HttpApiState>) -> Router {
+    HttpServer::product_routes()
+        .with_state(state.clone())
+        .layer(middleware::from_fn_with_state(state, auth_middleware))
+}
+
+pub(super) async fn response_success_json<T: serde::de::DeserializeOwned>(
+    response: axum::response::Response,
+) -> T {
+    expect_success(response_json(response).await)
+}
+
+pub(crate) async fn get_response(router: Router, path: &str) -> axum::response::Response {
+    let request = Request::builder()
+        .uri(path)
+        .body(Body::empty())
+        .expect("request should build");
+    router
+        .oneshot(request)
+        .await
+        .expect("request should succeed")
+}
+
+pub(crate) async fn post_json(
+    router: Router,
+    path: &str,
+    body: impl Into<Body>,
+    idempotency_key: Option<&str>,
+) -> axum::response::Response {
+    let mut request = Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("content-type", "application/json");
+    if let Some(key) = idempotency_key {
+        request = request.header("idempotency-key", key);
+    }
+    router
+        .oneshot(request.body(body.into()).expect("request should build"))
+        .await
+        .unwrap_or_else(|error| panic!("POST {path} failed: {error}"))
+}
+
+pub(crate) async fn response_json<T: serde::de::DeserializeOwned>(
+    response: axum::response::Response,
+) -> T {
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("response body should be readable");
+    serde_json::from_slice(&bytes).expect("response body should be valid JSON")
+}
+
+pub(super) async fn rpc_body(
+    state: &HttpApiState,
+    actor: &talos_service::Actor,
+    params: ClientRequestParams,
+) -> Value {
+    let method = params.method();
+    TalosApplicationAdapter::new(state.app.clone(), 32)
+        .dispatch(actor, rpc_request(params))
+        .await
+        .unwrap_or_else(|error| panic!("{method:?} failed through App Server: {error:?}"))
+        .body
+}
+
+// Reads use a single immutable state. Compare the entire serialized payload before decoding it.
+pub(super) async fn shared_get<T: serde::de::DeserializeOwned>(
+    state: &Arc<HttpApiState>,
+    path: &str,
+    params: ClientRequestParams,
+) -> T {
+    let response = get_response(test_router(state.clone()), path).await;
+    assert_eq!(response.status(), StatusCode::OK, "GET {path}");
+    let http: Value = response_success_json(response).await;
+    let rpc = rpc_body(
+        state,
+        &talos_service::Actor::regular("static-token"),
+        params,
+    )
+    .await;
+    assert_eq!(http, rpc, "HTTP and App Server disagree for {path}");
+    serde_json::from_value(http).unwrap()
+}
+
+fn rpc_request(
+    params: talos_app_protocol::requests::ClientRequestParams,
+) -> talos_app_protocol::requests::ClientRequest {
+    talos_app_protocol::requests::ClientRequest {
+        computer_id: None,
+        method: params.method(),
+        params,
+    }
+}
 
 pub(crate) fn test_config_reload_hook(
     config: talos_types::TalosConfig,
@@ -48,13 +147,7 @@ pub(crate) async fn test_file_service(
     projects: std::sync::Arc<dyn ProjectStore>,
     config: talos_config::FileStorageConfig,
 ) -> std::sync::Arc<FileService> {
-    let storage = talos_storage::SqliteStorage::new_with_max_connections(":memory:", 1)
-        .await
-        .unwrap();
-    let pool = storage.pool().clone();
-    let migration_dir =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite");
-    run_migrations(&pool, &migration_dir).await.unwrap();
+    let storage = talos_store::in_memory_storage().await.unwrap();
     let operator = Operator::new(Memory::default()).unwrap().finish();
     std::sync::Arc::new(
         FileService::new(
@@ -72,14 +165,15 @@ pub(crate) async fn test_agent_execution_store() -> Arc<DatabaseSessionStore> {
     test_database_stores().await.0
 }
 
-pub(crate) async fn test_database_stores(
-) -> (Arc<DatabaseSessionStore>, talos_service::AgentNodeService) {
-    let storage = Arc::new(talos_storage::SqliteStorage::new(":memory:").await.unwrap());
-    let migration_dir =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite");
-    run_migrations(storage.pool(), &migration_dir)
+pub(crate) async fn test_database_stores() -> (
+    Arc<DatabaseSessionStore>,
+    talos_service::AgentNodeService,
+    Arc<DatabaseProfileStore>,
+) {
+    let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
+    let profile_store = Arc::new(DatabaseProfileStore::new(&storage));
     let nodes = talos_service::AgentNodeService::new(Arc::new(
         talos_store::node::DatabaseAgentNodeStore::new(&storage),
     ));
@@ -87,12 +181,16 @@ pub(crate) async fn test_database_stores(
     (
         Arc::new(DatabaseSessionStore::new(storage).await.unwrap()),
         nodes,
+        profile_store,
     )
 }
 
-pub(crate) async fn test_session_store(
-) -> (Arc<DatabaseSessionStore>, talos_service::AgentNodeService) {
-    let (store, nodes) = test_database_stores().await;
+pub(crate) async fn test_session_store() -> (
+    Arc<DatabaseSessionStore>,
+    talos_service::AgentNodeService,
+    Arc<DatabaseProfileStore>,
+) {
+    let (store, nodes, profile_store) = test_database_stores().await;
     store
         .insert_session_record(&SessionRecord {
             session_kind: talos_types::SessionKind::Standard,
@@ -137,7 +235,7 @@ pub(crate) async fn test_session_store(
         })
         .await
         .unwrap();
-    (store, nodes)
+    (store, nodes, profile_store)
 }
 
 pub(crate) struct WorkerFixture {

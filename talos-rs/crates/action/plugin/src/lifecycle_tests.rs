@@ -1,15 +1,15 @@
+use crate::test_support::local_source;
 use crate::{
     test_support::{manager_with_state, write_skill},
     PluginManager, PluginStateStore,
 };
 use talos_config::SkillsRuntimeConfig;
 use talos_types::{
-    MarketplaceSourceId, MarketplaceSourceInput, PluginDisableRequest, PluginEnableRequest,
-    PluginId, PluginInstallConflictPolicy, PluginInstallRequest, PluginInstallResponse,
-    PluginInstallTarget, PluginKind, PluginListRequest, PluginListStatusFilter,
-    PluginSearchRefreshPolicy, PluginSearchRequest, PluginSearchStatusFilter,
-    PluginSourceAddRequest, PluginStatus, PluginUninstallRequest, PluginUpdateConflictPolicy,
-    PluginUpdateRequest,
+    MarketplaceSourceId, PluginDisableRequest, PluginEnableRequest, PluginId,
+    PluginInstallConflictPolicy, PluginInstallRequest, PluginInstallResponse, PluginInstallTarget,
+    PluginKind, PluginListRequest, PluginListStatusFilter, PluginSearchRefreshPolicy,
+    PluginSearchRequest, PluginSearchStatusFilter, PluginStatus, PluginUninstallRequest,
+    PluginUpdateConflictPolicy, PluginUpdateRequest,
 };
 
 struct PluginFixture {
@@ -28,14 +28,7 @@ impl PluginFixture {
         let state = PluginStateStore::new(temp.path().join("state"));
         let manager = manager_with_state(state.clone());
         let added = manager
-            .add_source(PluginSourceAddRequest {
-                node_id: None,
-                source: MarketplaceSourceInput::LocalFolder {
-                    path: repo,
-                    sparse_paths: vec!["skills".to_string()],
-                },
-                refresh: true,
-            })
+            .add_source(local_source(repo, &["skills"], true))
             .expect("source should add and refresh");
         Self {
             skills,
@@ -238,14 +231,7 @@ fn installs_mcp_plugin_and_controls_runtime_capabilities() {
     let state = PluginStateStore::new(temp.path().join("state"));
     let manager = manager_with_state(state);
     let added = manager
-        .add_source(PluginSourceAddRequest {
-            node_id: None,
-            source: MarketplaceSourceInput::LocalFolder {
-                path: repo,
-                sparse_paths: vec!["mcp".to_string()],
-            },
-            refresh: true,
-        })
+        .add_source(local_source(repo, &["mcp"], true))
         .expect("MCP source should add");
     let plugin = added.plugins[0].clone();
 
@@ -507,14 +493,7 @@ Second version.
         );
         let manager = manager_with_state(PluginStateStore::new(temp.path().join("state")));
         let added = manager
-            .add_source(PluginSourceAddRequest {
-                node_id: None,
-                source: MarketplaceSourceInput::LocalFolder {
-                    path: repo,
-                    sparse_paths: vec!["skills".to_string()],
-                },
-                refresh: true,
-            })
+            .add_source(local_source(repo, &["skills"], true))
             .expect("source should add");
         assert_eq!(added.plugins.len(), 2);
         let first = added

@@ -177,7 +177,7 @@ async fn profile_discard_failure_preserves_the_error_and_dispatches_queued_work(
         .await
         .unwrap()
         .into_iter()
-        .find(|receipt| receipt.event.identity == identity)
+        .find(|receipt| receipt.record.event.identity == identity)
         .expect("failed product effect must retain its receipt");
     assert_eq!(receipt.cursor, original_cursor);
     let discard_notices = |events: Vec<talos_agent_api::TimelineEvent>| {
@@ -301,13 +301,8 @@ async fn committed_failure_recovery_releases_execution_and_dispatches_the_queue(
             .unwrap();
         let terminal = events
             .iter()
-            .filter(|event| {
-                matches!(
-                    event.payload,
-                    CanonicalAgentEventPayload::TurnCompleted(_)
-                        | CanonicalAgentEventPayload::TurnFailed(_)
-                )
-            })
+            .map(|record| &record.event)
+            .filter(|event| event.payload.is_terminal())
             .collect::<Vec<_>>();
         assert!(
             matches!(terminal.as_slice(), [event] if matches!(&event.payload,
@@ -316,7 +311,7 @@ async fn committed_failure_recovery_releases_execution_and_dispatches_the_queue(
         );
         assert!(events
             .windows(2)
-            .all(|pair| pair[1].sequence == pair[0].sequence + 1));
+            .all(|pair| pair[1].event.sequence == pair[0].event.sequence + 1));
         assert_eq!(execution.stream_requests.lock().unwrap().len(), 2);
         drop(subscriber);
         drop(dispatch);
@@ -539,7 +534,7 @@ async fn explicit_automation_without_registration_keeps_completion_and_publishes
             .await
             .unwrap()
             .iter()
-            .all(|fact| fact.event.identity.turn_id != first.turn_id));
+            .all(|fact| fact.record.event.identity.turn_id != first.turn_id));
 
         let history = crate::SessionHistoryService::new(timeline.clone())
             .read("s1", None, None)

@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::json;
+use talos_error::ErrorCode;
 
 fn model(parameters: serde_json::Value) -> ProviderModelConfig {
     serde_json::from_value(json!({"id":"model","reasoning":true,"reasoning_effort":"high","request_parameters":parameters})).unwrap()

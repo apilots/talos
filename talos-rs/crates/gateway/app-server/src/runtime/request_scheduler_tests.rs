@@ -1,58 +1,37 @@
 use super::*;
 use std::time::Duration;
-use tokio::io::{ReadHalf, WriteHalf};
 use tokio::sync::Notify;
-use tokio::task::JoinHandle;
 
 struct DesktopConnection {
-    input: WriteHalf<tokio::io::DuplexStream>,
-    output: tokio::io::Lines<BufReader<ReadHalf<tokio::io::DuplexStream>>>,
-    runtime: JoinHandle<ProtocolResult<()>>,
+    rpc: TestConnection,
     host: Arc<crate::DesktopHostBridge>,
 }
 
 impl DesktopConnection {
     async fn new(app: Arc<MockApp>) -> Self {
-        let (client, server) = duplex(16 * 1024);
-        let (client_read, input) = split(client);
-        let (server_read, server_write) = split(server);
         let host = crate::DesktopHostBridge::new();
-        let runtime = tokio::spawn(run_jsonl(
-            server_read,
-            server_write,
+        let rpc = TestConnection::new(
+            16 * 1024,
             app,
             Arc::new(ExistingTokenValidator),
             AppServerConfig {
                 desktop_host: Some(host.clone()),
                 ..Default::default()
             },
-        ));
-        let mut connection = Self {
-            input,
-            output: BufReader::new(client_read).lines(),
-            runtime,
-            host,
-        };
+        );
+        let mut connection = Self { rpc, host };
         connection
-            .input
-            .write_all(initialize_request_for_kind("desktop").as_bytes())
-            .await
-            .unwrap();
+            .rpc
+            .send(&initialize_request_for_kind("desktop"))
+            .await;
         assert_eq!(connection.response().await["id"], 1);
-        connection
-            .input
-            .write_all(initialized_notification().as_bytes())
-            .await
-            .unwrap();
+        connection.rpc.send(&initialized_notification()).await;
         connection
     }
 
     async fn request(&mut self, id: u64, method: &str, params: serde_json::Value) {
         let line = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params});
-        self.input
-            .write_all(format!("{line}\n").as_bytes())
-            .await
-            .unwrap();
+        self.rpc.send(&format!("{line}\n")).await;
     }
 
     async fn open_viewer(&mut self, id: u64) {
@@ -77,14 +56,14 @@ impl DesktopConnection {
     }
 
     async fn response(&mut self) -> serde_json::Value {
-        tokio::time::timeout(Duration::from_secs(2), read_output_line(&mut self.output))
+        tokio::time::timeout(Duration::from_secs(2), self.rpc.response())
             .await
             .expect("expected App Server output before releasing the held request")
     }
 
     async fn finish(mut self) {
-        self.input.shutdown().await.unwrap();
-        tokio::time::timeout(Duration::from_secs(2), self.runtime)
+        self.rpc.input.shutdown().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), self.rpc.runtime)
             .await
             .expect("App Server shutdown")
             .unwrap()
@@ -104,28 +83,19 @@ async fn desktop_admission_and_conversation_commands_progress_independently() {
     let viewer_release = Arc::new(Notify::new());
     let turn_entered = Arc::new(Notify::new());
     let turn_release = Arc::new(Notify::new());
-    let (live_tx, _) = broadcast::channel(16);
     let app = Arc::new(MockApp {
         blocked_desktop: Some((viewer_entered.clone(), viewer_release.clone())),
         blocked_turn: Some((turn_entered.clone(), turn_release.clone())),
-        live_tx: Mutex::new(Some(live_tx)),
+        live_subscriptions: true,
         ..Default::default()
     });
     let mut client = DesktopConnection::new(app.clone()).await;
-    client
-        .input
-        .write_all(event_subscribe_request_with_id(9).as_bytes())
-        .await
-        .unwrap();
+    client.rpc.send(&event_subscribe_request_with_id(9)).await;
     assert_eq!(client.response().await["id"], 9);
 
     client.open_viewer(10).await;
     wait_for(&viewer_entered).await;
-    client
-        .input
-        .write_all(turn_start_request().as_bytes())
-        .await
-        .unwrap();
+    client.rpc.send(&turn_start_request()).await;
     wait_for(&turn_entered).await;
     client.interrupt(11).await;
     assert_eq!(result_data(&client.response().await), &json!({"ok":true}));
@@ -154,11 +124,7 @@ async fn desktop_admission_and_conversation_commands_progress_independently() {
     viewer_release.notify_one();
     assert_eq!(client.response().await["id"], 10);
 
-    client
-        .input
-        .write_all(turn_start_request().as_bytes())
-        .await
-        .unwrap();
+    client.rpc.send(&turn_start_request()).await;
     wait_for(&turn_entered).await;
     client.open_viewer(13).await;
     wait_for(&viewer_entered).await;
@@ -203,11 +169,7 @@ async fn saturated_general_requests_leave_control_and_host_replies_available() {
     let frame = client.response().await;
     assert_eq!(frame["method"], "client/desktop/frame");
     let ack = json!({"jsonrpc":"2.0","id":frame["id"],"result":{"kind":"done"}});
-    client
-        .input
-        .write_all(format!("{ack}\n").as_bytes())
-        .await
-        .unwrap();
+    client.rpc.send(&format!("{ack}\n")).await;
     media.await.unwrap().unwrap();
 
     release.notify_waiters();
@@ -231,13 +193,9 @@ async fn disconnect_cancels_a_turn_admitted_after_stdin_eof() {
         ..Default::default()
     });
     let mut client = DesktopConnection::new(app.clone()).await;
-    client
-        .input
-        .write_all(turn_start_request().as_bytes())
-        .await
-        .unwrap();
+    client.rpc.send(&turn_start_request()).await;
     wait_for(&entered).await;
-    client.input.shutdown().await.unwrap();
+    client.rpc.input.shutdown().await.unwrap();
     wait_for(&closed).await;
     release.notify_one();
     assert_eq!(client.response().await["id"], 2);

@@ -1,19 +1,21 @@
+pub use crate::generated_pb_codecs::{
+    decode_agent_command_identity as decode_command, decode_input_params, decode_interrupt_params,
+    decode_interrupt_result as decode_interrupt_outcome,
+    encode_agent_command_identity_infallible as encode_command, encode_input_params,
+    encode_interrupt_params_infallible as encode_interrupt_params,
+    encode_interrupt_result_infallible as encode_interrupt_outcome,
+};
+
 use agent_pb as pb;
-use talos_agent_api::AgentInterruptOutcome;
 use talos_config::Config;
 use talos_error::TalosResult;
 
-use super::context::{
-    decode_context, decode_metrics, decode_turn_ref, encode_context, encode_metrics,
-    encode_turn_ref,
-};
-use super::event::{decode_event, encode_event};
+use super::context::{decode_context, encode_context};
 use super::invalid;
-use super::message::{decode_message, encode_message};
+use super::{decode_event, encode_event};
+use super::{decode_message, encode_message};
 use crate::error_pb;
-use crate::{
-    AgentInputParams, AgentInterruptParams, AgentRunIntent, AgentRunParams, AgentRunSettlement,
-};
+use crate::{AgentInputParams, AgentInterruptParams, AgentRunParams};
 
 pub fn encode_run_params(value: AgentRunParams) -> TalosResult<pb::RunParams> {
     value.validate()?;
@@ -25,10 +27,7 @@ pub fn encode_run_params(value: AgentRunParams) -> TalosResult<pb::RunParams> {
             .map(crate::automation_pb::encode_origin),
         context: Some(encode_context(value.context)?),
         input: Some(encode_message(value.input)?),
-        intent: match value.intent {
-            AgentRunIntent::Start => pb::AgentRunIntent::Start,
-            AgentRunIntent::RespondUserAction => pb::AgentRunIntent::RespondUserAction,
-        } as i32,
+        intent: crate::generated_pb_codecs::encode_agent_run_intent(value.intent),
     })
 }
 
@@ -45,52 +44,24 @@ pub fn decode_run_params(value: pb::RunParams, config: &Config) -> TalosResult<A
             .transpose()?,
         context: decode_context(value.context, config)?,
         input: decode_message(value.input.ok_or_else(invalid)?)?,
-        intent: match pb::AgentRunIntent::try_from(value.intent).map_err(|_| invalid())? {
-            pb::AgentRunIntent::Start => AgentRunIntent::Start,
-            pb::AgentRunIntent::RespondUserAction => AgentRunIntent::RespondUserAction,
-            pb::AgentRunIntent::Unspecified => return Err(invalid()),
-        },
+        intent: crate::generated_pb_codecs::decode_agent_run_intent(value.intent, invalid)?,
     };
     value.validate()?;
     Ok(value)
 }
 
-pub fn encode_input_params(value: AgentInputParams) -> TalosResult<pb::InputParams> {
-    Ok(pb::InputParams {
-        command: value.command.map(encode_command),
-        agent_id: value.agent_id,
-        identity: Some(encode_turn_ref(value.identity)),
-        input: Some(encode_message(value.input)?),
-    })
-}
-
-pub fn decode_input_params(value: pb::InputParams) -> TalosResult<AgentInputParams> {
+pub(crate) fn validate_input_params(value: &AgentInputParams) -> TalosResult<()> {
     if value.agent_id.is_empty() {
         return Err(invalid());
     }
-    Ok(AgentInputParams {
-        command: value.command.map(decode_command).transpose()?,
-        agent_id: value.agent_id,
-        identity: decode_turn_ref(value.identity)?,
-        input: decode_message(value.input.ok_or_else(invalid)?)?,
-    })
+    Ok(())
 }
 
-pub fn encode_interrupt_params(value: AgentInterruptParams) -> pb::InterruptParams {
-    pb::InterruptParams {
-        agent_id: value.agent_id,
-        identity: Some(encode_turn_ref(value.identity)),
-    }
-}
-
-pub fn decode_interrupt_params(value: pb::InterruptParams) -> TalosResult<AgentInterruptParams> {
+pub(crate) fn validate_interrupt_params(value: &AgentInterruptParams) -> TalosResult<()> {
     if value.agent_id.is_empty() {
         return Err(invalid());
     }
-    Ok(AgentInterruptParams {
-        agent_id: value.agent_id,
-        identity: decode_turn_ref(value.identity)?,
-    })
+    Ok(())
 }
 
 pub fn encode_admission_events(
@@ -110,106 +81,29 @@ pub fn decode_admission_events(
     value.events.into_iter().map(decode_event).collect()
 }
 
-pub fn encode_settlement(value: AgentRunSettlement) -> TalosResult<pb::Settlement> {
-    Ok(pb::Settlement {
-        result: Some(match value {
-            AgentRunSettlement::WaitingForInput { event, metrics } => {
-                pb::settlement::Result::Waiting(pb::WaitingSettlement {
-                    event: Some(encode_event(event)?),
-                    metrics: Some(encode_metrics(metrics)),
-                })
-            }
-            AgentRunSettlement::Finished {
-                event,
-                metrics,
-                result,
-            } => pb::settlement::Result::Finished(pb::FinishedSettlement {
-                event: Some(encode_event(event)?),
-                metrics: Some(encode_metrics(metrics)),
-                result: Some(match result {
-                    Ok(()) => pb::finished_settlement::Result::Success(pb::Empty {}),
-                    Err(error) => {
-                        pb::finished_settlement::Result::Failure(error_pb::encode_failure(&error))
-                    }
-                }),
-            }),
-        }),
+pub use crate::generated_pb_codecs::{decode_settlement, encode_settlement};
+
+pub(crate) fn encode_business_result(value: TalosResult<()>) -> pb::finished_settlement::Result {
+    use pb::finished_settlement::Result;
+    match value {
+        Ok(()) => Result::Success(pb::Empty {}),
+        Err(error) => Result::Failure(error_pb::encode_failure(&error)),
+    }
+}
+
+pub(crate) fn decode_business_result(
+    value: pb::finished_settlement::Result,
+) -> TalosResult<TalosResult<()>> {
+    use pb::finished_settlement::Result;
+    Ok(match value {
+        Result::Success(_) => Ok(()),
+        Result::Failure(failure) => Err(error_pb::decode_failure(failure)?),
     })
 }
 
-pub fn decode_settlement(value: pb::Settlement) -> TalosResult<AgentRunSettlement> {
-    match value.result.ok_or_else(invalid)? {
-        pb::settlement::Result::Waiting(value) => Ok(AgentRunSettlement::WaitingForInput {
-            event: decode_event(value.event.ok_or_else(invalid)?)?,
-            metrics: decode_metrics(value.metrics)?,
-        }),
-        pb::settlement::Result::Finished(value) => {
-            let result = match value.result.ok_or_else(invalid)? {
-                pb::finished_settlement::Result::Success(_) => Ok(()),
-                pb::finished_settlement::Result::Failure(value) => {
-                    Err(error_pb::decode_failure(value)?)
-                }
-            };
-            Ok(AgentRunSettlement::Finished {
-                event: decode_event(value.event.ok_or_else(invalid)?)?,
-                metrics: decode_metrics(value.metrics)?,
-                result,
-            })
-        }
-    }
-}
-
-pub fn encode_interrupt_outcome(value: AgentInterruptOutcome) -> pb::InterruptResult {
-    pb::InterruptResult {
-        outcome: Some(match value {
-            AgentInterruptOutcome::Cancelled => {
-                pb::interrupt_result::Outcome::Cancelled(pb::Empty {})
-            }
-            AgentInterruptOutcome::Completed => {
-                pb::interrupt_result::Outcome::Completed(pb::Empty {})
-            }
-            AgentInterruptOutcome::CleanupUnconfirmed { task_count } => {
-                pb::interrupt_result::Outcome::UnconfirmedTaskCount(task_count)
-            }
-        }),
-    }
-}
-
-pub fn decode_interrupt_outcome(value: pb::InterruptResult) -> TalosResult<AgentInterruptOutcome> {
-    match value.outcome.ok_or_else(invalid)? {
-        pb::interrupt_result::Outcome::Cancelled(_) => Ok(AgentInterruptOutcome::Cancelled),
-        pb::interrupt_result::Outcome::Completed(_) => Ok(AgentInterruptOutcome::Completed),
-        pb::interrupt_result::Outcome::UnconfirmedTaskCount(task_count) => {
-            Ok(AgentInterruptOutcome::CleanupUnconfirmed { task_count })
-        }
-    }
-}
-
-pub fn encode_command(value: crate::AgentCommandIdentity) -> pb::AgentCommandIdentity {
-    pb::AgentCommandIdentity {
-        command: match value.command {
-            talos_types::IdempotentCommand::TurnSubmission => {
-                pb::AgentCommandKind::TurnSubmission as i32
-            }
-            talos_types::IdempotentCommand::TurnInput => pb::AgentCommandKind::TurnInput as i32,
-        },
-        idempotency_key: value.idempotency_key,
-        request_id: value.request_id,
-    }
-}
-pub fn decode_command(value: pb::AgentCommandIdentity) -> TalosResult<crate::AgentCommandIdentity> {
+pub(crate) fn validate_command(value: &crate::AgentCommandIdentity) -> TalosResult<()> {
     if value.idempotency_key.is_empty() || value.request_id.is_empty() {
         return Err(invalid());
     }
-    Ok(crate::AgentCommandIdentity {
-        command: match pb::AgentCommandKind::try_from(value.command) {
-            Ok(pb::AgentCommandKind::TurnSubmission) => {
-                talos_types::IdempotentCommand::TurnSubmission
-            }
-            Ok(pb::AgentCommandKind::TurnInput) => talos_types::IdempotentCommand::TurnInput,
-            _ => return Err(invalid()),
-        },
-        idempotency_key: value.idempotency_key,
-        request_id: value.request_id,
-    })
+    Ok(())
 }

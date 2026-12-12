@@ -1,7 +1,9 @@
 syntax = "proto3";
 package talos.agent.v1;
-import "auth.proto";
-import "types.proto";
+import "common/primitives.proto";
+import "common/error.proto";
+import "common/auth.proto";
+import "common/execution_types.proto";
 
 // Node-to-product calls for attachments owned by the product layer.
 // Execution history and Memory progress remain exclusively inside the Worker.
@@ -33,7 +35,6 @@ message ResolveAttachmentsResponse {
                  Empty completed = 3; Failure failure = 4; }
 }
 
-message AgentCaller { string session_id = 1; string turn_id = 2; string agent_id = 3; }
 message AgentTarget { oneof target { string direct_child_name = 1; string descendant_path = 2; } }
 message SpawnSubagentParams { AgentCaller caller = 1; string task_name = 2; string prompt = 3; }
 message SpawnSubagentRequest { NodeAuth auth = 1; SpawnSubagentParams params = 2; CoordinatorCallContext caller = 3; }

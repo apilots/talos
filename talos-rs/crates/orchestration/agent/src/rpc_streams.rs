@@ -1,5 +1,14 @@
 use super::*;
 
+async fn first_frame<T>(inbound: &mut RpcStream<T>) -> Result<T, Status> {
+    inbound.next().await.transpose()?.ok_or_else(|| {
+        status_from_error(TalosError::new(
+            ErrorCode::InvalidRequest,
+            "missing Agent request",
+        ))
+    })
+}
+
 struct OwnedRun {
     lease: Lease,
     ownership: crate::SessionLease,
@@ -403,20 +412,24 @@ impl AgentHarnessRpcAdapter {
     async fn finish_admission(
         &self,
         prepared: PreparedRun,
-        execution: AgentRunExecution,
+        execution: TalosResult<AgentRunExecution>,
         callback: Option<&pb::CoordinatorCallContext>,
-    ) -> TalosResult<AgentRunExecution> {
+    ) -> Preflight<AgentRunExecution> {
+        let execution = match execution {
+            Ok(execution) => execution,
+            Err(error) => return Ok(Err(error)),
+        };
         let resource_guard = self
             .bind_resources(&prepared.auth, &prepared.session, callback)
             .await?;
-        Ok(self.guard_run(
+        Ok(Ok(self.guard_run(
             prepared.lease,
             prepared.harness,
             execution,
             prepared.session,
             prepared.identity,
             (prepared.ownership, resource_guard, prepared.reservation),
-        ))
+        )))
     }
 
     async fn replay_active(
@@ -450,10 +463,11 @@ impl AgentHarnessRpcAdapter {
         auth: &NodeAuth,
         params: agent_protocol::AgentRunParams,
         coordinator: &str,
-    ) -> TalosResult<AgentRunExecution> {
+        callback: Option<&pb::CoordinatorCallContext>,
+    ) -> Preflight<AgentRunExecution> {
         let owned = self.own_run(auth, &params.context)?;
         if let Some(execution) = self.replay_active(&owned, &params, coordinator).await? {
-            return Ok(execution);
+            return Ok(Ok(execution));
         }
         let admission = if params.intent == agent_protocol::AgentRunIntent::RespondUserAction {
             super::session_gate::RunAdmission::Continuation
@@ -463,8 +477,8 @@ impl AgentHarnessRpcAdapter {
         let prepared = self
             .prepare_run(owned, auth, &params.context, admission, coordinator)
             .await?;
-        let execution = prepared.harness.start(params).await?;
-        self.finish_admission(prepared, execution, None).await
+        let execution = prepared.harness.start(params).await;
+        self.finish_admission(prepared, execution, callback).await
     }
 
     pub(super) async fn serve_start(
@@ -472,12 +486,7 @@ impl AgentHarnessRpcAdapter {
         request: RpcStream<pb::StartRequest>,
     ) -> Result<Response<RpcStream<pb::RunResponse>>, Status> {
         let mut inbound = request;
-        let first = inbound.next().await.transpose()?.ok_or_else(|| {
-            status_from_error(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "missing Agent request",
-            ))
-        })?;
+        let first = first_frame(&mut inbound).await?;
         let auth = node_pb::decode_auth(first.auth).map_err(status_from_error)?;
         let lease = self.authorize(&auth).map_err(status_from_error)?;
         let Some(pb::start_params::Body::Run(params)) = first.params.and_then(|value| value.body)
@@ -492,40 +501,14 @@ impl AgentHarnessRpcAdapter {
             &self.config.read().expect("Worker config lock poisoned"),
         )
         .map_err(status_from_error)?;
-        let admission = if params.intent == agent_protocol::AgentRunIntent::RespondUserAction {
-            super::session_gate::RunAdmission::Continuation
-        } else {
-            super::session_gate::RunAdmission::NewTurn
-        };
-        let coordinator = self.coordinator_id(first.caller.as_ref(), &params.context.session);
-        let coordinator = coordinator.map_err(status_from_error)?;
-        let owned = self
-            .own_run(&auth, &params.context)
+        let callback = first.caller.as_ref();
+        let coordinator = self
+            .coordinator_id(callback, &params.context.session)
             .map_err(status_from_error)?;
-        if let Some(execution) = self
-            .replay_active(&owned, &params, coordinator)
-            .await
-            .map_err(status_from_error)?
-        {
-            let commit = Box::pin(read_commit(
-                inbound,
-                start_commit,
-                self.clone(),
-                lease.clone(),
-            ));
-            return Ok(self.serve_run(commit, lease, Ok(execution)));
-        }
-        let prepared = self
-            .prepare_run(owned, &auth, &params.context, admission, coordinator)
+        let execution = self
+            .admit_start(&auth, params, coordinator, callback)
             .await
             .map_err(status_from_error)?;
-        let execution = match prepared.harness.start(params).await {
-            Ok(execution) => Ok(self
-                .finish_admission(prepared, execution, first.caller.as_ref())
-                .await
-                .map_err(status_from_error)?),
-            Err(error) => Err(error),
-        };
         let commit = Box::pin(read_commit(
             inbound,
             start_commit,
@@ -540,7 +523,8 @@ impl AgentHarnessRpcAdapter {
         auth: &NodeAuth,
         context: agent_protocol::AgentContext,
         coordinator: &str,
-    ) -> TalosResult<AgentRunExecution> {
+        callback: Option<&pb::CoordinatorCallContext>,
+    ) -> Preflight<AgentRunExecution> {
         let prepared = self
             .prepare_run(
                 self.own_run(auth, &context)?,
@@ -550,8 +534,8 @@ impl AgentHarnessRpcAdapter {
                 coordinator,
             )
             .await?;
-        let execution = prepared.harness.compact_session(context).await?;
-        self.finish_admission(prepared, execution, None).await
+        let execution = prepared.harness.compact_session(context).await;
+        self.finish_admission(prepared, execution, callback).await
     }
 
     pub(super) async fn serve_compact_session(
@@ -559,12 +543,7 @@ impl AgentHarnessRpcAdapter {
         request: RpcStream<pb::CompactSessionRequest>,
     ) -> Result<Response<RpcStream<pb::RunResponse>>, Status> {
         let mut inbound = request;
-        let first = inbound.next().await.transpose()?.ok_or_else(|| {
-            status_from_error(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "missing Agent request",
-            ))
-        })?;
+        let first = first_frame(&mut inbound).await?;
         let auth = node_pb::decode_auth(first.auth).map_err(status_from_error)?;
         let lease = self.authorize(&auth).map_err(status_from_error)?;
         let Some(pb::compact_session_params::Body::Context(context)) =
@@ -580,26 +559,14 @@ impl AgentHarnessRpcAdapter {
             &self.config.read().expect("Worker config lock poisoned"),
         )
         .map_err(status_from_error)?;
+        let callback = first.caller.as_ref();
         let coordinator = self
-            .coordinator_id(first.caller.as_ref(), &context.session)
+            .coordinator_id(callback, &context.session)
             .map_err(status_from_error)?;
-        let prepared = self
-            .prepare_run(
-                self.own_run(&auth, &context).map_err(status_from_error)?,
-                &auth,
-                &context,
-                super::session_gate::RunAdmission::NewTurn,
-                coordinator,
-            )
+        let execution = self
+            .admit_compact(&auth, context, coordinator, callback)
             .await
             .map_err(status_from_error)?;
-        let execution = match prepared.harness.compact_session(context).await {
-            Ok(execution) => Ok(self
-                .finish_admission(prepared, execution, first.caller.as_ref())
-                .await
-                .map_err(status_from_error)?),
-            Err(error) => Err(error),
-        };
         let commit = Box::pin(read_commit(
             inbound,
             compact_commit,
@@ -609,12 +576,12 @@ impl AgentHarnessRpcAdapter {
         Ok(self.serve_run(commit, lease, execution))
     }
 
-    fn prepare_input(
+    pub(super) async fn admit_input(
         &self,
         auth: &NodeAuth,
-        params: &agent_protocol::AgentInputParams,
+        params: agent_protocol::AgentInputParams,
         peer: Option<&str>,
-    ) -> TalosResult<Arc<dyn AgentHarness>> {
+    ) -> Preflight<agent_protocol::AgentAdmission> {
         self.authorize(auth)?;
         let peer = peer.ok_or_else(invalid_request)?;
         self.session_gate
@@ -634,18 +601,7 @@ impl AgentHarnessRpcAdapter {
                 "Agent Turn is not active on this node",
             ));
         }
-        self.harness(&params.agent_id)
-    }
-
-    pub(super) async fn admit_input(
-        &self,
-        auth: &NodeAuth,
-        params: agent_protocol::AgentInputParams,
-        peer: &str,
-    ) -> TalosResult<agent_protocol::AgentAdmission> {
-        self.prepare_input(auth, &params, Some(peer))?
-            .submit_input(params)
-            .await
+        Ok(self.harness(&params.agent_id)?.submit_input(params).await)
     }
 
     pub(super) async fn serve_submit_input(
@@ -653,12 +609,7 @@ impl AgentHarnessRpcAdapter {
         request: RpcStream<pb::SubmitInputRequest>,
     ) -> Result<Response<RpcStream<pb::InputResponse>>, Status> {
         let mut inbound = request;
-        let first = inbound.next().await.transpose()?.ok_or_else(|| {
-            status_from_error(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "missing Agent request",
-            ))
-        })?;
+        let first = first_frame(&mut inbound).await?;
         let auth = node_pb::decode_auth(first.auth).map_err(status_from_error)?;
         let lease = self.authorize(&auth).map_err(status_from_error)?;
         let Some(pb::submit_input_params::Body::Input(params)) =
@@ -674,10 +625,10 @@ impl AgentHarnessRpcAdapter {
             .caller
             .as_ref()
             .map(|caller| caller.coordinator_id.as_str());
-        let harness = self
-            .prepare_input(&auth, &params, peer)
+        let admission = self
+            .admit_input(&auth, params, peer)
+            .await
             .map_err(status_from_error)?;
-        let admission = harness.submit_input(params).await;
         let (tx, rx) = mpsc::channel(4);
         let adapter = self.clone();
         tokio::spawn(async move {

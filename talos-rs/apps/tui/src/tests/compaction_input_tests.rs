@@ -2,8 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn test_context_compaction_stream_renders_right_panel_status() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
+    let mut app = initialized_app().await;
     app.in_flight = true;
     app.session_id = Some("sess-test".to_string());
 
@@ -37,8 +36,7 @@ async fn test_context_compaction_stream_renders_right_panel_status() {
 
 #[tokio::test]
 async fn test_context_compaction_rejects_message_and_preserves_draft() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
+    let mut app = initialized_app().await;
     app.in_flight = true;
     app.session_id = Some("sess-test".to_string());
     app.handle_stream_event(context_compaction_block_started_event(
@@ -68,8 +66,7 @@ async fn test_context_compaction_rejects_message_and_preserves_draft() {
 
 #[tokio::test]
 async fn test_context_compaction_rejects_session_command() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
+    let mut app = initialized_app().await;
     app.in_flight = true;
     app.session_id = Some("sess-test".to_string());
     app.handle_stream_event(context_compaction_block_started_event(
@@ -91,8 +88,7 @@ async fn test_context_compaction_rejects_session_command() {
 
 #[tokio::test]
 async fn test_recovery_keeps_running_context_compaction_for_follow_up_delta() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
+    let mut app = initialized_app().await;
     app.session_id = Some("sess-test".to_string());
     let response = RecoverTimelineResponse {
         replay: TimelineReplay {

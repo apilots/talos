@@ -1,0 +1,31 @@
+syntax = "proto3";
+package talos.agent.v1;
+import "common/auth.proto";
+import "common/error.proto";
+import "skills.proto";
+import "browser.proto";
+import "plugins.proto";
+
+// Unified two-level Worker ingress envelope for domain commands migrated in Phase 1B+.
+service TalosServerService {
+  rpc SubmitRequest(TalosRequest) returns (TalosResponse);
+}
+
+message TalosRequest {
+  RequestHeader header = 1;
+  oneof payload {
+    SkillCommand skill = 10;
+    BrowserCommand browser = 11;
+    PluginCommand plugins = 12;
+  }
+}
+
+message TalosResponse {
+  ResponseHeader header = 1;
+  oneof result {
+    Failure failure = 2;
+    SkillReply skill = 10;
+    BrowserReply browser = 11;
+    PluginReply plugins = 12;
+  }
+}

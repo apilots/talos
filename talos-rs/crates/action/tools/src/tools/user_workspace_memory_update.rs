@@ -8,7 +8,7 @@ use talos_memory::{
 };
 use talos_types::{ExpectedFileVersion, MemoryKind};
 
-use crate::spec::{ToolBehaviorFlags, ToolResultPolicy, ToolVisibility};
+use crate::spec::{ToolBehaviorFlags, ToolVisibility};
 use crate::{Tool, ToolContext, ToolOutputPayload};
 
 /// Model-facing mutation boundary for durable User Workspace Memory.
@@ -16,17 +16,10 @@ pub struct UserWorkspaceMemoryUpdateTool;
 
 #[async_trait]
 impl Tool for UserWorkspaceMemoryUpdateTool {
-    fn name(&self) -> &str {
-        "UserWorkspaceMemoryUpdate"
-    }
-
-    fn internal_name(&self) -> &str {
-        "user_workspace_memory_update"
-    }
-
-    fn aliases(&self) -> &'static [&'static str] {
-        &["user_workspace_memory_update"]
-    }
+    tool_names!(
+        "UserWorkspaceMemoryUpdate",
+        alias = "user_workspace_memory_update"
+    );
 
     fn description(&self) -> &str {
         "Change durable memory for the current user and workspace, shared across Sessions and Agents. Prefer entry operations and preserve unrelated entries. For update_entry, provide changed fields directly and use clear_fields only to clear optional fields. Use replace_document only for an explicitly authorized whole-document edit or repair, with the observed base_version; never invent a version or overwrite invalid memory automatically."
@@ -38,20 +31,12 @@ impl Tool for UserWorkspaceMemoryUpdateTool {
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {
         ToolBehaviorFlags {
-            read_only: false,
             destructive: true,
-            concurrency_safe: false,
-            requires_user_interaction: false,
+            ..Default::default()
         }
     }
 
-    fn result_policy(&self) -> ToolResultPolicy {
-        ToolResultPolicy {
-            max_inline_bytes: 4 * 1024,
-            persist_large_output: false,
-            preview_lines: 20,
-        }
-    }
+    output_budget!(4 * 1024, preview_lines = 20, persist = false);
 
     fn parameters_schema(&self) -> Option<Value> {
         // Tool parsers may inspect only direct properties to decode object values;
@@ -80,12 +65,7 @@ impl Tool for UserWorkspaceMemoryUpdateTool {
     }
 
     fn validate_input(&self, input: &Value) -> TalosResult<()> {
-        serde_json::from_value::<ToolUserWorkspaceMemoryUpdate>(input.clone())
-            .and_then(ToolUserWorkspaceMemoryUpdate::into_domain)
-            .map(|_| ())
-            .map_err(|error| {
-                TalosError::new(talos_error::ErrorCode::InvalidRequest, error.to_string())
-            })
+        parse_update(input.clone()).map(|_| ())
     }
 
     async fn execute_payload(
@@ -105,11 +85,7 @@ impl Tool for UserWorkspaceMemoryUpdateTool {
                 "UserWorkspaceMemoryUpdate requires a trusted memory scope".to_string(),
             )
         })?;
-        let update = serde_json::from_value::<ToolUserWorkspaceMemoryUpdate>(input)
-            .and_then(ToolUserWorkspaceMemoryUpdate::into_domain)
-            .map_err(|error| {
-                TalosError::new(talos_error::ErrorCode::InvalidRequest, error.to_string())
-            })?;
+        let update = parse_update(input)?;
         let snapshot = match update {
             UserWorkspaceMemoryUpdate::CreateEntry { entry } => {
                 writer.create_entry(scope, entry).await?
@@ -351,6 +327,12 @@ fn optional_update(
         None if clear_fields.contains(&field) => OptionalField::Clear,
         None => OptionalField::Unchanged,
     }
+}
+
+fn parse_update(input: Value) -> TalosResult<UserWorkspaceMemoryUpdate> {
+    serde_json::from_value::<ToolUserWorkspaceMemoryUpdate>(input)
+        .and_then(ToolUserWorkspaceMemoryUpdate::into_domain)
+        .map_err(|error| TalosError::new(talos_error::ErrorCode::InvalidRequest, error.to_string()))
 }
 
 #[cfg(test)]

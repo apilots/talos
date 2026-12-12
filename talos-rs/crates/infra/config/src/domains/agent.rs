@@ -6,28 +6,8 @@ use talos_error::{TalosError, TalosResult};
 
 use crate::{AgentKernelConfig, ModelRef};
 
-fn default_agent_id() -> String {
-    "default".to_string()
-}
-
-fn default_agent_enabled() -> bool {
-    true
-}
-
 fn is_empty_description(description: &Option<String>) -> bool {
     description.as_deref().is_none_or(str::is_empty)
-}
-
-fn default_max_messages_per_session() -> u32 {
-    10
-}
-
-fn default_timeline_replay_batch_size() -> usize {
-    1_024
-}
-
-fn default_command_idempotency_ttl_hours() -> u32 {
-    24
 }
 
 /// Admission limits shared by all descendants of a primary Session.
@@ -72,18 +52,16 @@ pub enum SessionMessageSendPolicy {
 
 /// Session message queue settings and default send policy.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct MessageQueueConfig {
-    #[serde(default = "default_max_messages_per_session")]
     pub max_messages_per_session: u32,
-    #[serde(default)]
     pub default_send_policy: SessionMessageSendPolicy,
 }
 
 impl Default for MessageQueueConfig {
     fn default() -> Self {
         Self {
-            max_messages_per_session: default_max_messages_per_session(),
+            max_messages_per_session: 10,
             default_send_policy: SessionMessageSendPolicy::Queue,
         }
     }
@@ -143,38 +121,33 @@ pub fn validate_agent_id(id: &str) -> TalosResult<()> {
 /// The config layer owns parsing and schema shape. The Harness layer converts
 /// this into an AgentDefinition domain object before building a Provider.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct AgentDefinitionConfig {
     /// Stable Agent id used by Coordinator routing.
-    #[serde(default = "default_agent_id")]
     pub id: String,
 
     /// Human-readable Agent name.
-    #[serde(default = "default_agent_name")]
     pub name: String,
 
     /// Whether new Sessions may select this definition.
-    #[serde(default = "default_agent_enabled")]
     pub enabled: bool,
 
     /// Optional human-readable description.
-    #[serde(default, skip_serializing_if = "is_empty_description")]
+    #[serde(skip_serializing_if = "is_empty_description")]
     pub description: Option<String>,
 
     /// Fixed personal conversation; absent for the ordinary system route.
-    #[serde(default)]
     pub conversation_session_id: Option<String>,
 
     /// Read legacy configuration that carried an explicitly persisted revision.
-    #[serde(default, skip_serializing)]
+    #[serde(skip_serializing)]
     pub revision: u64,
 
     /// Durable workspace layout; independent of display name and Provider kind.
-    #[serde(default)]
     pub workspace_scope: AgentWorkspaceScope,
 
     /// Optional typed Provider configuration; omitted uses the default Kernel Provider.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<AgentProviderConfig>,
 }
 
@@ -195,7 +168,7 @@ impl AgentDefinitionConfig {
 impl Default for AgentDefinitionConfig {
     fn default() -> Self {
         Self {
-            id: default_agent_id(),
+            id: "default".to_string(),
             name: default_agent_name(),
             enabled: true,
             description: None,
@@ -209,42 +182,33 @@ impl Default for AgentDefinitionConfig {
 
 /// Agent configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct AgentConfig {
     /// Agent name
-    #[serde(default = "default_agent_name")]
     pub name: String,
 
     /// Persona file
-    #[serde(default)]
     pub identity: Option<String>,
 
     /// Optional model used by Agent-owned auxiliary model calls.
-    #[serde(default)]
     pub inner_model: Option<ModelRef>,
 
     /// Session-scoped in-memory message queue settings.
-    #[serde(default)]
     pub message_queue: MessageQueueConfig,
 
     /// Admission policy for child Turns, independent of the Agent Provider.
-    #[serde(default)]
     pub subagent_admission: SubagentAdmissionConfig,
 
     /// Maximum canonical events fetched for one replay page.
-    #[serde(default = "default_timeline_replay_batch_size")]
     pub timeline_replay_batch_size: usize,
 
     /// Retention period for completed command idempotency facts.
-    #[serde(default = "default_command_idempotency_ttl_hours")]
     pub command_idempotency_ttl_hours: u32,
 
     /// Default Kernel Provider settings.
-    #[serde(default)]
     pub kernel: AgentKernelConfig,
 
     /// Optional multi-agent definitions. Empty means the default agent is synthesized.
-    #[serde(default)]
     pub agents: Vec<AgentDefinitionConfig>,
 }
 
@@ -260,8 +224,8 @@ impl Default for AgentConfig {
             inner_model: None,
             message_queue: MessageQueueConfig::default(),
             subagent_admission: SubagentAdmissionConfig::default(),
-            timeline_replay_batch_size: default_timeline_replay_batch_size(),
-            command_idempotency_ttl_hours: default_command_idempotency_ttl_hours(),
+            timeline_replay_batch_size: 1_024,
+            command_idempotency_ttl_hours: 24,
             kernel: AgentKernelConfig::default(),
             agents: Vec::new(),
         }

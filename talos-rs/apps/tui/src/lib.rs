@@ -17,6 +17,7 @@ mod message_queue;
 mod model_picker;
 mod model_selection;
 mod permission_picker;
+mod picker;
 mod render;
 mod render_runtime;
 pub mod run;

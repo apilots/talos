@@ -5,11 +5,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::Value;
-use talos_agent_api::{
-    InterruptTurnRequest, InterruptTurnResponse, RecoverTimelineResponse,
-    SessionActiveTurnResponse, SessionHistoryResponse, SubmitTurnInputRequest,
-    SubmitTurnInputResponse, TimelineEvent,
-};
+use talos_agent_api::TimelineEvent;
 use talos_app_protocol::events::TimelineEventNotification;
 use talos_app_protocol::jsonrpc::{JsonRpcMessage, JsonRpcNotification};
 #[cfg(test)]
@@ -19,44 +15,13 @@ use talos_app_protocol::requests::{
     InitializeResponse,
 };
 use talos_app_protocol::version::ProtocolVersion;
-use talos_auth::{
-    CloudLoginCancelRequest, CloudLoginStartRequest, CloudLoginStartResponse,
-    CloudLoginStatusRequest, CloudLoginStatusResponse,
-};
+use talos_auth::{CloudLoginStatusRequest, CloudLoginStatusResponse};
 use talos_error::{TalosError, TalosResult};
 use talos_types::{
     AuthLogoutRequest, AuthLogoutResponse, AuthSessionClearRequest, AuthSessionClearResponse,
-    AuthSessionReadRequest, AuthSessionReadResponse, CloudLoginCancelResponse, ConfigDeleteRequest,
-    ConfigDeleteResponse, ConfigGetRequest, ConfigReloadRequest, ConfigReloadResponse,
-    ConfigResponse, ConfigUpdateRequest, EventUnsubscribeRequest, EventUnsubscribeResponse,
-    FsDirectoryCreateRequest, FsDirectoryCreateResponse, FsDirectoryReadRequest,
-    FsDirectoryReadResponse, MemoryFileListRequest, MemoryFileListResponse, MemoryFileReadRequest,
-    MemoryFileReadResponse, MemoryFileWriteRequest, MemoryFileWriteResponse, MemoryGetRequest,
-    MemoryGetResponse, MemorySearchRequest, MemorySearchResponse, MessageQueue,
-    MessageQueueAddRequest, MessageQueueDeleteRequest, MessageQueueListRequest,
-    MessageQueueReorderRequest, MessageQueueStartRequest, MessageQueueUpdateRequest,
-    ModelListRequest, ModelListResponse, PluginDisableRequest, PluginDisableResponse,
-    PluginEnableRequest, PluginEnableResponse, PluginInstallRequest, PluginInstallResponse,
-    PluginListRequest, PluginListResponse, PluginReadRequest, PluginReadResponse,
-    PluginSearchRequest, PluginSearchResponse, PluginSourceAddRequest, PluginSourceAddResponse,
-    PluginSourceListRequest, PluginSourceListResponse, PluginSourceRefreshRequest,
-    PluginSourceRefreshResponse, PluginSourceRemoveRequest, PluginSourceRemoveResponse,
-    PluginUninstallRequest, PluginUninstallResponse, PluginUpdateRequest, PluginUpdateResponse,
-    ProfileReadRequest, ProfileReadResponse, ProjectCreateRequest, ProjectCreateResponse,
-    ProjectDeleteRequest, ProjectDeleteResponse, ProjectListRequest, ProjectListResponse,
-    ProjectPatchRequest, ProjectPatchResponse, ProjectReadRequest, ProjectReadResponse,
-    RecoverTimelineRequest, RetryTurnRequest, SessionActiveTurnRequest, SessionClearRequest,
-    SessionClearResponse, SessionCloseRequest, SessionCloseResponse, SessionCompactRequest,
-    SessionCompactResponse, SessionDeleteRequest, SessionDeleteResponse, SessionGetRequest,
-    SessionGetResponse, SessionHistoryRequest, SessionListRequest, SessionListResponse,
-    SessionPatchRequest, SessionRebuildViewRequest, SessionRebuildViewResponse,
-    SessionUpdateResponse, SkillsListRequest, SkillsListResponse, SkillsReadRequest,
-    SkillsReadResponse, SkillsRefreshRequest, SkillsResolveRequest, SkillsResolveResponse,
-    SkillsSuggestRequest, SkillsSuggestResponse, StartTurnRequest, StartTurnResponse,
-    SubscribeTimelineRequest, SubscribeTimelineResponse, UserCurrentRequest, UserCurrentResponse,
-    WorkspaceDocListRequest, WorkspaceDocListResponse, WorkspaceDocReadRequest,
-    WorkspaceDocReadResponse, WorkspaceDocWriteRequest, WorkspaceDocWriteResponse,
-    WorkspaceInfoRequest, WorkspaceInfoResponse,
+    AuthSessionReadRequest, AuthSessionReadResponse, EventUnsubscribeRequest,
+    EventUnsubscribeResponse, SubscribeTimelineRequest, SubscribeTimelineResponse,
+    UserCurrentRequest,
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};

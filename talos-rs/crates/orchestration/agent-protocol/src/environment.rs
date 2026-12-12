@@ -17,12 +17,7 @@ pub type WorktreeUpdateStream =
 use crate::{AgentFuture, AgentResult};
 
 /// Trusted actor and optional saved Workspace binding; never a fabricated Session.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkerEnvironmentContext {
-    pub user_id: String,
-    pub username: Option<String>,
-    pub workspace_id: Option<String>,
-}
+pub use agent_pb::WorkerEnvironmentContext;
 
 /// Node-local environment owner. Clients hide local/direct/outbound transport.
 /// Callers authorize the selected node; network adapters additionally verify its lease

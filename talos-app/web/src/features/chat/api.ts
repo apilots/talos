@@ -8,7 +8,6 @@ import type {
   StartTurnRequest,
   SessionInfo,
   SessionEventStreamOptions,
-  SessionHistoryResponse,
   SessionPatchRequest,
   SubmitTurnInputRequest,
   SubmitTurnInputResponse,
@@ -62,9 +61,19 @@ export async function listSessions(nodeId?: string) {
   return response.sessions;
 }
 
-export async function getSession(sessionId: string, computerId?: string, options: Pick<AppProtocol.SessionGetRequest, "includeAgentIdentity"> = {}) {
-  return (await getTalosClient(computerId ? { nodeId: computerId, readOnly: true } : { sessionId, readOnly: true }))
-    .sessions.get({ sessionId, ...(options.includeAgentIdentity ? { includeAgentIdentity: true } : {}) });
+function readOnlyClient(sessionId: string, computerId?: string) {
+  return getTalosClient(computerId ? { nodeId: computerId, readOnly: true } : { sessionId, readOnly: true });
+}
+
+export async function getSession(
+  sessionId: string,
+  computerId?: string,
+  options: Pick<AppProtocol.SessionGetRequest, "includeAgentIdentity"> = {},
+) {
+  return (await readOnlyClient(sessionId, computerId)).sessions.get({
+    sessionId,
+    ...(options.includeAgentIdentity ? { includeAgentIdentity: true } : {}),
+  });
 }
 
 export function generateSessionId() {
@@ -86,7 +95,7 @@ interface InitialTurnOptions {
 
 type ComposerInputOptions = Omit<InitialTurnOptions, "project" | "gitPlacement">;
 
-function composerTurnRequest(
+export function createTaloConversationTurnRequest(
   sessionId: string,
   text: string,
   options: ComposerInputOptions = {},
@@ -105,21 +114,13 @@ function composerTurnRequest(
   };
 }
 
-export function createTaloConversationTurnRequest(
-  sessionId: string,
-  text: string,
-  options: ComposerInputOptions = {},
-): StartTurnRequest {
-  return composerTurnRequest(sessionId, text, options);
-}
-
 export function createInitialTurnRequest(
   sessionId: string,
   text: string,
   options: InitialTurnOptions = {},
 ): StartTurnRequest {
   return {
-    ...composerTurnRequest(sessionId, text, options),
+    ...createTaloConversationTurnRequest(sessionId, text, options),
     nodeId: options.nodeId ?? options.project?.nodeId,
     ...(options.gitPlacement ? { gitPlacement: options.gitPlacement } : {}),
     projectId: options.project && !isUnboundProject(options.project.id) ? options.project.id : null,
@@ -174,42 +175,37 @@ export async function updateProjectName(projectId: string, name: string) {
   return mapProjectView(response.project);
 }
 
-export async function updateSessionModel(sessionId: string, modelSelection: ModelSelection) {
+async function patchSession(
+  sessionId: string,
+  patch: Pick<SessionPatchRequest, "conf"> | { pinned: boolean },
+) {
   const request: SessionPatchRequest = {
     sessionId,
-    conf: {
-      modelSelection,
-      userPermissionMode: null,
-    },
+    conf: null,
     currentDirectory: null,
+    ...patch,
   };
-  await (await getTalosClient({ sessionId })).sessions.patch(request);
+  return (await getTalosClient({ sessionId })).sessions.patch(request);
+}
+
+export async function updateSessionModel(sessionId: string, modelSelection: ModelSelection) {
+  await patchSession(sessionId, {
+    conf: { modelSelection, userPermissionMode: null },
+  });
 }
 
 export async function updateSessionPermissionMode(
   sessionId: string,
   userPermissionMode: NonNullable<SessionInfo["effectiveMode"]>,
 ) {
-  const request: SessionPatchRequest = {
-    sessionId,
-    conf: {
-      modelSelection: null,
-      userPermissionMode,
-    },
-    currentDirectory: null,
-  };
-  const response = await (await getTalosClient({ sessionId })).sessions.patch(request);
+  const response = await patchSession(sessionId, {
+    conf: { modelSelection: null, userPermissionMode },
+  });
   return response.session;
 }
 
 export async function updateSessionPinned(sessionId: string, pinned: boolean) {
-  const request: SessionPatchRequest = {
-    sessionId,
-    conf: null,
-    currentDirectory: null,
-    pinned,
-  };
-  const response = await (await getTalosClient({ sessionId })).sessions.patch(request);
+  const response = await patchSession(sessionId, { pinned });
   return response.session;
 }
 
@@ -240,12 +236,27 @@ export async function clearSession(sessionId: string) {
 }
 
 export async function getActiveTurn(sessionId: string, computerId?: string) {
-  return (await getTalosClient(computerId ? { nodeId: computerId, readOnly: true } : { sessionId, readOnly: true })).sessions.activeTurn({ sessionId });
+  return (await readOnlyClient(sessionId, computerId)).sessions.activeTurn({ sessionId });
 }
 
 export async function getSessionHistory(sessionId: string, computerId?: string, cursor: string | null = null) {
-  const client = await getTalosClient(computerId ? { nodeId: computerId, readOnly: true } : { sessionId, readOnly: true });
+  const client = await readOnlyClient(sessionId, computerId);
   return client.sessions.history({ sessionId, cursor, limit: 20, sort: "desc" });
+}
+
+async function runTurnWithAck(
+  clientPromise: ReturnType<typeof getTalosClient>,
+  execute: (client: Awaited<ReturnType<typeof getTalosClient>>) => Promise<{ messageId?: string | null; turnId: string }>,
+  ackLabel: string,
+  onAcceptedMessageId?: (messageId: string) => void,
+): Promise<string> {
+  const client = await clientPromise;
+  const ack = await execute(client);
+  if (!ack.messageId) {
+    throw new Error(`${ackLabel} ack did not include messageId: ${ack.turnId}`);
+  }
+  onAcceptedMessageId?.(ack.messageId);
+  return ack.messageId;
 }
 
 export async function startTimelineTurn(
@@ -253,26 +264,24 @@ export async function startTimelineTurn(
   onAcceptedMessageId?: (messageId: string) => void,
 ): Promise<string> {
   // The Composer supplies a Computer only for the initial Turn of a new chat.
-  const client = await getTalosClient(request.nodeId ? { nodeId: request.nodeId } : { sessionId: request.sessionId });
-  const ack = await client.turns.start(request);
-  if (!ack.messageId) {
-    throw new Error(`Message ack did not include messageId: ${ack.turnId}`);
-  }
-  onAcceptedMessageId?.(ack.messageId);
-  return ack.messageId;
+  return runTurnWithAck(
+    getTalosClient(request.nodeId ? { nodeId: request.nodeId } : { sessionId: request.sessionId }),
+    (client) => client.turns.start(request),
+    "Message",
+    onAcceptedMessageId,
+  );
 }
 
 export async function retryTimelineTurn(
   request: RetryTurnRequest,
   onAcceptedMessageId?: (messageId: string) => void,
 ): Promise<string> {
-  const client = await getTalosClient({ sessionId: request.sessionId });
-  const ack = await client.turns.retry(request);
-  if (!ack.messageId) {
-    throw new Error(`Retry ack did not include messageId: ${ack.turnId}`);
-  }
-  onAcceptedMessageId?.(ack.messageId);
-  return ack.messageId;
+  return runTurnWithAck(
+    getTalosClient({ sessionId: request.sessionId }),
+    (client) => client.turns.retry(request),
+    "Retry",
+    onAcceptedMessageId,
+  );
 }
 
 export async function subscribeTimelineEvents(
@@ -290,4 +299,3 @@ export async function subscribeTimelineEvents(
     { ...options, persistent: true },
   );
 }
-export type ChatApiSessionHistory = SessionHistoryResponse;

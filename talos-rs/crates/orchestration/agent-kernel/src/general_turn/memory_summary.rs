@@ -101,7 +101,68 @@ pub struct MemoryFormationParams<'a> {
     pub kernel_config: &'a AgentKernelConfig,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl MemoryFormationParams<'_> {
+    pub(super) fn history_window(
+        &self,
+        compact_cursor: Option<talos_prompt::CompactPromptCursor>,
+        recent_tool_results_limit: usize,
+    ) -> SessionPromptContextConfig {
+        let policy = &self.kernel_config.compaction;
+        SessionPromptContextConfig {
+            source_message_limit: None,
+            compact_cursor,
+            recent_window: SessionPromptRecentWindow::OldestUncovered,
+            recent_messages_limit: policy.source_recent_messages_limit,
+            recent_tool_results_limit,
+            tool_output_max_chars: policy.tool_output_max_chars,
+            recent_tool_exchanges_limit: policy.source_recent_tool_exchanges_limit,
+            tool_exchange_max_chars: policy.tool_exchange_max_chars,
+            include_summary: false,
+            summary_recent_count: 0,
+            summary_max_chars: 0,
+        }
+    }
+
+    /// Advance the persisted cursor only after the corresponding write succeeds.
+    pub(super) async fn commit_memory(
+        &self,
+        snapshot: &talos_memory::DreamMemoryDaySnapshot,
+        previous: u64,
+        coverage: CompactSummaryCoverage,
+        candidates: Vec<talos_memory::MemoryCandidate>,
+    ) -> TalosResult<()> {
+        let producer = talos_memory::MemoryAgentId::parse(self.producer_agent_id.to_string())
+            .map_err(|error| {
+                TalosError::internal_with_source(
+                    "invalid producer Agent id; technical details were withheld.",
+                    error,
+                )
+            })?;
+        self.dream_memory_store
+            .write(
+                self.memory_scope,
+                talos_memory::DreamMemoryWriteRequest::from_snapshot(
+                    snapshot,
+                    producer,
+                    MemoryWriteBatch {
+                        session_id: self.session_id.to_string(),
+                        occurred_at: coverage.occurred_at,
+                        source_from_seq: coverage.covers_from_seq,
+                        source_until_seq: coverage.covers_until_seq,
+                        candidates,
+                    },
+                ),
+            )
+            .await?;
+        self.memory_progress_store
+            .advance_processed_until_event_seq(self.session_id, previous, coverage.covers_until_seq)
+            .await?;
+        Ok(())
+    }
+}
+
+// Declaration order is the stable tie-breaker for equal timestamps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum CompactableTranscriptUnitKind {
     HistoryTurn,
     ToolExchange,
@@ -109,15 +170,13 @@ enum CompactableTranscriptUnitKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct CompactableTranscriptUnit {
+pub(super) struct CompactableTranscriptUnit<'a> {
     kind: CompactableTranscriptUnitKind,
-    record_id: String,
-    turn_id: Option<String>,
-    timestamp: i64,
+    header: &'a crate::SessionPromptEntryHeader,
     rendered: String,
 }
 
-impl CompactableTranscriptUnit {
+impl CompactableTranscriptUnit<'_> {
     pub(super) fn is_history_turn(&self) -> bool {
         self.kind == CompactableTranscriptUnitKind::HistoryTurn
     }
@@ -128,6 +187,7 @@ pub(super) struct CompactSummaryCoverage {
     pub(super) covers_from_seq: u64,
     pub(super) covers_until_seq: u64,
     pub(super) source_turn_count: usize,
+    pub(super) occurred_at: i64,
 }
 
 fn render_summary_body(summary: &CompactionMemoryOutput) -> String {
@@ -230,7 +290,7 @@ pub(super) fn estimate_transcript_tokens(text: &str) -> usize {
     }
 }
 
-pub(super) fn render_transcript(units: &[CompactableTranscriptUnit]) -> String {
+pub(super) fn render_transcript(units: &[CompactableTranscriptUnit<'_>]) -> String {
     units
         .iter()
         .map(|unit| unit.rendered.trim())
@@ -239,90 +299,52 @@ pub(super) fn render_transcript(units: &[CompactableTranscriptUnit]) -> String {
         .join("\n")
 }
 
-pub(super) fn build_compactable_transcript_units(
+fn build_compactable_transcript_units(
     context: &crate::SessionPromptContext,
-) -> Vec<CompactableTranscriptUnit> {
-    let mut units = Vec::new();
-    for message in &context.recent_messages {
-        let turn_id = Some(message.header.turn_id.clone());
-        let rendered = match render_transcript_line(message) {
-            Some(rendered) => rendered,
-            None => continue,
+) -> Vec<CompactableTranscriptUnit<'_>> {
+    let mut units: Vec<CompactableTranscriptUnit<'_>> = Vec::new();
+    for message in &context.prompt.recent_messages {
+        let Some(rendered) = render_transcript_line(message) else {
+            continue;
         };
-        let can_append = turn_id.is_some()
-            && units
-                .last()
-                .map(|unit: &CompactableTranscriptUnit| {
-                    unit.kind == CompactableTranscriptUnitKind::HistoryTurn
-                        && unit.turn_id == turn_id
-                })
-                .unwrap_or(false);
-        if can_append {
-            let unit = units.last_mut().expect("last unit should exist");
+        if let Some(unit) = units
+            .last_mut()
+            .filter(|unit| unit.header.turn_id == message.header.turn_id)
+        {
             unit.rendered.push('\n');
             unit.rendered.push_str(&rendered);
         } else {
             units.push(CompactableTranscriptUnit {
                 kind: CompactableTranscriptUnitKind::HistoryTurn,
-                record_id: message.header.id.clone(),
-                turn_id,
-                timestamp: message.header.completed_at,
+                header: &message.header,
                 rendered,
             });
         }
     }
 
-    for result in &context.recent_tool_results {
+    for result in &context.prompt.recent_tool_results {
         let Some(rendered) = render_tool_result_line(result) else {
             continue;
         };
         units.push(CompactableTranscriptUnit {
             kind: CompactableTranscriptUnitKind::ToolResult,
-            record_id: result.header.id.clone(),
-            turn_id: Some(result.header.turn_id.clone()),
-            timestamp: result.header.completed_at,
+            header: &result.header,
             rendered,
         });
     }
 
-    for exchange in &context.recent_tool_exchanges {
+    for exchange in &context.prompt.recent_tool_exchanges {
         let Some(rendered) = render_tool_exchange_line(exchange) else {
             continue;
         };
         units.push(CompactableTranscriptUnit {
             kind: CompactableTranscriptUnitKind::ToolExchange,
-            record_id: exchange.header.id.clone(),
-            turn_id: Some(exchange.header.turn_id.clone()),
-            timestamp: exchange.header.completed_at,
+            header: &exchange.header,
             rendered,
         });
     }
 
-    units.sort_by(|left, right| {
-        left.timestamp
-            .cmp(&right.timestamp)
-            .then_with(|| match (&left.kind, &right.kind) {
-                (
-                    CompactableTranscriptUnitKind::HistoryTurn,
-                    CompactableTranscriptUnitKind::ToolExchange
-                    | CompactableTranscriptUnitKind::ToolResult,
-                ) => std::cmp::Ordering::Less,
-                (
-                    CompactableTranscriptUnitKind::ToolExchange,
-                    CompactableTranscriptUnitKind::ToolResult,
-                ) => std::cmp::Ordering::Less,
-                (
-                    CompactableTranscriptUnitKind::ToolResult,
-                    CompactableTranscriptUnitKind::HistoryTurn
-                    | CompactableTranscriptUnitKind::ToolExchange,
-                )
-                | (
-                    CompactableTranscriptUnitKind::ToolExchange,
-                    CompactableTranscriptUnitKind::HistoryTurn,
-                ) => std::cmp::Ordering::Greater,
-                _ => std::cmp::Ordering::Equal,
-            })
-    });
+    units.sort_by_key(|unit| (unit.header.completed_at, unit.kind));
     units
 }
 
@@ -332,7 +354,7 @@ pub(super) fn trim_transcript_units_to_budget(
     tool_output_keep_last: usize,
     tool_exchange_keep_last: usize,
 ) -> (
-    Vec<CompactableTranscriptUnit>,
+    Vec<CompactableTranscriptUnit<'_>>,
     usize,
     Option<CompactionTrimUnitKind>,
 ) {
@@ -397,39 +419,41 @@ pub(super) fn trim_transcript_units_to_budget(
 
 pub(super) fn compact_summary_coverage(
     previous_covers_until_seq: u64,
-    units: &[CompactableTranscriptUnit],
-    turn_seq_by_id: &std::collections::HashMap<String, u64>,
-) -> Option<CompactSummaryCoverage> {
-    let source_seqs = units
+    units: &[CompactableTranscriptUnit<'_>],
+    source_turns: &[crate::SessionPromptSourceTurn],
+) -> TalosResult<Option<CompactSummaryCoverage>> {
+    let retained = units
         .iter()
-        .filter(|unit| unit.kind == CompactableTranscriptUnitKind::HistoryTurn)
-        .filter_map(|unit| unit.turn_id.as_ref())
-        .filter_map(|turn_id| turn_seq_by_id.get(turn_id).copied())
-        .filter(|seq| *seq > previous_covers_until_seq)
-        .collect::<std::collections::BTreeSet<_>>();
-    let available_seqs = turn_seq_by_id
-        .values()
-        .copied()
-        .filter(|seq| *seq > previous_covers_until_seq)
-        .collect::<std::collections::BTreeSet<_>>();
-    let mut covers_from_seq = None;
-    let mut covers_until_seq = previous_covers_until_seq;
-    let mut source_turn_count = 0;
-
-    for sequence in available_seqs {
-        if !source_seqs.contains(&sequence) {
-            break;
+        .filter(|unit| unit.is_history_turn())
+        .map(|unit| &unit.header.turn_id)
+        .collect::<std::collections::HashSet<_>>();
+    let mut turns = BTreeMap::new();
+    for turn in source_turns {
+        let sequence = u64::try_from(turn.completed_event_seq)
+            .map_err(|_| TalosError::internal("canonical history event sequence is negative"))?;
+        if sequence > previous_covers_until_seq {
+            turns.insert(sequence, turn);
         }
-        covers_from_seq.get_or_insert(sequence);
-        covers_until_seq = sequence;
-        source_turn_count += 1;
     }
-
-    covers_from_seq.map(|covers_from_seq| CompactSummaryCoverage {
-        covers_from_seq,
-        covers_until_seq,
-        source_turn_count,
-    })
+    // A missing Turn ends the contiguous prefix, even if later entries fit.
+    let mut covered = turns
+        .into_iter()
+        .take_while(|(_, turn)| retained.contains(&turn.turn_id));
+    let Some((first, turn)) = covered.next() else {
+        return Ok(None);
+    };
+    let mut coverage = CompactSummaryCoverage {
+        covers_from_seq: first,
+        covers_until_seq: first,
+        source_turn_count: 1,
+        occurred_at: turn.completed_at,
+    };
+    for (sequence, turn) in covered {
+        coverage.covers_until_seq = sequence;
+        coverage.occurred_at = turn.completed_at;
+        coverage.source_turn_count += 1;
+    }
+    Ok(Some(coverage))
 }
 
 async fn request_compaction_output(
@@ -524,13 +548,13 @@ pub async fn compact_session_memory(
 ) -> TalosResult<MemoryFormationReport> {
     let MemoryFormationParams {
         session_id,
-        producer_agent_id,
         dream_memory_store,
         memory_scope,
         session_artifact_store,
         session_prompt_context_source,
         memory_progress_store,
         kernel_config,
+        ..
     } = params;
     let mut usage_report = MemoryFormationReport::default();
     let compact_cursor = latest_summary_compact_cursor(
@@ -545,118 +569,32 @@ pub async fn compact_session_memory(
     let memory_processed_until_event_seq = memory_progress_store
         .processed_until_event_seq(session_id)
         .await?;
-    let context = super::memory_context::load_memory_context(
+    let history = super::memory_context::load_memory_context(
         session_prompt_context_source,
-        SessionPromptContextConfig {
-            source_message_limit: None,
+        params.history_window(
             compact_cursor,
-            recent_window: SessionPromptRecentWindow::OldestUncovered,
-            recent_messages_limit: kernel_config.compaction.source_recent_messages_limit,
-            recent_tool_results_limit: kernel_config.compaction.source_recent_tool_results_limit,
-            tool_output_max_chars: kernel_config.compaction.tool_output_max_chars,
-            recent_tool_exchanges_limit: kernel_config
-                .compaction
-                .source_recent_tool_exchanges_limit,
-            tool_exchange_max_chars: kernel_config.compaction.tool_exchange_max_chars,
-            include_summary: false,
-            summary_recent_count: 0,
-            summary_max_chars: 0,
+            kernel_config.compaction.source_recent_tool_results_limit,
+        ),
+        super::memory_context::MemoryContextBudget {
+            tokens: policy.compact_input_budget_tokens.unwrap_or_default(),
+            message_max_chars: None,
+            tool_results_keep: kernel_config.compaction.tool_output_keep_last,
+            tool_exchanges_keep: kernel_config.compaction.tool_exchange_keep_last,
         },
-        policy.compact_input_budget_tokens.map(|tokens| {
-            super::memory_context::MemoryContextBudget {
-                tokens,
-                message_max_chars: None,
-                tool_results_keep: kernel_config.compaction.tool_output_keep_last,
-                tool_exchanges_keep: kernel_config.compaction.tool_exchange_keep_last,
-            }
-        }),
     )
     .await?;
-    if context.recent_messages.is_empty()
-        && context.recent_tool_results.is_empty()
-        && context.recent_tool_exchanges.is_empty()
-    {
-        tracing::debug!(session_id = %session_id, "skip compaction because session prompt context is empty");
-        return Ok(usage_report);
+    if history.trimmed_count > 0 {
+        tracing::debug!(
+            session_id = %session_id,
+            transcript_budget_tokens = policy.compact_input_budget_tokens,
+            trimmed_unit_count = history.trimmed_count,
+            trimmed_unit_kind = ?history.trimmed_kind,
+            "trimmed transcript units before memory compaction"
+        );
     }
-    let mut compaction_context = context.clone();
-    if let Some(transcript_budget_tokens) = policy.compact_input_budget_tokens {
-        let (trimmed_units, trimmed_unit_count, trimmed_unit_kind) =
-            trim_transcript_units_to_budget(
-                &compaction_context,
-                transcript_budget_tokens,
-                kernel_config.compaction.tool_output_keep_last,
-                kernel_config.compaction.tool_exchange_keep_last,
-            );
-        if trimmed_unit_count > 0 {
-            tracing::debug!(
-                session_id = %session_id,
-                transcript_budget_tokens,
-                trimmed_unit_count,
-                trimmed_unit_kind = ?trimmed_unit_kind,
-                "trimmed transcript units before memory compaction"
-            );
-        }
-        usage_report.trimmed_context_unit_count = trimmed_unit_count as u32;
-        usage_report.trimmed_context_unit_kind = trimmed_unit_kind;
-        let kept_history_turn_ids = trimmed_units
-            .iter()
-            .filter_map(|unit| {
-                (unit.kind == CompactableTranscriptUnitKind::HistoryTurn)
-                    .then(|| unit.turn_id.clone())
-                    .flatten()
-            })
-            .collect::<std::collections::HashSet<_>>();
-        let kept_tool_result_ids = trimmed_units
-            .iter()
-            .filter_map(|unit| {
-                (unit.kind == CompactableTranscriptUnitKind::ToolResult)
-                    .then_some(unit.record_id.clone())
-            })
-            .collect::<std::collections::HashSet<_>>();
-        let kept_tool_exchange_ids = trimmed_units
-            .iter()
-            .filter_map(|unit| {
-                (unit.kind == CompactableTranscriptUnitKind::ToolExchange)
-                    .then_some(unit.record_id.clone())
-            })
-            .collect::<std::collections::HashSet<_>>();
-        compaction_context
-            .recent_messages
-            .retain(|message| kept_history_turn_ids.contains(&message.header.turn_id));
-        compaction_context
-            .recent_tool_results
-            .retain(|result| kept_tool_result_ids.contains(&result.header.id));
-        compaction_context
-            .recent_tool_exchanges
-            .retain(|exchange| kept_tool_exchange_ids.contains(&exchange.header.id));
-    }
-    let compacted_units = build_compactable_transcript_units(&compaction_context);
-    let transcript = render_transcript(&compacted_units);
-    if transcript.trim().is_empty() {
-        tracing::debug!(session_id = %session_id, "skip compaction because transcript is empty");
-        return Ok(usage_report);
-    }
-
-    let turn_seq_by_id = context
-        .source_turns
-        .iter()
-        .map(|turn| {
-            u64::try_from(turn.completed_event_seq).map(|sequence| (turn.turn_id.clone(), sequence))
-        })
-        .collect::<Result<std::collections::HashMap<_, _>, _>>()
-        .map_err(|_| TalosError::internal("canonical history event sequence is negative"))?;
-    let occurred_at_by_seq = context
-        .source_turns
-        .iter()
-        .map(|turn| {
-            u64::try_from(turn.completed_event_seq).map(|sequence| (sequence, turn.completed_at))
-        })
-        .collect::<Result<std::collections::HashMap<_, _>, _>>()
-        .map_err(|_| TalosError::internal("canonical history event sequence is negative"))?;
-    let Some(coverage) =
-        compact_summary_coverage(previous_covers_until_seq, &compacted_units, &turn_seq_by_id)
-    else {
+    usage_report.trimmed_context_unit_count = history.trimmed_count as u32;
+    usage_report.trimmed_context_unit_kind = history.trimmed_kind;
+    let Some(coverage) = history.coverage else {
         tracing::debug!(
             session_id = %session_id,
             previous_covers_until_seq,
@@ -664,18 +602,7 @@ pub async fn compact_session_memory(
         );
         return Ok(usage_report);
     };
-    let occurred_at = occurred_at_by_seq
-        .get(&coverage.covers_until_seq)
-        .copied()
-        .ok_or_else(|| {
-            talos_error::TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                format!(
-                    "missing persisted timestamp for compacted session seq {}",
-                    coverage.covers_until_seq
-                ),
-            )
-        })?;
+    let occurred_at = coverage.occurred_at;
     let date = date_for_timestamp(occurred_at, &kernel_config.timezone)?;
     let snapshot = dream_memory_store.read_day(memory_scope, date).await?;
     let selected_model = kernel_config
@@ -687,41 +614,19 @@ pub async fn compact_session_memory(
         session_id,
         &selected_model,
         llm_provider,
-        &transcript,
+        &history.transcript,
         &snapshot,
     )
     .await?;
     usage_report.record_usage(&summary_usage);
     let session_summary_content = render_session_summary_content(&summary);
     if memory_processed_until_event_seq == previous_covers_until_seq {
-        dream_memory_store
-            .write(
-                memory_scope,
-                talos_memory::DreamMemoryWriteRequest::from_snapshot(
-                    &snapshot,
-                    talos_memory::MemoryAgentId::parse(producer_agent_id.to_string()).map_err(
-                        |error| {
-                            TalosError::internal_with_source(
-                                "invalid producer Agent id; technical details were withheld.",
-                                error,
-                            )
-                        },
-                    )?,
-                    MemoryWriteBatch {
-                        session_id: session_id.to_string(),
-                        occurred_at,
-                        source_from_seq: coverage.covers_from_seq,
-                        source_until_seq: coverage.covers_until_seq,
-                        candidates: summary.memory_candidates,
-                    },
-                ),
-            )
-            .await?;
-        memory_progress_store
-            .advance_processed_until_event_seq(
-                session_id,
+        params
+            .commit_memory(
+                &snapshot,
                 memory_processed_until_event_seq,
-                coverage.covers_until_seq,
+                coverage,
+                summary.memory_candidates,
             )
             .await?;
     }
@@ -732,7 +637,7 @@ pub async fn compact_session_memory(
         covers_from_seq = coverage.covers_from_seq,
         covers_until_seq = coverage.covers_until_seq,
         source_turn_count = coverage.source_turn_count,
-        compacted_unit_count = compacted_units.len(),
+        compacted_unit_count = history.unit_count,
         "compact summary coverage advanced"
     );
     usage_report.covers_from_seq = Some(coverage.covers_from_seq);

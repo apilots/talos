@@ -1,7 +1,8 @@
 //! Real SQLite resets between terminal selection and canonical event reduction.
 use super::*;
+use crate::test_support::test_session_record;
 use talos_storage::Storage;
-use talos_store::session::{SessionRecord, SessionStore, SessionTreeIdentity};
+use talos_store::session::{SessionRecord, SessionStore};
 
 async fn reset_fixture() -> (
     tempfile::TempDir,
@@ -22,38 +23,14 @@ async fn reset_fixture() -> (
     let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
     store
         .insert_session_record(&SessionRecord {
-            session_kind: talos_types::SessionKind::Standard,
-            id: "session-1".into(),
-            agent_id: "default".into(),
-            execution_node_id: "embedded".into(),
-            tree_identity: SessionTreeIdentity::Primary,
             workspace_id: "workspace".into(),
             title: "Reset race".into(),
             user_id: "user".into(),
-            source_type: Default::default(),
-            source_provider: Default::default(),
-            channel_id: None,
-            thread_id: None,
-            environment: None,
-            created_at: 1,
-            last_activity: 1,
-            message_count: 0,
-            latest_turn_seq: 0,
-            memory_processed_until_event_seq: 0,
-            usage: Default::default(),
-            conf: Default::default(),
-            project_id: None,
-            current_directory: None,
-            pinned: false,
+            ..test_session_record("session-1")
         })
         .await
         .unwrap();
-    commit_completed_turn(
-        store.as_ref(),
-        AgentTurnRef::new("session-1", "turn-1"),
-        "1",
-    )
-    .await;
+    complete_numbered_turns(&store, [1]).await;
     let history = SessionHistoryService::new(Arc::new(TimelineEventService::new(store.clone())));
     (home, store, history, storage)
 }
@@ -86,12 +63,7 @@ async fn concurrent_reset_restarts_a_cursorless_history_page() {
 #[tokio::test]
 async fn concurrent_reset_invalidates_an_existing_history_cursor() {
     let (_home, store, history, storage) = reset_fixture().await;
-    commit_completed_turn(
-        store.as_ref(),
-        AgentTurnRef::new("session-1", "turn-2"),
-        "2",
-    )
-    .await;
+    complete_numbered_turns(&store, [2]).await;
     let cursor = history
         .read("session-1", None, Some(1))
         .await
@@ -157,12 +129,7 @@ async fn repeated_resets_exhaust_the_bounded_history_read_attempts() {
 async fn reset_invalidates_a_descending_history_cursor() {
     use talos_types::SessionHistorySort::Desc;
     let (_home, store, history, _storage) = reset_fixture().await;
-    commit_completed_turn(
-        store.as_ref(),
-        AgentTurnRef::new("session-1", "turn-2"),
-        "2",
-    )
-    .await;
+    complete_numbered_turns(&store, [2]).await;
     let cursor = history
         .read_sorted("session-1", None, Some(1), Desc)
         .await

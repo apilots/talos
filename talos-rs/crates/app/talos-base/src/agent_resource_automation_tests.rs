@@ -32,17 +32,7 @@ impl AutomationControl for RecordedAutomation {
 
 #[tokio::test]
 async fn automation_requires_the_exact_registered_worker_invocation() {
-    let storage = Arc::new(
-        SqliteStorage::new_with_max_connections(":memory:", 1)
-            .await
-            .unwrap(),
-    );
-    talos_store::migration::run_migrations(
-        storage.pool(),
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite"),
-    )
-    .await
-    .unwrap();
+    let storage = talos_store::in_memory_storage().await.unwrap();
     let pool = storage.pool().clone();
     let nodes = AgentNodeService::new(Arc::new(DatabaseAgentNodeStore::new(&storage)));
     let sessions = Arc::new(DatabaseSessionStore::new(storage).await.unwrap());

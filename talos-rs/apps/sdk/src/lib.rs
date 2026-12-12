@@ -3,6 +3,22 @@
 //! The SDK exposes the local JSON-RPC stdio client used by CLI, TUI, Desktop,
 //! and protocol integration tests.
 
+#![recursion_limit = "512"]
+
+// Both the SDK trait and the App Server transport consume this selection.
+// The embedded transport implements the same trait with its own routing policy.
+talos_app_protocol::gateway_method_policy! {
+    sdk_client_policy, standard;
+    manual:
+        Initialize, DesktopStreamOpen, DesktopStreamSend, DesktopStreamClose,
+        DesktopWorkerIdentity, DesktopWorkerEnroll, SessionFork, GitCheckoutRead,
+        FilePreviewPrepare, FilePreviewRead, FilePreviewClose, ComputerLocal,
+        ComputerReadManagedWorker, ComputerCreateManagedWorker, TrajectoryCapabilities,
+        EventUnsubscribe, FileUpload, FileContent, AuthLogout, AuthLoginStatus, AuthSessionClear;
+    file: FileList, FileRead, FileUpdate, FileDelete;
+    trajectory: TrajectoryReadTurn, TrajectoryReadRequest, TrajectoryReadTool, TrajectoryReadPayload;
+}
+
 pub mod app_server;
 mod contract;
 mod login;

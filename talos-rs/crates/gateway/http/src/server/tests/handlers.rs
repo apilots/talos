@@ -1,4 +1,43 @@
 use super::*;
+use talos_app_protocol::requests::{ClientMethod, ClientRequest};
+
+// Run each writer against its own copy of the initial Session.
+async fn session_change<T: serde::de::DeserializeOwned>(
+    method: ClientMethod,
+    verb: &str,
+    suffix: &str,
+    mut body: Value,
+) -> [T; 2] {
+    let request = Request::builder()
+        .method(verb)
+        .uri(format!("/v1/sessions/mock-session{suffix}"))
+        .header("content-type", "application/json")
+        .body(if body.is_null() {
+            Body::empty()
+        } else {
+            Body::from(body.to_string())
+        })
+        .unwrap();
+    let http = test_router(test_state(false).await)
+        .oneshot(request)
+        .await
+        .unwrap();
+    assert_eq!(http.status(), StatusCode::OK, "HTTP {method}");
+    body["sessionId"] = "mock-session".into();
+    let params = ClientRequest::decode(method.as_str(), Some(body))
+        .unwrap()
+        .params;
+    let rpc = rpc_body(
+        test_state(false).await.as_ref(),
+        &talos_service::Actor::regular("static-token"),
+        params,
+    )
+    .await;
+    [
+        response_success_json(http).await,
+        serde_json::from_value(rpc).unwrap(),
+    ]
+}
 
 fn canonical_memory(body: &str) -> String {
     let timezone = talos_config::parse_timezone("Asia/Shanghai").expect("timezone");
@@ -30,81 +69,15 @@ fn canonical_memory(body: &str) -> String {
     document.render().expect("render Dream Memory")
 }
 
-async fn test_state_with_config_and_plugin_manager(
-    config: talos_types::TalosConfig,
-    plugin_manager: talos_worker::manager::plugins::PluginManagerService,
-    auth_disabled: bool,
-) -> Arc<HttpApiState> {
-    let (auth_service, user_service) = test_auth_services();
-    let agent_execution_store = test_agent_execution_store().await;
-    let event_service = event_service_from_store(agent_execution_store.clone());
-    let config_store: Arc<dyn ConfigStore> =
-        Arc::new(InMemoryLlmConfigStore::new(config.llm.clone()));
-    let (session_store, nodes) = test_session_store().await;
-    let memory = talos_worker::workspace::MemoryService::new(
-        config.clone(),
-        Arc::new(talos_store::memory::MemoryStore::in_memory().await.unwrap()),
-    )
-    .unwrap();
-    let project_store = Arc::new(talos_store::project::MockProjectStore::new());
-    let files = test_file_service(project_store.clone(), config.storage.files.clone()).await;
-    let reload_hook = test_config_reload_hook(config.clone());
-    let config_service = talos_worker::config::ConfigService::new(
-        config_store,
-        plugin_manager.execution_gate(),
-        reload_hook,
-    );
-    let app = TalosService::new(
-        Arc::new(
-            TestAgentCoordinator::new(
-                config.clone(),
-                memory,
-                plugin_manager.clone(),
-                config_service.clone(),
-            )
-            .await,
-        ),
-        nodes,
-        session_store,
-        agent_execution_store,
-        project_store,
-        Arc::new(EmptyProfileStore),
-        files,
-        event_service.clone(),
-        config.clone(),
-        auth_service.clone(),
-        user_service,
-    );
-    Arc::new(HttpApiState::from_service(
-        Arc::new(app),
-        event_service,
-        config,
-        auth_service,
-        auth_disabled,
-        Arc::new(ServerLifecycle::new()),
-    ))
-}
-
 #[tokio::test]
 async fn test_health() {
     let state = test_state(false).await;
     let app = Router::new()
         .route("/health", get(health_handler))
         .with_state(state);
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .uri("/health")
-                .body(Body::empty())
-                .expect("request should build"),
-        )
-        .await
-        .expect("request should succeed");
+    let resp = get_response(app, "/health").await;
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
-        .await
-        .expect("body should be readable");
-    let payload: Value = serde_json::from_slice(&body).expect("payload should be valid json");
+    let payload: Value = response_json(resp).await;
     assert_eq!(payload["auth_enabled"], true);
     assert_eq!(payload["cloud_auth_url"], "http://127.0.0.1:3000");
 }
@@ -115,20 +88,9 @@ async fn test_health_reports_auth_disabled() {
     let app = Router::new()
         .route("/health", get(health_handler))
         .with_state(state);
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .uri("/health")
-                .body(Body::empty())
-                .expect("request should build"),
-        )
-        .await
-        .expect("request should succeed");
+    let resp = get_response(app, "/health").await;
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
-        .await
-        .expect("body should be readable");
-    let payload: Value = serde_json::from_slice(&body).expect("payload should be valid json");
+    let payload: Value = response_json(resp).await;
     assert_eq!(payload["auth_enabled"], false);
 }
 
@@ -137,22 +99,11 @@ async fn test_models() {
     let state = test_state(false).await;
     let app = Router::new()
         .route("/v1/models", get(list_models_handler))
-        .with_state(state);
+        .with_state(state.clone());
 
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .uri("/v1/models")
-                .body(Body::empty())
-                .expect("request should build"),
-        )
-        .await
-        .expect("request should succeed");
+    let resp = get_response(app, "/v1/models").await;
     assert_eq!(resp.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
-        .await
-        .expect("body should be readable");
-    let payload: Value = serde_json::from_slice(&body).expect("payload should be valid json");
+    let payload: Value = response_json(resp).await;
     assert_eq!(payload["status"], "success");
     assert_eq!(payload["data"]["models"][0]["id"], "qwen-plus");
     assert_eq!(payload["data"]["models"][0]["provider"], "bailian");
@@ -165,6 +116,13 @@ async fn test_models() {
             "reasoningEffort": "medium"
         })
     );
+    let rpc = rpc_body(
+        &state,
+        &talos_service::Actor::regular("static-token"),
+        rpc_test_params!(list_models, Default::default()),
+    )
+    .await;
+    assert_eq!(rpc, payload["data"]);
 }
 
 #[tokio::test]
@@ -246,13 +204,12 @@ fn admin_auth() -> RequestIdentity {
 
 #[tokio::test]
 async fn test_profile_handler_returns_shared_profile_response() {
-    let state = test_state(false).await;
-
-    let response = read_profile_handler(State(state), axum::extract::Extension(test_auth()))
-        .await
-        .expect("profile read should succeed");
-
-    let data = expect_success(response.0);
+    let data: talos_types::ProfileReadResponse = shared_get(
+        &test_state(false).await,
+        "/v1/profile",
+        rpc_test_params!(read_profile, talos_types::ProfileReadRequest {}),
+    )
+    .await;
     assert_eq!(data.session_count, 1);
     assert_eq!(data.message_count, 1);
     assert_eq!(data.project_count, 0);
@@ -261,17 +218,12 @@ async fn test_profile_handler_returns_shared_profile_response() {
 
 #[tokio::test]
 async fn test_list_sessions_handler_returns_data_array() {
-    let state = test_state(false).await;
-
-    let response = list_sessions_handler(
-        State(state),
-        axum::extract::Extension(test_auth()),
-        super::super::product_scope::ProductQuery(SessionListRequest::default()),
+    let data: talos_types::SessionListResponse = shared_get(
+        &test_state(false).await,
+        "/v1/sessions",
+        rpc_test_params!(list_sessions, SessionListRequest::default()),
     )
-    .await
-    .expect("list sessions should succeed");
-
-    let data = expect_success(response.0);
+    .await;
     assert_eq!(data.sessions.len(), 1);
     assert_eq!(data.sessions[0].session.id, "mock-session");
     assert!(!data.sessions[0].has_active_turn);
@@ -293,16 +245,7 @@ async fn test_get_session_handler_returns_not_found_for_unknown_session() {
         .expect_err("unknown session should fail in the service")
         .to_api_error();
 
-    let err = get_session_handler(
-        State(state),
-        axum::extract::Extension(test_auth()),
-        Path("unknown-session".to_string()),
-        Query(crate::server::sessions::SessionGetQuery::default()),
-    )
-    .await
-    .expect_err("unknown session should return error");
-
-    let response = err.into_response();
+    let response = get_response(test_router(state), "/v1/sessions/unknown-session").await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let body = axum::body::to_bytes(response.into_body(), 16_384)
         .await
@@ -316,118 +259,100 @@ async fn test_get_session_handler_returns_not_found_for_unknown_session() {
 #[tokio::test]
 async fn test_get_session_handler_returns_session_usage() {
     let state = test_state(false).await;
-
-    let response = get_session_handler(
-        State(state),
-        axum::extract::Extension(test_auth()),
-        Path("mock-session".to_string()),
-        Query(crate::server::sessions::SessionGetQuery::default()),
-    )
-    .await
-    .expect("known session should be returned");
-
-    let data = expect_success(response.0);
-    assert_eq!(data.session.usage.tokens.total_tokens, 120);
-    assert_eq!(
-        data.session
-            .usage
-            .context
-            .as_ref()
-            .map(|context| context.used_tokens),
-        Some(80)
-    );
+    for (path, expected_agent) in [
+        ("/v1/sessions/mock-session", None),
+        (
+            "/v1/sessions/mock-session?includeAgentIdentity=true",
+            Some("default"),
+        ),
+    ] {
+        let request = talos_types::SessionGetRequest {
+            session_id: "mock-session".into(),
+            include_agent_identity: expected_agent.is_some(),
+        };
+        let data: talos_types::SessionGetResponse =
+            shared_get(&state, path, rpc_test_params!(get_session, request)).await;
+        assert_eq!(data.session.agent_id.as_deref(), expected_agent);
+        assert_eq!(data.session.usage.tokens.total_tokens, 120);
+        assert_eq!(
+            data.session
+                .usage
+                .context
+                .map(|context| context.used_tokens),
+            Some(80)
+        );
+    }
 }
 
 #[tokio::test]
 async fn test_patch_session_handler_returns_success_ack() {
-    let state = test_state(false).await;
-
-    let response = patch_session_handler(
-        State(state),
-        axum::extract::Extension(test_auth()),
-        Path("mock-session".to_string()),
-        Json(
-            serde_json::from_value(serde_json::json!({
-                "conf": {
-                    "modelSelection": {
-                        "modelRef": {
-                            "provider": "bailian",
-                            "id": "qwen-plus"
-                        },
-                        "reasoningEffort": "medium"
-                    }
+    for data in session_change::<talos_types::SessionUpdateResponse>(
+        ClientMethod::SessionPatch,
+        "PATCH",
+        "",
+        serde_json::json!({
+            "conf": {
+                "modelSelection": {
+                    "modelRef": { "provider": "bailian", "id": "qwen-plus" },
+                    "reasoningEffort": "medium"
                 }
-            }))
-            .expect("patch request should deserialize"),
-        ),
+            }
+        }),
     )
     .await
-    .expect("patch session should succeed");
-
-    let data = expect_success(response.0);
-    assert_eq!(data.session.id, "mock-session");
+    {
+        assert_eq!(data.session.id, "mock-session");
+    }
 }
 
 #[tokio::test]
 async fn test_close_session_handler_returns_success() {
-    let state = test_state(false).await;
-
-    let response = close_session_handler(
-        State(state),
-        axum::extract::Extension(test_auth()),
-        Path("mock-session".to_string()),
+    for data in session_change::<talos_types::SessionCloseResponse>(
+        ClientMethod::SessionClose,
+        "POST",
+        "/close",
+        Value::Null,
     )
     .await
-    .expect("close session should succeed");
-
-    let data = expect_success(response.0);
-    assert!(data.success);
+    {
+        assert!(data.success);
+    }
 }
 
 #[tokio::test]
 async fn test_delete_session_handler_returns_success() {
-    let state = test_state(false).await;
-
-    let response = delete_session_handler(
-        State(state),
-        axum::extract::Extension(test_auth()),
-        Path("mock-session".to_string()),
+    for data in session_change::<talos_types::SessionDeleteResponse>(
+        ClientMethod::SessionDelete,
+        "DELETE",
+        "",
+        Value::Null,
     )
     .await
-    .expect("delete session should succeed");
-
-    let data = expect_success(response.0);
-    assert!(data.success);
+    {
+        assert!(data.success);
+    }
 }
 
 #[tokio::test]
 async fn test_compact_session_handler_returns_session_payload() {
-    let state = test_state(false).await;
-
-    let response = compact_session_handler(
-        State(state),
-        axum::extract::Extension(test_auth()),
-        Path("mock-session".to_string()),
+    for data in session_change::<talos_types::SessionCompactResponse>(
+        ClientMethod::SessionCompact,
+        "POST",
+        "/compact",
+        Value::Null,
     )
     .await
-    .expect("compact session should succeed");
-
-    let data = expect_success(response.0);
-    assert_eq!(data.session.id, "mock-session");
-    assert_eq!(data.session.message_count, 1);
+    {
+        assert_eq!(data.session.id, "mock-session");
+        assert_eq!(data.session.message_count, 1);
+    }
 }
 
 #[tokio::test]
 async fn test_compact_session_handler_maps_active_turn_to_conflict() {
     let execution_store = test_agent_execution_store().await;
     let worker_fixture = running_agent_events("mock-session", "turn-running").await;
-    let state = test_state_with_event_store_and_agent_execution_store(
-        false,
-        execution_store.clone(),
-        execution_store,
-        Some(worker_fixture),
-    )
-    .await;
+    let state = state_for_execution(execution_store, Some(worker_fixture)).await;
 
     let error = compact_session_handler(
         State(state),
@@ -442,20 +367,18 @@ async fn test_compact_session_handler_maps_active_turn_to_conflict() {
 
 #[tokio::test]
 async fn test_clear_session_handler_returns_reset_session_payload() {
-    let state = test_state(false).await;
-
-    let response = clear_session_handler(
-        State(state),
-        axum::extract::Extension(test_auth()),
-        Path("mock-session".to_string()),
+    for data in session_change::<talos_types::SessionClearResponse>(
+        ClientMethod::SessionClear,
+        "POST",
+        "/clear",
+        Value::Null,
     )
     .await
-    .expect("clear session should succeed");
-
-    let data = expect_success(response.0);
-    assert_eq!(data.session.id, "mock-session");
-    assert_eq!(data.session.message_count, 0);
-    assert_eq!(data.session.usage.tokens.total_tokens, 0);
+    {
+        assert_eq!(data.session.id, "mock-session");
+        assert_eq!(data.session.message_count, 0);
+        assert_eq!(data.session.usage.tokens.total_tokens, 0);
+    }
 }
 
 #[tokio::test]
@@ -463,16 +386,19 @@ async fn test_get_workspace_doc_handler_returns_exists_false_for_missing_file() 
     let (config, workspace_dir) = isolated_test_config();
     let state = test_state_with_config(config, false).await;
 
-    let response = get_workspace_doc_handler(
-        super::super::product_scope::ProductQuery(Default::default()),
-        State(state),
-        axum::extract::Extension(test_auth()),
-        Path("soul".to_string()),
+    let data: talos_types::WorkspaceDocReadResponse = shared_get(
+        &state,
+        "/v1/workspace/docs/soul",
+        rpc_test_params!(
+            read_workspace_doc,
+            talos_types::WorkspaceDocReadRequest {
+                node_id: None,
+                agent_id: None,
+                kind: talos_types::WorkspaceDocKind::Soul,
+            }
+        ),
     )
-    .await
-    .expect("get workspace doc should succeed");
-
-    let data = expect_success(response.0);
+    .await;
     assert_eq!(data.doc.kind, talos_types::WorkspaceDocKind::Soul);
     assert!(!data.doc.exists);
     assert_eq!(data.doc.content, "");
@@ -501,130 +427,61 @@ async fn test_put_and_get_memory_file_handlers_roundtrip() {
     let put_data = expect_success(put_response.0);
     assert_eq!(put_data.file.date, "2026-04-04");
 
-    let get_response = get_memory_file_handler(
-        super::super::product_scope::ProductQuery(Default::default()),
-        State(state.clone()),
-        axum::extract::Extension(test_auth()),
-        Path("2026-04-04".to_string()),
-    )
-    .await
-    .expect("get memory file should succeed");
-
-    let get_data = expect_success(get_response.0);
-    assert!(get_data.file.content.contains("stable fact"));
-
-    let list_response = list_memory_files_handler(
-        State(state),
-        axum::extract::Extension(test_auth()),
-        super::super::product_scope::ProductQuery(
-            serde_json::from_value(serde_json::json!({ "limit": 10 })).unwrap(),
+    let get_data: talos_types::MemoryFileReadResponse = shared_get(
+        &state,
+        "/v1/memory/files/2026-04-04",
+        rpc_test_params!(
+            read_memory_file,
+            talos_types::MemoryFileReadRequest {
+                node_id: None,
+                date: put_data.file.date,
+            }
         ),
     )
-    .await
-    .expect("list memory files should succeed");
-
-    let list_data = expect_success(list_response.0);
+    .await;
+    assert!(get_data.file.content.contains("stable fact"));
+    let list_data: talos_types::MemoryFileListResponse = shared_get(
+        &state,
+        "/v1/memory/files?limit=10",
+        rpc_test_params!(
+            list_memory_files,
+            talos_types::MemoryFileListRequest {
+                limit: Some(10),
+                ..Default::default()
+            }
+        ),
+    )
+    .await;
     assert_eq!(list_data.data[0].date, "2026-04-04");
     let _ = std::fs::remove_dir_all(workspace_dir);
 }
 
 #[tokio::test]
 async fn test_http_and_app_server_adapters_share_service_contract() {
+    use super::super::product_scope::ProductQuery;
     use talos_app_protocol::errors::INVALID_PARAMS;
-    use talos_app_protocol::requests::{ClientMethod, ClientRequest, ClientRequestParams};
-    use talos_app_server::{AppServerApplication, TalosApplicationAdapter};
-    use talos_types::{
-        ConfigGetRequest, MemoryFileReadRequest, ModelListRequest, WorkspaceDocKind,
-        WorkspaceDocReadRequest,
-    };
 
     let (config, workspace_dir) = isolated_test_config();
     let state = test_state_with_config(config, false).await;
-    let adapter = TalosApplicationAdapter::new(state.app.clone(), 32);
-    let actor = talos_service::Actor::regular("static-token");
-    let admin_actor =
-        talos_service::Actor::regular("admin-token").with_role(talos_auth::UserRole::Admin);
-
-    let put_response = put_memory_file_handler(
+    let admin = RequestIdentity {
+        user_id: "admin-token".into(),
+        ..admin_auth()
+    };
+    let http = get_llm_handler(
         State(state.clone()),
-        axum::extract::Extension(test_auth()),
-        Path("2026-04-04".to_string()),
-        super::super::product_scope::ProductJson(talos_types::MemoryFileWriteRequest {
-            node_id: None,
-            date: "2026-04-04".to_string(),
-            content: canonical_memory("shared service fact"),
-            expected_version: None,
-        }),
+        Some(axum::Extension(admin.clone())),
+        ProductQuery(Default::default()),
     )
     .await
-    .expect("HTTP memory write should succeed");
-    let put_data = expect_success(put_response.0);
-    assert_eq!(put_data.file.date, "2026-04-04");
-
-    let app_server_memory = adapter
-        .dispatch(
-            &actor,
-            ClientRequest {
-                computer_id: None,
-                method: ClientMethod::MemoryFileRead,
-                params: ClientRequestParams::MemoryFileRead(MemoryFileReadRequest {
-                    node_id: None,
-                    date: "2026-04-04".to_string(),
-                }),
-            },
-        )
-        .await
-        .expect("app-server memory read should use shared service");
-    assert!(app_server_memory.body["file"]["content"]
-        .as_str()
-        .unwrap()
-        .contains("shared service fact"));
-
-    let app_server_workspace = adapter
-        .dispatch(
-            &actor,
-            ClientRequest {
-                computer_id: None,
-                method: ClientMethod::WorkspaceDocRead,
-                params: ClientRequestParams::WorkspaceDocRead(WorkspaceDocReadRequest {
-                    node_id: None,
-                    agent_id: None,
-                    kind: WorkspaceDocKind::Soul,
-                }),
-            },
-        )
-        .await
-        .expect("app-server workspace read should use shared service");
-    assert_eq!(
-        app_server_workspace.body["doc"]["exists"],
-        serde_json::Value::Bool(false)
-    );
-
-    let models = adapter
-        .dispatch(
-            &actor,
-            ClientRequest {
-                computer_id: None,
-                method: ClientMethod::ModelList,
-                params: ClientRequestParams::ModelList(ModelListRequest::default()),
-            },
-        )
-        .await
-        .expect("app-server model list should use shared config service");
-    assert_eq!(models.body["models"][0]["id"], "qwen-plus");
-
-    let config = adapter
-        .dispatch(
-            &admin_actor,
-            ClientRequest {
-                computer_id: None,
-                method: ClientMethod::ConfigGet,
-                params: ClientRequestParams::ConfigGet(ConfigGetRequest::default()),
-            },
-        )
-        .await
-        .expect("app-server config get should use shared config service");
-    assert!(config.body["config"]["provider"].is_string());
+    .unwrap();
+    let rpc = rpc_body(
+        &state,
+        &super::super::access::shared_actor(&admin),
+        rpc_test_params!(get_config, Default::default()),
+    )
+    .await;
+    assert!(rpc["config"]["provider"].is_string());
+    assert_eq!(rpc, serde_json::to_value(expect_success(http.0)).unwrap());
 
     let invalid_workspace_kind = ClientRequest::decode(
         "workspace/doc/read",
@@ -638,8 +495,6 @@ async fn test_http_and_app_server_adapters_share_service_contract() {
 
 #[tokio::test]
 async fn test_plugin_http_and_app_server_adapters_share_service_contract() {
-    use talos_app_protocol::requests::{ClientMethod, ClientRequest, ClientRequestParams};
-    use talos_app_server::{AppServerApplication, TalosApplicationAdapter};
     use talos_config::PluginsRuntimeConfig;
     use talos_plugin::{PluginManager, PluginStateStore};
     use talos_types::{
@@ -682,7 +537,17 @@ Use this skill for protocol contract verification.
         }),
         talos_worker::manager::plugins::McpCredentialStore::new(temp.path().join("credentials")),
     );
-    let state = test_state_with_config_and_plugin_manager(config, plugin_manager, false).await;
+    let store = test_agent_execution_store().await;
+    let state = build_test_state_with_agent_execution_store(
+        TestStateConfig {
+            event_store: store.clone(),
+            base_config: config,
+            plugins: Some(plugin_manager),
+            ..Default::default()
+        },
+        store,
+    )
+    .await;
 
     let added = add_plugin_source_handler(
         State(state.clone()),
@@ -702,46 +567,50 @@ Use this skill for protocol contract verification.
     assert_eq!(added.plugins[0].metadata.name, "contract-skill");
     assert!(added.warnings.is_empty());
 
-    let adapter = TalosApplicationAdapter::new(state.app.clone(), 32);
     let actor = talos_service::Actor::regular("static-token");
-    let app_server_search = adapter
-        .dispatch(
-            &actor,
-            ClientRequest {
-                computer_id: None,
-                method: ClientMethod::PluginSearch,
-                params: ClientRequestParams::PluginSearch(PluginSearchRequest {
-                    node_id: None,
-                    query: Some("contract".to_string()),
-                    source_id: Some(added.source.id),
-                    kind: Some(PluginKind::Skill),
-                    status: Some(PluginSearchStatusFilter::Any),
-                    refresh: PluginSearchRefreshPolicy::CacheOnly,
-                    limit: Some(10),
-                }),
-            },
-        )
-        .await
-        .expect("app-server plugin search should use shared service");
+    let search = PluginSearchRequest {
+        node_id: None,
+        query: Some("contract".to_string()),
+        source_id: Some(added.source.id),
+        kind: Some(PluginKind::Skill),
+        status: Some(PluginSearchStatusFilter::Any),
+        refresh: PluginSearchRefreshPolicy::CacheOnly,
+        limit: Some(10),
+    };
+    let router = test_router(state.clone());
+    let http = post_json(
+        router,
+        rpc_http_path!(search_plugins),
+        serde_json::to_vec(&search).unwrap(),
+        None,
+    )
+    .await;
+    assert_eq!(http.status(), StatusCode::OK);
+    let http: talos_types::ApiResponse<Value> = response_json(http).await;
+    let app_server_search =
+        rpc_body(&state, &actor, rpc_test_params!(search_plugins, search)).await;
+    assert_eq!(app_server_search, expect_success(http));
 
     assert_eq!(
-        app_server_search.body["plugins"][0]["metadata"]["name"],
+        app_server_search["plugins"][0]["metadata"]["name"],
         "contract-skill"
     );
     assert_eq!(
-        app_server_search.body["warnings"].as_array().map(Vec::len),
+        app_server_search["warnings"].as_array().map(Vec::len),
         Some(0)
     );
 
     // A real JSON HTTP request imports a write-only token; App Server reads and clears the same state.
-    let router = Router::new()
-        .route("/v1/mcp/servers/import", post(import_mcp_server_handler))
-        .layer(axum::Extension(test_auth()))
-        .with_state(state.clone());
-    let response = router.oneshot(Request::builder().method("POST").uri("/v1/mcp/servers/import").header("content-type", "application/json").body(Body::from(serde_json::json!({
+    let router = test_router(state.clone());
+    let response = post_json(
+        router,
+        "/v1/mcp/servers/import",
+        serde_json::json!({
         "json": "{\"mcpServers\":{\"contract_mcp\":{\"url\":\"https://example.com/mcp\",\"headers\":{\"Authorization\":\"Bearer contract-private-token\"}}}}",
         "enable": false, "conflictPolicy": "reject"
-    }).to_string())).unwrap()).await.unwrap();
+    }).to_string(),
+        None,
+    ).await;
     assert_eq!(response.status(), StatusCode::OK);
     let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
         .await
@@ -751,41 +620,33 @@ Use this skill for protocol contract verification.
     let owner = talos_types::McpDefinitionRef::Plugin {
         install_id: serde_json::from_value(body["data"]["install"]["id"].clone()).unwrap(),
     };
-    let authentication = adapter
-        .dispatch(
-            &actor,
-            ClientRequest {
-                computer_id: None,
-                method: ClientMethod::McpAuthenticationRead,
-                params: ClientRequestParams::McpAuthenticationRead(
-                    talos_types::McpAuthenticationReadRequest {
-                        node_id: None,
-                        server: owner.clone(),
-                    },
-                ),
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(authentication.body["state"]["type"], "credentialsStored");
-    let cleared = adapter
-        .dispatch(
-            &actor,
-            ClientRequest {
-                computer_id: None,
-                method: ClientMethod::McpCredentialsUpdate,
-                params: ClientRequestParams::McpCredentialsUpdate(
-                    talos_types::McpCredentialsUpdateRequest {
-                        node_id: None,
-                        server: owner,
-                        change: talos_types::McpCredentialsChange::Clear,
-                    },
-                ),
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(cleared.body["state"]["type"], "missing");
+    let authentication = rpc_body(
+        &state,
+        &actor,
+        rpc_test_params!(
+            read_mcp_authentication,
+            talos_types::McpAuthenticationReadRequest {
+                node_id: None,
+                server: owner.clone(),
+            }
+        ),
+    )
+    .await;
+    assert_eq!(authentication["state"]["type"], "credentialsStored");
+    let cleared = rpc_body(
+        &state,
+        &actor,
+        rpc_test_params!(
+            update_mcp_credentials,
+            talos_types::McpCredentialsUpdateRequest {
+                node_id: None,
+                server: owner,
+                change: talos_types::McpCredentialsChange::Clear,
+            }
+        ),
+    )
+    .await;
+    assert_eq!(cleared["state"]["type"], "missing");
 
     // Both adapters page the same live connection owner and expose safe errors.
     mcp.prepare(
@@ -844,22 +705,19 @@ Use this skill for protocol contract verification.
     );
     assert_eq!(first.data[0].name, "alpha");
     assert_eq!(first.next_cursor.as_deref(), Some("alpha"));
-    let second = adapter
-        .dispatch(
-            &actor,
-            ClientRequest {
-                computer_id: None,
-                method: ClientMethod::McpServerList,
-                params: ClientRequestParams::McpServerList(talos_types::McpServerListRequest {
-                    node_id: None,
-                    cursor: first.next_cursor,
-                    limit: Some(1),
-                }),
-            },
-        )
-        .await
-        .unwrap()
-        .body;
+    let second = rpc_body(
+        &state,
+        &actor,
+        rpc_test_params!(
+            list_mcp_servers,
+            talos_types::McpServerListRequest {
+                node_id: None,
+                cursor: first.next_cursor,
+                limit: Some(1),
+            }
+        ),
+    )
+    .await;
     assert_eq!(second["data"][0]["name"], "beta");
     assert_eq!(second["data"][0]["status"]["status"], "failed");
     assert_eq!(second["data"][0]["toolCount"], 0);
@@ -892,32 +750,29 @@ async fn test_search_memory_files_handler_returns_matching_data() {
     .expect("memory file should write");
     let state = test_state_with_config(config, false).await;
 
-    let response = search_memory_files_handler(
-        State(state.clone()),
-        axum::extract::Extension(test_auth()),
-        super::super::product_scope::ProductQuery(
-            serde_json::from_value(serde_json::json!({
-                "query": "stable",
-                "limit": 5
-            }))
-            .unwrap(),
+    let search_data: talos_types::MemorySearchResponse = shared_get(
+        &state,
+        "/v1/memory/search?query=stable&limit=5",
+        rpc_test_params!(
+            search_memory,
+            serde_json::from_value(serde_json::json!({ "query": "stable", "limit": 5 })).unwrap()
         ),
     )
-    .await
-    .expect("search memory should succeed");
-
-    let search_data = expect_success(response.0);
+    .await;
     assert_eq!(search_data.data[0].source.date, "2026-04-04");
     let memory_id = search_data.data[0].memory_id.clone();
-    let detail = get_memory_handler(
-        super::super::product_scope::ProductQuery(Default::default()),
-        State(state),
-        axum::extract::Extension(test_auth()),
-        Path(memory_id.clone()),
+    let detail: talos_types::MemoryGetResponse = shared_get(
+        &state,
+        &format!("/v1/memory/entries/{memory_id}"),
+        rpc_test_params!(
+            get_memory,
+            talos_types::MemoryGetRequest {
+                node_id: None,
+                memory_id: memory_id.clone()
+            }
+        ),
     )
-    .await
-    .expect("get memory should succeed");
-    let detail = expect_success(detail.0);
+    .await;
     assert_eq!(detail.memory.memory_id, memory_id);
     assert!(detail.memory.body.contains("stable fact"));
     let _ = std::fs::remove_dir_all(workspace_dir);
@@ -940,9 +795,8 @@ async fn test_http_server_listen_addr_uses_configured_host() {
 
 #[tokio::test]
 async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_computer() {
-    use talos_app_protocol::requests::ClientRequest;
     use talos_app_server::{AppServerApplication, TalosApplicationAdapter};
-    use talos_store::project::ProjectRecord;
+    use talos_store::project::ProjectStore;
     use talos_types::ProjectListResponse;
 
     let owner = test_auth();
@@ -951,49 +805,47 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
         ..test_auth()
     };
     let directory = tempfile::tempdir().unwrap().path().join("retained-project");
-    let mut projects = MockProjectStore::new();
+    let projects = StorageProjectStore::in_memory().await.unwrap();
     // The remote computer has no registered worker, and neither binding needs a live directory.
-    for (actor, node_id, project_id) in [
-        (&owner, "embedded", "local-project"),
-        (&owner, "offline-worker", "remote-project"),
-        (&other, "offline-worker", "other-project"),
-    ] {
-        projects = projects.with_project(ProjectRecord {
-            execution_node_id: node_id.into(),
-            project_id: project_id.into(),
-            name: project_id.into(),
-            user_id: actor.user_id.clone(),
-            directory: directory.clone(),
-            status: Default::default(),
-            created_at: 0,
-            updated_at: 0,
-            session_count: 0,
-        });
-    }
+    let local = projects
+        .create_project_on_node("local-project", &directory, &owner.user_id, "embedded")
+        .await
+        .unwrap();
+    let remote = projects
+        .create_project_on_node(
+            "remote-project",
+            &directory,
+            &owner.user_id,
+            "offline-worker",
+        )
+        .await
+        .unwrap();
+    let other_proj = projects
+        .create_project_on_node(
+            "other-project",
+            &directory,
+            &other.user_id,
+            "offline-worker",
+        )
+        .await
+        .unwrap();
     let store = test_agent_execution_store().await;
     let state = build_test_state_with_stores(
         TestStateConfig {
             event_store: store.clone(),
-            base_config: test_config(),
-            auth_disabled: false,
-            lifecycle: Arc::new(ServerLifecycle::new()),
-            config_store: None,
-            worker_fixture: None,
-            held_turn: None,
+            ..Default::default()
         },
         store,
         Arc::new(projects),
         None,
     )
     .await;
-    let app = Router::new()
-        .route("/v1/projects", get(list_projects_handler))
-        .with_state(state.clone());
+    let app = HttpServer::product_routes().with_state(state.clone());
     let adapter = TalosApplicationAdapter::new(state.app.clone(), 32);
 
-    let local_project = ("local-project", "embedded");
-    let remote_project = ("remote-project", "offline-worker");
-    let other_project = ("other-project", "offline-worker");
+    let local_project = (local.project_id.as_str(), "embedded");
+    let remote_project = (remote.project_id.as_str(), "offline-worker");
+    let other_project = (other_proj.project_id.as_str(), "offline-worker");
     let cases: &[(_, _, &[_])] = &[
         (&owner, Some("offline-worker"), &[remote_project]),
         (&owner, Some("embedded"), &[local_project]),
@@ -1019,17 +871,17 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
             .await
             .unwrap();
         assert_eq!(http.status(), StatusCode::OK);
-        let body = axum::body::to_bytes(http.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let http: ProjectListResponse = expect_success(serde_json::from_slice(&body).unwrap());
-        let bindings: Vec<_> = http
+        let http: ProjectListResponse = response_success_json(http).await;
+        let mut bindings: Vec<_> = http
             .projects
             .iter()
             .map(|project| (project.project_id.as_str(), project.node_id.as_str()))
             .collect();
+        bindings.sort_unstable();
+        let mut expected_sorted = expected.to_vec();
+        expected_sorted.sort_unstable();
         assert_eq!(
-            bindings, expected,
+            bindings, expected_sorted,
             "HTTP list for {}, {node_id:?}",
             actor.user_id
         );
@@ -1056,8 +908,6 @@ async fn project_list_http_and_rpc_filter_retained_projects_by_actor_and_compute
 
 #[tokio::test]
 async fn workspace_info_http_and_rpc_share_actor_scoped_storage_locations() {
-    use talos_app_protocol::requests::{ClientMethod, ClientRequest, ClientRequestParams};
-    use talos_app_server::{AppServerApplication, TalosApplicationAdapter};
     let (config, workspace_dir) = isolated_test_config();
     let expected = talos_types::WorkspaceInfoResponse {
         workspace_id: config.default_workspace_id().into(),
@@ -1074,29 +924,13 @@ async fn workspace_info_http_and_rpc_share_actor_scoped_storage_locations() {
             .into_owned(),
     };
     let state = test_state_with_config(config, false).await;
-    let http = workspace_info_handler(
-        super::super::product_scope::ProductQuery(talos_types::WorkspaceInfoRequest::default()),
-        State(state.clone()),
-        axum::extract::Extension(test_auth()),
+    let actual: talos_types::WorkspaceInfoResponse = shared_get(
+        &state,
+        "/v1/workspace/info",
+        rpc_test_params!(workspace_info, Default::default()),
     )
-    .await
-    .unwrap();
-    assert_eq!(expect_success(http.0), expected);
-    let adapter = TalosApplicationAdapter::new(state.app.clone(), 32);
-    let rpc = adapter
-        .dispatch(
-            &talos_service::Actor::regular("static-token"),
-            ClientRequest {
-                computer_id: None,
-                method: ClientMethod::WorkspaceInfo,
-                params: ClientRequestParams::WorkspaceInfo(talos_types::WorkspaceInfoRequest {
-                    node_id: None,
-                }),
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(rpc.body, serde_json::to_value(expected).unwrap());
+    .await;
+    assert_eq!(actual, expected);
     assert!(!workspace_dir.join("static-token/profile.json").exists());
     std::fs::remove_dir_all(workspace_dir).unwrap();
 }

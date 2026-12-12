@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use talos_agent_api::AgentTurnRef;
 use talos_error::TalosResult;
 
-use super::record::{parse_active_turn, parse_event_record};
+use super::record::{parse_active_turn, parse_event_record, ACTIVE_TURN_QUERY};
 use super::{
     AgentActiveTurnRecord, AgentCancellationAdmission, AgentEventRecord, AgentExecutionStore,
     CommandLease, CommandReservation, IdempotencyReservation,
@@ -304,29 +304,6 @@ impl AgentExecutionStore for DatabaseSessionStore {
         Ok(rows.first().and_then(|row| row.get_i64("event_seq")))
     }
 
-    async fn get_latest_agent_terminal_event(
-        &self,
-        session_id: &str,
-    ) -> TalosResult<Option<AgentEventRecord>> {
-        let rows = self
-            .storage
-            .query(
-                r#"
-                SELECT event_seq, session_id, turn_id, sequence,
-                       occurred_at, persisted_at, payload_json
-                FROM committed_agent_events
-                WHERE session_id = ?1
-                  AND history_generation = COALESCE((SELECT history_generation FROM sessions WHERE session_key = ?1), 0)
-                  AND json_extract(payload_json, '$.type') IN ('turnCompleted', 'turnFailed')
-                ORDER BY event_seq DESC
-                LIMIT 1
-                "#,
-                &[session_id],
-            )
-            .await?;
-        rows.first().map(parse_event_record).transpose()
-    }
-
     async fn list_latest_agent_terminal_events(
         &self,
         session_id: &str,
@@ -436,21 +413,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
         &self,
         session_id: &str,
     ) -> TalosResult<Option<AgentActiveTurnRecord>> {
-        let rows = self
-            .storage
-            .query(
-                r#"
-                SELECT active.session_id, active.turn_id, active.initial_message_id,
-                       active.state, active.cancellation_request_id, active.last_event_seq,
-                       (SELECT event.payload_json FROM visible_agent_events AS event
-                        WHERE event.event_seq = active.last_event_seq) AS active_payload_json,
-                       active.updated_at
-                FROM agent_active_turns AS active
-                WHERE active.session_id = ?
-                "#,
-                &[session_id],
-            )
-            .await?;
+        let rows = self.storage.query(ACTIVE_TURN_QUERY, &[session_id]).await?;
         rows.first().map(parse_active_turn).transpose()
     }
 }

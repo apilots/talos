@@ -3,11 +3,10 @@ import json
 import re
 import threading
 import unittest
-import urllib.error
-import urllib.request
 from http.server import ThreadingHTTPServer
 
 import fixture
+from e2e_net import http_json_response
 
 
 class AuxiliaryModelTest(unittest.TestCase):
@@ -37,16 +36,8 @@ class AuxiliaryModelTest(unittest.TestCase):
             ],
             **overrides,
         }
-        request = urllib.request.Request(
-            f'http://127.0.0.1:{self.server.server_port}/v1/chat/completions',
-            data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'})
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        try:
-            response = opener.open(request, timeout=5)
-        except urllib.error.HTTPError as error:
-            response = error
-        with response:
-            return response.status, json.load(response)
+        return http_json_response(
+            f'http://127.0.0.1:{self.server.server_port}/v1/chat/completions', body, timeout=5)
 
     def test_title_returns_task_name_without_tools(self):
         payload = {'user_message': 'BROWSER_WORKER_ACCEPTANCE', 'assistant_response': 'Done'}

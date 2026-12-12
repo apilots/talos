@@ -798,17 +798,17 @@ export type ConfigPath = "llm" | "webSearch" | "sessionMessageSendPolicy";
 
 export type SessionMessageSendPolicy = "queue" | "steer";
 
-export type ConfigGetRequest = { nodeId: string | null, path: ConfigPath, };
+export type ConfigGetRequest = { nodeId?: string | null, path: ConfigPath, };
 
-export type ConfigUpdateRequest = { nodeId: string | null, value: ConfigValue, };
+export type ConfigUpdateRequest = { nodeId?: string | null, value: ConfigValue, };
 
 export type ConfigResponse = { "type": "llm", config: LlmConfig, model_readiness: ModelReadiness, provider_keys: { [key in string]?: ProviderKeyStatus }, provider_capabilities: { [key in string]?: ProviderProtocolCapabilities }, } | { "type": "webSearch", config: WebSearchToolConfig, } | { "type": "sessionMessageSendPolicy", policy: SessionMessageSendPolicy, };
 
-export type ConfigDeleteRequest = { nodeId: string | null, path: string, };
+export type ConfigDeleteRequest = { nodeId?: string | null, path: string, };
 
 export type ConfigDeleteResponse = { success: boolean, };
 
-export type ConfigReloadRequest = { nodeId: string | null, };
+export type ConfigReloadRequest = { nodeId?: string | null, };
 
 export type ConfigReloadResponse = { success: boolean, };
 

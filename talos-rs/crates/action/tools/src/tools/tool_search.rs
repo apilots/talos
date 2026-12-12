@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use talos_error::{TalosError, TalosResult};
 
-use crate::spec::{ToolBehaviorFlags, ToolResultPolicy};
+use crate::spec::ToolBehaviorFlags;
 use crate::state::CatalogToolEntry;
 use crate::{Tool, ToolContext, ToolOutputPayload};
 
@@ -32,17 +32,7 @@ pub struct ToolSearchTool;
 
 #[async_trait]
 impl Tool for ToolSearchTool {
-    fn name(&self) -> &str {
-        "ToolSearch"
-    }
-
-    fn internal_name(&self) -> &str {
-        "tool_search"
-    }
-
-    fn aliases(&self) -> &'static [&'static str] {
-        &["tool_search"]
-    }
+    tool_names!("ToolSearch", alias = "tool_search");
 
     fn description(&self) -> &str {
         "Search the current tool catalog for deferred or not-yet-visible tools."
@@ -51,19 +41,12 @@ impl Tool for ToolSearchTool {
     fn behavior_flags(&self) -> ToolBehaviorFlags {
         ToolBehaviorFlags {
             read_only: true,
-            destructive: false,
             concurrency_safe: true,
-            requires_user_interaction: false,
+            ..Default::default()
         }
     }
 
-    fn result_policy(&self) -> ToolResultPolicy {
-        ToolResultPolicy {
-            max_inline_bytes: 16 * 1024,
-            persist_large_output: false,
-            preview_lines: 40,
-        }
-    }
+    output_budget!(16 * 1024, preview_lines = 40, persist = false);
 
     fn parameters_schema(&self) -> Option<Value> {
         Some(serde_json::json!({
@@ -88,12 +71,7 @@ impl Tool for ToolSearchTool {
         input: Value,
         context: ToolContext,
     ) -> TalosResult<ToolOutputPayload> {
-        let request: ToolSearchRequest = serde_json::from_value(input).map_err(|err| {
-            TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                format!("invalid tool_search arguments: {err}"),
-            )
-        })?;
+        let request: ToolSearchRequest = crate::decode_tool_input(input, "tool_search")?;
         let query = request.query.trim().to_ascii_lowercase();
         if query.is_empty() {
             return Err(TalosError::new(

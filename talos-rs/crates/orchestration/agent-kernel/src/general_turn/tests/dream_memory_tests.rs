@@ -23,8 +23,7 @@ fn model_call(
 
 #[tokio::test]
 async fn dream_memory_processes_each_session_tail_once() {
-    let workspace = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&workspace).expect("workspace");
+    let (config, scope) = memory_workspace();
     let memory_store = TestMemoryStore::new();
     memory_store.set_day_entries(vec![talos_memory::DreamMemoryEntry::builder()
         .memory_id(
@@ -50,42 +49,15 @@ async fn dream_memory_processes_each_session_tail_once() {
             }]
         }"#
     .to_string()]));
-    let config = AgentKernelConfig {
-        workspace_dir: workspace.to_string_lossy().to_string(),
-        ..AgentKernelConfig::default()
-    };
-    let scope = MemoryScope {
-        workspace_id: "default".to_string(),
-        user_id: "user-1".to_string(),
-        workspace_root: workspace.clone(),
-    };
 
     let first = crate::form_dream_session_memory(
-        MemoryFormationParams {
-            session_id: "s1",
-            producer_agent_id: "agent-1",
-            dream_memory_store: &memory_store,
-            memory_scope: &scope,
-            session_artifact_store: &memory_store,
-            session_prompt_context_source: &memory_store,
-            memory_progress_store: &memory_store,
-            kernel_config: &config,
-        },
+        memory_store.formation(&config, &scope),
         model_call(provider.clone()),
     )
     .await
     .expect("Dream Memory should succeed");
     let second = crate::form_dream_session_memory(
-        MemoryFormationParams {
-            session_id: "s1",
-            producer_agent_id: "agent-1",
-            dream_memory_store: &memory_store,
-            memory_scope: &scope,
-            session_artifact_store: &memory_store,
-            session_prompt_context_source: &memory_store,
-            memory_progress_store: &memory_store,
-            kernel_config: &config,
-        },
+        memory_store.formation(&config, &scope),
         model_call(provider.clone()),
     )
     .await
@@ -117,13 +89,12 @@ async fn dream_memory_processes_each_session_tail_once() {
             .expect("load session cursor"),
         1
     );
-    std::fs::remove_dir_all(workspace).expect("remove workspace");
+    std::fs::remove_dir_all(scope.workspace_root).expect("remove workspace");
 }
 
 #[tokio::test]
 async fn dream_memory_does_not_advance_cursor_when_write_fails() {
-    let workspace = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&workspace).expect("workspace");
+    let (config, scope) = memory_workspace();
     let artifacts = TestMemoryStore::new();
     seed_recent_user_message(&artifacts).await;
     let provider = Arc::new(SummaryProvider::new(vec![r#"{
@@ -131,26 +102,11 @@ async fn dream_memory_does_not_advance_cursor_when_write_fails() {
             "memory_candidates":[]
         }"#
     .to_string()]));
-    let config = AgentKernelConfig {
-        workspace_dir: workspace.to_string_lossy().to_string(),
-        ..AgentKernelConfig::default()
-    };
-    let scope = MemoryScope {
-        workspace_id: "default".to_string(),
-        user_id: "user-1".to_string(),
-        workspace_root: workspace.clone(),
-    };
 
     let error = crate::form_dream_session_memory(
         MemoryFormationParams {
-            session_id: "s1",
-            producer_agent_id: "agent-1",
             dream_memory_store: &FailingMemoryWriter,
-            memory_scope: &scope,
-            session_artifact_store: &artifacts,
-            session_prompt_context_source: &artifacts,
-            memory_progress_store: &artifacts,
-            kernel_config: &config,
+            ..artifacts.formation(&config, &scope)
         },
         model_call(provider),
     )
@@ -165,13 +121,12 @@ async fn dream_memory_does_not_advance_cursor_when_write_fails() {
             .expect("load session cursor"),
         0
     );
-    std::fs::remove_dir_all(workspace).expect("remove workspace");
+    std::fs::remove_dir_all(scope.workspace_root).expect("remove workspace");
 }
 
 #[tokio::test]
 async fn dream_memory_bounds_long_messages_and_still_advances() {
-    let workspace = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&workspace).expect("workspace");
+    let (config, scope) = memory_workspace();
     let memory_store = TestMemoryStore::new();
     memory_store.append_prompt_turn(
         "turn-1",
@@ -181,27 +136,9 @@ async fn dream_memory_bounds_long_messages_and_still_advances() {
     let provider = Arc::new(SummaryProvider::new(vec![
         r#"{"mode":"maintenance","memory_candidates":[]}"#.to_string(),
     ]));
-    let config = AgentKernelConfig {
-        workspace_dir: workspace.to_string_lossy().to_string(),
-        ..AgentKernelConfig::default()
-    };
-    let scope = MemoryScope {
-        workspace_id: "default".to_string(),
-        user_id: "user-1".to_string(),
-        workspace_root: workspace.clone(),
-    };
 
     let report = crate::form_dream_session_memory(
-        MemoryFormationParams {
-            session_id: "s1",
-            producer_agent_id: "agent-1",
-            dream_memory_store: &memory_store,
-            memory_scope: &scope,
-            session_artifact_store: &memory_store,
-            session_prompt_context_source: &memory_store,
-            memory_progress_store: &memory_store,
-            kernel_config: &config,
-        },
+        memory_store.formation(&config, &scope),
         model_call(provider.clone()),
     )
     .await
@@ -213,11 +150,29 @@ async fn dream_memory_bounds_long_messages_and_still_advances() {
         .expect("summary provider requests mutex should lock");
     assert!(requests[0].messages[1].content.chars().count() <= 4_100);
     assert_eq!(report.covers_until_seq, Some(1));
-    std::fs::remove_dir_all(workspace).expect("remove workspace");
+    std::fs::remove_dir_all(scope.workspace_root).expect("remove workspace");
 }
 
 struct SameTurnMessageWindows {
     messages: Vec<crate::SessionPromptMessage>,
+}
+
+fn same_turn_messages(chars: usize) -> SameTurnMessageWindows {
+    SameTurnMessageWindows {
+        messages: ["FIRST", "SECOND", "THIRD"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, marker)| crate::SessionPromptMessage {
+                header: crate::SessionPromptEntryHeader {
+                    id: format!("message-{index}"),
+                    turn_id: "same-turn".into(),
+                    completed_at: 1,
+                },
+                role: SessionPromptMessageRole::User,
+                text: format!("{marker} {}", "x".repeat(chars)),
+            })
+            .collect(),
+    }
 }
 
 impl SessionPromptContextSource for SameTurnMessageWindows {
@@ -252,11 +207,13 @@ impl SessionPromptContextSource for SameTurnMessageWindows {
                     },
                     completed_at: 1,
                 }],
-                recent_messages: messages
-                    .into_iter()
-                    .map(|(_, message)| message.clone())
-                    .collect(),
-                ..Default::default()
+                prompt: talos_prompt::SessionPromptContext {
+                    recent_messages: messages
+                        .into_iter()
+                        .map(|(_, message)| message.clone())
+                        .collect(),
+                    ..Default::default()
+                },
             })
         })
     }
@@ -264,48 +221,18 @@ impl SessionPromptContextSource for SameTurnMessageWindows {
 
 #[tokio::test]
 async fn dream_memory_pages_one_turn_when_its_message_group_exceeds_the_transcript_budget() {
-    let workspace = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&workspace).unwrap();
+    let (config, scope) = memory_workspace();
     let memory = TestMemoryStore::new();
-    let source = SameTurnMessageWindows {
-        messages: ["FIRST", "SECOND", "THIRD"]
-            .into_iter()
-            .enumerate()
-            .map(|(index, marker)| crate::SessionPromptMessage {
-                header: crate::SessionPromptEntryHeader {
-                    id: format!("message-{index}"),
-                    turn_id: "same-turn".into(),
-                    completed_at: 1,
-                },
-                role: SessionPromptMessageRole::User,
-                text: format!("{marker} {}", "x".repeat(3_000)),
-            })
-            .collect(),
-    };
+    let source = same_turn_messages(3_000);
     let provider = Arc::new(SummaryProvider::new(
         vec![r#"{"mode":"maintenance","memory_candidates":[]}"#.into(); 2],
     ));
-    let config = AgentKernelConfig {
-        workspace_dir: workspace.to_string_lossy().into(),
-        ..Default::default()
-    };
-    let scope = MemoryScope {
-        workspace_id: "default".into(),
-        user_id: "user-1".into(),
-        workspace_root: workspace.clone(),
-    };
     let mut coverage = Vec::new();
     for _ in 0..2 {
         let report = crate::form_dream_session_memory(
             MemoryFormationParams {
-                session_id: "s1",
-                producer_agent_id: "agent-1",
-                dream_memory_store: &memory,
-                memory_scope: &scope,
-                session_artifact_store: &memory,
                 session_prompt_context_source: &source,
-                memory_progress_store: &memory,
-                kernel_config: &config,
+                ..memory.formation(&config, &scope)
             },
             model_call(provider.clone()),
         )
@@ -322,55 +249,25 @@ async fn dream_memory_pages_one_turn_when_its_message_group_exceeds_the_transcri
             && !requests[0].messages[1].content.contains("THIRD")
     );
     assert!(requests[1].messages[1].content.contains("THIRD"));
-    std::fs::remove_dir_all(workspace).unwrap();
+    std::fs::remove_dir_all(scope.workspace_root).unwrap();
 }
 
 #[tokio::test]
 async fn compaction_reloads_a_smaller_same_turn_prefix_with_its_model_budget() {
-    let workspace = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&workspace).unwrap();
+    let (config, scope) = memory_workspace();
     let memory = TestMemoryStore::new();
-    let source = SameTurnMessageWindows {
-        messages: ["FIRST", "SECOND", "THIRD"]
-            .into_iter()
-            .enumerate()
-            .map(|(index, marker)| SessionPromptMessage {
-                header: SessionPromptEntryHeader {
-                    id: format!("message-{index}"),
-                    turn_id: "same-turn".into(),
-                    completed_at: 1,
-                },
-                role: SessionPromptMessageRole::User,
-                text: format!("{marker} {}", "x".repeat(1_500)),
-            })
-            .collect(),
-    };
+    let source = same_turn_messages(1_500);
     let mut model = build_ctx_with_stream_for_session("s1", None).selected_model_info;
     model.model.context_window = 2_048;
     let provider = Arc::new(SummaryProvider::new(
         vec![r#"{"mode":"compaction","title":"Bounded prefix","memory_candidates":[]}"#.into(); 2],
     ));
-    let config = AgentKernelConfig {
-        workspace_dir: workspace.to_string_lossy().into(),
-        ..Default::default()
-    };
-    let scope = MemoryScope {
-        workspace_id: "default".into(),
-        user_id: "user-1".into(),
-        workspace_root: workspace.clone(),
-    };
     let mut coverage = Vec::new();
     for _ in 0..2 {
         let report = crate::compact_session_memory(
             MemoryFormationParams {
-                session_id: "s1",
-                producer_agent_id: "agent-1",
-                dream_memory_store: &memory,
-                memory_scope: &scope,
-                session_artifact_store: &memory,
                 session_prompt_context_source: &source,
-                memory_progress_store: &memory,
-                kernel_config: &config,
+                ..memory.formation(&config, &scope)
             },
             "summary-model",
             provider.clone(),
@@ -388,13 +285,12 @@ async fn compaction_reloads_a_smaller_same_turn_prefix_with_its_model_budget() {
             && !requests[0].messages[1].content.contains("THIRD")
     );
     assert!(requests[1].messages[1].content.contains("THIRD"));
-    std::fs::remove_dir_all(workspace).unwrap();
+    std::fs::remove_dir_all(scope.workspace_root).unwrap();
 }
 
 #[tokio::test]
 async fn compaction_rejects_one_message_beyond_the_model_budget_without_advancing() {
-    let workspace = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&workspace).unwrap();
+    let (config, scope) = memory_workspace();
     let memory = TestMemoryStore::new();
     let source = SameTurnMessageWindows {
         messages: vec![SessionPromptMessage {
@@ -410,25 +306,10 @@ async fn compaction_rejects_one_message_beyond_the_model_budget_without_advancin
     let mut model = build_ctx_with_stream_for_session("s1", None).selected_model_info;
     model.model.context_window = 256;
     let provider = Arc::new(SummaryProvider::new(vec![]));
-    let config = AgentKernelConfig {
-        workspace_dir: workspace.to_string_lossy().into(),
-        ..Default::default()
-    };
-    let scope = MemoryScope {
-        workspace_id: "default".into(),
-        user_id: "user-1".into(),
-        workspace_root: workspace.clone(),
-    };
     let error = crate::compact_session_memory(
         MemoryFormationParams {
-            session_id: "s1",
-            producer_agent_id: "agent-1",
-            dream_memory_store: &memory,
-            memory_scope: &scope,
-            session_artifact_store: &memory,
             session_prompt_context_source: &source,
-            memory_progress_store: &memory,
-            kernel_config: &config,
+            ..memory.formation(&config, &scope)
         },
         "summary-model",
         provider.clone(),
@@ -443,5 +324,5 @@ async fn compaction_rejects_one_message_beyond_the_model_budget_without_advancin
     assert_eq!(memory.processed_until_event_seq("s1").await.unwrap(), 0);
     assert!(provider.requests.lock().unwrap().is_empty());
     assert!(memory.writes().is_empty());
-    std::fs::remove_dir_all(workspace).unwrap();
+    std::fs::remove_dir_all(scope.workspace_root).unwrap();
 }

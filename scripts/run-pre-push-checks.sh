@@ -49,7 +49,13 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     python3 scripts/check_changed_files.py --base "${base}" --head "${local_sha}"
     scripts/check-commit-message.sh --range "${base}" "${local_sha}"
     if ! git diff --quiet "${base}" "${local_sha}" -- spec/; then
-        python3 scripts/check_spec_registry.py --base "${base}" --head "${local_sha}"
+        spec_args=(--base "${base}" --head "${local_sha}")
+        if [[ "${remote_ref}" != "refs/heads/main" ]] &&
+            spec_upstream="$(git merge-base origin/main "${local_sha}" 2>/dev/null)" &&
+            git cat-file -e "${spec_upstream}:spec/REGISTRY.md" 2>/dev/null; then
+            spec_args+=(--upstream "${spec_upstream}")
+        fi
+        python3 scripts/check_spec_registry.py "${spec_args[@]}"
     fi
     for scope in frontend rust; do
         result="$(python3 .github/scripts/pr_change_scope.py "${scope}" \

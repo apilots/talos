@@ -5,22 +5,21 @@ import os
 from pathlib import Path
 import re
 import shutil
-import socket
 import sqlite3
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import urllib.request
 import uuid
-from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 import yaml
 from playwright.sync_api import expect, sync_playwright
 
 from automation_model_fixture import assert_selection, prepare
+from e2e_net import allocate_ephemeral_port as free_port, start_http_server, wait_for as _wait_for
+from lifecycle import stop_processes
 from session_pinning import verify_session_pinning
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -33,19 +32,7 @@ AUTH_TOKEN = 'e2e-automation-admin'
 
 
 def wait_for(probe, description, seconds=40):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        value = probe()
-        if value:
-            return value
-        time.sleep(0.1)
-    raise AssertionError(f'{description} timed out')
-
-
-def free_port():
-    with socket.socket() as listener:
-        listener.bind(('127.0.0.1', 0))
-        return listener.getsockname()[1]
+    return _wait_for(probe, description, seconds=seconds, interval=0.1, error_types=())
 
 
 def definition(database, mode, marker):
@@ -372,8 +359,7 @@ def run(home):
     logs = []
     topology = Cluster()
     TOKENS[AUTH_TOKEN] = {**USERS['alice'], 'user_id': 'user-1', 'role': 'admin'}
-    auth = ThreadingHTTPServer(('127.0.0.1', 0), ContractAuthHandler)
-    threading.Thread(target=auth.serve_forever, daemon=True).start()
+    auth, _, _ = start_http_server(ContractAuthHandler)
     try:
         def start(name, arguments, env=None):
             log = (REPORT / (name + '.log')).open('w')
@@ -455,12 +441,7 @@ def run(home):
         auth.shutdown()
         auth.server_close()
         for process in reversed(processes):
-            process.terminate()
-            try:
-                process.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+            stop_processes([process], grace=15)
         for log in logs:
             log.close()
         topology.close()

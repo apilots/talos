@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { beforeEach, describe, expect, it } from "vitest";
-import { createJSONStorage } from "zustand/middleware";
+import { installMemoryPersistence } from "@/shared/store/app-store.test-support";
 
 import { useAppStore } from "./app-store";
 
@@ -9,18 +9,7 @@ describe("app store persistence", () => {
   let storage: Map<string, string>;
 
   beforeEach(() => {
-    storage = new Map<string, string>();
-    useAppStore.persist.setOptions({
-      storage: createJSONStorage(() => ({
-        getItem: (key: string) => storage.get(key) ?? null,
-        setItem: (key: string, value: string) => {
-          storage.set(key, value);
-        },
-        removeItem: (key: string) => {
-          storage.delete(key);
-        },
-      })),
-    });
+    storage = installMemoryPersistence();
     useAppStore.setState((state) => ({
       ...state,
       connection: {

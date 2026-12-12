@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
 import { act, renderHook } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createElement, type ReactNode } from "react";
+import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useAppStore } from "@/shared/store/app-store";
@@ -56,8 +56,7 @@ describe("useSessionStreaming", () => {
     mocks.startTimelineTurn.mockImplementation((_request, onAccepted) => new Promise<string>((resolve) => {
       accept = () => { onAccepted?.("canonical-input"); resolve("canonical-input"); };
     }));
-    const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
-    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children);
+    const wrapper = createQueryWrapper(new QueryClient({ defaultOptions: { mutations: { retry: false } } }));
     const { result } = renderHook(() => useSessionStreaming("session-1"), { wrapper });
     const request = { sessionId: "session-1", input: { content: [{ type: "skillSelection" as const, name: mode, path: `/real/${mode}/SKILL.md` }, { type: "text" as const, text: "Original task" }] }, modelSelection: null, userPermissionMode: null, projectId: null, currentDirectory: null, clientRequestId: null };
     let sending!: Promise<void>;
@@ -73,11 +72,7 @@ describe("useSessionStreaming", () => {
     mocks.startTimelineTurn.mockRejectedValue(
       new Error("Storage error: no such column: latest_turn_seq"),
     );
-    const queryClient = new QueryClient({
-      defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
-    });
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      createElement(QueryClientProvider, { client: queryClient }, children);
+    const wrapper = createQueryWrapper();
     const { result } = renderHook(() => useSessionStreaming("session-1"), { wrapper });
 
     await act(async () => {
@@ -94,9 +89,7 @@ describe("useSessionStreaming", () => {
   });
 
   it("retains unassigned placement notices when submitting a new Turn", async () => {
-    const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      createElement(QueryClientProvider, { client }, children);
+    const wrapper = createQueryWrapper(new QueryClient({ defaultOptions: { mutations: { retry: false } } }));
     const event = {
       eventId: "ev_20", eventSeq: 20, persistedAt: 20,
       event: { type: "systemNotice", data: {
@@ -119,9 +112,7 @@ describe("useSessionStreaming", () => {
   });
 
   it("leaves the automatically dispatched next Turn owned by its events", async () => {
-    const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      createElement(QueryClientProvider, { client: queryClient }, children);
+    const wrapper = createQueryWrapper(new QueryClient({ defaultOptions: { mutations: { retry: false } } }));
     mocks.startTimelineTurn.mockImplementation(() => {
       useAppStore.getState().setStreamMeta("session-1", {
         activeTurnId: "queued-turn", activeMessageId: "queued-message",
@@ -137,11 +128,7 @@ describe("useSessionStreaming", () => {
   });
 
   it("keeps cancelling while the terminal refresh is pending", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
-    });
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      createElement(QueryClientProvider, { client: queryClient }, children);
+    const wrapper = createQueryWrapper();
     const { result } = renderHook(() => useSessionStreaming("session-1"), { wrapper });
 
     await act(async () => {
@@ -156,8 +143,7 @@ describe("useSessionStreaming", () => {
   });
 
   it("does not inherit a selected source into the existing text-only Retry payload", async () => {
-    const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
-    const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children);
+    const wrapper = createQueryWrapper(new QueryClient({ defaultOptions: { mutations: { retry: false } } }));
     useAppStore.getState().setStreamMeta("session-1", { activeMessageId: "original", activeInput: { text: "Original task", fileIds: [], activationMode: "goal" } });
     const { result } = renderHook(() => useSessionStreaming("session-1"), { wrapper });
     await act(async () => { await result.current.retryResponse(); });
@@ -166,11 +152,7 @@ describe("useSessionStreaming", () => {
   });
 
   it("accepts an attachment-only retry before completion and keeps real cancellation available", async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
-    });
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      createElement(QueryClientProvider, { client: queryClient }, children);
+    const wrapper = createQueryWrapper();
     useAppStore.getState().setStreamMeta("session-1", {
       lastEventId: "ev_20", lastEventSeq: 20,
       activeMessageId: "message-1",
@@ -195,9 +177,7 @@ describe("useSessionStreaming", () => {
   });
 
   it("resolves send at admission while retaining the accepted live input", async () => {
-    const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
-    const wrapper = ({ children }: { children: ReactNode }) =>
-      createElement(QueryClientProvider, { client: queryClient }, children);
+    const wrapper = createQueryWrapper(new QueryClient({ defaultOptions: { mutations: { retry: false } } }));
     mocks.startTimelineTurn.mockImplementation((_request, onAccepted) => {
       onAccepted?.("message-1");
       return Promise.resolve("message-1");

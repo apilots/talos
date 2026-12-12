@@ -1,4 +1,5 @@
 use super::*;
+use talos_types as d;
 
 #[test]
 fn mcp_install_credentials_preserve_absent_and_present_empty_maps() {
@@ -27,9 +28,9 @@ fn mcp_install_credentials_preserve_absent_and_present_empty_maps() {
             conflict_policy: d::PluginInstallConflictPolicy::Reject,
         };
         assert_eq!(
-            decode_install_plugin_params(Some(
-                encode_install_plugin_params(request.clone()).unwrap()
-            ))
+            gen::decode_plugin_install_request(
+                gen::encode_plugin_install_request(request.clone()).unwrap()
+            )
             .unwrap(),
             request
         );
@@ -59,7 +60,9 @@ fn mcp_status_keeps_the_original_public_failure_and_page_cursor() {
         next_cursor: Some("page-2".into()),
     };
     let expected = serde_json::to_value(&response).unwrap();
-    let response =
-        decode_list_mcp_servers_result(encode_list_mcp_servers_result(response).unwrap()).unwrap();
+    let response = gen::decode_mcp_server_list_response(
+        gen::encode_mcp_server_list_response(response).unwrap(),
+    )
+    .unwrap();
     assert_eq!(serde_json::to_value(response).unwrap(), expected);
 }

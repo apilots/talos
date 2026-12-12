@@ -6,7 +6,7 @@
   min-width: 0;
   gap: 4px;
   padding-inline: 12px;
-  border-bottom: 1px solid rgb(var(--color-divider));
+  border-bottom: var(--trace-divider, 1px solid rgb(var(--color-divider)));
   overflow-x: auto;
   scrollbar-width: thin;
 }
@@ -58,6 +58,8 @@
   --trace-text: 13px;
   --trace-meta: 12px;
   --trace-caption: 11px;
+  --trace-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --trace-divider: 1px solid rgb(var(--color-divider));
   display: flex;
   flex: 1;
   flex-direction: column;

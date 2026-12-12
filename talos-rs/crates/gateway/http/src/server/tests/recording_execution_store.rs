@@ -2,9 +2,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use talos_agent_api::{
-    AgentEvent, AgentEventPayload, AgentTurnRef, TimelineEventPayload, TimelineSystemNotice,
-};
+use talos_agent_api::{AgentEvent, AgentTurnRef, TimelineSystemNotice};
 use talos_error::{TalosError, TalosResult};
 use talos_store::session::{
     AgentActiveTurnRecord, AgentCancellationAdmission, AgentEventRecord, AgentExecutionStore,
@@ -23,11 +21,8 @@ impl RecordingAgentExecutionStore {
         let event_seq = events.len() as i64 + 1;
         let record = AgentEventRecord {
             event_seq,
-            identity: event.identity,
-            sequence: event.sequence,
-            occurred_at: event.occurred_at,
             persisted_at: 1_000 + event_seq,
-            payload: event.payload,
+            event,
         };
         events.push(record.clone());
         record
@@ -68,12 +63,12 @@ impl AgentExecutionStore for RecordingAgentExecutionStore {
             .list_agent_events_after(session_id, Some(after_event_seq), limit)
             .await?
             .into_iter()
-            .map(timeline_record)
+            .map(Into::into)
             .collect())
     }
 
     async fn get_timeline_event(&self, event_seq: i64) -> TalosResult<Option<TimelineEventRecord>> {
-        Ok(self.get_agent_event(event_seq).await?.map(timeline_record))
+        Ok(self.get_agent_event(event_seq).await?.map(Into::into))
     }
 
     async fn get_latest_timeline_event_seq(&self, session_id: &str) -> TalosResult<Option<i64>> {
@@ -137,7 +132,7 @@ impl AgentExecutionStore for RecordingAgentExecutionStore {
             .lock()
             .expect("event fixture lock")
             .iter()
-            .filter(|event| event.identity == *identity)
+            .filter(|event| event.event.identity == *identity)
             .take(limit)
             .cloned()
             .collect())
@@ -156,7 +151,7 @@ impl AgentExecutionStore for RecordingAgentExecutionStore {
             .expect("event fixture lock")
             .iter()
             .filter(|event| {
-                event.identity.session_id == session_id && event.event_seq > after_event_seq
+                event.event.identity.session_id == session_id && event.event_seq > after_event_seq
             })
             .take(limit)
             .cloned()
@@ -180,28 +175,8 @@ impl AgentExecutionStore for RecordingAgentExecutionStore {
             .expect("event fixture lock")
             .iter()
             .rev()
-            .find(|event| event.identity.session_id == session_id)
+            .find(|event| event.event.identity.session_id == session_id)
             .map(|event| event.event_seq))
-    }
-
-    async fn get_latest_agent_terminal_event(
-        &self,
-        session_id: &str,
-    ) -> TalosResult<Option<AgentEventRecord>> {
-        Ok(self
-            .events
-            .lock()
-            .expect("event fixture lock")
-            .iter()
-            .rev()
-            .find(|event| {
-                event.identity.session_id == session_id
-                    && matches!(
-                        event.payload,
-                        AgentEventPayload::TurnCompleted(_) | AgentEventPayload::TurnFailed(_)
-                    )
-            })
-            .cloned())
     }
 
     async fn list_latest_agent_terminal_events(
@@ -218,12 +193,9 @@ impl AgentExecutionStore for RecordingAgentExecutionStore {
             .iter()
             .rev()
             .filter(|event| {
-                event.identity.session_id == session_id
+                event.event.identity.session_id == session_id
                     && event.event_seq < before_event_seq
-                    && matches!(
-                        event.payload,
-                        AgentEventPayload::TurnCompleted(_) | AgentEventPayload::TurnFailed(_)
-                    )
+                    && event.event.payload.is_terminal()
             })
             .take(limit)
             .cloned()
@@ -245,13 +217,10 @@ impl AgentExecutionStore for RecordingAgentExecutionStore {
             .expect("event fixture lock")
             .iter()
             .filter(|event| {
-                event.identity.session_id == session_id
+                event.event.identity.session_id == session_id
                     && event.event_seq > after_event_seq
                     && through_event_seq.is_none_or(|through| event.event_seq <= through)
-                    && matches!(
-                        event.payload,
-                        AgentEventPayload::TurnCompleted(_) | AgentEventPayload::TurnFailed(_)
-                    )
+                    && event.event.payload.is_terminal()
             })
             .take(limit)
             .cloned()
@@ -281,17 +250,4 @@ impl AgentExecutionStore for RecordingAgentExecutionStore {
 
 fn out_of_scope() -> TalosError {
     TalosError::internal("canonical execution mutation is outside this HTTP test fixture")
-}
-
-fn timeline_record(record: AgentEventRecord) -> TimelineEventRecord {
-    TimelineEventRecord {
-        event_seq: record.event_seq,
-        persisted_at: record.persisted_at,
-        event: TimelineEventPayload::Agent(AgentEvent {
-            identity: record.identity,
-            sequence: record.sequence,
-            occurred_at: record.occurred_at,
-            payload: record.payload,
-        }),
-    }
 }

@@ -2,12 +2,12 @@
 import copy
 from contextlib import ExitStack
 import re
+from http.server import ThreadingHTTPServer
 import base64
 import json
 import os
 from pathlib import Path
 import signal
-import socket
 import subprocess
 import sys
 import threading
@@ -15,11 +15,11 @@ import time
 import urllib.request
 import urllib.error
 import uuid
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from e2e_net import create_test_server_certificate, JsonFixtureHandler, allocate_ephemeral_port, http_json_response, wait_for
+from lifecycle import container_args, docker_create, stop_processes
 
-from lifecycle import container_args, docker_create
-
-ROOT = Path(__file__).resolve().parents[3]
+_fixture_parents = Path(__file__).resolve().parents
+ROOT = _fixture_parents[3] if len(_fixture_parents) > 3 else Path('/tmp')
 REPORT = Path(os.environ.get('TALOS_SCENARIO_REPORT_DIR', str(ROOT / 'output/browser-worker')))
 RUN = Path(os.environ.get('TALOS_E2E_TMP_ROOT', ROOT / '.tmp/browser-worker')) / 'task-run' / uuid.uuid4().hex
 REPORT.mkdir(parents=True,exist_ok=True)
@@ -64,39 +64,21 @@ def require(value, reason):
         raise AssertionError(reason)
 
 def free_port():
-    with socket.socket() as sock:
-        sock.bind(('127.0.0.1', 0))
-        return sock.getsockname()[1]
+    return allocate_ephemeral_port()
 
 def http(url, body=None, token=TOKEN):
     return http_response(url, body, token)[1]
 
 
 def http_response(url, body=None, token=TOKEN, *, method=None):
-    req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(),
-        headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token}, method=method)
-    try:
-        response = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=30)
-    except urllib.error.HTTPError as error:
-        response = error
-    with response:
-        return response.status, json.load(response)
+    return http_json_response(url, body=body, token=token, timeout=30.0, method=method)
 
 def data(response):
     require(response.get('status') == 'success', 'Public API failed: ' + str(response.get('error')))
     return response['data']
 
 def wait(probe, description, seconds=45):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        try:
-            result = probe()
-            if result:
-                return result
-        except (OSError, ValueError):
-            pass
-        time.sleep(.2)
-    raise AssertionError(description + ' timed out')
+    return wait_for(probe, description, seconds=seconds, interval=0.2)
 
 def find_elements(value):
     if isinstance(value, dict):
@@ -138,19 +120,11 @@ def has_download_receipt(value):
             return False
     return False
 
-class Fixture(BaseHTTPRequestHandler):
+class Fixture(JsonFixtureHandler):
     browser_page_url = 'http://127.0.0.1:18080/'
     protocol_version = 'HTTP/1.1'
-    def log_message(self, *_):
-        pass
     def reply(self, value, status=200):
-        raw = json.dumps(value).encode()
-        self.send_response(status)
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('Content-Length', str(len(raw)))
-        self.send_header('Access-Control-Allow-Origin','*')
-        self.end_headers()
-        self.wfile.write(raw)
+        self.send_json(status, value, headers={'Access-Control-Allow-Origin': '*'})
     def do_GET(self):
         if self.path == '/v1/auth/config':
             return self.reply({'registration_enabled': True})
@@ -392,10 +366,7 @@ def run(plugin_packages_only=False, desktop_failure=False):
     ingress = f'https://127.0.0.1:{free_port()}'
     home = RUN / ('server-' + uuid.uuid4().hex[:8])
     cert, key = RUN / 'tls.crt', RUN / 'tls.key'
-    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=host.docker.internal',
-        '-addext', 'subjectAltName=DNS:host.docker.internal,IP:127.0.0.1', '-addext', 'basicConstraints=critical,CA:FALSE',
-        '-addext', 'keyUsage=critical,digitalSignature,keyEncipherment', '-addext', 'extendedKeyUsage=serverAuth',
-        '-keyout', str(key), '-out', str(cert)], check=True, capture_output=True)
+    create_test_server_certificate(cert, key, "host.docker.internal", "DNS:host.docker.internal,IP:127.0.0.1")
     document = config(home, http_port, mock.server_port)
     document['cloud'].update(agent_base_url=ingress, agent_trusted_ca_file=str(cert))
     document['agent_node'] = {'control_plane': {'bind_address': f'0.0.0.0:{rpc_port}', 'tls_certificate_file': str(cert),
@@ -587,9 +558,7 @@ print(json.dumps({'lockSha256':metadata['lockSha256'],'browserUseVersion':versio
             subprocess.run(['docker', 'logs', name], stdout=worker_log, stderr=worker_log)
         subprocess.run(['docker', 'rm', '-f', name], capture_output=True)
         subprocess.run(['docker', 'volume', 'rm', volume], capture_output=True)
-        server.send_signal(signal.SIGINT)
-        try: server.wait(timeout=15)
-        except subprocess.TimeoutExpired: server.kill(); server.wait(timeout=5)
+        stop_processes([server], grace=15, sig=signal.SIGINT, kill_timeout=5)
         log.close(); mock.shutdown(); mock.server_close()
 
 
@@ -635,13 +604,8 @@ def start_ingress(stack, directory, ingress, web, rpc_port, cert, key):
 
 
 def stop(process):
-    if process.poll() is None:
-        process.terminate()
-        try:
-            process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=5)
+    stop_processes([process], grace=10, kill_timeout=5)
+
 
 
 if __name__ == '__main__':

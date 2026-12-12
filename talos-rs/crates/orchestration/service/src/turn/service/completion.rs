@@ -258,12 +258,7 @@ impl TurnService {
             .await?
             .is_none();
         for fact in pending {
-            let event = talos_agent_api::AgentEvent {
-                identity: fact.event.identity.clone(),
-                sequence: fact.event.sequence,
-                occurred_at: fact.event.occurred_at,
-                payload: fact.event.payload.clone(),
-            };
+            let event = &fact.record.event;
             let mut completion_notice = None;
             if fact.execution_purpose == agent_protocol::AgentExecutionPurpose::Compaction {
                 self.record_worker_compaction_usage(&session, &fact).await?;
@@ -289,15 +284,15 @@ impl TurnService {
                 let profile_result = Self::record_profile_turn_usage(
                     self.profile_store.as_ref(),
                     &context,
-                    &event,
+                    event,
                     metrics,
                 )
                 .await;
                 let memory_result = self
                     .record_worker_memory_usage(&session, &fact.settlement)
                     .await;
-                let title_result = self.generate_worker_title(&session, &event).await;
-                let finish_result = self.finish_turn(&event, None, Some(metrics), false).await;
+                let title_result = self.generate_worker_title(&session, event).await;
+                let finish_result = self.finish_turn(event, None, Some(metrics), false).await;
                 let failed = profile_result.is_err()
                     || memory_result.is_err()
                     || title_result.is_err()
@@ -313,9 +308,9 @@ impl TurnService {
                     && idle
                     && latest_terminal
                         .as_ref()
-                        .is_some_and(|latest| latest.event_seq == fact.event.event_seq);
+                        .is_some_and(|latest| latest.event_seq == fact.record.event_seq);
                 if dispatch_current {
-                    if let Err(error) = self.dispatch_finished_turn(&event, None).await {
+                    if let Err(error) = self.dispatch_finished_turn(event, None).await {
                         self.execution.report_warning(&event.identity, error).await;
                         continue;
                     }
@@ -365,7 +360,7 @@ impl TurnService {
                 "Compaction cannot wait for user input.",
             ));
         };
-        let completed_at = chrono::DateTime::from_timestamp(fact.event.occurred_at, 0)
+        let completed_at = chrono::DateTime::from_timestamp(fact.record.event.occurred_at, 0)
             .ok_or_else(|| TalosError::internal("Worker compaction timestamp is invalid."))?;
         let timezone_name = self.execution.sessions.kernel_timezone();
         let timezone = talos_config::parse_timezone(&timezone_name)?;

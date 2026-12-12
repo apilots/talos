@@ -4,10 +4,7 @@ use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
 #[tokio::test]
 async fn cancellation_request_preserves_the_observed_running_turn() {
     let store = store().await;
-    let admitted = store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
+    let admitted = store.admit_turn().await;
     let observed = admitted.active_turn.unwrap();
     let cancellation = store.begin_cancellation(&observed.identity).await.unwrap();
     let mut expected = observed;
@@ -23,10 +20,7 @@ async fn cancellation_request_preserves_the_observed_running_turn() {
 #[tokio::test]
 async fn cancellation_request_preserves_the_latest_durable_tail() {
     let store = store().await;
-    store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
+    store.admit_turn().await;
     let progress = store
         .project_test_events(TestWorkerEvents::new(vec![event(
             3,
@@ -43,10 +37,7 @@ async fn cancellation_request_preserves_the_latest_durable_tail() {
 #[tokio::test]
 async fn rejected_request_cannot_clear_a_newer_cancellation_request() {
     let store = store().await;
-    let admitted = store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
+    let admitted = store.admit_turn().await;
     let observed = admitted.active_turn.unwrap();
     let first = store.begin_cancellation(&observed.identity).await.unwrap();
     let restored = store.restore_cancellation(first.clone()).await.unwrap();
@@ -68,10 +59,7 @@ async fn rejected_request_cannot_clear_a_newer_cancellation_request() {
 #[tokio::test]
 async fn runtime_rejection_clears_request_without_overwriting_new_worker_waiting_state() {
     let store = store().await;
-    let admitted = store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
+    let admitted = store.admit_turn().await;
     let cancellation = store
         .begin_cancellation(&admitted.active_turn.unwrap().identity)
         .await
@@ -92,10 +80,7 @@ async fn runtime_rejection_clears_request_without_overwriting_new_worker_waiting
 #[tokio::test]
 async fn cancellation_intent_survives_late_committed_worker_progress_and_input() {
     let store = store().await;
-    let admitted = store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
+    let admitted = store.admit_turn().await;
     let cancellation = store
         .begin_cancellation(&admitted.active_turn.unwrap().identity)
         .await
@@ -123,10 +108,7 @@ async fn cancellation_intent_survives_late_committed_worker_progress_and_input()
 #[tokio::test]
 async fn natural_terminal_wins_over_a_stale_cancellation_request() {
     let store = store().await;
-    let admitted = store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
+    let admitted = store.admit_turn().await;
     let identity = admitted.active_turn.unwrap().identity;
     let cancellation = store.begin_cancellation(&identity).await.unwrap();
     store
@@ -168,19 +150,7 @@ async fn migration_preserves_old_requests_without_exporting_them_as_worker_state
         .await
         .unwrap(),
     );
-    let all = sqlx::migrate::Migrator::new(test_migrations_dir())
-        .await
-        .unwrap();
-    let previous = sqlx::migrate::Migrator {
-        migrations: std::borrow::Cow::Owned(
-            all.iter()
-                .filter(|migration| migration.version < 202611280006)
-                .cloned()
-                .collect(),
-        ),
-        ..sqlx::migrate::Migrator::DEFAULT
-    };
-    previous.run(storage.pool()).await.unwrap();
+    crate::sqlite_helpers::migrate_before(storage.pool(), 202611280006).await;
     let store = DatabaseSessionStore::new(storage.clone()).await.unwrap();
     for (session_id, payload) in [
         (

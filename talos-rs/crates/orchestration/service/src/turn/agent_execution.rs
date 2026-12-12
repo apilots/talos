@@ -558,7 +558,7 @@ impl AgentExecutionDriver {
                 .execution_store
                 .get_latest_agent_terminal_event(&identity.session_id)
                 .await?
-                .is_some_and(|event| event.identity == previous)
+                .is_some_and(|record| record.event.identity == previous)
             {
                 // A projected Worker terminal proves execution exited even while product
                 // title/usage side effects are still completing on the previous writer.

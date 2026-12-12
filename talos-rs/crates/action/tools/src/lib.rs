@@ -44,7 +44,7 @@ pub use output::{
     ToolDispatchResult, ToolOutputPayload, ToolPending, ToolResultEnvelope, ToolResultError,
     ToolResultPendingMeta, ToolResultPolicyMeta, ToolResultStatus,
 };
-pub use r#trait::{decode_tool_input, Tool};
+pub use r#trait::{decode_tool_input, decode_tool_request, Tool};
 pub use registry::{ToolDefinitionProvider, ToolExecutorPort, ToolRegistry, ToolRuntime};
 pub use router::ToolRouter;
 pub use spec::{
@@ -61,6 +61,35 @@ pub use talos_tools_sandbox::{AbsolutePathBuf, ToolSandboxEnvironment};
 
 // Built-in tools
 pub mod tools {
+    macro_rules! tool_names {
+        ($name:literal, internal = $internal:literal) => {
+            fn name(&self) -> &str {
+                $name
+            }
+            fn internal_name(&self) -> &str {
+                $internal
+            }
+        };
+        ($name:literal, alias = $alias:literal) => {
+            tool_names!($name, internal = $alias);
+            fn aliases(&self) -> &'static [&'static str] {
+                &[$alias]
+            }
+        };
+    }
+
+    macro_rules! output_budget {
+        ($bytes:expr, preview_lines = $lines:expr, persist = $persist:expr) => {
+            fn result_policy(&self) -> $crate::spec::ToolResultPolicy {
+                $crate::spec::ToolResultPolicy {
+                    max_inline_bytes: $bytes,
+                    preview_lines: $lines,
+                    persist_large_output: $persist,
+                }
+            }
+        };
+    }
+
     pub mod ask_user_question;
     pub mod automation;
     pub mod bash;

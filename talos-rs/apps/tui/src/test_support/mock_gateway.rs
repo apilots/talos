@@ -75,17 +75,10 @@ pub(crate) fn mock_model_info(id: &str, context_window: u32) -> ModelInfo {
     ModelInfo::from_provider_model(
         "mock",
         talos_types::ProviderModelConfig {
-            reasoning_replay: Default::default(),
-            reasoning_efforts: None,
-            request_parameters: Default::default(),
-            id: id.to_string(),
             name: id.to_string(),
             context_window,
-            reasoning: false,
-            reasoning_effort: Default::default(),
-            speed: Default::default(),
             input: vec![talos_types::ModelInputKind::Text],
-            cost: talos_types::ModelCostConfig::default(),
+            ..talos_types::ProviderModelConfig::new(id)
         },
     )
 }
@@ -136,36 +129,24 @@ impl MockGatewayState {
     }
 }
 
+pub(crate) fn mock_app() -> (TuiApp, Arc<Mutex<MockGatewayState>>) {
+    let client = MockGatewayClient::new();
+    let state = client.state.clone();
+    (TuiApp::new_with_gateway_client(Arc::new(client)), state)
+}
+
 pub(crate) fn create_embedded_app() -> TuiApp {
-    let client: Arc<dyn GatewayClient> = Arc::new(MockGatewayClient::new());
-    TuiApp::new_with_gateway_client(client)
+    mock_app().0
 }
 
 pub(crate) fn create_app_server_app() -> TuiApp {
-    let client: Arc<dyn GatewayClient> = Arc::new(MockGatewayClient::new());
-    TuiApp::new_with_gateway_client(client)
+    mock_app().0
 }
 
-pub(crate) fn create_app_server_app_with_connect_delay(delay_ms: u64) -> TuiApp {
-    let client: Arc<dyn GatewayClient> = Arc::new(MockGatewayClient::with_connect_delay(delay_ms));
-    TuiApp::new_with_gateway_client(client)
-}
-
-pub(crate) fn create_app_server_app_with_model_list_failures(failures: u8) -> TuiApp {
-    let client: Arc<dyn GatewayClient> =
-        Arc::new(MockGatewayClient::with_list_models_failures(failures));
-    TuiApp::new_with_gateway_client(client)
-}
-
-pub(crate) fn create_app_server_app_with_stream_failures(failures: u8) -> TuiApp {
-    let client: Arc<dyn GatewayClient> =
-        Arc::new(MockGatewayClient::with_stream_failures(failures));
-    TuiApp::new_with_gateway_client(client)
-}
-
-pub(crate) fn create_app_server_app_with_close_delay(delay_ms: u64) -> TuiApp {
-    let client: Arc<dyn GatewayClient> = Arc::new(MockGatewayClient::with_close_delay(delay_ms));
-    TuiApp::new_with_gateway_client(client)
+pub(crate) async fn initialized_app() -> TuiApp {
+    let mut app = create_app_server_app();
+    app.initialize_session().await;
+    app
 }
 
 pub(crate) fn set_test_model_info(app: &mut TuiApp, model_id: &str, context_window: u32) {

@@ -1,0 +1,276 @@
+syntax = "proto3";
+package talos.agent.v1;
+import "common/primitives.proto";
+import "common/error.proto";
+import "common/auth.proto";
+import "common/execution_types.proto";
+
+message WorkspaceInfoParams {
+}
+message WorkspaceInfo {
+  string workspace_id = 1;
+  string root_prefix = 2;
+  string user_workspace_dir = 3;
+}
+message ModelListParams {
+}
+message ModelCatalog {
+  repeated ModelInfo models = 1;
+  ModelSelection default_model_selection = 2;
+}
+message PreviewOpenParams { string root = 1; string path = 2; int64 expires_at = 3; }
+message PreviewReadParams { string handle = 1; string path = 2; uint64 offset = 3; uint32 limit = 4; }
+message PreviewOpenFileParams { PreviewMetadata metadata = 1; int64 expires_at = 2; uint64 max_bytes = 3; }
+message PreviewWriteParams { string handle = 1; uint64 offset = 2; bytes data = 3; }
+message PreviewPrepareDocumentParams { string handle = 1; uint64 max_bytes = 2; }
+message PreviewOperation { oneof operation { PreviewOpenParams open = 1; PreviewReadParams read = 2; string close = 3; PreviewOpenFileParams open_file = 4; PreviewWriteParams write = 5; PreviewPrepareDocumentParams prepare_document = 6; } }
+enum PreviewDocumentUnavailable { PREVIEW_DOCUMENT_UNAVAILABLE_UNSPECIFIED = 0; PREVIEW_DOCUMENT_UNAVAILABLE_CONVERTER_UNAVAILABLE = 1; PREVIEW_DOCUMENT_UNAVAILABLE_CONVERSION_FAILED = 2; PREVIEW_DOCUMENT_UNAVAILABLE_TOO_LARGE = 3; }
+message PreviewDocument { oneof result { string pdf = 1; PreviewDocumentUnavailable unavailable = 2; } }
+message PreviewMetadata { string name = 1; string mime_type = 2; uint64 size_bytes = 3; }
+message PreviewOpened { string handle = 1; string resource_path = 2; PreviewMetadata metadata = 3; }
+message PreviewContent { PreviewMetadata metadata = 1; uint64 offset = 2; bytes data = 3; }
+message PreviewResult { oneof result { PreviewOpened opened = 1; PreviewContent content = 2; Empty closed = 3; Empty written = 4; PreviewDocument document = 5; } }
+message PreviewResourceRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; PreviewOperation params = 3; }
+message PreviewResourceResponse { oneof result { PreviewResult content = 1; Failure failure = 2; } }
+message DirectoryReadParams {
+  optional string path = 1;
+}
+message DirectoryCreateParams {
+  string parent = 1;
+  string name = 2;
+}
+enum FsEntryKind {
+  FS_ENTRY_KIND_UNSPECIFIED = 0;
+  FS_ENTRY_KIND_DIRECTORY = 1;
+}
+message DirectoryEntry {
+  string name = 1;
+  string path = 2;
+  FsEntryKind kind = 3;
+  bool readable = 4;
+  bool writable = 5;
+  bool hidden = 6;
+  bool is_symlink = 7;
+}
+message DirectorySnapshot {
+  string path = 1;
+  optional string parent = 2;
+  repeated DirectoryEntry entries = 3;
+  bool readable = 4;
+  bool writable = 5;
+}
+message DirectoryCreated {
+  string path = 1;
+}
+message ProjectDirectoryParams {
+  string directory = 1;
+}
+enum ProjectDirectoryState {
+  PROJECT_DIRECTORY_STATE_UNSPECIFIED = 0;
+  PROJECT_DIRECTORY_STATE_AVAILABLE = 1;
+  PROJECT_DIRECTORY_STATE_MISSING = 2;
+  PROJECT_DIRECTORY_STATE_NOT_DIRECTORY = 3;
+  PROJECT_DIRECTORY_STATE_PERMISSION_DENIED = 4;
+  PROJECT_DIRECTORY_STATE_NODE_UNAVAILABLE = 5;
+}
+enum ProjectDirectoryReason {
+  PROJECT_DIRECTORY_REASON_UNSPECIFIED = 0;
+  PROJECT_DIRECTORY_REASON_PATH_NOT_FOUND = 1;
+  PROJECT_DIRECTORY_REASON_NOT_DIRECTORY = 2;
+  PROJECT_DIRECTORY_REASON_PERMISSION_DENIED = 3;
+  PROJECT_DIRECTORY_REASON_NODE_UNAVAILABLE = 4;
+}
+message ProjectDirectoryStatus {
+  ProjectDirectoryState state = 1;
+  optional ProjectDirectoryReason reason = 2;
+}
+message ValidatedDirectory {
+  string directory = 1;
+}
+message GetWorkspaceInfoRequest {
+  NodeAuth auth = 1;
+  WorkerEnvironmentContext context = 2;
+  WorkspaceInfoParams params = 3;
+}
+message GetWorkspaceInfoResponse {
+  oneof result {
+    WorkspaceInfo info = 1;
+    Failure failure = 2;
+  }
+}
+message ListWorkerModelsRequest {
+  NodeAuth auth = 1;
+  WorkerEnvironmentContext context = 2;
+  ModelListParams params = 3;
+}
+message ListWorkerModelsResponse {
+  oneof result {
+    ModelCatalog catalog = 1;
+    Failure failure = 2;
+  }
+}
+message ReadDirectoryRequest {
+  NodeAuth auth = 1;
+  WorkerEnvironmentContext context = 2;
+  DirectoryReadParams params = 3;
+}
+message ReadDirectoryResponse {
+  oneof result {
+    DirectorySnapshot directory = 1;
+    Failure failure = 2;
+  }
+}
+message CreateDirectoryRequest {
+  NodeAuth auth = 1;
+  WorkerEnvironmentContext context = 2;
+  DirectoryCreateParams params = 3;
+}
+message CreateDirectoryResponse {
+  oneof result {
+    DirectoryCreated created = 1;
+    Failure failure = 2;
+  }
+}
+message GetProjectStatusRequest {
+  NodeAuth auth = 1;
+  WorkerEnvironmentContext context = 2;
+  ProjectDirectoryParams params = 3;
+}
+message GetProjectStatusResponse {
+  oneof result {
+    ProjectDirectoryStatus status = 1;
+    Failure failure = 2;
+  }
+}
+message WorktreeBinding {
+  string checkout_root = 1;
+  string git_directory = 2;
+  string git_common_directory = 3;
+}
+message GitCreateBranch { string name = 1; optional string base_ref = 2; }
+message GitCreateWorktree { optional string base_ref = 1; }
+message PlaceGitCheckoutParams {
+  oneof placement {
+    string checkout_branch = 4;
+    GitCreateBranch create_branch = 5;
+    GitCreateWorktree create_worktree = 6;
+    string bind_worktree = 7;
+  }
+}
+message WorkerWorktreeOperation {
+  string session_id = 1;
+  string operation_id = 2;
+  optional string directory = 3;
+  AgentCaller caller = 4;
+  oneof action {
+    bool read = 5;
+    bool list = 6;
+    PlaceGitCheckoutParams place = 7;
+    RemoveWorktree remove = 8;
+    bool verify = 9;
+  }
+}
+message RemoveWorktree { string checkout = 1; bool delete_branch = 2; }
+message WorktreeOperationRequest {
+  NodeAuth auth = 1;
+  WorkerEnvironmentContext context = 2;
+  WorkerWorktreeOperation params = 3;
+}
+message WorktreeEntry { string checkout = 1; optional string branch = 2; optional string session_id = 3; }
+message WorktreeResult { WorktreeBinding binding = 1; repeated WorktreeEntry worktrees = 2; }
+message WorktreeOperationResponse {
+  oneof update { GitPlacementNotice notice = 1; WorktreeResult completed = 2; Failure failure = 3; }
+}
+enum GitBranchKind {
+  GIT_BRANCH_KIND_UNSPECIFIED = 0;
+  GIT_BRANCH_KIND_LOCAL = 1;
+  GIT_BRANCH_KIND_REMOTE_TRACKING = 2;
+}
+message GitBranchRef {
+  string full_ref = 1;
+  string name = 2;
+  GitBranchKind kind = 3;
+}
+message GitCheckoutContext {
+  optional string current_branch = 1;
+  repeated GitBranchRef branches = 2;
+  string checkout_root = 3;
+}
+message GitCheckoutRequest {
+  NodeAuth auth = 1;
+  WorkerEnvironmentContext context = 2;
+  string directory = 3;
+}
+message GitCheckoutResponse {
+  oneof result { GitCheckoutResult checkout_result = 1; Failure failure = 2; }
+}
+message GitCheckoutResult {
+  optional GitCheckoutContext checkout = 1;
+}
+message ValidateProjectDirectoryRequest {
+  NodeAuth auth = 1;
+  WorkerEnvironmentContext context = 2;
+  ProjectDirectoryParams params = 3;
+}
+message ValidateProjectDirectoryResponse {
+  oneof result {
+    ValidatedDirectory directory = 1;
+    Failure failure = 2;
+  }
+}
+enum WorkspaceDocumentKind {
+  WORKSPACE_DOCUMENT_KIND_UNSPECIFIED = 0;
+  WORKSPACE_DOCUMENT_KIND_SOUL = 1;
+  WORKSPACE_DOCUMENT_KIND_IDENTITY = 2;
+  WORKSPACE_DOCUMENT_KIND_USER = 3;
+  WORKSPACE_DOCUMENT_KIND_HEARTBEAT = 4;
+  WORKSPACE_DOCUMENT_KIND_MEMORY = 5;
+}
+message WorkspaceDocListParams { optional string agent_id = 1; }
+message WorkspaceDocReadParams { WorkspaceDocumentKind kind = 1; optional string agent_id = 2; }
+message WorkspaceDocWriteParams {
+  WorkspaceDocumentKind kind = 1;
+  string content = 2;
+  optional string expected_version = 3;
+  optional string agent_id = 4;
+}
+message WorkspaceDocumentSummary {
+  WorkspaceDocumentKind kind = 1;
+  string path = 2;
+  bool exists = 3;
+  optional int64 updated_at = 4;
+  optional string version_token = 5;
+}
+message WorkspaceDocument {
+  WorkspaceDocumentKind kind = 1;
+  string path = 2;
+  bool exists = 3;
+  string content = 4;
+  optional int64 updated_at = 5;
+  optional string version_token = 6;
+}
+message WorkspaceDocuments { repeated WorkspaceDocumentSummary data = 1; }
+message ListWorkspaceDocsRequest {
+  NodeAuth auth = 1;
+  WorkerEnvironmentContext context = 2;
+  WorkspaceDocListParams params = 3;
+}
+message ListWorkspaceDocsResponse {
+  oneof result { WorkspaceDocuments documents = 1; Failure failure = 2; }
+}
+message ReadWorkspaceDocRequest {
+  NodeAuth auth = 1;
+  WorkerEnvironmentContext context = 2;
+  WorkspaceDocReadParams params = 3;
+}
+message ReadWorkspaceDocResponse {
+  oneof result { WorkspaceDocument doc = 1; Failure failure = 2; }
+}
+message WriteWorkspaceDocRequest {
+  NodeAuth auth = 1;
+  WorkerEnvironmentContext context = 2;
+  WorkspaceDocWriteParams params = 3;
+}
+message WriteWorkspaceDocResponse {
+  oneof result { WorkspaceDocument doc = 1; Failure failure = 2; }
+}

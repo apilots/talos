@@ -32,11 +32,7 @@ async fn send_message_rejects_a_non_running_child() {
     let parent = create_parent(&services).await;
     let spawned = services
         .subagents
-        .spawn(SpawnSubagentRequest {
-            caller: parent.clone(),
-            task_name: "research".to_string(),
-            prompt: "Review".to_string(),
-        })
+        .spawn(spawn_request(parent.clone(), "research", "Review"))
         .await
         .unwrap();
 
@@ -88,7 +84,7 @@ async fn send_message_admits_input_then_settles_a_provider_rejection() {
         .await
         .unwrap()
         .unwrap();
-    let CanonicalAgentEventPayload::TurnFailed(failure) = terminal.payload else {
+    let CanonicalAgentEventPayload::TurnFailed(failure) = terminal.event.payload else {
         panic!("Provider input rejection must fail the admitted Turn");
     };
     assert_eq!(failure.error.code, talos_error::ErrorCode::ResourceNotFound);

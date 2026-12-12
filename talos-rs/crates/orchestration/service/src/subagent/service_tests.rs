@@ -1,8 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use crate::test_support::{
-    canonical_completed_message_events, canonical_user_admission, run_test_migrations,
-};
+use crate::test_support::{canonical_completed_message_events, canonical_user_admission};
 use crate::SessionMessageQueueService;
 use async_trait::async_trait;
 use talos_agent::{
@@ -17,9 +15,8 @@ use talos_agent_api::{
 };
 use talos_coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_error::{TalosError, TalosResult};
-use talos_storage::SqliteStorage;
 use talos_store::profile::{DatabaseProfileStore, ProfileStore};
-use talos_store::project::MockProjectStore;
+use talos_store::project::StorageProjectStore;
 use talos_store::session::{
     AgentExecutionStore, DatabaseSessionStore, SessionQuery, SessionRecord, SessionStore,
 };
@@ -265,12 +262,7 @@ async fn test_services_uninitialized() -> TestServices {
 }
 
 async fn test_services_with_config(config: TalosConfig) -> TestServices {
-    let storage = Arc::new(
-        SqliteStorage::new_with_max_connections(":memory:", 1)
-            .await
-            .unwrap(),
-    );
-    run_test_migrations(storage.pool()).await;
+    let storage = talos_store::in_memory_storage().await.unwrap();
     let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
     let workspace = tempfile::tempdir().unwrap();
     let config = config.with_workspace_definition(talos_config::WorkspaceDefinition::new(
@@ -286,7 +278,7 @@ async fn test_services_with_config(config: TalosConfig) -> TestServices {
     .await;
     let sessions = Arc::new(SessionService::new(
         store.clone(),
-        Arc::new(MockProjectStore::new()),
+        Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap()),
         config.clone(),
         coordinator.clone(),
     ));
@@ -320,17 +312,9 @@ fn test_config() -> TalosConfig {
     let mut config = TalosConfig::default();
     config.llm.model = "test-model".to_string();
     config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
-        reasoning_replay: Default::default(),
-        reasoning_efforts: None,
-        request_parameters: Default::default(),
-        id: "test-model".to_string(),
         name: "Test model".to_string(),
         context_window: 32_768,
-        reasoning: false,
-        reasoning_effort: Default::default(),
-        speed: Default::default(),
-        input: Vec::new(),
-        cost: Default::default(),
+        ..talos_config::ProviderModelConfig::new("test-model".to_string())
     }];
     let mut alternate = config.llm.anthropic.models[0].clone();
     alternate.id = "alternate-model".into();
@@ -425,6 +409,21 @@ async fn create_parent_with_conf(
     )
     .await;
     parent_ref
+}
+
+fn spawn_request(caller: AgentCaller, task_name: &str, prompt: &str) -> SpawnSubagentRequest {
+    SpawnSubagentRequest {
+        caller,
+        task_name: task_name.to_owned(),
+        prompt: prompt.to_owned(),
+    }
+}
+
+async fn running_child_fixture() -> (TestServices, AgentCaller, SubagentRef, String) {
+    let services = test_services().await;
+    let parent = create_parent(&services).await;
+    let (child, turn_id) = create_running_child(&services, parent.clone()).await;
+    (services, parent, child, turn_id)
 }
 
 async fn create_running_child(

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_error::{TalosError, TalosResult};
 
 pub const DEFAULT_WORKSPACE_ID: &str = "default";
 const DEFAULT_WORKSPACE_ROOT_PREFIX: &str = "workspace-talos";
@@ -40,13 +40,10 @@ impl WorkspaceConfig {
 
     pub fn default_definition(&self) -> TalosResult<&WorkspaceDefinition> {
         self.definition(&self.default_workspace_id).ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::InvalidRequest,
-                format!(
-                    "workspaces.default_workspace_id '{}' is not defined",
-                    self.default_workspace_id
-                ),
-            )
+            crate::validate::invalid(format!(
+                "workspaces.default_workspace_id '{}' is not defined",
+                self.default_workspace_id
+            ))
         })
     }
 
@@ -57,10 +54,7 @@ impl WorkspaceConfig {
         user_id: &str,
     ) -> TalosResult<EffectiveWorkspace> {
         let definition = self.definition(workspace_id).ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::InvalidRequest,
-                format!("unsupported workspace_id: {workspace_id}"),
-            )
+            crate::validate::invalid(format!("unsupported workspace_id: {workspace_id}"))
         })?;
         definition.resolve(paths, user_id)
     }
@@ -73,18 +67,15 @@ impl WorkspaceConfig {
         self.definition(workspace_id)
             .map(|definition| definition.resolved_root_prefix(paths))
             .ok_or_else(|| {
-                TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    format!("unsupported workspace_id: {workspace_id}"),
-                )
+                crate::validate::invalid(format!("unsupported workspace_id: {workspace_id}"))
             })
     }
 
     pub fn validate(&self, paths: &crate::TalosPaths) -> TalosResult<()> {
+        use crate::validate::invalid;
         if self.definitions.is_empty() {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "workspaces.definitions must contain at least one workspace".to_string(),
+            return Err(invalid(
+                "workspaces.definitions must contain at least one workspace",
             ));
         }
         validate_workspace_id(&self.default_workspace_id)?;
@@ -94,13 +85,10 @@ impl WorkspaceConfig {
         for definition in &self.definitions {
             validate_workspace_id(&definition.workspace_id)?;
             if !ids.insert(definition.workspace_id.as_str()) {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    format!(
-                        "duplicate workspaces.definitions workspace_id: {}",
-                        definition.workspace_id
-                    ),
-                ));
+                return Err(invalid(format!(
+                    "duplicate workspaces.definitions workspace_id: {}",
+                    definition.workspace_id
+                )));
             }
             validate_root_prefix(&definition.root_prefix)?;
             let root = definition.resolved_root_prefix(paths);
@@ -108,13 +96,10 @@ impl WorkspaceConfig {
                 .iter()
                 .find(|(_, other)| root.starts_with(other) || other.starts_with(&root))
             {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    format!(
-                        "workspace root_prefix overlaps between '{}' and '{}'",
-                        other_id, definition.workspace_id
-                    ),
-                ));
+                return Err(invalid(format!(
+                    "workspace root_prefix overlaps between '{}' and '{}'",
+                    other_id, definition.workspace_id
+                )));
             }
             roots.push((&definition.workspace_id, root));
         }
@@ -197,10 +182,9 @@ fn validate_workspace_id(workspace_id: &str) -> TalosResult<()> {
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
     {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            format!("invalid workspace_id: {workspace_id}"),
-        ));
+        return Err(crate::validate::invalid(format!(
+            "invalid workspace_id: {workspace_id}"
+        )));
     }
     Ok(())
 }
@@ -211,36 +195,30 @@ fn validate_root_prefix(root_prefix: &Path) -> TalosResult<()> {
             .components()
             .any(|component| matches!(component, Component::ParentDir | Component::CurDir))
     {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            format!("workspace root_prefix is unsafe: {}", root_prefix.display()),
-        ));
+        return Err(crate::validate::invalid(format!(
+            "workspace root_prefix is unsafe: {}",
+            root_prefix.display()
+        )));
     }
     Ok(())
 }
 
 pub fn validate_user_workspace_segment(user_id: &str) -> TalosResult<&str> {
+    use crate::validate::invalid;
     let trimmed = user_id.trim();
     if trimmed.is_empty() {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            "user_id cannot be empty for workspace resolution".to_string(),
-        ));
+        return Err(invalid("user_id cannot be empty for workspace resolution"));
     }
     if trimmed != user_id {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            "user_id must not contain leading or trailing whitespace".to_string(),
+        return Err(invalid(
+            "user_id must not contain leading or trailing whitespace",
         ));
     }
     if !trimmed
         .chars()
         .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
     {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            format!("user_id is not path-safe: {user_id}"),
-        ));
+        return Err(invalid(format!("user_id is not path-safe: {user_id}")));
     }
     Ok(trimmed)
 }

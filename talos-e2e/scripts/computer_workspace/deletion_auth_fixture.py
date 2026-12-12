@@ -1,10 +1,12 @@
 """Explicit secretless Auth contract fixture; Computer APIs and storage remain real."""
 import json
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "multi_node"))
+from e2e_net import JsonFixtureHandler
 from fixture import Cluster, data, http, require, wait_for
 
 USERS = {name: {'user_id': 'e2e-' + name, 'email': name + '@example.test', 'username': name,
@@ -14,17 +16,9 @@ USERS = {name: {'user_id': 'e2e-' + name, 'email': name + '@example.test', 'user
 TOKENS = {'e2e-' + name: user for name, user in USERS.items()}
 
 
-class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *_args):
-        pass
-
+class Handler(JsonFixtureHandler):
     def reply(self, body, status=200):
-        payload = json.dumps(body).encode()
-        self.send_response(status)
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('Content-Length', str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
+        self.send_json(status, body)
 
     def do_GET(self):
         if self.path == '/v1/auth/config':

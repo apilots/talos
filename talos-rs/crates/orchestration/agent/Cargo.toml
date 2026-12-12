@@ -17,7 +17,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 talos-agent-api = { workspace = true }
 agent-protocol = { workspace = true }
-agent-pb = { workspace = true }
+agent-pb = { workspace = true, features = ["grpc"] }
 talos-error = { workspace = true }
 talos-logging = { workspace = true }
 talos-config = { workspace = true }

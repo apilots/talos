@@ -1,17 +1,30 @@
 //! Closed codecs for causal metadata; business messages retain their original definitions.
-use crate::{SessionExecutionState, SessionHistoryCursor};
+pub use crate::generated_pb_codecs::{
+    decode_session_execution_state as decode_state,
+    decode_session_history_cursor as decode_history_cursor,
+    encode_session_execution_state_infallible as encode_state,
+    encode_session_history_cursor_infallible as encode_history_cursor,
+};
+
+use crate::SessionHistoryCursor;
 use agent_pb as pb;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-pub fn encode_history_cursor(history_cursor: SessionHistoryCursor) -> pb::SessionHistoryCursor {
-    pb::SessionHistoryCursor {
-        history_generation: history_cursor.history_generation,
-        completed_turn_id: history_cursor.completed_turn_id,
-        completed_event_sequence: history_cursor.completed_event_sequence,
-    }
+
+pub(crate) fn cursor_invalid() -> TalosError {
+    TalosError::new(
+        ErrorCode::InvalidRequest,
+        "Session history cursor is invalid",
+    )
 }
-pub fn decode_history_cursor(
-    history_cursor: pb::SessionHistoryCursor,
-) -> TalosResult<SessionHistoryCursor> {
+
+pub(crate) fn state_invalid() -> TalosError {
+    TalosError::new(
+        ErrorCode::InvalidRequest,
+        "Session execution state has no history cursor",
+    )
+}
+
+pub(crate) fn validate_history_cursor(history_cursor: &SessionHistoryCursor) -> TalosResult<()> {
     if history_cursor
         .completed_turn_id
         .as_ref()
@@ -19,40 +32,18 @@ pub fn decode_history_cursor(
         || history_cursor.completed_turn_id.is_some()
             != (history_cursor.completed_event_sequence > 0)
     {
-        return Err(TalosError::new(
-            ErrorCode::InvalidRequest,
-            "Session history cursor is invalid",
-        ));
+        return Err(cursor_invalid());
     }
-    Ok(SessionHistoryCursor {
-        history_generation: history_cursor.history_generation,
-        completed_turn_id: history_cursor.completed_turn_id,
-        completed_event_sequence: history_cursor.completed_event_sequence,
-    })
+    Ok(())
 }
-pub fn encode_state(state: SessionExecutionState) -> pb::SessionExecutionState {
-    pb::SessionExecutionState {
-        history_cursor: Some(encode_history_cursor(state.history_cursor)),
-        active_turn: state.active_turn.map(|id| pb::TurnRef {
-            session_id: id.session_id,
-            turn_id: id.turn_id,
-        }),
-        coordinator_id: state.coordinator_id,
-        handoff_ready: state.handoff_ready,
+
+pub(crate) fn encode_active_turn(id: talos_types::AgentTurnRef) -> pb::TurnRef {
+    pb::TurnRef {
+        session_id: id.session_id,
+        turn_id: id.turn_id,
     }
 }
-pub fn decode_state(state: pb::SessionExecutionState) -> TalosResult<SessionExecutionState> {
-    Ok(SessionExecutionState {
-        history_cursor: decode_history_cursor(state.history_cursor.ok_or_else(|| {
-            TalosError::new(
-                ErrorCode::InvalidRequest,
-                "Session execution state has no history cursor",
-            )
-        })?)?,
-        active_turn: state
-            .active_turn
-            .map(|id| talos_types::AgentTurnRef::new(id.session_id, id.turn_id)),
-        coordinator_id: state.coordinator_id,
-        handoff_ready: state.handoff_ready,
-    })
+
+pub(crate) fn decode_active_turn(id: pb::TurnRef) -> talos_types::AgentTurnRef {
+    talos_types::AgentTurnRef::new(id.session_id, id.turn_id)
 }

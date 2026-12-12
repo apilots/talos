@@ -1,5 +1,4 @@
 use super::*;
-use agent_protocol::AgentRunExecution;
 use std::sync::atomic::AtomicUsize;
 
 #[derive(Default)]
@@ -181,13 +180,7 @@ async fn assert_continuation_resources(client: Arc<dyn AgentHarness>, counts: Ar
         "an exact committed command replay must not replace resource bindings"
     );
     assert_eq!(counts.released.load(Ordering::SeqCst), 2);
-    client
-        .interrupt(AgentInterruptParams {
-            agent_id: TEST_AGENT_ID.into(),
-            identity,
-        })
-        .await
-        .unwrap();
+    client.interrupt(interrupt_params(identity)).await.unwrap();
     client.shutdown(Duration::from_secs(2)).await.unwrap();
 }
 
@@ -281,13 +274,7 @@ async fn waiting_rpc_cancellation_and_failed_continuation_keep_the_original_boun
     drop(unfinished);
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
-            match client
-                .interrupt(AgentInterruptParams {
-                    agent_id: TEST_AGENT_ID.into(),
-                    identity: identity.clone(),
-                })
-                .await
-            {
+            match client.interrupt(interrupt_params(identity.clone())).await {
                 Ok(AgentInterruptOutcome::Cancelled) => break,
                 Err(error) if error.is_code(ErrorCode::RunCleanupUnconfirmed) => {
                     tokio::task::yield_now().await
@@ -315,10 +302,7 @@ async fn waiting_rpc_cancellation_and_failed_continuation_keep_the_original_boun
         .unwrap_err()
         .is_code(ErrorCode::EventCursorExpired));
     assert!(client
-        .interrupt(AgentInterruptParams {
-            agent_id: TEST_AGENT_ID.into(),
-            identity
-        })
+        .interrupt(interrupt_params(identity))
         .await
         .unwrap_err()
         .is_code(ErrorCode::Conflict));
@@ -330,33 +314,13 @@ async fn waiting_rpc_cancellation_and_failed_continuation_keep_the_original_boun
 async fn library_waiting_continuation_and_cancel_keep_the_original_boundary() {
     let (_home, _provider, _adapter, client) = library_client(FakeMode::Waiting).await;
     let identity = AgentTurnRef::new("session-1", "local-waiting");
-    let mut execution = client
-        .start(run_params(identity.clone(), "question"))
-        .await
-        .unwrap();
-    execution.admission.permit.consume().await.unwrap();
-    while execution.events.recv().await.is_some() {}
-    let AgentRunSettlement::WaitingForInput { .. } = execution.settlement.recv().await.unwrap()
-    else {
-        panic!("expected waiting");
-    };
+    let command = run_params(identity.clone(), "question");
+    waiting(client.start(command).await.unwrap()).await;
     let resume =
         crate::harness::test_support::response_params(identity.clone(), "answer", "action-1");
-    let mut resumed = client.start(resume).await.unwrap();
-    resumed.admission.permit.consume().await.unwrap();
-    while resumed.events.recv().await.is_some() {}
-    assert!(matches!(
-        resumed.settlement.recv().await.unwrap(),
-        AgentRunSettlement::WaitingForInput { .. }
-    ));
+    waiting(client.start(resume).await.unwrap()).await;
     assert_eq!(
-        client
-            .interrupt(AgentInterruptParams {
-                agent_id: TEST_AGENT_ID.into(),
-                identity
-            })
-            .await
-            .unwrap(),
+        client.interrupt(interrupt_params(identity)).await.unwrap(),
         AgentInterruptOutcome::Cancelled
     );
     client.shutdown(Duration::from_secs(2)).await.unwrap();

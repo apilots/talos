@@ -1,6 +1,6 @@
 use super::*;
 use talos_agent::AgentInterruptParams;
-use talos_agent_api::{AgentEventPayload as CanonicalAgentEventPayload, AgentInterruptOutcome};
+use talos_agent_api::AgentInterruptOutcome;
 
 impl TurnService {
     pub(crate) async fn canonical_active_turn(
@@ -191,23 +191,12 @@ impl TurnService {
     }
 
     async fn has_terminal_fact(&self, identity: &AgentTurnRef) -> TalosResult<bool> {
-        let tail = self
-            .execution
-            .execution_store
-            .get_latest_agent_event_seq(&identity.session_id)
-            .await?
-            .unwrap_or_default();
         let mut terminal = false;
         crate::timeline::scan_turn_events(
             self.execution.execution_store.as_ref(),
             identity,
-            tail,
             |event| {
-                terminal = matches!(
-                    event.payload,
-                    CanonicalAgentEventPayload::TurnCompleted(_)
-                        | CanonicalAgentEventPayload::TurnFailed(_)
-                );
+                terminal = event.payload.is_terminal();
                 Ok(())
             },
         )

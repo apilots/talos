@@ -8,11 +8,7 @@ source "${SCRIPT_DIR}/../../scripts/common.sh"
 require_command pnpm
 require_command cargo
 
-if ! has_real_llm_key; then
-  echo "CASE desktop_user_action_real_llm_precheck FAIL missing provider key in .env"
-  exit 1
-fi
-echo "CASE desktop_user_action_real_llm_precheck PASS key_detected=true"
+require_e2e_llm_key "desktop_user_action_real_llm_precheck"
 
 (
   cd "${TALOS_APP_DIR}"

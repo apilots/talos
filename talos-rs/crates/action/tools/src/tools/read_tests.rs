@@ -28,9 +28,7 @@ async fn execute_payload_returns_file_read_content_item() {
         .await
         .expect("read should succeed");
 
-    let ToolOutputPayload::Function { content_items, .. } = payload else {
-        panic!("read should return function payload");
-    };
+    let (_, content_items) = crate::test_support::function_output(payload);
     assert!(matches!(
         content_items.first(),
         Some(TalosContentItem::FileRead { content, .. }) if content == "alpha"

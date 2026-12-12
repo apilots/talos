@@ -7,90 +7,15 @@ source "${SCRIPT_DIR}/../../scripts/common.sh"
 
 require_command curl
 
-if ! has_real_llm_key; then
-  echo "CASE real_llm_precheck FAIL missing provider key in .env"
-  exit 1
-fi
-echo "CASE real_llm_precheck PASS key_detected=true"
+require_e2e_llm_key "real_llm_precheck"
 
 build_binaries
 start_server
 trap stop_server EXIT
 
-models_json="$(curl -sS "${GATEWAY_URL}/v1/models")"
-primary_model="$(select_e2e_model_from_json "${models_json}")"
-primary_provider="$(select_e2e_model_provider_from_json "${models_json}" "${primary_model}")"
-if [[ -z "${primary_model}" || -z "${primary_provider}" ]]; then
-  echo "CASE select_model FAIL models=${models_json}"
-  exit 1
-fi
-export PRIMARY_MODEL="${primary_model}"
-export PRIMARY_PROVIDER="${primary_provider}"
-echo "CASE select_model PASS model=${primary_model}"
+select_e2e_primary_model "bash"
 
-build_payload() {
-  local input_text="$1"
-  INPUT_TEXT="$input_text" python3 - <<'PY'
-import json
-import os
-
-payload = {
-    "input": {
-        "content": [
-            {
-                "type": "text",
-                "text": os.environ["INPUT_TEXT"]
-            }
-        ]
-    },
-}
-print(json.dumps(payload, ensure_ascii=False))
-PY
-}
-
-build_session_start_defaults() {
-  python3 - <<'PY'
-import json
-import os
-
-payload = {
-    "modelSelection": {"modelRef": {"provider": os.environ["PRIMARY_PROVIDER"], "id": os.environ["PRIMARY_MODEL"]}, "reasoningEffort": None},
-}
-print(json.dumps(payload, ensure_ascii=False))
-PY
-}
-
-extract_output_text() {
-  local response_json="$1"
-  RESPONSE_JSON="${response_json}" python3 - <<'PY'
-import json
-import os
-
-raw = os.environ.get("RESPONSE_JSON", "")
-try:
-    data = json.loads(raw)
-except Exception:
-    print("")
-    raise SystemExit(0)
-
-for item in data.get("output", []):
-    if item.get("type") == "output_text":
-        print(item.get("text", ""))
-        raise SystemExit(0)
-print(data.get("output_text", ""))
-PY
-}
-
-tool_session_payload="$(build_session_start_defaults)"
-tool_session_id="$(new_session_id)"
-remember_session_start_defaults "${tool_session_id}" "${tool_session_payload}"
-tool_session_json="{\"id\":\"${tool_session_id}\"}"
-tool_session_id="$(session_id_from_json "${tool_session_json}")"
-if [[ -z "${tool_session_id}" ]]; then
-  echo "CASE messages_tool_exec_session_id FAIL response=${tool_session_json}"
-  exit 1
-fi
-echo "CASE messages_tool_exec_session_id PASS session_id=${tool_session_id}"
+prepare_scenario_session tool_session_id "messages_tool_exec_session_id"
 
 tool_input="You must call tool 'Bash' exactly once with command ls, then return the raw stdout inside <tool_output></tool_output>."
 tool_payload="$(build_payload "${tool_input}")"
@@ -124,16 +49,7 @@ echo "DETAIL messages_tool_exec_tool_result_count=${tool_result_count}"
 echo "DETAIL messages_tool_exec_tool_call_name=${tool_call_name}"
 echo "DETAIL messages_tool_exec_tool_result_tool=${tool_result_tool}"
 
-stream_tool_session_payload="$(build_session_start_defaults)"
-stream_tool_session_id="$(new_session_id)"
-remember_session_start_defaults "${stream_tool_session_id}" "${stream_tool_session_payload}"
-stream_tool_session_json="{\"id\":\"${stream_tool_session_id}\"}"
-stream_tool_session_id="$(session_id_from_json "${stream_tool_session_json}")"
-if [[ -z "${stream_tool_session_id}" ]]; then
-  echo "CASE messages_tool_exec_stream_session_id FAIL response=${stream_tool_session_json}"
-  exit 1
-fi
-echo "CASE messages_tool_exec_stream_session_id PASS session_id=${stream_tool_session_id}"
+prepare_scenario_session stream_tool_session_id "messages_tool_exec_stream_session_id"
 
 stream_tool_payload="$(python3 - <<'PY'
 import json

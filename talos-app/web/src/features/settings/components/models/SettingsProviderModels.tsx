@@ -5,7 +5,11 @@ import { Brain, Pencil, Plus, Trash2 } from "lucide-react";
 
 import { Button } from "@/shared/ui/Button";
 import { Input } from "@/shared/ui/Input";
-import { SettingsProviderKeyField } from "../provider-config/SettingsProviderConfigPrimitives";
+import {
+  SettingsNativeSelect,
+  SettingsProviderFieldRow,
+  SettingsProviderKeyField,
+} from "../provider-config/SettingsProviderConfigPrimitives";
 import { SettingsModelModal } from "./SettingsModelModal";
 import { SettingsModelDeleteDialog } from "./SettingsModelDeleteDialog";
 import { incompatibleReasoningReplayModel } from "./providerProtocol";
@@ -82,25 +86,21 @@ export function SettingsProviderModels({ config, capabilities, keyConfigured, cu
   return (
     <>
       <div className="mb-5 space-y-3">
-        <div className="flex items-center gap-4 rounded-[var(--radius-panel)] border border-border/70 bg-background/40 px-4 py-3">
-          <span className="w-24 text-sm text-muted">{t("modelsPanel.protocol")}</span>
+        <SettingsProviderFieldRow label={t("modelsPanel.protocol")}>
           {protocols.length > 1 ? (
-            <select
+            <SettingsNativeSelect
+              ariaLabel={t("modelsPanel.protocol")}
+              onChange={changeProtocol}
+              options={protocols.map((option) => ({
+                value: option,
+                label: protocolLabel(option, t),
+              }))}
               value={protocol}
-              aria-label={t("modelsPanel.protocol")}
-              onChange={(e) => changeProtocol(e.target.value as LlmProtocol)}
-              className="rounded-lg border border-border/70 bg-card px-3 py-1.5 text-sm text-ink focus:outline-none"
-            >
-              {protocols.map((option) => (
-                <option key={option} value={option}>
-                  {protocolLabel(option, t)}
-                </option>
-              ))}
-            </select>
+            />
           ) : (
             <span className="text-sm font-medium text-ink">{protocolLabel(protocol, t)}</span>
           )}
-        </div>
+        </SettingsProviderFieldRow>
 
         {protocolConflictModel && <div className="text-sm text-danger" role="alert">{t("modelsPanel.reasoningReplayProtocolConflict", { model: protocolConflictModel })}</div>}
 
@@ -123,15 +123,14 @@ export function SettingsProviderModels({ config, capabilities, keyConfigured, cu
         </div>
 
         {/* Base URL */}
-        <div className="flex items-center gap-4 rounded-[var(--radius-panel)] border border-border/70 bg-background/40 px-4 py-3">
-          <span className="w-24 shrink-0 text-sm text-muted">{t("modelsPanel.baseUrl")}</span>
+        <SettingsProviderFieldRow label={t("modelsPanel.baseUrl")}>
           <Input
             value={config.base_url ?? ""}
             onChange={(e) => onChange({ base_url: e.target.value || undefined })}
             placeholder="https://api.openai.com/v1"
             className="flex-1 text-sm font-mono"
           />
-        </div>
+        </SettingsProviderFieldRow>
       </div>
 
       {/* Models table */}

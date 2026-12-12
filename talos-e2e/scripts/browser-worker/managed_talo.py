@@ -14,6 +14,7 @@ import uuid
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from e2e_net import create_test_server_certificate
 from fixture import MODEL_PROVIDER, ACCOUNTS, REPORT, ROOT, TOKEN, config, configure, data, free_port, http, http_response, start_ingress, wait
 from lifecycle import container_args
 from media import media
@@ -133,13 +134,7 @@ def docker(*args, check=True):
 
 def server_files(files, gateway, rpc_port, model_port, worker_image):
     cert, key = files / "server.crt", files / "server.key"
-    subprocess.run([
-        "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-        "-subj", f"/CN={gateway}", "-addext", f"subjectAltName=IP:{gateway},IP:127.0.0.1",
-        "-addext", "basicConstraints=critical,CA:FALSE",
-        "-addext", "keyUsage=critical,digitalSignature,keyEncipherment",
-        "-addext", "extendedKeyUsage=serverAuth", "-keyout", str(key), "-out", str(cert)
-    ], check=True, capture_output=True)
+    create_test_server_certificate(cert, key, gateway, f"IP:{gateway},IP:127.0.0.1")
     key.chmod(0o644)  # Disposable fixture key, mounted read-only for the image's UID.
     profile = configure(yaml.safe_load((ROOT / "conf/talos-dev.yaml").read_text()), files, 8080, 18080)
     profile["gateway"]["host"] = "0.0.0.0"

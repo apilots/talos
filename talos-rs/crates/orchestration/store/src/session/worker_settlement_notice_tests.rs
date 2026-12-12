@@ -3,14 +3,7 @@ use super::*;
 #[tokio::test]
 async fn settlement_notice_commits_atomically_and_replays_once() {
     let (store, _directory) = store().await;
-    let mut events = admission();
-    events.push(fact(
-        14,
-        3,
-        AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-            stop_reason: AgentStopReason::EndTurn,
-        }),
-    ));
+    let events = completed();
     store.project_worker_events(params(events)).await.unwrap();
     let cursor = store
         .pending_worker_settlements("session-1")

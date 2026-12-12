@@ -1,5 +1,28 @@
 use super::*;
 
+fn bash_case(cmd: impl Into<String>) -> BashCommandRequest {
+    BashCommandRequest {
+        cmd: cmd.into(),
+        workdir: None,
+        shell: Some("sh".into()),
+        login: false,
+        tty: false,
+        yield_time_ms: 5_000,
+        timeout_ms: Some(5_000),
+        max_output_bytes: None,
+        sandbox_permissions: SandboxPermissions::UseDefault,
+        justification: None,
+        prefix_rule: None,
+    }
+}
+
+fn bash_case_context() -> crate::ToolContext {
+    crate::test_support::full_access_process_context(
+        crate::ToolContext::default()
+            .with_project_root(std::env::current_dir().expect("cwd should exist")),
+    )
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test]
 async fn login_bash_restores_worker_path_after_startup_files() {
@@ -26,17 +49,9 @@ async fn login_bash_restores_worker_path_after_startup_files() {
     )));
     let mut command = build_command(
         &BashCommandRequest {
-            cmd: "printf '%s ' \"$LOGIN_MARKER\"; worker-fixture".into(),
-            workdir: None,
             shell: Some("/bin/bash".into()),
             login: true,
-            tty: false,
-            yield_time_ms: 5000,
-            timeout_ms: Some(5000),
-            max_output_bytes: None,
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            justification: None,
-            prefix_rule: None,
+            ..bash_case("printf '%s ' \"$LOGIN_MARKER\"; worker-fixture")
         },
         home.path(),
         &context,
@@ -99,17 +114,9 @@ async fn worker_path_resolves_the_selected_shell_and_child_command() {
     ));
     context.bind_worker_environment(Arc::clone(&worker));
     let mut request = BashCommandRequest {
-        cmd: "worker-path-fixture".to_string(),
-        workdir: None,
         shell: Some("fixture-shell".into()),
-        login: false,
         tty: true,
-        yield_time_ms: 5000,
-        timeout_ms: Some(5000),
-        max_output_bytes: None,
-        sandbox_permissions: SandboxPermissions::UseDefault,
-        justification: None,
-        prefix_rule: None,
+        ..bash_case("worker-path-fixture")
     };
     let command = build_command(&request, workspace.path(), &context).unwrap();
     assert_eq!(command.program, shell);
@@ -172,19 +179,8 @@ async fn forced_invocation_abort_releases_the_session_and_finalizes_received_out
     );
     context.bind_current_call_id("abort");
     let request = BashCommandRequest {
-        cmd:
-            "python3 -c \"print('x' * 20000)\"; touch ready; (sleep 1; touch child-finished) & wait"
-                .into(),
-        workdir: None,
-        shell: Some("sh".into()),
-        login: false,
-        tty: false,
-        yield_time_ms: 5000,
         timeout_ms: Some(10000),
-        max_output_bytes: None,
-        sandbox_permissions: SandboxPermissions::UseDefault,
-        justification: None,
-        prefix_rule: None,
+        ..bash_case("python3 -c \"print('x' * 20000)\"; touch ready; (sleep 1; touch child-finished) & wait")
     };
     let task = tokio::spawn(async move {
         run_bash_command_with_policy(
@@ -364,19 +360,9 @@ async fn mixed_stream_progress_has_one_shared_decoded_text_budget() {
                 sink.lock().unwrap().push(event);
             })),
     );
-    let request = BashCommandRequest {
-        cmd: "python3 -c \"import os; os.write(1, bytes([255]) * 20000); os.write(2, b'err' * 10000)\"".into(),
-        workdir: None,
-        shell: Some("sh".into()),
-        login: false,
-        tty: false,
-        yield_time_ms: 5000,
-        timeout_ms: Some(5000),
-        max_output_bytes: None,
-        sandbox_permissions: SandboxPermissions::UseDefault,
-        justification: None,
-        prefix_rule: None,
-    };
+    let request = bash_case(
+        "python3 -c \"import os; os.write(1, bytes([255]) * 20000); os.write(2, b'err' * 10000)\"",
+    );
     let result = run_bash_command_with_policy(
         &request,
         &context,
@@ -432,19 +418,7 @@ async fn unavailable_log_reservation_keeps_the_executed_command_status() {
             .with_project_root(workspace.path()),
     );
     context.bind_current_call_id("no-reservation");
-    let request = BashCommandRequest {
-        cmd: "printf 'an executed command with output'".into(),
-        workdir: None,
-        shell: Some("sh".into()),
-        login: false,
-        tty: false,
-        yield_time_ms: 5000,
-        timeout_ms: Some(5000),
-        max_output_bytes: None,
-        sandbox_permissions: SandboxPermissions::UseDefault,
-        justification: None,
-        prefix_rule: None,
-    };
+    let request = bash_case("printf 'an executed command with output'");
     let result = run_bash_command_with_policy(
         &request,
         &context,
@@ -487,23 +461,11 @@ async fn unavailable_log_reservation_keeps_the_executed_command_status() {
 
 #[tokio::test]
 async fn test_short_bash_command_exits_without_running_session() {
-    let context = crate::test_support::full_access_process_context(
-        crate::ToolContext::default()
-            .with_project_root(std::env::current_dir().expect("cwd should exist")),
-    );
+    let context = bash_case_context();
     let result = run_bash_command(
         &BashCommandRequest {
-            cmd: "printf 'done\\n'".to_string(),
-            workdir: None,
-            shell: Some("sh".to_string()),
-            login: false,
-            tty: false,
             yield_time_ms: 1_000,
-            timeout_ms: Some(5_000),
-            max_output_bytes: None,
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            justification: None,
-            prefix_rule: None,
+            ..bash_case("printf 'done\\n'")
         },
         &context,
     )
@@ -518,23 +480,12 @@ async fn test_short_bash_command_exits_without_running_session() {
 
 #[tokio::test]
 async fn test_completed_truncated_bash_output_does_not_keep_session() {
-    let context = crate::test_support::full_access_process_context(
-        crate::ToolContext::default()
-            .with_project_root(std::env::current_dir().expect("cwd should exist")),
-    );
+    let context = bash_case_context();
     let result = run_bash_command(
         &BashCommandRequest {
-            cmd: "python3 -c \"print('x' * 20000)\"".to_string(),
-            workdir: None,
-            shell: Some("sh".to_string()),
-            login: false,
-            tty: false,
             yield_time_ms: 1_000,
-            timeout_ms: Some(5_000),
             max_output_bytes: Some(100),
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            justification: None,
-            prefix_rule: None,
+            ..bash_case("python3 -c \"print('x' * 20000)\"")
         },
         &context,
     )
@@ -550,23 +501,11 @@ async fn test_completed_truncated_bash_output_does_not_keep_session() {
 
 #[tokio::test]
 async fn test_bash_command_uses_own_timeout() {
-    let context = crate::test_support::full_access_process_context(
-        crate::ToolContext::default()
-            .with_project_root(std::env::current_dir().expect("cwd should exist")),
-    );
+    let context = bash_case_context();
     let result = run_bash_command(
         &BashCommandRequest {
-            cmd: "sleep 5".to_string(),
-            workdir: None,
-            shell: Some("sh".to_string()),
-            login: false,
-            tty: false,
-            yield_time_ms: 5_000,
             timeout_ms: Some(50),
-            max_output_bytes: None,
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            justification: None,
-            prefix_rule: None,
+            ..bash_case("sleep 5")
         },
         &context,
     )
@@ -586,24 +525,12 @@ async fn test_bash_timeout_terminates_process_group() {
         "trap '' TERM; (sleep 1; printf done > '{}') & wait",
         marker.display()
     );
-    let context = crate::test_support::full_access_process_context(
-        crate::ToolContext::default()
-            .with_project_root(std::env::current_dir().expect("cwd should exist")),
-    );
+    let context = bash_case_context();
 
     let result = run_bash_command(
         &BashCommandRequest {
-            cmd: command,
-            workdir: None,
-            shell: Some("sh".to_string()),
-            login: false,
-            tty: false,
-            yield_time_ms: 5_000,
             timeout_ms: Some(50),
-            max_output_bytes: None,
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            justification: None,
-            prefix_rule: None,
+            ..bash_case(command)
         },
         &context,
     )
@@ -639,24 +566,9 @@ async fn run_cancellation_terminates_the_bash_process_group() {
         tokio::time::sleep(Duration::from_millis(50)).await;
         requested.cancel();
     });
-    let result = run_bash_command(
-        &BashCommandRequest {
-            cmd: command,
-            workdir: None,
-            shell: Some("sh".to_string()),
-            login: false,
-            tty: false,
-            yield_time_ms: 5_000,
-            timeout_ms: Some(5_000),
-            max_output_bytes: None,
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            justification: None,
-            prefix_rule: None,
-        },
-        &context,
-    )
-    .await
-    .expect("Bash cancellation should settle cleanly");
+    let result = run_bash_command(&bash_case(command), &context)
+        .await
+        .expect("Bash cancellation should settle cleanly");
     cancel_task.await.expect("cancellation task should finish");
 
     assert_eq!(result.status, BashRunStatus::Cancelled);
@@ -671,23 +583,14 @@ async fn run_cancellation_terminates_the_bash_process_group() {
 
 #[tokio::test]
 async fn test_bash_runtime_allows_escalated_command_when_called_directly() {
-    let context = crate::test_support::full_access_process_context(
-        crate::ToolContext::default()
-            .with_project_root(std::env::current_dir().expect("cwd should exist")),
-    );
+    let context = bash_case_context();
     let result = run_bash_command(
         &BashCommandRequest {
-            cmd: "echo hi".to_string(),
-            workdir: None,
-            shell: Some("sh".to_string()),
-            login: false,
-            tty: false,
             yield_time_ms: 50,
             timeout_ms: None,
-            max_output_bytes: None,
             sandbox_permissions: SandboxPermissions::RequireEscalated,
             justification: Some("needs unrestricted filesystem access".to_string()),
-            prefix_rule: None,
+            ..bash_case("echo hi")
         },
         &context,
     )
@@ -699,23 +602,12 @@ async fn test_bash_runtime_allows_escalated_command_when_called_directly() {
 
 #[tokio::test]
 async fn test_bash_runtime_separates_stdout_stderr_and_classifies_command() {
-    let context = crate::test_support::full_access_process_context(
-        crate::ToolContext::default()
-            .with_project_root(std::env::current_dir().expect("cwd should exist")),
-    );
+    let context = bash_case_context();
     let result = run_bash_command(
         &BashCommandRequest {
-            cmd: "printf out; printf err >&2".to_string(),
-            workdir: None,
-            shell: Some("sh".to_string()),
-            login: false,
-            tty: false,
             yield_time_ms: 100,
             timeout_ms: None,
-            max_output_bytes: None,
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            justification: None,
-            prefix_rule: None,
+            ..bash_case("printf out; printf err >&2")
         },
         &context,
     )
@@ -728,17 +620,9 @@ async fn test_bash_runtime_separates_stdout_stderr_and_classifies_command() {
 
     let classified = run_bash_command(
         &BashCommandRequest {
-            cmd: "git status --short".to_string(),
-            workdir: None,
-            shell: Some("sh".to_string()),
-            login: false,
-            tty: false,
             yield_time_ms: 100,
             timeout_ms: None,
-            max_output_bytes: None,
-            sandbox_permissions: SandboxPermissions::UseDefault,
-            justification: None,
-            prefix_rule: None,
+            ..bash_case("git status --short")
         },
         &context,
     )

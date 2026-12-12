@@ -1,5 +1,3 @@
-import { Copy } from "lucide-react";
-import { Button } from "@/shared/ui/Button";
 import { Select } from "@/shared/ui/Select";
 import { useTranslation } from "react-i18next";
 import type { AppProtocol as API } from "@talos/sdk-core";
@@ -10,8 +8,9 @@ import {
 } from "../model/selectors";
 import type { TraceTab } from "../hooks/useSessionTracing";
 import { RequestSnapshotView } from "./RequestSnapshotView";
-import { milliseconds } from "../model/formatters";
+import { milliseconds, timestamp } from "../model/formatters";
 import { SnapshotMessageView } from "./SnapshotMessageView";
+import { TraceCopyButton, TraceIdentifiersDetails } from "./TracePrimitives";
 export function ToolTraceView({
   reference,
   turn,
@@ -42,15 +41,13 @@ export function ToolTraceView({
           .find((part) => part.call.callId === callId)?.call
       : undefined;
   const association = (
-    <details className="tracing-identifiers">
-      <summary>{t("identifiers")}</summary>
-      <dl className="tracing-timing">
-      <dt>{t("sourceModelRequest")}</dt>
-      <dd><code>{detail?.tool.sourceModelRequestId ?? "—"}</code></dd>
-      <dt>{t("sourceCallRecord")}</dt>
-      <dd><code>{detail?.tool.sourceCallRecordId ?? "—"}</code></dd>
-      </dl>
-    </details>
+    <TraceIdentifiersDetails
+      title={t("identifiers")}
+      rows={[
+        [t("sourceModelRequest"), detail?.tool.sourceModelRequestId],
+        [t("sourceCallRecord"), detail?.tool.sourceCallRecordId],
+      ]}
+    />
   );
   if (tab === "arguments")
     return (
@@ -68,9 +65,8 @@ export function ToolTraceView({
         {reference && reference.complete !== true ? <p className="tracing-field-note">{reference.complete === false ? t("incompleteContent") : `${t("contentCompleteness")}: —`}</p> : null}
         <p className="text-xs text-muted">{t("exactRaw")}</p>
         <pre>{rawCall?.argumentsText ?? t("rawMissing")}</pre>
-        <Button
-          variant="secondary"
-          className="tracing-action"
+        <TraceCopyButton
+          label={t("copy")}
           disabled={rawCall?.argumentsText == null}
           onClick={() =>
             onCopy(
@@ -79,10 +75,7 @@ export function ToolTraceView({
                 : `[${t("incompleteContent")}]\n${rawCall!.argumentsText!}`,
             )
           }
-        >
-          <Copy aria-hidden size={14} />
-          {t("copy")}
-        </Button>
+        />
       </>
     );
   if (tab === "execution")
@@ -124,11 +117,11 @@ export function ToolTraceView({
             <dt>{t("queue")}</dt>
             <dd>{milliseconds(canonical.result.metrics.queueDurationMs, i18n.language)}</dd>
             <dt>{t("queuedAt")}</dt>
-            <dd>{canonical.result.metrics.queuedAtMs == null ? "—" : new Date(canonical.result.metrics.queuedAtMs).toLocaleString(i18n.language)}</dd>
+            <dd>{timestamp(canonical.result.metrics.queuedAtMs, i18n.language)}</dd>
             <dt>{t("clockStartedAt")}</dt>
-            <dd>{canonical.result.metrics.startedAtMs == null ? "—" : new Date(canonical.result.metrics.startedAtMs).toLocaleString(i18n.language)}</dd>
+            <dd>{timestamp(canonical.result.metrics.startedAtMs, i18n.language)}</dd>
             <dt>{t("callEnd")}</dt>
-            <dd>{canonical.result.metrics.finishedAtMs == null ? "—" : new Date(canonical.result.metrics.finishedAtMs).toLocaleString(i18n.language)}</dd>
+            <dd>{timestamp(canonical.result.metrics.finishedAtMs, i18n.language)}</dd>
           </dl>
         ) : <p>{t("noTiming")}</p>}
 

@@ -28,3 +28,39 @@ pub struct AgentCapabilities {
     pub durable_continuation: bool,
     pub context_compaction: bool,
 }
+
+pub mod worker_capability {
+    use agent_pb::worker_rpc_call::Request;
+
+    pub const HARNESS: &str = "harness";
+    pub const ENVIRONMENT: &str = "environment";
+    pub const PLUGINS: &str = "plugins";
+    pub const SKILLS: &str = "skills";
+    pub const BROWSER: &str = "browser";
+    pub const CONFIG: &str = "config";
+    pub const MEMORY: &str = "memory";
+    pub const AUTOMATION: &str = "automation";
+    pub const DESKTOP: &str = "desktop";
+    pub const RESOURCES: &str = "resources";
+
+    pub const ALL: &[&str] = &[
+        HARNESS,
+        ENVIRONMENT,
+        PLUGINS,
+        SKILLS,
+        BROWSER,
+        CONFIG,
+        MEMORY,
+        AUTOMATION,
+        DESKTOP,
+        RESOURCES,
+    ];
+
+    pub fn all_worker_capabilities() -> Vec<String> {
+        ALL.iter().map(|cap| (*cap).to_string()).collect()
+    }
+
+    pub fn required_capability_for_call(request: &Request) -> &'static str {
+        crate::generated_required_capability_for_call(request)
+    }
+}

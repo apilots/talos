@@ -1,7 +1,7 @@
+use super::super::tests::{stop_response, ScriptedProvider};
 use super::*;
-use async_trait::async_trait;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use talos_llm_provider::{ChatResponse, ChatStream, Role, Usage};
+use std::sync::atomic::Ordering;
+use talos_llm_provider::Role;
 
 #[test]
 fn forced_finalization_prompt_requires_visible_answer_without_tools() {
@@ -20,22 +20,8 @@ fn salvage_finalization_prompt_rejects_planning_only_answers() {
     assert!(SALVAGE_FINALIZATION_INSTRUCTION.contains("planning sentence"));
 }
 
-struct FinalizationReasoningProvider {
-    calls: AtomicUsize,
-}
-
-#[async_trait]
-impl LlmProvider for FinalizationReasoningProvider {
-    fn name(&self) -> &str {
-        "finalization-reasoning-provider"
-    }
-
-    async fn chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
-        self.chat_with_tools(request).await
-    }
-
-    async fn chat_with_tools(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+fn finalization_reasoning_provider() -> ScriptedProvider {
+    ScriptedProvider::new("finalization-reasoning-provider", |_, request| {
         assert_eq!(
             request.reasoning_effort, None,
             "final-answer phase must use the visible response channel"
@@ -51,31 +37,16 @@ impl LlmProvider for FinalizationReasoningProvider {
             ),
             "final-answer phase instruction must remain the latest user turn"
         );
-        Ok(ChatResponse {
-            content: "Visible final answer from existing evidence.".to_string(),
-            reasoning: ReasoningOutput::default(),
-            model: request.model,
-            usage: Usage::default(),
-            finish_reason: Some("stop".to_string()),
-            tool_calls: None,
-        })
-    }
-
-    async fn stream(&self, _request: ChatRequest) -> TalosResult<ChatStream> {
-        let (_tx, rx) = mpsc::channel::<TalosResult<talos_llm_provider::ChatChunk>>(1);
-        Ok(ChatStream::new(rx))
-    }
-
-    fn default_model(&self) -> String {
-        "finalization-reasoning-provider".to_string()
-    }
+        Ok(stop_response(
+            request.model,
+            "Visible final answer from existing evidence.",
+        ))
+    })
 }
 
 #[tokio::test]
 async fn forced_finalization_disables_reasoning_effort_for_visible_answer_phase() {
-    let provider = Arc::new(FinalizationReasoningProvider {
-        calls: AtomicUsize::new(0),
-    });
+    let provider = Arc::new(finalization_reasoning_provider());
 
     let mut model_rounds = 0;
     let result = run_forced_finalization_step(
@@ -91,5 +62,5 @@ async fn forced_finalization_disables_reasoning_effort_for_visible_answer_phase(
     .expect("forced finalization should succeed");
 
     assert_eq!(result.text, "Visible final answer from existing evidence.");
-    assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.round.load(Ordering::SeqCst), 1);
 }

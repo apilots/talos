@@ -94,12 +94,10 @@ impl WorkerExecutionStore {
 }
 
 fn encode<T: Serialize>(value: &T) -> TalosResult<String> {
-    serde_json::to_string(value)
-        .map_err(|error| TalosError::internal_with_source("Encode Worker execution state.", error))
+    crate::sqlite_helpers::encode_json(value, "Worker execution state")
 }
 fn decode<T: DeserializeOwned>(value: &str) -> TalosResult<T> {
-    serde_json::from_str(value)
-        .map_err(|error| TalosError::internal_with_source("Decode Worker execution state.", error))
+    crate::sqlite_helpers::decode_json(value, "Worker execution state")
 }
 fn connection_options(path: &Path) -> SqliteConnectOptions {
     SqliteConnectOptions::new()

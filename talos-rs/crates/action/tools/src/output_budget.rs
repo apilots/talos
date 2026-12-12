@@ -7,16 +7,25 @@ use talos_types::TalosContentItem;
 pub const MAX_MODEL_TOOL_BYTES: usize = 10_000;
 const MARKER: &str = "...[truncated]";
 
+/// Truncate `text` to the largest valid UTF-8 prefix of at most `max_bytes`.
+pub(crate) fn floor_char_boundary_str(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
 pub fn truncate_text(text: &str, max_bytes: usize) -> String {
     if text.len() <= max_bytes {
         return text.to_owned();
     }
     let suffix = &MARKER[..MARKER.len().min(max_bytes)];
-    let mut end = max_bytes.saturating_sub(suffix.len());
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}{suffix}", &text[..end])
+    let prefix = floor_char_boundary_str(text, max_bytes.saturating_sub(suffix.len()));
+    format!("{prefix}{suffix}")
 }
 
 fn truncate_tail(text: &str, max_bytes: usize) -> String {

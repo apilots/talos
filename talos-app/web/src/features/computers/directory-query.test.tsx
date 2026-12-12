@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { PropsWithChildren } from "react";
+import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProtocol, TalosApiError } from "@talos/sdk-core";
 import { useComputer, useComputers } from "./hooks";
@@ -43,9 +43,7 @@ const clients: QueryClient[] = [];
 function show<T>(hook: () => T) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   clients.push(client);
-  const wrapper = ({ children }: PropsWithChildren) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  );
+  const wrapper = createQueryWrapper(client);
   return { ...renderHook(hook, { wrapper }), wrapper };
 }
 function select(nodeId: string) {

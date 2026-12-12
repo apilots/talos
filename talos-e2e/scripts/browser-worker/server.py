@@ -16,9 +16,11 @@ import threading
 import time
 import urllib.request
 import uuid
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from lifecycle import stop_processes
+from e2e_net import JsonFixtureHandler
 import fixture
 from media import Viewer
 from managed_talo_access import ASSISTANT
@@ -35,17 +37,11 @@ def api(path, body=None, method=None):
         return fixture.data(json.load(response))
 
 
-class Page(BaseHTTPRequestHandler):
-    def log_message(self, *_):
-        pass
-
+class Page(JsonFixtureHandler):
     def do_GET(self):
         content = b'''<!doctype html><title>Packaged Server browser acceptance</title>
 <input name="name"><button onclick="document.querySelector('p').textContent='Hello '+document.querySelector('input').value">Submit</button><p>Ready</p>'''
-        self.send_response(200)
-        self.send_header('Content-Length', str(len(content)))
-        self.end_headers()
-        self.wfile.write(content)
+        self.send_bytes(200, content)
 
 
 def tui(env):
@@ -306,13 +302,8 @@ def run():
         }, indent=2))
         print('PASS packaged anonymous Server / shared CLI + PTY TUI / model save + restart / sandboxed Browser MCP', flush=True)
     finally:
-        if process is not None and process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=30)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=10)
+        if process is not None:
+            stop_processes([process], grace=30, kill_timeout=10)
         log.close()
         for service in (page, model):
             service.shutdown()

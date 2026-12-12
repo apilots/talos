@@ -1,5 +1,3 @@
-import { createElement } from "react";
-import type { ChatRenderBlock } from "@/shared/types/ui";
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -7,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "@/shared/i18n/setup";
 import type { ChatTimelineItem } from "@/shared/types/ui";
-import { MessageList } from "@/widgets/message-list/MessageList";
+import { singleTimelineView } from "./fixtures/timeline";
+import { MessageList } from "./MessageList";
 
 const command: Extract<ChatTimelineItem, { kind: "tool_call" }> = {
   itemId: "tool-1",
@@ -28,16 +27,7 @@ describe("MessageTimelineBlock lifecycle", () => {
   });
 
   it("keeps waiting for the next item only after the latest steer", () => {
-    const view = createElement<{ blocks: Extract<ChatRenderBlock, { kind: "timeline" }>[]; emptyDetail: string; emptyTitle: string }>(MessageList, {
-blocks: [{
-          id: "timeline-awaiting-next-item",
-          kind: "timeline",
-          live: true,
-          items: [{ ...command, status: "completed", completedAtMs: 1_100 }],
-        }],
-emptyDetail: "",
-emptyTitle: ""
-});
+    const view = singleTimelineView("timeline-awaiting-next-item", true, [{ ...command, status: "completed", completedAtMs: 1_100 }]);
 
     const { rerender } = render(view);
     const previous = screen.getByRole("status");
@@ -52,20 +42,11 @@ emptyTitle: ""
   });
 
   it("keeps commentary in sequence and honors an explicit collapse during live updates", () => {
-    const view = createElement<{ blocks: Extract<ChatRenderBlock, { kind: "timeline" }>[]; emptyDetail: string; emptyTitle: string }>(MessageList, {
-blocks: [{
-          id: "timeline-activity",
-          kind: "timeline",
-          live: true,
-          items: [
-            { ...command, status: "completed", completedAtMs: 1_100 },
-            { itemId: "progress", kind: "assistant_text", phase: "commentary", status: "completed", text: "The first check passed.", startedAtMs: 1_101 },
-            { ...command, itemId: "tool-2", arguments: { command: "printf ready" }, status: "completed", completedAtMs: 1_200 },
-          ],
-        }],
-emptyDetail: "",
-emptyTitle: ""
-});
+    const view = singleTimelineView("timeline-activity", true, [
+      { ...command, status: "completed", completedAtMs: 1_100 },
+      { itemId: "progress", kind: "assistant_text", phase: "commentary", status: "completed", text: "The first check passed.", startedAtMs: 1_101 },
+      { ...command, itemId: "tool-2", arguments: { command: "printf ready" }, status: "completed", completedAtMs: 1_200 },
+    ]);
     const { container, rerender } = render(view);
     const firstCommand = screen.getByRole("button", { name: "Bash · sleep 30" });
     const progress = screen.getByText("The first check passed.");
@@ -106,12 +87,7 @@ emptyTitle: ""
   it.each([false, true])("keeps an inspected input request on settlement (process collapsed: %s)", (collapsed) => {
     const commentary = { itemId: "progress", kind: "assistant_text", phase: "commentary",
       status: "completed", text: "Approval required.", startedAtMs: 900 } satisfies ChatTimelineItem;
-    const view = createElement<{ blocks: Extract<ChatRenderBlock, { kind: "timeline" }>[]; emptyDetail: string; emptyTitle: string }>(MessageList, {
-blocks: [{ id: "timeline-inspected-input", kind: "timeline", live: true,
-        items: [commentary, { ...command, status: "waitingForInput" }] }],
-emptyDetail: "",
-emptyTitle: ""
-});
+    const view = singleTimelineView("timeline-inspected-input", true, [commentary, { ...command, status: "waitingForInput" }]);
     const { rerender } = render(view);
     if (collapsed) fireEvent.click(screen.getByRole("button", { name: /^Working/ }));
     const tool = screen.getByRole("button", { name: /Bash.*sleep 30.*Waiting for input/ });
@@ -141,11 +117,7 @@ emptyTitle: ""
   it("ticks while Bash is silent, exposes the latest output, and pauses live activity when disconnected", () => {
     vi.useFakeTimers();
     vi.setSystemTime(121_000);
-    const view = createElement<{ blocks: Extract<ChatRenderBlock, { kind: "timeline" }>[]; emptyDetail: string; emptyTitle: string }>(MessageList, {
-blocks: [{ id: "timeline-running", kind: "timeline", live: true, items: [command] }],
-emptyDetail: "",
-emptyTitle: ""
-});
+    const view = singleTimelineView("timeline-running", true, [command]);
 
     const { container, rerender } = render(view);
     expect(screen.getByText("Running")).toBeTruthy();
@@ -185,7 +157,7 @@ emptyTitle: ""
 
   it("keeps Thinking before its command and only groups consecutive successful tools", async () => {
     const { container } = render(
-      <MessageList blocks={[{ id: "ordered", kind: "timeline", live: true, items: [
+      singleTimelineView("ordered", true, [
         { kind: "reasoning", phase: "thinking", status: "completed", itemId: "before",
           text: "Choose the first check.", startedAtMs: 1_000, completedAtMs: 1_050 },
         { ...command, arguments: { command: "sleep 30\nprintf ready", cmd: "printf other" }, output: "command output",
@@ -196,7 +168,7 @@ emptyTitle: ""
           text: "Verify the read result.", startedAtMs: 1_200, completedAtMs: 1_250 },
         { ...command, itemId: "next", arguments: { command: "printf checked" },
           status: "completed", startedAtMs: 1_300, completedAtMs: 1_400 },
-      ] }]} emptyDetail="" emptyTitle="" />,
+      ]),
     );
     const groups = container.querySelectorAll<HTMLDetailsElement>("[data-timeline-activity]");
     expect(Array.from(groups, (group) => group.querySelector("summary > span")?.textContent)).toEqual([
@@ -223,10 +195,10 @@ emptyTitle: ""
 
   it("expands a single completed tool using one title and keeps its details accessible", async () => {
     render(
-      <MessageList blocks={[{ id: "single-tool", kind: "timeline", live: false, items: [
+      singleTimelineView("single-tool", false, [
         { ...command, toolName: "ToolSearch", arguments: { query: "WebSearch WebFetch" }, progress: [],
           output: '{"activated_tools":[]}', status: "completed", completedAtMs: 1_100 },
-      ] }]} emptyDetail="" emptyTitle="" />,
+      ]),
     );
     fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
     const disclosure = screen.getByRole("button", { name: 'ToolSearch · ("WebSearch WebFetch")' });
@@ -246,13 +218,13 @@ emptyTitle: ""
 
   it.each([true, false])("uses tool execution metrics rather than wall time (live=%s)", (live) => {
     const { container } = render(
-      <MessageList blocks={[{ id: "failed-tools", kind: "timeline", live, items: [
+      singleTimelineView("failed-tools", live, [
         { ...command, status: "failed", completedAtMs: 31_000,
           executionMetrics: { queuedAtMs: 1_000, startedAtMs: 5_000, finishedAtMs: 9_116,
             queueDurationMs: 4_000, executionDurationMs: 4_116 } },
         { ...command, itemId: "read", callId: "read", toolName: "Read", arguments: { path: "missing.txt" },
           status: "failed", completedAtMs: 7_000, contentItems: [{ type: "text", text: "File not found." }] },
-      ] }]} emptyDetail="" emptyTitle="" />,
+      ]),
     );
     if (!live) fireEvent.click(screen.getByRole("button", { name: /^Worked/ }));
     const tools = container.querySelectorAll("[data-tool-call-card]");
@@ -264,7 +236,7 @@ emptyTitle: ""
 
   it("nests Thinking only within verified Bash execution", async () => {
     const { container } = render(
-      <MessageList blocks={[{ id: "overlap", kind: "timeline", live: true, items: [
+      singleTimelineView("overlap", true, [
         { ...command, status: "completed", completedAtMs: 7_000, executionMetrics: {
           queuedAtMs: 1_000, startedAtMs: 2_100, finishedAtMs: 6_500, queueDurationMs: 1_100, executionDurationMs: 4_400,
         } },
@@ -272,7 +244,7 @@ emptyTitle: ""
           text: "Think while Bash runs.", startedAtMs: 3_000, completedAtMs: 4_000 },
         { kind: "reasoning", phase: "thinking", status: "completed", itemId: "uncertain",
           text: "The completion second straddles the command ending.", startedAtMs: 6_000, completedAtMs: 6_000 },
-      ] }]} emptyDetail="" emptyTitle="" />,
+      ]),
     );
     const groups = container.querySelectorAll<HTMLDetailsElement>("[data-timeline-activity]");
     expect(groups).toHaveLength(2);
@@ -287,11 +259,11 @@ emptyTitle: ""
 
   it("summarizes unclassified tools once in a mixed group and shows their names when opened", async () => {
     const { container } = render(
-      <MessageList blocks={[{ id: "mixed-tools", kind: "timeline", live: true, items: [
+      singleTimelineView("mixed-tools", true, [
         { ...command, toolName: "Read", arguments: { path: "result.txt" }, status: "completed" },
         { ...command, itemId: "todo", callId: "todo", toolName: "TodoWrite", arguments: {}, status: "completed" },
         { ...command, itemId: "mcp", callId: "mcp", toolName: "mcp__example__inspect", arguments: {}, status: "completed" },
-      ] }]} emptyDetail="" emptyTitle="" />,
+      ]),
     );
     const group = within(container.querySelector("[data-timeline-activity]")!);
     const summary = group.getByText("Read files and Other tools", { exact: true });

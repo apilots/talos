@@ -4,11 +4,15 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Clear, List, ListItem, ListState, Paragraph},
+    widgets::{ListItem, Paragraph},
 };
 use talos_sdk::SessionInfo;
 
-use crate::{render::frame::RenderFrame, utils::text_display_width};
+use crate::{
+    picker::{clear_and_fill_block, move_selection, render_arrow_list},
+    render::frame::RenderFrame,
+    utils::text_display_width,
+};
 
 const PICKER_CHROME_HEIGHT: u16 = 8;
 const LIST_HORIZONTAL_INSET: u16 = 4;
@@ -114,9 +118,8 @@ impl SessionPickerState {
     }
 
     pub(crate) fn render(&mut self, f: &mut impl RenderFrame, area: Rect) {
-        f.render_widget(Clear, area);
         let bg_style = Style::default().bg(Color::Rgb(33, 38, 49));
-        f.render_widget(Block::default().style(bg_style), area);
+        clear_and_fill_block(f, area, bg_style);
 
         let inner = Rect::new(area.x, area.y, area.width, area.height);
         if inner.width == 0 || inner.height == 0 {
@@ -241,18 +244,10 @@ impl SessionPickerState {
             .selected
             .checked_sub(self.scroll_top)
             .filter(|_| !self.loading && self.error.is_none() && !visible_indices.is_empty());
-        let mut list_state = ListState::default();
-        list_state.select(selected);
-        let list = List::new(items)
-            .style(bg_style)
-            .highlight_style(
-                bg_style
-                    .bg(Color::Rgb(70, 88, 118))
-                    .fg(Color::Rgb(242, 245, 248)),
-            )
-            .highlight_symbol("› ")
-            .highlight_spacing(ratatui::widgets::HighlightSpacing::Always);
-        f.render_stateful_widget(list, list_area, &mut list_state);
+        let highlight_style = bg_style
+            .bg(Color::Rgb(70, 88, 118))
+            .fg(Color::Rgb(242, 245, 248));
+        render_arrow_list(f, list_area, items, selected, bg_style, highlight_style);
     }
 
     fn render_footer(&self, f: &mut impl RenderFrame, area: Rect, bg_style: Style) {
@@ -288,52 +283,19 @@ impl SessionPickerState {
             );
         }
 
-        let first_line = Line::from(vec![
-            Span::styled(
-                "enter",
-                bg_style
-                    .fg(Color::Rgb(242, 243, 245))
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(" resume    ", bg_style.fg(Color::Rgb(168, 172, 184))),
-            Span::styled(
-                "esc",
-                bg_style
-                    .fg(Color::Rgb(242, 243, 245))
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(" exit    ", bg_style.fg(Color::Rgb(168, 172, 184))),
-            Span::styled(
-                "ctrl+c",
-                bg_style
-                    .fg(Color::Rgb(242, 243, 245))
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(" exit    ", bg_style.fg(Color::Rgb(168, 172, 184))),
-            Span::styled(
-                "↑/↓",
-                bg_style
-                    .fg(Color::Rgb(242, 243, 245))
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(" browse", bg_style.fg(Color::Rgb(168, 172, 184))),
-        ]);
-        let second_line = Line::from(vec![
-            Span::styled(
-                "type",
-                bg_style
-                    .fg(Color::Rgb(242, 243, 245))
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(" search    ", bg_style.fg(Color::Rgb(168, 172, 184))),
-            Span::styled(
-                "backspace",
-                bg_style
-                    .fg(Color::Rgb(242, 243, 245))
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(" edit search", bg_style.fg(Color::Rgb(168, 172, 184))),
-        ]);
+        let first_line = key_hint_line(
+            &[
+                ("enter", " resume    "),
+                ("esc", " exit    "),
+                ("ctrl+c", " exit    "),
+                ("↑/↓", " browse"),
+            ],
+            bg_style,
+        );
+        let second_line = key_hint_line(
+            &[("type", " search    "), ("backspace", " edit search")],
+            bg_style,
+        );
         let hint_area = Rect::new(
             area.x.saturating_add(1),
             area.y.saturating_add(1),
@@ -359,14 +321,7 @@ impl SessionPickerState {
             self.scroll_top = 0;
             return;
         }
-        if direction < 0 {
-            self.selected = self.selected.saturating_sub(1);
-        } else {
-            let max = self.filtered_indices.len().saturating_sub(1);
-            if self.selected < max {
-                self.selected += 1;
-            }
-        }
+        self.selected = move_selection(self.selected, self.filtered_indices.len(), direction);
     }
 
     fn page_selection(&mut self, direction: i32) {
@@ -490,6 +445,24 @@ fn format_session_age(timestamp_ms: u64) -> String {
             format!("{days}d ago")
         }
     }
+}
+
+fn key_hint_line<'a>(pairs: &[(&'a str, &'a str)], bg_style: Style) -> Line<'a> {
+    let key_style = bg_style
+        .fg(Color::Rgb(242, 243, 245))
+        .add_modifier(Modifier::BOLD);
+    let label_style = bg_style.fg(Color::Rgb(168, 172, 184));
+    Line::from(
+        pairs
+            .iter()
+            .flat_map(|(key, label)| {
+                [
+                    Span::styled(*key, key_style),
+                    Span::styled(*label, label_style),
+                ]
+            })
+            .collect::<Vec<_>>(),
+    )
 }
 
 fn inset(area: Rect, horizontal: u16) -> Rect {

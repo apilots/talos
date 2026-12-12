@@ -361,10 +361,16 @@ pub(crate) fn render_transcript_block_lines(
         }
         TranscriptBlockKind::SessionHeader => plain_styled_transcript_lines(lines, content_width),
         TranscriptBlockKind::CommandInput => command_transcript_lines(lines, content_width),
-        TranscriptBlockKind::Tool => tool_transcript_lines(lines, content_width),
+        TranscriptBlockKind::Tool => render_tool_transcript_lines(lines, content_width, None),
         TranscriptBlockKind::UserInput => user_transcript_lines(lines, content_width),
-        TranscriptBlockKind::Commentary => commentary_transcript_lines(lines, content_width),
-        TranscriptBlockKind::FinalAnswer => final_answer_transcript_lines(lines, content_width),
+        TranscriptBlockKind::Commentary | TranscriptBlockKind::FinalAnswer => {
+            bullet_transcript_lines(
+                lines,
+                content_width,
+                Style::default().fg(Color::Gray),
+                Style::default().fg(Color::White),
+            )
+        }
         TranscriptBlockKind::SystemNotice => plain_styled_transcript_lines(lines, content_width),
     }
 }
@@ -383,7 +389,7 @@ fn render_live_transcript_block_lines(
     spinner_index: usize,
 ) -> Vec<RenderedChatLine> {
     if kind == TranscriptBlockKind::Tool {
-        return live_tool_transcript_lines(lines, content_width, spinner_index);
+        return render_tool_transcript_lines(lines, content_width, Some(spinner_index));
     }
     render_transcript_block_lines(kind, lines, content_width)
 }
@@ -461,30 +467,6 @@ fn command_transcript_lines(
     rendered
 }
 
-fn commentary_transcript_lines(
-    lines: &[(Option<TranscriptLineId>, StyledLine)],
-    content_width: usize,
-) -> Vec<RenderedChatLine> {
-    bullet_transcript_lines(
-        lines,
-        content_width,
-        Style::default().fg(Color::Gray),
-        Style::default().fg(Color::White),
-    )
-}
-
-fn final_answer_transcript_lines(
-    lines: &[(Option<TranscriptLineId>, StyledLine)],
-    content_width: usize,
-) -> Vec<RenderedChatLine> {
-    bullet_transcript_lines(
-        lines,
-        content_width,
-        Style::default().fg(Color::Gray),
-        Style::default().fg(Color::White),
-    )
-}
-
 fn bullet_transcript_lines(
     lines: &[(Option<TranscriptLineId>, StyledLine)],
     content_width: usize,
@@ -501,23 +483,39 @@ fn bullet_transcript_lines(
     )
 }
 
-fn tool_transcript_lines(
+fn render_tool_transcript_lines(
     lines: &[(Option<TranscriptLineId>, StyledLine)],
     content_width: usize,
+    live_spinner: Option<usize>,
 ) -> Vec<RenderedChatLine> {
     let mut rendered = Vec::new();
-    let has_detail = lines
-        .iter()
-        .any(|(_, line)| line.plain_text().starts_with("    "));
+    let has_detail = live_spinner.is_none()
+        && lines
+            .iter()
+            .any(|(_, line)| line.plain_text().starts_with("    "));
+    let (marker, marker_color) = match live_spinner {
+        Some(spinner_index) => (
+            SPINNER_FRAMES[spinner_index % SPINNER_FRAMES.len()].to_string(),
+            helpers::spinning_color(spinner_index),
+        ),
+        None => ("●".to_string(), Color::Green),
+    };
     for (index, (_, line)) in lines.iter().enumerate() {
         let text = line.plain_text();
-        if let Some(title) = text.strip_prefix("● ") {
+        let header_title = text.strip_prefix("● ").and_then(|title| {
+            if live_spinner.is_some() {
+                title.strip_suffix(" running")
+            } else {
+                Some(title)
+            }
+        });
+        if let Some(title) = header_title {
             rendered.push(RenderedChatLine {
                 display: Line::from(vec![
                     Span::styled(
-                        "●",
+                        marker.clone(),
                         Style::default()
-                            .fg(Color::Green)
+                            .fg(marker_color)
                             .add_modifier(Modifier::BOLD),
                     ),
                     Span::raw(" "),
@@ -542,55 +540,9 @@ fn tool_transcript_lines(
         } else if let Some(output) = text.strip_prefix("  │ ") {
             push_visible_tool_output(&mut rendered, output, content_width);
         } else if let Some(detail) = text.strip_prefix("    ") {
-            if !has_detail {
+            if live_spinner.is_some() || !has_detail {
                 push_indented_tool_detail(&mut rendered, detail, content_width);
             }
-        } else {
-            push_indented_tool_detail(&mut rendered, &text, content_width);
-        }
-    }
-    rendered
-}
-
-fn live_tool_transcript_lines(
-    lines: &[(Option<TranscriptLineId>, StyledLine)],
-    content_width: usize,
-    spinner_index: usize,
-) -> Vec<RenderedChatLine> {
-    let mut rendered = Vec::new();
-    let marker = SPINNER_FRAMES[spinner_index % SPINNER_FRAMES.len()];
-    for (_, line) in lines {
-        let text = line.plain_text();
-        if let Some(title) = text
-            .strip_prefix("● ")
-            .and_then(|title| title.strip_suffix(" running"))
-        {
-            rendered.push(RenderedChatLine {
-                display: Line::from(vec![
-                    Span::styled(
-                        marker.to_string(),
-                        Style::default()
-                            .fg(helpers::spinning_color(spinner_index))
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    Span::raw(" "),
-                    Span::styled(
-                        title.to_string(),
-                        Style::default().add_modifier(Modifier::BOLD),
-                    ),
-                ]),
-            });
-        } else if let Some(evidence) = text.strip_prefix("  ⎿ ") {
-            rendered.push(RenderedChatLine {
-                display: Line::from(vec![
-                    Span::styled("  ⎿ ", Style::default().fg(Color::Gray)),
-                    Span::styled(evidence.to_string(), Style::default().fg(Color::Gray)),
-                ]),
-            });
-        } else if let Some(output) = text.strip_prefix("  │ ") {
-            push_visible_tool_output(&mut rendered, output, content_width);
-        } else if let Some(detail) = text.strip_prefix("    ") {
-            push_indented_tool_detail(&mut rendered, detail, content_width);
         } else {
             push_indented_tool_detail(&mut rendered, &text, content_width);
         }
@@ -610,26 +562,21 @@ fn push_visible_tool_output(lines: &mut Vec<RenderedChatLine>, text: &str, conte
     } else {
         Style::default().fg(Color::Gray)
     };
-    let wrapped = wrap_line_visual(
-        Line::from(Span::styled(text.to_string(), style)),
-        content_width,
-    );
-    for line in wrapped {
-        let display = Line::from(
-            std::iter::once(Span::raw("    "))
-                .chain(line.spans)
-                .collect::<Vec<_>>(),
-        );
-        lines.push(RenderedChatLine { display });
-    }
+    push_indented_tool_lines(lines, text, content_width, style);
 }
 
 fn push_indented_tool_detail(lines: &mut Vec<RenderedChatLine>, text: &str, content_width: usize) {
+    push_indented_tool_lines(lines, text, content_width, Style::default().fg(Color::Gray));
+}
+
+fn push_indented_tool_lines(
+    lines: &mut Vec<RenderedChatLine>,
+    text: &str,
+    content_width: usize,
+    style: Style,
+) {
     let wrapped = wrap_line_visual(
-        Line::from(Span::styled(
-            text.to_string(),
-            Style::default().fg(Color::Gray),
-        )),
+        Line::from(Span::styled(text.to_string(), style)),
         content_width,
     );
     for line in wrapped {
@@ -659,23 +606,13 @@ fn thinking_preview_lines(content: &str, content_width: usize) -> Vec<RenderedCh
     } else {
         format!("Thinking: {preview} (ctrl+o to expand)")
     };
-    prefix_transcript_lines(
+    prefixed_transcript_lines(
         &text,
         content_width,
         "∴ ",
         Style::default().fg(Color::Gray),
         body_style,
     )
-}
-
-fn prefix_transcript_lines(
-    content: &str,
-    content_width: usize,
-    prefix: &str,
-    prefix_style: Style,
-    body_style: Style,
-) -> Vec<RenderedChatLine> {
-    prefixed_transcript_lines(content, content_width, prefix, prefix_style, body_style)
 }
 
 fn prefixed_transcript_lines(

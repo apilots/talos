@@ -129,7 +129,43 @@ impl AgentHarnessRpcAdapter {
         .map_err(|err| TalosError::internal_with_source("Recover interrupted Worker Turn.", err))?
     }
 
-    pub(super) async fn already_cleared(
+    pub(super) async fn maintain_session(
+        &self,
+        session: agent_protocol::AgentSessionContext,
+        expected: talos_types::SessionHistoryCursor,
+        peer: &str,
+        operation: SessionMaintenance,
+    ) -> Preflight<()> {
+        // A retried clear can reclaim the old journal after the marker has
+        // advanced. Every other operation holds the reservation through reset.
+        let replay = if matches!(operation, SessionMaintenance::Clear) {
+            let harness = self.harness(&session.agent_id)?;
+            self.already_cleared(&session, &expected, &harness)
+                .await?
+                .then_some(harness)
+        } else {
+            None
+        };
+        let (_guards, harness) = match replay {
+            Some(harness) => (None, harness),
+            None => {
+                let (lease, reservation, harness) =
+                    self.prepare_maintenance(&session, peer, &expected).await?;
+                (Some((lease, reservation)), harness)
+            }
+        };
+        let result = match operation {
+            SessionMaintenance::Clear => harness.clear_session(session.clone(), expected).await,
+            SessionMaintenance::Retire => harness.retire_session(session.clone(), expected).await,
+            SessionMaintenance::Close => return Ok(harness.close_session(session, expected).await),
+        };
+        Ok(match result {
+            Ok(()) => self.finish_clear(&session, &harness).await,
+            Err(error) => Err(error),
+        })
+    }
+
+    async fn already_cleared(
         &self,
         session: &agent_protocol::AgentSessionContext,
         expected: &talos_types::SessionHistoryCursor,
@@ -147,7 +183,7 @@ impl AgentHarnessRpcAdapter {
             }))
     }
 
-    pub(super) async fn finish_clear(
+    async fn finish_clear(
         &self,
         session: &agent_protocol::AgentSessionContext,
         harness: &Arc<dyn AgentHarness>,
@@ -171,6 +207,24 @@ pub(super) struct LocalAgentHarness {
     pub(super) coordinator_id: String,
 }
 impl LocalAgentHarness {
+    fn maintain_session(
+        &self,
+        session: agent_protocol::AgentSessionContext,
+        expected: talos_types::SessionHistoryCursor,
+        operation: SessionMaintenance,
+    ) -> crate::AgentFuture<'_, TalosResult<()>> {
+        Box::pin(async move {
+            self.adapter
+                .maintain_session(
+                    self.session(session)?,
+                    expected,
+                    &self.coordinator_id,
+                    operation,
+                )
+                .await?
+        })
+    }
+
     fn session(
         &self,
         mut session: agent_protocol::AgentSessionContext,
@@ -252,8 +306,8 @@ impl AgentHarness for LocalAgentHarness {
             }
             params.context.session = self.session(params.context.session)?;
             self.adapter
-                .admit_start(&self.auth, params, &self.coordinator_id)
-                .await
+                .admit_start(&self.auth, params, &self.coordinator_id, None)
+                .await?
         })
     }
     fn compact_session(
@@ -266,8 +320,8 @@ impl AgentHarness for LocalAgentHarness {
             }
             context.session = self.session(context.session)?;
             self.adapter
-                .admit_compact(&self.auth, context, &self.coordinator_id)
-                .await
+                .admit_compact(&self.auth, context, &self.coordinator_id, None)
+                .await?
         })
     }
     fn submit_input(
@@ -281,8 +335,8 @@ impl AgentHarness for LocalAgentHarness {
             let lease = self.adapter.authorize(&self.auth)?;
             let admission = self
                 .adapter
-                .admit_input(&self.auth, params, &self.coordinator_id)
-                .await?;
+                .admit_input(&self.auth, params, Some(&self.coordinator_id))
+                .await??;
             Ok(agent_protocol::AgentAdmission {
                 events: admission.events,
                 permit: agent_protocol::AgentAdmissionPermit::new(async move {
@@ -309,53 +363,21 @@ impl AgentHarness for LocalAgentHarness {
         session: agent_protocol::AgentSessionContext,
         expected: talos_types::SessionHistoryCursor,
     ) -> crate::AgentFuture<'_, TalosResult<()>> {
-        Box::pin(async move {
-            let session = self.session(session)?;
-            let harness = self.adapter.harness(&session.agent_id)?;
-            if self
-                .adapter
-                .already_cleared(&session, &expected, &harness)
-                .await?
-            {
-                harness.clear_session(session.clone(), expected).await?;
-                return self.adapter.finish_clear(&session, &harness).await;
-            }
-            let (_ownership, _reservation, harness) = self
-                .adapter
-                .prepare_maintenance(&session, &self.coordinator_id, &expected)
-                .await?;
-            harness.clear_session(session.clone(), expected).await?;
-            self.adapter.finish_clear(&session, &harness).await
-        })
+        self.maintain_session(session, expected, SessionMaintenance::Clear)
     }
     fn retire_session(
         &self,
         session: agent_protocol::AgentSessionContext,
         expected: talos_types::SessionHistoryCursor,
     ) -> crate::AgentFuture<'_, TalosResult<()>> {
-        Box::pin(async move {
-            let session = self.session(session)?;
-            let (_ownership, _reservation, harness) = self
-                .adapter
-                .prepare_maintenance(&session, &self.coordinator_id, &expected)
-                .await?;
-            harness.retire_session(session.clone(), expected).await?;
-            self.adapter.finish_clear(&session, &harness).await
-        })
+        self.maintain_session(session, expected, SessionMaintenance::Retire)
     }
     fn close_session(
         &self,
         session: agent_protocol::AgentSessionContext,
         expected: talos_types::SessionHistoryCursor,
     ) -> crate::AgentFuture<'_, TalosResult<()>> {
-        Box::pin(async move {
-            let session = self.session(session)?;
-            let (_ownership, _reservation, harness) = self
-                .adapter
-                .prepare_maintenance(&session, &self.coordinator_id, &expected)
-                .await?;
-            harness.close_session(session, expected).await
-        })
+        self.maintain_session(session, expected, SessionMaintenance::Close)
     }
     fn read_workspace_memory(
         &self,

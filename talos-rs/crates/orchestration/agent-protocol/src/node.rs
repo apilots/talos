@@ -17,10 +17,7 @@ pub struct NodeRequest<T> {
     pub params: T,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Deployment {
-    pub agent_id: String,
-}
+pub use agent_pb::Deployment;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegisterParams {
@@ -47,11 +44,7 @@ pub struct HeartbeatParams {
     pub health: NodeHealth,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HeartbeatResult {
-    pub received_at: i64,
-    pub registration_required: bool,
-}
+pub use agent_pb::HeartbeatResult;
 
 /// A future timestamp is not evidence of a live node. The boundary is exclusive.
 pub fn heartbeat_is_recent(last_heartbeat_at: Option<i64>, now: i64) -> bool {

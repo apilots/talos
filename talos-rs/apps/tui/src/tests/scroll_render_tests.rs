@@ -1,16 +1,96 @@
 use super::*;
+use crate::render_runtime::common::style::StyledLine;
+use crate::render_runtime::transcript::block::{FinalizedTranscriptBlock, TranscriptBlockKind};
 use ratatui::{backend::TestBackend, style::Color, Terminal};
+
+fn make_block(kind: TranscriptBlockKind, lines: Vec<StyledLine>) -> FinalizedTranscriptBlock {
+    FinalizedTranscriptBlock::new(kind, lines)
+}
 
 fn append_transcript_answer(app: &mut TuiApp, user: &str, answer: &str) {
     app.render_runtime.append_user_input(user);
-    app.render_runtime.append_history([
-        crate::render_runtime::transcript::block::FinalizedTranscriptBlock::new(
-            crate::render_runtime::transcript::block::TranscriptBlockKind::FinalAnswer,
-            vec![crate::render_runtime::common::style::StyledLine::plain(
-                answer,
-            )],
-        ),
-    ]);
+    app.render_runtime.append_history([make_block(
+        TranscriptBlockKind::FinalAnswer,
+        vec![StyledLine::plain(answer)],
+    )]);
+}
+
+fn sync_pending_terminal(app: &mut TuiApp) {
+    let synced_block_ids = app
+        .render_runtime
+        .pending_terminal_projection()
+        .into_iter()
+        .map(|block| block.block_id)
+        .collect::<Vec<_>>();
+    app.render_runtime
+        .mark_terminal_blocks_synced(synced_block_ids);
+}
+
+fn rendered_texts(app: &TuiApp) -> Vec<String> {
+    app.rendered_chat_lines
+        .iter()
+        .map(|line| line_plain_text(&line.display))
+        .collect()
+}
+
+fn rebuild_texts(app: &mut TuiApp, width: u16, height: u16) -> Vec<String> {
+    app.rebuild_chat_render_state(Rect::new(0, 0, width, height));
+    rendered_texts(app)
+}
+
+fn token_usage(input: u32, output: u32, cache_write: u32, cache_read: u32) -> TokenUsage {
+    TokenUsage {
+        input_tokens: input,
+        output_tokens: output,
+        reasoning_tokens: None,
+        total_tokens: input + output,
+        cache_creation_input_tokens: (cache_write > 0).then_some(cache_write),
+        cache_read_input_tokens: (cache_read > 0).then_some(cache_read),
+    }
+}
+
+async fn initialized_app_server_app(model: &str, window: u32) -> TuiApp {
+    let mut app = initialized_app().await;
+    set_test_model_info(&mut app, model, window);
+    app.current_model = model.to_string();
+    app.session_id = Some("sess-test".to_string());
+    app
+}
+
+fn draw_ui_buffer(app: &mut TuiApp, width: u16, height: u16) -> ratatui::buffer::Buffer {
+    let backend = TestBackend::new(width, height);
+    let mut terminal = Terminal::new(backend).unwrap();
+    terminal.draw(|frame| app.render_ui(frame)).unwrap();
+    terminal.backend().buffer().clone()
+}
+
+fn draw_ui_lines(app: &mut TuiApp, width: u16, height: u16) -> Vec<String> {
+    buffer_lines(&draw_ui_buffer(app, width, height))
+}
+
+fn sample_run_metrics(
+    model_rounds: u32,
+    tool_calls: u32,
+    tool_successes: u32,
+    tool_errors: u32,
+    usage: TokenUsage,
+    duration_ms: Option<u64>,
+) -> AgentRunMetrics {
+    AgentRunMetrics {
+        model_rounds,
+        tool_calls,
+        tool_successes,
+        tool_errors,
+        usage,
+        context: None,
+        duration_ms,
+    }
+}
+
+async fn submit_quit(app: &mut TuiApp) -> bool {
+    app.input_buffer = "/quit".to_string();
+    app.cursor_index = app.input_buffer.chars().count();
+    app.submit_input().await.unwrap()
 }
 
 fn deliver_session_usage_refresh(
@@ -67,14 +147,7 @@ async fn test_turn_completed_updates_session_usage_without_inferring_context_usa
     app.session_context_usage = talos_sdk::ContextUsage::new(400, 32_768, 30_000, 1);
     {
         let mut state = client.state.lock().unwrap();
-        state.session_usage = TokenUsage {
-            input_tokens: 1_100,
-            output_tokens: 45,
-            reasoning_tokens: None,
-            total_tokens: 1_145,
-            cache_creation_input_tokens: Some(7),
-            cache_read_input_tokens: Some(13),
-        };
+        state.session_usage = token_usage(1_100, 45, 7, 13);
         state.session_context_usage = talos_sdk::ContextUsage::new(1_020, 32_768, 30_000, 2);
         state.current_project_root = Some(std::path::PathBuf::from("/tmp/bound-worktree"));
     }
@@ -83,14 +156,7 @@ async fn test_turn_completed_updates_session_usage_without_inferring_context_usa
         "sess-test",
         1,
         AgentRunMetrics {
-            usage: TokenUsage {
-                input_tokens: 964,
-                output_tokens: 16,
-                reasoning_tokens: None,
-                total_tokens: 980,
-                cache_creation_input_tokens: Some(7),
-                cache_read_input_tokens: Some(13),
-            },
+            usage: token_usage(964, 16, 7, 13),
             ..AgentRunMetrics::default()
         },
     ));
@@ -128,37 +194,11 @@ async fn test_turn_completed_updates_session_usage_without_inferring_context_usa
 
 #[tokio::test]
 async fn test_live_metrics_do_not_overwrite_session_usage_before_turn_completed() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
-    set_test_model_info(&mut app, "kimi-k2.5", 1_000);
-    app.current_model = "kimi-k2.5".to_string();
-    app.session_id = Some("sess-test".to_string());
-    app.session_usage = TokenUsage {
-        input_tokens: 80,
-        output_tokens: 20,
-        reasoning_tokens: None,
-        total_tokens: 100,
-        cache_creation_input_tokens: Some(3),
-        cache_read_input_tokens: Some(5),
-    };
+    let mut app = initialized_app_server_app("kimi-k2.5", 1_000).await;
+    app.session_usage = token_usage(80, 20, 3, 5);
 
-    let turn_usage = TokenUsage {
-        input_tokens: 30,
-        output_tokens: 10,
-        reasoning_tokens: None,
-        total_tokens: 40,
-        cache_creation_input_tokens: Some(2),
-        cache_read_input_tokens: Some(4),
-    };
-    let live_metrics = AgentRunMetrics {
-        model_rounds: 2,
-        tool_calls: 3,
-        tool_successes: 2,
-        tool_errors: 1,
-        usage: turn_usage.clone(),
-        context: None,
-        duration_ms: Some(1_250),
-    };
+    let turn_usage = token_usage(30, 10, 2, 4);
+    let live_metrics = sample_run_metrics(2, 3, 2, 1, turn_usage.clone(), Some(1_250));
     let final_metrics = AgentRunMetrics {
         duration_ms: Some(1_500),
         ..live_metrics.clone()
@@ -208,27 +248,10 @@ async fn test_live_metrics_do_not_overwrite_session_usage_before_turn_completed(
 
 #[tokio::test]
 async fn test_completed_without_final_metrics_preserves_last_live_metrics() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
-    set_test_model_info(&mut app, "kimi-k2.5", 1_000);
-    app.current_model = "kimi-k2.5".to_string();
-    app.session_id = Some("sess-test".to_string());
+    let mut app = initialized_app_server_app("kimi-k2.5", 1_000).await;
 
-    let turn_usage = TokenUsage {
-        input_tokens: 30,
-        output_tokens: 10,
-        total_tokens: 40,
-        ..TokenUsage::default()
-    };
-    let live_metrics = AgentRunMetrics {
-        model_rounds: 2,
-        tool_calls: 3,
-        tool_successes: 2,
-        tool_errors: 1,
-        usage: turn_usage.clone(),
-        context: None,
-        duration_ms: Some(1_250),
-    };
+    let turn_usage = token_usage(30, 10, 0, 0);
+    let live_metrics = sample_run_metrics(2, 3, 2, 1, turn_usage.clone(), Some(1_250));
 
     app.handle_stream_event(metrics_updated_event("sess-test", 1, live_metrics.clone()));
     app.handle_stream_event(turn_completed_event("sess-test", 2));
@@ -247,29 +270,25 @@ fn test_metrics_line_renders_above_input_without_border() {
     let mut app = create_embedded_app();
     set_test_model_info(&mut app, "kimi-k2.5", 128_000);
     app.current_model = "kimi-k2.5".to_string();
-    app.turn_metrics = Some(AgentRunMetrics {
-        model_rounds: 2,
-        tool_calls: 3,
-        tool_successes: 2,
-        tool_errors: 1,
-        usage: TokenUsage {
+    app.turn_metrics = Some(sample_run_metrics(
+        2,
+        3,
+        2,
+        1,
+        TokenUsage {
             total_tokens: 4_200,
             ..TokenUsage::default()
         },
-        context: None,
-        duration_ms: Some(12_300),
-    });
+        Some(12_300),
+    ));
     app.turn_metrics_live = true;
     app.in_flight = true;
     app.active_message = Some("Ask Talos".to_string());
     app.input_buffer = "Ask Talos".to_string();
     app.cursor_index = app.input_buffer.chars().count();
 
-    let backend = TestBackend::new(110, 28);
-    let mut terminal = Terminal::new(backend).unwrap();
-    terminal.draw(|frame| app.render_ui(frame)).unwrap();
-    let buffer = terminal.backend().buffer();
-    let lines = buffer_lines(buffer);
+    let buffer = draw_ui_buffer(&mut app, 110, 28);
+    let lines = buffer_lines(&buffer);
     let metrics_index = lines
         .iter()
         .position(|line| {
@@ -306,14 +325,7 @@ fn test_status_block_renders_without_system_header_or_round_footer() {
     app.render_runtime
         .append_system_notice("┌────┐\n│ Model:            qwen-plus │\n└────┘");
 
-    app.rebuild_chat_render_state(Rect::new(0, 0, 100, 20));
-
-    let rendered = app
-        .rendered_chat_lines
-        .iter()
-        .map(|line| line_plain_text(&line.display))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let rendered = rebuild_texts(&mut app, 100, 20).join("\n");
     assert_eq!(rendered.matches("/status").count(), 1);
     assert!(rendered.contains("Model:"));
     assert!(!rendered.contains("System"));
@@ -336,19 +348,9 @@ fn test_synced_long_transcript_stays_out_of_inline_viewport() {
         app.render_runtime
             .append_system_notice(format!("notice {index:03}"));
     }
-    let synced_block_ids = app
-        .render_runtime
-        .pending_terminal_projection()
-        .into_iter()
-        .map(|block| block.block_id)
-        .collect::<Vec<_>>();
-    app.render_runtime
-        .mark_terminal_blocks_synced(synced_block_ids);
+    sync_pending_terminal(&mut app);
 
-    let backend = TestBackend::new(100, 30);
-    let mut terminal = Terminal::new(backend).unwrap();
-    terminal.draw(|frame| app.render_ui(frame)).unwrap();
-    let rendered = buffer_lines(terminal.backend().buffer()).join("\n");
+    let rendered = draw_ui_lines(&mut app, 100, 30).join("\n");
 
     assert!(!rendered.contains("notice 000"));
     assert_eq!(app.inline_viewport_height(100, 30), 7);
@@ -358,13 +360,8 @@ fn test_synced_long_transcript_stays_out_of_inline_viewport() {
 fn test_empty_inline_viewport_does_not_paint_full_background() {
     let mut app = create_embedded_app();
     app.current_model = "qwen-test".to_string();
-    let backend = TestBackend::new(80, 24);
-    let mut terminal = Terminal::new(backend).unwrap();
-
-    terminal.draw(|frame| app.render_ui(frame)).unwrap();
-
-    let buffer = terminal.backend().buffer();
-    let lines = buffer_lines(buffer);
+    let buffer = draw_ui_buffer(&mut app, 80, 24);
+    let lines = buffer_lines(&buffer);
     let rendered = lines.join("\n");
     assert!(rendered.contains("❯"));
     assert!(!rendered.contains("Talos TUI"));
@@ -375,20 +372,9 @@ fn test_empty_inline_viewport_does_not_paint_full_background() {
 fn test_synced_history_without_live_content_keeps_input_below_idle_gap() {
     let mut app = create_embedded_app();
     app.sync_session_header();
-    let synced_block_ids = app
-        .render_runtime
-        .pending_terminal_projection()
-        .into_iter()
-        .map(|block| block.block_id)
-        .collect::<Vec<_>>();
-    app.render_runtime
-        .mark_terminal_blocks_synced(synced_block_ids);
+    sync_pending_terminal(&mut app);
 
-    let backend = TestBackend::new(80, 24);
-    let mut terminal = Terminal::new(backend).unwrap();
-    terminal.draw(|frame| app.render_ui(frame)).unwrap();
-
-    let lines = buffer_lines(terminal.backend().buffer());
+    let lines = draw_ui_lines(&mut app, 80, 24);
     let input_index = lines
         .iter()
         .position(|line| line.contains("❯"))
@@ -427,14 +413,7 @@ fn test_session_header_remains_top_after_first_round() {
 fn test_live_round_is_separated_from_synced_history() {
     let mut app = create_embedded_app();
     append_transcript_answer(&mut app, "history user", "history answer");
-    let synced_block_ids = app
-        .render_runtime
-        .pending_terminal_projection()
-        .into_iter()
-        .map(|block| block.block_id)
-        .collect::<Vec<_>>();
-    app.render_runtime
-        .mark_terminal_blocks_synced(synced_block_ids);
+    sync_pending_terminal(&mut app);
     start_live_text(
         &mut app.render_runtime,
         "item-live",
@@ -444,17 +423,7 @@ fn test_live_round_is_separated_from_synced_history() {
     app.in_flight = true;
 
     let viewport_height = app.inline_viewport_height(60, 30);
-    let backend = TestBackend::new(60, viewport_height);
-    let mut terminal = Terminal::new(backend).unwrap();
-    terminal.draw(|frame| app.render_ui(frame)).unwrap();
-    let buffer = terminal.backend().buffer();
-    let texts = (0..buffer.area.height)
-        .map(|y| {
-            (0..buffer.area.width)
-                .map(|x| buffer[(x, y)].symbol())
-                .collect::<String>()
-        })
-        .collect::<Vec<_>>();
+    let texts = draw_ui_lines(&mut app, 60, viewport_height);
 
     assert!(texts[0].trim().is_empty());
     assert!(texts[1].contains("● live answer"));
@@ -488,24 +457,19 @@ fn test_session_header_enters_terminal_projection() {
 fn test_exit_snapshot_renders_transcript_without_interaction_controls() {
     let mut app = create_embedded_app();
     app.current_model = "qwen-test".to_string();
-    app.turn_metrics = Some(AgentRunMetrics {
-        model_rounds: 1,
-        tool_calls: 1,
-        tool_successes: 1,
-        tool_errors: 0,
-        duration_ms: Some(1000),
-        usage: TokenUsage::default(),
-        context: None,
-    });
+    app.turn_metrics = Some(sample_run_metrics(
+        1,
+        1,
+        1,
+        0,
+        TokenUsage::default(),
+        Some(1000),
+    ));
     app.input_buffer = "draft should not render".to_string();
     app.should_exit = true;
     append_transcript_answer(&mut app, "exit user", "exit answer");
-    let backend = TestBackend::new(80, 12);
-    let mut terminal = Terminal::new(backend).unwrap();
 
-    terminal.draw(|frame| app.render_ui(frame)).unwrap();
-
-    let rendered = buffer_lines(terminal.backend().buffer()).join("\n");
+    let rendered = draw_ui_lines(&mut app, 80, 12).join("\n");
     assert!(rendered.contains("exit user"));
     assert!(rendered.contains("exit answer"));
     assert!(!rendered.contains("draft should not render"));
@@ -517,12 +481,9 @@ fn test_exit_snapshot_renders_transcript_without_interaction_controls() {
 fn test_rebuild_chat_render_state_renders_round_footer() {
     let mut app = create_embedded_app();
     append_transcript_answer(&mut app, "First", "Second");
-    app.rebuild_chat_render_state(Rect::new(0, 0, 40, 12));
-
-    let footer_text = app
-        .rendered_chat_lines
+    let texts = rebuild_texts(&mut app, 40, 12);
+    let footer_text = texts
         .iter()
-        .map(|line| line_plain_text(&line.display))
         .find(|line| line.contains("✻ Brewed"))
         .expect("footer should exist");
     assert!(footer_text.contains("✻ Brewed for a moment"));
@@ -534,28 +495,17 @@ fn test_rebuild_chat_render_state_hides_round_footer_while_turn_is_in_flight() {
     app.in_flight = true;
     app.render_runtime.append_user_input("running user");
     app.render_runtime.append_history([
-        crate::render_runtime::transcript::block::FinalizedTranscriptBlock::new(
-            crate::render_runtime::transcript::block::TranscriptBlockKind::Thinking,
-            vec![crate::render_runtime::common::style::StyledLine::plain(
-                "still thinking",
-            )],
+        make_block(
+            TranscriptBlockKind::Thinking,
+            vec![StyledLine::plain("still thinking")],
         ),
-        crate::render_runtime::transcript::block::FinalizedTranscriptBlock::new(
-            crate::render_runtime::transcript::block::TranscriptBlockKind::Tool,
-            vec![crate::render_runtime::common::style::StyledLine::plain(
-                "● Bash(running)",
-            )],
+        make_block(
+            TranscriptBlockKind::Tool,
+            vec![StyledLine::plain("● Bash(running)")],
         ),
     ]);
 
-    app.rebuild_chat_render_state(Rect::new(0, 0, 80, 12));
-
-    let joined = app
-        .rendered_chat_lines
-        .iter()
-        .map(|line| line_plain_text(&line.display))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let joined = rebuild_texts(&mut app, 80, 12).join("\n");
     assert!(joined.contains("running user"));
     assert!(joined.contains("Brewing"));
     assert!(!joined.contains("Brewed"));
@@ -565,24 +515,16 @@ fn test_rebuild_chat_render_state_hides_round_footer_while_turn_is_in_flight() {
 fn test_rebuild_chat_render_state_uses_completed_turn_duration_in_footer() {
     let mut app = create_embedded_app();
     append_transcript_answer(&mut app, "Timed", "Done");
-    app.turn_metrics = Some(AgentRunMetrics {
-        model_rounds: 1,
-        tool_calls: 0,
-        tool_successes: 0,
-        tool_errors: 0,
-        usage: TokenUsage::default(),
-        context: None,
-        duration_ms: Some(12_300),
-    });
+    app.turn_metrics = Some(sample_run_metrics(
+        1,
+        0,
+        0,
+        0,
+        TokenUsage::default(),
+        Some(12_300),
+    ));
 
-    app.rebuild_chat_render_state(Rect::new(0, 0, 80, 12));
-
-    let joined = app
-        .rendered_chat_lines
-        .iter()
-        .map(|line| line_plain_text(&line.display))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let joined = rebuild_texts(&mut app, 80, 12).join("\n");
     assert!(joined.contains("✻ Brewed for 12s"));
     assert!(!joined.contains("✻ Brewed for a moment"));
 }
@@ -593,13 +535,7 @@ fn test_completed_footer_is_separated_from_next_round() {
     append_transcript_answer(&mut app, "First", "Second");
     append_transcript_answer(&mut app, "Third", "Fourth");
 
-    app.rebuild_chat_render_state(Rect::new(0, 0, 80, 20));
-
-    let texts = app
-        .rendered_chat_lines
-        .iter()
-        .map(|line| line_plain_text(&line.display))
-        .collect::<Vec<_>>();
+    let texts = rebuild_texts(&mut app, 80, 20);
     let footer_index = texts
         .iter()
         .position(|line| line.contains("✻ Brewed"))
@@ -617,15 +553,7 @@ fn test_completed_footer_is_separated_from_next_round() {
 fn test_completed_footer_does_not_leave_trailing_blank_line() {
     let mut app = create_embedded_app();
     append_transcript_answer(&mut app, "First", "Second");
-
-    app.rebuild_chat_render_state(Rect::new(0, 0, 80, 12));
-
-    let texts = app
-        .rendered_chat_lines
-        .iter()
-        .map(|line| line_plain_text(&line.display))
-        .collect::<Vec<_>>();
-
+    let texts = rebuild_texts(&mut app, 80, 12);
     assert!(texts.last().is_some_and(|line| line.contains("✻ Brewed")));
 }
 
@@ -633,15 +561,7 @@ fn test_completed_footer_does_not_leave_trailing_blank_line() {
 fn test_rebuild_chat_render_state_inserts_spacing_between_blocks() {
     let mut app = create_embedded_app();
     append_transcript_answer(&mut app, "Execution summary", "Final answer");
-
-    app.rebuild_chat_render_state(Rect::new(0, 0, 60, 12));
-
-    let texts = app
-        .rendered_chat_lines
-        .iter()
-        .map(|line| line_plain_text(&line.display))
-        .collect::<Vec<_>>();
-
+    let texts = rebuild_texts(&mut app, 60, 12);
     assert_eq!(texts[0], "● Execution summary");
     assert_eq!(texts[1], "");
     assert_eq!(texts[2], "● Final answer");
@@ -651,15 +571,7 @@ fn test_rebuild_chat_render_state_inserts_spacing_between_blocks() {
 fn test_command_input_renders_without_message_bullet() {
     let mut app = create_embedded_app();
     app.render_runtime.append_command_input("/quit");
-
-    app.rebuild_chat_render_state(Rect::new(0, 0, 60, 12));
-
-    let texts = app
-        .rendered_chat_lines
-        .iter()
-        .map(|line| line_plain_text(&line.display))
-        .collect::<Vec<_>>();
-
+    let texts = rebuild_texts(&mut app, 60, 12);
     assert!(texts.iter().any(|line| line == "/quit"));
     assert!(!texts.iter().any(|line| line == "● /quit"));
 }
@@ -671,13 +583,7 @@ fn test_command_input_separates_model_rounds() {
     app.render_runtime.append_command_input("/status");
     append_transcript_answer(&mut app, "Third", "Fourth");
 
-    app.rebuild_chat_render_state(Rect::new(0, 0, 80, 24));
-
-    let texts = app
-        .rendered_chat_lines
-        .iter()
-        .map(|line| line_plain_text(&line.display))
-        .collect::<Vec<_>>();
+    let texts = rebuild_texts(&mut app, 80, 24);
     let first_footer_index = texts
         .iter()
         .position(|line| line.contains("✻ Brewed"))
@@ -709,13 +615,7 @@ fn test_rebuild_chat_render_state_cache_invalidates_on_content_change() {
     app.rebuild_chat_render_state(rect);
 
     assert_ne!(app.rendered_chat_cache_key, first_key);
-    let joined = app
-        .rendered_chat_lines
-        .iter()
-        .map(|line| line_plain_text(&line.display))
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(joined.contains("After"));
+    assert!(rendered_texts(&app).join("\n").contains("After"));
 }
 
 #[test]
@@ -751,14 +651,7 @@ fn test_rebuild_chat_render_state_uses_transcript_projection() {
     let mut app = create_embedded_app();
     append_transcript_answer(&mut app, "transcript user", "transcript answer");
 
-    app.rebuild_chat_render_state(Rect::new(0, 0, 60, 12));
-
-    let joined = app
-        .rendered_chat_lines
-        .iter()
-        .map(|line| line_plain_text(&line.display))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let joined = rebuild_texts(&mut app, 60, 12).join("\n");
     assert!(joined.contains("transcript user"));
     assert!(joined.contains("transcript answer"));
     assert!(joined.contains("✻ Brewed for a moment"));
@@ -768,22 +661,14 @@ fn test_rebuild_chat_render_state_uses_transcript_projection() {
 fn test_final_answer_preserves_newlines_with_message_bullet() {
     let mut app = create_embedded_app();
     app.render_runtime.append_user_input("summarize");
-    app.render_runtime.append_history([
-        crate::render_runtime::transcript::block::FinalizedTranscriptBlock::new(
-            crate::render_runtime::transcript::block::TranscriptBlockKind::FinalAnswer,
-            crate::render_runtime::common::style::StyledLine::plain_lines(
-                "# Title\r\n\r\nParagraph.\r\n\r\n- first\r\n- second\r\n\r\n```rust\r\nfn main() {\r\n\r\n    run();\r\n}\r\n```",
-            ),
+    app.render_runtime.append_history([make_block(
+        TranscriptBlockKind::FinalAnswer,
+        StyledLine::plain_lines(
+            "# Title\r\n\r\nParagraph.\r\n\r\n- first\r\n- second\r\n\r\n```rust\r\nfn main() {\r\n\r\n    run();\r\n}\r\n```",
         ),
-    ]);
+    )]);
 
-    app.rebuild_chat_render_state(Rect::new(0, 0, 80, 20));
-
-    let texts = app
-        .rendered_chat_lines
-        .iter()
-        .map(|line| line_plain_text(&line.display))
-        .collect::<Vec<_>>();
+    let texts = rebuild_texts(&mut app, 80, 20);
     let expected = [
         "● summarize",
         "",
@@ -811,31 +696,20 @@ fn test_completed_commentary_preserves_authoritative_kind() {
     let mut app = create_embedded_app();
     app.render_runtime.append_user_input("summarize");
     app.render_runtime.append_history([
-        crate::render_runtime::transcript::block::FinalizedTranscriptBlock::new(
-            crate::render_runtime::transcript::block::TranscriptBlockKind::Commentary,
-            vec![crate::render_runtime::common::style::StyledLine::plain(
-                "I will inspect the workspace.",
-            )],
+        make_block(
+            TranscriptBlockKind::Commentary,
+            vec![StyledLine::plain("I will inspect the workspace.")],
         ),
-        crate::render_runtime::transcript::block::FinalizedTranscriptBlock::new(
-            crate::render_runtime::transcript::block::TranscriptBlockKind::Commentary,
-            crate::render_runtime::common::style::StyledLine::plain_lines(
-                "# Summary\n\n- first\n- second",
-            ),
+        make_block(
+            TranscriptBlockKind::Commentary,
+            StyledLine::plain_lines("# Summary\n\n- first\n- second"),
         ),
     ]);
 
-    app.rebuild_chat_render_state(Rect::new(0, 0, 80, 20));
-
-    let texts = app
-        .rendered_chat_lines
-        .iter()
-        .map(|line| line_plain_text(&line.display))
-        .collect::<Vec<_>>();
+    let texts = rebuild_texts(&mut app, 80, 20);
     assert!(app.render_runtime.store().blocks()[1..]
         .iter()
-        .all(|block| block.kind
-            == crate::render_runtime::transcript::block::TranscriptBlockKind::Commentary));
+        .all(|block| block.kind == TranscriptBlockKind::Commentary));
     assert!(texts
         .iter()
         .any(|line| line == "● I will inspect the workspace."));
@@ -849,27 +723,17 @@ fn test_completed_round_preserves_thinking_before_final_answer() {
     let mut app = create_embedded_app();
     app.render_runtime.append_user_input("analyze");
     app.render_runtime.append_history([
-        crate::render_runtime::transcript::block::FinalizedTranscriptBlock::new(
-            crate::render_runtime::transcript::block::TranscriptBlockKind::Thinking,
-            vec![crate::render_runtime::common::style::StyledLine::plain(
-                "reasoning preview",
-            )],
+        make_block(
+            TranscriptBlockKind::Thinking,
+            vec![StyledLine::plain("reasoning preview")],
         ),
-        crate::render_runtime::transcript::block::FinalizedTranscriptBlock::new(
-            crate::render_runtime::transcript::block::TranscriptBlockKind::FinalAnswer,
-            vec![crate::render_runtime::common::style::StyledLine::plain(
-                "final response",
-            )],
+        make_block(
+            TranscriptBlockKind::FinalAnswer,
+            vec![StyledLine::plain("final response")],
         ),
     ]);
 
-    app.rebuild_chat_render_state(Rect::new(0, 0, 80, 20));
-
-    let texts = app
-        .rendered_chat_lines
-        .iter()
-        .map(|line| line_plain_text(&line.display))
-        .collect::<Vec<_>>();
+    let texts = rebuild_texts(&mut app, 80, 20);
     let thinking_index = texts
         .iter()
         .position(|line| line.contains("Thinking: reasoning preview"))
@@ -886,22 +750,11 @@ fn test_completed_round_preserves_thinking_before_final_answer() {
 fn test_terminal_synced_transcript_is_not_duplicated_in_tui_viewport() {
     let mut app = create_embedded_app();
     append_transcript_answer(&mut app, "synced user", "synced answer");
-    let synced_block_ids = app
-        .render_runtime
-        .pending_terminal_projection()
-        .into_iter()
-        .map(|block| block.block_id)
-        .collect::<Vec<_>>();
-    app.render_runtime
-        .mark_terminal_blocks_synced(synced_block_ids);
+    sync_pending_terminal(&mut app);
     append_transcript_answer(&mut app, "visible user", "visible answer");
 
-    app.rebuild_chat_render_state(Rect::new(0, 0, 60, 12));
-
-    let non_empty_lines = app
-        .rendered_chat_lines
-        .iter()
-        .map(|line| line_plain_text(&line.display))
+    let non_empty_lines = rebuild_texts(&mut app, 60, 12)
+        .into_iter()
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>();
     assert_eq!(
@@ -918,16 +771,9 @@ fn test_terminal_synced_transcript_is_not_duplicated_in_tui_viewport() {
 fn test_rebuild_chat_render_state_uses_status_projection() {
     let mut app = create_embedded_app();
     app.render_runtime.append_system_notice("transcript status");
-
-    app.rebuild_chat_render_state(Rect::new(0, 0, 60, 12));
-
-    let joined = app
-        .rendered_chat_lines
-        .iter()
-        .map(|line| line_plain_text(&line.display))
-        .collect::<Vec<_>>()
-        .join("\n");
-    assert!(joined.contains("transcript status"));
+    assert!(rebuild_texts(&mut app, 60, 12)
+        .join("\n")
+        .contains("transcript status"));
 }
 
 #[test]
@@ -942,14 +788,7 @@ fn test_rebuild_chat_render_state_uses_live_tail_when_available() {
     );
     app.in_flight = true;
 
-    app.rebuild_chat_render_state(Rect::new(0, 0, 60, 12));
-
-    let joined = app
-        .rendered_chat_lines
-        .iter()
-        .map(|line| line_plain_text(&line.display))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let joined = rebuild_texts(&mut app, 60, 12).join("\n");
     assert!(joined.contains("transcript user"));
     assert!(joined.contains("live answer"));
     assert!(joined.contains("Brewing"));
@@ -967,13 +806,7 @@ fn test_live_activity_line_is_separated_from_live_tail() {
     );
     app.in_flight = true;
 
-    app.rebuild_chat_render_state(Rect::new(0, 0, 60, 12));
-
-    let texts = app
-        .rendered_chat_lines
-        .iter()
-        .map(|line| line_plain_text(&line.display))
-        .collect::<Vec<_>>();
+    let texts = rebuild_texts(&mut app, 60, 12);
     let live_index = texts
         .iter()
         .position(|line| line == "● live answer")
@@ -1004,13 +837,7 @@ fn test_live_model_feedback_preserves_kind_specific_rendering() {
     );
     app.in_flight = true;
 
-    app.rebuild_chat_render_state(Rect::new(0, 0, 80, 12));
-
-    let texts = app
-        .rendered_chat_lines
-        .iter()
-        .map(|line| line_plain_text(&line.display))
-        .collect::<Vec<_>>();
+    let texts = rebuild_texts(&mut app, 80, 12);
     let joined = texts.join("\n");
     assert!(joined.contains("∴ Thinking: inspect files (ctrl+o to expand)"));
     assert!(joined.contains("● Reading project"));
@@ -1042,14 +869,7 @@ fn test_rebuild_chat_render_state_uses_active_tool_snapshot_when_available() {
     append_live_tool_progress(&mut app.render_runtime, "tool-1", "Read 12 lines");
     app.in_flight = true;
 
-    app.rebuild_chat_render_state(Rect::new(0, 0, 60, 12));
-
-    let joined = app
-        .rendered_chat_lines
-        .iter()
-        .map(|line| line_plain_text(&line.display))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let joined = rebuild_texts(&mut app, 60, 12).join("\n");
     assert!(joined.contains("transcript user"));
     assert!(joined.contains("✻ Read(/tmp/demo.rs)"));
     assert!(joined.contains("  ⎿ Read 12 lines"));
@@ -1062,37 +882,26 @@ fn test_completed_tool_rendering_is_collapsed_by_default() {
     let mut app = create_embedded_app();
     app.render_runtime.append_user_input("find prompts");
     app.render_runtime.append_history([
-        crate::render_runtime::transcript::block::FinalizedTranscriptBlock::new(
-            crate::render_runtime::transcript::block::TranscriptBlockKind::Tool,
+        make_block(
+            TranscriptBlockKind::Tool,
             vec![
-                crate::render_runtime::common::style::StyledLine::plain(
-                    "● Glob(**/*.rs) completed",
-                ),
-                crate::render_runtime::common::style::StyledLine::plain("  ⎿ Found 28 matches"),
-                crate::render_runtime::common::style::StyledLine::plain(
+                StyledLine::plain("● Glob(**/*.rs) completed"),
+                StyledLine::plain("  ⎿ Found 28 matches"),
+                StyledLine::plain(
                     "    common/prompt/src/assembler.rs:1 common/prompt/src/assembler.rs",
                 ),
-                crate::render_runtime::common::style::StyledLine::plain(
+                StyledLine::plain(
                     "    common/prompt/src/bootstrap.rs:1 common/prompt/src/bootstrap.rs",
                 ),
             ],
         ),
-        crate::render_runtime::transcript::block::FinalizedTranscriptBlock::new(
-            crate::render_runtime::transcript::block::TranscriptBlockKind::FinalAnswer,
-            vec![crate::render_runtime::common::style::StyledLine::plain(
-                "done",
-            )],
+        make_block(
+            TranscriptBlockKind::FinalAnswer,
+            vec![StyledLine::plain("done")],
         ),
     ]);
 
-    app.rebuild_chat_render_state(Rect::new(0, 0, 100, 16));
-
-    let joined = app
-        .rendered_chat_lines
-        .iter()
-        .map(|line| line_plain_text(&line.display))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let joined = rebuild_texts(&mut app, 100, 16).join("\n");
     assert!(joined.contains("● Glob(**/*.rs) completed"));
     assert!(joined.contains("⎿ Found 28 matches (ctrl+o to expand)"));
     assert!(!joined.contains("common/prompt/src/assembler.rs"));
@@ -1134,22 +943,13 @@ fn test_completed_diff_tool_rendering_is_expanded_by_default() {
                 }],
             }],
         ),
-        crate::render_runtime::transcript::block::FinalizedTranscriptBlock::new(
-            crate::render_runtime::transcript::block::TranscriptBlockKind::FinalAnswer,
-            vec![crate::render_runtime::common::style::StyledLine::plain(
-                "done",
-            )],
+        make_block(
+            TranscriptBlockKind::FinalAnswer,
+            vec![StyledLine::plain("done")],
         ),
     ]);
 
-    app.rebuild_chat_render_state(Rect::new(0, 0, 100, 20));
-
-    let joined = app
-        .rendered_chat_lines
-        .iter()
-        .map(|line| line_plain_text(&line.display))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let joined = rebuild_texts(&mut app, 100, 20).join("\n");
     assert!(joined.contains("● Edited 1 files (+1 -1)"));
     assert!(joined.contains("/tmp/demo.rs (+1 -1)"));
     assert!(joined.contains("@@ -1,2 +1,2 @@"));
@@ -1168,8 +968,7 @@ fn test_rebuild_chat_render_state_skips_footer_for_non_user_blocks() {
 
 #[tokio::test]
 async fn test_multiple_questions_keep_server_queue_order() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
+    let mut app = initialized_app().await;
 
     assert!(app.send_user_message("q1".to_string()).await.unwrap());
     assert!(app.send_user_message("q2".to_string()).await.unwrap());
@@ -1187,7 +986,8 @@ async fn test_multiple_questions_keep_server_queue_order() {
 
 #[tokio::test]
 async fn test_send_is_non_blocking_when_stream_connect_is_slow() {
-    let mut app = create_app_server_app_with_connect_delay(500);
+    let (mut app, state) = mock_app();
+    state.lock().unwrap().connect_delay_ms = 500;
     app.initialize_session().await;
 
     let started = Instant::now();
@@ -1221,7 +1021,8 @@ async fn test_send_is_non_blocking_for_first_draft_turn() {
 
 #[tokio::test]
 async fn test_failed_active_turn_does_not_drop_queued_message() {
-    let mut app = create_app_server_app_with_stream_failures(2);
+    let (mut app, state) = mock_app();
+    state.lock().unwrap().stream_failures_remaining = 2;
     app.initialize_session().await;
 
     assert!(app.send_user_message("drop-me".to_string()).await.unwrap());
@@ -1244,12 +1045,11 @@ async fn test_failed_active_turn_does_not_drop_queued_message() {
 
 #[tokio::test]
 async fn test_quit_enters_closing_state_before_session_close_finishes() {
-    let mut app = create_app_server_app_with_close_delay(500);
+    let (mut app, state) = mock_app();
+    state.lock().unwrap().close_session_delay_ms = 500;
     app.initialize_session().await;
-    app.input_buffer = "/quit".to_string();
-    app.cursor_index = app.input_buffer.chars().count();
 
-    let should_quit = app.submit_input().await.unwrap();
+    let should_quit = submit_quit(&mut app).await;
 
     assert!(!should_quit);
     assert!(app.close_in_progress);
@@ -1257,14 +1057,14 @@ async fn test_quit_enters_closing_state_before_session_close_finishes() {
     assert_eq!(app.connection_status, "closing");
     assert!(app.input_status_line(120).to_string().contains("closing"));
     assert!(app.render_runtime.store().blocks().iter().any(|block| {
-        block.kind == crate::render_runtime::transcript::block::TranscriptBlockKind::CommandInput
+        block.kind == TranscriptBlockKind::CommandInput
             && block
                 .lines
                 .iter()
                 .any(|line| line.content.plain_text() == "/quit")
     }));
     assert!(!app.render_runtime.store().blocks().iter().any(|block| {
-        block.kind == crate::render_runtime::transcript::block::TranscriptBlockKind::UserInput
+        block.kind == TranscriptBlockKind::UserInput
             && block
                 .lines
                 .iter()
@@ -1274,15 +1074,10 @@ async fn test_quit_enters_closing_state_before_session_close_finishes() {
 
 #[tokio::test]
 async fn test_quit_exits_after_session_close_completes() {
-    let client = std::sync::Arc::new(MockGatewayClient::new());
-    let state = client.state.clone();
-    let gateway_client: std::sync::Arc<dyn GatewayClient> = client;
-    let mut app = TuiApp::new_with_gateway_client(gateway_client);
+    let (mut app, state) = mock_app();
     app.initialize_session().await;
-    app.input_buffer = "/quit".to_string();
-    app.cursor_index = app.input_buffer.chars().count();
 
-    let should_quit = app.submit_input().await.unwrap();
+    let should_quit = submit_quit(&mut app).await;
     assert!(!should_quit);
 
     for _ in 0..20 {
@@ -1305,11 +1100,10 @@ async fn test_quit_exits_after_session_close_completes() {
 
 #[tokio::test]
 async fn test_slow_quit_reports_progress_before_force_exit_deadline() {
-    let mut app = create_app_server_app_with_close_delay(70_000);
+    let (mut app, state) = mock_app();
+    state.lock().unwrap().close_session_delay_ms = 70_000;
     app.initialize_session().await;
-    app.input_buffer = "/quit".to_string();
-    app.cursor_index = app.input_buffer.chars().count();
-    let _ = app.submit_input().await.unwrap();
+    let _ = submit_quit(&mut app).await;
 
     app.close_started_at =
         Some(Instant::now() - SESSION_CLOSE_SLOW_NOTICE - Duration::from_millis(1));
@@ -1328,17 +1122,13 @@ async fn test_slow_quit_reports_progress_before_force_exit_deadline() {
         .iter()
         .any(|line| line.contains("timed out")));
 
-    app.input_buffer = "/quit".to_string();
-    app.cursor_index = app.input_buffer.chars().count();
-    let should_quit = app.submit_input().await.unwrap();
+    let should_quit = submit_quit(&mut app).await;
     assert!(!should_quit);
     assert!(!app.should_exit);
 
     app.close_started_at =
         Some(Instant::now() - SESSION_CLOSE_FORCE_TIMEOUT - Duration::from_millis(1));
-    app.input_buffer = "/quit".to_string();
-    app.cursor_index = app.input_buffer.chars().count();
-    let should_quit = app.submit_input().await.unwrap();
+    let should_quit = submit_quit(&mut app).await;
     assert!(!should_quit);
     assert!(app.should_exit);
     assert!(app.force_exit_without_shutdown);

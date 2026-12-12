@@ -22,7 +22,8 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(SCRIPTS / 'browser-worker'))
 import fixture as base
-from lifecycle import container_args, docker_create
+from e2e_net import create_test_server_certificate
+from lifecycle import container_args, docker_create, stop_processes
 
 ROOT, REPORT, RUN = base.ROOT, base.REPORT, base.RUN
 IMAGE = os.environ['TALOS_E2E_WORKER_IMAGE']
@@ -164,10 +165,7 @@ walk(root)
         threading.Thread(target=self.mock.serve_forever, daemon=True).start()
         self.home = RUN / 'server'
         cert, key = RUN / 'tls.crt', RUN / 'tls.key'
-        subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=host.docker.internal',
-            '-addext', 'subjectAltName=DNS:host.docker.internal,IP:127.0.0.1', '-addext', 'basicConstraints=critical,CA:FALSE',
-            '-addext', 'keyUsage=critical,digitalSignature,keyEncipherment', '-addext', 'extendedKeyUsage=serverAuth',
-            '-keyout', str(key), '-out', str(cert)], check=True, capture_output=True)
+        create_test_server_certificate(cert, key, "host.docker.internal", "DNS:host.docker.internal,IP:127.0.0.1")
         config = base.config(self.home, int(self.url.rsplit(':', 1)[1]), self.mock.server_port)
         config['cloud'].update(agent_base_url=f'https://127.0.0.1:{self.rpc}', agent_trusted_ca_file=str(cert))
         config['agent_node'] = {'control_plane': {'bind_address': f'0.0.0.0:{self.rpc}', 'tls_certificate_file': str(cert),
@@ -438,12 +436,7 @@ print(json.dumps(dict(ledger=ledger, metadataCharge=charged)))
         subprocess.run(['docker', 'rm', '-f', self.name], capture_output=True)
         subprocess.run(['docker', 'volume', 'rm', self.volume], capture_output=True)
         if self.server:
-            self.server.send_signal(signal.SIGINT)
-            try:
-                self.server.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                self.server.kill()
-                self.server.wait(timeout=5)
+            stop_processes([self.server], grace=20, sig=signal.SIGINT, kill_timeout=5)
             self.log.close()
         self.mock.shutdown()
         self.mock.server_close()

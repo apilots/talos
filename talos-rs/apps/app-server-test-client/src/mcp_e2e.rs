@@ -1,3 +1,4 @@
+use crate::plugin_lifecycle::search_local_uninstalled_plugins;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -5,12 +6,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{anyhow, Context, Result};
 use talos_sdk::{
     AgentEventPayload, AgentMessageBlockContent, AppServerClient, GatewayClient,
-    MarketplaceSourceInput, PluginDocumentMediaType, PluginDocumentRole,
-    PluginInstallConflictPolicy, PluginInstallId, PluginInstallRequest, PluginInstallTarget,
-    PluginKind, PluginListRequest, PluginListStatusFilter, PluginReadRequest,
-    PluginSearchRefreshPolicy, PluginSearchRequest, PluginSearchStatusFilter,
-    PluginSourceAddRequest, PluginSourceRefreshRequest, PluginStatus, PluginUninstallRequest,
-    TimelineEvent,
+    PluginDocumentMediaType, PluginDocumentRole, PluginInstallConflictPolicy, PluginInstallId,
+    PluginInstallRequest, PluginInstallTarget, PluginKind, PluginListRequest,
+    PluginListStatusFilter, PluginReadRequest, PluginStatus, PluginUninstallRequest, TimelineEvent,
 };
 
 const SERVER_NAME: &str = "playwright";
@@ -45,52 +43,16 @@ pub(super) async fn mcp_e2e(client: &mut AppServerClient) -> Result<()> {
 
 async fn plugin_lifecycle_e2e(client: &mut AppServerClient) -> Result<PluginInstallId> {
     eprintln!("mcp-e2e plugin source add");
-    let source_repo = plugin_marketplace_fixture_path()?;
-    let added = client
-        .add_plugin_source(PluginSourceAddRequest {
-            node_id: None,
-            source: MarketplaceSourceInput::LocalFolder {
-                path: source_repo,
-                sparse_paths: vec!["mcp".to_string()],
-            },
-            refresh: false,
-        })
-        .await?;
-
-    eprintln!("mcp-e2e plugin source refresh");
-    let refreshed = client
-        .refresh_plugin_source(PluginSourceRefreshRequest {
-            node_id: None,
-            source_id: added.source.id.clone(),
-        })
-        .await?;
-    if !refreshed.warnings.is_empty() {
-        return Err(anyhow!(
-            "plugin.source.refresh returned warnings: {:?}",
-            refreshed.warnings
-        ));
-    }
-
-    eprintln!("mcp-e2e plugin search");
-    let search = client
-        .search_plugins(PluginSearchRequest {
-            node_id: None,
-            query: Some("playwright".to_string()),
-            source_id: Some(added.source.id.clone()),
-            kind: Some(PluginKind::McpServer),
-            status: Some(PluginSearchStatusFilter::NotInstalled),
-            refresh: PluginSearchRefreshPolicy::CacheOnly,
-            limit: Some(8),
-        })
-        .await?;
-    if !search.warnings.is_empty() {
-        return Err(anyhow!(
-            "plugin.search returned warnings: {:?}",
-            search.warnings
-        ));
-    }
-    let plugin = search
-        .plugins
+    let (source, plugins) = search_local_uninstalled_plugins(
+        client,
+        "mcp-e2e",
+        plugin_marketplace_fixture_path()?,
+        "mcp",
+        PluginKind::McpServer,
+        SERVER_NAME,
+    )
+    .await?;
+    let plugin = plugins
         .into_iter()
         .find(|plugin| plugin.metadata.name == SERVER_NAME)
         .ok_or_else(|| anyhow!("playwright MCP plugin was not found by search"))?;
@@ -182,7 +144,7 @@ async fn plugin_lifecycle_e2e(client: &mut AppServerClient) -> Result<PluginInst
             node_id: None,
             kind: Some(PluginKind::McpServer),
             status: Some(PluginListStatusFilter::Installed),
-            source_id: Some(added.source.id),
+            source_id: Some(source.id),
             include_disabled: true,
         })
         .await?;

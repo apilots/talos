@@ -1,4 +1,5 @@
 import type { AppProtocol } from "@talos/sdk-core";
+import { ComputerFacts } from "./ComputerFacts";
 import { computerPlatform } from "./computer-model";
 import { useTranslation } from "react-i18next";
 
@@ -17,13 +18,14 @@ export function ComputerDetails({ node, controlPlane }: { node: AppProtocol.Node
     ["created", timestamp(node.createdAt)], ["updated", timestamp(node.updatedAt)],
     ["owner", node.ownerUserId], ["controlPlane", controlPlane], ["nodeId", node.nodeId],
   ];
-  return <div className="text-sm"><dl className="divide-y divide-border">
-    {rows.map(([label, value]) =>
-      <div key={label} className="grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] items-start gap-x-4 gap-y-1 py-2.5 text-xs leading-5">
-        <dt className="min-w-0 text-muted">{t(label)}</dt>
-        <dd className={`min-w-0 [overflow-wrap:anywhere] text-right font-medium text-ink ${label === "nodeId" ? "font-mono text-xs" : ""}`}>{value === undefined || value === null || value === "" ? "N/A" : value}</dd>
-      </div>)}
-  </dl>
+  return <div className="text-sm">
+    <ComputerFacts
+      className="divide-y divide-border"
+      rowClassName="grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] items-start gap-x-4 gap-y-1 py-2.5 text-xs leading-5"
+      labelClassName="min-w-0 text-muted"
+      valueClassName="min-w-0 [overflow-wrap:anywhere] text-right font-medium text-ink"
+      rows={rows.map(([label, value]) => [label, label === "nodeId" ? <span className="font-mono">{value || "N/A"}</span> : value === "" || value == null ? "N/A" : value])}
+    />
     <details className="border-t border-border py-3">
       <summary className="cursor-pointer text-muted">{info ? t("networkCount", { count: info.networkInterfaces.length }) : `${t("network")} · N/A`}</summary>
       <dl className="mt-2 space-y-2">

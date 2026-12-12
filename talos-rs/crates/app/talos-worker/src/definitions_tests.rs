@@ -17,19 +17,7 @@ async fn build_worker(home: &std::path::Path) -> crate::TalosWorker {
     config.apply_derived_paths();
     // An unconfigured model produces a local setup error, never a supplier request.
     config.llm.anthropic.api_key = None;
-    config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
-        id: config.llm.model.clone(),
-        name: config.llm.model.clone(),
-        context_window: 32768,
-        reasoning: false,
-        reasoning_effort: Default::default(),
-        reasoning_efforts: None,
-        reasoning_replay: Default::default(),
-        request_parameters: Default::default(),
-        speed: Default::default(),
-        input: vec![],
-        cost: Default::default(),
-    }];
+    crate::test_support::configure_model(&mut config);
     let config = if config.source_path().exists() {
         config.reload().unwrap()
     } else {
@@ -217,60 +205,33 @@ fn run(worker: &crate::TalosWorker, agent_id: &str, session_id: &str) -> AgentRu
         .as_deref()
         .unwrap_or(session_id);
     let personal = definition.conversation_session_id.is_some();
-    let model_selection = talos_types::resolve_default_model_selection(&config.llm).unwrap();
-    let model = talos_types::resolve_model_catalog(&config.llm)
-        .into_iter()
-        .find(|model| {
-            model.provider == model_selection.model_ref.provider
-                && model.model.id == model_selection.model_ref.id
-        })
-        .unwrap();
-    AgentRunParams {
-        subagent_limit: None,
-        command: None,
-        automation_origin: None,
-        context: AgentContext {
-            tree_identity: talos_types::SessionTreeIdentity::Primary,
-            history_cursor: None,
-            session: AgentSessionContext {
-                agent_id: agent_id.into(),
-                session_id: session_id.into(),
-                definition: None,
-                workspace: config.resolve_workspace("default", "owner").unwrap(),
-            },
-            turn_id: "turn-1".into(),
-            project_id: None,
-            working_directory: if personal {
-                None
-            } else {
-                Some(config.talos_paths().talos_home.join("project"))
-            },
-            environment: None,
-            model,
-            model_selection,
-            permission_mode: Default::default(),
-        },
-        input: AgentMessage {
-            message_id: "message-1".into(),
-            turn_id: "turn-1".into(),
-            role: AgentMessageRole::User,
-            status: AgentMessageStatus::Completed,
-            blocks: vec![AgentMessageBlock {
-                block_id: "text-1".into(),
-                status: AgentMessageBlockStatus::Completed,
-                content: AgentMessageBlockContent::UserContent(
-                    talos_types::AgentUserContent::Text {
-                        text: "Check the workspace".into(),
-                    },
-                ),
-                started_at: 1,
-                completed_at: Some(1),
-            }],
-            created_at: 1,
-            completed_at: Some(1),
-        },
-        intent: AgentRunIntent::Start,
+    let scope = AgentSessionContext {
+        agent_id: agent_id.into(),
+        session_id: session_id.into(),
+        definition: None,
+        workspace: config.resolve_workspace("default", "owner").unwrap(),
+    };
+    let mut params = crate::test_support::run_params(&config, scope, "message-1");
+    if !personal {
+        params.context.working_directory = Some(config.talos_paths().talos_home.join("project"));
     }
+    params.input.blocks.push(AgentMessageBlock {
+        block_id: "text-1".into(),
+        status: AgentMessageBlockStatus::Completed,
+        content: AgentMessageBlockContent::UserContent(talos_types::AgentUserContent::Text {
+            text: "Check the workspace".into(),
+        }),
+        started_at: 1,
+        completed_at: Some(1),
+    });
+    params
+}
+
+// Admission is durable even when the local model is unconfigured.
+async fn admit(harness: &dyn AgentHarness, params: AgentRunParams) {
+    let execution = harness.start(params).await.unwrap();
+    execution.admission.permit.consume().await.unwrap();
+    let _outcome = execution.settlement.recv().await.unwrap();
 }
 
 #[tokio::test]
@@ -294,10 +255,7 @@ async fn bound_definition_and_canonical_history_survive_edit_restart_and_removal
         .unwrap();
     let session_id = first.conversation_session_id.clone().unwrap();
     let params = run(&worker, &first.agent_id, &session_id);
-    let execution = harness.start(params.clone()).await.unwrap();
-    execution.admission.permit.consume().await.unwrap();
-    // This verifies durable admission even when the user's model is not configured.
-    let _outcome = execution.settlement.recv().await.unwrap();
+    admit(harness.as_ref(), params.clone()).await;
     let saved = worker
         .execution_store()
         .session_scope(&session_id)
@@ -427,9 +385,7 @@ async fn session_maintenance_uses_the_worker_binding_and_preserves_identity_chec
         .unwrap()
         .is_none());
 
-    let execution = harness.start(params).await.unwrap();
-    execution.admission.permit.consume().await.unwrap();
-    execution.settlement.recv().await.unwrap();
+    admit(harness.as_ref(), params).await;
     let state = harness
         .read_session_execution_state(session.clone())
         .await

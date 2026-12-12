@@ -1,27 +1,17 @@
 use async_trait::async_trait;
 use serde_json::Value;
-use talos_error::{TalosError, TalosResult};
+use talos_error::TalosResult;
 use talos_types::talos::TalosContentItem;
 
 use crate::runtimes::web_fetch::{run, WebFetchRequest};
-use crate::spec::{ToolBehaviorFlags, ToolResultPolicy};
+use crate::spec::ToolBehaviorFlags;
 use crate::{Tool, ToolContext, ToolOutputPayload};
 
 pub struct WebFetchTool;
 
 #[async_trait]
 impl Tool for WebFetchTool {
-    fn name(&self) -> &str {
-        "WebFetch"
-    }
-
-    fn internal_name(&self) -> &str {
-        "web_fetch"
-    }
-
-    fn aliases(&self) -> &'static [&'static str] {
-        &["web_fetch"]
-    }
+    tool_names!("WebFetch", alias = "web_fetch");
 
     fn description(&self) -> &str {
         "Fetch a public web page, extract readable content, and return a structured summary."
@@ -30,19 +20,12 @@ impl Tool for WebFetchTool {
     fn behavior_flags(&self) -> ToolBehaviorFlags {
         ToolBehaviorFlags {
             read_only: true,
-            destructive: false,
             concurrency_safe: true,
-            requires_user_interaction: false,
+            ..Default::default()
         }
     }
 
-    fn result_policy(&self) -> ToolResultPolicy {
-        ToolResultPolicy {
-            max_inline_bytes: 64 * 1024,
-            persist_large_output: true,
-            preview_lines: 80,
-        }
-    }
+    output_budget!(64 * 1024, preview_lines = 80, persist = true);
 
     fn parameters_schema(&self) -> Option<Value> {
         Some(serde_json::json!({
@@ -71,21 +54,11 @@ impl Tool for WebFetchTool {
         input: Value,
         _context: ToolContext,
     ) -> TalosResult<ToolOutputPayload> {
-        let request: WebFetchRequest = serde_json::from_value(input).map_err(|err| {
-            TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                format!("invalid web_fetch arguments: {err}"),
-            )
-        })?;
+        let request: WebFetchRequest = crate::decode_tool_input(input, "web_fetch")?;
         let response = run(&request).await?;
-        let structured = serde_json::to_value(&response).map_err(|err| {
-            TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                format!("serialize web_fetch response: {err}"),
-            )
-        })?;
-        Ok(ToolOutputPayload::success_with_content_items(
-            structured,
+        ToolOutputPayload::success_json_with_content_items(
+            &response,
+            "serialize web_fetch response",
             vec![
                 TalosContentItem::WebReference {
                     url: response.final_url.clone(),
@@ -97,9 +70,9 @@ impl Tool for WebFetchTool {
                     provider_rank: None,
                 },
                 TalosContentItem::Text {
-                    text: response.content,
+                    text: response.content.clone(),
                 },
             ],
-        ))
+        )
     }
 }

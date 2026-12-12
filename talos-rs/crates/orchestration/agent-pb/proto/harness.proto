@@ -1,7 +1,9 @@
 syntax = "proto3";
 package talos.agent.v1;
-import "types.proto";
-import "auth.proto";
+import "common/primitives.proto";
+import "common/error.proto";
+import "common/auth.proto";
+import "common/execution_types.proto";
 import "memory.proto";
 
 // Ordinary per-method gRPC. Each node serves its existing local Harness instances.

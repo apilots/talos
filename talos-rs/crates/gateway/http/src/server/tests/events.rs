@@ -44,23 +44,9 @@ fn turn_completed(turn_id: &str, sequence: u64) -> AgentEvent {
 #[tokio::test]
 async fn test_subscribe_timeline_events_exposes_subscription_closed() {
     let state = test_state(false).await;
-    let app = Router::new()
-        .route(
-            "/v1/sessions/:session_id/events",
-            get(subscribe_timeline_events_handler),
-        )
-        .layer(axum::Extension(test_auth()))
-        .with_state(state);
+    let app = test_router(state);
 
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .uri("/v1/sessions/mock-session/events?close_when_idle=true")
-                .body(Body::empty())
-                .expect("request should build"),
-        )
-        .await
-        .expect("request should succeed");
+    let resp = get_response(app, "/v1/sessions/mock-session/events?close_when_idle=true").await;
 
     assert_eq!(resp.status(), StatusCode::OK);
     assert_sse_headers(&resp);
@@ -99,27 +85,25 @@ async fn test_subscribe_timeline_events_replays_after_cursor() {
     let first = store.append_event(turn_started("turn-1"));
     let second = store.append_event(text_delta("turn-1", 2, "delta after reconnect"));
     let state = test_state_with_event_store(false, store).await;
-    let app = Router::new()
-        .route(
-            "/v1/sessions/:session_id/events",
-            get(subscribe_timeline_events_handler),
-        )
-        .layer(axum::Extension(test_auth()))
-        .with_state(state);
-
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .uri(format!(
-                    "/v1/sessions/mock-session/events?after_event_id={}&close_when_idle=true",
-                    event_id(first.event_seq)
-                ))
-                .body(Body::empty())
-                .expect("request should build"),
-        )
-        .await
-        .expect("request should succeed");
-
+    let cursor = event_id(first.event_seq);
+    let params = talos_types::RecoverTimelineRequest {
+        session_id: "mock-session".into(),
+        after_event_id: Some(cursor.clone()),
+        replay_limit: Some(1),
+    };
+    let recovered: talos_agent_api::RecoverTimelineResponse = shared_get(
+        &state,
+        &format!("/v1/sessions/mock-session/timeline/recovery?after_event_id={cursor}&limit=1"),
+        rpc_test_params!(recover_timeline, params),
+    )
+    .await;
+    assert_eq!(recovered.replay.events.len(), 1);
+    assert_eq!(recovered.replay.events[0].event_seq, second.event_seq);
+    let resp = get_response(
+        test_router(state),
+        &format!("/v1/sessions/mock-session/events?after_event_id={cursor}&close_when_idle=true"),
+    )
+    .await;
     assert_eq!(resp.status(), StatusCode::OK);
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
         .await
@@ -141,22 +125,8 @@ async fn test_subscribe_timeline_events_replay_continues_after_historical_termin
     store.append_event(turn_completed("turn-2", 3));
     let state = test_state_with_event_store(false, store).await;
 
-    let app = Router::new()
-        .route(
-            "/v1/sessions/:session_id/events",
-            get(subscribe_timeline_events_handler),
-        )
-        .layer(axum::Extension(test_auth()))
-        .with_state(state);
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .uri("/v1/sessions/mock-session/events?close_when_idle=true")
-                .body(Body::empty())
-                .expect("request should build"),
-        )
-        .await
-        .expect("request should succeed");
+    let app = test_router(state);
+    let resp = get_response(app, "/v1/sessions/mock-session/events?close_when_idle=true").await;
 
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
         .await
@@ -177,22 +147,12 @@ async fn test_subscribe_timeline_events_filters_replay_by_turn() {
     let second_terminal = store.append_event(turn_completed("turn-2", 3));
     let state = test_state_with_event_store(false, store).await;
 
-    let app = Router::new()
-        .route(
-            "/v1/sessions/:session_id/events",
-            get(subscribe_timeline_events_handler),
-        )
-        .layer(axum::Extension(test_auth()))
-        .with_state(state);
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .uri("/v1/sessions/mock-session/events?turn_id=turn-2&close_when_idle=true")
-                .body(Body::empty())
-                .expect("request should build"),
-        )
-        .await
-        .expect("request should succeed");
+    let app = test_router(state);
+    let resp = get_response(
+        app,
+        "/v1/sessions/mock-session/events?turn_id=turn-2&close_when_idle=true",
+    )
+    .await;
 
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
         .await

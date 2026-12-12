@@ -25,7 +25,7 @@ import {
   updateSessionPermissionMode,
 } from "../api";
 import { type SessionDetail } from "@/shared/api/product-queries";
-import { chatKeys, useConnectionKey } from "./chat-query-keys";
+import { chatKeys, invalidateSessionsQueries, useConnectionKey } from "./chat-query-keys";
 export { chatKeys, useConnectionKey } from "./chat-query-keys";
 export { useSessionHistoryQuery } from "./useSessionHistoryQuery";
 import { sessionRouteComputer } from "@/shared/api/session-route";
@@ -197,7 +197,7 @@ export function useUpdateSessionModelMutation(sessionId: string) {
       if (queryClient.isMutating({ mutationKey }) > 1) {
         return;
       }
-      await queryClient.invalidateQueries({ queryKey: ["talos"], predicate: (query) => query.queryKey.includes("sessions") });
+      await invalidateSessionsQueries(queryClient);
       await queryClient.invalidateQueries({ queryKey: sessionKey });
     },
   });
@@ -260,7 +260,7 @@ export function useDeleteSessionMutation() {
       queryClient.removeQueries({ queryKey: chatKeys.session(connectionKey, sessionId) });
       queryClient.removeQueries({ queryKey: chatKeys.sessionHistory(connectionKey, sessionId) });
       queryClient.removeQueries({ queryKey: chatKeys.activeTurn(connectionKey, sessionId) });
-      void queryClient.invalidateQueries({ queryKey: ["talos"], predicate: (query) => query.queryKey.includes("sessions") });
+      void invalidateSessionsQueries(queryClient);
     },
   });
 }
@@ -273,13 +273,13 @@ export function useSessionActions(sessionId: string, onHistoryCleared?: () => vo
       chatKeys.session(connectionKey, sessionId),
       current => current && { ...current, session },
     );
-    await queryClient.invalidateQueries({ queryKey: ["talos"], predicate: (query) => query.queryKey.includes("sessions") });
+    await invalidateSessionsQueries(queryClient);
   };
   return {
     cancelTurn: useMutation({
       mutationFn: (turnId: string) => cancelActiveTurn(sessionId, turnId),
       onSuccess: async () => {
-        await queryClient.invalidateQueries({ queryKey: ["talos"], predicate: (query) => query.queryKey.includes("sessions") });
+        await invalidateSessionsQueries(queryClient);
       },
     }),
     compact: useMutation({

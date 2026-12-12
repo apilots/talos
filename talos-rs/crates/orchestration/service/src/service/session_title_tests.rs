@@ -38,9 +38,7 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
         ),
     ] {
         let (service, store, journal) = test_application_with_worker_storage(
-            Arc::new(TestAgentExecution {
-                mode: TestAgentExecutionMode::Accepted,
-            }),
+            TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
             Arc::new(TestAgentCoordinator {}),
             configured_test_config(),
             None,
@@ -57,10 +55,7 @@ async fn worker_titles_settle_usage_once_and_keep_failures_or_user_titles_nonblo
         let actor = Actor::regular("member-user");
         let session_id = "title-session";
         service
-            .create_session(
-                &actor,
-                create_session_params(session_id, request_source(), None),
-            )
+            .create_http_session(&actor, session_id)
             .await
             .unwrap();
         let identity = AgentTurnRef::new(session_id, "turn");

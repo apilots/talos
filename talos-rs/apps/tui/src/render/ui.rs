@@ -71,19 +71,7 @@ impl TuiApp {
             .split(left_inner);
 
         if show_chat_panel {
-            let chat_panel = Block::default();
-            let chat_inner = chat_panel.inner(left_chunks[1]);
-            f.render_widget(chat_panel, left_chunks[1]);
-
-            let chat_content_rect = self.chat_content_rect(chat_inner);
-
-            self.rebuild_chat_render_state(chat_content_rect);
-            let visible_window = self.visible_chat_window();
-
-            let conversation = Paragraph::new(visible_window.lines)
-                .scroll((visible_window.local_scroll, 0))
-                .style(Style::default().fg(Color::White));
-            f.render_widget(conversation, chat_content_rect);
+            self.render_chat_panel_with_block(f, left_chunks[1], Block::default());
         } else {
             self.clear_inline_chat_viewport_state();
         }
@@ -216,7 +204,19 @@ impl TuiApp {
     }
 
     fn render_exit_transcript_snapshot(&mut self, f: &mut impl RenderFrame, area: Rect) {
-        let chat_panel = Block::default().style(Style::default().bg(Color::Rgb(33, 38, 49)));
+        self.render_chat_panel_with_block(
+            f,
+            area,
+            Block::default().style(Style::default().bg(Color::Rgb(33, 38, 49))),
+        );
+    }
+
+    fn render_chat_panel_with_block(
+        &mut self,
+        f: &mut impl RenderFrame,
+        area: Rect,
+        chat_panel: Block<'_>,
+    ) {
         let chat_inner = chat_panel.inner(area);
         f.render_widget(chat_panel, area);
 
@@ -224,7 +224,6 @@ impl TuiApp {
         self.rebuild_chat_render_state(chat_content_rect);
 
         let visible_window = self.visible_chat_window();
-
         let conversation = Paragraph::new(visible_window.lines)
             .scroll((visible_window.local_scroll, 0))
             .style(Style::default().fg(Color::White));

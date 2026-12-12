@@ -35,11 +35,7 @@ async fn message_queue_handlers_return_shared_queue_and_typed_full_error() {
         TestStateConfig {
             event_store: store.clone(),
             base_config: config,
-            auth_disabled: false,
-            lifecycle: Arc::new(ServerLifecycle::new()),
-            config_store: None,
-            worker_fixture: None,
-            held_turn: None,
+            ..Default::default()
         },
         store,
     )
@@ -96,23 +92,13 @@ async fn message_queue_handlers_return_shared_queue_and_typed_full_error() {
 #[tokio::test]
 async fn session_sse_delivers_live_message_queue_change_without_timeline_id() {
     let state = test_state_with_event_store(false, running_turn_store()).await;
-    let app = Router::new()
-        .route(
-            "/v1/sessions/:session_id/events",
-            get(subscribe_timeline_events_handler),
-        )
-        .layer(axum::Extension(test_auth()))
-        .with_state(state.clone());
+    let app = test_router(state.clone());
 
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri("/v1/sessions/mock-session/events?close_on_terminal=true")
-                .body(Body::empty())
-                .expect("request should build"),
-        )
-        .await
-        .expect("subscribe request");
+    let response = get_response(
+        app,
+        "/v1/sessions/mock-session/events?close_on_terminal=true",
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
 
     let _ = add_queued_message_handler(

@@ -1,3 +1,5 @@
+#[macro_use]
+mod handler_macros;
 mod access;
 mod app_request;
 mod auth;
@@ -76,12 +78,10 @@ use self::misc::{
     put_llm_handler, reload_config_handler, shutdown_signal,
 };
 use self::plugin::{
-    add_plugin_source_handler, browser_handler, disable_plugin_handler, enable_plugin_handler,
-    import_mcp_server_handler, install_plugin_handler, list_mcp_servers_handler,
-    list_plugin_sources_handler, list_plugins_handler, read_mcp_authentication_handler,
-    read_plugin_handler, refresh_plugin_source_handler, remove_plugin_source_handler,
-    search_plugins_handler, start_mcp_authentication_handler, uninstall_plugin_handler,
-    update_mcp_credentials_handler, update_plugin_handler,
+    add_plugin_source_handler, browser_handler, import_mcp_server_handler,
+    list_mcp_servers_handler, list_plugin_sources_handler, read_mcp_authentication_handler,
+    refresh_plugin_source_handler, remove_plugin_source_handler, start_mcp_authentication_handler,
+    update_mcp_credentials_handler,
 };
 use self::profile::read_profile_handler;
 use self::projects::{
@@ -93,10 +93,7 @@ use self::sessions::{
     fork_session_handler, get_session_handler, get_session_history_handler, list_sessions_handler,
     patch_session_handler, rebuild_session_view_handler,
 };
-use self::skills::{
-    list_skills_handler, read_skill_handler, refresh_skills_handler, resolve_skills_handler,
-    suggest_skills_handler,
-};
+use self::skills::list_skills_handler;
 use self::state::HttpApiState;
 use self::user_profile::{current_user_handler, logout_handler};
 use self::workspace_docs::{
@@ -200,21 +197,8 @@ impl HttpServer {
         result
     }
 
-    /// Build the original product handlers for in-process dispatch without opening a listener.
-    pub fn router(&self) -> Router {
-        let mut state = HttpApiState::from_service(
-            self.service.clone(),
-            #[cfg(test)]
-            self.event_service.clone(),
-            self.base_config.clone(),
-            self.auth_service.clone(),
-            self.auth_disabled,
-            self.lifecycle.clone(),
-        );
-        state.product_router = self.product_router.clone();
-        let state = Arc::new(state);
-
-        let mut app = Router::new()
+    fn product_routes() -> Router<Arc<HttpApiState>> {
+        Router::new()
             .route("/v1/app/request", post(app_request::dispatch))
             .route("/health", get(health_handler))
             .route("/v1/file-previews", post(file_preview::prepare))
@@ -304,7 +288,7 @@ impl HttpServer {
                 "/v1/plugin/sources/remove",
                 post(remove_plugin_source_handler),
             )
-            .route("/v1/plugin/search", post(search_plugins_handler))
+            .merge(plugin::rpc_routes())
             .route("/v1/mcp/oauth/callback", get(mcp_oauth::callback_handler))
             .route("/v1/browser", post(browser_handler))
             .route("/v1/desktop/open", post(desktop::open))
@@ -323,18 +307,8 @@ impl HttpServer {
                 "/v1/mcp/servers/credentials",
                 put(update_mcp_credentials_handler),
             )
-            .route("/v1/plugin/list", post(list_plugins_handler))
-            .route("/v1/plugin/read", post(read_plugin_handler))
-            .route("/v1/plugin/install", post(install_plugin_handler))
-            .route("/v1/plugin/update", post(update_plugin_handler))
-            .route("/v1/plugin/uninstall", post(uninstall_plugin_handler))
-            .route("/v1/plugin/enable", post(enable_plugin_handler))
-            .route("/v1/plugin/disable", post(disable_plugin_handler))
             .route("/v1/skills", get(list_skills_handler))
-            .route("/v1/skills/refresh", post(refresh_skills_handler))
-            .route("/v1/skills/suggest", get(suggest_skills_handler))
-            .route("/v1/skills/read", post(read_skill_handler))
-            .route("/v1/skills/resolve", post(resolve_skills_handler))
+            .merge(skills::rpc_routes())
             .route(
                 "/v1/workspace/docs/:kind",
                 get(get_workspace_doc_handler).put(put_workspace_doc_handler),
@@ -430,6 +404,23 @@ impl HttpServer {
             )
             .route("/v1/*path", any(api_not_found_handler))
             .method_not_allowed_fallback(api_method_not_allowed_handler)
+    }
+
+    /// Build the original product handlers for in-process dispatch without opening a listener.
+    pub fn router(&self) -> Router {
+        let mut state = HttpApiState::from_service(
+            self.service.clone(),
+            #[cfg(test)]
+            self.event_service.clone(),
+            self.base_config.clone(),
+            self.auth_service.clone(),
+            self.auth_disabled,
+            self.lifecycle.clone(),
+        );
+        state.product_router = self.product_router.clone();
+        let state = Arc::new(state);
+
+        let mut app = Self::product_routes()
             .with_state(state.clone())
             .merge(self.extra_routes.clone())
             .layer(middleware::from_fn_with_state(

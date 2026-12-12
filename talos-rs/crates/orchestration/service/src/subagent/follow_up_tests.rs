@@ -6,11 +6,11 @@ async fn follow_up_reuses_the_child_agent_binding() {
     let parent = create_parent(&services).await;
     let child = services
         .subagents
-        .spawn(SpawnSubagentRequest {
-            caller: parent.clone(),
-            task_name: "research".to_string(),
-            prompt: "Review the patch".to_string(),
-        })
+        .spawn(spawn_request(
+            parent.clone(),
+            "research",
+            "Review the patch",
+        ))
         .await
         .unwrap()
         .subagent;
@@ -49,9 +49,7 @@ async fn follow_up_reuses_the_child_agent_binding() {
 
 #[tokio::test]
 async fn follow_up_rejects_a_running_child() {
-    let services = test_services().await;
-    let parent = create_parent(&services).await;
-    let (child, _) = create_running_child(&services, parent.clone()).await;
+    let (services, parent, child, _) = running_child_fixture().await;
 
     let error = services
         .subagents

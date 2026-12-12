@@ -1,10 +1,7 @@
 use crate::{TalosWorker, TalosWorkerResources};
 use agent_protocol::*;
 use std::sync::Arc;
-use talos_agent_api::{
-    AgentEvent, AgentEventPayload, AgentMessage, AgentMessageRole, AgentMessageStatus,
-    AgentTurnStarted,
-};
+use talos_agent_api::{AgentEvent, AgentEventPayload, AgentTurnStarted};
 
 #[tokio::test]
 async fn production_harness_replays_only_committed_commands_without_starting_work() {
@@ -15,19 +12,7 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
             "workspace-1",
             home.path(),
         ));
-    config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
-        reasoning_replay: Default::default(),
-        reasoning_efforts: None,
-        request_parameters: Default::default(),
-        id: config.llm.model.clone(),
-        name: config.llm.model.clone(),
-        context_window: 32768,
-        reasoning: false,
-        reasoning_effort: Default::default(),
-        speed: Default::default(),
-        input: vec![],
-        cost: Default::default(),
-    }];
+    crate::test_support::configure_model(&mut config);
     // Lazy ports deliberately have no server: a journal lookup must not use them.
     let resources = Arc::new(
         agent_client::AgentSessionDataClient::connect(
@@ -53,48 +38,18 @@ async fn production_harness_replays_only_committed_commands_without_starting_wor
     .await
     .unwrap();
     let (agent_id, harness) = &worker.harnesses()[0];
-    let model_selection = talos_types::resolve_default_model_selection(&config.llm).unwrap();
-    let model = talos_types::resolve_model_catalog(&config.llm)
-        .into_iter()
-        .find(|model| {
-            model.provider == model_selection.model_ref.provider
-                && model.model.id == model_selection.model_ref.id
-        })
-        .unwrap();
-    model_selection.resolve_reasoning(&model).unwrap();
     let scope = AgentSessionContext {
         definition: None,
         agent_id: agent_id.clone(),
         session_id: "journal-replay".into(),
         workspace: config.resolve_workspace("workspace-1", "user-1").unwrap(),
     };
-    let mut params = AgentRunParams {
-        subagent_limit: None,
-        command: None,
-        automation_origin: None,
-        context: AgentContext {
-            tree_identity: talos_types::SessionTreeIdentity::Primary,
-            history_cursor: None,
-            session: scope.clone(),
-            turn_id: "turn-1".into(),
-            project_id: None,
-            working_directory: None,
-            environment: None,
-            model,
-            model_selection,
-            permission_mode: Default::default(),
-        },
-        input: AgentMessage {
-            message_id: "input-1".into(),
-            turn_id: "turn-1".into(),
-            role: AgentMessageRole::User,
-            status: AgentMessageStatus::Completed,
-            blocks: vec![],
-            created_at: 1,
-            completed_at: Some(1),
-        },
-        intent: agent_protocol::AgentRunIntent::Start,
-    };
+    let mut params = crate::test_support::run_params(&config, scope.clone(), "input-1");
+    params
+        .context
+        .model_selection
+        .resolve_reasoning(&params.context.model)
+        .unwrap();
     let store = worker.execution_store();
     store
         .admit(

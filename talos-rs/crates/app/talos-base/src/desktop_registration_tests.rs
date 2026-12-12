@@ -1,5 +1,6 @@
 use super::*;
 use crate::desktop_application::DesktopApplication;
+use std::path::Path;
 use talos_auth::{
     CloudSessionCache, CloudSessionCacheEntry, CloudSessionUserSnapshot, OpenModeUserService,
     UserType,
@@ -39,17 +40,7 @@ impl DesktopFixture {
         let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = socket.local_addr().unwrap();
         drop(socket);
-        let storage = Arc::new(
-            SqliteStorage::new_with_max_connections(":memory:", 1)
-                .await
-                .unwrap(),
-        );
-        talos_store::migration::run_migrations(
-            storage.pool(),
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite"),
-        )
-        .await
-        .unwrap();
+        let storage = talos_store::in_memory_storage().await.unwrap();
         let store = Arc::new(DatabaseAgentNodeStore::new(&storage));
         let nodes = AgentNodeService::new(store.clone()).with_agent_catalog_store(Arc::new(
             talos_store::personal_agent::StorageAgentMetadataStore::new(storage.clone()),
@@ -101,17 +92,9 @@ impl DesktopFixture {
             config.gateway.auth = true;
         }
         config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
-            reasoning_replay: Default::default(),
-            reasoning_efforts: None,
-            request_parameters: Default::default(),
-            id: config.llm.model.clone(),
             name: config.llm.model.clone(),
             context_window: 32768,
-            reasoning: false,
-            reasoning_effort: Default::default(),
-            speed: Default::default(),
-            input: Vec::new(),
-            cost: Default::default(),
+            ..talos_config::ProviderModelConfig::new(config.llm.model.clone())
         }];
         config.cloud.agent_base_url = format!("https://{address}");
         config.cloud.agent_trusted_ca_file = Some(cert);
@@ -208,15 +191,9 @@ impl DesktopFixture {
 }
 
 fn persist_desktop_config(config: &Config) {
-    let mut persisted = serde_json::to_value(config).unwrap();
-    persisted["logging"].as_object_mut().unwrap().remove("file");
-    persisted["storage"]
-        .as_object_mut()
-        .unwrap()
-        .remove("connection_string");
     std::fs::write(
         config.source_path(),
-        serde_json::to_string_pretty(&persisted).unwrap(),
+        serde_json::to_string_pretty(&crate::tests::fixture_config_json(config)).unwrap(),
     )
     .unwrap();
 }

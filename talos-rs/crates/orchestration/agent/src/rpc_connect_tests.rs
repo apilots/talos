@@ -308,30 +308,22 @@ async fn registered_worker_preserves_admission_input_settlement_and_management()
     )))
     .await;
     let identity = talos_agent_api::AgentTurnRef::new("session-1", "outbound-input");
-    let mut execution = fixture
-        .client
-        .start(run_params(identity.clone(), "message-1"))
-        .await
-        .unwrap();
-    assert!(!provider.started.load(Ordering::Acquire));
-    execution.admission.permit.consume().await.unwrap();
-    provider.wait_started().await;
-    let input = fixture
-        .client
-        .submit_input(AgentInputParams {
-            command: None,
-            agent_id: TEST_AGENT_ID.into(),
-            identity: identity.clone(),
-            input: user_message(&identity, "message-2"),
-        })
-        .await
-        .unwrap();
-    assert!(!provider.input_received.load(Ordering::Acquire));
-    input.permit.consume().await.unwrap();
-    while execution.events.recv().await.is_some() {}
+    let (mut events, settlement) = start_live(
+        &fixture.client,
+        &provider,
+        run_params(identity.clone(), "message-1"),
+    )
+    .await;
+    deliver_input(
+        &fixture.client,
+        &provider,
+        input_params(&identity, "message-2"),
+    )
+    .await;
+    while events.recv().await.is_some() {}
     let history_cursor = super::rpc_tests::commit_received_settlement(
         &fixture.client,
-        execution.settlement.recv().await.unwrap(),
+        settlement.recv().await.unwrap(),
     )
     .await;
     let mut compact_context = context(talos_agent_api::AgentTurnRef::new(
@@ -421,15 +413,14 @@ async fn outbound_cancel_before_commit_and_disconnect_after_commit_release_execu
     drop(first);
     assert!(!provider.started.load(Ordering::Acquire));
     let identity = talos_agent_api::AgentTurnRef::new("session-2", "committed");
-    let run = fixture
-        .client
-        .start(run_params(identity.clone(), "message-2"))
-        .await
-        .unwrap();
-    run.admission.permit.consume().await.unwrap();
-    provider.wait_started().await;
+    let (_events, settlement) = start_live(
+        &fixture.client,
+        &provider,
+        run_params(identity.clone(), "message-2"),
+    )
+    .await;
     fixture.connection.close();
-    let error = run.settlement.recv().await.unwrap_err();
+    let error = settlement.recv().await.unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::ServiceUnavailable));
     // A network-disconnect scenario waits for the Worker carrier to observe EOF
     // before withdrawing the lease. Receipts buffered before EOF are still valid.
@@ -444,10 +435,7 @@ async fn outbound_cancel_before_commit_and_disconnect_after_commit_release_execu
     fixture.adapter.drain_disconnected().await.unwrap();
     let error = fixture
         .client
-        .interrupt(AgentInterruptParams {
-            agent_id: TEST_AGENT_ID.into(),
-            identity,
-        })
+        .interrupt(interrupt_params(identity))
         .await
         .unwrap_err();
     assert!(error.is_code(talos_error::ErrorCode::ServiceUnavailable));

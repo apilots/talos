@@ -115,6 +115,7 @@ impl Ingress {
                         auth: Some(auth),
                         params: Some(pb::Empty {}),
                         stream_heartbeat: false,
+                        capabilities: Vec::new(),
                     },
                 )),
             })
@@ -700,6 +701,7 @@ async fn websocket_oversized_frame_closes_publication() {
                 }),
                 params: Some(pb::Empty {}),
                 stream_heartbeat: true,
+                capabilities: Vec::new(),
             },
         )),
     };

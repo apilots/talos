@@ -381,6 +381,25 @@ impl ToolContext {
         self.memory_scope.as_ref()
     }
 
+    pub(crate) fn require_memory_reader_and_scope(
+        &self,
+        tool_name: &str,
+    ) -> talos_error::TalosResult<(Arc<dyn MemoryReader>, &MemoryScope)> {
+        let reader = self.memory_reader().ok_or_else(|| {
+            talos_error::TalosError::new(
+                talos_error::ErrorCode::ToolExecutionFailed,
+                format!("{tool_name} requires memory access"),
+            )
+        })?;
+        let scope = self.memory_scope().ok_or_else(|| {
+            talos_error::TalosError::new(
+                talos_error::ErrorCode::ToolExecutionFailed,
+                format!("{tool_name} requires a memory scope"),
+            )
+        })?;
+        Ok((reader, scope))
+    }
+
     pub fn project_root(&self) -> Option<PathBuf> {
         self.project_root.clone()
     }

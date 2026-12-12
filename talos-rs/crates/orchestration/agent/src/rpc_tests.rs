@@ -1,12 +1,11 @@
+use super::test_support::harness_fixture;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
 use agent_client::RemoteAgentClient;
 use agent_pb::agent_harness_rpc_server::AgentHarnessRpcServer;
-use agent_protocol::{
-    AgentHarness, AgentInputParams, AgentInterruptParams, LeaseValidity, NodeAuth, Registration,
-};
+use agent_protocol::{AgentHarness, AgentRunExecution, LeaseValidity, NodeAuth, Registration};
 use talos_agent_api::{AgentInterruptOutcome, AgentTurnRef};
 use talos_config::{Config, WorkspaceDefinition};
 use talos_error::ErrorCode;
@@ -15,7 +14,8 @@ use tokio_util::sync::CancellationToken;
 use tonic::transport::{Identity, Server, ServerTlsConfig};
 
 use super::test_support::{
-    context, run_params, session_params, user_message, FakeMode, FakeProvider, TEST_AGENT_ID,
+    context, deliver_input, input_params, interrupt_params, run_params, session_params, start_live,
+    FakeMode, FakeProvider, TEST_AGENT_ID,
 };
 use super::Harness;
 use crate::{AgentHarnessRpcAdapter, AgentRunSettlement};
@@ -129,39 +129,39 @@ pub(super) async fn commit_received_settlement(
     history_cursor
 }
 
+async fn assert_large_history(mut run: AgentRunExecution) {
+    run.admission.permit.consume().await.unwrap();
+    let mut completed = 0;
+    while let Some(event) = run.events.recv().await {
+        if matches!(
+            event.payload,
+            talos_agent_api::AgentEventPayload::MessageCompleted(_)
+        ) {
+            completed += 1;
+        }
+    }
+    assert_eq!(completed, 12);
+    assert!(matches!(
+        run.settlement.recv().await.unwrap(),
+        AgentRunSettlement::Finished { result: Ok(()), .. }
+    ));
+}
+
 #[tokio::test]
 async fn rpc_delivers_terminal_settlement_after_large_progress_history() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
-    let provider = FakeProvider::new(FakeMode::LargeHistory);
-    let harness = Arc::new(Harness::new(
-        TEST_AGENT_ID.into(),
-        provider,
-        journal.clone(),
-    ));
+    let (_journal_directory, harness) =
+        harness_fixture(FakeProvider::new(FakeMode::LargeHistory)).await;
+    let harness = Arc::new(harness);
     let (client, _, _, _, stop, server_task) = server(harness).await;
     tokio::time::timeout(Duration::from_secs(20), async {
-        let mut run = client
+        let run = client
             .start(run_params(
                 AgentTurnRef::new("session-1", "turn-1"),
                 "message-1",
             ))
             .await
             .unwrap();
-        run.admission.permit.consume().await.unwrap();
-        let mut completed = 0;
-        while let Some(event) = run.events.recv().await {
-            if matches!(
-                event.payload,
-                talos_agent_api::AgentEventPayload::MessageCompleted(_)
-            ) {
-                completed += 1;
-            }
-        }
-        assert_eq!(completed, 12);
-        assert!(matches!(
-            run.settlement.recv().await.unwrap(),
-            AgentRunSettlement::Finished { result: Ok(()), .. }
-        ));
+        assert_large_history(run).await;
     })
     .await
     .unwrap();
@@ -171,31 +171,27 @@ async fn rpc_delivers_terminal_settlement_after_large_progress_history() {
 
 #[tokio::test]
 async fn direct_and_tls_rpc_use_the_same_paused_harness_execution() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::Release);
-    let harness = Arc::new(
-        Harness::new(TEST_AGENT_ID.into(), provider.clone(), journal.clone()).with_services(
-            crate::AgentHarnessServices {
-                generate_title: Some(Arc::new(|params| {
-                    Box::pin(async move {
-                        assert_eq!(params.session, session_params());
-                        assert_eq!(params.identity, AgentTurnRef::new("session-1", "turn-1"));
-                        Ok(Some(agent_protocol::AgentSessionTitleResult {
-                            outcome: agent_protocol::AgentSessionTitleOutcome::Failed {
-                                error: talos_error::TalosError::new(
-                                    ErrorCode::ServiceUnavailable,
-                                    "Session title generation is unavailable on this Worker.",
-                                )
-                                .to_api_error(),
-                            },
-                            model_usage: None,
-                        }))
-                    })
-                })),
-                ..Default::default()
-            },
-        ),
-    );
+    let (_journal_directory, harness) = harness_fixture(provider.clone()).await;
+    let harness = Arc::new(harness.with_services(crate::AgentHarnessServices {
+        generate_title: Some(Arc::new(|params| {
+            Box::pin(async move {
+                assert_eq!(params.session, session_params());
+                assert_eq!(params.identity, AgentTurnRef::new("session-1", "turn-1"));
+                Ok(Some(agent_protocol::AgentSessionTitleResult {
+                    outcome: agent_protocol::AgentSessionTitleOutcome::Failed {
+                        error: talos_error::TalosError::new(
+                            ErrorCode::ServiceUnavailable,
+                            "Session title generation is unavailable on this Worker.",
+                        )
+                        .to_api_error(),
+                    },
+                    model_usage: None,
+                }))
+            })
+        })),
+        ..Default::default()
+    }));
     let identity = AgentTurnRef::new("session-1", "turn-1");
     let direct = harness
         .start(run_params(identity.clone(), "message-1"))
@@ -257,22 +253,17 @@ async fn direct_and_tls_rpc_use_the_same_paused_harness_execution() {
 
 #[tokio::test]
 async fn rpc_input_commit_and_new_client_interrupt_keep_cleanup_conservative() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::Input);
-    let harness = Arc::new(Harness::new(
-        TEST_AGENT_ID.into(),
-        provider.clone(),
-        journal.clone(),
-    ));
+    let (_journal_directory, harness) = harness_fixture(provider.clone()).await;
+    let harness = Arc::new(harness);
     let (client, _, pem, endpoint, stop, task) = server(harness).await;
     let identity = AgentTurnRef::new("session-1", "turn-input");
-    let mut run = client
-        .start(run_params(identity.clone(), "message-1"))
-        .await
-        .unwrap();
-    assert!(!provider.started.load(Ordering::Acquire));
-    run.admission.permit.consume().await.unwrap();
-    provider.wait_started().await;
+    let (mut events, settlement) = start_live(
+        &client,
+        &provider,
+        run_params(identity.clone(), "message-1"),
+    )
+    .await;
     let new_client = RemoteAgentClient::connect(
         &endpoint,
         agent_client::AgentTlsTrust::Certificate(pem),
@@ -285,29 +276,16 @@ async fn rpc_input_commit_and_new_client_interrupt_keep_cleanup_conservative() {
     .await
     .unwrap();
     let error = new_client
-        .interrupt(AgentInterruptParams {
-            agent_id: TEST_AGENT_ID.into(),
-            identity: identity.clone(),
-        })
+        .interrupt(interrupt_params(identity.clone()))
         .await
         .unwrap_err();
     assert!(error.is_code(ErrorCode::Conflict));
 
-    let admission = client
-        .submit_input(AgentInputParams {
-            command: None,
-            agent_id: TEST_AGENT_ID.into(),
-            identity: identity.clone(),
-            input: user_message(&identity, "message-2"),
-        })
-        .await
-        .unwrap();
-    assert!(!provider.input_received.load(Ordering::Acquire));
-    admission.permit.consume().await.unwrap();
+    deliver_input(&client, &provider, input_params(&identity, "message-2")).await;
     assert!(provider.input_received.load(Ordering::Acquire));
-    while run.events.recv().await.is_some() {}
+    while events.recv().await.is_some() {}
     assert!(matches!(
-        run.settlement.recv().await.unwrap(),
+        settlement.recv().await.unwrap(),
         AgentRunSettlement::Finished { .. }
     ));
     stop.cancel();
@@ -316,33 +294,23 @@ async fn rpc_input_commit_and_new_client_interrupt_keep_cleanup_conservative() {
 
 #[tokio::test]
 async fn tls_rpc_management_and_interrupt_preserve_harness_outcomes() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::Release);
-    let harness = Arc::new(Harness::new(
-        TEST_AGENT_ID.into(),
-        provider.clone(),
-        journal.clone(),
-    ));
+    let (_journal_directory, harness) = harness_fixture(provider.clone()).await;
+    let harness = Arc::new(harness);
     let (client, _, _, _, stop, task) = server(harness).await;
     let identity = AgentTurnRef::new("session-1", "turn-management");
-    let run = client
-        .start(run_params(identity.clone(), "message-1"))
-        .await
-        .unwrap();
-    run.admission.permit.consume().await.unwrap();
-    provider.wait_started().await;
+    let (_events, settlement) = start_live(
+        &client,
+        &provider,
+        run_params(identity.clone(), "message-1"),
+    )
+    .await;
     assert_eq!(
-        client
-            .interrupt(AgentInterruptParams {
-                agent_id: TEST_AGENT_ID.into(),
-                identity,
-            })
-            .await
-            .unwrap(),
+        client.interrupt(interrupt_params(identity)).await.unwrap(),
         AgentInterruptOutcome::Cancelled
     );
     let history_cursor =
-        commit_received_settlement(&client, run.settlement.recv().await.unwrap()).await;
+        commit_received_settlement(&client, settlement.recv().await.unwrap()).await;
     let mut compact_context = context(AgentTurnRef::new("session-1", "compact-1"));
     compact_context.history_cursor = Some(history_cursor);
     let compact = client.compact_session(compact_context).await.unwrap();
@@ -385,23 +353,15 @@ async fn tls_rpc_management_and_interrupt_preserve_harness_outcomes() {
 
 #[tokio::test]
 async fn revoked_lease_stops_a_live_rpc_without_reporting_completion() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::Release);
-    let harness = Arc::new(Harness::new(
-        TEST_AGENT_ID.into(),
-        provider.clone(),
-        journal.clone(),
-    ));
+    let (_journal_directory, harness) = harness_fixture(provider.clone()).await;
+    let harness = Arc::new(harness);
     let (client, adapter, _, _, stop, task) = server(harness).await;
     let identity = AgentTurnRef::new("session-1", "turn-revoked");
-    let run = client
-        .start(run_params(identity, "message-1"))
-        .await
-        .unwrap();
-    run.admission.permit.consume().await.unwrap();
-    provider.wait_started().await;
+    let (_events, settlement) =
+        start_live(&client, &provider, run_params(identity, "message-1")).await;
     adapter.clear_registration();
-    let error = run.settlement.recv().await.unwrap_err();
+    let error = settlement.recv().await.unwrap_err();
     assert!(error.is_code(ErrorCode::ServiceUnavailable));
     stop.cancel();
     task.await.unwrap();
@@ -409,13 +369,9 @@ async fn revoked_lease_stops_a_live_rpc_without_reporting_completion() {
 
 #[tokio::test]
 async fn local_host_execution_survives_cloud_lease_revocation_and_reconnect_drain() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::Release);
-    let harness = Arc::new(Harness::new(
-        TEST_AGENT_ID.into(),
-        provider.clone(),
-        journal.clone(),
-    ));
+    let (_journal_directory, harness) = harness_fixture(provider.clone()).await;
+    let harness = Arc::new(harness);
     let (_, adapter, pem, endpoint, stop, task) = server(harness).await;
     let local_auth = NodeAuth {
         node_id: "node-1".into(),
@@ -471,15 +427,12 @@ async fn local_host_execution_survives_cloud_lease_revocation_and_reconnect_drai
     )
     .await
     .unwrap();
-    let run = local
-        .start(run_params(
-            AgentTurnRef::new("session-1", "local-turn"),
-            "message-1",
-        ))
-        .await
-        .unwrap();
-    run.admission.permit.consume().await.unwrap();
-    provider.wait_started().await;
+    let (_events, settlement) = start_live(
+        &local,
+        &provider,
+        run_params(AgentTurnRef::new("session-1", "local-turn"), "message-1"),
+    )
+    .await;
     adapter.clear_registration();
     adapter.drain_disconnected().await.unwrap();
     let error = match remote
@@ -494,7 +447,7 @@ async fn local_host_execution_survives_cloud_lease_revocation_and_reconnect_drai
     };
     assert!(error.is_code(ErrorCode::Unauthenticated));
     provider.release.notify_waiters();
-    let AgentRunSettlement::Finished { result, .. } = run.settlement.recv().await.unwrap() else {
+    let AgentRunSettlement::Finished { result, .. } = settlement.recv().await.unwrap() else {
         panic!("local Turn did not finish");
     };
     assert!(result.is_ok());
@@ -516,22 +469,14 @@ async fn local_host_execution_survives_cloud_lease_revocation_and_reconnect_drai
 
 #[tokio::test]
 async fn progress_crosses_tls_and_lease_renewal_preserves_the_live_turn() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::ProgressThenRelease);
-    let harness = Arc::new(Harness::new(
-        TEST_AGENT_ID.into(),
-        provider.clone(),
-        journal.clone(),
-    ));
+    let (_journal_directory, harness) = harness_fixture(provider.clone()).await;
+    let harness = Arc::new(harness);
     let (client, adapter, _, _, stop, task) = server(harness).await;
     let identity = AgentTurnRef::new("session-1", "turn-progress");
-    let mut run = client
-        .start(run_params(identity, "message-1"))
-        .await
-        .unwrap();
-    run.admission.permit.consume().await.unwrap();
-    provider.wait_started().await;
-    let progress = tokio::time::timeout(Duration::from_secs(2), run.events.recv())
+    let (mut events, settlement) =
+        start_live(&client, &provider, run_params(identity, "message-1")).await;
+    let progress = tokio::time::timeout(Duration::from_secs(2), events.recv())
         .await
         .unwrap();
     let mut last_sequence = progress.expect("live progress").sequence;
@@ -549,11 +494,11 @@ async fn progress_crosses_tls_and_lease_renewal_preserves_the_live_turn() {
         )
         .unwrap();
     provider.release.notify_waiters();
-    while let Some(event) = run.events.recv().await {
+    while let Some(event) = events.recv().await {
         assert_eq!(event.sequence, last_sequence + 1);
         last_sequence = event.sequence;
     }
-    let AgentRunSettlement::Finished { event, result, .. } = run.settlement.recv().await.unwrap()
+    let AgentRunSettlement::Finished { event, result, .. } = settlement.recv().await.unwrap()
     else {
         panic!("expected a finished Turn");
     };
@@ -565,13 +510,9 @@ async fn progress_crosses_tls_and_lease_renewal_preserves_the_live_turn() {
 
 #[tokio::test]
 async fn rpc_rejects_wrong_lease_and_dropped_admission_has_no_provider_effect() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::Release);
-    let harness = Arc::new(Harness::new(
-        TEST_AGENT_ID.into(),
-        provider.clone(),
-        journal.clone(),
-    ));
+    let (_journal_directory, harness) = harness_fixture(provider.clone()).await;
+    let harness = Arc::new(harness);
     let (client, _, pem, endpoint, stop, task) = server(harness).await;
     let untrusted = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()])
         .unwrap()
@@ -724,33 +665,24 @@ async fn rpc_rejects_wrong_lease_and_dropped_admission_has_no_provider_effect() 
 
 #[tokio::test]
 async fn rpc_input_admission_survives_provider_delivery_rejection() {
-    let (_journal_directory, journal) = crate::harness::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::RejectInput);
-    let harness = Arc::new(Harness::new(
-        TEST_AGENT_ID.into(),
-        provider.clone(),
-        journal.clone(),
-    ));
+    let (_journal_directory, harness) = harness_fixture(provider.clone()).await;
+    let harness = Arc::new(harness);
     let (client, _, _, _, stop, task) = server(harness).await;
     let identity = AgentTurnRef::new("session-1", "turn-reject-input");
-    let run = client
-        .start(run_params(identity.clone(), "message-1"))
-        .await
-        .unwrap();
-    run.admission.permit.consume().await.unwrap();
-    provider.wait_started().await;
+    let (_events, settlement) = start_live(
+        &client,
+        &provider,
+        run_params(identity.clone(), "message-1"),
+    )
+    .await;
     let input = client
-        .submit_input(AgentInputParams {
-            command: None,
-            agent_id: TEST_AGENT_ID.into(),
-            identity: identity.clone(),
-            input: user_message(&identity, "message-2"),
-        })
+        .submit_input(input_params(&identity, "message-2"))
         .await
         .unwrap();
     input.permit.consume().await.unwrap();
     assert!(matches!(
-        run.settlement.recv().await.unwrap(),
+        settlement.recv().await.unwrap(),
         AgentRunSettlement::Finished { result: Err(_), .. }
     ));
     stop.cancel();
@@ -873,31 +805,12 @@ async fn library_admission_preserves_the_gate_and_large_history_without_rpc() {
     let (_home, provider, adapter, client) = library_client(FakeMode::LargeHistory).await;
     let identity = AgentTurnRef::new("session-1", "large-local");
     let params = run_params(identity.clone(), "large-input");
-    let mut execution = client.start(params).await.unwrap();
+    let execution = client.start(params).await.unwrap();
     assert!(!provider.started.load(Ordering::Acquire));
     assert!(
         matches!(client.start(run_params(identity, "overlap")).await, Err(error) if error.is_code(ErrorCode::ActiveTurnRunning))
     );
-    execution.admission.permit.consume().await.unwrap();
-    let mut completed = 0;
-    while let Some(event) = execution.events.recv().await {
-        if matches!(
-            event.payload,
-            talos_agent_api::AgentEventPayload::MessageCompleted(_)
-        ) {
-            completed += 1;
-        }
-    }
-    assert_eq!(completed, 12);
-    let AgentRunSettlement::Finished {
-        event: _,
-        result: Ok(()),
-        ..
-    } = execution.settlement.recv().await.unwrap()
-    else {
-        panic!("expected completion");
-    };
-
+    assert_large_history(execution).await;
     client.shutdown(Duration::from_secs(2)).await.unwrap();
     assert!(provider.shutdown_called.load(Ordering::Acquire));
     adapter.clear_local_auth();
@@ -911,26 +824,21 @@ async fn library_admission_preserves_the_gate_and_large_history_without_rpc() {
 async fn library_live_input_stays_paused_until_its_permit_is_consumed() {
     let (_home, provider, _adapter, client) = library_client(FakeMode::Input).await;
     let identity = AgentTurnRef::new("session-1", "local-input");
-    let mut execution = client
-        .start(run_params(identity.clone(), "first"))
-        .await
-        .unwrap();
-    execution.admission.permit.consume().await.unwrap();
-    provider.wait_started().await;
-    let input = client
-        .submit_input(AgentInputParams {
-            command: None,
-            agent_id: TEST_AGENT_ID.into(),
-            identity: identity.clone(),
-            input: user_message(&identity, "second"),
-        })
-        .await
-        .unwrap();
-    assert!(!provider.input_received.load(Ordering::Acquire));
-    input.permit.consume().await.unwrap();
-    while execution.events.recv().await.is_some() {}
+    let (mut events, settlement) = start_live(
+        client.as_ref(),
+        &provider,
+        run_params(identity.clone(), "first"),
+    )
+    .await;
+    deliver_input(
+        client.as_ref(),
+        &provider,
+        input_params(&identity, "second"),
+    )
+    .await;
+    while events.recv().await.is_some() {}
     assert!(matches!(
-        execution.settlement.recv().await.unwrap(),
+        settlement.recv().await.unwrap(),
         AgentRunSettlement::Finished { result: Ok(()), .. }
     ));
     assert!(provider.input_received.load(Ordering::Acquire));
@@ -942,12 +850,12 @@ async fn rpc_interrupt_coordinator_gate_remains_a_preflight_status() {
     use agent_pb::agent_harness_rpc_server::AgentHarnessRpc;
     let (_home, provider, adapter, client) = library_client(FakeMode::Release).await;
     let identity = AgentTurnRef::new("session-1", "turn-preflight");
-    let mut run = client
-        .start(run_params(identity.clone(), "message-1"))
-        .await
-        .unwrap();
-    run.admission.permit.consume().await.unwrap();
-    provider.wait_started().await;
+    let (mut events, _settlement) = start_live(
+        client.as_ref(),
+        &provider,
+        run_params(identity.clone(), "message-1"),
+    )
+    .await;
     let result = AgentHarnessRpc::interrupt(
         &adapter,
         tonic::Request::new(agent_pb::InterruptRequest {
@@ -956,10 +864,7 @@ async fn rpc_interrupt_coordinator_gate_remains_a_preflight_status() {
                 token: "private-process-credential".into(),
             }),
             params: Some(agent_protocol::harness_pb::encode_interrupt_params(
-                AgentInterruptParams {
-                    agent_id: TEST_AGENT_ID.into(),
-                    identity,
-                },
+                interrupt_params(identity),
             )),
             caller: Some(agent_pb::CoordinatorCallContext {
                 coordinator_id: uuid::Uuid::new_v4().to_string(),
@@ -969,7 +874,7 @@ async fn rpc_interrupt_coordinator_gate_remains_a_preflight_status() {
     )
     .await;
     adapter.clear_local_auth();
-    while run.events.recv().await.is_some() {}
+    while events.recv().await.is_some() {}
     let status = result.expect_err("coordinator gate must reject before returning an RPC payload");
     assert!(agent_protocol::error_pb::decode_status(status).is_code(ErrorCode::Conflict));
 }
@@ -985,13 +890,8 @@ fn library_input_request(
         }),
         params: Some(agent_pb::SubmitInputParams {
             body: Some(agent_pb::submit_input_params::Body::Input(Box::new(
-                agent_protocol::harness_pb::encode_input_params(AgentInputParams {
-                    command: None,
-                    agent_id: TEST_AGENT_ID.into(),
-                    input: user_message(&identity, "input-1"),
-                    identity,
-                })
-                .unwrap(),
+                agent_protocol::harness_pb::encode_input_params(input_params(&identity, "input-1"))
+                    .unwrap(),
             ))),
         }),
         caller: Some(agent_pb::CoordinatorCallContext {
@@ -1027,12 +927,12 @@ async fn rpc_input_harness_rejection_remains_a_failure_payload() {
     use tokio_stream::StreamExt;
     let (_home, provider, adapter, client) = library_client(FakeMode::Release).await;
     let identity = AgentTurnRef::new("session-1", "turn-input-failure");
-    let mut run = client
-        .start(run_params(identity.clone(), "message-1"))
-        .await
-        .unwrap();
-    run.admission.permit.consume().await.unwrap();
-    provider.wait_started().await;
+    let (mut events, settlement) = start_live(
+        client.as_ref(),
+        &provider,
+        run_params(identity.clone(), "message-1"),
+    )
+    .await;
     let peer = client
         .read_session_execution_state(session_params())
         .await
@@ -1067,16 +967,10 @@ async fn rpc_input_harness_rejection_remains_a_failure_payload() {
     assert!(agent_protocol::error_pb::decode_failure(failure)
         .unwrap()
         .is_code(ErrorCode::InvalidRequest));
-    client
-        .interrupt(AgentInterruptParams {
-            agent_id: TEST_AGENT_ID.into(),
-            identity,
-        })
-        .await
-        .unwrap();
-    while run.events.recv().await.is_some() {}
+    client.interrupt(interrupt_params(identity)).await.unwrap();
+    while events.recv().await.is_some() {}
     assert!(matches!(
-        run.settlement.recv().await.unwrap(),
+        settlement.recv().await.unwrap(),
         AgentRunSettlement::Finished { .. }
     ));
 }
@@ -1102,15 +996,12 @@ async fn rpc_shutdown_keeps_lookup_status_distinct_from_operation_failure() {
         .expect_err("Harness lookup is RPC preflight");
     assert!(agent_protocol::error_pb::decode_status(missing).is_code(ErrorCode::ResourceNotFound));
 
-    let mut run = client
-        .start(run_params(
-            AgentTurnRef::new("session-1", "turn-shutdown"),
-            "message-1",
-        ))
-        .await
-        .unwrap();
-    run.admission.permit.consume().await.unwrap();
-    provider.wait_started().await;
+    let (mut events, settlement) = start_live(
+        client.as_ref(),
+        &provider,
+        run_params(AgentTurnRef::new("session-1", "turn-shutdown"), "message-1"),
+    )
+    .await;
     // A real active operation and zero deadline deterministically fail inside Harness.
     let response = AgentHarnessRpc::shutdown(&adapter, request(TEST_AGENT_ID, 0))
         .await
@@ -1133,9 +1024,9 @@ async fn rpc_shutdown_keeps_lookup_status_distinct_from_operation_failure() {
         Some(agent_pb::empty_response::Result::Completed(_))
     ));
     assert!(provider.shutdown_called.load(Ordering::Acquire));
-    while run.events.recv().await.is_some() {}
+    while events.recv().await.is_some() {}
     assert!(matches!(
-        run.settlement.recv().await.unwrap(),
+        settlement.recv().await.unwrap(),
         AgentRunSettlement::Finished { .. }
     ));
     let removed = AgentHarnessRpc::shutdown(&adapter, request(TEST_AGENT_ID, 50))

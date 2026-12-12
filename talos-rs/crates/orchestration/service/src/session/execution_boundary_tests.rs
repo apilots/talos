@@ -42,7 +42,11 @@ async fn fixture() -> (
     config.apply_derived_paths();
     let service = super::super::SessionService::new(
         store,
-        Arc::new(MockProjectStore::new()),
+        Arc::new(
+            talos_store::project::StorageProjectStore::in_memory()
+                .await
+                .unwrap(),
+        ),
         config.clone(),
         crate::test_support::with_worker_environment(
             coordinator.clone(),
@@ -60,7 +64,7 @@ async fn fixture() -> (
     (service, record, coordinator, home)
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn idle_worker_allows_manager_transfer_without_shared_confirmation() {
     let (service, record, coordinator, _home) = fixture().await;
     assert!(!coordinator.state.lock().unwrap().handoff_ready);
@@ -130,8 +134,7 @@ async fn stale_product_projection_cannot_override_an_idle_worker() {
     );
 }
 
-#[async_trait]
-impl AgentCoordinator for BoundaryCoordinator {
+crate::test_support::impl_noop_agent_coordinator!(BoundaryCoordinator {
     async fn read_session_execution_state(
         &self,
         _: AgentSessionContext,
@@ -143,22 +146,8 @@ impl AgentCoordinator for BoundaryCoordinator {
         Ok("default".to_string())
     }
 
-    async fn select_execution_node(
-        &self,
-        _agent_id: &str,
-        _user_id: &str,
-        preferred_node_id: Option<&str>,
-    ) -> TalosResult<String> {
-        Ok(preferred_node_id.unwrap_or("embedded").to_string())
-    }
 
-    async fn start(&self, _params: AgentRunParams) -> TalosResult<AgentRunExecution> {
-        unreachable!("Agent execution is outside this test scenario")
-    }
 
-    async fn submit_input(&self, _params: AgentInputParams) -> TalosResult<AgentAdmission> {
-        unreachable!("Agent input is outside this test scenario")
-    }
 
     async fn interrupt(&self, _params: AgentInterruptParams) -> TalosResult<AgentInterruptOutcome> {
         Ok(AgentInterruptOutcome::Cancelled)
@@ -168,19 +157,5 @@ impl AgentCoordinator for BoundaryCoordinator {
         unreachable!("Agent compaction is outside this test scenario")
     }
 
-    async fn clear_session(
-        &self,
-        _params: AgentSessionContext,
-        _expected_history_cursor: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        Ok(())
-    }
 
-    async fn close_session(
-        &self,
-        _params: AgentSessionContext,
-        _expected_history_cursor: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        Ok(())
-    }
-}
+});

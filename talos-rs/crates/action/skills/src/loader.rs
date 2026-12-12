@@ -5,6 +5,7 @@ use crate::state::{plugin_skill_state_key, SkillState};
 use serde::Deserialize;
 use std::fs;
 use std::path::{Path, PathBuf};
+use talos_types::SkillMetadataExt;
 
 #[derive(Debug, Deserialize)]
 struct SkillFrontmatter {

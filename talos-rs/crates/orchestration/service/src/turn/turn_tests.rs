@@ -21,10 +21,10 @@ use talos_agent_api::{
 use talos_coordinator::{AgentCoordinator, AgentSelectionParams};
 use talos_storage::SqliteStorage;
 use talos_store::profile::{DatabaseProfileStore, ProfileStore};
-use talos_store::project::MockProjectStore;
+use talos_store::project::StorageProjectStore;
 use talos_store::session::{
     AgentExecutionStore, CommandReservation, DatabaseSessionStore, IdempotentCommand,
-    SessionRecord, SessionStore, SessionTreeIdentity,
+    SessionRecord, SessionStore,
 };
 use talos_types::talos::{SessionSourceProvider, SessionSourceType, StopReason};
 use talos_types::{
@@ -152,27 +152,9 @@ use recording_provider::RecordingProvider;
 
 struct RecordingAgentCoordinator;
 
-#[async_trait]
-impl AgentCoordinator for RecordingAgentCoordinator {
+crate::test_support::impl_noop_agent_coordinator!(RecordingAgentCoordinator {
     async fn resolve_agent(&self, _params: AgentSelectionParams) -> TalosResult<String> {
         Ok("default".to_string())
-    }
-
-    async fn select_execution_node(
-        &self,
-        _agent_id: &str,
-        _user_id: &str,
-        preferred_node_id: Option<&str>,
-    ) -> TalosResult<String> {
-        Ok(preferred_node_id.unwrap_or("embedded").to_string())
-    }
-
-    async fn start(&self, _params: AgentRunParams) -> TalosResult<AgentRunExecution> {
-        unreachable!("execution is delegated by the scenario Coordinator")
-    }
-
-    async fn submit_input(&self, _params: AgentInputParams) -> TalosResult<AgentAdmission> {
-        unreachable!("input is delegated by the scenario Coordinator")
     }
 
     async fn interrupt(&self, _: AgentInterruptParams) -> TalosResult<AgentInterruptOutcome> {
@@ -183,22 +165,7 @@ impl AgentCoordinator for RecordingAgentCoordinator {
         unreachable!("not used in turn service tests")
     }
 
-    async fn clear_session(
-        &self,
-        _params: AgentSessionContext,
-        _expected_history_cursor: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        Ok(())
-    }
-
-    async fn close_session(
-        &self,
-        _params: AgentSessionContext,
-        _expected_history_cursor: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        Ok(())
-    }
-}
+});
 
 async fn test_service(
     agent_execution: Arc<RecordingAgentExecution>,
@@ -236,13 +203,13 @@ async fn test_service_with_storage(
 ) {
     run_test_migrations(storage.pool()).await;
     let profile_store: Arc<dyn ProfileStore> = Arc::new(DatabaseProfileStore::new(&storage));
-    let store = Arc::new(DatabaseSessionStore::new(storage).await.unwrap());
+    let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
     let event_service = Arc::new(TimelineEventService::new(store.clone()));
     let config = test_config();
     let sessions = Arc::new(
         crate::test_support::session_service(
             store.clone(),
-            Arc::new(MockProjectStore::new()),
+            Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap()),
             config.clone(),
         )
         .await,
@@ -403,49 +370,24 @@ fn test_config() -> TalosConfig {
     let mut config = TalosConfig::default();
     config.llm.model = "test-model".to_string();
     config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
-        reasoning_replay: Default::default(),
-        reasoning_efforts: None,
-        request_parameters: Default::default(),
-        id: "test-model".to_string(),
         name: "Test model".to_string(),
         context_window: 32_768,
-        reasoning: false,
-        reasoning_effort: Default::default(),
-        speed: Default::default(),
-        input: Vec::new(),
-        cost: Default::default(),
+        ..talos_config::ProviderModelConfig::new("test-model".to_string())
     }];
     config
 }
 
 fn test_session() -> SessionRecord {
     SessionRecord {
-        session_kind: talos_types::SessionKind::Standard,
-        id: "s1".to_string(),
-        agent_id: "default".to_string(),
-        execution_node_id: "embedded".to_string(),
-        tree_identity: SessionTreeIdentity::Primary,
-        workspace_id: "default".to_string(),
-        title: "Untitled Session".to_string(),
-        user_id: "user-1".to_string(),
         source_type: SessionSourceType::Http,
         source_provider: SessionSourceProvider::Http,
-        channel_id: None,
-        thread_id: None,
-        environment: None,
         created_at: 0,
         last_activity: 0,
-        message_count: 0,
-        latest_turn_seq: 0,
-        memory_processed_until_event_seq: 0,
-        usage: Default::default(),
         conf: SessionConf {
             model_selection: Some(test_model_selection()),
             ..SessionConf::default()
         },
-        project_id: None,
-        current_directory: None,
-        pinned: false,
+        ..crate::test_support::test_session_record("s1")
     }
 }
 
@@ -605,7 +547,7 @@ async fn delivery_drain_joins_inflight_provider_through_business_completion() {
     assert_eq!(
         history
             .iter()
-            .filter(|event| event.payload.is_terminal())
+            .filter(|record| record.event.payload.is_terminal())
             .count(),
         1
     );

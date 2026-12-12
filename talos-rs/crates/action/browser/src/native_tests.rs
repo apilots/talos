@@ -111,13 +111,7 @@ async fn element(runtime: &Arc<BrowserRuntime>, turn: &str) -> String {
 
 #[tokio::test]
 async fn switching_browser_backends_resets_target_before_first_navigation() {
-    let home = tempfile::tempdir().unwrap();
-    let runtime = BrowserRuntime::new(
-        home.path().into(),
-        BrowserHostKind::Desktop,
-        Arc::new(|| Ok(true)),
-    )
-    .unwrap();
+    let (_home, runtime) = crate::tests::runtime_fixture(BrowserHostKind::Desktop);
     let host = Arc::new(Host::default());
     runtime
         .set_backend(NativeBrowser::new(host.clone()))
@@ -175,13 +169,7 @@ async fn switching_browser_backends_resets_target_before_first_navigation() {
 
 #[tokio::test]
 async fn same_backend_retains_target_across_turns_but_expires_element_references() {
-    let home = tempfile::tempdir().unwrap();
-    let runtime = BrowserRuntime::new(
-        home.path().into(),
-        BrowserHostKind::Desktop,
-        Arc::new(|| Ok(true)),
-    )
-    .unwrap();
+    let (_home, runtime) = crate::tests::runtime_fixture(BrowserHostKind::Desktop);
     let host = Arc::new(Host::default());
     runtime
         .set_backend(NativeBrowser::new(host.clone()))
@@ -216,13 +204,7 @@ async fn same_backend_retains_target_across_turns_but_expires_element_references
 
 #[tokio::test]
 async fn enabling_after_shutdown_drops_the_closed_target_before_navigation() {
-    let home = tempfile::tempdir().unwrap();
-    let runtime = BrowserRuntime::new(
-        home.path().into(),
-        BrowserHostKind::Desktop,
-        Arc::new(|| Ok(true)),
-    )
-    .unwrap();
+    let (_home, runtime) = crate::tests::runtime_fixture(BrowserHostKind::Desktop);
     let host = Arc::new(Host::default());
     runtime
         .set_backend(NativeBrowser::new(host.clone()))

@@ -3,7 +3,7 @@
 The Agent owns the streaming tool loop. Non-streaming transport/tool coverage belongs
 in ProtocolProvider's Rust tests; this fixture never invents a completion API.
 """
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 import json
 from pathlib import Path
 import re
@@ -11,6 +11,8 @@ import sys
 import threading
 import time
 import urllib.request
+
+from e2e_net import JsonFixtureHandler
 
 MODEL = "opaque-7f82"
 KEY = "controlled-loopback-key"
@@ -146,6 +148,11 @@ def check_request(body, headers, provider, mode):
     return call, result is not None
 
 
+def encode_chat_sse(chunks):
+    frames = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks)
+    return (frames + "data: [DONE]\n\n").encode()
+
+
 def chat_chunks(call, mode, done, *, command=None):
     delta = {"role": "assistant"}
     if done:
@@ -223,10 +230,7 @@ def serve(directory):
     directory = Path(directory)
     lock = threading.Lock()
     rounds = {}
-    class Fixture(BaseHTTPRequestHandler):
-        def log_message(self, *_):
-            pass
-
+    class Fixture(JsonFixtureHandler):
         def do_POST(self):
             try:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -297,12 +301,7 @@ def serve(directory):
                 self.reply({"error": {"type": "fixture_assertion", "message": "controlled upstream assertion failed"}}, 400)
 
         def reply(self, value, status=200):
-            encoded = json.dumps(value).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(encoded)))
-            self.end_headers()
-            self.wfile.write(encoded)
+            self.send_json(status, value)
     server = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
     (directory / "port").write_text(str(server.server_port))
     server.serve_forever()

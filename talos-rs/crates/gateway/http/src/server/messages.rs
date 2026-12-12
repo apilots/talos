@@ -3,15 +3,12 @@ use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::{Json, Response};
-use talos_agent_api::{
-    InterruptTurnRequest, InterruptTurnResponse, SubmitTurnInputRequest, SubmitTurnInputResponse,
-};
+use axum::response::Response;
 use talos_auth::RequestIdentity;
-use talos_types::{RetryTurnRequest, StartTurnRequest};
+use talos_types::StartTurnRequest;
 
 use super::access::shared_actor;
-use super::errors::{api_success, api_success_with_status, ApiError, JsonResponse};
+use super::errors::{api_success_with_status, ApiError};
 use super::state::HttpApiState;
 
 pub(super) async fn start_turn_handler(
@@ -34,31 +31,10 @@ pub(super) async fn start_turn_handler(
     Ok(api_success_with_status(StatusCode::ACCEPTED, ack))
 }
 
-pub(super) async fn retry_turn_handler(
-    State(state): State<Arc<HttpApiState>>,
-    actor: axum::extract::Extension<RequestIdentity>,
-    _headers: HeaderMap,
-    Json(request): Json<RetryTurnRequest>,
-) -> Result<Response, ApiError> {
-    let ack = state
-        .gateway
-        .retry_turn(&shared_actor(&actor.0), request)
-        .await
-        .map_err(ApiError::from_talos_error)?;
-    Ok(api_success_with_status(StatusCode::ACCEPTED, ack))
-}
-
-pub(super) async fn interrupt_turn_handler(
-    State(state): State<Arc<HttpApiState>>,
-    actor: axum::extract::Extension<RequestIdentity>,
-    Json(request): Json<InterruptTurnRequest>,
-) -> Result<JsonResponse<InterruptTurnResponse>, ApiError> {
-    state
-        .gateway
-        .interrupt_turn(&shared_actor(&actor.0), request)
-        .await
-        .map(api_success)
-        .map_err(ApiError::from_talos_error)
+gateway_http_handlers! {
+    json_status pub(super) retry_turn_handler => retry_turn [StatusCode::ACCEPTED];
+    json pub(super) interrupt_turn_handler => interrupt_turn;
+    json pub(super) submit_turn_input_handler => submit_turn_input;
 }
 
 fn start_turn_idempotency_key(
@@ -77,17 +53,4 @@ fn start_turn_idempotency_key(
         }
     }
     Ok(header_key.or(client_request_id))
-}
-
-pub(super) async fn submit_turn_input_handler(
-    State(state): State<Arc<HttpApiState>>,
-    actor: axum::extract::Extension<RequestIdentity>,
-    Json(request): Json<SubmitTurnInputRequest>,
-) -> Result<JsonResponse<SubmitTurnInputResponse>, ApiError> {
-    state
-        .gateway
-        .submit_turn_input(&shared_actor(&actor.0), request)
-        .await
-        .map(api_success)
-        .map_err(ApiError::from_talos_error)
 }

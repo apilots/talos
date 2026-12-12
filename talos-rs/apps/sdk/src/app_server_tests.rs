@@ -6,6 +6,7 @@ use talos_agent_api::{
     AgentEvent, AgentEventPayload, AgentTurnRef, AgentTurnStarted, TimelineEvent,
 };
 use talos_app_protocol::jsonrpc::{JsonRpcRequest, RequestId};
+use talos_types::ModelListRequest;
 
 #[test]
 fn skips_cached_actor_credentials_for_local_session_methods() {

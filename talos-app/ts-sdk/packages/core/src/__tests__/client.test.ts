@@ -1,12 +1,12 @@
+import { createHttpClient } from "./http-client.fixture";
 import { describe, expect, it, vi } from "vitest";
 
-import { TalosClient } from "../client";
-import type { HttpAdapter, StreamAdapter } from "../adapters";
+import type { HttpAdapter } from "../adapters";
 
 describe("TalosClient", () => {
   it("preserves history sort and cursor in the HTTP request", async () => {
     const request = vi.fn().mockResolvedValue({ data: [], nextCursor: null, lastStableEventId: null });
-    const client = new TalosClient({ request } as HttpAdapter, noopStreamAdapter(), "http://localhost:8080");
+    const client = createHttpClient(request);
     await client.sessions.history({ sessionId: "session-1", cursor: "history_desc_100_50", limit: 20, sort: "desc" });
     expect(request).toHaveBeenCalledExactlyOnceWith("http://localhost:8080/v1/sessions/session-1/history?cursor=history_desc_100_50&limit=20&sort=desc");
   });
@@ -14,7 +14,7 @@ describe("TalosClient", () => {
   it("lists the account Computer directory with unchanged filters and optional cancellation", async () => {
     const directory = { data: [{ nodeId: "worker-1" }], nextCursor: null, total: 1 };
     const request = vi.fn().mockResolvedValue(directory);
-    const client = new TalosClient({ request: request as HttpAdapter["request"] }, noopStreamAdapter(), "http://localhost:8080/");
+    const client = createHttpClient(request, "http://localhost:8080/");
     const controller = new AbortController();
 
     expect(await client.computers.list()).toEqual(directory);
@@ -31,7 +31,7 @@ describe("TalosClient", () => {
     const request = vi.fn<HttpAdapter["request"]>().mockImplementation((_url, options) => new Promise((_resolve, reject) => {
       options!.signal!.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError")), { once: true });
     }));
-    const client = new TalosClient({ request: request as HttpAdapter["request"] }, noopStreamAdapter(), "http://localhost:8080");
+    const client = createHttpClient(request);
     const controller = new AbortController();
     const pending = client.computers.list({}, controller.signal);
     const aborted = expect(pending).rejects.toMatchObject({ name: "AbortError" });
@@ -43,7 +43,7 @@ describe("TalosClient", () => {
 
   it("reads and writes llm config through the user config route", async () => {
     const request = vi.fn().mockResolvedValue({ provider: "anthropic", model: "claude-sonnet-4" });
-    const client = new TalosClient({ request: request as HttpAdapter["request"] }, noopStreamAdapter(), "http://localhost:8080/");
+    const client = createHttpClient(request, "http://localhost:8080/");
     const config = { provider: "anthropic", model: "claude-sonnet-4" } as never;
 
     await client.llm.get();
@@ -64,9 +64,7 @@ describe("TalosClient", () => {
       turnId: "turn-2",
       status: "accepted",
     });
-    const http: HttpAdapter = { request };
-    const streamAdapter = noopStreamAdapter();
-    const client = new TalosClient(http, streamAdapter, "http://localhost:8080");
+    const client = createHttpClient(request);
 
     await client.turns.retry({
       sessionId: "session-1",
@@ -91,9 +89,7 @@ describe("TalosClient", () => {
 
   it("uses the dedicated close route for session shutdown", async () => {
     const request = vi.fn().mockResolvedValue({ success: true });
-    const http: HttpAdapter = { request };
-    const streamAdapter = noopStreamAdapter();
-    const client = new TalosClient(http, streamAdapter, "http://localhost:8080");
+    const client = createHttpClient(request);
 
     await client.sessions.close({ sessionId: "session-1" });
 
@@ -113,8 +109,7 @@ describe("TalosClient", () => {
         updatedAt: 123,
       },
     });
-    const http: HttpAdapter = { request };
-    const client = new TalosClient(http, noopStreamAdapter(), "http://localhost:8080");
+    const client = createHttpClient(request);
 
     const activeTurn = await client.sessions.activeTurn({ sessionId: "session-1" });
 
@@ -138,11 +133,7 @@ describe("TalosClient", () => {
       },
       activeTurn: null,
     });
-    const http: HttpAdapter = { request };
-    const streamAdapter: StreamAdapter = {
-      stream: vi.fn().mockResolvedValue(undefined),
-    };
-    const client = new TalosClient(http, streamAdapter, "http://localhost:8080");
+    const client = createHttpClient(request);
 
     const response = await client.sessions.recoverTimeline({
       sessionId: "session-1",
@@ -167,11 +158,7 @@ describe("TalosClient", () => {
         session_count: 0,
       },
     });
-    const http: HttpAdapter = { request };
-    const streamAdapter: StreamAdapter = {
-      stream: vi.fn().mockResolvedValue(undefined),
-    };
-    const client = new TalosClient(http, streamAdapter, "http://localhost:8080");
+    const client = createHttpClient(request);
 
     await client.projects.create({ name: "repo", directory: "/repo" });
 
@@ -183,11 +170,7 @@ describe("TalosClient", () => {
 
   it("sends project deletion to the project resource route", async () => {
     const request = vi.fn().mockResolvedValue({ success: true });
-    const http: HttpAdapter = { request };
-    const streamAdapter: StreamAdapter = {
-      stream: vi.fn().mockResolvedValue(undefined),
-    };
-    const client = new TalosClient(http, streamAdapter, "http://localhost:8080");
+    const client = createHttpClient(request);
 
     await client.projects.delete({ project_id: "project-1" });
 
@@ -198,11 +181,7 @@ describe("TalosClient", () => {
 
   it("serializes session query parameters on the sessions list url", async () => {
     const request = vi.fn().mockResolvedValue({ results: [] });
-    const http: HttpAdapter = { request };
-    const streamAdapter: StreamAdapter = {
-      stream: vi.fn().mockResolvedValue(undefined),
-    };
-    const client = new TalosClient(http, streamAdapter, "http://localhost:8080");
+    const client = createHttpClient(request);
 
     await client.sessions.list({ projectId: "project-1", limit: null, offset: null });
 
@@ -218,11 +197,7 @@ describe("TalosClient", () => {
       updated_at: 1,
       version_token: "v1",
     });
-    const http: HttpAdapter = { request };
-    const streamAdapter: StreamAdapter = {
-      stream: vi.fn().mockResolvedValue(undefined),
-    };
-    const client = new TalosClient(http, streamAdapter, "http://localhost:8080");
+    const client = createHttpClient(request);
 
     await client.workspaceDocs.put("memory", {
       content: "body",
@@ -238,7 +213,3 @@ describe("TalosClient", () => {
     });
   });
 });
-
-function noopStreamAdapter(): StreamAdapter {
-  return { stream: vi.fn().mockResolvedValue(undefined) };
-}

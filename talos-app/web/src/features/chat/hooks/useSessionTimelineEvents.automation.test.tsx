@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { PropsWithChildren } from "react";
+import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { getTimelineEventsMocks, historyOptions, resetTimelineEventsTest, cleanupTimelineEventsTest } from "./useSessionTimelineEvents.test-support";
 import { useSessionTimelineEvents } from "./useSessionTimelineEvents";
@@ -24,7 +24,7 @@ it("removes stopped Loops after reconnect even when their metadata notification 
     return new Promise((_resolve, reject) => { failures.push(reject); });
   });
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const Wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>;
+  const Wrapper = createQueryWrapper(cache);
   const { result } = renderHook(() => {
     const automation = useSessionAutomation("sess-1", true);
     const { invalidateSessionQueries } = useSessionQueryInvalidation("sess-1");
@@ -54,7 +54,7 @@ it.each(["goal", "loop"] as const)("refreshes a created %s definition before the
   setTalosClientFactory(() => ({ automation: { read, commandCatalog: vi.fn().mockResolvedValue({ data: [] }) } }) as unknown as TalosWebClient);
   api.subscribeTimelineEvents.mockImplementation(() => new Promise(() => undefined));
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const Wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>;
+  const Wrapper = createQueryWrapper(cache);
   const { result } = renderHook(() => {
     const automation = useSessionAutomation("sess-1", true);
     const { invalidateSessionQueries } = useSessionQueryInvalidation("sess-1");

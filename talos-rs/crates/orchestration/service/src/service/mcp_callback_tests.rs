@@ -46,9 +46,7 @@ fn response(state: &str, expires_at: i64) -> talos_types::McpAuthenticationStart
 #[tokio::test]
 async fn personal_callback_uses_recorded_identity_and_original_state_once() {
     let (service, _) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
+        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
         TalosConfig::default(),
     )
     .await;
@@ -96,9 +94,7 @@ async fn personal_callback_uses_recorded_identity_and_original_state_once() {
 #[tokio::test]
 async fn personal_callback_rejects_expiry_and_preserves_an_invalid_attempt() {
     let (service, _) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
+        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
         TalosConfig::default(),
     )
     .await;

@@ -95,14 +95,14 @@ async fn initial_loop_due_scan_admits_once_then_uses_original_minute_cadence() {
             .identity,
         active.identity
     );
-    let terminal = CanonicalAgentEvent {
-        identity: active.identity.clone(),
-        sequence: u64::try_from(active.last_event_seq).unwrap() + 1,
-        occurred_at: chrono::Utc::now().timestamp(),
-        payload: CanonicalAgentEventPayload::TurnCompleted(AgentTurnCompleted {
+    let terminal = crate::test_support::canonical_event(
+        active.identity.clone(),
+        u64::try_from(active.last_event_seq).unwrap() + 1,
+        chrono::Utc::now().timestamp(),
+        CanonicalAgentEventPayload::TurnCompleted(AgentTurnCompleted {
             stop_reason: talos_agent_api::AgentStopReason::EndTurn,
         }),
-    };
+    );
     let session = store.get_session_record("alice").await.unwrap().unwrap();
     service
         .turns

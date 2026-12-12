@@ -1,7 +1,9 @@
 use super::*;
+use crate::NodeInfo;
 #[test]
 fn managed_worker_phases_round_trip_without_losing_directory_control_state() {
     use talos_types::ManagedWorkerPhase::*;
+    use talos_types::NodeMode;
     for phase in [
         Provisioning,
         Starting,
@@ -34,8 +36,10 @@ fn managed_worker_phases_round_trip_without_losing_directory_control_state() {
         };
         assert_eq!(decode_info(encode_info(value.clone())).unwrap(), value);
     }
-    assert!(decode_managed_phase(0).is_err());
-    assert!(decode_managed_phase(999).is_err());
+    assert!(crate::generated_pb_codecs::decode_managed_worker_phase(0, invalid_response).is_err());
+    assert!(
+        crate::generated_pb_codecs::decode_managed_worker_phase(999, invalid_response).is_err()
+    );
 }
 
 #[test]

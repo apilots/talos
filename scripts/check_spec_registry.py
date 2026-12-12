@@ -31,6 +31,22 @@ class RegistryBaseline:
     directories: dict[str, Path] = field(default_factory=dict)
     reservations: dict[str, str] = field(default_factory=dict)
 
+    def with_upstream(self, upstream: "RegistryBaseline") -> "RegistryBaseline":
+        # An integrated upstream allocation takes precedence over a draft branch's claim.
+        return RegistryBaseline(
+            ids=self.ids | upstream.ids,
+            directories={
+                spec_id: path
+                for spec_id, path in self.directories.items()
+                if spec_id not in upstream.ids
+            } | upstream.directories,
+            reservations={
+                spec_id: owner
+                for spec_id, owner in self.reservations.items()
+                if spec_id not in upstream.ids
+            } | upstream.reservations,
+        )
+
 
 def files_at_revision(root: Path, rev: str) -> set[Path]:
     tree = subprocess.check_output(
@@ -194,11 +210,14 @@ def next_id(allocated: set[str], kind: str) -> str:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", help="Compare allocations with this Git revision")
+    parser.add_argument("--upstream", help="Honor allocations in this integrated upstream revision")
     parser.add_argument("--head", help="Validate this Git revision instead of the working tree")
     parser.add_argument("--next", choices=TYPES, help="Print the next available ID")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    baseline = read_baseline(root, args.base) if args.base else None
+    baseline = read_baseline(root, args.base) if args.base else RegistryBaseline()
+    if args.upstream:
+        baseline = baseline.with_upstream(read_baseline(root, args.upstream))
     if args.head:
         ids, problems = inspect_revision(root, args.head, baseline)
     else:

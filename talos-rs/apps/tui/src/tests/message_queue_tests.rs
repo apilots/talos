@@ -44,8 +44,7 @@ async fn session_held_during_queue_read_does_not_disable_the_next_turn() {
 
 #[tokio::test]
 async fn queue_uses_server_capacity_and_preserves_fifo() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
+    let mut app = initialized_app().await;
 
     assert!(app.send_user_message("m1".to_string()).await.unwrap());
     for index in 2..=11 {
@@ -83,20 +82,12 @@ async fn queue_selection_updates_reorders_and_deletes_server_messages() {
             .await
     );
 
-    app.handle_input(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL))
-        .await
-        .unwrap();
-    app.handle_input(KeyEvent::new(KeyCode::Down, KeyModifiers::CONTROL))
-        .await
-        .unwrap();
-    app.handle_input(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press_with(&mut app, KeyCode::Char('q'), KeyModifiers::CONTROL).await;
+    press_with(&mut app, KeyCode::Down, KeyModifiers::CONTROL).await;
+    press(&mut app, KeyCode::Char('e')).await;
     app.input_buffer = "updated".to_string();
     app.cursor_index = app.input_buffer.chars().count();
-    app.handle_input(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press(&mut app, KeyCode::Enter).await;
 
     assert_eq!(
         app.message_queue.messages,
@@ -123,12 +114,8 @@ async fn queue_selection_updates_reorders_and_deletes_server_messages() {
         ]
     );
 
-    app.handle_input(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL))
-        .await
-        .unwrap();
-    app.handle_input(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press_with(&mut app, KeyCode::Char('q'), KeyModifiers::CONTROL).await;
+    press(&mut app, KeyCode::Delete).await;
     assert_eq!(
         app.message_queue.messages,
         vec![QueuedMessage {

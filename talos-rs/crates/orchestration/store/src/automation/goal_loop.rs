@@ -355,14 +355,7 @@ impl DatabaseAutomationStore {
         rows.first()
             .map(crate::session::agent_execution::record::parse_event_record)
             .transpose()
-            .map(|record| {
-                record.map(|record| AgentEvent {
-                    identity: record.identity,
-                    sequence: record.sequence,
-                    occurred_at: record.occurred_at,
-                    payload: record.payload,
-                })
-            })
+            .map(|record| record.map(|record| record.event))
     }
 
     pub async fn clear_loop(&self, previous: &SessionLoop) -> TalosResult<()> {
@@ -554,12 +547,10 @@ async fn ensure_no_mode(
     Ok(())
 }
 fn encode<T: Serialize>(value: &T) -> TalosResult<String> {
-    serde_json::to_string(value)
-        .map_err(|e| TalosError::internal_with_source("Could not encode automation data.", e))
+    crate::sqlite_helpers::encode_json(value, "automation data")
 }
 fn decode<T: DeserializeOwned>(raw: &str) -> TalosResult<T> {
-    serde_json::from_str(raw)
-        .map_err(|e| TalosError::internal_with_source("Invalid stored automation data.", e))
+    crate::sqlite_helpers::decode_json(raw, "automation data")
 }
 fn missing() -> TalosError {
     TalosError::new(

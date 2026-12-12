@@ -7,18 +7,16 @@ import json
 import os
 from pathlib import Path
 import re
-import socket
-import subprocess
 import tempfile
 import threading
 import time
-import urllib.request
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import yaml
 from playwright.sync_api import sync_playwright, expect
 from model_protocol_fixture import model
+from e2e_net import JsonFixtureHandler, allocate_ephemeral_port as free_port, start_http_server
+from lifecycle import running_server
 
 ROOT = Path(__file__).resolve().parents[2]
 REPORT = Path(os.environ['TALOS_SCENARIO_REPORT_DIR'])
@@ -26,12 +24,6 @@ OFFSET = 2_000_000
 SEQUENCE = 1_900_000
 LONG, SHORT = 'json-long-turn', 'json-short-session'
 PAGED = 'json-paged-session'
-
-
-def free_port():
-    with socket.socket() as listener:
-        listener.bind(('127.0.0.1', 0))
-        return listener.getsockname()[1]
 
 
 def snapshot(steps):
@@ -114,8 +106,7 @@ class Data:
 
 
 def event_handler(fixture):
-    class Events(BaseHTTPRequestHandler):
-        def log_message(self, *_args): pass
+    class Events(JsonFixtureHandler):
         def do_GET(self):
             query = parse_qs(urlparse(self.path).query)
             cursor = query.get('after_event_id', [''])[0]
@@ -219,9 +210,7 @@ def finish_paged_turn(fixture):
 
 def paged_history_profile(browser, origin):
     fixture = Data(0)
-    events = ThreadingHTTPServer(('127.0.0.1', 0), event_handler(fixture))
-    events.daemon_threads = True
-    threading.Thread(target=events.serve_forever, daemon=True).start()
+    events, _, _ = start_http_server(event_handler(fixture))
     context = browser.new_context(viewport={'width': 1280, 'height': 900}, reduced_motion='reduce')
     context.add_init_script('localStorage.setItem("talos-web-ui",JSON.stringify({state:{locale:"en",uiTheme:"light"},version:0}))')
     page = context.new_page()
@@ -276,9 +265,7 @@ def profile(browser, origin, steps):
     fixture = Data(steps)
     snapshot_bytes = len(fixture.raw)
     REPORT.joinpath(f'turn-{steps}.json').write_bytes(fixture.raw)
-    events = ThreadingHTTPServer(('127.0.0.1', 0), event_handler(fixture))
-    events.daemon_threads = True
-    threading.Thread(target=events.serve_forever, daemon=True).start()
+    events, _, _ = start_http_server(event_handler(fixture))
     context = browser.new_context(viewport={'width': 1440, 'height': 1000})
     context.add_init_script('localStorage.setItem("talos-web-ui",JSON.stringify({state:{locale:"en",uiTheme:"light"},version:0}));window.loadTasks=[];new PerformanceObserver(l=>window.loadTasks.push(...l.getEntries().map(e=>({start:e.startTime,duration:e.duration})))).observe({type:"longtask",buffered:true})')
     page = context.new_page()
@@ -386,34 +373,21 @@ def main():
         config_path.write_text(yaml.safe_dump(config))
         env = {**os.environ, 'TALOS_HOME': home, 'TALOS_CONFIG': str(config_path),
                'TALOS_RESOURCE_DIR': str(ROOT), 'TALOS_WEBUI_DIR': str(ROOT / 'talos-app/web/dist')}
-        with REPORT.joinpath('server.log').open('w') as log:
-            server = subprocess.Popen([os.environ['TALOS_E2E_SERVER_BIN']], env=env, stdout=log, stderr=log)
-            try:
-                origin = f'http://127.0.0.1:{port}'
-                for _ in range(200):
-                    try:
-                        with urllib.request.urlopen(origin + '/health', timeout=1): break
-                    except OSError:
-                        assert server.poll() is None, 'Server exited; inspect server.log'
-                        time.sleep(0.1)
-                else: raise AssertionError('Server startup timed out')
-                with sync_playwright() as playwright:
-                    browser = playwright.chromium.launch(executable_path=os.environ.get('TALOS_E2E_CHROME_BIN',
-                        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), headless=True)
-                    try:
-                        results = []
-                        print(json.dumps(paged_history_profile(browser, origin)), flush=True)
-                        for steps in (8, 500, 3000):
-                            result = profile(browser, origin, steps)
-                            results.append(result)
-                            REPORT.joinpath('performance.json').write_text(json.dumps(results, indent=2))
-                            print(json.dumps({key: value for key, value in result.items() if key != 'longTasks'}), flush=True)
-                    finally: browser.close()
-                print('CASE running_turn_json PASS cold_offset=true content_exact=true navigation=responsive quiet_tool_timer=true')
-            finally:
-                server.terminate()
-                try: server.wait(timeout=15)
-                except subprocess.TimeoutExpired: server.kill(); server.wait()
+        origin = f'http://127.0.0.1:{port}'
+        with running_server(origin, REPORT / 'server.log', env, grace=15):
+            with sync_playwright() as playwright:
+                browser = playwright.chromium.launch(executable_path=os.environ.get('TALOS_E2E_CHROME_BIN',
+                    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), headless=True)
+                try:
+                    results = []
+                    print(json.dumps(paged_history_profile(browser, origin)), flush=True)
+                    for steps in (8, 500, 3000):
+                        result = profile(browser, origin, steps)
+                        results.append(result)
+                        REPORT.joinpath('performance.json').write_text(json.dumps(results, indent=2))
+                        print(json.dumps({key: value for key, value in result.items() if key != 'longTasks'}), flush=True)
+                finally: browser.close()
+            print('CASE running_turn_json PASS cold_offset=true content_exact=true navigation=responsive quiet_tool_timer=true')
 
 
 if __name__ == '__main__': main()

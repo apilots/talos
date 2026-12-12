@@ -1,8 +1,6 @@
 //! Product projections of committed Worker facts, with one transactional source cursor.
 use super::agent_execution::{
-    record::{
-        append_events, load_active_turn, parse_event_record, restore_event, PreservedEventPosition,
-    },
+    record::{load_active_turn, parse_event_record, write_event, PreservedEventPosition},
     settlement::{update_compacted_session, update_completed_turn_session},
 };
 use super::{AgentActiveTurnRecord, AgentEventRecord, DatabaseSessionStore};
@@ -40,7 +38,7 @@ pub struct WorkerProjectionCommit {
 pub struct WorkerSettlementRecord {
     pub execution_purpose: agent_protocol::AgentExecutionPurpose,
     pub cursor: AgentSessionEventCursor,
-    pub event: AgentEventRecord,
+    pub record: AgentEventRecord,
     pub settlement: AgentExecutionSettlement,
     pub command: Option<agent_protocol::AgentCommandIdentity>,
     pub execution_model: Option<talos_types::ModelRef>,
@@ -185,12 +183,7 @@ async fn validate_replayed_fact(
         .and_then(parse_event_record)?;
     let saved = AgentCommittedEvent {
         cursor: fact.cursor.clone(),
-        event: talos_agent_api::AgentEvent {
-            identity: record.identity,
-            sequence: record.sequence,
-            occurred_at: record.occurred_at,
-            payload: record.payload,
-        },
+        event: record.event,
         settlement: mapping
             .get_string("settlement_json")
             .map(|value| decode::<Option<AgentExecutionSettlement>>(&value))
@@ -287,7 +280,7 @@ async fn project_event(
     let rows = tx.query("SELECT event_seq,session_id,turn_id,sequence,occurred_at,persisted_at,payload_json FROM visible_agent_events WHERE session_id=? AND turn_id=? AND sequence=?", &[&event.identity.session_id,&event.identity.turn_id,&event.sequence.to_string()]).await?;
     if let Some(row) = rows.first() {
         let previous = parse_event_record(row)?;
-        if previous.payload != event.payload || previous.occurred_at != event.occurred_at {
+        if previous.event != *event {
             return Err(conflict(
                 "Product event differs from its authoritative Worker fact",
             ));
@@ -326,14 +319,7 @@ async fn project_event(
     {
         return Err(conflict("Worker event does not match the active Turn"));
     }
-    let record = if let Some(position) = preserved_position {
-        restore_event(tx, event.clone(), position).await?
-    } else {
-        append_events(tx, vec![event.clone()])
-            .await?
-            .pop()
-            .ok_or_else(corrupt)?
-    };
+    let record = write_event(tx, event, preserved_position).await?;
     if event.payload.is_terminal() {
         if let (
             AgentEventPayload::TurnCompleted(_),
@@ -475,7 +461,7 @@ pub(super) async fn pending(
                         .ok_or_else(corrupt)?,
                     offset: row.get_i64("worker_offset").ok_or_else(corrupt)?,
                 },
-                event: parse_event_record(row)?,
+                record: parse_event_record(row)?,
                 settlement: decode(&row.get_string("settlement_json").ok_or_else(corrupt)?)?,
                 command: row
                     .get_string("original_command")
@@ -512,14 +498,10 @@ pub(super) async fn ensure_settled(
 }
 
 fn encode<T: serde::Serialize>(value: &T) -> TalosResult<String> {
-    serde_json::to_string(value).map_err(|error| {
-        TalosError::internal_with_source("Encode Worker product projection.", error)
-    })
+    crate::sqlite_helpers::encode_json(value, "Worker product projection")
 }
 fn decode<T: serde::de::DeserializeOwned>(value: &str) -> TalosResult<T> {
-    serde_json::from_str(value).map_err(|error| {
-        TalosError::internal_with_source("Decode Worker product projection.", error)
-    })
+    crate::sqlite_helpers::decode_json(value, "Worker product projection")
 }
 fn corrupt() -> TalosError {
     TalosError::internal("Worker product projection is invalid")

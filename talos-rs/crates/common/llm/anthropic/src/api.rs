@@ -2,14 +2,15 @@
 
 use async_trait::async_trait;
 use reqwest::{header, Client};
-use talos_error::{TalosError, TalosResult};
+use talos_error::TalosResult;
 use talos_llm_provider::http::{
-    ModelHttpContext, ModelHttpResponse, ProviderHttpClients, TlsVerification,
+    insert_talos_headers, ModelHttpContext, ModelHttpResponse, ProviderHttpClients,
 };
 use talos_llm_provider::{
-    protocols::messages as messages_protocol, validate_inline_attachments, Attachment,
-    AttachmentKind, AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProtocol,
-    LlmProvider, ModelBlockStream, PromptCacheSupport, ProviderHttpTimeouts, ReasoningEffort,
+    protocols::messages as messages_protocol, standard_reasoning_budget_tokens,
+    validate_inline_attachments, Attachment, AttachmentKind, AttachmentUsage, ChatRequest,
+    ChatResponse, ChatStream, LlmProtocol, LlmProvider, ModelBlockStream, PromptCacheSupport,
+    ProviderHttpTimeouts, ReasoningEffort,
 };
 use tracing::info;
 
@@ -39,26 +40,6 @@ impl AnthropicConfig {
         self
     }
 
-    /// Use the shared HTTP policy when no explicit deadlines are supplied.
-    pub fn with_http_timeouts(mut self, timeouts: Option<ProviderHttpTimeouts>) -> Self {
-        self.http_timeouts = timeouts;
-        self
-    }
-
-    pub fn with_tls_insecure_skip_verify(mut self, skip: bool) -> Self {
-        self.tls_insecure_skip_verify = skip;
-        self
-    }
-
-    pub fn with_timeout(mut self, secs: u64) -> Self {
-        self.http_timeouts = Some(ProviderHttpTimeouts {
-            response_secs: secs,
-            stream_total_secs: secs,
-            ..ProviderHttpTimeouts::default()
-        });
-        self
-    }
-
     pub fn with_default_model(mut self, model: impl Into<String>) -> Self {
         self.default_model = Some(model.into());
         self
@@ -77,22 +58,11 @@ pub struct AnthropicProvider {
     clients: ProviderHttpClients,
 }
 
+talos_llm_provider::impl_provider_http!(AnthropicProvider, AnthropicConfig, "anthropic", || {
+    Client::builder().referer(false)
+});
+
 impl AnthropicProvider {
-    pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
-        self.clients = self.clients.with_upstream_request_id_logging(enabled);
-        self
-    }
-
-    pub fn new(config: AnthropicConfig) -> Self {
-        let clients = ProviderHttpClients::new(
-            || Client::builder().referer(false),
-            config.http_timeouts.as_ref(),
-            TlsVerification::for_provider("anthropic", config.tls_insecure_skip_verify),
-        )
-        .expect("Failed to build model HTTP clients");
-        Self { config, clients }
-    }
-
     fn endpoint_kind_for_base_url(base_url: &str) -> AnthropicEndpointKind {
         let base_url = base_url.trim_end_matches('/');
         if base_url.contains("api.anthropic.com") {
@@ -104,30 +74,6 @@ impl AnthropicProvider {
 
     fn endpoint_kind(&self) -> AnthropicEndpointKind {
         Self::endpoint_kind_for_base_url(&self.config.base_url)
-    }
-
-    fn insert_header_value(
-        headers: &mut header::HeaderMap,
-        name: &'static str,
-        value: impl AsRef<str>,
-    ) {
-        if let Ok(header_value) = header::HeaderValue::from_str(value.as_ref()) {
-            headers.insert(name, header_value);
-        }
-    }
-
-    fn insert_talos_headers(headers: &mut header::HeaderMap) {
-        headers.insert(header::ACCEPT, header::HeaderValue::from_static("*/*"));
-        headers.insert("x-talos-client", header::HeaderValue::from_static("talos"));
-        headers.insert(
-            "x-talos-version",
-            header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")),
-        );
-        Self::insert_header_value(
-            headers,
-            header::USER_AGENT.as_str(),
-            format!("talos/{}", env!("CARGO_PKG_VERSION")),
-        );
     }
 
     pub(crate) fn build_headers(&self) -> header::HeaderMap {
@@ -161,7 +107,7 @@ impl AnthropicProvider {
             header::CONTENT_TYPE,
             header::HeaderValue::from_static("application/json"),
         );
-        Self::insert_talos_headers(&mut headers);
+        insert_talos_headers(&mut headers, env!("CARGO_PKG_VERSION"));
         headers
     }
 
@@ -210,18 +156,10 @@ impl AnthropicProvider {
     }
 
     fn reasoning_budget_tokens(effort: ReasoningEffort) -> TalosResult<u32> {
-        Ok(match effort {
-            ReasoningEffort::Light => 1024,
-            ReasoningEffort::Medium => 2048,
-            ReasoningEffort::High => 4096,
-            ReasoningEffort::XHigh => 8192,
-            ReasoningEffort::Max => {
-                return Err(TalosError::new(
-                    talos_error::ErrorCode::InvalidRequest,
-                    "Maximum reasoning effort requires an adaptive-thinking model.",
-                ));
-            }
-        })
+        standard_reasoning_budget_tokens(
+            effort,
+            "Maximum reasoning effort requires an adaptive-thinking model.",
+        )
     }
 
     async fn send_chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {

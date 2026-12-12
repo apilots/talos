@@ -92,18 +92,12 @@ class Desktop:
 
 
 def public(cluster, path, user='alice', method='GET', body=None):
-    request = urllib.request.Request(cluster.ingress + path, method=method,
-                                    data=None if body is None else json.dumps(body).encode(),
-                                    headers={'Content-Type': 'application/json',
-                                             'Authorization': 'Bearer ' + cluster.users[user]['access_token']})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
-                                       urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=cluster.cert)))
-    try:
-        response = opener.open(request, timeout=15)
-    except urllib.error.HTTPError as error:
-        response = error
-    with response:
-        return json.load(response)
+    from e2e_net import http_json_response
+    return http_json_response(
+        cluster.ingress + path, body,
+        token=cluster.users[user]['access_token'], timeout=15,
+        method=method, cafile=str(cluster.cert),
+    )[1]
 
 
 def start_ingress(cluster):

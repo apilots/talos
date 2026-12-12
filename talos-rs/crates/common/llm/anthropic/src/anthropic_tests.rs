@@ -1,60 +1,15 @@
 use super::*;
-use talos_error::TalosError;
+use talos_llm_provider::test_support::{
+    collect_first_model_error, collect_model_events, spawn_response, spawn_sse_server,
+    spawn_sse_server_chunks,
+};
+
 use talos_llm_provider::{
     protocols::messages as messages_protocol, Attachment, AttachmentKind, CacheControl,
     CacheControlKind, ChatMessage, ChatRequest, LlmProvider, ModelBlockDelta, ModelBlockKind,
-    ModelBlockStream, ModelBlockStreamEvent, PromptCacheSupport, ReasoningContinuation,
-    ReasoningEffort, ToolDefinition,
+    ModelBlockStreamEvent, PromptCacheSupport, ReasoningContinuation, ReasoningEffort,
+    ToolDefinition,
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
-
-async fn spawn_sse_server(body: String) -> String {
-    spawn_sse_server_chunks(vec![body]).await
-}
-
-async fn spawn_sse_server_chunks(chunks: Vec<String>) -> String {
-    spawn_response("200 OK", "text/event-stream", chunks).await
-}
-
-async fn spawn_response(
-    status: &'static str,
-    content_type: &'static str,
-    chunks: Vec<String>,
-) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("test server should bind");
-    let addr = listener
-        .local_addr()
-        .expect("test server addr should exist");
-    tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.expect("request should arrive");
-        let mut buf = vec![0; 4096];
-        let _ = socket.read(&mut buf).await.expect("request should read");
-        let content_length: usize = chunks.iter().map(|chunk| chunk.len()).sum();
-        let retry_after = if status.starts_with("429") {
-            "retry-after: 0\r\n"
-        } else {
-            ""
-        };
-        let response = format!(
-            "HTTP/1.1 {status}\r\ncontent-type: {content_type}\r\n{retry_after}content-length: {}\r\nconnection: close\r\n\r\n",
-            content_length
-        );
-        socket
-            .write_all(response.as_bytes())
-            .await
-            .expect("headers should write");
-        for chunk in chunks {
-            socket
-                .write_all(chunk.as_bytes())
-                .await
-                .expect("chunk should write");
-        }
-    });
-    format!("http://{addr}")
-}
 
 #[tokio::test]
 async fn anthropic_spend_cap_is_not_replayed_as_a_rate_limit() {
@@ -77,28 +32,6 @@ async fn anthropic_spend_cap_is_not_replayed_as_a_rate_limit() {
         public.contains("quota or credits") && public.contains("Account spend cap reached."),
         "{public}"
     );
-}
-
-async fn collect_model_events(mut stream: ModelBlockStream) -> Vec<ModelBlockStreamEvent> {
-    let mut events = Vec::new();
-    while let Some(event) = stream.next().await {
-        let event = event.expect("model block event should succeed");
-        let done = matches!(event, ModelBlockStreamEvent::Done { .. });
-        events.push(event);
-        if done {
-            break;
-        }
-    }
-    events
-}
-
-async fn collect_first_model_error(mut stream: ModelBlockStream) -> TalosError {
-    while let Some(event) = stream.next().await {
-        if let Err(err) = event {
-            return err;
-        }
-    }
-    panic!("stream should emit an error");
 }
 
 #[test]

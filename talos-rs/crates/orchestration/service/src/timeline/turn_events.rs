@@ -1,14 +1,27 @@
 //! Bounded-page scans of one Turn's canonical facts at a fixed durable tail.
 
-use talos_agent_api::AgentTurnRef;
+use talos_agent_api::{AgentEvent, AgentTurnRef};
 use talos_error::{TalosError, TalosResult};
 use talos_store::session::{AgentEventRecord, AgentExecutionStore};
 
 const TURN_EVENT_PAGE_SIZE: usize = 2048;
 
+/// Scan canonical events at the current Session tail without building wire objects.
+pub(crate) async fn scan_turn_events(
+    store: &dyn AgentExecutionStore,
+    identity: &AgentTurnRef,
+    mut visit: impl FnMut(AgentEvent) -> TalosResult<()> + Send,
+) -> TalosResult<()> {
+    let tail = store
+        .get_latest_agent_event_seq(&identity.session_id)
+        .await?
+        .unwrap_or_default();
+    scan_turn_events_through(store, identity, tail, |record| visit(record.event)).await
+}
+
 /// Visit complete Turn history without treating a page limit as a Turn limit.
 /// Callers retain only their required projection; this does not collect a transcript.
-pub(crate) async fn scan_turn_events(
+pub(super) async fn scan_turn_events_through(
     store: &dyn AgentExecutionStore,
     identity: &AgentTurnRef,
     through_event_seq: i64,
@@ -32,7 +45,7 @@ pub(crate) async fn scan_turn_events(
                 return Ok(());
             }
             after = event.event_seq;
-            if event.identity == *identity {
+            if event.event.identity == *identity {
                 visit(event)?;
             }
         }

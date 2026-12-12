@@ -16,7 +16,10 @@ use std::{collections::BTreeMap, env};
 
 use talos_config::resolve_runtime_path;
 use talos_error::{TalosError, TalosResult};
-use talos_tools_sandbox::{filter_inherited_tool_environment, TalosSandboxError};
+use talos_tools_sandbox::{
+    filter_inherited_tool_environment, AbsolutePathBuf, FileSystemOperation,
+    RequestedFileSystemAccess, TalosSandboxError,
+};
 
 use crate::worker_environment::ToolSearchPath;
 use crate::ToolContext;
@@ -50,6 +53,46 @@ pub(crate) fn resolve_path(base_dir: &Path, raw_path: &str) -> PathBuf {
     } else {
         base_dir.join(path)
     }
+}
+
+// File tools accept the legacy file_path alias while preferring an explicit path.
+macro_rules! file_request_paths {
+    ($($request:ty),+ $(,)?) => {
+        $(impl $request {
+            fn required_path(&self, code: talos_error::ErrorCode) -> TalosResult<&str> {
+                self.path.as_deref().or(self.file_path.as_deref())
+                    .ok_or_else(|| TalosError::new(code, "path is required"))
+            }
+        })+
+    };
+}
+
+file_request_paths!(
+    fs_read::ReadFileRequest,
+    fs_write::WriteFileRequest,
+    fs_edit::EditFileRequest
+);
+
+pub(crate) fn requested_fs_access(
+    operation: FileSystemOperation,
+    path: AbsolutePathBuf,
+    invalid_message: &'static str,
+) -> TalosResult<Vec<RequestedFileSystemAccess>> {
+    let access = RequestedFileSystemAccess::new(operation, vec![path]).map_err(|error| {
+        if invalid_message.is_empty() {
+            TalosError::new(
+                talos_error::ErrorCode::ToolExecutionFailed,
+                error.to_string(),
+            )
+        } else {
+            TalosError::from_source(
+                talos_error::ErrorCode::ToolExecutionFailed,
+                invalid_message,
+                error,
+            )
+        }
+    })?;
+    Ok(vec![access])
 }
 
 pub(crate) fn process_environment(path: &ToolSearchPath) -> TalosResult<BTreeMap<String, String>> {

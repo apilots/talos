@@ -52,18 +52,12 @@ async fn quit_exits_observing_tui_while_another_process_owns_the_turn() {
 
 #[tokio::test]
 async fn test_escape_cancels_in_flight_turn() {
-    let client = Arc::new(MockGatewayClient::new());
-    let state = client.state.clone();
-    let gateway_client: Arc<dyn GatewayClient> = client;
-    let mut app = TuiApp::new_with_gateway_client(gateway_client);
+    let (mut app, state) = mock_app();
     app.session_id = Some("sess-test".to_string());
     app.in_flight = true;
     state.lock().unwrap().active_turn_id = Some("turn-test".to_string());
 
-    let _ = app
-        .handle_input(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    let _ = press(&mut app, KeyCode::Esc).await;
 
     tokio::time::timeout(Duration::from_secs(2), async {
         while app.pending_interrupt.is_some() {
@@ -158,9 +152,7 @@ async fn escape_during_start_interrupts_the_acknowledged_turn() {
     app.cursor_index = app.input_buffer.len();
 
     tokio::time::timeout(Duration::from_secs(2), async {
-        app.handle_input(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-            .await
-            .unwrap();
+        press(&mut app, KeyCode::Enter).await;
         entered.notified().await;
         let session_id = app.session_id.clone().unwrap();
         assert!(client.get_active_turn(&session_id).await.unwrap().is_none());

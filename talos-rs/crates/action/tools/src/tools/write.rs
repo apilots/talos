@@ -4,7 +4,7 @@ use talos_error::TalosResult;
 
 use crate::runtimes::fs_diff::{build_file_diff_item, FileDiffInput};
 use crate::runtimes::fs_write::{requested_file_system_access, run, WriteFileRequest};
-use crate::spec::{ToolBehaviorFlags, ToolResultPolicy};
+use crate::spec::ToolBehaviorFlags;
 use crate::{Tool, ToolContext, ToolOutputPayload};
 use talos_tools_sandbox::{RequestedFileSystemAccess, ToolSandboxOperationKind};
 
@@ -13,17 +13,7 @@ pub struct WriteTool;
 
 #[async_trait]
 impl Tool for WriteTool {
-    fn name(&self) -> &str {
-        "Write"
-    }
-
-    fn internal_name(&self) -> &str {
-        "write"
-    }
-
-    fn aliases(&self) -> &'static [&'static str] {
-        &["write"]
-    }
+    tool_names!("Write", alias = "write");
 
     fn description(&self) -> &str {
         "Write a file to the local filesystem.\n\nUsage:\n- This tool overwrites the target file if it already exists.\n- If this is an existing file, you must have used Read first in the current session.\n- Prefer Edit for modifying existing files; use Write for new files or complete rewrites.\n- Do not create documentation or README files unless the user explicitly requests them."
@@ -52,10 +42,8 @@ impl Tool for WriteTool {
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {
         ToolBehaviorFlags {
-            read_only: false,
             destructive: true,
-            concurrency_safe: false,
-            requires_user_interaction: false,
+            ..Default::default()
         }
     }
 
@@ -68,51 +56,30 @@ impl Tool for WriteTool {
         input: &Value,
         context: &ToolContext,
     ) -> TalosResult<Vec<RequestedFileSystemAccess>> {
-        let request: WriteFileRequest = serde_json::from_value(input.clone()).map_err(|error| {
-            talos_error::TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                format!("invalid write arguments: {error}"),
-            )
-        })?;
+        let request: WriteFileRequest = crate::decode_tool_request(input.clone(), "write")?;
         requested_file_system_access(&request, context)
     }
 
-    fn result_policy(&self) -> ToolResultPolicy {
-        ToolResultPolicy {
-            max_inline_bytes: 32 * 1024,
-            persist_large_output: false,
-            preview_lines: 60,
-        }
-    }
+    output_budget!(32 * 1024, preview_lines = 60, persist = false);
 
     async fn execute_payload(
         &self,
         input: Value,
         context: ToolContext,
     ) -> TalosResult<ToolOutputPayload> {
-        let request: WriteFileRequest = serde_json::from_value(input).map_err(|err| {
-            talos_error::TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                format!("invalid write arguments: {}", err),
-            )
-        })?;
+        let request: WriteFileRequest = crate::decode_tool_input(input, "write")?;
         let result = run(&request, &context).await?;
-        let structured = serde_json::to_value(&result).map_err(|err| {
-            talos_error::TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                format!("serialize write response: {}", err),
-            )
-        })?;
         let diff = build_file_diff_item(FileDiffInput {
             path: &result.path,
             old_path: None,
             original: result.original_file.as_deref().unwrap_or(""),
             updated: &request.content,
         });
-        Ok(ToolOutputPayload::success_with_content_items(
-            structured,
+        ToolOutputPayload::success_json_with_content_items(
+            &result,
+            "serialize write response",
             vec![diff],
-        ))
+        )
     }
 }
 

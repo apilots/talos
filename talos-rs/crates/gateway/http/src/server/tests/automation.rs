@@ -63,10 +63,7 @@ async fn automation_http_uses_shared_commands_and_original_error_contract() {
     .await
     .unwrap_err()
     .into_response();
-    let body = axum::body::to_bytes(invalid.into_body(), usize::MAX)
-        .await
-        .unwrap();
-    let value: Value = serde_json::from_slice(&body).unwrap();
+    let value: Value = response_json(invalid).await;
     assert_eq!(value["status"], "error");
     assert_eq!(value["error"]["code"], "invalidRequest");
 }
@@ -109,10 +106,7 @@ async fn automation_http_cannot_supply_model_completion_or_wake_decisions() {
         .await
         .unwrap_err()
         .into_response();
-        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let value: Value = serde_json::from_slice(&body).unwrap();
+        let value: Value = response_json(response).await;
         assert_eq!(value["error"]["code"], "invalidRequest");
     }
     let snapshot = session_automation_handler(

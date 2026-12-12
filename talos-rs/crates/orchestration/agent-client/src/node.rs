@@ -16,6 +16,20 @@ pub struct AgentNodeClient {
     websocket: Option<(String, reqwest::Client)>,
 }
 
+macro_rules! control_unary {
+    ($self:expr, $method:ident, $ws_method:literal, $request:expr) => {
+        if $self.uses_websocket() {
+            $self.websocket_unary($ws_method, $request).await?
+        } else {
+            pb::agent_node_control_client::AgentNodeControlClient::new($self.channel.clone())
+                .$method(node_request($request))
+                .await
+                .map_err(crate::decode_rpc_status)?
+                .into_inner()
+        }
+    };
+}
+
 impl AgentNodeClient {
     pub async fn connect(endpoint: &str, trust: AgentTlsTrust) -> TalosResult<Self> {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
@@ -174,15 +188,7 @@ impl AgentNodeClient {
             auth: Some(node_pb::encode_auth(request.auth)),
             params: Some(node_pb::encode_register(request.params)),
         };
-        let response: pb::RegisterResponse = if self.uses_websocket() {
-            self.websocket_unary("register", request).await?
-        } else {
-            pb::agent_node_control_client::AgentNodeControlClient::new(self.channel.clone())
-                .register(node_request(request))
-                .await
-                .map_err(crate::decode_rpc_status)?
-                .into_inner()
-        };
+        let response: pb::RegisterResponse = control_unary!(self, register, "register", request);
         match response.result.ok_or_else(invalid_response)? {
             pb::register_response::Result::Registered(value) => node_pb::decode_registration(value),
             pb::register_response::Result::Failure(value) => Err(error_pb::decode_failure(value)?),
@@ -194,15 +200,8 @@ impl AgentNodeClient {
             auth: Some(node_pb::encode_auth(request.auth)),
             params: Some(pb::Empty {}),
         };
-        let response: pb::RenewLeaseResponse = if self.uses_websocket() {
-            self.websocket_unary("renew_lease", request).await?
-        } else {
-            pb::agent_node_control_client::AgentNodeControlClient::new(self.channel.clone())
-                .renew_lease(node_request(request))
-                .await
-                .map_err(crate::decode_rpc_status)?
-                .into_inner()
-        };
+        let response: pb::RenewLeaseResponse =
+            control_unary!(self, renew_lease, "renew_lease", request);
         match response.result.ok_or_else(invalid_response)? {
             pb::renew_lease_response::Result::Renewed(value) => node_pb::decode_validity(value),
             pb::renew_lease_response::Result::Failure(value) => {
@@ -221,17 +220,9 @@ impl AgentNodeClient {
                 health: node_pb::encode_health(request.params.health),
             }),
         };
-        let response: pb::HeartbeatResponse = if self.uses_websocket() {
-            self.websocket_unary("heartbeat", request).await?
-        } else {
-            pb::agent_node_control_client::AgentNodeControlClient::new(self.channel.clone())
-                .heartbeat(node_request(request))
-                .await
-                .map_err(crate::decode_rpc_status)?
-                .into_inner()
-        };
+        let response: pb::HeartbeatResponse = control_unary!(self, heartbeat, "heartbeat", request);
         match response.result.ok_or_else(invalid_response)? {
-            pb::heartbeat_response::Result::Accepted(value) => Ok(node_pb::decode_heartbeat(value)),
+            pb::heartbeat_response::Result::Accepted(value) => Ok(value),
             pb::heartbeat_response::Result::Failure(value) => Err(error_pb::decode_failure(value)?),
         }
     }
@@ -263,15 +254,8 @@ impl AgentNodeClient {
             auth: Some(node_pb::encode_auth(request.auth)),
             params: Some(pb::Empty {}),
         };
-        let response: pb::UnregisterResponse = if self.uses_websocket() {
-            self.websocket_unary("unregister", request).await?
-        } else {
-            pb::agent_node_control_client::AgentNodeControlClient::new(self.channel.clone())
-                .unregister(node_request(request))
-                .await
-                .map_err(crate::decode_rpc_status)?
-                .into_inner()
-        };
+        let response: pb::UnregisterResponse =
+            control_unary!(self, unregister, "unregister", request);
         match response.result.ok_or_else(invalid_response)? {
             pb::unregister_response::Result::Completed(_) => Ok(()),
             pb::unregister_response::Result::Failure(value) => {

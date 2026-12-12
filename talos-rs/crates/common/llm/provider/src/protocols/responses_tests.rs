@@ -1,35 +1,12 @@
 use super::*;
-use crate::{Attachment, AttachmentKind, FunctionCall};
+use crate::protocols::test_fixtures::attachment_request;
+use crate::FunctionCall;
 use crate::{ModelBlockDelta, ModelBlockKind, ModelBlockStreamEvent, ModelOutputPhase};
-use bytes::Bytes;
 
 #[test]
 fn request_encodes_ordered_text_image_and_file_blocks() {
-    let message = ChatMessage::user_with_attachments(
-        "inspect",
-        vec![
-            Attachment {
-                file_id: Some("local-observation-id".into()),
-                kind: AttachmentKind::Image,
-                filename: "pixel.png".to_string(),
-                media_type: "image/png".to_string(),
-                bytes: Bytes::from_static(&[1, 2, 3]),
-            },
-            Attachment {
-                file_id: Some("local-observation-id".into()),
-                kind: AttachmentKind::File,
-                filename: "note.pdf".to_string(),
-                media_type: "application/pdf".to_string(),
-                bytes: Bytes::from_static(&[4, 5, 6]),
-            },
-        ],
-    )
-    .expect("attachments should be valid");
     let encoded = request(
-        ChatRequest::builder()
-            .model("gpt-test")
-            .messages(vec![message])
-            .build(),
+        attachment_request("gpt-test"),
         None,
         ResponsesRequestOptions::default(),
     )

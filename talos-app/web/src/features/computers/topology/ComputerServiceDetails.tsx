@@ -1,4 +1,5 @@
 import { useTranslation } from "react-i18next";
+import { ComputerFacts } from "../ComputerFacts";
 import type { ControlPlaneHealth } from "./control-plane-health";
 
 export function ComputerServiceDetails({ controlPlane, health }: {
@@ -16,30 +17,17 @@ export function ComputerServiceDetails({ controlPlane, health }: {
         <h2>Talos Control Plane</h2>
         <p className="cmp-muted">{t("controlPlaneFacts")}</p>
       </div>
-      <dl className="cmp-facts">
-        <div>
-          <dt>{t("state")}</dt>
-          <dd>
-            <span className="cmp-inline-status" role="status">
-              <i className={`cmp-dot is-${status}`} aria-hidden="true" />
-              {t(status)}
-            </span>
-          </dd>
-        </div>
-        <div>
-          <dt>{t("endpoint")}</dt>
-          <dd>{controlPlane ?? "—"}</dd>
-        </div>
-        {reported?.service ? <div><dt>{t("reportedService")}</dt><dd>{reported.service}</dd></div> : null}
-        {typeof reported?.auth_enabled === "boolean" ? (
-          <div><dt>{t("authentication")}</dt><dd>{t(reported.auth_enabled ? "authenticationEnabled" : "disabled")}</dd></div>
-        ) : null}
-        {reported?.cloud_auth_url ? <div><dt>{t("cloudAuthEndpoint")}</dt><dd>{reported.cloud_auth_url}</dd></div> : null}
-        {Number.isFinite(serverTime) ? <div><dt>{t("serverTime")}</dt><dd>{formatTime(serverTime)}</dd></div> : null}
-        {status === "offline" && lastSuccessfulCheck ? (
-          <div><dt>{t("lastSuccessfulCheck")}</dt><dd>{formatTime(lastSuccessfulCheck)}</dd></div>
-        ) : null}
-      </dl>
+      <ComputerFacts className="cmp-facts" rows={[
+        ["state", <span className="cmp-inline-status" role="status">
+          <i className={`cmp-dot is-${status}`} aria-hidden="true" />{t(status)}
+        </span>],
+        ["endpoint", controlPlane ?? "—"],
+        ["reportedService", reported?.service || null],
+        ["authentication", typeof reported?.auth_enabled === "boolean" ? t(reported.auth_enabled ? "authenticationEnabled" : "disabled") : null],
+        ["cloudAuthEndpoint", reported?.cloud_auth_url || null],
+        ["serverTime", Number.isFinite(serverTime) ? formatTime(serverTime) : null],
+        ["lastSuccessfulCheck", status === "offline" && lastSuccessfulCheck ? formatTime(lastSuccessfulCheck) : null],
+      ]} />
     </>
   );
 }

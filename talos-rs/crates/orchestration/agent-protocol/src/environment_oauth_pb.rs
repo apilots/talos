@@ -67,13 +67,21 @@ pub fn decode_complete_mcp_authentication_params(
         outcome,
     })
 }
-pub fn encode_complete_mcp_authentication_result(
-    value: talos_types::McpAuthenticationResponse,
-) -> TalosResult<pb::McpAuthenticationResult> {
-    plugins::encode_mcp_authentication_response(value)
+pub fn encode_start_mcp_authentication_command(
+    value: McpAuthenticationStartParams,
+) -> TalosResult<pb::StartMcpAuthenticationRequest> {
+    Ok(pb::StartMcpAuthenticationRequest {
+        params: Some(super::environment_pb::encode_start_mcp_authentication_params(value.request)?),
+        callback_target: Some(encode_callback_target(value.callback_target)),
+    })
 }
-pub fn decode_complete_mcp_authentication_result(
-    value: pb::McpAuthenticationResult,
-) -> TalosResult<talos_types::McpAuthenticationResponse> {
-    plugins::decode_mcp_authentication_response(value)
+
+pub fn decode_start_mcp_authentication_command(
+    value: Option<pb::StartMcpAuthenticationRequest>,
+) -> TalosResult<McpAuthenticationStartParams> {
+    let value = value.ok_or_else(invalid)?;
+    Ok(McpAuthenticationStartParams {
+        request: super::environment_pb::decode_start_mcp_authentication_params(value.params)?,
+        callback_target: decode_callback_target(value.callback_target)?,
+    })
 }

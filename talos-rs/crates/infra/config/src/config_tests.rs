@@ -69,17 +69,12 @@ fn inner_model_config_parses_and_validates_against_model_catalog() {
         id: "deepseek-v4-flash".to_string(),
     });
     config.llm.deepseek.models = vec![ProviderModelConfig {
-        reasoning_replay: Default::default(),
-        reasoning_efforts: None,
-        request_parameters: Default::default(),
-        id: "deepseek-v4-flash".to_string(),
         name: "DeepSeek V4 Flash".to_string(),
         context_window: 1_000_000,
-        reasoning: false,
         reasoning_effort: ReasoningEffort::Medium,
         speed: ModelSpeed::Fast,
         input: vec![ModelInputKind::Text],
-        cost: ModelCostConfig::default(),
+        ..ProviderModelConfig::new("deepseek-v4-flash")
     }];
 
     assert!(config.validate_runtime().is_ok());
@@ -217,6 +212,25 @@ llm:
     assert!(err.to_string().contains("codex"));
 }
 
+fn assert_compaction_defaults(compaction: &AgentKernelCompactionConfig) {
+    assert_eq!(compaction.recent_messages_keep, 24);
+    assert_eq!(compaction.recent_messages_max_chars, 4000);
+    assert_eq!(compaction.compacted_recent_messages_keep, 2);
+    assert_eq!(compaction.compacted_recent_messages_max_chars, 1200);
+    assert_eq!(compaction.recent_summaries_keep, 2);
+    assert_eq!(compaction.summary_max_chars, 1200);
+    assert_eq!(compaction.compacted_summary_max_chars, 800);
+    assert_eq!(compaction.source_recent_tool_results_limit, 12);
+    assert_eq!(compaction.tool_output_keep_last, 2);
+    assert_eq!(compaction.tool_output_max_chars, 2000);
+    assert_eq!(compaction.compacted_tool_output_max_chars, 600);
+    assert_eq!(compaction.source_recent_tool_exchanges_limit, 12);
+    assert_eq!(compaction.tool_exchange_keep_last, 2);
+    assert_eq!(compaction.tool_exchange_max_chars, 600);
+    assert_eq!(compaction.compacted_tool_exchange_max_chars, 300);
+    assert_eq!(compaction.compacted_retrieved_memory_max_chars, 800);
+}
+
 #[test]
 fn test_kernel_defaults() {
     let config = Config::default();
@@ -238,85 +252,15 @@ fn test_kernel_defaults() {
     assert_eq!(config.agent.kernel.compaction.model, None);
     assert_eq!(config.agent.kernel.compaction.trigger_ratio_percent, 85);
     assert_eq!(config.agent.kernel.compaction.hard_ratio_percent, 95);
-    assert_eq!(config.agent.kernel.compaction.recent_messages_keep, 24);
-    assert_eq!(
-        config.agent.kernel.compaction.recent_messages_max_chars,
-        4000
-    );
-    assert_eq!(
-        config
-            .agent
-            .kernel
-            .compaction
-            .compacted_recent_messages_keep,
-        2
-    );
-    assert_eq!(
-        config
-            .agent
-            .kernel
-            .compaction
-            .compacted_recent_messages_max_chars,
-        1200
-    );
-    assert_eq!(config.agent.kernel.compaction.recent_summaries_keep, 2);
-    assert_eq!(config.agent.kernel.compaction.summary_max_chars, 1200);
-    assert_eq!(
-        config.agent.kernel.compaction.compacted_summary_max_chars,
-        800
-    );
+    assert_compaction_defaults(&config.agent.kernel.compaction);
     assert_eq!(
         config.agent.kernel.compaction.source_recent_messages_limit,
         48
-    );
-    assert_eq!(
-        config
-            .agent
-            .kernel
-            .compaction
-            .source_recent_tool_results_limit,
-        12
-    );
-    assert_eq!(config.agent.kernel.compaction.tool_output_keep_last, 2);
-    assert_eq!(config.agent.kernel.compaction.tool_output_max_chars, 2000);
-    assert_eq!(
-        config
-            .agent
-            .kernel
-            .compaction
-            .compacted_tool_output_max_chars,
-        600
-    );
-    assert_eq!(
-        config
-            .agent
-            .kernel
-            .compaction
-            .source_recent_tool_exchanges_limit,
-        12
-    );
-    assert_eq!(config.agent.kernel.compaction.tool_exchange_keep_last, 2);
-    assert_eq!(config.agent.kernel.compaction.tool_exchange_max_chars, 600);
-    assert_eq!(
-        config
-            .agent
-            .kernel
-            .compaction
-            .compacted_tool_exchange_max_chars,
-        300
     );
     assert_eq!(config.agent.kernel.compaction.retrieved_memories_keep, 4);
     assert_eq!(
         config.agent.kernel.compaction.retrieved_memory_max_chars,
         2000
-    );
-    assert_eq!(
-        config
-            .agent
-            .kernel
-            .compaction
-            .compacted_retrieved_memory_max_chars,
-        800
     );
     assert!(config.agent.kernel.prompt.bootstrap.enabled);
     assert!(
@@ -421,51 +365,17 @@ fn test_expand_env_in_string() {
     assert!(expanded.contains("${A}") || expanded.contains(':'));
 }
 
-#[test]
-fn test_validate_runtime_requires_cloud_when_auth_enabled() {
-    let mut config = Config::default();
-    config.gateway.auth = true;
-
-    config.llm.provider = "ollama".to_string();
-    config.llm.model = "qwen-max".to_string();
-    config.llm.ollama.base_url = Some("http://localhost:11434".to_string());
-    assert!(config.validate_runtime().is_ok());
-}
-
-#[test]
-fn test_validate_runtime_rejects_zero_profile_usage_retention_batch_size() {
-    let mut config = Config::default();
-    config.automation.profile_usage_retention.batch_size = 0;
-
-    let error = config.validate_runtime().unwrap_err();
-
-    assert!(error
-        .to_string()
-        .contains("profile_usage_retention.batch_size"));
-}
-
-#[test]
-fn test_validate_runtime_rejects_zero_profile_usage_retention_days() {
-    let mut config = Config::default();
-    config.automation.profile_usage_retention.retention_days = 0;
-
-    let error = config.validate_runtime().unwrap_err();
-
-    assert!(error
-        .to_string()
-        .contains("profile_usage_retention.retention_days"));
-}
-
-#[test]
-fn test_validate_runtime_rejects_invalid_profile_usage_retention_cron() {
-    let mut config = Config::default();
-    config.automation.profile_usage_retention.cron = "not-a-cron".to_string();
-
-    let error = config.validate_runtime().unwrap_err();
-
-    assert!(error
-        .to_string()
-        .contains("profile_usage_retention.cron is invalid"));
+fn load_yaml_via_temp(suffix: &str, yaml: &str) -> (std::path::PathBuf, TalosResult<Config>) {
+    let temp_file =
+        std::env::temp_dir().join(format!("talos-config-{suffix}-{}.yaml", std::process::id()));
+    std::fs::write(&temp_file, yaml).expect("failed to write temp config");
+    let result = Config::load_from_path(Some(
+        temp_file
+            .to_str()
+            .expect("temp path should be valid unicode"),
+    ));
+    let _ = std::fs::remove_file(&temp_file);
+    (temp_file, result)
 }
 
 #[test]
@@ -475,8 +385,45 @@ fn test_validate_runtime_allows_cloud_auth_without_local_secret() {
     config.llm.provider = "ollama".to_string();
     config.llm.model = "qwen-max".to_string();
     config.llm.ollama.base_url = Some("http://localhost:11434".to_string());
-
     assert!(config.validate_runtime().is_ok());
+}
+
+#[test]
+fn test_validate_runtime_rejects_invalid_profile_usage_retention() {
+    struct RetentionCase {
+        name: &'static str,
+        mutate: fn(&mut Config),
+        expected_fragment: &'static str,
+    }
+
+    for case in [
+        RetentionCase {
+            name: "zero-batch-size",
+            mutate: |c| c.automation.profile_usage_retention.batch_size = 0,
+            expected_fragment: "profile_usage_retention.batch_size",
+        },
+        RetentionCase {
+            name: "zero-retention-days",
+            mutate: |c| c.automation.profile_usage_retention.retention_days = 0,
+            expected_fragment: "profile_usage_retention.retention_days",
+        },
+        RetentionCase {
+            name: "invalid-cron",
+            mutate: |c| c.automation.profile_usage_retention.cron = "not-a-cron".to_string(),
+            expected_fragment: "profile_usage_retention.cron is invalid",
+        },
+    ] {
+        let mut config = Config::default();
+        (case.mutate)(&mut config);
+        let Err(error) = config.validate_runtime() else {
+            panic!("case = {}: expected runtime validation error", case.name);
+        };
+        assert!(
+            error.to_string().contains(case.expected_fragment),
+            "case = {}: unexpected error {error}",
+            case.name
+        );
+    }
 }
 
 #[test]
@@ -487,17 +434,13 @@ fn test_model_readiness_reports_missing_provider_api_key() {
     config.llm.model = "gpt-4o".to_string();
     config.llm.openai.base_url = Some("https://api.openai.com/v1".to_string());
     config.llm.openai.models = vec![ProviderModelConfig {
-        reasoning_replay: Default::default(),
-        reasoning_efforts: None,
-        request_parameters: Default::default(),
-        id: "gpt-4o".to_string(),
         name: "GPT-4o".to_string(),
         context_window: 128_000,
         reasoning: true,
         reasoning_effort: ReasoningEffort::Medium,
         speed: ModelSpeed::Standard,
         input: vec![ModelInputKind::Text],
-        cost: ModelCostConfig::default(),
+        ..ProviderModelConfig::new("gpt-4o")
     }];
     config.llm.openai.api_key = None;
     assert!(config.validate_runtime().is_ok());
@@ -515,57 +458,43 @@ fn test_model_readiness_reports_missing_provider_api_key() {
 
 #[test]
 fn test_provider_protocol_defaults_by_provider() {
-    assert_eq!(
-        default_llm_protocol("anthropic"),
-        Some(LlmProtocol::Messages)
-    );
-    assert_eq!(default_llm_protocol("openai"), Some(LlmProtocol::Responses));
-    assert_eq!(default_llm_protocol("bailian"), Some(LlmProtocol::Chat));
-    assert_eq!(default_llm_protocol("ollama"), Some(LlmProtocol::Chat));
-    assert_eq!(default_llm_protocol("openrouter"), Some(LlmProtocol::Chat));
-    assert_eq!(default_llm_protocol("deepseek"), Some(LlmProtocol::Chat));
-    assert_eq!(default_llm_protocol("unknown"), None);
+    for (provider, expected) in [
+        ("anthropic", Some(LlmProtocol::Messages)),
+        ("openai", Some(LlmProtocol::Responses)),
+        ("bailian", Some(LlmProtocol::Chat)),
+        ("ollama", Some(LlmProtocol::Chat)),
+        ("openrouter", Some(LlmProtocol::Chat)),
+        ("deepseek", Some(LlmProtocol::Chat)),
+        ("unknown", None),
+    ] {
+        assert_eq!(
+            default_llm_protocol(provider),
+            expected,
+            "provider={provider}"
+        );
+    }
 }
 
 #[test]
 fn test_provider_protocol_support_is_provider_scoped() {
-    assert!(llm_provider_supports_protocol(
-        "openai",
-        LlmProtocol::Responses
-    ));
-    assert!(!llm_provider_supports_protocol("openai", LlmProtocol::Chat));
-    assert!(!llm_provider_supports_protocol(
-        "openai",
-        LlmProtocol::Messages
-    ));
-    assert!(!llm_provider_supports_protocol(
-        "anthropic",
-        LlmProtocol::Chat
-    ));
-    assert!(!llm_provider_supports_protocol(
-        "bailian",
-        LlmProtocol::Messages
-    ));
-    assert!(llm_provider_supports_protocol(
-        "openrouter",
-        LlmProtocol::Chat
-    ));
-    assert!(llm_provider_supports_protocol(
-        "openrouter",
-        LlmProtocol::Responses
-    ));
-    assert!(llm_provider_supports_protocol(
-        "openrouter",
-        LlmProtocol::Messages
-    ));
-    assert!(llm_provider_supports_protocol(
-        "deepseek",
-        LlmProtocol::Chat
-    ));
-    assert!(llm_provider_supports_protocol(
-        "deepseek",
-        LlmProtocol::Messages
-    ));
+    for (provider, protocol, expected) in [
+        ("openai", LlmProtocol::Responses, true),
+        ("openai", LlmProtocol::Chat, false),
+        ("openai", LlmProtocol::Messages, false),
+        ("anthropic", LlmProtocol::Chat, false),
+        ("bailian", LlmProtocol::Messages, false),
+        ("openrouter", LlmProtocol::Chat, true),
+        ("openrouter", LlmProtocol::Responses, true),
+        ("openrouter", LlmProtocol::Messages, true),
+        ("deepseek", LlmProtocol::Chat, true),
+        ("deepseek", LlmProtocol::Messages, true),
+    ] {
+        assert_eq!(
+            llm_provider_supports_protocol(provider, protocol),
+            expected,
+            "provider={provider} protocol={protocol:?}"
+        );
+    }
 
     let capabilities = provider_protocol_capabilities();
     assert_eq!(
@@ -814,17 +743,11 @@ models:
 
 #[test]
 fn test_load_from_path_fails_when_required_keys_missing() {
-    let temp_file =
-        std::env::temp_dir().join(format!("talos-config-missing-{}.yaml", std::process::id()));
-    std::fs::write(&temp_file, "gateway:\n  host: 127.0.0.1\n")
-        .expect("failed to write temp config");
-    let result = Config::load_from_path(Some(
-        temp_file
-            .to_str()
-            .expect("temp path should be valid unicode"),
-    ));
-    let _ = std::fs::remove_file(&temp_file);
-    assert!(result.is_err());
+    assert!(
+        load_yaml_via_temp("missing", "gateway:\n  host: 127.0.0.1\n")
+            .1
+            .is_err()
+    );
 }
 
 #[test]
@@ -857,91 +780,11 @@ llm:
   ollama:
     base_url: http://localhost:11434
 "#;
-    let temp_file = std::env::temp_dir().join(format!(
-        "talos-config-prompt-defaults-{}.yaml",
-        std::process::id()
-    ));
-    std::fs::write(&temp_file, yaml).expect("failed to write temp config");
-    let config = Config::load_from_path(Some(
-        temp_file
-            .to_str()
-            .expect("temp path should be valid unicode"),
-    ))
-    .expect("config without prompt block should load");
+    let (temp_file, loaded) = load_yaml_via_temp("prompt-defaults", yaml);
+    let config = loaded.expect("config without prompt block should load");
     assert_eq!(config.source_path(), temp_file);
-    let _ = std::fs::remove_file(&temp_file);
 
-    assert_eq!(config.agent.kernel.compaction.recent_messages_keep, 24);
-    assert_eq!(
-        config.agent.kernel.compaction.recent_messages_max_chars,
-        4000
-    );
-    assert_eq!(
-        config
-            .agent
-            .kernel
-            .compaction
-            .compacted_recent_messages_keep,
-        2
-    );
-    assert_eq!(
-        config
-            .agent
-            .kernel
-            .compaction
-            .compacted_recent_messages_max_chars,
-        1200
-    );
-    assert_eq!(config.agent.kernel.compaction.recent_summaries_keep, 2);
-    assert_eq!(config.agent.kernel.compaction.summary_max_chars, 1200);
-    assert_eq!(
-        config.agent.kernel.compaction.compacted_summary_max_chars,
-        800
-    );
-    assert_eq!(
-        config
-            .agent
-            .kernel
-            .compaction
-            .source_recent_tool_results_limit,
-        12
-    );
-    assert_eq!(config.agent.kernel.compaction.tool_output_keep_last, 2);
-    assert_eq!(config.agent.kernel.compaction.tool_output_max_chars, 2000);
-    assert_eq!(
-        config
-            .agent
-            .kernel
-            .compaction
-            .compacted_tool_output_max_chars,
-        600
-    );
-    assert_eq!(
-        config
-            .agent
-            .kernel
-            .compaction
-            .source_recent_tool_exchanges_limit,
-        12
-    );
-    assert_eq!(config.agent.kernel.compaction.tool_exchange_keep_last, 2);
-    assert_eq!(config.agent.kernel.compaction.tool_exchange_max_chars, 600);
-    assert_eq!(
-        config
-            .agent
-            .kernel
-            .compaction
-            .compacted_tool_exchange_max_chars,
-        300
-    );
-    assert_eq!(
-        config
-            .agent
-            .kernel
-            .compaction
-            .compacted_retrieved_memory_max_chars,
-        800
-    );
+    assert_compaction_defaults(&config.agent.kernel.compaction);
 }
 
 #[test]
@@ -974,19 +817,9 @@ llm:
   ollama:
     base_url: http://localhost:11434
 "#;
-    let temp_file = std::env::temp_dir().join(format!(
-        "talos-config-invalid-compaction-{}.yaml",
-        std::process::id()
-    ));
-    std::fs::write(&temp_file, yaml).expect("failed to write temp config");
-    let result = Config::load_from_path(Some(
-        temp_file
-            .to_str()
-            .expect("temp path should be valid unicode"),
-    ));
-    let _ = std::fs::remove_file(&temp_file);
-
-    let _ = result.expect_err("invalid compacted char budget should fail");
+    let _ = load_yaml_via_temp("invalid-compaction", yaml)
+        .1
+        .expect_err("invalid compacted char budget should fail");
 }
 
 #[test]
@@ -1009,18 +842,9 @@ llm:
   ollama:
     base_url: http://localhost:11434
 "#;
-    let temp_file = std::env::temp_dir().join(format!(
-        "talos-config-optional-defaults-{}.yaml",
-        std::process::id()
-    ));
-    std::fs::write(&temp_file, yaml).expect("failed to write temp config");
-    let config = Config::load_from_path(Some(
-        temp_file
-            .to_str()
-            .expect("temp path should be valid unicode"),
-    ))
-    .expect("config without optional blocks should load");
-    let _ = std::fs::remove_file(&temp_file);
+    let config = load_yaml_via_temp("optional-defaults", yaml)
+        .1
+        .expect("config without optional blocks should load");
 
     assert_eq!(config.logging.level, "info");
     assert_eq!(config.logging.format, "text");
@@ -1087,18 +911,7 @@ llm:
   ollama:
 base_url: http://localhost:11434
 "#;
-    let temp_file = std::env::temp_dir().join(format!(
-        "talos-config-forbidden-{}.yaml",
-        std::process::id()
-    ));
-    std::fs::write(&temp_file, yaml).expect("failed to write temp config");
-    let result = Config::load_from_path(Some(
-        temp_file
-            .to_str()
-            .expect("temp path should be valid unicode"),
-    ));
-    let _ = std::fs::remove_file(&temp_file);
-    assert!(result.is_err());
+    assert!(load_yaml_via_temp("forbidden", yaml).1.is_err());
 }
 
 #[test]

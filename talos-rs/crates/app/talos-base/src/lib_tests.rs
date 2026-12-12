@@ -31,6 +31,24 @@ fn test_migrations_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite")
 }
 
+pub(crate) fn fixture_config_json(config: &Config) -> serde_json::Value {
+    let mut value = serde_json::to_value(config).unwrap();
+    value["logging"].as_object_mut().unwrap().remove("file");
+    value["storage"]
+        .as_object_mut()
+        .unwrap()
+        .remove("connection_string");
+    value
+}
+
+pub(crate) fn persist_fixture_config(config: &Config) {
+    std::fs::write(
+        config.source_path(),
+        serde_json::to_vec(&fixture_config_json(config)).unwrap(),
+    )
+    .unwrap();
+}
+
 #[test]
 fn desktop_uses_turn_scoped_ownership() {
     assert_eq!(
@@ -168,17 +186,9 @@ fn isolate_runtime_workspace(config: &mut Config, label: &str) -> PathBuf {
 
 fn provider_model(id: &str) -> ProviderModelConfig {
     ProviderModelConfig {
-        reasoning_replay: Default::default(),
-        reasoning_efforts: None,
-        request_parameters: Default::default(),
-        id: id.to_string(),
         name: id.to_string(),
         context_window: 32_768,
-        reasoning: false,
-        reasoning_effort: Default::default(),
-        speed: Default::default(),
-        input: Vec::new(),
-        cost: Default::default(),
+        ..ProviderModelConfig::new(id)
     }
 }
 

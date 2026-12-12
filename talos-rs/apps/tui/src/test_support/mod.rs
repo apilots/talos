@@ -93,34 +93,9 @@ impl MockGatewayClient {
         }
     }
 
-    pub(crate) fn with_connect_delay(connect_delay_ms: u64) -> Self {
-        let client = Self::new();
-        client.state.lock().unwrap().connect_delay_ms = connect_delay_ms;
-        client
-    }
-
-    pub(crate) fn with_list_models_failures(list_models_failures_remaining: u8) -> Self {
-        let client = Self::new();
-        client.state.lock().unwrap().list_models_failures_remaining =
-            list_models_failures_remaining;
-        client
-    }
-
-    pub(crate) fn with_stream_failures(stream_failures_remaining: u8) -> Self {
-        let client = Self::new();
-        client.state.lock().unwrap().stream_failures_remaining = stream_failures_remaining;
-        client
-    }
-
     pub(crate) fn with_active_reconnect_events(events: Vec<TimelineEvent>) -> Self {
         let client = Self::new();
         client.state.lock().unwrap().reconnect_events = events;
-        client
-    }
-
-    pub(crate) fn with_close_delay(close_session_delay_ms: u64) -> Self {
-        let client = Self::new();
-        client.state.lock().unwrap().close_session_delay_ms = close_session_delay_ms;
         client
     }
 }

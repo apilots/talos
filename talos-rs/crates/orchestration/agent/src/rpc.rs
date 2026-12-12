@@ -44,6 +44,16 @@ mod dream;
 type RpcStream<T> = Pin<Box<dyn tokio_stream::Stream<Item = Result<T, Status>> + Send>>;
 type CommitFuture = Pin<Box<dyn Future<Output = TalosResult<()>> + Send>>;
 type TurnKey = (String, String, String);
+
+// The outer result is a preflight status. The inner result is the Harness
+// payload. A library caller observes both as domain errors.
+type Preflight<T> = TalosResult<TalosResult<T>>;
+
+enum SessionMaintenance {
+    Clear,
+    Retire,
+    Close,
+}
 /// Transport adapters bind immutable existing resource ports after reservation
 /// and retain the returned guard until execution cleanup. The Harness SPI and
 /// business Params do not carry network objects or coordinator policy.

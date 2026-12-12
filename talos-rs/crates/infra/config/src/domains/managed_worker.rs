@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_error::{TalosError, TalosResult};
 
 use super::agent_node::{AgentNodeConfig, AgentNodeRunnerConfig};
 use super::network::{GatewayConfig, LlmConfig};
@@ -149,10 +149,10 @@ impl Default for ServerRuntimePolicy {
 
 impl TalosRuntimeConfig {
     pub(crate) fn validate(&self, config: &Config) -> TalosResult<()> {
+        use crate::validate::invalid;
         let Some(runtime) = &self.worker.runtime else {
             return Ok(());
         };
-        let invalid = |message| TalosError::new(ErrorCode::InvalidRequest, message);
         if !config.gateway.auth || config.agent_node.control_plane.is_none() {
             return Err(invalid("The managed Worker runtime requires an authenticated Server with an Agent node control plane."));
         }
@@ -194,7 +194,7 @@ impl WorkerResources {
             || self.shm_bytes == 0
             || self.shm_bytes > self.memory_bytes
         {
-            return Err(TalosError::new(ErrorCode::InvalidRequest, "Worker CPU, memory and shared memory must be positive. Shared memory cannot exceed Worker memory."));
+            return Err(crate::validate::invalid("Worker CPU, memory and shared memory must be positive. Shared memory cannot exceed Worker memory."));
         }
         Ok(())
     }
@@ -202,7 +202,7 @@ impl WorkerResources {
 
 impl WorkerConnectionConfig {
     fn validate(&self) -> TalosResult<()> {
-        let invalid = |message| TalosError::new(ErrorCode::InvalidRequest, message);
+        use crate::validate::invalid;
         if !self
             .image
             .rsplit_once("@sha256:")

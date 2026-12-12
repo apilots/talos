@@ -1,9 +1,8 @@
 use super::*;
 use crate::test_support::{with_worker_environment, NoopAgentCoordinator};
 use talos_config::{TalosPaths, WorkspaceConfig, WorkspaceDefinition};
-use talos_storage::SqliteStorage;
 use talos_store::{
-    project::{MockProjectStore, ProjectRecord},
+    project::{ProjectStore, StorageProjectStore},
     session::DatabaseSessionStore,
 };
 use talos_types::SessionConf;
@@ -22,17 +21,9 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
     };
     worker.llm.model = "worker-model".into();
     worker.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
-        reasoning_replay: Default::default(),
-        reasoning_efforts: None,
-        request_parameters: Default::default(),
-        id: "worker-model".into(),
         name: "Worker model".into(),
         context_window: 32_768,
-        reasoning: false,
-        reasoning_effort: Default::default(),
-        speed: Default::default(),
-        input: Vec::new(),
-        cost: Default::default(),
+        ..talos_config::ProviderModelConfig::new("worker-model")
     }];
     let config = Arc::new(RwLock::new(worker));
     let coordinator = with_worker_environment(
@@ -53,8 +44,9 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
                 )),
         ),
     );
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    crate::test_support::run_test_migrations(storage.pool()).await;
+    let storage = talos_store::in_memory_storage_with_max_connections(5)
+        .await
+        .unwrap();
     let nodes = crate::AgentNodeService::new(Arc::new(
         talos_store::node::DatabaseAgentNodeStore::new(&storage),
     ));
@@ -92,10 +84,10 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
         )
         .await
         .unwrap();
-    let store = Arc::new(DatabaseSessionStore::new(storage).await.unwrap());
+    let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
     let service = SessionService::new(
         store,
-        Arc::new(MockProjectStore::new()),
+        Arc::new(StorageProjectStore::new(storage).await.unwrap()),
         TalosConfig::default(),
         coordinator,
     )
@@ -157,20 +149,20 @@ async fn session_uses_worker_catalog_and_saved_workspace_after_default_changes()
 
 #[tokio::test]
 async fn project_binding_rejects_another_worker_before_session_is_persisted() {
-    let project = ProjectRecord {
-        execution_node_id: "worker-a".into(),
-        project_id: "project-1".into(),
-        name: "Project".into(),
-        user_id: "user-1".into(),
-        directory: "/worker-only".into(),
-        status: Default::default(),
-        created_at: 1,
-        updated_at: 1,
-        session_count: 0,
-    };
+    let storage = talos_store::in_memory_storage().await.unwrap();
+    let projects = Arc::new(StorageProjectStore::new(storage.clone()).await.unwrap());
+    let project = projects
+        .create_project_on_node(
+            "Project",
+            std::path::Path::new("/worker-only"),
+            "user-1",
+            "worker-a",
+        )
+        .await
+        .unwrap();
     let service = crate::test_support::session_service(
-        Arc::new(talos_store::session::MockSessionStore::new()),
-        Arc::new(MockProjectStore::new().with_project(project)),
+        Arc::new(DatabaseSessionStore::new(storage).await.unwrap()),
+        projects,
         TalosConfig::default(),
     )
     .await;
@@ -184,7 +176,7 @@ async fn project_binding_rejects_another_worker_before_session_is_persisted() {
             model_selection: None,
             conf: Some(SessionConf::default()),
             workspace_id: "default".into(),
-            project_id: Some("project-1".into()),
+            project_id: Some(project.project_id),
             current_directory: None,
         })
         .await;

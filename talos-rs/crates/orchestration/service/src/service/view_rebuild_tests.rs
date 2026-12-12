@@ -2,19 +2,11 @@ use super::*;
 
 #[tokio::test]
 async fn view_rebuild_authorizes_before_contacting_an_unavailable_worker() {
-    let (service, store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::WorkerStateUnavailable,
-        }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, store) =
+        test_application_mode(TestAgentExecutionMode::WorkerStateUnavailable).await;
     let actor = Actor::regular("member-user");
     service
-        .create_session(
-            &actor,
-            create_session_params("rebuild-target", request_source(), None),
-        )
+        .create_http_session(&actor, "rebuild-target")
         .await
         .unwrap();
     let before = store.get_session_record("rebuild-target").await.unwrap();
@@ -48,19 +40,10 @@ async fn view_rebuild_authorizes_before_contacting_an_unavailable_worker() {
 
 #[tokio::test]
 async fn view_rebuild_preserves_empty_session_configuration_and_releases_maintenance() {
-    let (service, store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, store) = test_application_mode(TestAgentExecutionMode::Accepted).await;
     let actor = Actor::regular("member-user");
     let created = service
-        .create_session(
-            &actor,
-            create_session_params("rebuild-empty", request_source(), None),
-        )
+        .create_http_session(&actor, "rebuild-empty")
         .await
         .unwrap();
     let before = store.get_session_record("rebuild-empty").await.unwrap();

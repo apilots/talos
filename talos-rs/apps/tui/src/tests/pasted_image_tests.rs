@@ -1,24 +1,27 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::KeyCode;
 use talos_sdk::{AgentUserContent, AgentUserInput};
 
+use super::press;
 use crate::client::GatewayClient;
-use crate::test_support::MockGatewayClient;
+use crate::test_support::{mock_app, MockGatewayClient, MockGatewayState};
 use crate::TuiApp;
+
+async fn image_app() -> (TuiApp, Arc<std::sync::Mutex<MockGatewayState>>) {
+    let (mut app, state) = mock_app();
+    state.lock().unwrap().models[0]
+        .model
+        .input
+        .push(talos_sdk::ModelInputKind::Image);
+    app.initialize_session().await;
+    (app, state)
+}
 
 #[tokio::test]
 async fn pasted_image_uploads_and_sends_only_ordered_file_ids() {
-    let client = Arc::new(MockGatewayClient::new());
-    let state = client.state.clone();
-    state.lock().unwrap().models[0].model.input = vec![
-        talos_sdk::ModelInputKind::Text,
-        talos_sdk::ModelInputKind::Image,
-    ];
-    let gateway_client: Arc<dyn GatewayClient> = client;
-    let mut app = TuiApp::new_with_gateway_client(gateway_client);
-    app.initialize_session().await;
+    let (mut app, state) = image_app().await;
     app.current_project_id = Some("project-1".to_string());
     app.handle_pasted_image(Bytes::from_static(b"png-one"))
         .unwrap();
@@ -55,15 +58,7 @@ async fn pasted_image_uploads_and_sends_only_ordered_file_ids() {
 
 #[tokio::test]
 async fn pasted_image_upload_order_follows_marker_order() {
-    let client = Arc::new(MockGatewayClient::new());
-    let state = client.state.clone();
-    state.lock().unwrap().models[0].model.input = vec![
-        talos_sdk::ModelInputKind::Text,
-        talos_sdk::ModelInputKind::Image,
-    ];
-    let gateway_client: Arc<dyn GatewayClient> = client;
-    let mut app = TuiApp::new_with_gateway_client(gateway_client);
-    app.initialize_session().await;
+    let (mut app, state) = image_app().await;
     app.handle_pasted_image(Bytes::from_static(b"png-one"))
         .unwrap();
     app.cursor_index = 0;
@@ -102,24 +97,13 @@ async fn pasted_image_upload_order_follows_marker_order() {
 
 #[tokio::test]
 async fn pasted_image_marker_edits_are_atomic() {
-    let client = Arc::new(MockGatewayClient::new());
-    client.state.lock().unwrap().models[0].model.input = vec![
-        talos_sdk::ModelInputKind::Text,
-        talos_sdk::ModelInputKind::Image,
-    ];
-    let gateway_client: Arc<dyn GatewayClient> = client;
-    let mut app = TuiApp::new_with_gateway_client(gateway_client);
-    app.initialize_session().await;
+    let (mut app, _) = image_app().await;
     app.handle_pasted_image(Bytes::from_static(b"png")).unwrap();
     let marker = app.input_buffer.clone();
 
-    app.handle_input(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press(&mut app, KeyCode::Left).await;
     assert_eq!(app.cursor_index, 0);
-    app.handle_input(KeyEvent::new(KeyCode::Right, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press(&mut app, KeyCode::Right).await;
     assert_eq!(app.cursor_index, marker.chars().count());
 
     app.cursor_index = 3;
@@ -134,19 +118,8 @@ async fn pasted_image_marker_edits_are_atomic() {
 
 #[tokio::test]
 async fn pasted_image_failure_keeps_draft_and_reuses_successful_uploads() {
-    let client = Arc::new(MockGatewayClient::new());
-    let state = client.state.clone();
-    {
-        let mut state = state.lock().unwrap();
-        state.models[0].model.input = vec![
-            talos_sdk::ModelInputKind::Text,
-            talos_sdk::ModelInputKind::Image,
-        ];
-        state.upload_failure_calls = vec![2];
-    }
-    let gateway_client: Arc<dyn GatewayClient> = client;
-    let mut app = TuiApp::new_with_gateway_client(gateway_client);
-    app.initialize_session().await;
+    let (mut app, state) = image_app().await;
+    state.lock().unwrap().upload_failure_calls = vec![2];
     app.handle_pasted_image(Bytes::from_static(b"png-one"))
         .unwrap();
     app.handle_pasted_image(Bytes::from_static(b"png-two"))
@@ -189,19 +162,10 @@ async fn pasted_image_failure_keeps_draft_and_reuses_successful_uploads() {
 
 #[tokio::test]
 async fn backspace_removes_a_pasted_image_marker_and_attachment() {
-    let client = Arc::new(MockGatewayClient::new());
-    client.state.lock().unwrap().models[0].model.input = vec![
-        talos_sdk::ModelInputKind::Text,
-        talos_sdk::ModelInputKind::Image,
-    ];
-    let gateway_client: Arc<dyn GatewayClient> = client;
-    let mut app = TuiApp::new_with_gateway_client(gateway_client);
-    app.initialize_session().await;
+    let (mut app, _) = image_app().await;
     app.handle_pasted_image(Bytes::from_static(b"png")).unwrap();
 
-    app.handle_input(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press(&mut app, KeyCode::Backspace).await;
 
     assert!(app.input_buffer.is_empty());
     assert!(app.pasted_image_attachments.is_empty());
@@ -218,10 +182,7 @@ async fn wait_for_image_upload(app: &mut TuiApp) {
     .expect("image upload settled");
 }
 
-async fn wait_for_request(
-    app: &mut TuiApp,
-    state: &Arc<std::sync::Mutex<crate::test_support::MockGatewayState>>,
-) {
+async fn wait_for_request(app: &mut TuiApp, state: &Arc<std::sync::Mutex<MockGatewayState>>) {
     for _ in 0..10 {
         app.on_tick().await;
         tokio::task::yield_now().await;
@@ -269,16 +230,10 @@ async fn held_upload_and_recovery_allow_input_and_timeline_progress() {
             client.get_session("sess-test").await.unwrap().id,
             "sess-test"
         );
-        app.handle_input(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-            .await
-            .unwrap();
+        press(&mut app, KeyCode::Enter).await;
         entered.notified().await;
-        app.handle_input(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE))
-            .await
-            .unwrap();
-        app.handle_input(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
-            .await
-            .unwrap();
+        press(&mut app, KeyCode::Char('x')).await;
+        press(&mut app, KeyCode::Esc).await;
         for event in [
             crate::test_support::turn_started_event("sess-test", 1),
             crate::test_support::assistant_block_started_event("message", "sess-test", 2),

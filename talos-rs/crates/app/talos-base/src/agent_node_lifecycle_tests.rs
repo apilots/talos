@@ -19,17 +19,7 @@ struct Fixture {
 impl Fixture {
     async fn new(endpoint: Option<String>) -> Self {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        let storage = Arc::new(
-            SqliteStorage::new_with_max_connections(":memory:", 1)
-                .await
-                .unwrap(),
-        );
-        talos_store::migration::run_migrations(
-            storage.pool(),
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite"),
-        )
-        .await
-        .unwrap();
+        let storage = talos_store::in_memory_storage().await.unwrap();
         let store = Arc::new(DatabaseAgentNodeStore::new(&storage));
         let catalog = Arc::new(talos_store::personal_agent::StorageAgentMetadataStore::new(
             storage.clone(),
@@ -93,6 +83,7 @@ impl Fixture {
                         }),
                         params: Some(pb::Empty {}),
                         stream_heartbeat: false,
+                        capabilities: Vec::new(),
                     },
                 )),
             })

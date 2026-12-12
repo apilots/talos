@@ -4,7 +4,7 @@ use talos_error::{TalosError, TalosResult};
 use talos_types::talos::TalosContentItem;
 
 use crate::runtimes::fs_read::{read_image, requested_file_system_access, run, ReadFileRequest};
-use crate::spec::{ToolBehaviorFlags, ToolResultPolicy};
+use crate::spec::ToolBehaviorFlags;
 use crate::{Tool, ToolContext, ToolOutputPayload};
 use talos_tools_sandbox::{RequestedFileSystemAccess, ToolSandboxOperationKind};
 
@@ -12,13 +12,7 @@ pub struct ReadTool;
 
 #[async_trait]
 impl Tool for ReadTool {
-    fn name(&self) -> &str {
-        "Read"
-    }
-
-    fn internal_name(&self) -> &str {
-        "read"
-    }
+    tool_names!("Read", internal = "read");
 
     fn description(&self) -> &str {
         "Read a file from the local filesystem.\n\nUsage:\n- The file_path parameter may be absolute or workspace-relative.\n- By default, read from the beginning of the file; use offset and limit when you only need a specific section.\n- Line offsets start at 1. Large files support bounded line ranges; use byte_offset/max_bytes for long single lines or the returned nextByteOffset cursor. Byte ranges cannot be combined with line offset/limit.\n- This tool reads files only, not directories. If you need path expansion or directory shape, use Glob first.\n- This tool can read images, PDFs, and Jupyter notebooks when supported.\n- Re-reading an unchanged file with the same arguments is low value; only do it when you need different line ranges or changed state."
@@ -60,9 +54,8 @@ impl Tool for ReadTool {
     fn behavior_flags(&self) -> ToolBehaviorFlags {
         ToolBehaviorFlags {
             read_only: true,
-            destructive: false,
             concurrency_safe: true,
-            requires_user_interaction: false,
+            ..Default::default()
         }
     }
 
@@ -78,13 +71,7 @@ impl Tool for ReadTool {
         requested_file_system_access(&parse_read_request(input)?, context)
     }
 
-    fn result_policy(&self) -> ToolResultPolicy {
-        ToolResultPolicy {
-            max_inline_bytes: 64 * 1024,
-            persist_large_output: false,
-            preview_lines: 200,
-        }
-    }
+    output_budget!(64 * 1024, preview_lines = 200, persist = false);
 
     fn validate_input(&self, input: &Value) -> TalosResult<()> {
         parse_read_request(input)?;
@@ -112,32 +99,26 @@ impl Tool for ReadTool {
                 mime_type: file.mime_type.clone(),
                 label: file.original_filename.clone(),
             };
-            return Ok(ToolOutputPayload::success_with_content_items(
-                serde_json::to_value(&item).map_err(|error| {
-                    TalosError::internal_with_source("Failed to encode image reference.", error)
-                })?,
-                vec![item],
-            ));
+            return ToolOutputPayload::success_json_with_content_items(
+                &item,
+                "encode image reference",
+                vec![item.clone()],
+            );
         }
         let result = run(&request, &context).await?;
-        let structured = serde_json::to_value(&result).map_err(|err| {
-            TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                format!("serialize read response: {}", err),
-            )
-        })?;
-        Ok(ToolOutputPayload::success_with_content_items(
-            structured,
+        ToolOutputPayload::success_json_with_content_items(
+            &result,
+            "serialize read response",
             vec![TalosContentItem::FileRead {
-                path: result.path,
+                path: result.path.clone(),
                 offset: result.offset,
                 limit: result.limit,
                 total_lines: result.total_lines,
                 next_byte_offset: result.next_byte_offset,
-                content: result.content,
+                content: result.content.clone(),
                 truncated: result.truncated,
             }],
-        ))
+        )
     }
 }
 
@@ -150,12 +131,7 @@ fn parse_read_request(input: &Value) -> TalosResult<ReadFileRequest> {
             "Byte ranges and line ranges cannot be combined.",
         ));
     }
-    let request: ReadFileRequest = serde_json::from_value(input.clone()).map_err(|err| {
-        TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            format!("invalid read arguments: {err}"),
-        )
-    })?;
+    let request: ReadFileRequest = crate::decode_tool_request(input.clone(), "read")?;
 
     if request.path.is_none() && request.file_path.is_none() {
         return Err(TalosError::new(

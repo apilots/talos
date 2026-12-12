@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render as renderView, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 
 import "@/shared/i18n/setup";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ReactElement } from "react";
+import { renderWithQueryClient as render } from "@/shared/test/query-wrapper";
 import { TalosApiError } from "@talos/sdk-browser";
 import { ChatSessionPage } from "./ChatSessionPage";
 import { getChatSessionPageMocks, resetChatSessionPageMocks } from "./ChatSessionPage.test-support";
@@ -26,10 +25,6 @@ vi.mock("@/shared/store/app-store", async () => {
 
 const mocks = getChatSessionPageMocks();
 const apiMocks = vi.hoisted(() => ({ node: "embedded", reserved: false, list: vi.fn(), files: vi.fn(), draftFiles: vi.fn() }));
-function render(ui: ReactElement) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return renderView(ui, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
-}
 
 vi.mock("@/shared/api/client", () => ({ getTalosClient: (owner?: { sessionId?: string }) => ({
   automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [] }) },

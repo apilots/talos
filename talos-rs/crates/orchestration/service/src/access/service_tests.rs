@@ -1,84 +1,32 @@
 use super::{Actor, CreateSessionRequest, ResourceAccessService};
-use async_trait::async_trait;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use talos_error::TalosResult;
-use talos_store::project::{ProjectRecord, ProjectStore};
-use talos_store::session::{
-    AccumulateSessionUsageParams, PatchSessionParams, SessionQuery, SessionRecord, SessionStore,
-    SessionSummary,
-};
+use crate::test_support::test_session_record;
+use std::path::PathBuf;
+use std::sync::Arc;
+use talos_store::project::StorageProjectStore;
+use talos_store::session::SessionRecord;
 use talos_types::talos::{SessionSource, SessionSourceProvider, SessionSourceType};
 use talos_types::{
-    AgentTurnRef, ModelRef, ModelSelection, ProjectPatch, SessionConf, SessionListRequest,
-    TalosConfig, DEFAULT_SESSION_TITLE,
+    AgentTurnRef, ModelRef, ModelSelection, SessionConf, SessionListRequest, TalosConfig,
 };
 
-use crate::test_support::NoopAgentCoordinator;
-
-#[derive(Default)]
-struct RecordingSessionStore {
-    legacy_sessions: Mutex<std::collections::BTreeSet<String>>,
-    listed_queries: Mutex<Vec<SessionQuery>>,
-    records: Mutex<Vec<SessionRecord>>,
-    deleted_sessions: Mutex<Vec<String>>,
-    projects: Mutex<Vec<ProjectRecord>>,
-}
-
-impl RecordingSessionStore {
-    fn from_records(records: Vec<SessionRecord>) -> Self {
-        Self {
-            legacy_sessions: Default::default(),
-            listed_queries: Mutex::new(Vec::new()),
-            records: Mutex::new(records),
-            deleted_sessions: Mutex::new(Vec::new()),
-            projects: Mutex::new(Vec::new()),
-        }
-    }
-}
-
-async fn recording_session_service(
-    store: Arc<RecordingSessionStore>,
-) -> Arc<crate::session::SessionService> {
-    let mut config = TalosConfig::default();
-    config.llm.model = "default".to_string();
-    config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
-        reasoning_replay: Default::default(),
-        reasoning_efforts: None,
-        request_parameters: Default::default(),
-        id: config.llm.model.clone(),
-        name: "Default test model".to_string(),
-        context_window: 32_768,
-        reasoning: false,
-        reasoning_effort: Default::default(),
-        speed: Default::default(),
-        input: Vec::new(),
-        cost: Default::default(),
-    }];
-    Arc::new(crate::test_support::session_service(store.clone(), store, config).await)
-}
+use crate::test_support::{NoopAgentCoordinator, RecordingSessionStore};
 
 async fn recording_access_service(
     coordinator: Arc<dyn talos_coordinator::AgentCoordinator>,
     store: Arc<RecordingSessionStore>,
 ) -> ResourceAccessService {
-    let sessions = recording_session_service(store.clone()).await;
-    let projects = Arc::new(crate::project::ProjectService::new(store));
     let mut config = TalosConfig::default();
     config.llm.model = "default".into();
     config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
-        reasoning_replay: Default::default(),
-        reasoning_efforts: None,
-        request_parameters: Default::default(),
-        id: "default".into(),
         name: "Default test model".into(),
         context_window: 32_768,
-        reasoning: false,
-        reasoning_effort: Default::default(),
-        speed: Default::default(),
-        input: Vec::new(),
-        cost: Default::default(),
+        ..talos_config::ProviderModelConfig::new("default")
     }];
+    let project_store = Arc::new(StorageProjectStore::in_memory().await.unwrap());
+    let sessions = Arc::new(
+        crate::test_support::session_service(store, project_store.clone(), config.clone()).await,
+    );
+    let projects = Arc::new(crate::project::ProjectService::new(project_store));
     ResourceAccessService::with_services(
         crate::test_support::with_environment(coordinator, config).await,
         sessions,
@@ -86,312 +34,6 @@ async fn recording_access_service(
         false,
         None,
     )
-}
-
-#[async_trait]
-impl SessionStore for RecordingSessionStore {
-    async fn ensure_worker_execution_session(&self, session_id: &str) -> TalosResult<()> {
-        if self.legacy_sessions.lock().unwrap().contains(session_id) {
-            return Err(talos_error::TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                "This Session is read-only history.",
-            ));
-        }
-        Ok(())
-    }
-
-    async fn set_generated_title(
-        &self,
-        _identity: &talos_agent_api::AgentTurnRef,
-        _title: &str,
-    ) -> TalosResult<bool> {
-        Ok(false)
-    }
-
-    async fn insert_session_record(&self, record: &SessionRecord) -> TalosResult<()> {
-        self.records.lock().unwrap().push(record.clone());
-        Ok(())
-    }
-
-    async fn get_session_record(&self, session_id: &str) -> TalosResult<Option<SessionRecord>> {
-        Ok(self
-            .records
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|record| record.id == session_id)
-            .cloned())
-    }
-
-    async fn get_subagent_record(
-        &self,
-        tree_root_session_id: &str,
-        agent_path: &talos_types::AgentPath,
-    ) -> TalosResult<Option<SessionRecord>> {
-        Ok(self
-            .records
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|record| match &record.tree_identity {
-                talos_store::session::SessionTreeIdentity::Subagent {
-                    tree_root_session_id: root,
-                    path,
-                    ..
-                } => root == tree_root_session_id && path == agent_path,
-                talos_store::session::SessionTreeIdentity::Primary => false,
-            })
-            .cloned())
-    }
-
-    async fn list_session_records(&self, query: &SessionQuery) -> TalosResult<Vec<SessionRecord>> {
-        self.listed_queries.lock().unwrap().push(query.clone());
-        let offset = query.offset.unwrap_or_default();
-        let limit = query.limit.unwrap_or(usize::MAX);
-        Ok(self
-            .records
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|record| {
-                query
-                    .user_id
-                    .as_ref()
-                    .is_none_or(|user_id| &record.user_id == user_id)
-            })
-            .filter(|record| {
-                query
-                    .project_id
-                    .as_ref()
-                    .is_none_or(|project_id| record.project_id.as_ref() == Some(project_id))
-            })
-            .skip(offset)
-            .take(limit)
-            .cloned()
-            .collect())
-    }
-
-    async fn active_session_ids(
-        &self,
-        _session_ids: &[String],
-    ) -> TalosResult<std::collections::BTreeSet<String>> {
-        Ok(std::collections::BTreeSet::new())
-    }
-
-    async fn count_session_records(&self, query: &SessionQuery) -> TalosResult<usize> {
-        Ok(self
-            .records
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|record| {
-                query
-                    .user_id
-                    .as_ref()
-                    .is_none_or(|user_id| &record.user_id == user_id)
-            })
-            .count())
-    }
-
-    async fn summarize_sessions(&self, user_id: &str) -> TalosResult<SessionSummary> {
-        let records = self.records.lock().unwrap();
-        let (session_count, message_count) = records
-            .iter()
-            .filter(|record| record.user_id == user_id)
-            .fold((0_u64, 0_u64), |(count, messages), record| {
-                (count + 1, messages + record.message_count)
-            });
-        Ok(SessionSummary {
-            session_count,
-            message_count,
-        })
-    }
-
-    async fn has_active_subagent_turn(&self, _tree_root_session_id: &str) -> TalosResult<bool> {
-        Ok(false)
-    }
-
-    async fn has_nonterminal_turns(&self, _node_id: Option<&str>) -> TalosResult<bool> {
-        Ok(false)
-    }
-
-    async fn patch_session(
-        &self,
-        params: PatchSessionParams,
-    ) -> TalosResult<Option<SessionRecord>> {
-        let mut records = self.records.lock().unwrap();
-        let Some(stored) = records
-            .iter_mut()
-            .find(|stored| stored.id == params.session_id)
-        else {
-            return Ok(None);
-        };
-        use talos_store::session::SessionRecordPatch;
-        match params.change {
-            SessionRecordPatch::Settings {
-                conf,
-                current_directory,
-                pinned,
-            } => {
-                stored.conf = conf;
-                stored.current_directory = current_directory;
-                if let Some(pinned) = pinned {
-                    stored.pinned = pinned;
-                }
-                stored.last_activity = params.last_activity;
-            }
-            SessionRecordPatch::Pinned(pinned) => {
-                stored.pinned = pinned;
-            }
-        }
-        Ok(Some(stored.clone()))
-    }
-
-    async fn accumulate_session_usage(
-        &self,
-        params: AccumulateSessionUsageParams,
-    ) -> TalosResult<Option<SessionRecord>> {
-        let mut records = self.records.lock().unwrap();
-        let Some(stored) = records
-            .iter_mut()
-            .find(|stored| stored.id == params.session_id)
-        else {
-            return Ok(None);
-        };
-        stored.usage.tokens.accumulate(&params.tokens);
-        stored.last_activity = params.last_activity;
-        Ok(Some(stored.clone()))
-    }
-
-    async fn clear_session_history(&self, session_id: &str, cleared_at: u64) -> TalosResult<bool> {
-        let mut records = self.records.lock().unwrap();
-        let Some(record) = records.iter_mut().find(|record| record.id == session_id) else {
-            return Ok(false);
-        };
-        record.title = DEFAULT_SESSION_TITLE.to_string();
-        record.last_activity = cleared_at;
-        record.message_count = 0;
-        record.latest_turn_seq = 0;
-        record.memory_processed_until_event_seq = 0;
-        record.usage = talos_types::SessionUsage::default();
-        Ok(true)
-    }
-
-    async fn update_context_usage(
-        &self,
-        session_id: &str,
-        context_usage: &talos_types::ContextUsage,
-    ) -> TalosResult<bool> {
-        let mut records = self.records.lock().unwrap();
-        let Some(stored) = records.iter_mut().find(|stored| stored.id == session_id) else {
-            return Ok(false);
-        };
-        stored.usage.context = Some(context_usage.clone());
-        Ok(true)
-    }
-
-    async fn advance_memory_processed_until_event_seq(
-        &self,
-        session_id: &str,
-        _expected_until_seq: u64,
-        next_until_seq: u64,
-    ) -> TalosResult<()> {
-        if let Some(record) = self
-            .records
-            .lock()
-            .unwrap()
-            .iter_mut()
-            .find(|record| record.id == session_id)
-        {
-            record.memory_processed_until_event_seq = next_until_seq;
-        }
-        Ok(())
-    }
-
-    async fn delete_session_record(&self, session_id: &str) -> TalosResult<bool> {
-        self.deleted_sessions
-            .lock()
-            .unwrap()
-            .push(session_id.to_string());
-        let mut records = self.records.lock().unwrap();
-        let len_before = records.len();
-        records.retain(|record| record.id != session_id);
-        Ok(records.len() != len_before)
-    }
-
-    async fn discard_unstarted_session(&self, _session_id: &str) -> TalosResult<bool> {
-        unreachable!("This fixture does not discard Sessions.")
-    }
-
-    async fn delete_session_tree(&self, tree_root_session_id: &str) -> TalosResult<bool> {
-        self.delete_session_record(tree_root_session_id).await
-    }
-}
-
-#[async_trait]
-impl ProjectStore for RecordingSessionStore {
-    async fn list_projects(&self) -> TalosResult<Vec<ProjectRecord>> {
-        Ok(self.projects.lock().unwrap().clone())
-    }
-
-    async fn get_project(&self, project_id: &str) -> TalosResult<Option<ProjectRecord>> {
-        Ok(self
-            .projects
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|project| project.project_id == project_id)
-            .cloned())
-    }
-
-    async fn count_projects_for_owner(&self, user_id: &str) -> TalosResult<u64> {
-        Ok(self
-            .projects
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|project| project.user_id == user_id)
-            .count() as u64)
-    }
-
-    async fn create_project(&self, _name: &str, _directory: &Path) -> TalosResult<ProjectRecord> {
-        unreachable!("not used in this test")
-    }
-
-    async fn create_project_for_owner(
-        &self,
-        _name: &str,
-        _directory: &Path,
-        _user_id: &str,
-    ) -> TalosResult<ProjectRecord> {
-        unreachable!("not used in this test")
-    }
-
-    async fn create_project_on_node(
-        &self,
-        name: &str,
-        directory: &Path,
-        user_id: &str,
-        node_id: &str,
-    ) -> TalosResult<ProjectRecord> {
-        let mut project = self
-            .create_project_for_owner(name, directory, user_id)
-            .await?;
-        project.execution_node_id = node_id.to_owned();
-        Ok(project)
-    }
-
-    async fn patch_project(
-        &self,
-        _project_id: &str,
-        _patch: &ProjectPatch,
-    ) -> TalosResult<Option<ProjectRecord>> {
-        unreachable!("not used in this test")
-    }
-
-    async fn delete_project(&self, _project_id: &str) -> TalosResult<()> {
-        unreachable!("not used in this test")
-    }
 }
 
 fn record_for(
@@ -408,29 +50,16 @@ fn record_for(
         ..SessionConf::default()
     };
     SessionRecord {
-        session_kind: talos_types::SessionKind::Standard,
-        id: session_id.to_string(),
-        agent_id: "default".to_string(),
-        execution_node_id: "embedded".to_string(),
-        tree_identity: talos_store::session::SessionTreeIdentity::Primary,
-        title: DEFAULT_SESSION_TITLE.to_string(),
         user_id: user_id.to_string(),
         source_type: SessionSourceType::Http,
         source_provider: SessionSourceProvider::Http,
         channel_id: Some("web".to_string()),
-        thread_id: None,
-        environment: None,
         created_at: 0,
         last_activity: 0,
-        message_count: 0,
-        latest_turn_seq: 0,
-        memory_processed_until_event_seq: 0,
-        usage: talos_types::SessionUsage::default(),
         conf,
-        workspace_id: "default".to_string(),
         project_id,
         current_directory,
-        pinned: false,
+        ..test_session_record(session_id)
     }
 }
 

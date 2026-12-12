@@ -55,13 +55,7 @@ async fn git_context_is_scoped_to_the_project_owner_and_uses_the_session_checkou
             linked.to_str().unwrap(),
         ],
     );
-    let (service, _) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, _) = test_application_mode(TestAgentExecutionMode::Accepted).await;
     let actor = Actor::regular("git-owner");
     let project = service
         .create_project(
@@ -132,13 +126,7 @@ async fn requested_branch_placement_updates_the_session_checkout_on_send() {
     let temp = tempfile::tempdir().unwrap();
     let repository = temp.path().canonicalize().unwrap().join("repository");
     initialize_repository(&repository);
-    let (service, _) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, _) = test_application_mode(TestAgentExecutionMode::Accepted).await;
     let actor = Actor::regular("branch-owner");
     let mut request = start_turn_request("typed-branch-placement", "Implement the change.");
     request.current_directory = Some(repository.clone());
@@ -193,13 +181,7 @@ async fn failed_branch_creation_keeps_checkout_and_one_terminal_notice_on_retry(
     let repository = temp.path().canonicalize().unwrap().join("repository");
     initialize_repository(&repository);
     git(&repository, &["branch", "already-exists"]);
-    let (service, _) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, _) = test_application_mode(TestAgentExecutionMode::Accepted).await;
     let actor = Actor::regular("branch-owner");
     let session_id = "failed-branch-placement";
     let mut request = start_turn_request(session_id, "Implement the change.");
@@ -251,9 +233,7 @@ async fn worker_receipt_recovers_a_missing_product_result_notice() {
             .with_runtime_paths(talos_config::TalosPaths::from_home(root.join(".talos")));
         let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
         let (service, _) = test_application_with_storage(
-            Arc::new(TestAgentExecution {
-                mode: TestAgentExecutionMode::Accepted,
-            }),
+            TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
             Arc::new(TestAgentCoordinator {}),
             config,
             None,
@@ -337,9 +317,7 @@ async fn failed_execution_replays_the_committed_worktree_without_allocating_anot
     let config = configured_test_config()
         .with_runtime_paths(talos_config::TalosPaths::from_home(root.join(".talos")));
     let (service, _) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::ExecutionFailed,
-        }),
+        TestAgentExecution::fixture(TestAgentExecutionMode::ExecutionFailed),
         config,
     )
     .await;
@@ -445,9 +423,7 @@ async fn typed_request_rebinds_an_idle_session_to_a_named_checkout_from_selected
     let config = configured_test_config()
         .with_runtime_paths(talos_config::TalosPaths::from_home(talos_home.clone()));
     let (service, _) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
+        TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
         config,
     )
     .await;
@@ -531,13 +507,7 @@ async fn typed_request_rebinds_an_idle_session_to_a_named_checkout_from_selected
 
 #[tokio::test]
 async fn registered_office_preview_rejects_an_unavailable_selected_worker() {
-    let (service, _) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, _) = test_application_mode(TestAgentExecutionMode::Accepted).await;
     let actor = Actor::regular("preview-owner");
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../../talos-e2e/fixtures/resource-preview/matrix-word.docx");

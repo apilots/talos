@@ -1,6 +1,4 @@
-use super::tests::{
-    configured_test_config, test_application, TestAgentExecution, TestAgentExecutionMode,
-};
+use super::tests::{test_application_mode, TestAgentExecutionMode};
 use crate::Actor;
 use std::sync::Arc;
 use talos_config::{ConfigStore, InMemoryLlmConfigStore, SessionMessageSendPolicy};
@@ -9,13 +7,7 @@ use talos_types::{ConfigGetRequest, ConfigPath, ConfigResponse, ConfigUpdateRequ
 #[tokio::test]
 async fn product_policy_uses_product_store_without_connecting_selected_worker() {
     let product_store = Arc::new(InMemoryLlmConfigStore::new(Default::default()));
-    let (service, _) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, _) = test_application_mode(TestAgentExecutionMode::Accepted).await;
     let service = service.with_product_config_store(product_store.clone());
     let admin = Actor::regular("member").with_role(talos_auth::UserRole::Admin);
     let response = service
