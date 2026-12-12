@@ -152,10 +152,16 @@ export function createUiSlice(set: UiSliceSetter): UiSlice {
       return { ...snapshot, workspaceOwner: owner, workspaceOpen: restoreOpen && snapshot.workspaceOpen, workspaceExpanded: false };
     }),
     openWorkspaceWindow: (window) => updateWorkspace((state) => {
+      if (window.kind === "subagents" && (state.workspaceOwner?.context.kind !== "session" || state.workspaceOwner.context.sessionId !== window.sessionId)) return {};
       const key = workspaceWindowKey(window);
+      const existing = state.workspaceWindows.some(entry => workspaceWindowKey(entry) === key);
+      const windows = existing ? state.workspaceWindows.map(entry => {
+        if (workspaceWindowKey(entry) !== key) return entry;
+        if (window.kind === "subagents") return { ...window, listRevision: state.workspaceFocusRevision + 1 };
+        return "position" in window && window.position ? { ...entry, position: window.position } : entry;
+      }) : [...state.workspaceWindows, window];
       return {
-        workspaceWindows: state.workspaceWindows.some(entry => workspaceWindowKey(entry) === key)
-          ? (window.kind !== "computer" && window.position ? state.workspaceWindows.map(entry => workspaceWindowKey(entry) === key ? { ...entry, position: window.position } : entry) : state.workspaceWindows) : [...state.workspaceWindows, window],
+        workspaceWindows: windows,
         workspaceActiveKey: key,
         workspaceOpen: true,
         workspaceFocusRevision: state.workspaceFocusRevision + 1,

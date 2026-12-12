@@ -41,7 +41,7 @@ impl SessionService {
         self.authorize_worker(node_id, user_id).await?;
         self.coordinator.worker_environment(node_id, user_id).await
     }
-    pub(super) async fn model_info_for_selection(
+    pub(crate) async fn model_info_for_selection(
         &self,
         node_id: &str,
         user_id: &str,

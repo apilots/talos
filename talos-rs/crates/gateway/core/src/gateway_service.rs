@@ -17,6 +17,7 @@ pub use crate::ServiceGateway;
 mod forwarding;
 
 gateway_implementation! {
+    session_subagents(SessionSubagentsRequest) -> SessionSubagentsResponse;
     list_agents(AgentListRequest) -> AgentListResponse;
     read_agent(AgentReadRequest) -> PersonalAgentInfo;
     create_agent(AgentCreateRequest) -> PersonalAgentInfo;

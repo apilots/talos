@@ -295,6 +295,7 @@ pub struct SpawnSubagentRequest {
     pub caller: AgentCaller,
     pub task_name: String,
     pub prompt: String,
+    pub model_selection: Option<crate::ModelSelection>,
 }
 
 /// Public arguments accepted by `spawn_agent`.
@@ -305,6 +306,9 @@ pub struct SpawnAgentArguments {
     pub task_name: String,
     #[schemars(length(min = 1, max = 32768))]
     pub prompt: String,
+    /// Only for an explicit user request. Omit to inherit the parent model and effort.
+    #[ts(optional = nullable)]
+    pub model_selection: Option<crate::ModelSelection>,
 }
 
 /// Public arguments accepted by `send_message`.
@@ -488,4 +492,42 @@ pub enum CollaborationToolResult {
     InterruptAgent(SubagentSnapshot),
     FollowupTask(SubagentSnapshot),
     ListAgents(AgentTreeSnapshot),
+}
+
+/// Read-only descendants of an authorized primary session.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SessionSubagentsRequest {
+    pub session_id: String,
+    pub cursor: Option<String>,
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSubagentsResponse {
+    pub data: Vec<SessionSubagent>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSubagent {
+    pub subagent: SubagentRef,
+    pub model_selection: crate::ModelSelection,
+    pub status: SessionSubagentStatus,
+    /// Start of the current turn or settlement of the last turn, in Unix seconds.
+    #[ts(type = "number")]
+    pub status_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SessionSubagentStatus {
+    Running,
+    WaitingUserAction,
+    Cancelling,
+    Completed,
+    Failed,
+    Interrupted,
 }

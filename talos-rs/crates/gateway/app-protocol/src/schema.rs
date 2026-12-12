@@ -6,9 +6,11 @@ mod automation;
 mod browser;
 mod desktop;
 mod file_preview;
+mod subagents;
 pub use browser::generate_typescript as generate_browser_typescript;
 pub use desktop::generate_typescript as generate_desktop_typescript;
 pub use file_preview::generate_typescript as generate_file_preview_typescript;
+pub use subagents::generate_typescript as generate_subagents_typescript;
 mod error_codes;
 use error_codes::{export_app_server_error_code, export_error_code_runtime_enum};
 mod typescript;
@@ -119,6 +121,7 @@ pub struct AppProtocolSchemaRoot {
     pub trajectory_readtool_response: talos_agent_api::trajectory::TrajectoryReadToolResponse,
     pub trajectory_readpayload_response: talos_agent_api::trajectory::TrajectoryReadPayloadResponse,
     pub trajectory_payload: talos_agent_api::trajectory::TrajectoryPayload,
+    pub session_subagents_response: talos_types::SessionSubagentsResponse,
     pub session_history_response: talos_agent_api::SessionHistoryResponse,
     pub session_active_turn_response: talos_agent_api::SessionActiveTurnResponse,
     pub pending_user_action: talos_types::PendingUserAction,
@@ -163,6 +166,7 @@ pub fn generate_typescript() -> String {
     output.push_str(&browser::imports());
     output.push_str(&desktop::imports());
     output.push_str(&file_preview::imports());
+    output.push_str(&subagents::imports());
     output.push_str(&export::<crate::version::ProtocolVersion>());
     let version = serde_json::to_string(&crate::version::ProtocolVersion::CURRENT)
         .expect("serialize protocol version");
@@ -311,7 +315,12 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<
         talos_agent_api::trajectory::TrajectoryPayloadEncoding,
     >());
+    output.push_str(&export::<talos_types::SessionSubagentsRequest>());
+    output.push_str(&export::<talos_types::SessionSubagentsResponse>());
+    output.push_str(&export::<talos_types::SessionSubagent>());
+    output.push_str(&export::<talos_types::SessionSubagentStatus>());
     output.push_str(&export::<talos_types::SessionHistorySort>());
+
     output.push_str(&export::<talos_types::SessionHistoryRequest>());
     output.push_str(&export::<talos_agent_api::SessionHistoryResponse>());
     output.push_str(&export::<talos_agent_api::SessionHistoryTurn>());
@@ -699,18 +708,6 @@ pub fn generate_typescript() -> String {
     output.push_str(&export::<
         talos_types::ApiResponse<talos_types::UserCurrentResponse>,
     >());
-    output.push_str(&export::<talos_types::AgentPath>());
-    output.push_str(&export::<talos_types::AgentTurnRef>());
-    output.push_str(&export::<talos_types::SubagentRef>());
-    output.push_str(&export::<talos_types::SubagentSpawnResult>());
-    output.push_str(&export::<talos_types::SendMessageResult>());
-    output.push_str(&export::<talos_types::SubagentOutcome>());
-    output.push_str(&export::<talos_types::SubagentUpdateKind>());
-    output.push_str(&export::<talos_types::SubagentUpdate>());
-    output.push_str(&export::<talos_types::SubagentSnapshot>());
-    output.push_str(&export::<talos_types::AgentTreeNode>());
-    output.push_str(&export::<talos_types::AgentTreeSnapshot>());
-    output.push_str(&export::<talos_types::CollaborationToolResult>());
     output.push_str(&export::<talos_types::talos::JsonContentValue>());
     output.push_str(&export::<talos_types::talos::ToolArguments>());
     output.push_str(&export::<talos_types::talos::DynamicToolArguments>());

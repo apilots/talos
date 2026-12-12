@@ -33,6 +33,7 @@ async fn send_message_rejects_a_non_running_child() {
     let spawned = services
         .subagents
         .spawn(SpawnSubagentRequest {
+            model_selection: None,
             caller: parent.clone(),
             task_name: "research".to_string(),
             prompt: "Review".to_string(),

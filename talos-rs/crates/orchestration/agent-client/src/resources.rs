@@ -212,6 +212,9 @@ impl AgentSessionDataClient {
                 params: Some(pb::SpawnSubagentParams {
                     caller: Some(encode_caller(request.caller)),
                     task_name: request.task_name,
+                    model_selection: request
+                        .model_selection
+                        .map(harness_pb::encode_model_selection),
                     prompt: request.prompt,
                 }),
             },

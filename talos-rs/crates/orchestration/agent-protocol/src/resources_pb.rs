@@ -19,6 +19,10 @@ pub fn decode_spawn_params(
     Ok(SpawnSubagentRequest {
         caller: decode_caller(value.caller)?,
         task_name: value.task_name,
+        model_selection: value
+            .model_selection
+            .map(|selection| harness_pb::decode_model_selection(Some(selection)))
+            .transpose()?,
         prompt: value.prompt,
     })
 }
@@ -191,3 +195,7 @@ fn invalid() -> TalosError {
         "Agent Session data RPC payload is invalid",
     )
 }
+
+#[cfg(test)]
+#[path = "resources_pb_tests.rs"]
+mod tests;

@@ -243,6 +243,7 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
   "session/compact": sessionParams,
   "session/delete": sessionParams,
   "session/history": sessionParams,
+  "session/subagents": sessionParams,
   "session/list": emptyParams,
   "session/patch": sessionParams,
   "session/get": sessionParams,

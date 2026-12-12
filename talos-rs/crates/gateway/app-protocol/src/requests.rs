@@ -137,6 +137,8 @@ pub enum ClientRequestParams {
     SessionRebuildView(SessionRebuildViewRequest),
     #[serde(rename = "session/active_turn")]
     SessionActiveTurn(SessionActiveTurnRequest),
+    #[serde(rename = "session/subagents")]
+    SessionSubagents(talos_types::SessionSubagentsRequest),
     #[serde(rename = "session/history")]
     SessionHistory(SessionHistoryRequest),
     #[serde(rename = "timeline/recover")]
@@ -432,6 +434,7 @@ impl ClientRequestParams {
             Self::SessionFork(..) => ClientMethod::SessionFork,
             Self::SessionRebuildView(..) => ClientMethod::SessionRebuildView,
             Self::SessionActiveTurn(..) => ClientMethod::SessionActiveTurn,
+            Self::SessionSubagents(..) => ClientMethod::SessionSubagents,
             Self::SessionHistory(..) => ClientMethod::SessionHistory,
             Self::TimelineRecover(..) => ClientMethod::TimelineRecover,
             Self::ProjectCreate(..) => ClientMethod::ProjectCreate,

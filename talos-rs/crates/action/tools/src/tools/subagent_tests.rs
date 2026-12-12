@@ -316,8 +316,37 @@ async fn turn_bound_tools_require_a_trusted_agent() {
     assert!(control.calls.lock().unwrap().is_empty());
 }
 
+#[tokio::test]
+async fn spawn_forwards_only_an_explicit_model_selection() {
+    let control = Arc::new(RecordingControl::default());
+    let selection = json!({"modelRef":{"provider":"local","id":"code"},"reasoningEffort":"high"});
+    execute(
+        "spawn_agent",
+        json!({"taskName":"review","prompt":"Review","modelSelection":selection}),
+        control.clone(),
+    )
+    .await
+    .unwrap();
+    execute(
+        "spawn_agent",
+        json!({"taskName":"check","prompt":"Check"}),
+        control.clone(),
+    )
+    .await
+    .unwrap();
+    let calls = control.calls.lock().unwrap();
+    let [Call::Spawn(explicit), Call::Spawn(inherited)] = calls.as_slice() else {
+        panic!("expected two spawn calls")
+    };
+    assert_eq!(
+        explicit.model_selection,
+        Some(serde_json::from_value(selection).unwrap())
+    );
+    assert!(inherited.model_selection.is_none());
+}
+
 #[test]
-fn spawn_agent_schema_only_exposes_task_name_and_prompt() {
+fn spawn_agent_schema_has_optional_model_selection() {
     let schema = subagent_tools()
         .into_iter()
         .find(|tool| tool.name() == "spawn_agent")
@@ -328,7 +357,11 @@ fn spawn_agent_schema_only_exposes_task_name_and_prompt() {
 
     assert_eq!(
         properties.keys().cloned().collect::<Vec<_>>(),
-        ["prompt".to_string(), "taskName".to_string()]
+        [
+            "modelSelection".to_string(),
+            "prompt".to_string(),
+            "taskName".to_string()
+        ]
     );
     assert_eq!(schema["required"], json!(["prompt", "taskName"]));
     assert_eq!(schema["additionalProperties"], false);
@@ -431,4 +464,35 @@ fn collaboration_payload_rejects_the_complete_oversized_result() {
     let error = collaboration_payload(result).unwrap_err();
 
     assert!(error.is_code(talos_error::ErrorCode::ToolExecutionFailed));
+}
+
+#[test]
+fn spawn_catalog_advertises_routing_ids_and_efforts_without_provider_request_data() {
+    let registry = crate::ToolRegistry::new().with_subagent_models(|| {
+        let mut config = talos_types::TalosConfig::default();
+        config.llm.anthropic.models = vec![serde_json::from_value(json!({
+            "id":"code-test", "name":"Coding", "context_window":32000, "reasoning":true,
+            "reasoning_efforts":["medium","high"],"request_parameters":{"sensitive":"do-not-expose"}
+        }))
+        .unwrap()];
+        talos_types::resolve_model_catalog(&config.llm)
+    });
+    crate::register_subagent_tools(&registry);
+    let description = registry
+        .get_tool_definitions()
+        .into_iter()
+        .find(|tool| tool.name == "spawn_agent")
+        .unwrap()
+        .description;
+    for field in [
+        "inherit",
+        "modelSelection",
+        "anthropic",
+        "code-test",
+        "Coding",
+        "high",
+    ] {
+        assert!(description.contains(field), "{field}");
+    }
+    assert!(!description.contains("do-not-expose"));
 }
