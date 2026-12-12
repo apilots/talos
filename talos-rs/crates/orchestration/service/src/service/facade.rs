@@ -394,12 +394,24 @@ impl TalosService {
             .await
     }
 
+    pub async fn session_subagents(
+        &self,
+        actor: &Actor,
+        request: talos_types::SessionSubagentsRequest,
+    ) -> ServiceResult<talos_types::SessionSubagentsResponse> {
+        let root = self.access.load_session(actor, &request.session_id).await?;
+        self.subagents.session_page(&root, request).await
+    }
+
     pub async fn get_session_history(
         &self,
         actor: &Actor,
         request: talos_types::SessionHistoryRequest,
     ) -> ServiceResult<talos_agent_api::SessionHistoryResponse> {
-        let _session = self.access.load_session(actor, &request.session_id).await?;
+        let _session = self
+            .access
+            .load_history_session(actor, &request.session_id)
+            .await?;
         self.history
             .read_sorted(
                 &request.session_id,
@@ -415,7 +427,7 @@ impl TalosService {
         actor: &Actor,
         session_id: &str,
     ) -> ServiceResult<talos_agent_api::SessionActiveTurnResponse> {
-        let _session = self.access.load_session(actor, session_id).await?;
+        let _session = self.access.load_history_session(actor, session_id).await?;
         self.events.read_active_turn(session_id).await
     }
 

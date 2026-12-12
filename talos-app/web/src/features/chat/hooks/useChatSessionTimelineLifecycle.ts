@@ -23,7 +23,8 @@ interface UseChatSessionTimelineLifecycleOptions {
   sessionId: string;
   sessionAvailable: boolean;
   streamState?: StreamSessionState;
-  messageQueue: ReturnType<typeof useSessionMessageQueue>;
+  observerComputerId?: string;
+  messageQueue?: ReturnType<typeof useSessionMessageQueue>;
 }
 
 /** Owns Session-scoped Timeline recovery, maintenance observation, and compaction selection. */
@@ -34,6 +35,7 @@ export function useChatSessionTimelineLifecycle({
   sessionAvailable,
   streamState,
   messageQueue,
+  observerComputerId,
 }: UseChatSessionTimelineLifecycleOptions) {
   const [observedMaintenanceSessionId, setObservedMaintenanceSessionId] = useState<string>();
   const { connectionKey, queryClient, invalidateSessionQueries } = useSessionQueryInvalidation(sessionId);
@@ -59,16 +61,20 @@ export function useChatSessionTimelineLifecycle({
       (Boolean(streamState?.isStreaming) || (activeTurnQuery.isSuccess && activeTurnQuery.isFetchedAfterMount)) &&
       (!sessionAvailable || (sessionHistoryQuery.isSuccess && sessionHistoryQuery.isFetchedAfterMount)),
     async () => {
-      await invalidateSessionQueries();
+      if (observerComputerId) {
+        await queryClient.invalidateQueries({ queryKey: chatKeys.activeTurn(connectionKey, sessionId, observerComputerId) });
+      } else {
+        await invalidateSessionQueries();
+      }
     },
     messageQueue,
     {
-      onCompletedTurn: (turn, eventId) => queryClient.setQueryData<SessionHistoryResponse>(chatKeys.sessionHistory(connectionKey, sessionId),
+      onCompletedTurn: (turn, eventId) => queryClient.setQueryData<SessionHistoryResponse>(chatKeys.sessionHistory(connectionKey, sessionId, observerComputerId),
         current => appendHistoryTurn(current, turn, eventId)),
-      onNotice: event => queryClient.setQueryData<SessionHistoryResponse>(chatKeys.sessionHistory(connectionKey, sessionId),
+      onNotice: event => queryClient.setQueryData<SessionHistoryResponse>(chatKeys.sessionHistory(connectionKey, sessionId, observerComputerId),
         current => appendHistoryNotice(current, event)),
       onActiveTurnMetadata: snapshot => {
-        const key = chatKeys.sessionHistory(connectionKey, sessionId);
+        const key = chatKeys.sessionHistory(connectionKey, sessionId, observerComputerId);
         const known = queryClient.getQueryData<SessionHistoryResponse>(key)?.data.some(turn => turn.identity.turnId === snapshot.identity.turnId) ?? false;
         if (known && snapshot.automationInput) {
           queryClient.setQueryData<SessionHistoryResponse>(key, current => current
@@ -77,6 +83,7 @@ export function useChatSessionTimelineLifecycle({
         }
         return known;
       },
+      observerComputerId,
       activeTurnState: activeTurnQuery.data,
       history,
       stableEventSeq: history?.data.at(-1)?.completedEventSeq ?? 0,

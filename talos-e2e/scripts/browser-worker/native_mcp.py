@@ -1,11 +1,11 @@
-import importlib.util,json,os,subprocess,threading,uuid
+import json,os,subprocess,threading,uuid
 from pathlib import Path
 from lifecycle import own_process
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+import fixture
 from native_engine import owned_chrome, stop_owned
+from native_panel import exercise_panel
 ROOT=Path(__file__).resolve().parents[3]
-spec=importlib.util.spec_from_file_location('browser_fixture',ROOT/'talos-e2e/scripts/browser-worker/fixture.py')
-fixture=importlib.util.module_from_spec(spec);spec.loader.exec_module(fixture)
 mock=ThreadingHTTPServer(('127.0.0.1',0),fixture.Fixture)
 threading.Thread(target=mock.serve_forever,daemon=True).start()
 class Page(BaseHTTPRequestHandler):
@@ -29,6 +29,7 @@ electron=ROOT/'talos-app/desktop/node_modules/electron/dist/Electron.app/Content
 if not electron.exists():electron=ROOT/'talos-app/desktop/node_modules/electron/dist/electron'
 result_file=fixture.REPORT/'native-mcp-acceptance.json';result_file.unlink(missing_ok=True)
 try:
+ exercise_panel(home, electron, env, mock)
  with owned_chrome(fixture.REPORT, home, env):
   native=subprocess.Popen([str(electron),str(Path(os.environ['TALOS_E2E_NATIVE_ROOT'])/'mcp-dist')],env=env,start_new_session=True)
   own_process(native)

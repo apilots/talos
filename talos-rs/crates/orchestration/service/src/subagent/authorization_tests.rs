@@ -177,6 +177,7 @@ async fn every_existing_child_operation_rejects_a_stale_caller_turn() {
     let spawned = services
         .subagents
         .spawn(SpawnSubagentRequest {
+            model_selection: None,
             caller: parent.clone(),
             task_name: "research".to_string(),
             prompt: "Review".to_string(),

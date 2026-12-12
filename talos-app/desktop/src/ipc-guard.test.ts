@@ -38,6 +38,10 @@ describe("desktop IPC guard", () => {
       assertDesktopRendererInvoke("session/get", { sessionId: "session-1" }),
     ).not.toThrow();
     expect(() =>
+      assertDesktopRendererInvoke("session/subagents", { sessionId: "session-1", cursor: null, limit: 32 }),
+    ).not.toThrow();
+    expect(() => assertDesktopRendererInvoke("session/subagents", {})).toThrow();
+    expect(() =>
       assertDesktopRendererInvoke("session/history", { sessionId: "session-1" }),
     ).not.toThrow();
     expect(() =>

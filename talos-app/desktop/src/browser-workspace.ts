@@ -51,10 +51,10 @@ export class BrowserWorkspace {
     const account = this.account(this.binding.user);
     return { sessionId: this.binding.sessionId, revision: ++this.revision, tabs: account?.snapshot() ?? [], revealTabId, error: account?.error ?? null };
   }
-  publish(user: string, revealTabId: string | null = null): void {
+  publish(user: string, revealTabId: string | null = null, agentStart?: DesktopBrowserState["agentStart"]): void {
     if (this.binding?.user !== user || !this.window || this.window.isDestroyed()) return;
     this.account(user)?.attach(this.window);
-    this.product!.send(TALOS_IPC.browserState, this.state(revealTabId));
+    this.product!.send(TALOS_IPC.browserState, { ...this.state(revealTabId), agentStart });
   }
   async request(request: Exclude<DesktopBrowserRequest, { kind: "bind" }>): Promise<DesktopBrowserState | null> {
     const binding = this.binding;

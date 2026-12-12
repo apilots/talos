@@ -1,0 +1,59 @@
+import { useState } from "react";
+import * as Popover from "@radix-ui/react-popover";
+import { ChevronRight, GitBranch, List } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
+import { AgentAvatar } from "@/features/agents";
+import { isActiveSubagent, useConnectionKey, useSubagents } from "@/features/chat";
+import { sessionCheckoutQuery } from "@/shared/api/session-checkout";
+import { useAppStore } from "@/shared/store/app-store";
+import { Button } from "@/shared/ui/Button";
+
+const shapes = ["clover", "orbit", "petal", "hex", "arch", "kite"] as const;
+const colors = ["blue", "mint", "lilac", "orange", "cyan", "coral"] as const;
+
+export function SubagentAvatar({ id, small }: { id: string; small?: boolean }) {
+  const hash = Array.from(id).reduce((value, char) => (value * 31 + char.charCodeAt(0)) >>> 0, 0);
+  return <AgentAvatar avatar={{ type: "preset", shape: shapes[hash % shapes.length], color: colors[hash % colors.length] }}
+    className={small ? "!size-5" : "!size-6"} />;
+}
+
+export function SubagentsMenu({ sessionId, project }: { sessionId: string; project?: string }) {
+  const { t } = useTranslation("chat");
+  const [open, setOpen] = useState(false);
+  const scope = useConnectionKey();
+  const openWindow = useAppStore(state => state.openWorkspaceWindow);
+  const { agents, query } = useSubagents(sessionId, open);
+  const checkout = useQuery({ ...sessionCheckoutQuery(scope, sessionId), enabled: open && Boolean(project) });
+  const branch = checkout.data?.checkout?.currentBranch?.replace(/^refs\/heads\//, "");
+  const active = agents.filter(isActiveSubagent);
+  const avatars = (active.length ? active : agents).slice(0, 9);
+  return <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Trigger asChild>
+      <Button variant="ghost" className="shrink-0 p-2 data-[state=open]:bg-selected" aria-label={t("subagents.overview")} title={t("subagents.overview")}>
+        <List size={17} aria-hidden="true" />
+      </Button>
+    </Popover.Trigger>
+    <Popover.Portal>
+      <Popover.Content align="end" sideOffset={6} collisionPadding={12} aria-label={t("subagents.overview")}
+        className="z-50 w-72 max-w-[calc(100vw-24px)] rounded-2xl border border-border bg-card p-2 text-sm text-ink shadow-panel">
+        {project ? <div className="mx-2 mb-2 border-b border-divider pb-3 pt-1">
+          <p className="mb-2 text-xs text-muted">{t("subagents.project")}</p>
+          <div className="flex items-center gap-2"><GitBranch size={15} aria-hidden="true" className="shrink-0" />
+            <span className="truncate">{project}{branch && ` · ${branch}`}</span>
+          </div>
+        </div> : null}
+        <p className="px-2 py-1 text-xs text-muted">Subagents</p>
+        {query.isError
+          ? <button className="w-full rounded-lg p-2 text-left text-xs text-muted hover:bg-hover" onClick={() => void query.refetch()}>{t("subagents.error")} · {t("subagents.retry")}</button>
+          : avatars.length ? <Popover.Close asChild>
+            <button type="button" aria-label={t("subagents.open")} onClick={() => openWindow({ kind: "subagents", sessionId })}
+              className="flex min-h-10 w-full items-center gap-0.5 rounded-lg px-2 py-1.5 hover:bg-hover focus-visible:ring-2 focus-visible:ring-brand">
+              {avatars.map(({ subagent }) => <SubagentAvatar key={subagent.sessionId} id={subagent.sessionId} small />)}
+              <ChevronRight aria-hidden="true" className="ml-auto text-muted" size={15} />
+            </button>
+          </Popover.Close> : <p className="px-2 py-2 text-xs text-muted">{t(query.isPending ? "subagents.loading" : "subagents.empty")}</p>}
+      </Popover.Content>
+    </Popover.Portal>
+  </Popover.Root>;
+}

@@ -60,6 +60,7 @@ export function MessageTimelineBlock({
   const activeItems = processItems.filter(
     (item) => item.status === "running" || item.status === "queued" || item.status === "waitingForInput",
   );
+  const timing = timelineProcessTiming(processItems, block);
   const active = block.live ?? (activeItems.length > 0);
   const live = active && !liveUpdatesPaused;
   const expanded = processExpanded ?? (active || inspectedTools.size > 0);
@@ -85,7 +86,7 @@ export function MessageTimelineBlock({
 
   return (
     <div className="space-y-2">
-      {rows.length > 0 ? (
+      {rows.length > 0 || timing.outcome === "processInterrupted" ? (
         <div>
           <TimelineProcessHeader
             expanded={expanded}
@@ -95,7 +96,7 @@ export function MessageTimelineBlock({
               setProcessExpanded(!expanded);
             } : undefined}
             paused={liveUpdatesPaused}
-            timing={timelineProcessTiming(processItems, block)}
+            timing={timing}
           />
           {visibleRows.length || showWorkingIndicator ? (
             <div className="space-y-2 border-t border-border/35 px-2 pt-2.5 md:px-3" data-process-surface="rail">

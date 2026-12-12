@@ -324,6 +324,8 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
                 for category, cases in client_group_targets('22_workspace_resources', root).items():
                     result.targets[category].update(cases)
             elif path.startswith('talos-e2e/scripts/workspace_resources/'):
+                if path == 'talos-e2e/scripts/workspace_resources/desktop_runtime.py':
+                    result.targets['desktop'].add('case:20_browser_workspace/04_desktop_mcp')
                 # The format-preview group reuses this Web/Desktop workspace harness.
                 for group in ('22_workspace_resources', '21_resource_preview'):
                     for category, cases in client_group_targets(group, root).items():

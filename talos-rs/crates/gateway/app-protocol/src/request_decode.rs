@@ -135,6 +135,9 @@ impl ClientRequest {
             ClientMethod::SessionActivity => {
                 ClientRequestParams::SessionActivity(decode(params_value)?)
             }
+            ClientMethod::SessionSubagents => {
+                ClientRequestParams::SessionSubagents(decode(params_value)?)
+            }
             ClientMethod::SessionHistory => {
                 ClientRequestParams::SessionHistory(decode(params_value)?)
             }

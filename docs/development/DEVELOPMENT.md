@@ -1,47 +1,25 @@
 # Development workflow
 
-[Chinese](DEVELOPMENT_zh.md)
+[中文速查](DEVELOPMENT_zh.md) · [Worktree and collaboration rules](../../AGENTS.md) · [Release workflow](RELEASE.md)
 
-Run repository commands from the repository root. The root `justfile` executes
-Rust commands in `talos-rs` and exposes shared E2E and generation workflows.
+Run commands from the task worktree root with a separate `TALOS_HOME`.
+The [justfile](../../justfile) runs Rust commands in `talos-rs`.
 
 ## Setup
 
-Repository policy and release scripts require Python 3.11 or newer for standard
-library TOML parsing. Keep that interpreter on `PATH` when running Git hooks.
+Put Python 3.11+ and `protoc` on `PATH` for Git hooks and Rust builds.
+Install `protoc` with `brew install protobuf` on macOS or
+`sudo apt-get install protobuf-compiler` on Debian/Ubuntu.
 
 ```bash
 just install-tools
 just setup-git-hooks
-```
-
-Rust builds generate the Agent gRPC bindings and require `protoc` on `PATH`.
-Install it with `brew install protobuf` on macOS or
-`sudo apt-get install protobuf-compiler` on Debian/Ubuntu before running the
-Rust checks. The Docker builder and source-build CI provision it explicitly.
-
-Rust product builds use the public Cloud SDK pinned by the
-[workspace manifest](../../talos-rs/Cargo.toml).
-Isolated authentication E2E scenarios launch a configured Cloud fixture binary,
-selected with `TALOS_CLOUD_SERVER_BIN` or found as `cloud-server` on `PATH`.
-Public PR checks use secretless scenarios; provider-backed checks run only through
-the maintainer-dispatched workflow on `main`. See
-[contribution guidance](../../CONTRIBUTING.md).
-
-Frontend dependencies are managed separately:
-
-```bash
 pnpm --dir talos-app install
 ```
 
-## Commit subjects
-
-Non-merge commits follow the Conventional Commit types and subject forms defined
-in the [Release workflow](RELEASE.md#commit-subjects). Install the repository
-hooks with `just setup-git-hooks`; validate the contract with
-`just test-commit-messages`.
-
 ## Scoped validation
+
+Substitute the affected Rust crate or frontend package in these examples.
 
 ```bash
 just fmt-check
@@ -52,95 +30,118 @@ pnpm --dir talos-app --filter @talos/sdk-core typecheck
 pnpm --dir talos-app check:repo
 ```
 
-The [justfile](../../justfile) owns Rust checks, including Nextest. Review the
-affected package before running `just fix -p <package>` for broad Rust edits. The [frontend scripts](../../talos-app/package.json)
-own the order of the CI checks. Use the standalone build commands when callers
-still need type checking. CI uses the checked packaging commands after
-workspace typecheck. Build distributable Rust products separately to keep
-Cargo feature unification from pulling Server features into personal artifacts.
+`just test` uses Nextest. Review the scope before running `just fix -p <package>`.
+Build distributable Rust products separately to prevent Cargo from enabling
+Server features in personal builds. Standalone frontend builds include type
+checking. [CI](../../talos-app/package.json) checks types before packaging.
 
 ### Static analysis policy
 
-[ESLint](../../talos-app/eslint.config.mjs) and [repository checks](../../talos-app/package.json)
-own frontend diagnostics. Review effect fixes against the intended connection
-lifetime and verify focus/modal changes through behavior tests. Detached promises
-need an identified error owner. Keep app-store composition and feature-owned
-Zustand slices at their existing boundaries. Add accepted and rejected fixtures
-when extending a repository check.
+- Review React effects against connection lifetimes. Test focus and modal behavior.
+- Assign an error handler to detached promises. Keep Zustand slices in their
+  features and compose them in the app store.
+- Add passing and failing fixtures for new [lint](../../talos-app/eslint.config.mjs)
+  and [repository checks](../../talos-app/package.json).
+
+## Behavioral verification
+
+- Add regression tests for fixes. Use integration tests for Agent reasoning,
+  tools, context injection, Session state and runtime policy.
+- Keep tests deterministic with explicit dependencies, controlled local servers
+  and [shared fixtures](RUST.md#test-organization).
+- For manual acceptance, run the required services and record observable results.
+  For documentation, check links, examples, diagrams and claims against their sources.
+
+## End-to-end tests
+
+Run the smallest [E2E scenario](../../talos-e2e/README.md) that exercises the
+change. Record missing prerequisites and skipped checks.
+
+```bash
+just e2e-case 01_models/health_and_models
+just e2e-group 09_app_server
+```
+
+Rust builds use the [pinned Cloud SDK](../../talos-rs/Cargo.toml). For isolated
+Cloud auth tests, set `TALOS_CLOUD_SERVER_BIN` or put `cloud-server` on `PATH`.
+Read `CARGO_BIN_EXE_<name>` at runtime so Nextest can remap archived binaries.
+
+## Generated artifacts
+
+- After changing the App Server protocol, run `just gen-app-protocol`. Commit
+  [schemas and TypeScript](../../talos-rs/crates/gateway/app-protocol/README.md#generated-artifacts)
+  with their definitions. Regenerate affected configuration and experimental
+  schemas with their owning generators.
+- Commit dependency changes with the affected lockfile, [Cargo.lock](../../talos-rs/Cargo.lock)
+  or [pnpm-lock.yaml](../../talos-app/pnpm-lock.yaml). CI uses Cargo `--locked`.
+- Declare new compile-time resources in the relevant builds, including embedded
+  files, migrations, schemas and fixtures.
+
+## Commit subjects
+
+Follow the [commit conventions](RELEASE.md#commit-subjects) for non-merge
+commits. Run `just test-commit-messages` when changing those rules.
+
+## Plans and durable evidence
+
+Keep design decisions and reusable acceptance steps with their owning contract.
+Keep local plans in the ignored `IMPLEMENTATION_PLAN.md` or `output/` and test
+results in `output/`. Summarize checks and limitations in the PR.
+
+Split large changes into verifiable stages. Finish each stage's checks before
+continuing and observe the [file-size limits](../../scripts/check_changed_files.py).
+
+Before opening the PR, test the changed behavior, review the diff and have
+an independent subagent review it in a clean context (`fork_turns="none"`).
+For UI changes, show screenshots from the running product inline in chat for
+the affected scenarios, screen sizes and themes. Do not generate HTML reports.
 
 ## Validation by delivery stage
 
 The [pre-push hook](../../scripts/run-pre-push-checks.sh), [CI selector](../../.github/scripts/ci_impact.py)
-and [CI plan](../../.github/scripts/ci_plan.py) own check selection. Review
-[contribution policy](../../CONTRIBUTING.md) for external contributions and
-maintainer-only validation. For documentation edits, verify links, examples,
-diagrams and factual claims against their owners.
+and [CI plan](../../.github/scripts/ci_plan.py) select checks. Public PR checks
+use no secrets. See [contribution policy](../../CONTRIBUTING.md#ci-and-external-contributions)
+for maintainer-only checks on `main`.
 
-Integration tests read `CARGO_BIN_EXE_<name>` at runtime so Nextest can remap
-archived executables. The [runtime image workflow](../../.github/workflows/runtime-base.yml)
-builds shared Server and Worker runtime layers and a Preview APT archive for both
-Linux architectures. Preview jobs restore the locked archive and install it on
-the runner before checking the host sandbox. When updating these dependencies,
-publish a new image version, record the manifest digest in both product
-Dockerfiles or the Preview image lock as appropriate, and run both Preview
-scenarios against the new pins.
-
-The [sandbox workflow](../../.github/workflows/sandbox-base.yml)
-publishes immutable versions through main or maintainer dispatch. Refresh the
-version and digest together in the [sandbox lock](../../.github/sandbox-base.env)
-after verifying the public image and sandbox scenarios. See the
-[E2E guide](../../talos-e2e/README.md) for local and archived test inputs.
-
-## Behavioral verification
-
-- Cover observable behavior at the affected boundaries. Add regression coverage
-  for fixes and integration coverage for changes to Agent reasoning, tools,
-  context injection, Session state or runtime policy.
-- Keep unit and local integration tests deterministic. Pass dependencies and
-  configuration explicitly. Controlled local servers can exercise transports.
-- Run the smallest real E2E scenario that covers the affected path. Record
-  prerequisites and unmet checks. Manual acceptance exercises the necessary
-  services and records observable results.
-- Reuse fixtures and helpers. See [Rust test organization](RUST.md#test-organization)
-  for assertion and layout conventions.
+- For [runtime image](../../.github/workflows/runtime-base.yml) changes, pin the
+  new digest in the affected Dockerfiles or [Preview lock](../../.github/preview-apt-base.env)
+  and run both Preview scenarios against the new pins.
+- Verify the [sandbox image](../../.github/workflows/sandbox-base.yml) and
+  scenarios before updating the [locked version and digest](../../.github/sandbox-base.env) together.
 
 ## Error handling
 
-Preserve the original typed cause and add context when responsibility changes.
-Return `TalosResult` within Rust. Use `ErrorCode` and typed parameters for
-decisions. `InternalError` covers unclassified failures. Retryability belongs
-to the owning operation or Turn. Keep tool outcomes in `ToolDispatchFailure`.
-Preserve the original in-process result alongside the published terminal fact. See [TalosError](../../talos-rs/crates/infra/error/src/lib.rs).
+Preserve typed causes and add context at ownership boundaries. Use
+[TalosResult](../../talos-rs/crates/infra/error/src/lib.rs) in Rust, `ErrorCode`
+and typed parameters for decisions, and `InternalError` for unclassified failures.
+The operation or Turn decides retryability. Keep tool outcomes in `ToolDispatchFailure`
+and retain the in-process result alongside the published terminal fact.
 
 ### Public projection and presentation
 
-Project failures through [ApiError](../../talos-rs/crates/infra/error/src/api_error.rs).
-Use a specific, reviewed English reason. Keep credentials, server paths, SQL,
-remote bodies and diagnostic display text private, except for the model provider
-error details described under Model connection acceptance. User-requested resource
-names can be included. Treat message wording as display text.
+Project failures through [ApiError](../../talos-rs/crates/infra/error/src/api_error.rs)
+with a reviewed English reason. User-requested resource names may appear.
+Keep credentials, server paths, SQL, raw response bodies and diagnostics private.
+See [provider diagnostics](../../talos-rs/crates/common/llm/README.md#diagnostics)
+for the exception covering explicit provider error fields.
 
-- HTTP and JSON-RPC application failures use `ApiResponse`. JSON-RPC framing
-  errors retain numeric codes. Framework rejections preserve status, `Allow`
-  and `Retry-After` when replacing representation headers. Once SSE headers
-  are sent, use events or stream termination.
-- Preserve source-owned codes through adapters and replay. Failed Turns carry
-  `ApiError` and Turn-owned retryability. Product notices use the [durable Timeline](../architecture/RUNTIME_ARCHITECTURE.md#product-notices-share-the-durable-timeline).
-- Decode untrusted errors once at transport or event ingress. Preserve parser
-  causes privately. Electron carries plain envelopes through IPC, and the
-  renderer SDK reconstructs typed errors without repeating ingress validation. See [client ownership](../architecture/CLIENT_ARCHITECTURE.md#client-ownership).
-- Keep errors structured in UI state and history. Render typed descriptors
-  through the existing presenter, using backend English when translation is
-  missing. Show failed Turns even without assistant text. CLI and TUI render
-  `to_api_error().message`.
+- Use `ApiResponse` for application failures and numeric codes for
+  JSON-RPC framing errors. Preserve HTTP status, `Allow` and `Retry-After` when
+  replacing representation headers. After SSE headers, send an event or end the stream.
+- Preserve source-owned error codes through adapters and replay. Failed Turns
+  carry `ApiError` and Turn-owned retryability. Publish notices on the [durable Timeline](../architecture/RUNTIME_ARCHITECTURE.md#product-notices-share-the-durable-timeline).
+- Decode untrusted errors once at ingress and keep parser causes
+  private. Electron passes plain IPC envelopes to the [renderer SDK](../architecture/CLIENT_ARCHITECTURE.md#client-ownership)
+  for typed reconstruction. Keep UI state and history structured. Render typed
+  descriptors with backend English as fallback. Show failed Turns even without
+  assistant text. CLI and TUI display `to_api_error().message`.
 
 ### Reporting ownership
 
-Call `talos_logging::report_error` once at the handling boundary. Forward existing
-errors through propagation and replay without reporting them again. Keep sources,
-context and native stack capture private. Business failures log at WARN and
-internal failures at ERROR. Report otherwise-lost cleanup or persistence
-failures separately. Discard a Result only at a documented ownership transition.
+Call `talos_logging::report_error` once at the handling boundary. Log business
+failures at WARN and internal failures at ERROR. Keep causes, context and stacks
+private. Report cleanup or persistence failures separately if they would otherwise be lost.
+Document where responsibility transfers before discarding a `Result`.
 
 | Failure | Report owner |
 | --- | --- |
@@ -153,146 +154,45 @@ failures separately. Discard a Result only at a documented ownership transition.
 
 ### Error verification
 
-Check the typed cause, disclosure, single report owner and affected
-request/stream/history behavior. Start rejection fixtures from a valid object
-and vary one condition. Add localization for an actual translated use case and
-test the descriptor in both languages. Use the
-[error contract check](../../scripts/check_error_contract.py), the
-[frontend repository checks](../../talos-app/package.json) and
-[generated artifacts](#generated-artifacts) as applicable. Real Web/Desktop
-acceptance uses the [error contract scenario](../../talos-app/scripts/error-contract-e2e.py).
-See [deployment upgrades](../../deploy/README.md#data-upgrades)
-for protocol and migration requirements.
-
-## Interrupted CLI evidence
-
-`talos exec --events FILE` creates an opt-in JSONL journal of the existing
-`AgentEvent` contract: lifecycle, completed message blocks, and usage updates.
-Each completed record is flushed while the process runs; token deltas are not
-expanded into another event protocol. This file can contain model/tool content
-and needs the same access controls as `--transcript`. A hard termination can
-leave a torn final line; consumers retain complete lines and explicitly record
-the truncated tail. The canonical terminal `--trajectory` contract is unchanged.
-Bench projects interrupted journals into ATIF marked interrupted, preserving
-available usage and leaving unreported usage unknown.
-
-## Model connection acceptance
-
-Each built-in or custom LLM provider accepts `tls_insecure_skip_verify: true` to
-skip HTTPS certificate and hostname verification for that provider. Verification
-is enabled by default. Use this only for a trusted endpoint; it permits an
-attacker on the network to impersonate the service and intercept requests.
-The setting applies to both streamed and non-streamed model requests.
-
-Configure provider deadlines with `http_timeouts`. The [network configuration](../../talos-rs/crates/infra/config/src/domains/network.rs) defines defaults and the [retry tests](../../talos-rs/crates/common/llm/openai/src/request_retry_tests.rs) cover rejection boundaries. Model HTTP providers retry replayable requests up to five times for HTTP 500, 502, 503, 504 and 529 without waiting for the rejection body. HTTP 429 is retried only when a complete error envelope identifies a transient rate limit; a numeric status alone is not enough. Known quota or billing rejections (including HTTP 402) are not retried. The default wait is five seconds; invalid `Retry-After` or values over 60 seconds stop retries. Send failures and failures after response acceptance are not replayed. Explicit provider error fields may be shown to the requesting client and recorded in failure logs, with control characters replaced and detail bounded to 2048 characters. These fields may contain sensitive provider text. Validated original upstream request IDs are available in private diagnostics. Bench runs disable the IDs at the source with `logging.upstream_request_id: false`, and the collector strips legacy IDs from copied provider logs and omits them from the evidence summary.
-
-Select reasoning replay per model using its configured wire contract. A private
-Chat endpoint requiring `reasoning_content` must opt in; do not change replay
-fields globally for unrelated providers.
-
-The built-in OpenAI provider uses Responses. In a hand-managed config, omit
-`llm.openai.protocol` or set it to `responses`. A custom provider can select
-the protocol supported by its endpoint.
-
-Use the [bundled catalog](../../conf/talos.yaml) for model identifiers, prices and supported reasoning efforts. Managed upgrades preserve operator-owned selections. Verify upstream availability before choosing a legacy route. New provider-hosted tools, artifacts and annotations need explicit Talos mappings.
-
-The native Bailian Chat adapter maps the explicit-cache fields documented in
-[Bailian Context Cache](https://help.aliyun.com/zh/model-studio/context-cache).
-Configure `llm.bailian.base_url` with the workspace and region-specific Base URL
-for its API key when using a dedicated host. See the
-[Bailian Base URL reference](https://help.aliyun.com/zh/model-studio/base-url).
-
-For the Qwen 3.8 and Qwen 4 models with named effort in the
-[Bailian Chat reference](https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-chat-completions),
-the adapter sends `reasoning_effort` by default. An explicit `thinking_budget`
-selects the budget path. The adapter rejects a request that configures both.
-Supported current Qwen Max and Flash models use `max_completion_tokens` for
-the runtime output cap unless model parameters select `max_tokens`.
-
-## Plans and durable evidence
-
-Keep design decisions and reusable acceptance procedures with their owning
-contract. Keep a task plan in an ignored `IMPLEMENTATION_PLAN.md` file or under
-`output/`. Store run results under `output/` and keep these local artifacts out
-of Git. Summarize actual checks and remaining limits in the PR.
-
-Split large changes into stages with observable acceptance criteria. Finish
-each stage's checks before continuing. Use the
-[changed-file checker](../../scripts/check_changed_files.py) for file-size limits.
-
-Before opening the PR, have an independent subagent review the diff in a clean
-context (`fork_turns="none"`). Keep one local HTML self-review report per task
-under `output/` with concise Chinese findings and evidence links. Review the
-rendered HTML at desktop and narrow widths.
+Check the cause, public message and single report owner across affected
+requests, streams and history. Change one field at a time in a valid fixture
+to test rejection. Test translated descriptors in both languages.
+Use the [error contract check](../../scripts/check_error_contract.py),
+[Web/Desktop scenario](../../talos-app/scripts/error-contract-e2e.py) and
+[generated artifacts](#generated-artifacts) as applicable. Check [upgrade requirements](../../deploy/README.md#data-upgrades)
+for protocol and migration changes.
 
 ## Runtime configuration
 
-Talos uses `${TALOS_HOME:-$HOME/.talos}` as its runtime home. The main files are:
+`TALOS_HOME` defaults to `~/.talos`. It contains `conf/talos.yaml`, `.env`,
+`data/talos.db` and `logs/talos.log`. Keep secrets in `.env` and reference
+them by name. Edit [repository templates](../../conf) for defaults.
 
-```text
-$TALOS_HOME/conf/talos.yaml
-$TALOS_HOME/.env
-$TALOS_HOME/data/talos.db
-$TALOS_HOME/logs/talos.log
-```
+Development, production and default templates share one schema. Both Docker
+images package `talos-prod.yaml` as `conf/talos.yaml`. The entrypoint selects
+Server or Worker capabilities. Keep derived paths and private registration
+state outside YAML.
 
-Keep provider secrets in `.env`; configuration references the corresponding
-`TALOS_LLM_*_API_KEY` variables. Repository defaults live under `conf/` and are
-copied or upgraded by the runtime rather than edited in a user's home directly.
+[Managed configuration](../../deploy/README.md#computer-identity-transport-and-configuration-access)
+upgrades drop keys absent from the template, so include every writable field.
+Preserve valid groups, cross-field constraints and typed variants. Repair an
+invalid group automatically only when a single default resolves it unambiguously.
+Otherwise require explicit repair and leave the file untouched. Validate the
+full result before backup and write. Explicit `TALOS_CONFIG` files skip normalization.
 
-Managed upgrades align saved keys with the current template before validating
-values. Valid configured groups are preserved together, including cross-field
-constraints; typed enum variants retain their own fields rather than the
-example variant's shape. A unique single-value default may repair an invalid
-group; ambiguous or multiple invalid settings require explicit repair without
-rewriting the saved file. The complete result validates before backup and write.
+## Model connection acceptance
 
-`talos.yaml`, `talos-dev.yaml`, and `talos-prod.yaml` share the same configuration
-schema. The startup entrypoint selects Server or Worker capabilities. Both Docker
-images package `talos-prod.yaml` as `conf/talos.yaml`; deployment examples supply
-their listener, TLS and registration settings using that same schema. Keep every
-writable field in maintained templates: managed upgrades remove keys absent from
-the selected template. Derived paths and private registration state stay outside YAML.
+Check [provider behavior](../../talos-rs/crates/common/llm/README.md) for TLS,
+retries, diagnostics and model-specific wire formats. Use the [bundled catalog](../../conf/talos.yaml)
+for model IDs, prices and reasoning options.
 
-## End-to-end tests
+## Interrupted CLI evidence
 
-```bash
-just e2e-group 01_models
-just e2e-group 09_app_server
-```
-
-Use the smallest scenario that proves the changed behavior. See
-[`talos-e2e/README.md`](../../talos-e2e/README.md) for scenario ownership and
-environment requirements.
-
-## Generated artifacts
-
-Regenerate App Server schema and TypeScript protocol output after changing the
-current protocol shape:
-
-```bash
-just gen-app-protocol
-```
-
-Generated files are changed only by their owning generator and are committed
-with the source definition. Configuration type changes require the configuration
-schema generator; experimental API changes include their experimental schemas.
-Dependency changes update and commit `talos-rs/Cargo.lock` and applicable Bazel,
-Buck, Nix, or other lockfiles. CI uses the committed Cargo graph with `--locked`;
-update dependencies explicitly during development, never by regenerating the graph
-in CI. Version preparation updates local workspace lock versions as described in
-[Release workflow](RELEASE.md). New compile-time resources (`include_str!`, `include_bytes!`, migrations,
-schemas, fixtures) require corresponding build declarations.
+Use [`talos exec --events`](../../talos-rs/apps/tui/README.md#interrupted-runs)
+to retain completed events if a run ends before trajectory export.
 
 ## Build storage
 
-```bash
-just target-size
-just clean-incremental
-```
-
-Use `just clean-debug` only when a clean debug rebuild is necessary. Removing
-the whole target directory is not a routine verification step. Wait for Rust
-build locks and caches; do not kill build commands by PID.
-
-See [Release workflow](RELEASE.md) for versioned product releases.
+Check `just target-size` first. Use `just clean-incremental` to reclaim space
+or `just clean-debug` for a full debug rebuild. Avoid routine deletion of
+`target/`. Wait for build locks and caches to clear without killing build processes.

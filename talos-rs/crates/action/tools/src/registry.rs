@@ -132,6 +132,7 @@ pub trait ToolRuntime: ToolDefinitionProvider + ToolExecutorPort + Send + Sync {
 
 /// Registry for managing tools with security policies.
 pub struct ToolRegistry {
+    subagent_models: Option<Arc<dyn Fn() -> Vec<talos_types::ModelInfo> + Send + Sync>>,
     specs: DashMap<String, RegisteredToolSpec>,
     handlers: DashMap<String, Arc<dyn ToolHandler>>,
     router: ToolRouter,
@@ -340,7 +341,7 @@ impl ToolRegistry {
     }
 
     pub fn select_tools(&self, request: &ToolSelectionRequest) -> ToolSelection {
-        let specs = self.tool_catalog().specs().to_vec();
+        let specs = self.build_catalog(true).specs().to_vec();
         let activated_deferred = Self::activated_deferred_names(request);
         let mut active = Vec::new();
         let mut deferred = Vec::new();
@@ -403,6 +404,7 @@ impl ToolRegistry {
     pub fn new_with_policy_and_sandbox(policy: ToolPolicy, sandbox: ToolSandbox) -> Self {
         Self {
             specs: DashMap::new(),
+            subagent_models: None,
             handlers: DashMap::new(),
             router: ToolRouter,
             policy_checker: ToolPolicyChecker::new(policy),
@@ -416,6 +418,15 @@ impl ToolRegistry {
             sandbox,
             worker_environment: Arc::new(WorkerToolEnvironment::inherited()),
         }
+    }
+
+    /// Read the current Worker catalog when constructing model-facing tools.
+    pub fn with_subagent_models(
+        mut self,
+        models: impl Fn() -> Vec<talos_types::ModelInfo> + Send + Sync + 'static,
+    ) -> Self {
+        self.subagent_models = Some(Arc::new(models));
+        self
     }
 
     /// Installs the executing Worker's environment before the registry is shared.
@@ -630,28 +641,6 @@ impl ToolRegistry {
             Ok(outcome) => Ok(outcome),
             Err(error) => Err(Self::execution_failure(error)),
         }
-    }
-
-    /// Get a list of available tool names.
-    pub fn list_tool_names(&self) -> Vec<String> {
-        self.tool_catalog()
-            .specs()
-            .iter()
-            .map(|spec| spec.definition.name.clone())
-            .collect()
-    }
-
-    /// Get a list of available tool names that are allowed by policy.
-    pub fn list_allowed_tool_names(&self) -> Vec<String> {
-        self.tool_catalog()
-            .specs()
-            .iter()
-            .filter(|spec| {
-                Self::is_static_policy_exempt(spec)
-                    || self.policy_checker.policy.is_allowed(&spec.definition.name)
-            })
-            .map(|spec| spec.definition.name.clone())
-            .collect()
     }
 
     /// Build a context from execution state.

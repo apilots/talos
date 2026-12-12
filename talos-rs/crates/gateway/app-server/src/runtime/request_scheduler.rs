@@ -74,6 +74,7 @@ impl RequestClass {
             | ClientMethod::AuthSessionRead
             | ClientMethod::SessionList
             | ClientMethod::SessionGet
+            | ClientMethod::SessionSubagents
             | ClientMethod::SessionHistory
             | ClientMethod::TrajectoryCapabilities
             | ClientMethod::TrajectoryReadTurn

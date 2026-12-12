@@ -408,6 +408,10 @@ export class AppServerClient {
     return this.transport.request("session/activity", params);
   }
 
+  getSessionSubagents(params: AppProtocol.SessionSubagentsRequest): Promise<AppProtocol.SessionSubagentsResponse> {
+    return this.transport.request("session/subagents", params);
+  }
+
   getSessionHistory(params: AppProtocol.SessionHistoryRequest): Promise<SessionHistoryResponse> {
     return this.transport.request<SessionHistoryResponse>("session/history", params);
   }

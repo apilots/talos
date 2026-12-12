@@ -8,6 +8,7 @@ export type DesktopBrowserTab = {
 export type DesktopBrowserState = {
   sessionId: string; revision: number; tabs: DesktopBrowserTab[];
   revealTabId: string | null; error: string | null;
+  agentStart?: { sessionId: string; tabId: string };
 };
 export type DesktopBrowserBounds = { x: number; y: number; width: number; height: number };
 export type DesktopBrowserRequest =

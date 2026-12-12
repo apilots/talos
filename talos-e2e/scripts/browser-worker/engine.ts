@@ -62,7 +62,12 @@ async function operation(operation:AppProtocol.BrowserHostOperation,userId='alic
  try {const result=await host.execute(randomUUID(),{generation,epoch:1,userId,target,operation});trace({phase:'operationDone',target,action,elapsedMs:Date.now()-started});return result;}
  catch(error){trace({phase:'operationFailed',target,action,elapsedMs:Date.now()-started});console.error(`NATIVE_OPERATION_FAILED ${target} ${action}`);throw error;}
 }
-async function action(action:AppProtocol.BrowserAction,element:AppProtocol.BrowserHostElement|null=null,upload:AppProtocol.BrowserHostUpload|null=null){const response=await operation({kind:'execute',action,targetId,element,upload});assert.equal(response.kind,'observation');if(response.kind!=='observation')throw Error('observation');targetId=response.page.targetId;return response;}
+const managedTurn={sessionId:randomUUID(),turnId:randomUUID()};
+async function action(action:AppProtocol.BrowserAction,element:AppProtocol.BrowserHostElement|null=null,upload:AppProtocol.BrowserHostUpload|null=null){
+ const turn=selectedTarget==='managed'?managedTurn:undefined;
+ const response=await operation({kind:'execute',action,turn,targetId,element,upload});
+ assert.equal(response.kind,'observation');if(response.kind!=='observation')throw Error('observation');targetId=response.page.targetId;return response;
+}
 async function downloadLifecycle(){
  const expected=new Map([['report.csv','name,value\nworker,1\n'],['report (1).csv','name,value\nworker,2\n'],[uuidFilename,'%PDF-1.7 UUID download']]);
  const links=['download','second-download','uuid-download'];
@@ -157,24 +162,67 @@ try {
   product.showInactive();office.show();app.focus({steal:true});office.focus();await until(()=>office.isFocused(),'Owned office did not receive focus');
   const windows=BaseWindow.getAllWindows().length;
   const binding=host.workspace.bind('alice');
-  await host.workspace.request({kind:'present',sessionId:binding.sessionId,tabId:targetId,bounds:{x:650,y:120,width:480,height:600}});
+  const present=()=>host.workspace.request({kind:'present',sessionId:binding.sessionId,tabId:targetId,bounds:{x:650,y:120,width:480,height:600}});
+  const collapse=()=>host.workspace.request({kind:'present',sessionId:binding.sessionId,tabId:null,bounds:null});
+  await present();
   const topContents=()=>(product.contentView.children.at(-1) as WebContentsView).webContents;
   console.log("NATIVE_STACKING",JSON.stringify({targetId,children:product.contentView.children.map(view=>({product:view===productView,id:(view as WebContentsView).webContents?.id}))}));
   assert.equal(String(topContents()?.id),targetId);
   for(const mode of ['shown-in-background','collapsed','minimized']) {
-   if(mode==='collapsed'){await host.workspace.request({kind:'present',sessionId:binding.sessionId,tabId:null,bounds:null});assert.equal(product.contentView.children.at(-1),productView);}
-   if(mode==='minimized'){product.minimize();await until(()=>product.isMinimized(),'Product did not minimize');office.focus();await until(()=>office.isFocused(),'Office focus was not retained');}
+   if(mode==='collapsed'){await collapse();assert.equal(product.contentView.children.at(-1),productView);}
+   if(mode==='minimized'){await present();product.minimize();await until(()=>product.isMinimized(),'Product did not minimize');office.focus();await until(()=>office.isFocused(),'Office focus was not retained');}
    await action({kind:'navigate',url:`http://127.0.0.1:${address.port}/background-${mode}`});
+   const website=webContents.fromId(Number(targetId));assert(website);
+   // Observe transient markers even on slower hosts without sleeping through their lifetime.
+   await website.executeJavaScript(`{
+    window.markers=[];
+    new MutationObserver(records=>{
+      for(const change of records)for(const node of change.addedNodes){
+        if(node.matches?.('span[inert][aria-hidden=true]')){
+          window.markers.push(getComputedStyle(node).pointerEvents==='none' && !node.shadowRoot && !window.dismissMarker);
+        }
+      }
+    }).observe(document.documentElement,{childList:true});
+   }`);
+   // Chromium's layout snapshot includes the closed shadow tree without exposing it to page JS.
+   const expectMarker=async (...parts:string[])=>{
+    if(mode!=='shown-in-background')return;
+    await until(()=>website.executeJavaScript('!!document.querySelector("html > span[inert]")'),'Agent marker did not appear');
+    const {documents:[{nodes,layout}],strings}=await website.debugger.sendCommand('DOMSnapshot.captureSnapshot',{computedStyles:[]});
+    for(const part of [...parts,'badge']){
+     const index=layout.nodeIndex.findIndex((node:number)=>nodes.attributes[node].some((id:number)=>strings[id]===part));
+     assert(index>=0 && layout.bounds[index][2]>0 && layout.bounds[index][3]>0,'Missing rendered Agent '+part);
+    }
+   };
    let observation=await action({kind:'state'});const field=observation.elements.find(e=>e.attributes.id==='name');assert(field);
+   if(mode==='shown-in-background'){
+    await operation({kind:'execute',action:{kind:'fill',element:'fixture',text:'no turn'},targetId,element:field,upload:null});
+    await website.executeJavaScript('document.querySelector("#name").addEventListener("input",()=>document.querySelector("#notes").focus(),{once:true})');
+    await action({kind:'fill',element:'fixture',text:'auto advance'},field);
+    assert.equal(await website.executeJavaScript('document.activeElement.id'),'notes');
+    assert.deepEqual(await website.executeJavaScript('window.markers'),[]);
+   }
    await action({kind:'fill',element:'fixture',text:mode},field);
+   await expectMarker('caret');
    await action({kind:'key',key:'Enter'});
    await action({kind:'key',key:process.platform==='darwin'?'Meta+w':'Control+w'});
    observation=await action({kind:'state'});const submit=observation.elements.find(e=>e.attributes.id==='hello');assert(submit);
    await action({kind:'click',element:'fixture'},submit);
+   await expectMarker('pointer','ripple');
    assert.match((await action({kind:'state'})).page.text??'',new RegExp('Hello '+mode));
-   await action({kind:'scroll',deltaX:0,deltaY:100});
+   assert.deepEqual(await website.executeJavaScript('window.markers'),mode==='shown-in-background'?[true,true]:[]);
    const image=await action({kind:'screenshot'});assert(image.screenshot);writeFileSync(path.join(output,'native-background-'+mode+'.png'),Buffer.from(image.screenshot,'base64'));
-   const website=webContents.fromId(Number(targetId));assert(website);
+   assert.equal(await website.executeJavaScript('!!document.querySelector("html > span[inert]")'),false);
+   if(mode==='shown-in-background'){
+    await action({kind:'click',element:'fixture'},submit);
+    await collapse();
+    const hidden=await action({kind:'screenshot'});
+    assert(hidden.screenshot);
+    writeFileSync(path.join(output,'native-just-collapsed.png'),Buffer.from(hidden.screenshot,'base64'));
+    assert.equal(await website.executeJavaScript('!!document.querySelector("html > span[inert]")'),false);
+    await present();
+   }
+   await action({kind:'scroll',deltaX:0,deltaY:100});
    assert.equal(await website.executeJavaScript('window.events.some(event=>event.type==="keydown"&&event.key==="Enter")'),true);
    await until(()=>website.executeJavaScript('window.events.some(event=>event.type==="wheel")'),"Target wheel event was not delivered");
    assert.equal(office.isFocused(),true,mode+' stole the office window focus');assert.equal(product.isFocused(),false);
@@ -184,9 +232,9 @@ try {
    console.log('MANAGED_BACKGROUND_PASS '+mode);
   }
   // Restore must reattach the existing target and preserve its form state.
-  const existingId=targetId;product.restore();await until(()=>!product.isMinimized(),'Product did not restore');
+  const existingId=targetId;product.restore();
+  await until(()=>!product.isMinimized() && String(topContents()?.id)===existingId,'Restore did not reattach the selected browser');
   office.focus();await until(()=>office.isFocused(),'Office focus was not retained after restore');
-  await host.workspace.request({kind:'present',sessionId:binding.sessionId,tabId:existingId,bounds:{x:650,y:120,width:480,height:600}});
   assert.equal(String(topContents()?.id),existingId);assert.match((await action({kind:'state'})).page.text??'',/Hello minimized/);
   product.minimize();await until(()=>product.isMinimized(),'Product did not minimize again');office.focus();await until(()=>office.isFocused(),'Office focus was not retained');
   const website=webContents.fromId(Number(targetId));assert(website);

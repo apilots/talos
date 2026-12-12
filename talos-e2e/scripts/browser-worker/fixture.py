@@ -212,6 +212,8 @@ class Fixture(BaseHTTPRequestHandler):
         else:
             if step < len(sequence):
                 suffix = sequence[step]
+                if before_action := getattr(self.server, 'before_browser_action', None):
+                    before_action(suffix)
                 name = next((n for n in names if n.endswith(suffix)), None)
                 if suffix == 'browser_navigate':
                     args = {'url': self.browser_page_url}

@@ -11,6 +11,7 @@ import {
   ChatComposer,
   SessionClearConfirmationDialog,
   useChatSession,
+  useConversationBlocks,
   useModelsQuery,
   useProjectsView,
   useSessionQuery,
@@ -113,7 +114,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
     streamingSession.current = chat.isStreaming ? sessionId : null;
   }, [chat.isStreaming, sessionId, modelCatalog?.agentCapabilities, refreshModels]);
   const {
-    blocks,
+    blocks: allBlocks,
     isStreaming,
     isCancelling,
     canRetryResponse,
@@ -127,6 +128,7 @@ export function ChatSessionContent({ sessionId, talo, agentRef, executionAvailab
     activeTurnId,
     pendingUserAction,
   } = chat;
+  const blocks = useConversationBlocks(sessionId, allBlocks, Boolean(session && !isTaloSession && !agentRef));
   const submitUserAction = useSubmitUserActionMutation(sessionId);
   const sessionHistoryError = sessionHistoryQuery.error;
   const shouldShowMessageList =

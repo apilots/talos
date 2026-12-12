@@ -46,6 +46,7 @@ export type TalosWebClient = {
     | "fork"
     | "activity"
     | "activeTurn"
+    | "subagents"
     | "history"
     | "recoverTimeline"
   > & { get: (request: Parameters<BrowserTalosClient["sessions"]["get"]>[0]) => Promise<SessionDetail> };

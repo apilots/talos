@@ -8,6 +8,7 @@ async fn wait_returns_an_already_completed_child() {
     let spawned = services
         .subagents
         .spawn(SpawnSubagentRequest {
+            model_selection: None,
             caller: parent.clone(),
             task_name: "research".to_string(),
             prompt: "Review the patch".to_string(),

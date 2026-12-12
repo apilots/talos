@@ -640,15 +640,27 @@ impl SessionService {
             .unwrap_or_else(|| catalog.default_model_selection.clone());
         let base_conf =
             SessionConfigOverridePolicy::single_model_selection_conf(&effective_selection);
-        let conf = params
+        let mut conf = params
             .conf
             .as_ref()
             .map(|patch_conf| SessionConfigOverridePolicy::merge_conf(&base_conf, patch_conf))
             .unwrap_or(base_conf);
         SessionConfigOverridePolicy::validate_conf(&conf)?;
-        let stored_selection = SessionConfigOverridePolicy::extract_model_selection(&conf)?
-            .unwrap_or(effective_selection);
-        Self::resolve_catalog_selection(catalog, &stored_selection)?;
+        let selection = conf.model_selection.get_or_insert(effective_selection);
+        let model = Self::resolve_catalog_selection(catalog, selection)?;
+        // An explicit child override inherits the selected Kernel model's default.
+        // Native Agents own their reasoning options.
+        if matches!(tree_identity, SessionTreeIdentity::Subagent { .. })
+            && params
+                .conf
+                .is_some_and(|patch| patch.model_selection.is_some())
+            && selection.reasoning_effort.is_none()
+        {
+            if let Some(model) = model {
+                selection.reasoning_effort = model.selection_capabilities.default_reasoning_effort;
+                selection.resolve_reasoning(&model)?;
+            }
+        }
         let now = chrono::Utc::now().timestamp_millis();
         let source = params.source;
         let record = SessionRecord {

@@ -1,12 +1,13 @@
 import { useWorkspaceWebpageCreation } from "@/features/web-preview";
 import type { ReactNode, Ref } from "react";
-import { ArrowLeft, ArrowRight, FileText, Maximize2, Minimize2, PanelLeft, PanelRight, PencilLine, Plus } from "lucide-react";
+import { ArrowLeft, ArrowRight, FileText, Globe2, Maximize2, Minimize2, PanelLeft, PanelRight, PencilLine, Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "@/shared/store/app-store";
 import { Button } from "@/shared/ui/Button";
 import { cn } from "@/shared/lib/cn";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useProjectsQuery, useSessionQuery } from "@/features/chat";
+import { SubagentsMenu } from "./SubagentsMenu";
 import { SessionDesktopShortcut } from "@/features/computers";
 import { normalizeProjects } from "@/shared/store/ui-slice";
 
@@ -49,6 +50,7 @@ export function AppSessionContext() {
       <span className="truncate font-medium text-ink" title={title}>{title}</span>
     </div>
     {session ? <SessionDesktopShortcut nodeId={session.nodeId} /> : null}
+    {session?.sessionKind === "standard" ? <SubagentsMenu key={session.id} sessionId={session.id} project={project?.name} /> : null}
   </div>;
 }
 
@@ -63,17 +65,19 @@ export function WorkspaceControls({ toggleRef }: { toggleRef: Ref<HTMLButtonElem
   const { t } = useTranslation("common");
   const windows = useAppStore(state => state.workspaceWindows);
   const visible = useAppStore(state => state.workspaceOpen);
+  const browserHint = useAppStore(state => !state.workspaceOpen && Boolean(state.workspaceAgentTabId));
   const expanded = useAppStore(state => state.workspaceExpanded);
   const setOpen = useAppStore(state => state.setWorkspaceOpen);
   const setExpanded = useAppStore(state => state.setWorkspaceExpanded);
   const creation = useWorkspaceWebpageCreation();
-  const toggleLabel = windows.length ? t(visible ? "workspace.hide" : "workspace.show", { count: windows.length }) : t("workspace.create");
+  const toggleLabel = browserHint ? t("workspace.viewBrowser") : windows.length ? t(visible ? "workspace.hide" : "workspace.show", { count: windows.length }) : t("workspace.create");
   return <div role="group" aria-label={t("workspace.controls")} className="ml-auto flex shrink-0 items-center gap-1">
     <Button variant="ghost" className="p-2" disabled={!visible} aria-label={t(expanded ? "workspace.restore" : "workspace.expand")} title={t(expanded ? "workspace.restore" : "workspace.expand")} onClick={() => setExpanded(!expanded)}>
       {expanded ? <Minimize2 aria-hidden="true" size={16} /> : <Maximize2 aria-hidden="true" size={16} />}
     </Button>
     <Button ref={toggleRef} id="talos-workspace-toggle" variant="ghost" className="gap-1.5 p-2" disabled={!windows.length && creation.disabled} aria-controls="talos-right-workspace" aria-expanded={visible} aria-label={toggleLabel} title={creation.error ? t("webPreview:browserFailed") : toggleLabel} onClick={() => windows.length ? setOpen(!visible) : creation.create()}>
-      {windows.length ? <PanelRight aria-hidden="true" size={17} /> : <Plus aria-hidden="true" size={17} />}
+      {browserHint ? <span role="status" className="flex items-center gap-1.5 text-xs text-brand"><Globe2 aria-hidden="true" size={16} />{toggleLabel}</span>
+        : windows.length ? <PanelRight aria-hidden="true" size={17} /> : <Plus aria-hidden="true" size={17} />}
       {windows.length > 0 ? <span className="min-w-4 rounded bg-selected px-1 text-[10px] leading-4 tabular-nums text-ink" aria-hidden="true">{windows.length}</span> : null}
     </Button>
   </div>;

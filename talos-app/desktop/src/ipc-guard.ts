@@ -260,6 +260,7 @@ const DESKTOP_RENDERER_METHOD_GUARDS = {
         && typeof id === "string" && id.trim().length > 0);
   },
   "session/history": sessionParams,
+  "session/subagents": sessionParams,
   "session/list": emptyParams,
   "session/patch": sessionParams,
   "session/get": sessionParams,

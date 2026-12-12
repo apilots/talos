@@ -304,6 +304,41 @@ impl ResourceAccessService {
         actor: &Actor,
         session_id: &str,
     ) -> TalosResult<SessionRecord> {
+        let record = self.visible_record(actor, session_id).await?;
+        if matches!(record.tree_identity, SessionTreeIdentity::Subagent { .. }) {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                format!("session '{session_id}' is controlled by its parent agent"),
+            ));
+        }
+        Ok(record)
+    }
+
+    /// Only timeline and history reads may observe a child. Resolve its persisted
+    /// root independently of client input and apply the same actor checks to both.
+    pub(crate) async fn load_history_session(
+        &self,
+        actor: &Actor,
+        session_id: &str,
+    ) -> TalosResult<SessionRecord> {
+        let record = self.visible_record(actor, session_id).await?;
+        if let SessionTreeIdentity::Subagent {
+            tree_root_session_id,
+            ..
+        } = &record.tree_identity
+        {
+            let root = self.visible_record(actor, tree_root_session_id).await?;
+            if !matches!(root.tree_identity, SessionTreeIdentity::Primary)
+                || root.execution_node_id != record.execution_node_id
+                || root.workspace_id != record.workspace_id
+            {
+                return Err(TalosError::authorization_denied());
+            }
+        }
+        Ok(record)
+    }
+
+    async fn visible_record(&self, actor: &Actor, session_id: &str) -> TalosResult<SessionRecord> {
         let record = self
             .sessions
             .load_record(session_id)
@@ -314,12 +349,6 @@ impl ResourceAccessService {
                     format!("Session {session_id} was not found."),
                 )
             })?;
-        if matches!(record.tree_identity, SessionTreeIdentity::Subagent { .. }) {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                format!("session '{session_id}' is controlled by its parent agent"),
-            ));
-        }
         self.ensure_session_visibility(actor, &record)?;
         self.sessions
             .ensure_product_history_access(actor, session_id)

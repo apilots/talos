@@ -164,6 +164,12 @@ impl TalosApplicationAdapter {
                     .await
                     .map_err(talos_error_to_api_error)?,
             ),
+            ClientRequestParams::SessionSubagents(params) => to_value(
+                self.gateway
+                    .session_subagents(actor, params)
+                    .await
+                    .map_err(talos_error_to_api_error)?,
+            ),
             ClientRequestParams::SessionHistory(params) => to_value(
                 self.gateway
                     .get_session_history(actor, params)

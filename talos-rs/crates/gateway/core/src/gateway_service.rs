@@ -19,6 +19,7 @@ mod forwarding;
 gateway_implementation! {
     session_activity(SessionActivityParams) -> SessionActivityResponse;
     list_agent_providers(GetNodeRequest) -> AgentProviderListResponse;
+    session_subagents(SessionSubagentsRequest) -> SessionSubagentsResponse;
     list_agents(AgentListRequest) -> AgentListResponse;
     read_agent(AgentReadRequest) -> PersonalAgentInfo;
     create_agent(AgentCreateRequest) -> PersonalAgentInfo;

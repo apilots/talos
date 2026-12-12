@@ -221,6 +221,10 @@ class ChangeScopeTests(unittest.TestCase):
         self.assertEqual(selected['test_build']['tests'], {})
         self.assertFalse(selected['installer'] or selected['mcp'])
 
+    def test_production_desktop_runtime_selects_browser_chat(self):
+        selected = impact(['talos-e2e/scripts/workspace_resources/desktop_runtime.py'])
+        self.assertIn('case:20_browser_workspace/04_desktop_mcp', selected.targets['desktop'])
+
     def test_workspace_case_directory_selects_only_its_group(self):
         selected = impact(['talos-e2e/scenarios/22_workspace_resources/new_case.sh'])
         self.assertEqual(selected.targets, client_group_targets('22_workspace_resources'))

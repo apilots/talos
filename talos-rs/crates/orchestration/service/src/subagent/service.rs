@@ -80,8 +80,8 @@ impl SubagentService {
                     execution_node_id: parent.execution_node_id.clone(),
                     model_selection: Some(parent_info.model_selection),
                     conf: Some(SessionConf {
+                        model_selection: request.model_selection,
                         user_permission_mode: Some(parent_info.effective_mode),
-                        ..SessionConf::default()
                     }),
                     workspace_id: parent.workspace_id.clone(),
                     project_id: parent.project_id.clone(),
