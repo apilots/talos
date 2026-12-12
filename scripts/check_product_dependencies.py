@@ -41,6 +41,16 @@ def check_acp(package: str, graph: set[str], vendors: tuple[str, ...] = ()) -> N
 
 
 def main() -> None:
+    for package, forbidden in (
+        ("talos-app-protocol", {"agent-protocol", "tonic", "talos-memory"}),
+        ("talos-sdk", {"agent-protocol", "tonic", "talos-memory"}),
+        ("talos-service", {"agent-client", "talos-tools"}),
+    ):
+        unexpected = dependencies(package) & forbidden
+        if unexpected:
+            raise SystemExit(f"{package} pulls in implementation dependencies: {', '.join(sorted(unexpected))}")
+        print(f"PASS {package}: standalone contract dependencies")
+
     for package in (*PERSONAL_PRODUCTS, "talos-sdk", "talos-app-server-test-client"):
         for options in ((), ("--no-default-features",)):
             graph = dependencies(package, *options)

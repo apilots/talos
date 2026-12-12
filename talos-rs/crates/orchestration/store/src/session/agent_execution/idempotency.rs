@@ -450,17 +450,19 @@ fn validate_nonempty(name: &str, value: &str) -> TalosResult<()> {
 }
 
 fn required_string(row: &Row, column: &str) -> TalosResult<String> {
-    row.get_string(column)
-        .filter(|value| !value.trim().is_empty())
-        .ok_or_else(|| {
-            TalosError::internal("idempotency record is missing; technical details were withheld.")
-                .context(format!("idempotency record is missing {column}"))
-        })
+    crate::sqlite_helpers::required_non_empty_string(
+        row,
+        column,
+        "idempotency record is missing; technical details were withheld.",
+        "idempotency record",
+    )
 }
 
 fn required_i64(row: &Row, column: &str) -> TalosResult<i64> {
-    row.get_i64(column).ok_or_else(|| {
-        TalosError::internal("idempotency record is missing; technical details were withheld.")
-            .context(format!("idempotency record is missing {column}"))
-    })
+    crate::sqlite_helpers::required_i64(
+        row,
+        column,
+        "idempotency record is missing; technical details were withheld.",
+        "idempotency record",
+    )
 }

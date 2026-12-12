@@ -20,12 +20,30 @@ pub struct AgentSessionContext {
     pub definition: Option<talos_types::AgentDefinitionInfo>,
 }
 
-/// Immutable execution context prepared by Service for one logical Agent Turn.
-///
-/// The same value crosses Coordinator and Harness unchanged. Harness reuses its
-/// Session portion to acquire an Agent Session and passes the complete value to
-/// that Session. It is not a complete product Session, persistence Record,
-/// transport DTO, reloadable global config, or Provider-native session object.
+impl AgentSessionContext {
+    /// Carry the authorized identity between product and Worker. Only Worker
+    /// ingress can resolve a local path. Journal reads need no active definition.
+    pub fn from_saved_ids(
+        agent_id: String,
+        session_id: String,
+        workspace_id: String,
+        user_id: String,
+    ) -> Self {
+        Self {
+            agent_id,
+            session_id,
+            workspace: EffectiveWorkspace {
+                workspace_id,
+                user_id,
+                root: PathBuf::new(),
+            },
+            definition: None,
+        }
+    }
+}
+
+/// Service supplies the saved binding and policy. The Worker resolves the
+/// Workspace and model before recording an admission or entering a Provider.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AgentContext {
     pub tree_identity: talos_types::SessionTreeIdentity,

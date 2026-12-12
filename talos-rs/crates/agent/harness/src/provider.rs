@@ -214,6 +214,11 @@ pub trait AgentProvider: Clone + Send + Sync + 'static {
     /// Return the operation gates supported by this Provider instance.
     fn capabilities(&self) -> &AgentCapabilities;
 
+    /// Check the current connection before reserving input for a live Turn.
+    fn supports_dynamic_input(&self) -> impl Future<Output = bool> + Send {
+        async { self.capabilities().dynamic_input }
+    }
+
     /// Start resources shared by this Provider's Sessions under Harness ownership.
     /// In-process Providers without shared background resources need no startup work.
     fn start(

@@ -24,24 +24,18 @@ pub(super) async fn dispatch(
             .bind_computer_target_from_alias(&scope.computer_id, scope.requested_alias.as_deref())
             .map_err(ApiError::from_talos_error)?;
     }
-    if let (Some(origin), ClientRequestParams::McpAuthenticationStart(request)) = (&origin, &params)
-    {
-        let response = state
-            .gateway
-            .start_mcp_authentication_with_origin(
-                &shared_actor(&identity),
-                request.clone(),
-                Some(&origin.0 .0),
+    let params = match (origin.as_ref(), params) {
+        (Some(_), ClientRequestParams::McpAuthenticationStart(request)) => {
+            return super::plugin::start_mcp_authentication_handler(
+                State(state),
+                Extension(identity),
+                origin,
+                super::product_scope::ProductJson(request),
             )
-            .await
-            .map_err(ApiError::from_talos_error)?;
-        let mut response = api_success(response).into_response();
-        response.headers_mut().insert(
-            "x-talos-product-operation",
-            axum::http::HeaderValue::from_static("mcp-authentication-start"),
-        );
-        return Ok(response);
-    }
+            .await;
+        }
+        (_, params) => params,
+    };
     let preview = matches!(params, ClientRequestParams::FilePreviewPrepare(_));
     let method = params.method();
     let adapter = TalosApplicationAdapter::new(

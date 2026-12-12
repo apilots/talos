@@ -3,10 +3,8 @@ use crate::{
     ChatChunk, ChatMessage, ChatRequest, ChatStream, FunctionCall, ModelBlockCompleted,
     ModelBlockDelta, ModelBlockKind, ModelBlockStarted, ModelBlockStream, ModelBlockStreamEvent,
     ModelOutputPhase, ModelToolCallStart, ReasoningBlock, ReasoningContinuation,
-    ReasoningEncryptedBlock, ReasoningOutput, ReasoningTextBlock, Role, SseLineDecoder, ToolChoice,
-    ToolDefinition,
+    ReasoningEncryptedBlock, ReasoningOutput, ReasoningTextBlock, Role, ToolChoice, ToolDefinition,
 };
-use futures_util::StreamExt;
 use serde_json::Value;
 use std::collections::HashMap;
 use talos_error::{TalosError, TalosResult};
@@ -238,97 +236,68 @@ pub fn stream(response: ModelHttpResponse, provider_name: impl Into<String>) -> 
 
     tokio::spawn(async move {
         let request_context = response.request_context();
-        let mut stream = crate::http::response_bytes_stream(response);
+        let mut stream = super::response_lines(response, &request_context);
         let mut stop_reason: Option<String> = None;
-        let mut decoder = SseLineDecoder::new();
-        while let Some(chunk_result) =
-            tokio::select! { _ = tx.closed() => return, next = stream.next() => next }
-        {
-            match chunk_result {
-                Ok(bytes) => {
-                    for line in decoder.push(&bytes) {
-                        let line = match line {
-                            Ok(line) => line,
-                            Err(err) => {
-                                let _ = tx.send(Err(err)).await;
-                                return;
-                            }
-                        };
-                        let Some(data) = line.strip_prefix("data:") else {
-                            continue;
-                        };
-                        let data = data.trim_start();
-                        if data.is_empty() {
-                            continue;
-                        };
-                        let event = match serde_json::from_str::<Value>(data) {
-                            Ok(event) => event,
-                            Err(error) => {
-                                let _ = tx
+        while let Some(line) = super::next_sse_line(&mut stream, &tx).await {
+            let Some(data) = super::sse_data(&line) else {
+                continue;
+            };
+            let event = match serde_json::from_str::<Value>(data) {
+                Ok(event) => event,
+                Err(error) => {
+                    let _ = tx
                                     .send(Err({ let diagnostic = format!(
                                         "{provider_name} stream invalid SSE JSON: {error}"
                                     ); TalosError::internal_with_source("Model response stream invalid SSE JSON; technical details were withheld.", error).context(diagnostic) }))
                                     .await;
-                                return;
-                            }
-                        };
-
-                        let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
-                        match event_type {
-                            "error" => {
-                                if let Some(error) =
-                                    crate::error::stream_event_error(&event, &request_context)
-                                {
-                                    let _ = tx.send(Err(error)).await;
-                                }
-                                return;
-                            }
-                            "content_block_delta" => {
-                                if let Some(delta) = event
-                                    .get("delta")
-                                    .and_then(|d| d.get("text"))
-                                    .and_then(Value::as_str)
-                                {
-                                    let _ = tx
-                                        .send(Ok(ChatChunk {
-                                            delta: delta.to_string(),
-                                            finish_reason: None,
-                                        }))
-                                        .await;
-                                }
-                            }
-                            "message_delta" => {
-                                if let Some(reason) = event
-                                    .get("delta")
-                                    .and_then(|d| d.get("stop_reason"))
-                                    .and_then(Value::as_str)
-                                {
-                                    stop_reason = Some(reason.to_string());
-                                }
-                            }
-                            "message_stop" => {
-                                let _ = tx
-                                    .send(Ok(ChatChunk {
-                                        delta: String::new(),
-                                        finish_reason: Some(
-                                            stop_reason
-                                                .take()
-                                                .unwrap_or_else(|| "stop".to_string()),
-                                        ),
-                                    }))
-                                    .await;
-                                return;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                Err(error) => {
-                    let error = crate::error::transport_error("Model response stream", error)
-                        .context(&request_context);
-                    let _ = tx.send(Err(error)).await;
                     return;
                 }
+            };
+
+            let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
+            match event_type {
+                "error" => {
+                    if let Some(error) = crate::error::stream_event_error(&event, &request_context)
+                    {
+                        let _ = tx.send(Err(error)).await;
+                    }
+                    return;
+                }
+                "content_block_delta" => {
+                    if let Some(delta) = event
+                        .get("delta")
+                        .and_then(|d| d.get("text"))
+                        .and_then(Value::as_str)
+                    {
+                        let _ = tx
+                            .send(Ok(ChatChunk {
+                                delta: delta.to_string(),
+                                finish_reason: None,
+                            }))
+                            .await;
+                    }
+                }
+                "message_delta" => {
+                    if let Some(reason) = event
+                        .get("delta")
+                        .and_then(|d| d.get("stop_reason"))
+                        .and_then(Value::as_str)
+                    {
+                        stop_reason = Some(reason.to_string());
+                    }
+                }
+                "message_stop" => {
+                    let _ = tx
+                        .send(Ok(ChatChunk {
+                            delta: String::new(),
+                            finish_reason: Some(
+                                stop_reason.take().unwrap_or_else(|| "stop".to_string()),
+                            ),
+                        }))
+                        .await;
+                    return;
+                }
+                _ => {}
             }
         }
     });
@@ -347,184 +316,144 @@ pub fn model_blocks(
 
     tokio::spawn(async move {
         let request_context = response.request_context();
-        let mut stream = crate::http::response_bytes_stream(response);
+        let mut stream = super::response_lines(response, &request_context);
         let mut active_blocks: HashMap<usize, ActiveMessagesBlock> = HashMap::new();
         let mut next_tool_index = 0;
         let mut reasoning_blocks: Vec<(usize, ReasoningBlock)> = Vec::new();
         let mut stop_reason: Option<String> = None;
         let mut input_usage: Option<MessagesUsage> = None;
         let mut output_tokens: Option<u32> = None;
-        let mut decoder = SseLineDecoder::new();
 
-        while let Some(chunk_result) =
-            tokio::select! { _ = tx.closed() => return, next = stream.next() => next }
-        {
-            match chunk_result {
-                Ok(bytes) => {
-                    for line in decoder.push(&bytes) {
-                        let line = match line {
-                            Ok(line) => line,
-                            Err(err) => {
-                                let _ = tx.send(Err(err)).await;
-                                return;
-                            }
-                        };
-                        let Some(data) = line.strip_prefix("data:") else {
-                            continue;
-                        };
-                        let data = data.trim_start();
-                        if data.is_empty() {
-                            continue;
-                        };
-                        let event = match serde_json::from_str::<Value>(data) {
-                            Ok(event) => event,
-                            Err(error) => {
-                                let _ = tx
+        while let Some(line) = super::next_sse_line(&mut stream, &tx).await {
+            let Some(data) = super::sse_data(&line) else {
+                continue;
+            };
+            let event = match serde_json::from_str::<Value>(data) {
+                Ok(event) => event,
+                Err(error) => {
+                    let _ = tx
                                     .send(Err({ let diagnostic = format!(
                                         "{provider_name} model block stream invalid SSE JSON: {error}"
                                     ); TalosError::internal_with_source("Model response model block stream invalid SSE JSON; technical details were withheld.", error).context(diagnostic) }))
                                     .await;
-                                return;
-                            }
-                        };
-
-                        let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
-                        match event_type {
-                            "error" => {
-                                if let Some(error) =
-                                    crate::error::stream_event_error(&event, &request_context)
-                                {
-                                    let _ = tx.send(Err(error)).await;
-                                }
-                                return;
-                            }
-                            "message_start" => match stream_input_usage(&event) {
-                                Ok(usage) => input_usage = usage,
-                                Err(error) => {
-                                    let _ = tx.send(Err(error)).await;
-                                    return;
-                                }
-                            },
-                            "content_block_start" => {
-                                if !start_content_block(
-                                    &tx,
-                                    &mut active_blocks,
-                                    &mut next_tool_index,
-                                    &event,
-                                    &item_prefix,
-                                )
-                                .await
-                                {
-                                    return;
-                                }
-                            }
-                            "content_block_delta" => {
-                                if !send_content_block_delta(&tx, &mut active_blocks, &event).await
-                                {
-                                    return;
-                                }
-                            }
-                            "content_block_stop" => {
-                                if !stop_content_block(
-                                    &tx,
-                                    &mut active_blocks,
-                                    &mut reasoning_blocks,
-                                    &event,
-                                )
-                                .await
-                                {
-                                    return;
-                                }
-                            }
-                            "message_delta" => {
-                                if let Some(reason) = event
-                                    .get("delta")
-                                    .and_then(|d| d.get("stop_reason"))
-                                    .and_then(Value::as_str)
-                                {
-                                    stop_reason = Some(reason.to_string());
-                                }
-                                if let Some(tokens) = event
-                                    .get("usage")
-                                    .and_then(|u| u.get("output_tokens"))
-                                    .and_then(|v| v.as_u64())
-                                {
-                                    output_tokens = Some(tokens as u32);
-                                }
-                            }
-                            "message_stop" => {
-                                if !active_blocks.is_empty() {
-                                    let _ = tx
-                                        .send(Err(TalosError::internal("Model response stream stopped with active content blocks.").context(format!(
-                                            "{provider_name} stream stopped with active content blocks"
-                                        ))))
-                                        .await;
-                                    return;
-                                }
-                                let usage = match (input_usage.take(), output_tokens) {
-                                    (Some(input), Some(output)) => {
-                                        match usage_from_messages(&input, output) {
-                                            Ok(usage) => Some(usage),
-                                            Err(error) => {
-                                                let _ = tx.send(Err(error)).await;
-                                                return;
-                                            }
-                                        }
-                                    }
-                                    _ => None,
-                                };
-                                if !reasoning_blocks.is_empty() {
-                                    reasoning_blocks.sort_by_key(|(index, _)| *index);
-                                    let blocks: Vec<_> = reasoning_blocks
-                                        .drain(..)
-                                        .map(|(_, block)| block)
-                                        .collect();
-                                    let display_text = blocks
-                                        .iter()
-                                        .filter_map(|block| match block {
-                                            ReasoningBlock::Text(block) => Some(block.text.clone()),
-                                            ReasoningBlock::Summary(block) => {
-                                                Some(block.text.clone())
-                                            }
-                                            ReasoningBlock::Encrypted(_) => None,
-                                        })
-                                        .collect();
-                                    if !send_model_block_event(
-                                        &tx,
-                                        ModelBlockStreamEvent::ReasoningCompleted {
-                                            output: ReasoningOutput {
-                                                display_text,
-                                                continuation: Some(ReasoningContinuation::Blocks(
-                                                    blocks,
-                                                )),
-                                            },
-                                        },
-                                    )
-                                    .await
-                                    {
-                                        return;
-                                    }
-                                }
-                                let _ = tx
-                                    .send(Ok(ModelBlockStreamEvent::Done {
-                                        finish_reason: stop_reason
-                                            .take()
-                                            .or_else(|| Some("stop".to_string())),
-                                        usage,
-                                    }))
-                                    .await;
-                                return;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                Err(error) => {
-                    let error = crate::error::transport_error("Model response stream", error)
-                        .context(&request_context);
-                    let _ = tx.send(Err(error)).await;
                     return;
                 }
+            };
+
+            let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
+            match event_type {
+                "error" => {
+                    if let Some(error) = crate::error::stream_event_error(&event, &request_context)
+                    {
+                        let _ = tx.send(Err(error)).await;
+                    }
+                    return;
+                }
+                "message_start" => match stream_input_usage(&event) {
+                    Ok(usage) => input_usage = usage,
+                    Err(error) => {
+                        let _ = tx.send(Err(error)).await;
+                        return;
+                    }
+                },
+                "content_block_start" => {
+                    if !start_content_block(
+                        &tx,
+                        &mut active_blocks,
+                        &mut next_tool_index,
+                        &event,
+                        &item_prefix,
+                    )
+                    .await
+                    {
+                        return;
+                    }
+                }
+                "content_block_delta" => {
+                    if !send_content_block_delta(&tx, &mut active_blocks, &event).await {
+                        return;
+                    }
+                }
+                "content_block_stop" => {
+                    if !stop_content_block(&tx, &mut active_blocks, &mut reasoning_blocks, &event)
+                        .await
+                    {
+                        return;
+                    }
+                }
+                "message_delta" => {
+                    if let Some(reason) = event
+                        .get("delta")
+                        .and_then(|d| d.get("stop_reason"))
+                        .and_then(Value::as_str)
+                    {
+                        stop_reason = Some(reason.to_string());
+                    }
+                    if let Some(tokens) = event
+                        .get("usage")
+                        .and_then(|u| u.get("output_tokens"))
+                        .and_then(|v| v.as_u64())
+                    {
+                        output_tokens = Some(tokens as u32);
+                    }
+                }
+                "message_stop" => {
+                    if !active_blocks.is_empty() {
+                        let _ = tx
+                            .send(Err(TalosError::internal(
+                                "Model response stream stopped with active content blocks.",
+                            )
+                            .context(format!(
+                                "{provider_name} stream stopped with active content blocks"
+                            ))))
+                            .await;
+                        return;
+                    }
+                    let usage = match (input_usage.take(), output_tokens) {
+                        (Some(input), Some(output)) => match usage_from_messages(&input, output) {
+                            Ok(usage) => Some(usage),
+                            Err(error) => {
+                                let _ = tx.send(Err(error)).await;
+                                return;
+                            }
+                        },
+                        _ => None,
+                    };
+                    if !reasoning_blocks.is_empty() {
+                        reasoning_blocks.sort_by_key(|(index, _)| *index);
+                        let blocks: Vec<_> =
+                            reasoning_blocks.drain(..).map(|(_, block)| block).collect();
+                        let display_text = blocks
+                            .iter()
+                            .filter_map(|block| match block {
+                                ReasoningBlock::Text(block) => Some(block.text.clone()),
+                                ReasoningBlock::Summary(block) => Some(block.text.clone()),
+                                ReasoningBlock::Encrypted(_) => None,
+                            })
+                            .collect();
+                        if !send_model_block_event(
+                            &tx,
+                            ModelBlockStreamEvent::ReasoningCompleted {
+                                output: ReasoningOutput {
+                                    display_text,
+                                    continuation: Some(ReasoningContinuation::Blocks(blocks)),
+                                },
+                            },
+                        )
+                        .await
+                        {
+                            return;
+                        }
+                    }
+                    let _ = tx
+                        .send(Ok(ModelBlockStreamEvent::Done {
+                            finish_reason: stop_reason.take().or_else(|| Some("stop".to_string())),
+                            usage,
+                        }))
+                        .await;
+                    return;
+                }
+                _ => {}
             }
         }
     });

@@ -40,7 +40,20 @@ impl WorkerEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<SessionActivityResponse>> {
         Box::pin(async move {
             actor(&context)?;
-            self.agents()?.session_activity(context, params).await
+            let agents = self.agents()?;
+            let harness = agents.router().harness(&params.agent_id)?;
+            let workspace = agents.workspace(&context, &params.agent_id)?;
+            harness
+                .session_activity(
+                    agent_protocol::AgentSessionContext {
+                        agent_id: params.agent_id,
+                        session_id: params.session_id,
+                        workspace,
+                        definition: None,
+                    },
+                    params.action,
+                )
+                .await
         })
     }
 
@@ -436,7 +449,11 @@ impl WorkerEnvironment for Manager {
         Box::pin(async move {
             actor(&context)?;
             if let (Some(id), Some(agents)) = (agent_id, &self.definitions) {
-                if let Some(catalog) = agents.model_catalog(&context, &id).await? {
+                let harness = agents.router().harness(&id)?;
+                if let Some(catalog) = harness
+                    .model_catalog(agents.workspace(&context, &id)?)
+                    .await?
+                {
                     return Ok(catalog);
                 }
             }

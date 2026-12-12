@@ -103,15 +103,9 @@ impl pb::agent_desktop_media_server::AgentDesktopMedia for DesktopMediaRpc {
             let request = request.into_inner();
             self.owner(&actor, &request.node_id).await?;
             let binding = desktop_pb::decode_binding(request.binding)?;
-            let reservation = self
-                .relay
+            self.relay
                 .reserve(actor.user_id, request.node_id, binding)
-                .await?;
-            Ok(pb::DesktopReservation {
-                nonce: reservation.nonce,
-                ticket: reservation.ticket,
-                expires_at: reservation.expires_at,
-            })
+                .await
         }
         .await;
         Ok(Response::new(pb::DesktopReserveResponse {

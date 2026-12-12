@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 base64 = { workspace = true }
 talos-agent-api = { workspace = true }
+talos-app-protocol = { workspace = true }
 talos-service = { workspace = true, features = ["product"] }
 talos-auth = { path = "../../infra/auth" }
 talos-config = { path = "../../infra/config" }

@@ -1,79 +1,24 @@
 use super::*;
 use std::{io::Write, sync::Mutex};
-use talos_llm_provider::{
-    ChatMessage, FunctionCall, LlmProvider, ModelBlockDelta, ModelBlockKind, ModelBlockStream,
-    ModelBlockStreamEvent, ReasoningContinuation, ReasoningEffort, ReasoningOutput, ToolDefinition,
+use talos_llm_provider::test_support::{
+    collect_model_events as collect_events, spawn_captured_response, spawn_http_exchange,
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use talos_llm_provider::{
+    ChatMessage, FunctionCall, LlmProvider, ModelBlockDelta, ModelBlockKind, ModelBlockStreamEvent,
+    ReasoningContinuation, ReasoningEffort, ReasoningOutput, ToolDefinition,
+};
 
-async fn spawn_sse_server(body: String) -> (String, tokio::sync::oneshot::Receiver<Value>) {
+async fn spawn_sse_server(
+    body: String,
+) -> (String, tokio::sync::oneshot::Receiver<(String, Value)>) {
     spawn_response_server(body, "text/event-stream").await
 }
 
 async fn spawn_response_server(
     body: String,
     content_type: &'static str,
-) -> (String, tokio::sync::oneshot::Receiver<Value>) {
-    let response = format!(
-        "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    spawn_http_server(response, /*wait_for_disconnect*/ false).await
-}
-
-async fn spawn_http_server(
-    response: String,
-    wait_for_disconnect: bool,
-) -> (String, tokio::sync::oneshot::Receiver<Value>) {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("test server should bind");
-    let address = listener
-        .local_addr()
-        .expect("test server address should exist");
-    let (captured, request) = tokio::sync::oneshot::channel();
-    tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.expect("request should arrive");
-        let mut buffer = Vec::new();
-        loop {
-            let mut chunk = [0; 4096];
-            let read = socket.read(&mut chunk).await.expect("request should read");
-            assert!(read > 0, "request should not be empty");
-            buffer.extend_from_slice(&chunk[..read]);
-            let Some(header_end) = buffer.windows(4).position(|part| part == b"\r\n\r\n") else {
-                continue;
-            };
-            let headers = String::from_utf8_lossy(&buffer[..header_end]);
-            let length: usize = headers
-                .lines()
-                .find_map(|line| {
-                    line.split_once(':')
-                        .filter(|(name, _)| name.eq_ignore_ascii_case("content-length"))
-                })
-                .expect("content length should exist")
-                .1
-                .trim()
-                .parse()
-                .expect("content length should be valid");
-            if buffer.len() < header_end + 4 + length {
-                continue;
-            }
-            let value = serde_json::from_slice(&buffer[header_end + 4..header_end + 4 + length])
-                .expect("request JSON should be valid");
-            let _ = captured.send(value);
-            break;
-        }
-        socket
-            .write_all(response.as_bytes())
-            .await
-            .expect("response should write");
-        if wait_for_disconnect {
-            // Keep the body open until the client times out, not until a competing timer fires.
-            let _ = socket.read(&mut [0]).await;
-        }
-    });
-    (format!("http://{address}"), request)
+) -> (String, tokio::sync::oneshot::Receiver<(String, Value)>) {
+    spawn_captured_response("200 OK", content_type, vec![body]).await
 }
 
 #[tokio::test]
@@ -86,16 +31,17 @@ async fn light_effort_reaches_both_deepseek_transports_as_low() {
                 .with_protocol(protocol),
         );
         provider
-            .send_stream(
+            .send_request(
                 ChatRequest::builder()
                     .model("deepseek-v4-flash-vision-exp")
                     .message("Inspect the page")
                     .reasoning_effort(Some(ReasoningEffort::Light))
                     .build(),
+                true,
             )
             .await
             .expect("actual request should succeed");
-        let actual = captured.await.expect("request should be captured");
+        let (_, actual) = captured.await.expect("request should be captured");
         assert_eq!(actual["model"], "deepseek-v4-flash-vision-exp");
         assert_eq!(actual["thinking"]["type"], "enabled");
         match protocol {
@@ -103,19 +49,6 @@ async fn light_effort_reaches_both_deepseek_transports_as_low() {
             DeepSeekProtocol::Messages => assert_eq!(actual["output_config"]["effort"], "low"),
         }
     }
-}
-
-async fn collect_events(mut stream: ModelBlockStream) -> Vec<ModelBlockStreamEvent> {
-    let mut events = Vec::new();
-    while let Some(event) = stream.next().await {
-        let event = event.expect("stream event should succeed");
-        let done = matches!(event, ModelBlockStreamEvent::Done { .. });
-        events.push(event);
-        if done {
-            break;
-        }
-    }
-    events
 }
 
 #[test]
@@ -335,7 +268,7 @@ async fn chat_stream_preserves_pre_tool_text_and_reasoning_replay() {
         .chat_with_tools(replay)
         .await
         .expect("tool continuation should send");
-    let actual = captured
+    let (_, actual) = captured
         .await
         .expect("tool continuation request should be captured");
 
@@ -391,8 +324,8 @@ async fn flash_tool_guidance_reaches_both_transports_without_rewriting_context()
                     .with_base_url(base_url)
                     .with_protocol(protocol),
             );
-            provider.send_stream(request).await.unwrap();
-            let mut actual = captured.await.unwrap();
+            provider.send_request(request, true).await.unwrap();
+            let (_, mut actual) = captured.await.unwrap();
             let guidance = match protocol {
                 DeepSeekProtocol::Chat => actual["messages"].as_array_mut().unwrap().remove(2),
                 DeepSeekProtocol::Messages => actual["system"].as_array_mut().unwrap().remove(2),
@@ -675,7 +608,7 @@ async fn native_stream_reports_stalls_and_leaves_success_unreported() {
             let response = format!(
                 "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n{request_id_header}: fixture-123\r\nconnection: close\r\n\r\n{body}"
             );
-            let (base_url, captured) = spawn_http_server(response, stalled).await;
+            let (base_url, captured) = spawn_http_exchange(vec![response], stalled).await;
             let provider = DeepSeekProvider::new(
                 DeepSeekConfig::new("fixture-key")
                     .with_base_url(&base_url)
@@ -691,7 +624,7 @@ async fn native_stream_reports_stalls_and_leaves_success_unreported() {
                 .stream_model_blocks(ChatRequest::new_user("fixture-prompt", "requested-model"))
                 .await
                 .unwrap();
-            assert_eq!(captured.await.unwrap()["model"], "requested-model");
+            assert_eq!(captured.await.unwrap().1["model"], "requested-model");
             let event = stream.next().await.unwrap();
             if stalled {
                 assert_eq!(

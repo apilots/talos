@@ -4,7 +4,6 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::session_picker::SessionPickerEvent;
-use crate::stream_lifecycle::PendingTurnStart;
 use crate::types::{CommandSuggestion, PastedTextBlock};
 use crate::utils::byte_index_at_char;
 use crate::{TuiApp, PASTED_BLOCK_CHAR_THRESHOLD};
@@ -61,63 +60,22 @@ impl TuiApp {
             }
         }
 
-        if self.pending_user_action.is_some() {
-            if self
-                .pending_user_action
-                .as_ref()
-                .is_some_and(crate::user_action::PendingActionState::is_editing_other)
-            {
-                match key_event.code {
-                    KeyCode::Enter => self.submit_pending_user_action(),
-                    KeyCode::Backspace => {
-                        if let Some(action) = self.pending_user_action.as_mut() {
-                            action.backspace();
-                        }
-                    }
-                    KeyCode::Char(value)
-                        if !key_event
-                            .modifiers
-                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-                    {
-                        if let Some(action) = self.pending_user_action.as_mut() {
-                            action.insert_char(value);
-                        }
-                    }
-                    KeyCode::Esc => {
-                        self.show_status_hint(
-                            "User action remains pending.",
-                            Duration::from_secs(2),
-                        );
-                    }
-                    _ => {}
-                }
-                return Ok(false);
-            }
+        if let Some(action) = self.pending_user_action.as_mut() {
             match key_event.code {
-                KeyCode::Up | KeyCode::Char('k') => {
-                    if let Some(action) = self.pending_user_action.as_mut() {
-                        action.move_selection(-1);
-                    }
+                KeyCode::Up | KeyCode::Char('k') if !action.is_editing_other() => {
+                    action.move_selection(-1)
                 }
-                KeyCode::Down | KeyCode::Char('j') => {
-                    if let Some(action) = self.pending_user_action.as_mut() {
-                        action.move_selection(1);
-                    }
+                KeyCode::Down | KeyCode::Char('j') if !action.is_editing_other() => {
+                    action.move_selection(1)
                 }
                 KeyCode::Enter => self.submit_pending_user_action(),
-                KeyCode::Backspace => {
-                    if let Some(action) = self.pending_user_action.as_mut() {
-                        action.backspace();
-                    }
-                }
+                KeyCode::Backspace => action.backspace(),
                 KeyCode::Char(value)
                     if !key_event
                         .modifiers
                         .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
                 {
-                    if let Some(action) = self.pending_user_action.as_mut() {
-                        action.insert_char(value);
-                    }
+                    action.insert_char(value);
                 }
                 KeyCode::Esc => {
                     self.show_status_hint("User action remains pending.", Duration::from_secs(2));
@@ -127,19 +85,11 @@ impl TuiApp {
             return Ok(false);
         }
 
-        if self.permission_picker.is_some() {
+        if let Some(picker) = self.permission_picker.as_mut() {
             match key_event.code {
                 KeyCode::Esc => self.permission_picker = None,
-                KeyCode::Up | KeyCode::Char('k') => {
-                    if let Some(picker) = self.permission_picker.as_mut() {
-                        picker.move_selection(-1);
-                    }
-                }
-                KeyCode::Down | KeyCode::Char('j') => {
-                    if let Some(picker) = self.permission_picker.as_mut() {
-                        picker.move_selection(1);
-                    }
-                }
+                KeyCode::Up | KeyCode::Char('k') => picker.move_selection(-1),
+                KeyCode::Down | KeyCode::Char('j') => picker.move_selection(1),
                 KeyCode::Enter => self.confirm_permission_picker(),
                 _ => {}
             }
@@ -578,24 +528,25 @@ impl TuiApp {
             self.show_status_hint("Gateway client unavailable.", Duration::from_secs(2));
             return;
         };
-        let turn_ack = match self.pending_turn_start.take() {
-            Some(PendingTurnStart::AwaitingAck(turn_ack)) => {
-                self.clear_submitted_draft();
-                self.pending_turn_start = Some(PendingTurnStart::InterruptRequested);
-                Some(turn_ack)
-            }
-            Some(PendingTurnStart::InterruptRequested) => {
-                self.pending_turn_start = Some(PendingTurnStart::InterruptRequested);
+        let turn_ack = if let Some(start) = self.pending_turn_start.as_mut() {
+            if start.interrupted {
                 return;
             }
-            None => None,
+            start.interrupted = true;
+            let ack = start.ack.clone();
+            self.clear_submitted_draft();
+            Some(ack)
+        } else {
+            None
         };
+        let observed_turn = self.active_stream_turn_id.clone();
         let task = tokio::spawn(async move {
             let turn_id = match turn_ack {
-                Some(turn_ack) => match turn_ack.await {
-                    Ok(turn_id) => Some(turn_id),
+                Some(mut ack) => match ack.wait_for(Option::is_some).await {
+                    Ok(accepted) => accepted.clone(),
                     Err(_) => return (session_id, Ok(InterruptOutcome::StartFailed)),
                 },
+                None if observed_turn.is_some() => observed_turn,
                 None => match client.get_active_turn(&session_id).await {
                     Ok(turn) => turn.map(|turn| turn.identity.turn_id),
                     Err(error) => return (session_id, Err(("read active turn", error))),

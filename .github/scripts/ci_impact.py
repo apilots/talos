@@ -465,7 +465,7 @@ def impact(paths: list[str], root: Path = ROOT) -> Impact:
         if 'talos-tui' in consumers:
             result.targets['tui'].update({TUI_TARGET, AUTOMATION_TUI_TARGET})
         focused = rust.roots[owner].startswith((
-            'talos-rs/crates/action/', 'talos-rs/apps/sdk',
+            'talos-rs/crates/action/', 'talos-rs/apps/sdk', 'talos-rs/crates/gateway/sdk',
             'talos-rs/crates/common/agent-client'))
         if focused:
             result.targets['server'].update({SERVER_TARGETS['app-server'], AUTOMATION_TARGET})

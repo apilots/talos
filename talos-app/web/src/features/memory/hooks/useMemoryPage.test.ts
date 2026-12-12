@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
-import { createElement, type PropsWithChildren } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -28,23 +27,6 @@ vi.mock("@/shared/api/client", () => ({
 vi.mock("@/features/chat", () => ({
   useConnectionKey: () => "test-connection",
 }));
-
-function createWrapper() {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: false,
-      },
-      mutations: {
-        retry: false,
-      },
-    },
-  });
-
-  return function Wrapper({ children }: PropsWithChildren) {
-    return createElement(QueryClientProvider, { client: queryClient }, children);
-  };
-}
 
 describe("useMemoryPage helpers", () => {
   beforeEach(() => {
@@ -131,7 +113,7 @@ describe("useMemoryPage helpers", () => {
 
   it("calls memory search and derives dates from search results", async () => {
     const { result } = renderHook(() => useMemoryPage(), {
-      wrapper: createWrapper(),
+      wrapper: createQueryWrapper(),
     });
 
     await waitFor(() => {
@@ -164,7 +146,7 @@ describe("useMemoryPage helpers", () => {
 
   it("saves the current memory file with version matching", async () => {
     const { result } = renderHook(() => useMemoryPage(), {
-      wrapper: createWrapper(),
+      wrapper: createQueryWrapper(),
     });
 
     await waitFor(() => {
@@ -188,7 +170,7 @@ describe("useMemoryPage helpers", () => {
 
   it("loads a search result by memory id before opening its daily file", async () => {
     const { result } = renderHook(() => useMemoryPage(), {
-      wrapper: createWrapper(),
+      wrapper: createQueryWrapper(),
     });
 
     act(() => {

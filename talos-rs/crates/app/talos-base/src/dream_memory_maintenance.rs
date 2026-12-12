@@ -88,6 +88,15 @@ impl DreamMemoryMaintenance {
         &self,
         record: talos_store::session::SessionRecord,
     ) -> TalosResult<bool> {
+        // Provider-managed model selections have no Kernel memory receipts.
+        if record
+            .conf
+            .model_selection
+            .as_ref()
+            .is_some_and(|selection| selection.agent_options.is_some())
+        {
+            return Ok(false);
+        }
         self.session_store
             .ensure_worker_execution_session(&record.id)
             .await?;

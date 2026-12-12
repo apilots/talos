@@ -1,31 +1,25 @@
 use sqlx::Row;
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::sync::Arc;
-use talos_storage::SqliteStorage;
 
 use super::{run_migrations, test_migrations_dir};
+use crate::sqlite_helpers::{empty_in_memory_sqlite, in_memory_sqlite, sqlite_before_migration};
+
+async fn table_columns(pool: &sqlx::SqlitePool, table: &str) -> BTreeSet<String> {
+    sqlx::query(&format!("PRAGMA table_info({table})"))
+        .fetch_all(pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.get::<String, _>("name"))
+        .collect()
+}
 
 #[tokio::test]
 async fn migration_normalizes_session_owned_facts_without_context_or_model_copies() {
-    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
-        .await
-        .unwrap();
+    let storage = sqlite_before_migration(202608300003).await;
     let pool = storage.pool().clone();
-    let migration_dir = test_migrations_dir();
-    let all_migrations = sqlx::migrate::Migrator::new(migration_dir.clone())
-        .await
-        .unwrap();
-    let legacy_migrations = sqlx::migrate::Migrator {
-        migrations: std::borrow::Cow::Owned(
-            all_migrations
-                .iter()
-                .filter(|migration| migration.version < 202608300003)
-                .cloned()
-                .collect(),
-        ),
-        ..sqlx::migrate::Migrator::DEFAULT
-    };
-    legacy_migrations.run(&pool).await.unwrap();
     sqlx::query(
         r#"
         INSERT INTO sessions (
@@ -46,15 +40,9 @@ async fn migration_normalizes_session_owned_facts_without_context_or_model_copie
     .await
     .unwrap();
 
-    run_migrations(&pool, &migration_dir).await.unwrap();
+    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
 
-    let columns = sqlx::query("PRAGMA table_info(sessions)")
-        .fetch_all(&pool)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|row| row.get::<String, _>("name"))
-        .collect::<std::collections::BTreeSet<_>>();
+    let columns = table_columns(&pool, "sessions").await;
     assert!(!columns.contains("context_json"));
     assert!(!columns.contains("model"));
     assert!(!columns.contains("scope"));
@@ -87,25 +75,8 @@ async fn migration_normalizes_session_owned_facts_without_context_or_model_copie
 
 #[tokio::test]
 async fn migration_normalizes_turn_idempotency_without_response_blobs() {
-    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
-        .await
-        .unwrap();
+    let storage = sqlite_before_migration(202608300002).await;
     let pool = storage.pool().clone();
-    let migration_dir = test_migrations_dir();
-    let all_migrations = sqlx::migrate::Migrator::new(migration_dir.clone())
-        .await
-        .unwrap();
-    let legacy_migrations = sqlx::migrate::Migrator {
-        migrations: std::borrow::Cow::Owned(
-            all_migrations
-                .iter()
-                .filter(|migration| migration.version < 202608300002)
-                .cloned()
-                .collect(),
-        ),
-        ..sqlx::migrate::Migrator::DEFAULT
-    };
-    legacy_migrations.run(&pool).await.unwrap();
     sqlx::query(
         r#"
         INSERT INTO sessions (
@@ -147,7 +118,7 @@ async fn migration_normalizes_turn_idempotency_without_response_blobs() {
     .await
     .unwrap();
 
-    run_migrations(&pool, &migration_dir).await.unwrap();
+    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
 
     let record = sqlx::query_as::<_, (String, String, String, String, String, String, i64)>(
         r#"
@@ -182,25 +153,8 @@ async fn migration_normalizes_turn_idempotency_without_response_blobs() {
 
 #[tokio::test]
 async fn migration_backfills_and_requires_session_workspace_binding() {
-    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
-        .await
-        .unwrap();
+    let storage = sqlite_before_migration(202608290001).await;
     let pool = storage.pool().clone();
-    let migration_dir = test_migrations_dir();
-    let all_migrations = sqlx::migrate::Migrator::new(migration_dir.clone())
-        .await
-        .unwrap();
-    let legacy_migrations = sqlx::migrate::Migrator {
-        migrations: std::borrow::Cow::Owned(
-            all_migrations
-                .iter()
-                .filter(|migration| migration.version < 202608290001)
-                .cloned()
-                .collect(),
-        ),
-        ..sqlx::migrate::Migrator::DEFAULT
-    };
-    legacy_migrations.run(&pool).await.unwrap();
     sqlx::query(
         r#"
         INSERT INTO sessions (
@@ -221,7 +175,7 @@ async fn migration_backfills_and_requires_session_workspace_binding() {
     .await
     .unwrap();
 
-    run_migrations(&pool, &migration_dir).await.unwrap();
+    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
 
     let bindings = sqlx::query_as::<_, (String, String, String)>(
         "SELECT session_key, agent_id, workspace_id FROM sessions ORDER BY session_key",
@@ -268,25 +222,8 @@ async fn migration_backfills_and_requires_session_workspace_binding() {
 
 #[tokio::test]
 async fn migration_wraps_legacy_session_token_usage_without_losing_totals() {
-    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
-        .await
-        .unwrap();
+    let storage = sqlite_before_migration(202608190001).await;
     let pool = storage.pool().clone();
-    let migration_dir = test_migrations_dir();
-    let all_migrations = sqlx::migrate::Migrator::new(migration_dir.clone())
-        .await
-        .unwrap();
-    let legacy_migrations = sqlx::migrate::Migrator {
-        migrations: std::borrow::Cow::Owned(
-            all_migrations
-                .iter()
-                .filter(|migration| migration.version < 202608190001)
-                .cloned()
-                .collect(),
-        ),
-        ..sqlx::migrate::Migrator::DEFAULT
-    };
-    legacy_migrations.run(&pool).await.unwrap();
     sqlx::query(
         r#"
         INSERT INTO sessions (
@@ -310,7 +247,7 @@ async fn migration_wraps_legacy_session_token_usage_without_losing_totals() {
     .await
     .unwrap();
 
-    run_migrations(&pool, &migration_dir).await.unwrap();
+    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
 
     let usage_json =
         sqlx::query_scalar::<_, String>("SELECT usage_json FROM sessions WHERE session_key = ?")
@@ -333,11 +270,7 @@ async fn migration_wraps_legacy_session_token_usage_without_losing_totals() {
 
 #[tokio::test]
 async fn migration_rejects_unsettled_legacy_active_turns() {
-    let storage = Arc::new(
-        SqliteStorage::new_with_max_connections(":memory:", 1)
-            .await
-            .unwrap(),
-    );
+    let storage = Arc::new(empty_in_memory_sqlite().await.unwrap());
     let pool = storage.pool().clone();
     sqlx::raw_sql(
         r#"
@@ -384,27 +317,8 @@ async fn migration_rejects_unsettled_legacy_active_turns() {
 
 #[tokio::test]
 async fn migration_archives_legacy_history_without_blocking_upgrade() {
-    let storage = Arc::new(
-        SqliteStorage::new_with_max_connections(":memory:", 1)
-            .await
-            .unwrap(),
-    );
+    let storage = Arc::new(sqlite_before_migration(202608300003).await);
     let pool = storage.pool().clone();
-    let migration_dir = test_migrations_dir();
-    let all_migrations = sqlx::migrate::Migrator::new(migration_dir.clone())
-        .await
-        .unwrap();
-    let legacy_migrations = sqlx::migrate::Migrator {
-        migrations: std::borrow::Cow::Owned(
-            all_migrations
-                .iter()
-                .filter(|migration| migration.version < 202608300003)
-                .cloned()
-                .collect(),
-        ),
-        ..sqlx::migrate::Migrator::DEFAULT
-    };
-    legacy_migrations.run(&pool).await.unwrap();
     sqlx::query(
         r#"
         INSERT INTO active_turns (
@@ -431,7 +345,7 @@ async fn migration_archives_legacy_history_without_blocking_upgrade() {
     .await
     .unwrap();
 
-    run_migrations(&pool, &migration_dir).await.unwrap();
+    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
 
     let retained_event: (i64, String, String, String, i64, String, String, i64) = sqlx::query_as(
         r#"
@@ -460,27 +374,8 @@ async fn migration_archives_legacy_history_without_blocking_upgrade() {
 
 #[tokio::test]
 async fn migration_archives_empty_timeline_and_drops_settled_execution_state() {
-    let storage = Arc::new(
-        SqliteStorage::new_with_max_connections(":memory:", 1)
-            .await
-            .unwrap(),
-    );
+    let storage = Arc::new(sqlite_before_migration(202608300003).await);
     let pool = storage.pool().clone();
-    let migration_dir = test_migrations_dir();
-    let all_migrations = sqlx::migrate::Migrator::new(migration_dir.clone())
-        .await
-        .unwrap();
-    let legacy_migrations = sqlx::migrate::Migrator {
-        migrations: std::borrow::Cow::Owned(
-            all_migrations
-                .iter()
-                .filter(|migration| migration.version < 202608300003)
-                .cloned()
-                .collect(),
-        ),
-        ..sqlx::migrate::Migrator::DEFAULT
-    };
-    legacy_migrations.run(&pool).await.unwrap();
     sqlx::query(
         r#"
         INSERT INTO active_turns (
@@ -493,7 +388,7 @@ async fn migration_archives_empty_timeline_and_drops_settled_execution_state() {
     .await
     .unwrap();
 
-    run_migrations(&pool, &migration_dir).await.unwrap();
+    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
 
     let removed_tables = sqlx::query_scalar::<_, String>(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('timeline_events', 'active_turns', 'user_actions') ORDER BY name",
@@ -511,9 +406,7 @@ async fn migration_archives_empty_timeline_and_drops_settled_execution_state() {
 
 #[tokio::test]
 async fn migration_initializes_base_schema_once() {
-    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
-        .await
-        .unwrap();
+    let storage = empty_in_memory_sqlite().await.unwrap();
     let pool = storage.pool().clone();
 
     run_migrations(&pool, &test_migrations_dir()).await.unwrap();
@@ -548,9 +441,7 @@ async fn migration_initializes_base_schema_once() {
 
 #[tokio::test]
 async fn migration_adopts_supported_unversioned_schema_without_losing_sessions() {
-    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
-        .await
-        .unwrap();
+    let storage = empty_in_memory_sqlite().await.unwrap();
     let pool = storage.pool().clone();
     sqlx::raw_sql(
         r#"
@@ -597,13 +488,7 @@ async fn migration_adopts_supported_unversioned_schema_without_losing_sessions()
             .fetch_one(&pool)
             .await
             .unwrap();
-    let columns = sqlx::query("PRAGMA table_info(sessions)")
-        .fetch_all(&pool)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|row| row.get::<String, _>("name"))
-        .collect::<std::collections::BTreeSet<_>>();
+    let columns = table_columns(&pool, "sessions").await;
     let latest_turn_seq =
         sqlx::query_scalar::<_, i64>("SELECT latest_turn_seq FROM sessions WHERE session_key = ?")
             .bind("session-1")
@@ -618,26 +503,8 @@ async fn migration_adopts_supported_unversioned_schema_without_losing_sessions()
 
 #[tokio::test]
 async fn migration_creates_profile_usage_schema() {
-    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
-        .await
-        .unwrap();
+    let storage = sqlite_before_migration(202608230001).await;
     let pool = storage.pool().clone();
-
-    let migration_dir = test_migrations_dir();
-    let all_migrations = sqlx::migrate::Migrator::new(migration_dir.clone())
-        .await
-        .unwrap();
-    let legacy_migrations = sqlx::migrate::Migrator {
-        migrations: std::borrow::Cow::Owned(
-            all_migrations
-                .iter()
-                .filter(|migration| migration.version < 202608230001)
-                .cloned()
-                .collect(),
-        ),
-        ..sqlx::migrate::Migrator::DEFAULT
-    };
-    legacy_migrations.run(&pool).await.unwrap();
     sqlx::query(
         r#"
         INSERT INTO profile_turn_usage (
@@ -652,8 +519,8 @@ async fn migration_creates_profile_usage_schema() {
     .await
     .unwrap();
 
-    run_migrations(&pool, &migration_dir).await.unwrap();
-    run_migrations(&pool, &migration_dir).await.unwrap();
+    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
+    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
 
     let count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'profile_turn_usage'",
@@ -669,13 +536,7 @@ async fn migration_creates_profile_usage_schema() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    let columns = sqlx::query("PRAGMA table_info(profile_turn_usage)")
-        .fetch_all(&pool)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|row| row.get::<String, _>("name"))
-        .collect::<std::collections::BTreeSet<_>>();
+    let columns = table_columns(&pool, "profile_turn_usage").await;
     let model_call_index_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_profile_model_call_usage_request'",
     )
@@ -714,11 +575,8 @@ async fn migration_creates_profile_usage_schema() {
 
 #[tokio::test]
 async fn migration_enforces_file_state_invariants() {
-    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
-        .await
-        .unwrap();
+    let storage = in_memory_sqlite().await.unwrap();
     let pool = storage.pool().clone();
-    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
 
     sqlx::query(
         r#"
@@ -764,21 +622,10 @@ async fn migration_enforces_file_state_invariants() {
 
 #[tokio::test]
 async fn migration_owns_subagent_session_schema() {
-    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
-        .await
-        .unwrap();
+    let storage = in_memory_sqlite().await.unwrap();
     let pool = storage.pool().clone();
 
-    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
-    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
-
-    let columns = sqlx::query("PRAGMA table_info(sessions)")
-        .fetch_all(&pool)
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|row| row.get::<String, _>("name"))
-        .collect::<std::collections::BTreeSet<_>>();
+    let columns = table_columns(&pool, "sessions").await;
     for column in [
         "latest_turn_seq",
         "parent_session_id",
@@ -806,25 +653,8 @@ async fn migration_owns_subagent_session_schema() {
 
 #[tokio::test]
 async fn execution_details_upgrade_preserves_main_history_with_null_details() {
-    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
-        .await
-        .unwrap();
+    let storage = sqlite_before_migration(202610300001).await;
     let pool = storage.pool().clone();
-    let migration_dir = test_migrations_dir();
-    let migrations = sqlx::migrate::Migrator::new(migration_dir.clone())
-        .await
-        .unwrap();
-    let main = sqlx::migrate::Migrator {
-        migrations: std::borrow::Cow::Owned(
-            migrations
-                .iter()
-                .filter(|m| m.version < 202610300001)
-                .cloned()
-                .collect(),
-        ),
-        ..sqlx::migrate::Migrator::DEFAULT
-    };
-    main.run(&pool).await.unwrap();
     sqlx::query("INSERT INTO sessions (session_key,user_id,agent_id,workspace_id,source_type,source_provider,environment_json,conf_json,usage_json,created_at,last_activity) VALUES ('old-session','old-user','default','default','http','http','{}','{}','{}',10,20)")
         .execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO agent_events (session_id,turn_id,sequence,occurred_at,persisted_at,payload_json) VALUES ('old-session','old-turn',1,10,11,'{\"type\":\"turnStarted\",\"data\":{}}'),('old-session','old-turn',2,20,21,'{\"type\":\"turnCompleted\",\"data\":{\"stopReason\":\"endTurn\"}}')")
@@ -887,8 +717,8 @@ async fn execution_details_upgrade_preserves_main_history_with_null_details() {
     ]);
     tables_before.sort();
 
-    run_migrations(&pool, &migration_dir).await.unwrap();
-    run_migrations(&pool, &migration_dir).await.unwrap();
+    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
+    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
 
     let receipts = sqlx::query_as::<_, (String, String, i64, i64, String)>(
         "SELECT session_id, owner_user_id, history_generation, committed_event_seq, request_id
@@ -942,25 +772,8 @@ async fn execution_details_upgrade_preserves_main_history_with_null_details() {
 
 #[tokio::test]
 async fn migration_adds_session_pinned_column_defaulting_to_false() {
-    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
-        .await
-        .unwrap();
+    let storage = sqlite_before_migration(202611270001).await;
     let pool = storage.pool().clone();
-    let migration_dir = test_migrations_dir();
-    let all_migrations = sqlx::migrate::Migrator::new(migration_dir.clone())
-        .await
-        .unwrap();
-    let prior_migrations = sqlx::migrate::Migrator {
-        migrations: std::borrow::Cow::Owned(
-            all_migrations
-                .iter()
-                .filter(|migration| migration.version < 202611270001)
-                .cloned()
-                .collect(),
-        ),
-        ..sqlx::migrate::Migrator::DEFAULT
-    };
-    prior_migrations.run(&pool).await.unwrap();
     sqlx::query(
         r#"
         INSERT INTO sessions (
@@ -980,7 +793,7 @@ async fn migration_adds_session_pinned_column_defaulting_to_false() {
     .await
     .unwrap();
 
-    run_migrations(&pool, &migration_dir).await.unwrap();
+    run_migrations(&pool, &test_migrations_dir()).await.unwrap();
 
     let pinned = sqlx::query_scalar::<_, i64>(
         "SELECT pinned FROM sessions WHERE session_key = 'session-legacy'",
@@ -993,31 +806,14 @@ async fn migration_adds_session_pinned_column_defaulting_to_false() {
 
 #[tokio::test]
 async fn migration_preserves_existing_management_host_identity() {
-    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
-        .await
-        .unwrap();
+    let storage = sqlite_before_migration(202612010001).await;
     let pool = storage.pool();
-    let migration_dir = test_migrations_dir();
-    let all_migrations = sqlx::migrate::Migrator::new(migration_dir.clone())
-        .await
-        .unwrap();
-    let legacy_migrations = sqlx::migrate::Migrator {
-        migrations: std::borrow::Cow::Owned(
-            all_migrations
-                .iter()
-                .filter(|migration| migration.version < 202612010001)
-                .cloned()
-                .collect(),
-        ),
-        ..sqlx::migrate::Migrator::DEFAULT
-    };
-    legacy_migrations.run(pool).await.unwrap();
     sqlx::query("INSERT INTO sync_identity (singleton, peer_id, loro_writer_id) VALUES (1, 'existing-host', '42')")
         .execute(pool)
         .await
         .unwrap();
 
-    run_migrations(pool, &migration_dir).await.unwrap();
+    run_migrations(pool, &test_migrations_dir()).await.unwrap();
 
     let host_id: String =
         sqlx::query_scalar("SELECT host_id FROM management_host_identity WHERE singleton = 1")

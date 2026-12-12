@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { createElement, type PropsWithChildren } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
+import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { SessionHistoryResponse } from "@talos/sdk-browser";
@@ -16,7 +16,7 @@ vi.mock("@/shared/store/app-store", () => ({
 afterEach(() => { cleanup(); mocks.read.mockReset(); });
 function harness() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  return ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
+  return createQueryWrapper(client);
 }
 function page(seq: number, nextCursor: string | null): SessionHistoryResponse {
   const value = sessionHistory([]);
@@ -105,7 +105,7 @@ it("preserves a subscribed completion delivered while the initial History read i
   let finish!: (value: SessionHistoryResponse) => void;
   mocks.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
+  const wrapper = createQueryWrapper(client);
   const { result } = renderHook(() => ({ query: useSessionHistoryQuery("session-1"), scope: useConnectionKey() }), { wrapper });
   await waitFor(() => expect(mocks.read).toHaveBeenCalledOnce());
   act(() => { client.setQueryData(chatKeys.sessionHistory(result.current.scope, "session-1"), appendHistoryTurn(undefined, page(30, null).data[0], "ev_30")); });

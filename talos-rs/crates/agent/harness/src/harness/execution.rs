@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use agent_protocol::{AgentContext, AgentExecutionCommand, AgentRunCheckpoint};
 use talos_agent_api::{AgentEventPayload, AgentInterruptOutcome, AgentTurnStarted};
 use talos_error::TalosError;
 use talos_run_control::{
@@ -18,17 +19,15 @@ use crate::{
     event_sink::AgentEventPipeline, AgentAdmission, AgentAdmissionPermit, AgentEventSink,
     AgentInterruptParams, AgentOperationControl, AgentProgressEventReceiver, AgentProvider,
     AgentResult, AgentRunExecution, AgentRunParams, AgentRunSettlement, AgentRunSettlementReceiver,
-    AgentSession, SessionTurnInputReceiver, SessionTurnParams,
+    AgentSession, SessionTurnInputReceiver, SessionTurnParams, SessionTurnResult,
 };
 
-struct AdmittedInvocation {
-    params: AgentRunParams,
-    continuation: Option<talos_agent_api::AgentContinuationRef>,
-    control: Arc<ActiveRunControl>,
-    pipeline: AgentEventPipeline,
-    provider_sink: AgentEventSink,
-    start_rx: oneshot::Receiver<()>,
-    settlement_tx: oneshot::Sender<AgentResult<AgentRunSettlement>>,
+pub(super) struct PausedExecution {
+    pub(super) control: Arc<ActiveRunControl>,
+    pub(super) pipeline: AgentEventPipeline,
+    pub(super) provider_sink: AgentEventSink,
+    pub(super) start_rx: oneshot::Receiver<()>,
+    pub(super) settlement_tx: oneshot::Sender<AgentResult<AgentRunSettlement>>,
 }
 
 impl<P> Harness<P>
@@ -55,7 +54,7 @@ where
         if let Some(events) = self.admitted_run(&params).await? {
             return self.replay(params.context.session, events).await;
         }
-        let command = agent_protocol::AgentExecutionCommand::Run {
+        let command = AgentExecutionCommand::Run {
             params: Box::new(params.clone()),
         };
         params.context.history_cursor = Some(
@@ -80,92 +79,90 @@ where
             )?;
         }
         self.validate_content_capabilities(&params.input)?;
-        let identity = params.context.identity();
-        let control = Arc::new(ActiveRunControl::new(identity.clone()));
-        self.reserve(&identity, control.clone())?;
+        let control = Arc::new(ActiveRunControl::new(params.context.identity()));
+        let (paused, execution) = self
+            .pause_execution(&params.context, command, control, checkpoint)
+            .await?;
+        tokio::spawn(self.clone().drive_invocation(paused, params, continuation));
+        Ok(execution)
+    }
 
-        let fresh = checkpoint.is_none();
-        let pipeline_result = match checkpoint {
-            Some(checkpoint) => AgentEventPipeline::resumed(identity.clone(), checkpoint),
-            None => Ok(AgentEventPipeline::fresh(identity.clone())),
-        };
-        let (pipeline, provider_sink, progress) = match pipeline_result {
-            Ok(pipeline) => pipeline,
-            Err(error) => {
-                self.remove_exact(&identity);
-                return Err(error);
+    /// Runs and compactions both release the Provider only after the journal
+    /// commits the original command. The Run observer sees the local history cursor.
+    pub(super) async fn pause_execution(
+        &self,
+        context: &AgentContext,
+        command: AgentExecutionCommand,
+        control: Arc<ActiveRunControl>,
+        checkpoint: Option<AgentRunCheckpoint>,
+    ) -> AgentResult<(PausedExecution, AgentRunExecution)> {
+        let identity = context.identity();
+        self.reserve(&identity, control.clone())?;
+        let (pipeline, provider_sink, progress, events) = async {
+            let fresh = checkpoint.is_none();
+            let (pipeline, sink, progress) = match checkpoint {
+                Some(checkpoint) => AgentEventPipeline::resumed(identity.clone(), checkpoint)?,
+                None => AgentEventPipeline::fresh(identity.clone()),
+            };
+            let mut events = Vec::new();
+            if fresh {
+                events.push(
+                    pipeline
+                        .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
+                        .await?,
+                );
             }
-        };
-        let mut admission_events = Vec::new();
-        if fresh {
-            match pipeline
-                .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
-                .await
-            {
-                Ok(event) => admission_events.push(event),
-                Err(error) => {
-                    self.remove_exact(&identity);
-                    return Err(error);
-                }
+            if let AgentExecutionCommand::Run { params } = &command {
+                events.extend(pipeline.record_user_message(params.input.clone()).await?);
             }
+            AgentResult::Ok((pipeline, sink, progress, events))
         }
-        match pipeline.record_user_message(params.input.clone()).await {
-            Ok(events) => admission_events.extend(events),
-            Err(error) => {
-                self.remove_exact(&identity);
-                return Err(error);
-            }
-        }
+        .await
+        .inspect_err(|_| self.remove_exact(&identity))?;
 
         let (start_tx, start_rx) = oneshot::channel();
-        let admission_harness = self.clone();
-        let admission_pipeline = pipeline.clone();
-        let admission_control = control.clone();
-        let admission_context = params.context.clone();
-        let persisted_events = admission_events.clone();
+        let (settlement_tx, settlement_rx) = oneshot::channel();
+        let paused = PausedExecution {
+            control: control.clone(),
+            pipeline: pipeline.clone(),
+            provider_sink,
+            start_rx,
+            settlement_tx,
+        };
+        let harness = self.clone();
+        let session = context.session.clone();
+        let observer_context =
+            matches!(command, AgentExecutionCommand::Run { .. }).then(|| context.clone());
+        let persisted = events.clone();
         let permit = AgentAdmissionPermit::new(async move {
-            admission_harness
+            harness
                 .admit_execution(
-                    &admission_pipeline,
-                    &admission_control,
-                    Some(admission_context.clone()),
-                    &admission_context.session,
+                    &pipeline,
+                    &control,
+                    observer_context,
+                    &session,
                     &command,
-                    persisted_events,
+                    persisted,
                 )
                 .await?;
             start_tx.send(()).map_err(|_| {
-                TalosError::new(
-                    talos_error::ErrorCode::ResourceNotFound,
-                    "admitted Agent run is no longer active",
-                )
+                let message = match command {
+                    AgentExecutionCommand::Compaction { .. } => {
+                        "admitted Agent compaction is no longer active"
+                    }
+                    _ => "admitted Agent run is no longer active",
+                };
+                TalosError::new(talos_error::ErrorCode::ResourceNotFound, message)
             })
         });
-        let (settlement_tx, settlement_rx) = oneshot::channel();
-        let harness = self.clone();
-        let task = tokio::spawn(async move {
-            harness
-                .drive_invocation(AdmittedInvocation {
-                    params,
-                    continuation,
-                    control,
-                    pipeline,
-                    provider_sink,
-                    start_rx,
-                    settlement_tx,
-                })
-                .await;
-        });
-        drop(task);
-
-        Ok(AgentRunExecution {
-            admission: AgentAdmission {
-                events: admission_events,
-                permit,
+        Ok((
+            paused,
+            AgentRunExecution {
+                admission: AgentAdmission { events, permit },
+                events: AgentProgressEventReceiver::new(progress),
+                settlement: AgentRunSettlementReceiver::new(settlement_rx),
             },
-            events: AgentProgressEventReceiver::new(progress),
-            settlement: AgentRunSettlementReceiver::new(settlement_rx),
-        })
+        ))
     }
 
     /// Cancel one exact live Turn and report cleanup confirmation.
@@ -273,16 +270,19 @@ where
         Ok(interrupt_outcome(&settlement))
     }
 
-    async fn drive_invocation(self, invocation: AdmittedInvocation) {
-        let AdmittedInvocation {
-            params,
-            continuation,
+    async fn drive_invocation(
+        self,
+        paused: PausedExecution,
+        params: AgentRunParams,
+        continuation: Option<talos_agent_api::AgentContinuationRef>,
+    ) {
+        let PausedExecution {
             control,
             pipeline,
             provider_sink,
             start_rx,
             settlement_tx,
-        } = invocation;
+        } = paused;
         let identity = params.context.identity();
         tokio::select! {
             biased;
@@ -345,8 +345,9 @@ where
             events: provider_sink,
             control: AgentOperationControl::from_run_control(&control),
         };
+        let turn_session = session.clone();
         let provider_task = match control.tasks().spawn(move |_cancellation| async move {
-            RunTaskCompletion::Confirmed(session.turn(turn).await)
+            RunTaskCompletion::Confirmed(turn_session.turn(turn).await)
         }) {
             Ok(task) => task,
             Err(error) => {
@@ -411,50 +412,73 @@ where
             return;
         }
 
-        let result = if let Some(error) = failure_before_cancellation {
-            settle_failure(&pipeline, error).await
-        } else if matches!(
-            lifecycle.kind,
-            SettlementKind::Cancelled(CancellationMode::Cooperative)
-                | SettlementKind::Cancelled(CancellationMode::Forced)
-        ) {
-            settle_failure(
-                &pipeline,
-                TalosError::new(
-                    talos_error::ErrorCode::Cancelled,
-                    "Agent run was interrupted",
-                ),
-            )
-            .await
-        } else if let Some(error) = input_error {
-            settle_failure(&pipeline, error).await
-        } else {
-            match provider_result {
-                Ok(Ok(completion)) => match self.validate_turn_result_capabilities(&completion) {
-                    Ok(()) => {
-                        settle_provider_completion(
-                            &pipeline,
-                            completion,
-                            &self.inner.execution_store,
-                            &session_context,
-                        )
-                        .await
-                    }
-                    Err(error) => settle_failure(&pipeline, error).await,
-                },
-                Ok(Err(error)) => settle_failure(&pipeline, error).await,
-                Err(error) => {
-                    settle_failure(
-                        &pipeline,
-                        TalosError::from_source(
-                            talos_error::ErrorCode::InternalError,
-                            "Agent Provider task stopped",
-                            error,
-                        ),
+        let failure = failure_before_cancellation
+            .or_else(|| {
+                matches!(
+                    lifecycle.kind,
+                    SettlementKind::Cancelled(CancellationMode::Cooperative)
+                        | SettlementKind::Cancelled(CancellationMode::Forced)
+                )
+                .then(|| {
+                    TalosError::new(
+                        talos_error::ErrorCode::Cancelled,
+                        "Agent run was interrupted",
                     )
-                    .await
-                }
+                })
+            })
+            .or(input_error);
+        let completion = match provider_result {
+            Ok(completion) => completion,
+            Err(error) => Err(TalosError::from_source(
+                talos_error::ErrorCode::InternalError,
+                "Agent Provider task stopped",
+                error,
+            )),
+        };
+        let failure = failure.or_else(|| {
+            completion
+                .as_ref()
+                .ok()
+                .and_then(|value| self.validate_turn_result_capabilities(value).err())
+        });
+        let result = match (failure, completion) {
+            (None, Ok(completion)) => {
+                settle_provider_completion(
+                    &pipeline,
+                    completion,
+                    &self.inner.execution_store,
+                    &session_context,
+                )
+                .await
             }
+            // The Provider may have handed off a live approval just as the
+            // Turn was interrupted or a concurrent input delivery failed.
+            (Some(error), Ok(SessionTurnResult::WaitingForInput { continuation, .. })) => {
+                let cleanup = Arc::new(ActiveRunControl::new(
+                    talos_run_control::RunControlScope::SessionOperation {
+                        session_id: identity.session_id.clone(),
+                        operation_id: format!("cancel_waiting_{}", uuid::Uuid::new_v4().simple()),
+                    },
+                ));
+                let outcome = self
+                    .execute_session_operation(
+                        session,
+                        super::SessionOperationKind::CancelWaiting(continuation),
+                        cleanup.clone(),
+                        tokio::time::Instant::now() + RUN_COMPLETION_TIMEOUT,
+                    )
+                    .await;
+                if !cleanup_confirmed(&outcome.settlement) {
+                    self.mark_cleanup_pending(&identity, cleanup, &outcome.settlement);
+                    let _ = settlement_tx.send(Err(cleanup_error(&outcome.settlement)));
+                    return;
+                }
+                if let Err(cancel_error) = outcome.result {
+                    talos_logging::report_error(&cancel_error);
+                }
+                settle_failure(&pipeline, error).await
+            }
+            (Some(error), _) | (None, Err(error)) => settle_failure(&pipeline, error).await,
         };
         let _ = settlement_tx.send(result);
         self.remove_exact(&identity);

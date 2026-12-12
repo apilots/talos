@@ -13,7 +13,7 @@ pub trait DesktopIngress: Send + Sync {
         actor: &'a Actor,
         node_id: String,
         binding: DesktopStreamBinding,
-    ) -> AgentFuture<'a, TalosResult<agent_client::DesktopReservation>>;
+    ) -> AgentFuture<'a, TalosResult<talos_types::DesktopReservation>>;
 
     fn cancel<'a>(
         &'a self,

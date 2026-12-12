@@ -1,43 +1,14 @@
 use super::*;
 use crate::server::errors::ApiError;
-use crate::server::files::{
-    delete_file_handler, list_files_handler, read_file_content_handler, read_file_handler,
-    update_file_handler, upload_file_handler,
-};
-use axum::extract::DefaultBodyLimit;
 use axum::http::header::CONTENT_TYPE;
 use talos_error::ErrorCode;
 use talos_types::{FileDeleteResponse, FileListResponse, FileReadResponse, FileUploadResponse};
 
 fn file_router(state: Arc<HttpApiState>) -> Router {
-    Router::new()
-        .route("/v1/files/:file_id/content", get(read_file_content_handler))
-        .route(
-            "/v1/files",
-            get(list_files_handler)
-                .post(upload_file_handler)
-                .layer(DefaultBodyLimit::disable()),
-        )
-        .route(
-            "/v1/files/:file_id",
-            get(read_file_handler)
-                .patch(update_file_handler)
-                .delete(delete_file_handler),
-        )
-        .route(
-            "/v1/file-previews",
-            axum::routing::post(crate::server::file_preview::prepare),
-        )
-        .route(
-            "/v1/file-previews/close",
-            axum::routing::post(crate::server::file_preview::close),
-        )
-        .layer(axum::Extension(test_auth()))
-        .layer(axum::middleware::from_fn_with_state(
-            state.clone(),
-            crate::server::file_preview::resource_delivery,
-        ))
-        .with_state(state)
+    test_router(state.clone()).layer(axum::middleware::from_fn_with_state(
+        state,
+        crate::server::file_preview::resource_delivery,
+    ))
 }
 
 #[tokio::test]
@@ -62,42 +33,19 @@ async fn file_routes_share_one_metadata_lifecycle() {
     assert_eq!(uploaded.file.original_filename, "diagram.png");
     assert_eq!(uploaded.file.tags, vec!["diagram", "image"]);
 
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/v1/files?scope=personal&tag=diagram&tag=image&limit=10")
-                .body(Body::empty())
-                .expect("list request should build"),
-        )
-        .await
-        .expect("list request should complete");
+    let response = get_response(
+        app.clone(),
+        "/v1/files?scope=personal&tag=diagram&tag=image&limit=10",
+    )
+    .await;
     let listed: FileListResponse = response_success_json(response).await;
     assert_eq!(listed.data, vec![uploaded.file.clone()]);
 
     let file_url = format!("/v1/files/{}", uploaded.file.file_id);
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri(&file_url)
-                .body(Body::empty())
-                .expect("read request should build"),
-        )
-        .await
-        .expect("read request should complete");
+    let response = get_response(app.clone(), &file_url).await;
     let read: FileReadResponse = response_success_json(response).await;
     assert_eq!(read.file, uploaded.file);
-    let response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri(format!("{file_url}/content"))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
+    let response = get_response(app.clone(), &format!("{file_url}/content")).await;
     let content: talos_types::FileContentResponse = response_success_json(response).await;
     assert_eq!(content.file, uploaded.file);
     assert_eq!(content.data_base64, "iVBORw0KGgo=");
@@ -130,15 +78,7 @@ async fn file_routes_share_one_metadata_lifecycle() {
     let deleted: FileDeleteResponse = response_success_json(response).await;
     assert_eq!(deleted.file_id, uploaded.file.file_id);
 
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri(&file_url)
-                .body(Body::empty())
-                .expect("read request should build"),
-        )
-        .await
-        .expect("read request should complete");
+    let response = get_response(app, &file_url).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
@@ -183,15 +123,7 @@ async fn file_upload_rejects_transport_overflow_and_extra_parts() {
         })
     );
 
-    let listed = app
-        .oneshot(
-            Request::builder()
-                .uri("/v1/files")
-                .body(Body::empty())
-                .expect("list request should build"),
-        )
-        .await
-        .expect("list request should complete");
+    let listed = get_response(app, "/v1/files").await;
     let listed: FileListResponse = response_success_json(listed).await;
     assert!(listed.data.is_empty());
 }
@@ -214,112 +146,61 @@ async fn file_upload_rejects_metadata_over_transport_limit() {
 
 #[tokio::test]
 async fn file_list_query_rejects_project_id_without_project_scope() {
-    let response = file_router(test_state(false).await)
-        .oneshot(
-            Request::builder()
-                .uri("/v1/files?scope=personal&projectId=project-1")
-                .body(Body::empty())
-                .expect("list request should build"),
-        )
-        .await
-        .expect("list request should complete");
+    let response = get_response(
+        file_router(test_state(false).await),
+        "/v1/files?scope=personal&projectId=project-1",
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
 async fn app_server_file_methods_use_the_same_file_service() {
-    use talos_app_protocol::requests::{
-        ClientMethod, ClientRequest, ClientRequestParams, FileUploadParams,
-    };
-    use talos_app_server::{AppServerApplication, TalosApplicationAdapter};
+    use talos_app_protocol::requests::FileUploadParams;
     use talos_types::{
-        FileDeleteRequest, FileListRequest, FileReadRequest, FileScope, FileUpdateRequest,
-        FileUploadRequest,
+        FileDeleteRequest, FileReadRequest, FileScope, FileUpdateRequest, FileUploadRequest,
     };
 
     let state = test_state(false).await;
-    let adapter = TalosApplicationAdapter::new(state.app.clone(), 32);
     let actor = talos_service::Actor::regular("static-token");
-    let uploaded = adapter
-        .dispatch(
-            &actor,
-            ClientRequest {
-                computer_id: None,
-                method: ClientMethod::FileUpload,
-                params: ClientRequestParams::FileUpload(FileUploadParams {
-                    request: FileUploadRequest {
-                        filename: "diagram.png".to_string(),
-                        scope: FileScope::Personal,
-                        tags: vec!["diagram".to_string()],
-                        metadata: Default::default(),
-                    },
-                    data_base64: "iVBORw0KGgo=".to_string(),
-                }),
-            },
-        )
-        .await
-        .expect("app-server upload should succeed");
+    let call = |params| rpc_body(&state, &actor, params);
+    let upload = FileUploadParams {
+        request: FileUploadRequest {
+            filename: "diagram.png".into(),
+            scope: FileScope::Personal,
+            tags: vec!["diagram".into()],
+            metadata: Default::default(),
+        },
+        data_base64: "iVBORw0KGgo=".into(),
+    };
     let uploaded: FileUploadResponse =
-        serde_json::from_value(uploaded.body).expect("upload response should decode");
-
-    let listed = adapter
-        .dispatch(
-            &actor,
-            ClientRequest {
-                computer_id: None,
-                method: ClientMethod::FileList,
-                params: ClientRequestParams::FileList(FileListRequest::default()),
-            },
-        )
-        .await
-        .expect("app-server list should succeed");
+        serde_json::from_value(call(rpc_test_params!(upload_file, upload)).await).unwrap();
     let listed: FileListResponse =
-        serde_json::from_value(listed.body).expect("list response should decode");
+        serde_json::from_value(call(rpc_test_params!(list_files, Default::default())).await)
+            .unwrap();
     assert_eq!(listed.data, vec![uploaded.file.clone()]);
-
-    adapter
-        .dispatch(
-            &actor,
-            ClientRequest {
-                computer_id: None,
-                method: ClientMethod::FileRead,
-                params: ClientRequestParams::FileRead(FileReadRequest {
-                    file_id: uploaded.file.file_id.clone(),
-                }),
-            },
-        )
-        .await
-        .expect("app-server read should succeed");
-    adapter
-        .dispatch(
-            &actor,
-            ClientRequest {
-                computer_id: None,
-                method: ClientMethod::FileUpdate,
-                params: ClientRequestParams::FileUpdate(FileUpdateRequest {
-                    file_id: uploaded.file.file_id.clone(),
-                    tags: Some(Vec::new()),
-                    metadata: None,
-                }),
-            },
-        )
-        .await
-        .expect("app-server update should succeed");
-    let deleted = adapter
-        .dispatch(
-            &actor,
-            ClientRequest {
-                computer_id: None,
-                method: ClientMethod::FileDelete,
-                params: ClientRequestParams::FileDelete(FileDeleteRequest {
-                    file_id: uploaded.file.file_id.clone(),
-                }),
-            },
-        )
-        .await
-        .expect("app-server delete should succeed");
-    let deleted: FileDeleteResponse =
-        serde_json::from_value(deleted.body).expect("delete response should decode");
+    let file_id = uploaded.file.file_id.clone();
+    let read: FileReadResponse = serde_json::from_value(
+        call(rpc_test_params!(
+            read_file,
+            FileReadRequest {
+                file_id: file_id.clone()
+            }
+        ))
+        .await,
+    )
+    .unwrap();
+    assert_eq!(read.file, uploaded.file);
+    let update = FileUpdateRequest {
+        file_id: file_id.clone(),
+        tags: Some(Vec::new()),
+        metadata: None,
+    };
+    call(rpc_test_params!(update_file, update)).await;
+    let deleted: FileDeleteResponse = serde_json::from_value(
+        call(rpc_test_params!(delete_file, FileDeleteRequest { file_id })).await,
+    )
+    .unwrap();
     assert_eq!(deleted.file_id, uploaded.file.file_id);
 }
 
@@ -380,20 +261,6 @@ fn multipart_request(metadata: Value, file: &[u8], include_extra_part: bool) -> 
         )
         .body(Body::from(body))
         .expect("multipart request should build")
-}
-
-async fn response_json<T: serde::de::DeserializeOwned>(response: axum::response::Response) -> T {
-    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .expect("response body should be readable");
-    serde_json::from_slice(&bytes).expect("response body should be valid JSON")
-}
-
-async fn response_success_json<T: serde::de::DeserializeOwned>(
-    response: axum::response::Response,
-) -> T {
-    let envelope: talos_types::ApiResponse<T> = response_json(response).await;
-    expect_success(envelope)
 }
 
 #[tokio::test]

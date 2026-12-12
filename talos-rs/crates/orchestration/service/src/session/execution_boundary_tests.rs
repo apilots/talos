@@ -1,5 +1,9 @@
 //! Worker idleness controls manager transfer independently of product copies and Sync.
 use super::*;
+use crate::test_support::{
+    admit_empty_user_turn, canonical_event, complete_test_turn, ProjectTestWorkerEvents,
+    TestWorkerEvents,
+};
 use agent_protocol::SessionExecutionState;
 use agent_protocol::{
     AgentAdmission, AgentInputParams, AgentInterruptParams, AgentRunExecution, AgentRunParams,
@@ -26,11 +30,10 @@ async fn fixture() -> (
         completed_turn_id: Some("finished-turn".into()),
         completed_event_sequence: 42,
     };
-    let store = Arc::new(RecordingSessionStore::default());
-    *store.history_cursor.lock().unwrap() = Some(cursor.clone());
+    let (store, projects) = sqlite_stores().await;
     let coordinator = Arc::new(BoundaryCoordinator {
         state: Mutex::new(SessionExecutionState {
-            history_cursor: cursor,
+            history_cursor: cursor.clone(),
             active_turn: None,
             coordinator_id: Some(SOURCE.into()),
             handoff_ready: false,
@@ -41,8 +44,8 @@ async fn fixture() -> (
         .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().into()));
     config.apply_derived_paths();
     let service = super::super::SessionService::new(
-        store,
-        Arc::new(MockProjectStore::new()),
+        store.clone(),
+        projects,
         config.clone(),
         crate::test_support::with_worker_environment(
             coordinator.clone(),
@@ -57,10 +60,32 @@ async fn fixture() -> (
         .create_session(create_session_params(source(), "default", None))
         .await
         .unwrap();
+    let turn = AgentTurnRef::new(&record.id, "finished-turn");
+    let admission = admit_empty_user_turn(&store, &turn, "input").await;
+    let next = admission.events.last().unwrap().event.sequence + 1;
+    let metrics = (next..cursor.completed_event_sequence)
+        .map(|seq| {
+            canonical_event(
+                turn.clone(),
+                seq,
+                11,
+                talos_agent_api::AgentEventPayload::MetricsUpdated(Default::default()),
+            )
+        })
+        .collect();
+    store
+        .project_test_events(TestWorkerEvents::new(metrics))
+        .await
+        .unwrap();
+    complete_test_turn(&store, &turn, cursor.completed_event_sequence, 12).await;
+    assert_eq!(
+        store.get_history_cursor(&record.id).await.unwrap(),
+        Some(cursor)
+    );
     (service, record, coordinator, home)
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn idle_worker_allows_manager_transfer_without_shared_confirmation() {
     let (service, record, coordinator, _home) = fixture().await;
     assert!(!coordinator.state.lock().unwrap().handoff_ready);
@@ -130,8 +155,7 @@ async fn stale_product_projection_cannot_override_an_idle_worker() {
     );
 }
 
-#[async_trait]
-impl AgentCoordinator for BoundaryCoordinator {
+crate::test_support::impl_noop_agent_coordinator!(BoundaryCoordinator {
     async fn read_session_execution_state(
         &self,
         _: AgentSessionContext,
@@ -143,22 +167,8 @@ impl AgentCoordinator for BoundaryCoordinator {
         Ok("default".to_string())
     }
 
-    async fn select_execution_node(
-        &self,
-        _agent_id: &str,
-        _user_id: &str,
-        preferred_node_id: Option<&str>,
-    ) -> TalosResult<String> {
-        Ok(preferred_node_id.unwrap_or("embedded").to_string())
-    }
 
-    async fn start(&self, _params: AgentRunParams) -> TalosResult<AgentRunExecution> {
-        unreachable!("Agent execution is outside this test scenario")
-    }
 
-    async fn submit_input(&self, _params: AgentInputParams) -> TalosResult<AgentAdmission> {
-        unreachable!("Agent input is outside this test scenario")
-    }
 
     async fn interrupt(&self, _params: AgentInterruptParams) -> TalosResult<AgentInterruptOutcome> {
         Ok(AgentInterruptOutcome::Cancelled)
@@ -168,19 +178,5 @@ impl AgentCoordinator for BoundaryCoordinator {
         unreachable!("Agent compaction is outside this test scenario")
     }
 
-    async fn clear_session(
-        &self,
-        _params: AgentSessionContext,
-        _expected_history_cursor: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        Ok(())
-    }
 
-    async fn close_session(
-        &self,
-        _params: AgentSessionContext,
-        _expected_history_cursor: talos_types::SessionHistoryCursor,
-    ) -> TalosResult<()> {
-        Ok(())
-    }
-}
+});

@@ -13,10 +13,6 @@ fn write_existing(paths: &TalosPaths, value: &YamlValue) {
     std::fs::write(&paths.config_file, yaml).expect("existing config should be written");
 }
 
-fn default_yaml() -> YamlValue {
-    template_yaml()
-}
-
 #[test]
 fn upgrade_removes_retired_config_without_changing_worker_identity() {
     for (transport, central) in [("outbound", false), ("direct", false), ("direct", true)] {
@@ -198,9 +194,7 @@ fn packaged_worker_transport_default_upgrades_existing_identity() {
 
 #[test]
 fn managed_upgrade_adds_default_path_prepend() {
-    let dir = tempfile::tempdir().unwrap();
-    let paths = TalosPaths::from_home(dir.path().join("home"));
-    let template_path = write_template(dir.path());
+    let (_dir, paths, template_path) = upgrade_fixture("home");
     let environment_field = &["agent", "kernel", "tools", "environment"];
     let mut saved = template_yaml();
     remove_path_for_test(&mut saved, environment_field);
@@ -460,12 +454,7 @@ fn managed_profiles_preserve_complete_valid_operator_config() {
                 {
                     assert_eq!(error.error_code(), talos_error::ErrorCode::InvalidRequest);
                     assert_eq!(std::fs::read(&paths.config_file).unwrap(), original);
-                    let backups = std::fs::read_dir(&paths.conf_dir)
-                        .unwrap()
-                        .filter_map(Result::ok)
-                        .filter(|entry| entry.file_name().to_string_lossy().contains(".bak."))
-                        .count();
-                    assert_eq!(backups, 0);
+                    assert_eq!(backup_count(&paths.conf_dir), 0);
                     continue;
                 }
                 result => result.unwrap(),
@@ -522,11 +511,16 @@ fn managed_profiles_preserve_complete_valid_operator_config() {
     }
 }
 
+fn upgrade_fixture(home_dir: &str) -> (tempfile::TempDir, TalosPaths, PathBuf) {
+    let dir = tempfile::tempdir().expect("temp dir should be created");
+    let paths = TalosPaths::from_home(dir.path().join(home_dir));
+    let template_path = write_template(dir.path());
+    (dir, paths, template_path)
+}
+
 #[test]
 fn upgrade_refuses_to_erase_worker_identity_when_control_endpoint_is_insecure() {
-    let dir = tempfile::tempdir().unwrap();
-    let paths = TalosPaths::from_home(dir.path().join(".talos"));
-    let template_path = write_template(dir.path());
+    let (_dir, paths, template_path) = upgrade_fixture(".talos");
     let mut old = template_yaml();
     set_path_for_test(&mut old, &["mode"], YamlValue::String("local".into()));
     let runner = serde_yaml::from_str("node_id: a03f484f-dfb3-4bf8-8796-35c6ce239d31\ncontrol_plane_endpoint: http://agent.example\ncredential_file: /private/node.credential\ntransport: direct\n").unwrap();
@@ -538,6 +532,14 @@ fn upgrade_refuses_to_erase_worker_identity_when_control_endpoint_is_insecure() 
     let error = upgrade_default_config_from_template(&paths, &template_path).unwrap_err();
     assert_eq!(error.error_code(), talos_error::ErrorCode::InvalidRequest);
     assert_eq!(std::fs::read(&paths.config_file).unwrap(), original);
+}
+
+fn backup_count(conf_dir: &Path) -> usize {
+    std::fs::read_dir(conf_dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().contains(".bak."))
+        .count()
 }
 
 fn template_yaml() -> YamlValue {
@@ -595,10 +597,8 @@ fn get_path_for_test<'a>(root: &'a YamlValue, path: &[&str]) -> Option<&'a YamlV
 
 #[test]
 fn upgrade_removes_legacy_keys_and_defaults_invalid_values() {
-    let dir = tempfile::tempdir().expect("temp dir should be created");
-    let paths = TalosPaths::from_home(dir.path().join(".talos"));
-    let template_path = write_template(dir.path());
-    let mut old = default_yaml();
+    let (_dir, paths, template_path) = upgrade_fixture(".talos");
+    let mut old = template_yaml();
     set_path_for_test(
         &mut old,
         &["agent", "kernel", "memory"],
@@ -661,10 +661,8 @@ fn upgrade_removes_legacy_keys_and_defaults_invalid_values() {
 
 #[test]
 fn upgrade_adds_missing_current_defaults() {
-    let dir = tempfile::tempdir().expect("temp dir should be created");
-    let paths = TalosPaths::from_home(dir.path().join(".talos"));
-    let template_path = write_template(dir.path());
-    let mut old = default_yaml();
+    let (_dir, paths, template_path) = upgrade_fixture(".talos");
+    let mut old = template_yaml();
     let YamlValue::Mapping(map) = &mut old else {
         panic!("default config should be a mapping");
     };
@@ -736,9 +734,7 @@ tls_private_key_file: /tmp/control.key
 
 #[test]
 fn refresh_template_copies_source_when_target_is_missing() {
-    let dir = tempfile::tempdir().expect("temp dir should be created");
-    let paths = TalosPaths::from_home(dir.path().join(".talos"));
-    let source_path = write_template(dir.path());
+    let (_dir, paths, source_path) = upgrade_fixture(".talos");
 
     let report = refresh_default_config_template_from_source(&paths, &source_path)
         .expect("template should refresh");
@@ -754,9 +750,7 @@ fn refresh_template_copies_source_when_target_is_missing() {
 
 #[test]
 fn refresh_template_overwrites_stale_target() {
-    let dir = tempfile::tempdir().expect("temp dir should be created");
-    let paths = TalosPaths::from_home(dir.path().join(".talos"));
-    let source_path = write_template(dir.path());
+    let (_dir, paths, source_path) = upgrade_fixture(".talos");
     std::fs::create_dir_all(&paths.conf_dir).expect("config directory should be created");
     std::fs::write(&paths.config_template_file, "stale: true\n")
         .expect("stale template should be written");
@@ -773,9 +767,7 @@ fn refresh_template_overwrites_stale_target() {
 
 #[test]
 fn refresh_template_reports_unchanged_target() {
-    let dir = tempfile::tempdir().expect("temp dir should be created");
-    let paths = TalosPaths::from_home(dir.path().join(".talos"));
-    let source_path = write_template(dir.path());
+    let (_dir, paths, source_path) = upgrade_fixture(".talos");
     refresh_default_config_template_from_source(&paths, &source_path)
         .expect("template should refresh first time");
 
@@ -787,8 +779,7 @@ fn refresh_template_reports_unchanged_target() {
 
 #[test]
 fn refresh_template_fails_when_source_is_missing() {
-    let dir = tempfile::tempdir().expect("temp dir should be created");
-    let paths = TalosPaths::from_home(dir.path().join(".talos"));
+    let (dir, paths, _template_path) = upgrade_fixture(".talos");
     let source_path = dir.path().join("missing.yaml");
 
     let error = refresh_default_config_template_from_source(&paths, &source_path)
@@ -801,10 +792,8 @@ fn refresh_template_fails_when_source_is_missing() {
 
 #[test]
 fn upgrade_preserves_dynamic_storage_backends_when_valid() {
-    let dir = tempfile::tempdir().expect("temp dir should be created");
-    let paths = TalosPaths::from_home(dir.path().join(".talos"));
-    let template_path = write_template(dir.path());
-    let mut old = default_yaml();
+    let (_dir, paths, template_path) = upgrade_fixture(".talos");
+    let mut old = template_yaml();
     let s3 = serde_yaml::from_str::<YamlValue>(
         r#"
 type: s3
@@ -844,7 +833,7 @@ fn upgrade_preserves_custom_default_storage_backend_without_template_local_backe
     let dir = tempfile::tempdir().expect("temp dir should be created");
     let paths = TalosPaths::from_home(dir.path().join(".talos"));
     let template_path = write_template(dir.path());
-    let mut old = default_yaml();
+    let mut old = template_yaml();
     let backends = serde_yaml::from_str::<YamlValue>(
         r#"
 minio:
@@ -889,10 +878,8 @@ minio:
 
 #[test]
 fn upgrade_defaults_runtime_invalid_values() {
-    let dir = tempfile::tempdir().expect("temp dir should be created");
-    let paths = TalosPaths::from_home(dir.path().join(".talos"));
-    let template_path = write_template(dir.path());
-    let mut old = default_yaml();
+    let (_dir, paths, template_path) = upgrade_fixture(".talos");
+    let mut old = template_yaml();
     set_path_for_test(
         &mut old,
         &["storage", "files", "default"],
@@ -919,9 +906,7 @@ fn upgrade_defaults_runtime_invalid_values() {
 
 #[test]
 fn malformed_yaml_does_not_overwrite_existing_config() {
-    let dir = tempfile::tempdir().expect("temp dir should be created");
-    let paths = TalosPaths::from_home(dir.path().join(".talos"));
-    let template_path = write_template(dir.path());
+    let (_dir, paths, template_path) = upgrade_fixture(".talos");
     std::fs::create_dir_all(&paths.conf_dir).expect("config directory should be created");
     std::fs::write(&paths.config_file, "agent: [").expect("malformed config should be written");
 
@@ -933,12 +918,7 @@ fn malformed_yaml_does_not_overwrite_existing_config() {
         std::fs::read_to_string(&paths.config_file).expect("config should remain readable"),
         "agent: ["
     );
-    let backups = std::fs::read_dir(&paths.conf_dir)
-        .expect("config dir should list")
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_name().to_string_lossy().contains(".bak."))
-        .count();
-    assert_eq!(backups, 0);
+    assert_eq!(backup_count(&paths.conf_dir), 0);
 }
 
 #[test]
@@ -976,19 +956,12 @@ fn upgrade_preserves_custom_providers_when_legacy_template_omits_section() {
     );
     write_existing(&paths, &invalid);
     let original = std::fs::read(&paths.config_file).unwrap();
-    let backup_count = || {
-        std::fs::read_dir(&paths.conf_dir)
-            .unwrap()
-            .filter_map(Result::ok)
-            .filter(|entry| entry.file_name().to_string_lossy().contains(".bak."))
-            .count()
-    };
-    let backups_before = backup_count();
+    let backups_before = backup_count(&paths.conf_dir);
     let error = upgrade_default_config_from_template(&paths, &template_path)
         .expect_err("an invalid operator catalog must not be erased");
     assert_eq!(error.error_code(), talos_error::ErrorCode::InvalidRequest);
     assert_eq!(std::fs::read(&paths.config_file).unwrap(), original);
-    assert_eq!(backup_count(), backups_before);
+    assert_eq!(backup_count(&paths.conf_dir), backups_before);
 }
 
 #[test]

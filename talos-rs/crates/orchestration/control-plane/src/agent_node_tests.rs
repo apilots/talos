@@ -1,10 +1,8 @@
-use std::path::Path;
 use std::sync::Arc;
 
 use agent_protocol::{Deployment, HeartbeatParams, NodeAuth, NodeHealth, RegisterParams};
 use talos_auth::UserRole;
 use talos_error::ErrorCode;
-use talos_storage::SqliteStorage;
 use talos_store::node::DatabaseAgentNodeStore;
 
 use super::*;
@@ -12,15 +10,7 @@ use crate::Actor;
 
 #[tokio::test]
 async fn owner_registration_restart_and_credential_rotation() {
-    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
-        .await
-        .unwrap();
-    talos_store::migration::run_migrations(
-        storage.pool(),
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite"),
-    )
-    .await
-    .unwrap();
+    let storage = talos_store::in_memory_storage().await.unwrap();
     let store = Arc::new(DatabaseAgentNodeStore::new(&storage));
     let service = AgentNodeService::new(store.clone());
     let owner = Actor::regular("user-1");

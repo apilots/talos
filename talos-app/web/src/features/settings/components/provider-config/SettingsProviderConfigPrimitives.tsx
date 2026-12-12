@@ -1,10 +1,12 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { useMutation, type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { selectionClasses } from "@/shared/ui/controlStyles";
-import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 
 import { Button } from "@/shared/ui/Button";
 import { Input } from "@/shared/ui/Input";
+import { Panel } from "@/shared/ui/Panel";
 
 type SettingsProviderTabOption<TKey extends string> = {
   key: TKey;
@@ -56,6 +58,48 @@ type SettingsProviderKeyFieldProps = {
   onClear: () => void;
 };
 
+export function SettingsProviderFieldRow({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex items-center gap-4 rounded-[var(--radius-panel)] border border-border/70 bg-background/40 px-4 py-3">
+      <span className="w-24 shrink-0 text-sm text-muted">{label}</span>
+      {children}
+    </div>
+  );
+}
+
+export function SettingsNativeSelect<TValue extends string>({
+  ariaLabel,
+  value,
+  onChange,
+  options,
+}: {
+  ariaLabel?: string;
+  value: TValue;
+  onChange: (value: TValue) => void;
+  options: Array<{ value: TValue; label: string }>;
+}) {
+  return (
+    <select
+      aria-label={ariaLabel}
+      className="rounded-lg border border-border/70 bg-card px-3 py-1.5 text-sm text-ink focus:outline-none"
+      onChange={(event) => onChange(event.target.value as TValue)}
+      value={value}
+    >
+      {options.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 export function SettingsProviderKeyField({
   label,
   value,
@@ -65,8 +109,7 @@ export function SettingsProviderKeyField({
   onClear,
 }: SettingsProviderKeyFieldProps) {
   return (
-    <div className="flex items-center gap-4 rounded-[var(--radius-panel)] border border-border/70 bg-background/40 px-4 py-3">
-      <span className="w-24 shrink-0 text-sm text-muted">{label}</span>
+    <SettingsProviderFieldRow label={label}>
       <Input
         aria-label={label}
         className="flex-1 text-sm font-mono"
@@ -79,7 +122,7 @@ export function SettingsProviderKeyField({
           {clearLabel}
         </Button>
       ) : null}
-    </div>
+    </SettingsProviderFieldRow>
   );
 }
 
@@ -114,5 +157,51 @@ export function SettingsConfigSaveFooter({
         {pending ? savingLabel : saveLabel}
       </Button>
     </div>
+  );
+}
+
+export function useServerConfigEditor<TConfig, TResponse extends { config: TConfig }>({
+  serverConfig,
+  queryKey,
+  mutationFn,
+  onAfterSave,
+}: {
+  serverConfig: TConfig | undefined;
+  queryKey: QueryKey;
+  mutationFn: (config: TConfig) => Promise<TResponse>;
+  onAfterSave?: (updated: TResponse) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [draft, setDraft] = useState<TConfig | null>(null);
+
+  useEffect(() => {
+    if (serverConfig && !draft) setDraft(serverConfig);
+  }, [serverConfig, draft]);
+
+  const mutation = useMutation({
+    mutationFn,
+    onSuccess: (updated: TResponse) => {
+      queryClient.setQueryData(queryKey, updated);
+      setDraft(updated.config);
+      onAfterSave?.(updated);
+    },
+  });
+
+  const isDirty = draft && serverConfig ? JSON.stringify(draft) !== JSON.stringify(serverConfig) : false;
+
+  return { draft, setDraft, mutation, isDirty };
+}
+
+export function SettingsConfigPanelMessage({
+  tone,
+  children,
+}: {
+  tone: "error" | "muted";
+  children: ReactNode;
+}) {
+  return (
+    <Panel className="rounded-[var(--radius-panel)] border-border/80 bg-card/[0.82] p-5">
+      <div className={tone === "error" ? "text-sm text-danger" : "text-sm text-muted"}>{children}</div>
+    </Panel>
   );
 }

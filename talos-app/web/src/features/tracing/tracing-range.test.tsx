@@ -1,34 +1,24 @@
-import type { TalosWebClient } from "@/shared/api/client";
 // @vitest-environment jsdom
 import {
   act,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { installTracingDom, cleanupTracingDom } from "./tracing.test-utils";
+import { renderWithQueryClient } from "@/shared/test/query-wrapper";
+import { beforeEach, expect, it, vi } from "vitest";
+import { installTracingDom, trajectory as mocks } from "./tracing.test-utils";
 import { i18n } from "@/shared/i18n/setup";
 import { SessionTracingPanel } from "./components/SessionTracingPanel";
 import { history, request } from "./tracing.fixtures";
 
-const mocks = vi.hoisted(() => ({
-  capabilities: vi.fn<TalosWebClient["trajectory"]["capabilities"]>(),
-  readTurn: vi.fn<TalosWebClient["trajectory"]["readTurn"]>(),
-  readRequest: vi.fn<TalosWebClient["trajectory"]["readRequest"]>(),
-}));
-vi.mock("@/shared/api/client", () => ({
-  getTalosClient: () => ({ trajectory: mocks }),
-}));
 vi.mock("@/features/chat", () => ({
   useConnectionKey: () => "range-connection",
 }));
 beforeEach(async () => {
   await i18n.changeLanguage("en");
-  installTracingDom({ narrow: true });
+  installTracingDom();
   mocks.capabilities.mockResolvedValue({
     supported: true,
   });
@@ -79,24 +69,16 @@ beforeEach(async () => {
     outputs: [],
   })));
 });
-afterEach(() => {
-  cleanupTracingDom();
-});
 
 it("shows all Turn intervals on one Session timeline and opens their exact details", async () => {
-  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const savedHistory = { ...history, data: [1, 2, 3, 4].map((n) => {
     const turn = structuredClone(history.data[0]);
     turn.identity = { sessionId: "s", turnId: `turn-${n}` };
     turn.result.result.metrics.durationMs = n * 1500;
     return turn;
   }) };
-  const panel = (data = savedHistory) => (
-    <QueryClientProvider client={cache}>
-      <SessionTracingPanel sessionId="s" visible history={data} />
-    </QueryClientProvider>
-  );
-  const { rerender } = render(panel());
+  const panel = (data = savedHistory) => <SessionTracingPanel sessionId="s" visible history={data} />;
+  const { rerender } = renderWithQueryClient(panel());
   const ledger = screen.getByLabelText("Continuous execution records");
   ["1.5 s", "3 s", "4.5 s", "6 s"].forEach((duration, index) => {
     const header = within(ledger.querySelectorAll<HTMLElement>(".tracing-turn > summary")[index]);

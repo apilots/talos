@@ -165,6 +165,13 @@ impl AgentProvider for AcpProvider {
         &self.inner.capabilities
     }
 
+    async fn supports_dynamic_input(&self) -> bool {
+        self.inner
+            .existing_handle()
+            .await
+            .is_some_and(|handle| handle.capabilities().dynamic_input)
+    }
+
     async fn start(&self, control: AgentOperationControl) -> AgentResult<()> {
         // Cold Session maintenance needs local bindings only. Keep the Provider
         // task scope for the first operation that needs the SDK connection.

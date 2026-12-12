@@ -4,7 +4,7 @@ use talos_error::{TalosError, TalosResult};
 
 use crate::runtimes::fs_diff::{build_file_diff_item, FileDiffInput};
 use crate::runtimes::fs_edit::{run, EditFileRequest};
-use crate::spec::{ToolBehaviorFlags, ToolResultPolicy};
+use crate::spec::ToolBehaviorFlags;
 use crate::{Tool, ToolContext, ToolOutputPayload};
 use talos_tools_sandbox::{RequestedFileSystemAccess, ToolSandboxOperationKind};
 
@@ -13,17 +13,7 @@ pub struct EditTool;
 
 #[async_trait]
 impl Tool for EditTool {
-    fn name(&self) -> &str {
-        "Edit"
-    }
-
-    fn internal_name(&self) -> &str {
-        "edit"
-    }
-
-    fn aliases(&self) -> &'static [&'static str] {
-        &["edit"]
-    }
+    tool_names!("Edit", alias = "edit");
 
     fn description(&self) -> &str {
         "Perform exact string replacements in files.\n\nUsage:\n- You must use Read at least once before editing the file.\n- old_string must match the target text exactly, including whitespace and indentation.\n- The edit fails if old_string is not unique unless replace_all=true.\n- Prefer editing existing files instead of rewriting them wholesale."
@@ -68,10 +58,8 @@ impl Tool for EditTool {
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {
         ToolBehaviorFlags {
-            read_only: false,
             destructive: true,
-            concurrency_safe: false,
-            requires_user_interaction: false,
+            ..Default::default()
         }
     }
 
@@ -87,13 +75,7 @@ impl Tool for EditTool {
         crate::runtimes::fs_edit::requested_file_system_access(&parse_edit_request(input)?, context)
     }
 
-    fn result_policy(&self) -> ToolResultPolicy {
-        ToolResultPolicy {
-            max_inline_bytes: 32 * 1024,
-            persist_large_output: false,
-            preview_lines: 80,
-        }
-    }
+    output_budget!(32 * 1024, preview_lines = 80, persist = false);
 
     fn validate_input(&self, input: &Value) -> TalosResult<()> {
         parse_edit_request(input)?;
@@ -107,32 +89,22 @@ impl Tool for EditTool {
     ) -> TalosResult<ToolOutputPayload> {
         let request = parse_edit_request(&input)?;
         let result = run(&request, &context).await?;
-        let structured = serde_json::to_value(&result).map_err(|err| {
-            talos_error::TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                format!("serialize edit response: {}", err),
-            )
-        })?;
         let diff = build_file_diff_item(FileDiffInput {
             path: &result.path,
             old_path: None,
             original: &result.original_file,
             updated: &result.updated_file,
         });
-        Ok(ToolOutputPayload::success_with_content_items(
-            structured,
+        ToolOutputPayload::success_json_with_content_items(
+            &result,
+            "serialize edit response",
             vec![diff],
-        ))
+        )
     }
 }
 
 fn parse_edit_request(input: &Value) -> TalosResult<EditFileRequest> {
-    let request: EditFileRequest = serde_json::from_value(input.clone()).map_err(|err| {
-        TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            format!("invalid edit arguments: {err}"),
-        )
-    })?;
+    let request: EditFileRequest = crate::decode_tool_request(input.clone(), "edit")?;
 
     if request.path.is_none() && request.file_path.is_none() {
         return Err(TalosError::new(

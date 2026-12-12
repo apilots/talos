@@ -20,14 +20,19 @@ pub struct SkillManifestMetadata {
     pub icon: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
-pub struct PluginMetadata {
-    pub name: String,
-    pub display_name: Option<String>,
-    pub description: String,
-    pub short_description: Option<String>,
-    pub icon: Option<String>,
-    pub license: Option<String>,
+pub use agent_pb::{PluginMetadata, SkillPlugin};
+
+pub trait PluginMetadataExt {
+    fn effective_display_name(&self) -> &str;
+}
+
+impl PluginMetadataExt for PluginMetadata {
+    fn effective_display_name(&self) -> &str {
+        self.display_name
+            .as_deref()
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or(&self.name)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
@@ -116,11 +121,6 @@ pub enum PluginDefinition {
     McpServer(McpServerPlugin),
     Package(PackagePlugin),
     Feature(FeaturePlugin),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
-pub struct SkillPlugin {
-    pub skill_md_path: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]

@@ -56,7 +56,7 @@
 .tracing-lane > div {
   position: relative;
   height: 20px;
-  border-bottom: 1px solid rgb(var(--color-divider));
+  border-bottom: var(--trace-divider);
   background: repeating-linear-gradient(
     to right,
     transparent 0,
@@ -179,7 +179,6 @@
 
 .tracing-overview > summary {
   cursor: pointer;
-  list-style: none;
   min-height: 24px;
 }
 .tracing-overview > summary h2 {

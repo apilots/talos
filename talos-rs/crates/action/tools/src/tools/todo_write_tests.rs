@@ -20,12 +20,7 @@ async fn todo_write_updates_session_todo_state() {
         .await
         .expect("todo_write should succeed");
 
-    let ToolOutputPayload::Function {
-        structured_content, ..
-    } = payload
-    else {
-        panic!("expected function payload");
-    };
+    let (structured_content, _) = crate::test_support::function_output(payload);
     assert_eq!(
         structured_content
             .as_ref()

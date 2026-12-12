@@ -19,6 +19,11 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
                     "No admitted Session for this Agent.",
                 )
             })?;
+            let _replay = if action == talos_types::SessionActivityAction::NativeHistory {
+                Some(self.reserve_native_replay(&saved).await?)
+            } else {
+                None
+            };
             let handle = self.session(saved, &self.inner.provider_control).await?;
             handle.session.activity(action).await
         })
@@ -173,9 +178,10 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
         Box::pin(async move {
             let session = self.maintenance_scope(session).await?;
             if let Some(state) = self.inner.execution_store.execution_state(&session).await? {
-                if state.history_cursor.history_generation
-                    == expected.history_generation.saturating_add(1)
+                if expected.history_generation.checked_add(1)
+                    == Some(state.history_cursor.history_generation)
                     && state.history_cursor.completed_turn_id.is_none()
+                    && state.history_cursor.completed_event_sequence == 0
                     && state.active_turn.is_none()
                 {
                     return self
@@ -253,6 +259,11 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
             }
             target.definition = source.definition.clone();
             target.workspace = source.workspace.clone();
+            let _replay = if self.inner.capabilities.native_sessions {
+                Some(self.reserve_native_replay(&source).await?)
+            } else {
+                None
+            };
             self.inner
                 .execution_store
                 .fork_session_history(&source, &target, &params.at_turn_id, async {

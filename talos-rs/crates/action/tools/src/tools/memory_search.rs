@@ -3,24 +3,14 @@ use serde_json::Value;
 use talos_error::{TalosError, TalosResult};
 use talos_types::MemorySearchRequest;
 
-use crate::spec::{ToolBehaviorFlags, ToolResultPolicy};
+use crate::spec::ToolBehaviorFlags;
 use crate::{Tool, ToolContext, ToolOutputPayload};
 
 pub struct MemorySearchTool;
 
 #[async_trait]
 impl Tool for MemorySearchTool {
-    fn name(&self) -> &str {
-        "MemorySearch"
-    }
-
-    fn internal_name(&self) -> &str {
-        "memory_search"
-    }
-
-    fn aliases(&self) -> &'static [&'static str] {
-        &["memory_search"]
-    }
+    tool_names!("MemorySearch", alias = "memory_search");
 
     fn description(&self) -> &str {
         "Search long-term memory and return bounded summaries with stable memory IDs."
@@ -29,19 +19,12 @@ impl Tool for MemorySearchTool {
     fn behavior_flags(&self) -> ToolBehaviorFlags {
         ToolBehaviorFlags {
             read_only: true,
-            destructive: false,
             concurrency_safe: true,
-            requires_user_interaction: false,
+            ..Default::default()
         }
     }
 
-    fn result_policy(&self) -> ToolResultPolicy {
-        ToolResultPolicy {
-            max_inline_bytes: 32 * 1024,
-            persist_large_output: false,
-            preview_lines: 40,
-        }
-    }
+    output_budget!(32 * 1024, preview_lines = 40, persist = false);
 
     fn parameters_schema(&self) -> Option<Value> {
         Some(serde_json::json!({
@@ -80,21 +63,8 @@ impl Tool for MemorySearchTool {
         input: Value,
         context: ToolContext,
     ) -> TalosResult<ToolOutputPayload> {
-        let reader = context.memory_reader().ok_or_else(|| {
-            TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                "memory_search requires memory access".to_string(),
-            )
-        })?;
-        let scope = context.memory_scope().ok_or_else(|| {
-            TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                "memory_search requires a memory scope".to_string(),
-            )
-        })?;
-        let request = serde_json::from_value::<MemorySearchRequest>(input).map_err(|err| {
-            TalosError::new(talos_error::ErrorCode::InvalidRequest, err.to_string())
-        })?;
+        let (reader, scope) = context.require_memory_reader_and_scope("memory_search")?;
+        let request: MemorySearchRequest = crate::decode_tool_request(input, "memory_search")?;
         let response = reader.search(scope, request).await?;
         ToolOutputPayload::success_json(&response, "serialize memory_search result")
     }

@@ -1,3 +1,4 @@
+import { createHttpClient } from "./http-client.fixture";
 import { describe, expect, it, vi } from "vitest";
 import { TalosClient } from "../client";
 import { AppServerClient } from "../app-server";
@@ -23,7 +24,7 @@ describe("Computer routing through both client transports", () => {
 
   it("keeps File conversion on the selected Worker and Session paths on their saved owner", async () => {
     const request = vi.fn<HttpAdapter["request"]>().mockResolvedValue({});
-    const client = new TalosClient({ request: request as HttpAdapter["request"] }, noopStreamAdapter(), "https://talos.test").forComputer("worker-b");
+    const client = createHttpClient(request, "https://talos.test").forComputer("worker-b");
     await client.files.preview.prepare({ source: { kind: "file", fileId: "report" } });
     await client.files.preview.prepare({ source: { kind: "file", fileId: "report", nodeId: "worker-c" } });
     await client.files.preview.prepare({ source: { kind: "sessionPath", sessionId: "saved", path: "report.docx" } });
@@ -36,7 +37,7 @@ describe("Computer routing through both client transports", () => {
 
   it("uses the same saved checkout selector in both transports", async () => {
     const request = vi.fn<HttpAdapter["request"]>().mockResolvedValue({ checkout: null });
-    const httpClient = new TalosClient({ request: request as HttpAdapter["request"] }, noopStreamAdapter(), "https://talos.test");
+    const httpClient = createHttpClient(request, "https://talos.test");
     const transport = new RecordingTransport();
     const selector = { source: { kind: "session" as const, sessionId: "saved" } };
     await httpClient.fs.gitCheckout(selector);
@@ -50,7 +51,7 @@ describe("Computer routing through both client transports", () => {
   it("uses normalized absolute URLs for workspace info and model requests", async () => {
     const info = { workspaceId: "team", rootPrefix: "/srv/team", userWorkspaceDir: "/srv/team/alice" };
     const request = vi.fn<(url: string, options?: import("../adapters").HttpRequestOptions) => Promise<unknown>>().mockResolvedValue(info);
-    const client = new TalosClient({ request: request as import("../adapters").HttpAdapter["request"] }, noopStreamAdapter(), "http://localhost:8080/");
+    const client = createHttpClient(request, "http://localhost:8080/");
     await expect(client.workspaceDocs.info()).resolves.toEqual(info);
     await client.models.list();
     expect(request).toHaveBeenNthCalledWith(1, "http://localhost:8080/v1/workspace/info");
@@ -59,7 +60,7 @@ describe("Computer routing through both client transports", () => {
 
   it("routes workspace, model and project queries to the selected Computer", async () => {
     const request = vi.fn<(url: string, options?: import("../adapters").HttpRequestOptions) => Promise<unknown>>().mockResolvedValue({});
-    const client = new TalosClient({ request: request as import("../adapters").HttpAdapter["request"] }, noopStreamAdapter(), "http://localhost:8080/");
+    const client = createHttpClient(request, "http://localhost:8080/");
     await client.workspaceDocs.info({ nodeId: "worker-1" });
     await client.models.list({ nodeId: "worker-1" });
     await client.projects.list({ nodeId: "worker-1" });
@@ -72,7 +73,7 @@ describe("Computer routing through both client transports", () => {
 
   it("keeps the selected Computer across directory and document operations", async () => {
     const request = vi.fn<(url: string, options?: import("../adapters").HttpRequestOptions) => Promise<unknown>>().mockResolvedValue({});
-    const client = new TalosClient({ request: request as import("../adapters").HttpAdapter["request"] }, noopStreamAdapter(), "http://localhost:8080");
+    const client = createHttpClient(request);
     const target = { nodeId: "worker-b" };
     await client.config.get("llm", target);
     await client.config.reload(target);
@@ -165,14 +166,11 @@ describe("Computer routing through both client transports", () => {
   });
 });
 
-function noopStreamAdapter(): StreamAdapter {
-  return { stream: vi.fn().mockResolvedValue(undefined) };
-}
 
 it("exposes owner deletion with the same response over HTTP and JSON-RPC", async () => {
   const response = { nodeId: "worker/old" };
   const request = vi.fn<(url: string, options?: import("../adapters").HttpRequestOptions) => Promise<unknown>>().mockResolvedValue(response);
-  const browser = new TalosClient({ request: request as import("../adapters").HttpAdapter["request"] }, noopStreamAdapter(), "http://localhost:8080");
+  const browser = createHttpClient(request);
   await expect(browser.computers.delete(response)).resolves.toEqual(response);
   expect(request).toHaveBeenCalledExactlyOnceWith("http://localhost:8080/v1/computers/worker%2Fold", { method: "DELETE" });
   const transport = new RecordingTransport();
@@ -185,7 +183,7 @@ it("exposes owner deletion with the same response over HTTP and JSON-RPC", async
 it("routes the same account-scoped Talo lifecycle through HTTP and JSON-RPC", async () => {
   const response: ManagedWorkerResponse = { enabled: true, instance: null };
   const request = vi.fn<(url: string, options?: import("../adapters").HttpRequestOptions) => Promise<unknown>>().mockResolvedValue(response);
-  const http = new TalosClient({ request: request as import("../adapters").HttpAdapter["request"] }, noopStreamAdapter(), "http://localhost:8080");
+  const http = createHttpClient(request);
   const transport = new RecordingTransport();
   const rpcRequest = vi.spyOn(transport, "request").mockResolvedValue(response);
   const rpc = new AppServerClient(transport);
@@ -220,7 +218,7 @@ it("routes the same account-scoped Talo lifecycle through HTTP and JSON-RPC", as
 
 it("forwards AbortSignal to HTTP Computer and Talo reads only when provided", async () => {
   const request = vi.fn<(url: string, options?: import("../adapters").HttpRequestOptions) => Promise<unknown>>().mockResolvedValue({ enabled: true, instance: null });
-  const http = new TalosClient({ request: request as import("../adapters").HttpAdapter["request"] }, noopStreamAdapter(), "http://localhost:8080");
+  const http = createHttpClient(request);
   const controller = new AbortController();
   await http.computers.read({ nodeId: "worker/1" });
   await http.computers.read({ nodeId: "worker/1" }, controller.signal);

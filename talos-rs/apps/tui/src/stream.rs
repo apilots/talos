@@ -5,7 +5,6 @@ use talos_sdk::TimelineEvent;
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TryRecvError;
 
-use crate::stream_lifecycle::PendingTurnStart;
 use crate::{TuiApp, SPINNER_FRAMES, STREAM_STALL_TIMEOUT};
 
 fn is_active_turn_conflict(error: &TalosError) -> bool {
@@ -20,6 +19,7 @@ impl TuiApp {
             match stream.try_recv() {
                 Ok(event) => {
                     self.pending_reconnect = None;
+                    self.reconnected_without_event = false;
                     self.last_stream_event_at = Some(Instant::now());
                     self.handle_stream_event(event);
                 }
@@ -32,6 +32,21 @@ impl TuiApp {
         }
 
         if should_drop_stream {
+            self.pending_stream = None;
+            if self.pending_reconnect.is_some() {
+                return;
+            }
+            if !self.reconnected_without_event
+                && self.active_stream_turn_id.is_some()
+                && !self.close_in_progress
+            {
+                if let (Some(client), Some(session_id)) =
+                    (self.gateway_client.clone(), self.session_id.clone())
+                {
+                    self.schedule_stream_reconnect(client, session_id, None);
+                    return;
+                }
+            }
             self.finish_active_stream("stream disconnected", true, false);
         }
     }
@@ -55,12 +70,23 @@ impl TuiApp {
             }
         }
 
-        let interrupted_start = should_clear
-            && matches!(
-                self.pending_turn_start.take(),
-                Some(PendingTurnStart::InterruptRequested)
-            );
+        let interrupted_start = self
+            .pending_turn_start
+            .as_ref()
+            .is_some_and(|start| start.interrupted);
+        let accepted = self
+            .pending_turn_start
+            .as_ref()
+            .and_then(|start| start.ack.borrow().clone());
+        if let Some(turn_id) = accepted {
+            self.active_stream_turn_id = Some(turn_id);
+            self.pending_turn_start = None;
+            self.last_stream_event_at = Some(Instant::now());
+            self.retry_request = None;
+            self.clear_submitted_draft();
+        }
         if should_clear {
+            self.pending_turn_start = None;
             self.pending_stream_connect = None;
             self.pending_stream_task = None;
         }
@@ -71,6 +97,22 @@ impl TuiApp {
                 self.pending_stream = Some(receiver);
                 self.last_stream_event_at = Some(Instant::now());
                 self.push_right_event("stream channel connected".to_string());
+            }
+            Some(Err(error)) if self.active_stream_turn_id.is_some() => {
+                if error.is_code(ErrorCode::EventCursorExpired) {
+                    self.last_stream_event_id = None;
+                }
+                self.push_right_event(format!(
+                    "turn observation failed: {}",
+                    error.to_api_error().message
+                ));
+                if let (Some(client), Some(session_id)) =
+                    (self.gateway_client.clone(), self.session_id.clone())
+                {
+                    self.schedule_stream_reconnect(client, session_id, None);
+                } else {
+                    self.finish_stalled_stream();
+                }
             }
             Some(Err(error)) if error.is_code(ErrorCode::SessionHeld) => {
                 self.finish_active_stream("turn admission refused", false, false);
@@ -92,43 +134,23 @@ impl TuiApp {
                     self.schedule_stream_reconnect(client, session_id, Some(error));
                     return;
                 }
-                self.handle_stream_connect_failure(error).await;
+                self.handle_stream_connect_failure(error);
             }
             None => {}
         }
     }
 
-    async fn handle_stream_connect_failure(&mut self, err: TalosError) {
-        let retry_message = self.active_message_raw.clone();
-        let retry_skills = self.active_message_skills.clone();
-        let retry_file_ids = self.active_message_file_ids.clone();
-        let can_retry_once = self.active_retry_count == 0 && retry_message.is_some();
-        self.finish_active_stream("stream connect failed", true, true);
-
-        if can_retry_once {
-            if let Some(message) = retry_message {
-                self.active_retry_count = 1;
-                self.show_status_hint(
-                    "Failed to open stream. Retrying once...",
-                    Duration::from_secs(3),
-                );
-                if let Err(retry_err) = self
-                    .start_stream_for_message_internal(message, retry_skills, retry_file_ids, false)
-                    .await
-                {
-                    self.active_message_raw = None;
-                    self.active_message_skills.clear();
-                    self.active_message_file_ids.clear();
-                    self.active_retry_count = 0;
-                    self.push_system_notice(format!("Failed to start stream: {}", retry_err));
-                    self.push_right_event("stream connect retry failed".to_string());
-                }
-            }
+    fn handle_stream_connect_failure(&mut self, err: TalosError) {
+        if let (Some(request), Some(client)) =
+            (self.retry_request.take(), self.gateway_client.clone())
+        {
+            self.show_status_hint(
+                "Failed to open stream. Retrying once...",
+                Duration::from_secs(3),
+            );
+            self.dispatch_turn(client, request);
         } else {
-            self.active_message_raw = None;
-            self.active_message_skills.clear();
-            self.active_message_file_ids.clear();
-            self.active_retry_count = 0;
+            self.finish_active_stream("stream connect failed", true, false);
             self.push_system_notice(format!(
                 "Failed to start stream: {}",
                 err.to_api_error().message
@@ -214,6 +236,7 @@ impl TuiApp {
                 Ok(Ok(receiver)) => {
                     self.pending_stream_connect = None;
                     self.abort_pending_stream_task();
+                    self.reconnected_without_event = true;
                     self.pending_stream = Some(receiver);
                     self.last_stream_event_at = Some(Instant::now());
                     self.show_status_hint(
@@ -221,6 +244,24 @@ impl TuiApp {
                         Duration::from_secs(3),
                     );
                     self.push_right_event("active turn stream reconnected".to_string());
+                    return;
+                }
+                Ok(Err(error))
+                    if error.is_code(ErrorCode::EventCursorExpired)
+                        && self.active_stream_turn_id.is_some()
+                        && self.last_stream_event_id.is_some() =>
+                {
+                    if let (Some(client), Some(session_id)) =
+                        (self.gateway_client.clone(), self.session_id.clone())
+                    {
+                        self.last_stream_event_id = None;
+                        self.schedule_stream_reconnect(client, session_id, None);
+                        return;
+                    }
+                }
+                Ok(Err(error)) if error.is_code(ErrorCode::EventCursorExpired) => {
+                    self.finish_active_stream("turn cleared", false, false);
+                    self.handle_message_queue_disconnect(error);
                     return;
                 }
                 Ok(Err(error)) => self.push_right_event(format!(
@@ -233,7 +274,7 @@ impl TuiApp {
                 )),
             }
             if let Some(error) = reconnect.start_error.take() {
-                self.handle_stream_connect_failure(error).await;
+                self.handle_stream_connect_failure(error);
             } else {
                 self.finish_stalled_stream();
             }
@@ -261,9 +302,27 @@ impl TuiApp {
         start_error: Option<TalosError>,
     ) {
         let since_event_id = self.last_stream_event_id.clone();
+        let turn_id = self.active_stream_turn_id.clone();
         let task = tokio::spawn(async move {
+            // An unbounded subscription to a cleared Turn can never receive a terminal event.
+            if let (Some(id), None) = (&turn_id, &since_event_id) {
+                let active = client.get_active_turn(&session_id).await?;
+                if active.is_none_or(|a| a.identity.turn_id != *id)
+                    && !client
+                        .get_session_history(&session_id)
+                        .await?
+                        .data
+                        .iter()
+                        .any(|t| t.identity.turn_id == *id)
+                {
+                    return Err(TalosError::new(
+                        ErrorCode::EventCursorExpired,
+                        "Turn is no longer visible",
+                    ));
+                }
+            }
             client
-                .reconnect_active_turn_stream(&session_id, since_event_id)
+                .observe_turn(&session_id, turn_id, since_event_id)
                 .await
         });
         self.pending_reconnect = Some(PendingReconnect { task, start_error });
@@ -271,8 +330,6 @@ impl TuiApp {
 
     fn finish_stalled_stream(&mut self) {
         self.finish_active_stream("stream stalled and timed out", true, true);
-        self.active_message_raw = None;
-        self.active_retry_count = 0;
         self.show_status_hint("Current response timed out.", Duration::from_secs(4));
     }
 }

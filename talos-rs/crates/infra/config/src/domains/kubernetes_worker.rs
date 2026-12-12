@@ -74,7 +74,7 @@ impl KubernetesConfig {
 
     pub fn credential(&self, paths: &TalosPaths) -> TalosResult<KubernetesCredential> {
         let context = self.kubeconfig_context.clone();
-        let invalid = |message| TalosError::new(ErrorCode::InvalidRequest, message);
+        use crate::validate::invalid;
         match self.credential_source() {
             KubeconfigSource::InCluster => Ok(KubernetesCredential::InCluster),
             KubeconfigSource::Mounted => {
@@ -100,7 +100,7 @@ impl KubernetesConfig {
     }
 
     pub(super) fn validate(&self, paths: &TalosPaths) -> TalosResult<()> {
-        let invalid = |message| TalosError::new(ErrorCode::InvalidRequest, message);
+        use crate::validate::invalid;
         if self.namespace.len() > 63 || !dns_label(&self.namespace) {
             return Err(invalid(
                 "The Kubernetes namespace must be a valid DNS label.",

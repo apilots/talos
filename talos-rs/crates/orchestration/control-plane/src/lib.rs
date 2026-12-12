@@ -49,14 +49,3 @@ pub struct ManagedConversationBinding<'a> {
 pub type NodeDirectoryObserver = std::sync::Arc<dyn Fn(&Actor) + Send + Sync>;
 
 pub use service::ensure_managed_worker_access;
-
-#[cfg(test)]
-mod test_support {
-    pub async fn run_test_migrations(pool: &sqlx::SqlitePool) {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../../conf/migrations/sqlite");
-        talos_store::migration::run_migrations(pool, &path)
-            .await
-            .unwrap();
-    }
-}

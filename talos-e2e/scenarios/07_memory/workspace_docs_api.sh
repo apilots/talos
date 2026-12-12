@@ -35,34 +35,6 @@ MEMORY_DOC_FILE="${WORKSPACE_DIR}/MEMORY.md"
 MEMORY_MARKER="memory-api-marker-$(date '+%Y%m%d%H%M%S')-$$"
 DOC_MARKER="workspace-doc-marker-$(date '+%Y%m%d%H%M%S')-$$"
 
-request_json() {
-  local method="$1"
-  local url="$2"
-  local body="${3:-}"
-  local response_file
-  response_file="$(mktemp "${TMPDIR:-/tmp}/talos-integration-response.XXXXXX")"
-  local status
-  if [[ -n "${body}" ]]; then
-    status="$(curl -sS -o "${response_file}" -w "%{http_code}" \
-      -X "${method}" "${url}" \
-      -H "Content-Type: application/json" \
-      -d "${body}")"
-  else
-    status="$(curl -sS -o "${response_file}" -w "%{http_code}" \
-      -X "${method}" "${url}" \
-     )"
-  fi
-  cat "${response_file}"
-  rm -f "${response_file}"
-  printf '\nHTTP_STATUS:%s' "${status}"
-}
-
-parse_response() {
-  local raw="$1"
-  RESPONSE_STATUS="${raw##*HTTP_STATUS:}"
-  RESPONSE_BODY="${raw%HTTP_STATUS:*}"
-}
-
 parse_response "$(request_json GET "${GATEWAY_URL}/v1/workspace/docs")"
 status="${RESPONSE_STATUS}"
 body="${RESPONSE_BODY}"
@@ -248,47 +220,7 @@ if [[ "${memory_count_before}" != "0" ]]; then
 fi
 echo "CASE list_memory_files_before_write PASS count=${memory_count_before}"
 
-create_memory_payload="$(python3 - <<PY
-import json
-from datetime import datetime, timezone
-from zoneinfo import ZoneInfo
-
-occurred_at = int(datetime.strptime("${MEMORY_DATE} 09:30", "%Y-%m-%d %H:%M").replace(tzinfo=ZoneInfo("Asia/Shanghai")).timestamp())
-generated_at = datetime.fromtimestamp(occurred_at, timezone.utc).isoformat().replace("+00:00", "Z")
-content = f"""---
-type: DreamMemory
-title: Dream Memory ${MEMORY_DATE}
-description: Durable memories formed for ${MEMORY_DATE}.
-tags: [talos, dream-memory]
-status: stable
-generated:
-  by: talos-agent/default
-  at: "{generated_at}"
----
-
-# Dream Memory ${MEMORY_DATE}
-
-<!-- talos:dream-memory:start -->
-
-## Memories
-
-<!-- talos:dream-memory:entry key="mem_0123456789abcdef0123456789abcdef" -->
-### API memory
-
-- **Occurred At:** {occurred_at}
-- **Kind:** fact
-- **Importance:** normal
-
-${MEMORY_MARKER}
-
-<!-- talos:dream-memory:end -->
-"""
-print(json.dumps({
-    "date": "${MEMORY_DATE}",
-    "content": content,
-}))
-PY
-)"
+create_memory_payload="$(build_memory_fixture_payload "${MEMORY_DATE}" "${MEMORY_MARKER}" "API memory")"
 parse_response "$(request_json PUT "${GATEWAY_URL}/v1/memory/files/${MEMORY_DATE}" "${create_memory_payload}")"
 status="${RESPONSE_STATUS}"
 body="${RESPONSE_BODY}"

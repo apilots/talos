@@ -23,7 +23,7 @@ import { snapshotTasks } from "@/features/automation/model";
 import { getTalosClient } from "@/shared/api/client";
 import { cn } from "@/shared/lib/cn";
 import { Button } from "@/shared/ui/Button";
-import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/shared/ui/Dialog";
+import { DialogTitle } from "@/shared/ui/Dialog";
 import { Panel } from "@/shared/ui/Panel";
 import { ComputerBrowserConfiguration } from "./ComputerBrowserConfiguration";
 import { useProductScope } from "./hooks";
@@ -34,7 +34,11 @@ import { TaloModelConfigDialog } from "./TaloModelConfigDialog";
 import {
   TaloConfirmationDialog,
   TaloEmblem,
+  TaloModalDialog,
+  canStartManagedWorker,
+  canStopManagedWorker,
   formatTaloStatusLabel,
+  restoreDialogFocus,
   taloDotTone,
   taloPendingPhases,
   useTaloController,
@@ -63,9 +67,10 @@ function TaloActionRow({
   icon: ReactNode;
   label: string;
   tip: string;
-  tipAriaLabel: string;
+  tipAriaLabel?: string;
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
+  const { t } = useTranslation("computers");
   return (
     <div className={cn("group flex items-center transition-colors", danger ? "bg-danger/[0.025] hover:bg-danger/5" : "hover:bg-hover")}>
       <button
@@ -88,7 +93,7 @@ function TaloActionRow({
         <TaloHoverTip content={tip}>
           <button
             type="button"
-            aria-label={tipAriaLabel}
+            aria-label={tipAriaLabel ?? t("talo.actionTipLabel", { action: label })}
             className="flex size-6 items-center justify-center rounded-full text-muted/60 transition group-hover:text-muted hover:!text-ink focus-visible:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand"
           >
             <CircleHelp size={13} aria-hidden="true" />
@@ -255,9 +260,8 @@ function AuthorizedTaloConsole({
 
   const transitioning = phase !== undefined && taloPendingPhases.has(phase);
   const desktopDisabled = desktopPending || phase === "deleting";
-  const canStop = phase === "ready" || phase === "sleeping" || (phase === "failed" && operation === "stop");
-  const canStart = phase === "stopped" || phase === "sleeping" || phase === "offline" ||
-    (phase === "failed" && operation !== "stop" && operation !== "delete");
+  const canStop = canStopManagedWorker(phase, operation);
+  const canStart = canStartManagedWorker(phase, operation);
   const primaryPowerAction = phase === "ready" ? "stop" : canStart ? "start" : canStop ? "stop" : null;
   const startActionLabel = phase === "sleeping"
     ? t("computers:talo.wake")
@@ -550,7 +554,6 @@ function AuthorizedTaloConsole({
                       )}
                       label={startActionLabel}
                       tip={t("computers:talo.startTip")}
-                      tipAriaLabel={t("computers:talo.actionTipLabel", { action: startActionLabel })}
                       onClick={() => perform("start")}
                     />
                   ) : null}
@@ -565,7 +568,6 @@ function AuthorizedTaloConsole({
                       )}
                       label={stopActionLabel}
                       tip={t("computers:talo.stopTip")}
-                      tipAriaLabel={t("computers:talo.actionTipLabel", { action: stopActionLabel })}
                       onClick={() => perform("stop")}
                     />
                   ) : null}
@@ -575,7 +577,6 @@ function AuthorizedTaloConsole({
                     icon={<SlidersHorizontal size={14} aria-hidden="true" className="shrink-0 text-muted" />}
                     label={t("computers:talo.modelConfig")}
                     tip={t("computers:talo.modelConfigTip")}
-                    tipAriaLabel={t("computers:talo.actionTipLabel", { action: t("computers:talo.modelConfig") })}
                     onClick={() => setModelConfigOpen(true)}
                   />
                   <TaloActionRow
@@ -584,7 +585,6 @@ function AuthorizedTaloConsole({
                     icon={<Globe size={14} aria-hidden="true" className="shrink-0 text-muted" />}
                     label={t("computers:talo.browserConfig")}
                     tip={t("computers:talo.browserConfigTip")}
-                    tipAriaLabel={t("computers:talo.actionTipLabel", { action: t("computers:talo.browserConfig") })}
                     onClick={() => setBrowserConfigOpen(true)}
                   />
                   <TaloActionRow
@@ -592,7 +592,6 @@ function AuthorizedTaloConsole({
                     icon={<RotateCcw size={14} aria-hidden="true" className="shrink-0 text-muted" />}
                     label={t("computers:talo.resetRuntime")}
                     tip={t("computers:talo.resetTip")}
-                    tipAriaLabel={t("computers:talo.actionTipLabel", { action: t("computers:talo.resetRuntime") })}
                     onClick={(event) => {
                       confirmTriggerRef.current = event.currentTarget;
                       setConfirmation({ kind: "reset", instance });
@@ -604,7 +603,6 @@ function AuthorizedTaloConsole({
                     icon={<Trash2 size={14} aria-hidden="true" className="shrink-0" />}
                     label={t("computers:talo.delete")}
                     tip={t("computers:talo.deleteTip")}
-                    tipAriaLabel={t("computers:talo.actionTipLabel", { action: t("computers:talo.delete") })}
                     onClick={(event) => {
                       confirmTriggerRef.current = event.currentTarget;
                       setConfirmation({ kind: "delete", instance });
@@ -617,22 +615,26 @@ function AuthorizedTaloConsole({
               <section className="space-y-2">
                 <h3 className="px-1 text-xs font-medium text-muted">{t("computers:talo.environmentSection")}</h3>
                 <Panel className="divide-y divide-divider bg-surface/60 text-xs">
-                  <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                    <span className="text-muted">{t("computers:talo.computeSpec")}</span>
-                    <span className="font-mono text-xs tabular-nums text-ink">
-                      {t("computers:talo.computeValue", { cpu: instance.cpuCores, memory: memoryGiB })}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                    <span className="text-muted">{t("computers:talo.storageSpec")}</span>
-                    <span className="text-ink">
-                      {t(instance.diskQuota === "enforced" ? "computers:talo.storageEnforced" : "computers:talo.storageUnbounded")}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                    <span className="text-muted">{t("computers:talo.automationSpec")}</span>
-                    <span className="text-ink">{automationLabel}</span>
-                  </div>
+                  {[
+                    {
+                      label: t("computers:talo.computeSpec"),
+                      value: t("computers:talo.computeValue", { cpu: instance.cpuCores, memory: memoryGiB }),
+                      mono: true,
+                    },
+                    {
+                      label: t("computers:talo.storageSpec"),
+                      value: t(instance.diskQuota === "enforced" ? "computers:talo.storageEnforced" : "computers:talo.storageUnbounded"),
+                    },
+                    {
+                      label: t("computers:talo.automationSpec"),
+                      value: automationLabel,
+                    },
+                  ].map((row) => (
+                    <div key={row.label} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                      <span className="text-muted">{row.label}</span>
+                      <span className={row.mono ? "font-mono text-xs tabular-nums text-ink" : "text-ink"}>{row.value}</span>
+                    </div>
+                  ))}
                 </Panel>
               </section>
             </div>
@@ -663,30 +665,20 @@ function AuthorizedTaloConsole({
         />
       ) : null}
 
-      <Dialog open={browserConfigOpen} onOpenChange={setBrowserConfigOpen}>
-        <DialogContent
-          aria-describedby={undefined}
-          className="max-h-[85dvh] max-w-[600px] overflow-y-auto"
-          onCloseAutoFocus={(event) => {
-            if (browserConfigTriggerRef.current?.isConnected && !browserConfigTriggerRef.current.disabled) {
-              event.preventDefault();
-              browserConfigTriggerRef.current.focus();
-            }
-          }}
-        >
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <DialogTitle className="text-base font-semibold text-ink">
-              {t("computers:talo.browserConfig")}
-            </DialogTitle>
-            <DialogClose asChild>
-              <Button type="button" variant="ghost" className="size-8 p-0" aria-label={t("computers:talo.closeBrowserConfig")}>
-                <X size={16} aria-hidden="true" />
-              </Button>
-            </DialogClose>
-          </div>
-          {browserConfigOpen ? <ComputerBrowserConfiguration nodeId={instance.nodeId} /> : null}
-        </DialogContent>
-      </Dialog>
+      <TaloModalDialog
+        open={browserConfigOpen}
+        onOpenChange={setBrowserConfigOpen}
+        contentClassName="max-h-[85dvh] max-w-[600px] overflow-y-auto"
+        title={
+          <DialogTitle className="text-base font-semibold text-ink">
+            {t("computers:talo.browserConfig")}
+          </DialogTitle>
+        }
+        closeAriaLabel={t("computers:talo.closeBrowserConfig")}
+        onCloseAutoFocus={(event) => restoreDialogFocus(event, browserConfigTriggerRef)}
+      >
+        {browserConfigOpen ? <ComputerBrowserConfiguration nodeId={instance.nodeId} /> : null}
+      </TaloModalDialog>
 
       <TaloConfirmationDialog
         confirmation={confirmation}

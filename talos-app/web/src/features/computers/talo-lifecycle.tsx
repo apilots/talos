@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AppProtocol } from "@talos/sdk-core";
-import { Ellipsis } from "lucide-react";
+import { Ellipsis, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { useCanUseTalo } from "@/features/auth";
@@ -15,7 +15,7 @@ import { Button } from "@/shared/ui/Button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/shared/ui/DropdownMenu";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
-  AlertDialogDescription, AlertDialogTitle,
+  AlertDialogDescription, AlertDialogTitle, Dialog, DialogClose, DialogContent,
 } from "@/shared/ui/Dialog";
 import { cn } from "@/shared/lib/cn";
 import { useProductScope } from "./hooks";
@@ -31,6 +31,39 @@ export type TaloConfirmation = { kind: "reset" | "delete"; instance: AppProtocol
 
 function isFocusableTarget(element: HTMLElement | null | undefined): element is HTMLElement {
   return Boolean(element?.isConnected && !(element as HTMLButtonElement).disabled && !element.closest("[inert], [hidden]"));
+}
+
+export function restoreDialogFocus(
+  event: Event,
+  ...refs: Array<RefObject<HTMLElement | null> | undefined>
+) {
+  for (const ref of refs) {
+    const target = ref?.current;
+    if (isFocusableTarget(target)) {
+      event.preventDefault();
+      target.focus();
+      return;
+    }
+  }
+}
+
+export function canStartManagedWorker(
+  phase: AppProtocol.ManagedWorkerPhase | null | undefined,
+  operation: AppProtocol.ManagedWorkerOperation | null | undefined,
+) {
+  return (
+    phase === "stopped" ||
+    phase === "sleeping" ||
+    phase === "offline" ||
+    (phase === "failed" && operation !== "stop" && operation !== "delete")
+  );
+}
+
+export function canStopManagedWorker(
+  phase: AppProtocol.ManagedWorkerPhase | null | undefined,
+  operation: AppProtocol.ManagedWorkerOperation | null | undefined,
+) {
+  return phase === "ready" || phase === "sleeping" || (phase === "failed" && operation === "stop");
 }
 
 export function useManagedWorkerStatus(enabled = true) {
@@ -210,17 +243,7 @@ export function TaloConfirmationDialog({
     <AlertDialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <AlertDialogContent
         container={container}
-        onCloseAutoFocus={(event) => {
-          const target = isFocusableTarget(returnFocusRef?.current)
-            ? returnFocusRef?.current
-            : isFocusableTarget(fallbackFocusRef?.current)
-              ? fallbackFocusRef?.current
-              : null;
-          if (target) {
-            event.preventDefault();
-            target.focus();
-          }
-        }}
+        onCloseAutoFocus={(event) => restoreDialogFocus(event, returnFocusRef, fallbackFocusRef)}
       >
         <AlertDialogTitle className="text-lg font-semibold">
           {t(isDelete ? "computers:talo.confirmDelete" : "computers:talo.confirmReset")}
@@ -250,6 +273,48 @@ export function TaloConfirmationDialog({
   );
 }
 
+export function TaloModalDialog({
+  open,
+  onOpenChange,
+  contentClassName,
+  headerClassName = "mb-4 flex items-center justify-between gap-3",
+  title,
+  closeAriaLabel,
+  closeRef,
+  onCloseAutoFocus,
+  children,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  contentClassName: string;
+  headerClassName?: string;
+  title: ReactNode;
+  closeAriaLabel: string;
+  closeRef?: RefObject<HTMLButtonElement | null>;
+  onCloseAutoFocus: (event: Event) => void;
+  children: ReactNode;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        aria-describedby={undefined}
+        className={contentClassName}
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
+        <div className={headerClassName}>
+          {title}
+          <DialogClose asChild>
+            <Button ref={closeRef} type="button" variant="ghost" className="size-8 p-0" aria-label={closeAriaLabel}>
+              <X size={16} aria-hidden="true" />
+            </Button>
+          </DialogClose>
+        </div>
+        {children}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function TaloLifecycleMenu({ desktopNodeId, onDeleted }: { desktopNodeId: string; onDeleted?: () => void }) {
   const canUseTalo = useCanUseTalo();
   if (!canUseTalo) return null;
@@ -275,9 +340,8 @@ function AuthorizedTaloLifecycleMenu({ desktopNodeId, onDeleted }: { desktopNode
   }, [desktopNodeId, onDeleted, status.data?.instance?.nodeId, status.isSuccess]);
 
   if (instance?.nodeId !== desktopNodeId) return null;
-  const canStop = phase === "ready" || phase === "sleeping";
-  const canStart = phase === "stopped" || phase === "sleeping" || phase === "offline" ||
-    (phase === "failed" && operation !== "stop" && operation !== "delete");
+  const canStop = canStopManagedWorker(phase, operation);
+  const canStart = canStartManagedWorker(phase, operation);
 
   return (
     <>
@@ -290,7 +354,7 @@ function AuthorizedTaloLifecycleMenu({ desktopNodeId, onDeleted }: { desktopNode
         </DropdownMenuTrigger>
         <DropdownMenuContent container={desktopPortal} align="end">
           {canStart ? <DropdownMenuItem disabled={busy} onSelect={() => perform("start")}>{t("talo.start")}</DropdownMenuItem> : null}
-          {canStop || (phase === "failed" && operation === "stop") ? <DropdownMenuItem disabled={busy} onSelect={() => perform("stop")}>{t("talo.stop")}</DropdownMenuItem> : null}
+          {canStop ? <DropdownMenuItem disabled={busy} onSelect={() => perform("stop")}>{t("talo.stop")}</DropdownMenuItem> : null}
           <DropdownMenuItem disabled={busy || operation === "delete"} onSelect={() => setConfirmation({ kind: "reset", instance })}>{t("talo.reset")}</DropdownMenuItem>
           <DropdownMenuItem disabled={busy} className="text-danger" onSelect={() => setConfirmation({ kind: "delete", instance })}>{t("talo.delete")}</DropdownMenuItem>
         </DropdownMenuContent>

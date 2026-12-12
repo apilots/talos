@@ -12,6 +12,15 @@ pub(crate) struct ResourceTools {
     pub control: Option<Arc<dyn AgentControl>>,
     pub automation: Option<Arc<dyn talos_tools::AutomationControl>>,
 }
+impl talos_types::tool_prompt::ToolPromptProvider for ResourceTools {
+    fn prompt_tools(
+        &self,
+        request: &ToolSelectionRequest,
+    ) -> talos_types::tool_prompt::ToolPromptCatalog {
+        self.registry.prompt_tools(request)
+    }
+}
+
 impl ToolDefinitionProvider for ResourceTools {
     fn get_tool_definitions(&self) -> Vec<talos_llm_provider::ToolDefinition> {
         self.registry.get_tool_definitions()

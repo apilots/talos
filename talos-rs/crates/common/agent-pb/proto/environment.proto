@@ -1,411 +1,10 @@
 syntax = "proto3";
 package talos.agent.v1;
-import "auth.proto";
-import "desktop.proto";
-import "environment_browser.proto";
-import "environment_agents.proto";
-import "environment_config.proto";
-import "environment_plugins.proto";
-import "environment_skills.proto";
-import "environment_memory.proto";
-import "harness.proto";
-import "types.proto";
-import "resources.proto";
-message WorkerEnvironmentContext {
-  string user_id = 1;
-  optional string username = 2;
-  optional string workspace_id = 3;
-}
-message WorkspaceInfoParams {
-}
-message WorkspaceInfo {
-  string workspace_id = 1;
-  string root_prefix = 2;
-  string user_workspace_dir = 3;
-}
-message ModelListParams { optional string agent_id = 1; }
-message AgentConfigChoice {
-  string value = 1;
-  string name = 2;
-  optional string description = 3;
-  optional string group_id = 4;
-  optional string group = 5;
-}
-message AgentConfigOption {
-  string id = 1;
-  string name = 2;
-  optional string description = 3;
-  optional string category = 4;
-  AgentConfigValue current = 5;
-  repeated AgentConfigChoice choices = 6;
-}
-message AgentSessionCapabilities {
-  bool dynamic_input = 1;
-  bool background_work = 2;
-  bool native_history = 3;
-  bool account_status = 4;
-}
-message ModelCatalog {
-  repeated ModelInfo models = 1;
-  ModelSelection default_model_selection = 2;
-  repeated AgentConfigOption agent_options = 3;
-  repeated ModelInputKind agent_input = 4;
-  AgentSessionCapabilities agent_capabilities = 5;
-}
-message PreviewOpenParams { string root = 1; string path = 2; int64 expires_at = 3; }
-message PreviewReadParams { string handle = 1; string path = 2; uint64 offset = 3; uint32 limit = 4; }
-message PreviewOpenFileParams { PreviewMetadata metadata = 1; int64 expires_at = 2; uint64 max_bytes = 3; }
-message PreviewWriteParams { string handle = 1; uint64 offset = 2; bytes data = 3; }
-message PreviewPrepareDocumentParams { string handle = 1; uint64 max_bytes = 2; }
-message PreviewOperation { oneof operation { PreviewOpenParams open = 1; PreviewReadParams read = 2; string close = 3; PreviewOpenFileParams open_file = 4; PreviewWriteParams write = 5; PreviewPrepareDocumentParams prepare_document = 6; } }
-enum PreviewDocumentUnavailable { PREVIEW_DOCUMENT_UNAVAILABLE_UNSPECIFIED = 0; PREVIEW_DOCUMENT_UNAVAILABLE_CONVERTER_UNAVAILABLE = 1; PREVIEW_DOCUMENT_UNAVAILABLE_CONVERSION_FAILED = 2; PREVIEW_DOCUMENT_UNAVAILABLE_TOO_LARGE = 3; }
-message PreviewDocument { oneof result { string pdf = 1; PreviewDocumentUnavailable unavailable = 2; } }
-message PreviewMetadata { string name = 1; string mime_type = 2; uint64 size_bytes = 3; }
-message PreviewOpened { string handle = 1; string resource_path = 2; PreviewMetadata metadata = 3; }
-message PreviewContent { PreviewMetadata metadata = 1; uint64 offset = 2; bytes data = 3; }
-message PreviewResult { oneof result { PreviewOpened opened = 1; PreviewContent content = 2; Empty closed = 3; Empty written = 4; PreviewDocument document = 5; } }
-message PreviewResourceRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; PreviewOperation params = 3; }
-message PreviewResourceResponse { oneof result { PreviewResult content = 1; Failure failure = 2; } }
-message DirectoryReadParams {
-  optional string path = 1;
-}
-message DirectoryCreateParams {
-  string parent = 1;
-  string name = 2;
-}
-enum FsEntryKind {
-  FS_ENTRY_KIND_UNSPECIFIED = 0;
-  FS_ENTRY_KIND_DIRECTORY = 1;
-}
-message DirectoryEntry {
-  string name = 1;
-  string path = 2;
-  FsEntryKind kind = 3;
-  bool readable = 4;
-  bool writable = 5;
-  bool hidden = 6;
-  bool is_symlink = 7;
-}
-message DirectorySnapshot {
-  string path = 1;
-  optional string parent = 2;
-  repeated DirectoryEntry entries = 3;
-  bool readable = 4;
-  bool writable = 5;
-}
-message DirectoryCreated {
-  string path = 1;
-}
-message ProjectDirectoryParams {
-  string directory = 1;
-}
-enum ProjectDirectoryState {
-  PROJECT_DIRECTORY_STATE_UNSPECIFIED = 0;
-  PROJECT_DIRECTORY_STATE_AVAILABLE = 1;
-  PROJECT_DIRECTORY_STATE_MISSING = 2;
-  PROJECT_DIRECTORY_STATE_NOT_DIRECTORY = 3;
-  PROJECT_DIRECTORY_STATE_PERMISSION_DENIED = 4;
-  PROJECT_DIRECTORY_STATE_NODE_UNAVAILABLE = 5;
-}
-enum ProjectDirectoryReason {
-  PROJECT_DIRECTORY_REASON_UNSPECIFIED = 0;
-  PROJECT_DIRECTORY_REASON_PATH_NOT_FOUND = 1;
-  PROJECT_DIRECTORY_REASON_NOT_DIRECTORY = 2;
-  PROJECT_DIRECTORY_REASON_PERMISSION_DENIED = 3;
-  PROJECT_DIRECTORY_REASON_NODE_UNAVAILABLE = 4;
-}
-message ProjectDirectoryStatus {
-  ProjectDirectoryState state = 1;
-  optional ProjectDirectoryReason reason = 2;
-}
-message ValidatedDirectory {
-  string directory = 1;
-}
-message GetWorkspaceInfoRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  WorkspaceInfoParams params = 3;
-}
-message GetWorkspaceInfoResponse {
-  oneof result {
-    WorkspaceInfo info = 1;
-    Failure failure = 2;
-  }
-}
-message ListWorkerModelsRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  ModelListParams params = 3;
-}
-message ListWorkerModelsResponse {
-  oneof result {
-    ModelCatalog catalog = 1;
-    Failure failure = 2;
-  }
-}
-message ReadDirectoryRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  DirectoryReadParams params = 3;
-}
-message ReadDirectoryResponse {
-  oneof result {
-    DirectorySnapshot directory = 1;
-    Failure failure = 2;
-  }
-}
-message CreateDirectoryRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  DirectoryCreateParams params = 3;
-}
-message CreateDirectoryResponse {
-  oneof result {
-    DirectoryCreated created = 1;
-    Failure failure = 2;
-  }
-}
-message GetProjectStatusRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  ProjectDirectoryParams params = 3;
-}
-message GetProjectStatusResponse {
-  oneof result {
-    ProjectDirectoryStatus status = 1;
-    Failure failure = 2;
-  }
-}
-message WorktreeBinding {
-  string checkout_root = 1;
-  string git_directory = 2;
-  string git_common_directory = 3;
-}
-message GitCreateBranch { string name = 1; optional string base_ref = 2; }
-message GitCreateWorktree { optional string base_ref = 1; }
-message PlaceGitCheckoutParams {
-  oneof placement {
-    string checkout_branch = 4;
-    GitCreateBranch create_branch = 5;
-    GitCreateWorktree create_worktree = 6;
-    string bind_worktree = 7;
-  }
-}
-message WorkerWorktreeOperation {
-  string session_id = 1;
-  string operation_id = 2;
-  optional string directory = 3;
-  AgentCaller caller = 4;
-  oneof action {
-    bool read = 5;
-    bool list = 6;
-    PlaceGitCheckoutParams place = 7;
-    RemoveWorktree remove = 8;
-    bool verify = 9;
-  }
-}
-message RemoveWorktree { string checkout = 1; bool delete_branch = 2; }
-message WorktreeOperationRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  WorkerWorktreeOperation params = 3;
-}
-message WorktreeEntry { string checkout = 1; optional string branch = 2; optional string session_id = 3; }
-message WorktreeResult { WorktreeBinding binding = 1; repeated WorktreeEntry worktrees = 2; }
-message WorktreeOperationResponse {
-  oneof update { GitPlacementNotice notice = 1; WorktreeResult completed = 2; Failure failure = 3; }
-}
-enum GitBranchKind {
-  GIT_BRANCH_KIND_UNSPECIFIED = 0;
-  GIT_BRANCH_KIND_LOCAL = 1;
-  GIT_BRANCH_KIND_REMOTE_TRACKING = 2;
-}
-message GitBranchRef {
-  string full_ref = 1;
-  string name = 2;
-  GitBranchKind kind = 3;
-}
-message GitCheckoutContext {
-  optional string current_branch = 1;
-  repeated GitBranchRef branches = 2;
-  string checkout_root = 3;
-}
-message GitCheckoutRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  string directory = 3;
-}
-message GitCheckoutResponse {
-  oneof result { GitCheckoutResult checkout_result = 1; Failure failure = 2; }
-}
-message GitCheckoutResult {
-  optional GitCheckoutContext checkout = 1;
-}
-message ValidateProjectDirectoryRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  ProjectDirectoryParams params = 3;
-}
-message ValidateProjectDirectoryResponse {
-  oneof result {
-    ValidatedDirectory directory = 1;
-    Failure failure = 2;
-  }
-}
-enum WorkspaceDocumentKind {
-  WORKSPACE_DOCUMENT_KIND_UNSPECIFIED = 0;
-  WORKSPACE_DOCUMENT_KIND_SOUL = 1;
-  WORKSPACE_DOCUMENT_KIND_IDENTITY = 2;
-  WORKSPACE_DOCUMENT_KIND_USER = 3;
-  WORKSPACE_DOCUMENT_KIND_HEARTBEAT = 4;
-  WORKSPACE_DOCUMENT_KIND_MEMORY = 5;
-}
-message WorkspaceDocListParams { optional string agent_id = 1; }
-message WorkspaceDocReadParams { WorkspaceDocumentKind kind = 1; optional string agent_id = 2; }
-message WorkspaceDocWriteParams {
-  WorkspaceDocumentKind kind = 1;
-  string content = 2;
-  optional string expected_version = 3;
-  optional string agent_id = 4;
-}
-message WorkspaceDocumentSummary {
-  WorkspaceDocumentKind kind = 1;
-  string path = 2;
-  bool exists = 3;
-  optional int64 updated_at = 4;
-  optional string version_token = 5;
-}
-message WorkspaceDocument {
-  WorkspaceDocumentKind kind = 1;
-  string path = 2;
-  bool exists = 3;
-  string content = 4;
-  optional int64 updated_at = 5;
-  optional string version_token = 6;
-}
-message WorkspaceDocuments { repeated WorkspaceDocumentSummary data = 1; }
-message ListWorkspaceDocsRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  WorkspaceDocListParams params = 3;
-}
-message ListWorkspaceDocsResponse {
-  oneof result { WorkspaceDocuments documents = 1; Failure failure = 2; }
-}
-message ReadWorkspaceDocRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  WorkspaceDocReadParams params = 3;
-}
-message ReadWorkspaceDocResponse {
-  oneof result { WorkspaceDocument doc = 1; Failure failure = 2; }
-}
-message WriteWorkspaceDocRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  WorkspaceDocWriteParams params = 3;
-}
-message WriteWorkspaceDocResponse {
-  oneof result { WorkspaceDocument doc = 1; Failure failure = 2; }
-}
-message ListMemoryFilesRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  MemoryFileListParams params = 3;
-}
-message ListMemoryFilesResponse {
-  oneof result { MemoryFiles files = 1; Failure failure = 2; }
-}
-message ReadMemoryFileRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  MemoryFileReadParams params = 3;
-}
-message ReadMemoryFileResponse {
-  oneof result { MemoryFile file = 1; Failure failure = 2; }
-}
-message WriteMemoryFileRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  MemoryFileWriteParams params = 3;
-}
-message WriteMemoryFileResponse {
-  oneof result { MemoryFile file = 1; Failure failure = 2; }
-}
-message SearchMemoryRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  MemorySearchParams params = 3;
-}
-message SearchMemoryResponse {
-  oneof result { MemorySearchHits hits = 1; Failure failure = 2; }
-}
-message GetMemoryRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  MemoryGetParams params = 3;
-}
-message GetMemoryResponse {
-  oneof result { MemoryRecord memory = 1; Failure failure = 2; }
-}
-message ListSkillsRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  SkillsListParams params = 3;
-}
-message ListSkillsResponse {
-  oneof result { Skills skills = 1; Failure failure = 2; }
-}
-message RefreshSkillsRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  SkillsRefreshParams params = 3;
-}
-message RefreshSkillsResponse {
-  oneof result { Skills skills = 1; Failure failure = 2; }
-}
-message SuggestSkillsRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  SkillsSuggestParams params = 3;
-}
-message SuggestSkillsResponse {
-  oneof result { SkillSuggestions suggestions = 1; Failure failure = 2; }
-}
-message ReadSkillRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  SkillsReadParams params = 3;
-}
-message ReadSkillResponse {
-  oneof result { SkillDocument document = 1; Failure failure = 2; }
-}
-message ResolveSkillsRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  SkillsResolveParams params = 3;
-}
-message ResolveSkillsResponse {
-  oneof result { ResolvedSkills skills = 1; Failure failure = 2; }
-}
-message McpOAuthCallbackTarget {
-  oneof target { Empty loopback = 1; string control_plane_relay_uri = 2; }
-}
-message McpAuthenticationCallbackParams {
-  McpDefinitionRef server = 1;
-  string attempt_id = 2;
-  string state = 3;
-  optional string issuer = 4;
-  oneof outcome { string authorization_code = 5; string provider_error_code = 6; }
-}
-message CompleteMcpAuthenticationRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  McpAuthenticationCallbackParams params = 3;
-}
-message CompleteMcpAuthenticationResponse {
-  oneof result { McpAuthenticationResult value = 1; Failure failure = 2; }
-}
+import "common/agent_definition.proto";
+import "common/primitives.proto";
+import "fs.proto";
+import "common/execution_types.proto";
+
 enum AgentWorkKind {
   AGENT_WORK_KIND_UNSPECIFIED = 0;
   AGENT_WORK_KIND_TOOL = 1;
@@ -434,25 +33,25 @@ message AgentWorkItem {
   repeated ToolContent output = 6;
 }
 message BackgroundWork { repeated AgentWorkItem items = 1; }
+enum AgentAuthenticationState {
+  AGENT_AUTHENTICATION_STATE_UNKNOWN = 0;
+  AGENT_AUTHENTICATION_STATE_AUTHENTICATED = 1;
+  AGENT_AUTHENTICATION_STATE_UNAUTHENTICATED = 2;
+  AGENT_AUTHENTICATION_STATE_NOT_REQUIRED = 3;
+}
 message AgentAccountStatus {
-  enum Authentication {
-    UNKNOWN = 0;
-    AUTHENTICATED = 1;
-    UNAUTHENTICATED = 2;
-    NOT_REQUIRED = 3;
-  }
-  optional Authentication authentication = 1;
+  optional AgentAuthenticationState authentication = 1;
   AgentQuota quota = 2;
 }
 message AgentQuota { repeated AgentQuotaPool pools = 1; }
+enum AgentQuotaPoolState {
+  AGENT_QUOTA_POOL_STATE_UNKNOWN = 0;
+  AGENT_QUOTA_POOL_STATE_AVAILABLE = 1;
+  AGENT_QUOTA_POOL_STATE_EXHAUSTED = 2;
+  AGENT_QUOTA_POOL_STATE_UNAVAILABLE = 3;
+}
 message AgentQuotaPool {
-  enum State {
-    UNKNOWN = 0;
-    AVAILABLE = 1;
-    EXHAUSTED = 2;
-    UNAVAILABLE = 3;
-  }
-  optional State state = 1;
+  optional AgentQuotaPoolState state = 1;
   repeated AgentQuotaMeter meters = 2;
 }
 message AgentQuotaMeter {
@@ -472,155 +71,49 @@ message SessionActivityResult {
     AgentAccountStatus account_status = 4;
   }
 }
-message SessionActivityRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; SessionActivityParams params = 3; }
-message SessionActivityResponse { oneof result { SessionActivityResult value = 1; Failure failure = 2; } }
 
-message ListAgentProvidersRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; AgentProviderListParams params = 3; }
-message ListAgentProvidersResponse { oneof result { AgentProviderList value = 1; Failure failure = 2; } }
-message ListAgentDefinitionsRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; AgentDefinitionListParams params = 3; }
-message ListAgentDefinitionsResponse { oneof result { AgentDefinitions value = 1; Failure failure = 2; } }
-message ReadAgentDefinitionRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; AgentDefinitionReadParams params = 3; }
-message ReadAgentDefinitionResponse { oneof result { AgentDefinitionInfo value = 1; Failure failure = 2; } }
-message CreateAgentDefinitionRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; AgentDefinitionCreateParams params = 3; }
-message CreateAgentDefinitionResponse { oneof result { AgentDefinitionInfo value = 1; Failure failure = 2; } }
-message UpdateAgentDefinitionRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; AgentDefinitionUpdateParams params = 3; }
-message UpdateAgentDefinitionResponse { oneof result { AgentDefinitionInfo value = 1; Failure failure = 2; } }
-message DeleteAgentDefinitionRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; AgentDefinitionDeleteParams params = 3; }
-message DeleteAgentDefinitionResponse { oneof result { Empty value = 1; Failure failure = 2; } }
-
-service WorkerEnvironmentRpc {
-  rpc SessionActivity(SessionActivityRequest) returns (SessionActivityResponse);
-  rpc ListAgentProviders(ListAgentProvidersRequest) returns (ListAgentProvidersResponse);
-  rpc ListAgentDefinitions(ListAgentDefinitionsRequest) returns (ListAgentDefinitionsResponse);
-  rpc ReadAgentDefinition(ReadAgentDefinitionRequest) returns (ReadAgentDefinitionResponse);
-  rpc CreateAgentDefinition(CreateAgentDefinitionRequest) returns (CreateAgentDefinitionResponse);
-  rpc UpdateAgentDefinition(UpdateAgentDefinitionRequest) returns (UpdateAgentDefinitionResponse);
-  rpc DeleteAgentDefinition(DeleteAgentDefinitionRequest) returns (DeleteAgentDefinitionResponse);
-  rpc DesktopOpen(DesktopOpenRpcRequest) returns (DesktopOpenRpcResponse);
-  rpc Browser(BrowserRpcRequest) returns (BrowserRpcResponse);
-  rpc CompleteMcpAuthentication(CompleteMcpAuthenticationRequest) returns (CompleteMcpAuthenticationResponse);
-  rpc StartMcpAuthentication(StartMcpAuthenticationRequest) returns (StartMcpAuthenticationResponse);
-  rpc ImportMcpServer(ImportMcpServerRequest) returns (ImportMcpServerResponse);
-  rpc UpdateMcpCredentials(UpdateMcpCredentialsRequest) returns (UpdateMcpCredentialsResponse);
-  rpc ReadMcpAuthentication(ReadMcpAuthenticationRequest) returns (ReadMcpAuthenticationResponse);
-  rpc ListMcpServers(ListMcpServersRequest) returns (ListMcpServersResponse);
-  rpc DisablePlugin(DisablePluginRequest) returns (DisablePluginResponse);
-  rpc EnablePlugin(EnablePluginRequest) returns (EnablePluginResponse);
-  rpc UninstallPlugin(UninstallPluginRequest) returns (UninstallPluginResponse);
-  rpc UpdatePlugin(UpdatePluginRequest) returns (UpdatePluginResponse);
-  rpc PreparePluginChange(PreparePluginChangeRequest) returns (PreparePluginChangeResponse);
-  rpc CancelPluginChange(CancelPluginChangeRequest) returns (CancelPluginChangeResponse);
-  rpc InstallPlugin(InstallPluginRequest) returns (InstallPluginResponse);
-  rpc ReadPlugin(ReadPluginRequest) returns (ReadPluginResponse);
-  rpc ListPlugins(ListPluginsRequest) returns (ListPluginsResponse);
-  rpc SearchPlugins(SearchPluginsRequest) returns (SearchPluginsResponse);
-  rpc RemovePluginSource(RemovePluginSourceRequest) returns (RemovePluginSourceResponse);
-  rpc RefreshPluginSource(RefreshPluginSourceRequest) returns (RefreshPluginSourceResponse);
-  rpc AddPluginSource(AddPluginSourceRequest) returns (AddPluginSourceResponse);
-  rpc ListPluginSources(ListPluginSourcesRequest) returns (ListPluginSourcesResponse);
-  rpc ReloadConfig(ReloadConfigRequest) returns (ReloadConfigResponse);
-  rpc DeleteConfig(DeleteConfigRequest) returns (DeleteConfigResponse);
-  rpc UpdateConfig(UpdateConfigRequest) returns (UpdateConfigResponse);
-  rpc GetConfig(GetConfigRequest) returns (GetConfigResponse);
-  rpc ListMemoryFiles(ListMemoryFilesRequest) returns (ListMemoryFilesResponse);
-  rpc ReadMemoryFile(ReadMemoryFileRequest) returns (ReadMemoryFileResponse);
-  rpc WriteMemoryFile(WriteMemoryFileRequest) returns (WriteMemoryFileResponse);
-  rpc SearchMemory(SearchMemoryRequest) returns (SearchMemoryResponse);
-  rpc GetMemory(GetMemoryRequest) returns (GetMemoryResponse);
-  rpc ListSkills(ListSkillsRequest) returns (ListSkillsResponse);
-  rpc RefreshSkills(RefreshSkillsRequest) returns (RefreshSkillsResponse);
-  rpc SuggestSkills(SuggestSkillsRequest) returns (SuggestSkillsResponse);
-  rpc ReadSkill(ReadSkillRequest) returns (ReadSkillResponse);
-  rpc ResolveSkills(ResolveSkillsRequest) returns (ResolveSkillsResponse);
-
-  rpc WriteWorkspaceDoc(WriteWorkspaceDocRequest) returns (WriteWorkspaceDocResponse);
-  rpc ReadWorkspaceDoc(ReadWorkspaceDocRequest) returns (ReadWorkspaceDocResponse);
-  rpc ListWorkspaceDocs(ListWorkspaceDocsRequest) returns (ListWorkspaceDocsResponse);
-  rpc GetWorkspaceInfo(GetWorkspaceInfoRequest) returns (GetWorkspaceInfoResponse);
-  rpc ListWorkerModels(ListWorkerModelsRequest) returns (ListWorkerModelsResponse);
-  rpc PreviewResource(PreviewResourceRequest) returns (PreviewResourceResponse);
-  rpc ReadDirectory(ReadDirectoryRequest) returns (ReadDirectoryResponse);
-  rpc CreateDirectory(CreateDirectoryRequest) returns (CreateDirectoryResponse);
-  rpc GetProjectStatus(GetProjectStatusRequest) returns (GetProjectStatusResponse);
-  rpc WorktreeOperation(WorktreeOperationRequest) returns (stream WorktreeOperationResponse);
-  rpc GitCheckout(GitCheckoutRequest) returns (GitCheckoutResponse);
-  rpc ValidateProjectDirectory(ValidateProjectDirectoryRequest) returns (ValidateProjectDirectoryResponse);
+message EnvironmentCommand {
+  oneof command {
+    Empty workspace_info = 30;
+    ModelListParams list_models = 31;
+    DirectoryReadParams read_directory = 32;
+    DirectoryCreateParams create_directory = 33;
+    ProjectDirectoryParams project_status = 34;
+    ProjectDirectoryParams validate_project_directory = 35;
+    WorkspaceDocListParams list_workspace_docs = 36;
+    WorkspaceDocReadParams read_workspace_doc = 37;
+    WorkspaceDocWriteParams write_workspace_doc = 38;
+    PreviewOperation preview_resource = 122;
+    ProjectDirectoryParams git_checkout = 132;
+    AgentDefinitionListParams list_agent_definitions = 201;
+    AgentDefinitionReadParams read_agent_definition = 202;
+    AgentDefinitionCreateParams create_agent_definition = 203;
+    AgentDefinitionUpdateParams update_agent_definition = 204;
+    AgentDefinitionDeleteParams delete_agent_definition = 205;
+    AgentProviderListParams list_agent_providers = 206;
+    SessionActivityParams session_activity = 207;
+  }
 }
 
-message GetConfigRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; ConfigGetParams params = 3; }
-message GetConfigResponse { oneof result { ConfigRead config = 1; Failure failure = 2; } }
-
-message UpdateConfigRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; ConfigUpdateParams params = 3; }
-message UpdateConfigResponse { oneof result { ConfigRead config = 1; Failure failure = 2; } }
-
-message DeleteConfigRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; ConfigDeleteParams params = 3; }
-message DeleteConfigResponse { oneof result { ConfigDeleted deleted = 1; Failure failure = 2; } }
-
-message ReloadConfigRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; Empty params = 3; }
-message ReloadConfigResponse { oneof result { ConfigReloaded reloaded = 1; Failure failure = 2; } }
-
-message ListPluginSourcesRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; PluginSourceListParams params = 3; }
-message ListPluginSourcesResponse { oneof result { PluginSourceListResult value = 1; Failure failure = 2; } }
-
-message AddPluginSourceRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; PluginSourceAddParams params = 3; }
-message AddPluginSourceResponse { oneof result { PluginSourceAddResult value = 1; Failure failure = 2; } }
-
-message RefreshPluginSourceRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; PluginSourceRefreshParams params = 3; }
-message RefreshPluginSourceResponse { oneof result { PluginSourceRefreshResult value = 1; Failure failure = 2; } }
-
-message RemovePluginSourceRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; PluginSourceRemoveParams params = 3; }
-message RemovePluginSourceResponse { oneof result { PluginSourceRemoveResult value = 1; Failure failure = 2; } }
-
-message SearchPluginsRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; PluginSearchParams params = 3; }
-message SearchPluginsResponse { oneof result { PluginSearchResult value = 1; Failure failure = 2; } }
-
-message ListPluginsRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; PluginListParams params = 3; }
-message ListPluginsResponse { oneof result { PluginListResult value = 1; Failure failure = 2; } }
-
-message ReadPluginRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; PluginReadParams params = 3; }
-message ReadPluginResponse { oneof result { PluginReadResult value = 1; Failure failure = 2; } }
-
-message InstallPluginRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; WorkerPluginInstallParams params = 3; }
-message InstallPluginResponse { oneof result { PluginInstallResult value = 1; Failure failure = 2; } }
-
-message UpdatePluginRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; WorkerPluginUpdateParams params = 3; }
-message UpdatePluginResponse { oneof result { PluginUpdateResult value = 1; Failure failure = 2; } }
-
-message UninstallPluginRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; PluginUninstallParams params = 3; }
-message UninstallPluginResponse { oneof result { PluginUninstallResult value = 1; Failure failure = 2; } }
-
-message EnablePluginRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; PluginEnableParams params = 3; }
-message EnablePluginResponse { oneof result { PluginEnableResult value = 1; Failure failure = 2; } }
-
-message DisablePluginRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; PluginDisableParams params = 3; }
-message DisablePluginResponse { oneof result { PluginDisableResult value = 1; Failure failure = 2; } }
-
-message ListMcpServersRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; McpServerListParams params = 3; }
-message ListMcpServersResponse { oneof result { McpServerListResult value = 1; Failure failure = 2; } }
-
-message ReadMcpAuthenticationRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; McpAuthenticationReadParams params = 3; }
-message ReadMcpAuthenticationResponse { oneof result { McpAuthenticationResult value = 1; Failure failure = 2; } }
-
-message UpdateMcpCredentialsRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; McpCredentialsUpdateParams params = 3; }
-message UpdateMcpCredentialsResponse { oneof result { McpAuthenticationResult value = 1; Failure failure = 2; } }
-
-message ImportMcpServerRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; McpServerImportParams params = 3; }
-message ImportMcpServerResponse { oneof result { PluginInstallResult value = 1; Failure failure = 2; } }
-
-message StartMcpAuthenticationRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; McpAuthenticationStartParams params = 3; McpOAuthCallbackTarget callback_target = 4; }
-message StartMcpAuthenticationResponse { oneof result { McpAuthenticationStartResult value = 1; Failure failure = 2; } }
-
-message BrowserRpcRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; BrowserParams params = 3; }
-message BrowserRpcResponse { oneof result { BrowserSnapshot value = 1; Failure failure = 2; } }
-
-message DesktopOpenRpcRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; WorkerDesktopOpenParams params = 3; }
-message DesktopOpenRpcResponse { oneof result { Empty value = 1; Failure failure = 2; } }
-
-message PluginPrepareParams { oneof change { PluginInstallParams install = 1; PluginUpdateParams update = 2; } }
-message PluginPreparedResult { string preparation_id = 1; }
-message WorkerPluginInstallParams { PluginInstallParams request = 1; string preparation_id = 2; }
-message WorkerPluginUpdateParams { PluginUpdateParams request = 1; string preparation_id = 2; }
-message PreparePluginChangeRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; PluginPrepareParams params = 3; }
-message PreparePluginChangeResponse { oneof result { PluginPreparedResult value = 1; Failure failure = 2; } }
-message CancelPluginChangeRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; PluginPreparedResult params = 3; }
-message CancelPluginChangeResponse { oneof result { Empty value = 1; Failure failure = 2; } }
+message EnvironmentReply {
+  oneof reply {
+    WorkspaceInfo workspace_info = 30;
+    ModelCatalog list_models = 31;
+    DirectorySnapshot read_directory = 32;
+    DirectoryCreated create_directory = 33;
+    ProjectDirectoryStatus project_status = 34;
+    ValidatedDirectory validate_project_directory = 35;
+    WorkspaceDocuments list_workspace_docs = 36;
+    WorkspaceDocument read_workspace_doc = 37;
+    WorkspaceDocument write_workspace_doc = 38;
+    PreviewResult preview_resource = 122;
+    GitCheckoutResult git_checkout = 132;
+    AgentDefinitions list_agent_definitions = 201;
+    AgentDefinitionInfo read_agent_definition = 202;
+    AgentDefinitionInfo create_agent_definition = 203;
+    AgentDefinitionInfo update_agent_definition = 204;
+    Empty delete_agent_definition = 205;
+    AgentProviderList list_agent_providers = 206;
+    SessionActivityResult session_activity = 207;
+  }
+}

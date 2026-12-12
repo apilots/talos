@@ -1,0 +1,188 @@
+use std::any::TypeId;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use ts_rs::TS;
+
+fn ts_type_name<T: TS + 'static>(imports: &mut BTreeSet<String>) -> String {
+    if TypeId::of::<T>() == TypeId::of::<()>() {
+        return "null".to_string();
+    }
+    let name = T::name();
+    if matches!(
+        name.as_str(),
+        "null" | "string" | "number" | "boolean" | "unknown" | "never"
+    ) {
+        return name;
+    }
+    imports.insert(name.clone());
+    name
+}
+
+// Groups whose SDK methods have the same names and arguments as the wire methods.
+const RPC_GROUPS: &[&str] = &[
+    "agent",
+    "agentProvider",
+    "automation",
+    "builtinJob",
+    "computer",
+    "file",
+    "file/preview",
+    "messageQueue",
+    "plugin",
+    "plugin/source",
+    "project",
+    "session",
+    "skills",
+    "trajectory",
+];
+
+fn upper_initial(word: &str) -> String {
+    let mut chars = word.chars();
+    chars
+        .next()
+        .map(|first| first.to_ascii_uppercase().to_string() + chars.as_str())
+        .unwrap_or_default()
+}
+
+fn write_group_method(group: &mut String, wire: &str, method: &str, null_params: bool) {
+    if null_params {
+        let _ = writeln!(group, "    {method}: () => call({wire:?}, null),");
+    } else {
+        let _ = writeln!(
+            group,
+            "    {method}: (request: GatewayRpcMethodMap[{wire:?}][\"params\"]) =>\n      call({wire:?}, request),"
+        );
+    }
+}
+
+fn write_client_method(
+    methods: &mut String,
+    wire: &str,
+    rust_name: &str,
+    null_params: bool,
+    transport_only: bool,
+) {
+    let mut words = rust_name.split('_');
+    let mut name = words.next().unwrap_or_default().to_owned();
+    for word in words {
+        name.push_str(&upper_initial(word));
+    }
+    // The public SDK also accepts positional arguments for these two document operations.
+    if matches!(wire, "workspace/doc/read" | "workspace/doc/write") {
+        name.push_str("Request");
+    }
+    let visibility = if transport_only { "protected " } else { "" };
+    if null_params {
+        let _ = writeln!(
+            methods,
+            "  {visibility}{name}() {{\n    return this.call({wire:?}, null);\n  }}\n"
+        );
+    } else {
+        let _ = writeln!(
+            methods,
+            "  {visibility}{name}(request: GatewayRpcMethodMap[{wire:?}][\"params\"]) {{\n    return this.call({wire:?}, request);\n  }}\n"
+        );
+    }
+}
+
+macro_rules! collect_gateway_client_entries {
+    ($(
+        (
+            $variant:ident,
+            $wire:literal,
+            $fn:ident,
+            $req:ty,
+            $resp:ty,
+            [ $(#[$attr:meta])* ],
+            $param_def:ident,
+            $transfer:ident,
+            $target:ident
+        );
+    )*) => {
+        /// Index each JSON-RPC result by wire method, including alias and null results.
+        #[derive(serde::Serialize, schemars::JsonSchema)]
+        pub(super) struct GatewayRpcResults {
+            $(
+                #[serde(rename = $wire)]
+                $fn: $resp,
+            )*
+        }
+
+        pub fn generate_typescript() -> String {
+            let mut imports = BTreeSet::new();
+            let mut entries = String::new();
+            let mut methods = String::new();
+            let mut groups: BTreeMap<_, _> = RPC_GROUPS
+                .iter()
+                .map(|&prefix| (prefix, String::new()))
+                .collect();
+            $(
+                {
+                    let result_ts = ts_type_name::<$resp>(&mut imports);
+                    let _ = writeln!(
+                        entries,
+                        "  {:?}: {result_ts};",
+                        $wire
+                    );
+                    // Trajectory reads share the file lane but carry typed results.
+                    let transport_only = ($wire.starts_with("file/") && stringify!($transfer) == "file") || matches!(
+                        $wire,
+                        "initialize" | "desktop/streamOpen" | "desktop/streamSend"
+                            | "desktop/streamClose" | "desktop/workerIdentity" | "desktop/workerEnroll"
+                    );
+                    write_client_method(&mut methods, $wire, stringify!($fn), stringify!($param_def) == "null", transport_only);
+                    if let Some((prefix, method)) = $wire.rsplit_once('/') {
+                        if let Some(group) = groups.get_mut(prefix) {
+                            write_group_method(group, $wire, method, stringify!($param_def) == "null");
+                        }
+                    }
+                }
+            )*
+
+            let mut import_list = Vec::with_capacity(imports.len() + 2);
+            import_list.push("ClientMethod".to_string());
+            import_list.push("ClientRequestParams".to_string());
+            import_list.extend(imports);
+
+            let mut out = String::from(
+                "// This file is generated by talos-app-protocol. Do not edit.\n\n",
+            );
+            let _ = writeln!(out, "import type {{");
+            for name in &import_list {
+                let _ = writeln!(out, "  {name},");
+            }
+            let _ = writeln!(out, "}} from \"./app-protocol\";\n");
+            out.push_str(
+                "export interface GatewayRpcTransport {\n  request<T>(method: ClientMethod, params: unknown): Promise<T>;\n}\n\n",
+            );
+            out.push_str("interface GatewayRpcResults {\n");
+            out.push_str(&entries);
+            out.push_str("}\n\n");
+            out.push_str(
+                "export type GatewayRpcMethodMap = {\n  [M in keyof GatewayRpcResults]: {\n    params: Extract<ClientRequestParams, { method: M }>[\"params\"];\n    result: GatewayRpcResults[M];\n  };\n};\n\n",
+            );
+            out.push_str("export type GatewayRpcMethod = keyof GatewayRpcMethodMap;\n\n");
+            out.push_str(
+                "type OptionalNullableKeys<T> = {\n  [K in keyof T as null extends T[K] ? K : never]?: T[K];\n} & {\n  [K in keyof T as null extends T[K] ? never : K]: T[K];\n};\n\nexport type GatewayRpcParams<M extends GatewayRpcMethod> =\n  GatewayRpcMethodMap[M][\"params\"] extends object\n    ? OptionalNullableKeys<GatewayRpcMethodMap[M][\"params\"]>\n    : GatewayRpcMethodMap[M][\"params\"];\n\nexport function invokeGatewayRpc<M extends GatewayRpcMethod>(\n  transport: GatewayRpcTransport,\n  method: M,\n  params: GatewayRpcParams<M>,\n): Promise<GatewayRpcMethodMap[M][\"result\"]> {\n  return transport.request<GatewayRpcMethodMap[M][\"result\"]>(method, params);\n}\n",
+            );
+            out.push_str(
+                "\nexport type GatewayRpcCall = <M extends GatewayRpcMethod>(\n  method: M,\n  params: GatewayRpcParams<M>,\n) => Promise<GatewayRpcMethodMap[M][\"result\"]>;\n",
+            );
+            out.push_str("\ntype GatewayGroupCall<P extends string> = <M extends Extract<GatewayRpcMethod, `${P}/${string}`>>(\n  method: M,\n  params: GatewayRpcMethodMap[M][\"params\"],\n) => Promise<GatewayRpcMethodMap[M][\"result\"]>;\n");
+            out.push_str("\nexport abstract class GeneratedGatewayClient {\n  protected abstract readonly call: GatewayRpcCall;\n\n");
+            out.push_str(methods.trim_end());
+            out.push_str("\n}\n");
+            for (prefix, methods) in groups {
+                let name: String = prefix.split('/').map(upper_initial).collect();
+                assert!(!methods.is_empty(), "empty gateway RPC group {name}");
+                let _ = writeln!(
+                    out,
+                    "\nexport function create{name}Rpc(call: GatewayGroupCall<{prefix:?}>) {{\n  return {{\n{methods}  }};\n}}"
+                );
+            }
+            out
+        }
+    };
+}
+
+gateway_api_manifest!(collect_gateway_client_entries);

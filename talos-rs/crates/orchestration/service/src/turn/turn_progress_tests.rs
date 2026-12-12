@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::start_turn_request;
 
 #[tokio::test]
 async fn submit_start_turn_records_completed_turn_progress() {
@@ -10,18 +11,7 @@ async fn submit_start_turn_records_completed_turn_progress() {
     submit_test_start(
         &service,
         test_session(),
-        StartTurnRequest {
-            agent_id: None,
-            git_placement: None,
-            node_id: None,
-            session_id: "s1".to_string(),
-            input: test_user_input("hello"),
-            model_selection: None,
-            user_permission_mode: None,
-            project_id: None,
-            current_directory: None,
-            client_request_id: None,
-        },
+        start_turn_request("s1", "hello"),
         None,
     )
     .await
@@ -29,10 +19,10 @@ async fn submit_start_turn_records_completed_turn_progress() {
 
     assert!(matches!(
         agent_execution
-            .stream_request
+            .stream_requests
             .lock()
             .unwrap()
-            .as_ref()
+            .last()
             .map(|request| request.context.session.agent_id.as_str()),
         Some("default")
     ));
@@ -64,18 +54,7 @@ async fn cancelled_turn_does_not_advance_session_progress() {
     submit_test_start(
         &service,
         test_session(),
-        StartTurnRequest {
-            agent_id: None,
-            git_placement: None,
-            node_id: None,
-            session_id: "s1".to_string(),
-            input: test_user_input("hello"),
-            model_selection: None,
-            user_permission_mode: None,
-            project_id: None,
-            current_directory: None,
-            client_request_id: None,
-        },
+        start_turn_request("s1", "hello"),
         None,
     )
     .await

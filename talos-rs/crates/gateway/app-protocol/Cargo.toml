@@ -5,9 +5,12 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 
+[features]
+relay = ["dep:agent-protocol", "dep:base64"]
+
 [dependencies]
-agent-protocol.workspace = true
-base64.workspace = true
+agent-protocol = { workspace = true, optional = true }
+base64 = { workspace = true, optional = true }
 talos-agent-api = { workspace = true }
 talos-error = { workspace = true }
 talos-auth = { workspace = true }

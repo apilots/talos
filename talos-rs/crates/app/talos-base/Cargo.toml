@@ -34,7 +34,7 @@ serde_json = { workspace = true }
 reqwest = { workspace = true }
 reqwest-websocket = "0.5.1"
 url = "2.5"
-talos-app-protocol = { workspace = true }
+talos-app-protocol = { workspace = true, features = ["relay"] }
 talos-sdk.workspace = true
 futures-util = { workspace = true }
 async-trait = { workspace = true }
@@ -45,7 +45,7 @@ tokio-stream = { workspace = true }
 tracing = { workspace = true }
 tonic = { workspace = true }
 rustls = { workspace = true }
-agent-pb = { workspace = true }
+agent-pb = { workspace = true, features = ["grpc"] }
 agent-client = { workspace = true }
 agent-protocol = { workspace = true }
 talos-agent = { path = "../../agent/harness" }

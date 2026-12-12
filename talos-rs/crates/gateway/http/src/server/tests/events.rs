@@ -8,7 +8,7 @@ fn event_id(event_seq: i64) -> String {
     format!("ev_{event_seq:020}")
 }
 
-fn turn_started(turn_id: &str) -> AgentEvent {
+pub(super) fn turn_started(turn_id: &str) -> AgentEvent {
     AgentEvent {
         identity: AgentTurnRef::new("mock-session", turn_id),
         sequence: 1,
@@ -44,23 +44,9 @@ fn turn_completed(turn_id: &str, sequence: u64) -> AgentEvent {
 #[tokio::test]
 async fn test_subscribe_timeline_events_exposes_subscription_closed() {
     let state = test_state(false).await;
-    let app = Router::new()
-        .route(
-            "/v1/sessions/:session_id/events",
-            get(subscribe_timeline_events_handler),
-        )
-        .layer(axum::Extension(test_auth()))
-        .with_state(state);
+    let app = test_router(state);
 
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .uri("/v1/sessions/mock-session/events?close_when_idle=true")
-                .body(Body::empty())
-                .expect("request should build"),
-        )
-        .await
-        .expect("request should succeed");
+    let resp = get_response(app, "/v1/sessions/mock-session/events?close_when_idle=true").await;
 
     assert_eq!(resp.status(), StatusCode::OK);
     assert_sse_headers(&resp);
@@ -95,111 +81,84 @@ fn assert_sse_headers(resp: &axum::response::Response) {
 
 #[tokio::test]
 async fn test_subscribe_timeline_events_replays_after_cursor() {
-    let store = Arc::new(RecordingAgentExecutionStore::default());
-    let first = store.append_event(turn_started("turn-1"));
-    let second = store.append_event(text_delta("turn-1", 2, "delta after reconnect"));
-    let state = test_state_with_event_store(false, store).await;
-    let app = Router::new()
-        .route(
-            "/v1/sessions/:session_id/events",
-            get(subscribe_timeline_events_handler),
-        )
-        .layer(axum::Extension(test_auth()))
-        .with_state(state);
-
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .uri(format!(
-                    "/v1/sessions/mock-session/events?after_event_id={}&close_when_idle=true",
-                    event_id(first.event_seq)
-                ))
-                .body(Body::empty())
-                .expect("request should build"),
-        )
-        .await
-        .expect("request should succeed");
-
+    let state = state_with_events(vec![
+        turn_started("turn-1"),
+        text_delta("turn-1", 2, "delta after reconnect"),
+        turn_completed("turn-1", 3),
+    ])
+    .await;
+    let cursor = event_id(1);
+    let params = talos_types::RecoverTimelineRequest {
+        session_id: "mock-session".into(),
+        after_event_id: Some(cursor.clone()),
+        replay_limit: Some(1),
+    };
+    let recovered: talos_agent_api::RecoverTimelineResponse = shared_get(
+        &state,
+        &format!("/v1/sessions/mock-session/timeline/recovery?after_event_id={cursor}&limit=1"),
+        rpc_test_params!(recover_timeline, params),
+    )
+    .await;
+    assert_eq!(recovered.replay.events.len(), 1);
+    assert_eq!(recovered.replay.events[0].event_seq, 2);
+    let resp = get_response(
+        test_router(state),
+        &format!("/v1/sessions/mock-session/events?after_event_id={cursor}&close_when_idle=true"),
+    )
+    .await;
     assert_eq!(resp.status(), StatusCode::OK);
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
         .await
         .expect("event body should be readable");
     let body_text = String::from_utf8_lossy(&body);
     assert!(body_text.contains("event: timeline/message/block/delta"));
-    assert!(body_text.contains(&event_id(second.event_seq)));
+    assert!(body_text.contains(&event_id(2)));
     assert!(body_text.contains("delta after reconnect"));
     assert!(!body_text.contains("event: timeline/turn/started"));
 }
 
+async fn two_turns(text: &str) -> Arc<HttpApiState> {
+    state_with_events(vec![
+        turn_started("turn-1"),
+        turn_completed("turn-1", 2),
+        turn_started("turn-2"),
+        text_delta("turn-2", 2, text),
+        turn_completed("turn-2", 3),
+    ])
+    .await
+}
+
 #[tokio::test]
 async fn test_subscribe_timeline_events_replay_continues_after_historical_terminal() {
-    let store = Arc::new(RecordingAgentExecutionStore::default());
-    store.append_event(turn_started("turn-1"));
-    store.append_event(turn_completed("turn-1", 2));
-    store.append_event(turn_started("turn-2"));
-    let second = store.append_event(text_delta("turn-2", 2, "second turn output"));
-    store.append_event(turn_completed("turn-2", 3));
-    let state = test_state_with_event_store(false, store).await;
-
-    let app = Router::new()
-        .route(
-            "/v1/sessions/:session_id/events",
-            get(subscribe_timeline_events_handler),
-        )
-        .layer(axum::Extension(test_auth()))
-        .with_state(state);
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .uri("/v1/sessions/mock-session/events?close_when_idle=true")
-                .body(Body::empty())
-                .expect("request should build"),
-        )
-        .await
-        .expect("request should succeed");
+    let state = two_turns("second turn output").await;
+    let app = test_router(state);
+    let resp = get_response(app, "/v1/sessions/mock-session/events?close_when_idle=true").await;
 
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
         .await
         .expect("event body should be readable");
     let body_text = String::from_utf8_lossy(&body);
     assert!(body_text.contains("event: timeline/turn/completed"));
-    assert!(body_text.contains(&event_id(second.event_seq)));
+    assert!(body_text.contains(&event_id(4)));
     assert!(body_text.contains("second turn output"));
 }
 
 #[tokio::test]
 async fn test_subscribe_timeline_events_filters_replay_by_turn() {
-    let store = Arc::new(RecordingAgentExecutionStore::default());
-    store.append_event(turn_started("turn-1"));
-    let first_terminal = store.append_event(turn_completed("turn-1", 2));
-    store.append_event(turn_started("turn-2"));
-    let second = store.append_event(text_delta("turn-2", 2, "target turn output"));
-    let second_terminal = store.append_event(turn_completed("turn-2", 3));
-    let state = test_state_with_event_store(false, store).await;
-
-    let app = Router::new()
-        .route(
-            "/v1/sessions/:session_id/events",
-            get(subscribe_timeline_events_handler),
-        )
-        .layer(axum::Extension(test_auth()))
-        .with_state(state);
-    let resp = app
-        .oneshot(
-            Request::builder()
-                .uri("/v1/sessions/mock-session/events?turn_id=turn-2&close_when_idle=true")
-                .body(Body::empty())
-                .expect("request should build"),
-        )
-        .await
-        .expect("request should succeed");
+    let state = two_turns("target turn output").await;
+    let app = test_router(state);
+    let resp = get_response(
+        app,
+        "/v1/sessions/mock-session/events?turn_id=turn-2&close_when_idle=true",
+    )
+    .await;
 
     let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
         .await
         .expect("event body should be readable");
     let body_text = String::from_utf8_lossy(&body);
-    assert!(body_text.contains(&event_id(second.event_seq)));
-    assert!(body_text.contains(&event_id(second_terminal.event_seq)));
+    assert!(body_text.contains(&event_id(4)));
+    assert!(body_text.contains(&event_id(5)));
     assert!(body_text.contains("target turn output"));
-    assert!(!body_text.contains(&event_id(first_terminal.event_seq)));
+    assert!(!body_text.contains(&event_id(2)));
 }

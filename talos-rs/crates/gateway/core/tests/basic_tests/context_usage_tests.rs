@@ -257,10 +257,14 @@ fn build_agent(
     let user_workspace_memory =
         Arc::new(talos_worker::workspace::UserWorkspaceMemoryService::new());
     let history = Arc::new(FreshWorkerHistory(journal.clone()));
+    let definition = talos_agent::AgentDefinitionLoader::load(&config.agent)
+        .unwrap()
+        .pop()
+        .unwrap();
     let provider = KernelAgentProvider::new(KernelAgentProviderParams {
-        agent_id: AGENT_ID.to_string(),
-        name: "Context Usage Agent".to_string(),
-        description: "Context usage integration test agent".to_string(),
+        agent_id: definition.id.clone(),
+        name: definition.name.clone(),
+        description: definition.description.clone(),
         llm_provider_router: provider_router,
         tool_registry: registry,
         kernel_config: config.agent.kernel.clone(),
@@ -274,13 +278,30 @@ fn build_agent(
         rich_input: vec![AgentUserContentKind::File],
     })
     .expect("integration Provider should build");
-    create_agent_harness(AGENT_ID.to_string(), provider, journal, Default::default())
+    create_agent_harness(
+        AGENT_ID.to_string(),
+        provider,
+        journal,
+        talos_agent::AgentHarnessServices {
+            binding: Some(talos_agent::AgentHarnessBinding {
+                definition: Arc::new(std::sync::RwLock::new(definition)),
+                config: Arc::new(std::sync::RwLock::new(config.clone())),
+            }),
+            ..Default::default()
+        },
+    )
 }
 
 #[tokio::test]
 async fn multi_round_usage_persists_the_last_request_context_through_session_get() {
     let workspace_root = tempfile::tempdir().expect("test Workspace should be created");
     let mut config = test_config();
+    config.agent.agents = vec![talos_config::AgentDefinitionConfig {
+        id: AGENT_ID.into(),
+        name: "Context Usage Agent".into(),
+        description: Some("Context usage integration test agent".into()),
+        ..Default::default()
+    }];
     config.workspaces.definitions = vec![talos_config::WorkspaceDefinition::new(
         "default",
         workspace_root.path(),

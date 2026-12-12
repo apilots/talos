@@ -3,7 +3,7 @@ import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/shared/ui/Button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogTitle } from "@/shared/ui/Dialog";
-import { useSettingsDialogFocus } from "./useSettingsDialogFocus";
+import { useDialogFocusReturn } from "@/shared/ui/useDialogFocusReturn";
 
 interface SettingsModelDeleteDialogProps {
   kind: "provider" | "model";
@@ -15,7 +15,7 @@ interface SettingsModelDeleteDialogProps {
 
 export function SettingsModelDeleteDialog({ kind, name, fallbackFocusRef, onClose, onConfirm }: SettingsModelDeleteDialogProps) {
   const { t } = useTranslation(["settings", "common"]);
-  const returnFocus = useSettingsDialogFocus(fallbackFocusRef);
+  const returnFocus = useDialogFocusReturn(fallbackFocusRef);
   return (
     <AlertDialog onOpenChange={(open) => { if (!open) onClose(); }} open>
       <AlertDialogContent onCloseAutoFocus={returnFocus}>

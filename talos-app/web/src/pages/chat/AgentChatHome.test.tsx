@@ -10,7 +10,7 @@ import { AgentChatHome } from "./AgentChatHome";
 it("starts the fixed Agent Session with grouped native selections and typed options", async () => {
   composer.real = true;
   const agentRef = { nodeId: "build-worker", agentId: "reviewer" };
-  const selection = { modelRef: { provider: "opaque:provider", id: "a" }, reasoningEffort: null, agentOptions: {} };
+  const selection = { modelRef: { provider: "opaque:provider", id: "a" }, reasoningEffort: null, agentOptions: { previousModelOnly: "high" } };
   const choice = (value: string, name: string) => ({ value, name, description: null, group: "Pro", groupId: "pro" });
   composer.catalog.mockReturnValue({
     models: [], agentInput: ["text", "image"], defaultModelSelection: selection,

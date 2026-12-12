@@ -1,79 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
 import { AppProtocol } from "@talos/sdk-core";
 
-import type { AppServerBridge } from "./app-server-controller";
+import { FakeBridge } from "./app-server-controller.test-support";
 import { DesktopAppServerController } from "./app-server-controller";
 
-class RecoveryBridge implements AppServerBridge {
-  readonly requests: Array<{ method: AppProtocol.ClientMethod; params: unknown }> = [];
-  private exitHandler?: (status: { code: number | null; signal: NodeJS.Signals | null }) => void;
-
-  constructor(private readonly subscriptionPrefix: string) {}
-
-  connect(): Promise<AppProtocol.InitializeResponse> {
-    return Promise.resolve({
-      protocol_version: AppProtocol.PROTOCOL_VERSION,
-      server_info: { name: "fake", version: "0.1.5", auth_enabled: false, cloud_auth_url: null, capabilities: { relay: true } },
-    });
-  }
-
-  close(): Promise<void> {
-    return Promise.resolve();
-  }
-
-  invoke<T>(method: AppProtocol.ClientMethod, params: unknown): Promise<T> {
-    this.requests.push({ method, params });
-    if (method === "event/subscribe") {
-      const request = params as AppProtocol.SubscribeTimelineRequest;
-      return Promise.resolve({
-        subscriptionId: `${this.subscriptionPrefix}-${this.requests.length}`,
-        sessionId: request.sessionId,
-        highWaterMarkEventId: request.sinceEventId,
-      } as T);
-    }
-    return Promise.resolve({} as T);
-  }
-
-  onNotification(): () => void { return () => undefined; }
-
-  onEvent(): () => void {
-    return () => undefined;
-  }
-
-  onSubscriptionTerminated(): () => void {
-    return () => undefined;
-  }
-
-  onError(): () => void {
-    return () => undefined;
-  }
-
-  onExit(handler: (status: { code: number | null; signal: NodeJS.Signals | null }) => void): () => void {
-    this.exitHandler = handler;
-    return () => undefined;
-  }
-
-  onStderr(): () => void {
-    return () => undefined;
-  }
-
-  onServerRequest(): () => void {
-    return () => undefined;
-  }
-
-  emitExit(): void {
-    this.exitHandler?.({ code: 1, signal: null });
-  }
-}
-
 describe("DesktopAppServerController subscription recovery", () => {
-  it("maps renderer unsubscribe requests to the replayed subscription id", async () => {
+  it.each(["unsubscribe", "lagged"])("keeps the renderer identity after restart for %s", async (action) => {
     vi.useFakeTimers();
-    const bridges: RecoveryBridge[] = [];
+    const bridges: FakeBridge[] = [];
+    const terminated = vi.fn();
     const controller = new DesktopAppServerController({
       restartDelayMs: 10,
+      onSubscriptionTerminated: terminated,
       bridgeFactory: () => {
-        const bridge = new RecoveryBridge(`bridge-${bridges.length}`);
+        const bridge = new FakeBridge(`bridge-${bridges.length}`);
         bridges.push(bridge);
         return bridge;
       },
@@ -92,6 +32,15 @@ describe("DesktopAppServerController subscription recovery", () => {
 
       bridges[0]?.emitExit();
       await vi.advanceTimersByTimeAsync(10);
+      if (action === "lagged") {
+        const notification = { sessionId: "session-1", reason: "lagged", message: "Replay needed." } as const;
+        bridges[1]?.emitSubscriptionTerminated({ ...notification, subscriptionId: "bridge-1-1" });
+        expect(terminated.mock.calls).toEqual([[{ ...notification, subscriptionId: subscription.subscriptionId }]]);
+        bridges[1]?.emitExit();
+        await vi.advanceTimersByTimeAsync(10);
+        expect(bridges[2]?.requests).toEqual([]);
+        return;
+      }
       await controller.invoke("event/unsubscribe", { subscriptionId: subscription.subscriptionId });
 
       expect(bridges[1]?.requests.at(-1)).toEqual({

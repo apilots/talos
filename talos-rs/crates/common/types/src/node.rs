@@ -47,13 +47,7 @@ pub enum NodeOperatingSystem {
     MacOs,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-#[ts(rename_all = "camelCase")]
-pub struct NodeNetworkInterface {
-    pub name: String,
-    pub mac_address: String,
-}
+pub use agent_pb::NodeNetworkInterface;
 
 /// Static environment visible to the Worker; unavailable optional information stays null.
 /// No credentials, IP addresses, device serial numbers or execution state belong here.

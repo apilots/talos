@@ -1,7 +1,8 @@
 syntax = "proto3";
 package talos.agent.v1;
-import "auth.proto";
-import "types.proto";
+import "common/primitives.proto";
+import "common/error.proto";
+import "common/auth.proto";
 
 // Media never travels in Connect, Sync or a task queue. The Worker initiates
 // its stream at its configured trusted ingress. Consumer streams use account
@@ -35,3 +36,15 @@ message WorkerDesktopOpenParams { DesktopBinding binding = 1; string nonce = 2; 
 
 message DesktopCancelRequest { string node_id = 1; string stream_id = 2; string ticket = 3; }
 message DesktopCancelResponse { oneof result { Empty value = 1; Failure failure = 2; } }
+
+message DesktopCommand {
+  oneof command {
+    WorkerDesktopOpenParams desktop_open = 119;
+  }
+}
+
+message DesktopReply {
+  oneof reply {
+    Empty desktop_open = 119;
+  }
+}

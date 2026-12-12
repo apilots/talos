@@ -1,10 +1,10 @@
 //! Talos LLM Ollama provider.
 
 use async_trait::async_trait;
-use reqwest::{header, Client};
+use reqwest::Client;
 use talos_error::{TalosError, TalosResult};
 use talos_llm_provider::http::{
-    ModelHttpContext, ModelHttpResponse, ProviderHttpClients, TlsVerification,
+    checked_bearer_json_headers, ModelHttpContext, ModelHttpResponse, ProviderHttpClients,
 };
 use talos_llm_provider::{
     protocols::chat as chat_protocol, ChatRequest, ChatResponse, ChatStream, LlmProtocol,
@@ -36,26 +36,6 @@ impl OllamaConfig {
         self.api_key = Some(api_key.into());
         self
     }
-
-    /// Use the shared HTTP policy when no explicit deadlines are supplied.
-    pub fn with_http_timeouts(mut self, timeouts: Option<ProviderHttpTimeouts>) -> Self {
-        self.http_timeouts = timeouts;
-        self
-    }
-
-    pub fn with_tls_insecure_skip_verify(mut self, skip: bool) -> Self {
-        self.tls_insecure_skip_verify = skip;
-        self
-    }
-
-    pub fn with_timeout(mut self, timeout_secs: u64) -> Self {
-        self.http_timeouts = Some(ProviderHttpTimeouts {
-            response_secs: timeout_secs,
-            stream_total_secs: timeout_secs,
-            ..ProviderHttpTimeouts::default()
-        });
-        self
-    }
 }
 
 /// Ollama LLM provider.
@@ -64,22 +44,9 @@ pub struct OllamaProvider {
     clients: ProviderHttpClients,
 }
 
+talos_llm_provider::impl_provider_http!(OllamaProvider, OllamaConfig, "ollama", Client::builder);
+
 impl OllamaProvider {
-    pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
-        self.clients = self.clients.with_upstream_request_id_logging(enabled);
-        self
-    }
-
-    pub fn new(config: OllamaConfig) -> Self {
-        let clients = ProviderHttpClients::new(
-            Client::builder,
-            config.http_timeouts.as_ref(),
-            TlsVerification::for_provider("ollama", config.tls_insecure_skip_verify),
-        )
-        .expect("Failed to build model HTTP clients");
-        Self { config, clients }
-    }
-
     fn endpoint_url(&self) -> String {
         let base_url = self.config.base_url.trim_end_matches('/');
         if base_url.ends_with("/v1") {
@@ -89,23 +56,12 @@ impl OllamaProvider {
         }
     }
 
-    fn build_headers(&self) -> TalosResult<header::HeaderMap> {
-        let mut headers = header::HeaderMap::new();
-        headers.insert(
-            header::CONTENT_TYPE,
-            header::HeaderValue::from_static("application/json"),
-        );
-        if let Some(api_key) = self.config.api_key.as_deref().filter(|key| !key.is_empty()) {
-            let authorization = header::HeaderValue::from_str(&format!("Bearer {api_key}"))
-                .map_err(|error| {
-                    TalosError::new(
-                        talos_error::ErrorCode::InvalidRequest,
-                        format!("Ollama API key cannot be encoded as an HTTP header: {error}"),
-                    )
-                })?;
-            headers.insert(header::AUTHORIZATION, authorization);
-        }
-        Ok(headers)
+    fn build_headers(&self) -> TalosResult<reqwest::header::HeaderMap> {
+        checked_bearer_json_headers(
+            self.config.api_key.as_deref(),
+            "Ollama",
+            env!("CARGO_PKG_VERSION"),
+        )
     }
 
     fn build_request(

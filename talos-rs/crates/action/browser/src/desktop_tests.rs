@@ -20,13 +20,7 @@ fn request(runtime: &BrowserRuntime, viewer_id: &str) -> WorkerDesktopOpen {
 
 #[tokio::test]
 async fn packaged_desktop_requires_trusted_ingress_before_control_admission() {
-    let home = tempfile::tempdir().unwrap();
-    let runtime = BrowserRuntime::new(
-        home.path().into(),
-        BrowserHostKind::Docker,
-        Arc::new(|| Ok(true)),
-    )
-    .unwrap();
+    let (_home, runtime) = crate::tests::runtime_fixture(BrowserHostKind::Docker);
     let backend = Backend::new();
     backend.desktop.store(true, Ordering::SeqCst);
     runtime.set_backend(backend).unwrap();
@@ -96,13 +90,7 @@ async fn packaged_desktop_requires_trusted_ingress_before_control_admission() {
 
 #[tokio::test]
 async fn failed_candidate_preserves_current_readonly_view_and_bounds_replacement() {
-    let home = tempfile::tempdir().unwrap();
-    let runtime = BrowserRuntime::new(
-        home.path().into(),
-        BrowserHostKind::Docker,
-        Arc::new(|| Ok(true)),
-    )
-    .unwrap();
+    let (_home, runtime) = crate::tests::runtime_fixture(BrowserHostKind::Docker);
     let backend = Backend::new();
     backend.desktop.store(true, Ordering::SeqCst);
     runtime.set_backend(backend).unwrap();
@@ -155,13 +143,7 @@ async fn failed_candidate_preserves_current_readonly_view_and_bounds_replacement
 
 #[tokio::test]
 async fn admitted_candidate_retires_previous_readonly_view() {
-    let home = tempfile::tempdir().unwrap();
-    let runtime = BrowserRuntime::new(
-        home.path().into(),
-        BrowserHostKind::Docker,
-        Arc::new(|| Ok(true)),
-    )
-    .unwrap();
+    let (_home, runtime) = crate::tests::runtime_fixture(BrowserHostKind::Docker);
     let backend = Backend::new();
     backend.desktop.store(true, Ordering::SeqCst);
     runtime.set_backend(backend).unwrap();

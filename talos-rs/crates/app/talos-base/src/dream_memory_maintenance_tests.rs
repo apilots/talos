@@ -2,6 +2,7 @@ use super::*;
 use async_trait::async_trait;
 use opendal::{services::Memory, Operator};
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use talos_agent_api::{
     AgentEvent, AgentEventPayload, AgentMessage, AgentMessageBlock, AgentMessageBlockCompleted,
@@ -17,7 +18,10 @@ use talos_memory::{
 };
 use talos_storage::{SqliteStorage, Storage};
 use talos_store::file::DatabaseFileStore;
-use talos_store::profile::{MockProfileStore, ProfileUsageUpdate};
+use talos_store::profile::{
+    ProfileDailyUsageSummary, ProfileModelUsageSummary, ProfileStore, ProfileUsageSummary,
+    ProfileUsageUpdate,
+};
 use talos_store::project::StorageProjectStore;
 use talos_store::session::{AgentExecutionStore, DatabaseSessionStore, SessionRecord};
 
@@ -52,6 +56,79 @@ async fn model_completion(
         "choices":[{"index":0,"message":{"role":"assistant","content":content},"finish_reason":"stop"}],
         "usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}
     }))
+}
+
+#[derive(Default)]
+struct SpyProfileStore {
+    updates: Mutex<Vec<ProfileUsageUpdate>>,
+    fail_record_usage: AtomicBool,
+}
+
+impl SpyProfileStore {
+    fn updates(&self) -> Vec<ProfileUsageUpdate> {
+        self.updates
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    fn set_record_usage_failure(&self, fail: bool) {
+        self.fail_record_usage.store(fail, Ordering::Relaxed);
+    }
+}
+
+#[async_trait]
+impl ProfileStore for SpyProfileStore {
+    async fn record_usage(&self, update: ProfileUsageUpdate) -> TalosResult<()> {
+        if self.fail_record_usage.load(Ordering::Relaxed) {
+            return Err(talos_error::TalosError::internal(
+                "injected profile usage failure",
+            ));
+        }
+        self.updates
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(update);
+        Ok(())
+    }
+
+    async fn discard_turn_usage(&self, _session_id: &str, _turn_id: &str) -> TalosResult<()> {
+        Ok(())
+    }
+
+    async fn delete_finalized_before(
+        &self,
+        _completed_before_ms: i64,
+        _limit: usize,
+    ) -> TalosResult<u64> {
+        Ok(0)
+    }
+
+    async fn usage_summary(&self, _user_id: &str) -> TalosResult<ProfileUsageSummary> {
+        Ok(ProfileUsageSummary {
+            usage: Default::default(),
+            usage_available: false,
+            usage_session_count: 0,
+            usage_started_at_ms: None,
+        })
+    }
+
+    async fn daily_usage(
+        &self,
+        _user_id: &str,
+        _start_date: &str,
+        _end_date: &str,
+    ) -> TalosResult<Vec<ProfileDailyUsageSummary>> {
+        Ok(Vec::new())
+    }
+
+    async fn model_usage(
+        &self,
+        _user_id: &str,
+        _limit: usize,
+    ) -> TalosResult<Vec<ProfileModelUsageSummary>> {
+        Ok(Vec::new())
+    }
 }
 
 struct TestAuthService;
@@ -94,30 +171,14 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     config.llm.model = "default-maintenance-model".to_string();
     config.llm.anthropic.models = vec![
         talos_config::ProviderModelConfig {
-            reasoning_replay: Default::default(),
-            reasoning_efforts: None,
-            request_parameters: Default::default(),
-            id: config.llm.model.clone(),
             name: "Default maintenance model".to_string(),
             context_window: 32_768,
-            reasoning: false,
-            reasoning_effort: Default::default(),
-            speed: Default::default(),
-            input: Vec::new(),
-            cost: Default::default(),
+            ..talos_config::ProviderModelConfig::new(config.llm.model.clone())
         },
         talos_config::ProviderModelConfig {
-            reasoning_replay: Default::default(),
-            reasoning_efforts: None,
-            request_parameters: Default::default(),
-            id: "inner-maintenance-model".to_string(),
             name: "Inner maintenance model".to_string(),
             context_window: 32_768,
-            reasoning: false,
-            reasoning_effort: Default::default(),
-            speed: Default::default(),
-            input: Vec::new(),
-            cost: Default::default(),
+            ..talos_config::ProviderModelConfig::new("inner-maintenance-model")
         },
     ];
     config.agent.inner_model = Some(ModelRef {
@@ -173,7 +234,7 @@ async fn dream_maintenance_uses_bound_worker_policy_for_two_user_scopes() {
     let model_server = tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
-    let profiles = Arc::new(MockProfileStore::default());
+    let profiles = Arc::new(SpyProfileStore::default());
     use talos_store::node::AgentNodeStore;
     let node_store = Arc::new(talos_store::node::DatabaseAgentNodeStore::new(&storage));
     let nodes = talos_service::ProductNodeAccess::computer(

@@ -94,14 +94,20 @@ load_env() {
   fi
 }
 
-select_e2e_model_from_json() {
-  local models_json="$1"
-  local preferred_models="${TALOS_E2E_PREFERRED_MODELS:-deepseek-flash}"
+_query_e2e_models_json() {
+  local source_kind="$1"
+  local mode="$2"
+  local models_json="$3"
+  local target_arg="${4:-}"
 
-  MODELS_JSON="${models_json}" PREFERRED_MODELS="${preferred_models}" python3 - <<'PY'
+  MODELS_JSON="${models_json}" \
+  SOURCE_KIND="${source_kind}" \
+  QUERY_MODE="${mode}" \
+  PREFERRED_MODELS="${TALOS_E2E_PREFERRED_MODELS:-deepseek-flash}" \
+  TARGET_MODEL_ID="${target_arg}" \
+  python3 - <<'PY'
 import json
 import os
-import sys
 
 try:
     payload = json.loads(os.environ.get("MODELS_JSON", ""))
@@ -109,11 +115,24 @@ except Exception:
     print("")
     raise SystemExit(0)
 
-if not (isinstance(payload, dict) and payload.get("status") == "success" and isinstance(payload.get("data"), dict)):
+if os.environ["SOURCE_KIND"] == "api":
+    if not (isinstance(payload, dict) and payload.get("status") == "success" and isinstance(payload.get("data"), dict)):
+        print("")
+        raise SystemExit(0)
+    models = payload["data"].get("models")
+else:
+    models = payload.get("models") if isinstance(payload, dict) else payload
+
+if not isinstance(models, list):
     print("")
     raise SystemExit(0)
-models = payload["data"].get("models")
-if not isinstance(models, list):
+
+if os.environ["QUERY_MODE"] == "provider":
+    model_id = os.environ.get("TARGET_MODEL_ID", "")
+    for item in models:
+        if isinstance(item, dict) and item.get("id") == model_id:
+            print(item.get("provider", ""))
+            raise SystemExit(0)
     print("")
     raise SystemExit(0)
 
@@ -123,108 +142,28 @@ ids = [
     if isinstance(item, dict) and isinstance(item.get("id"), str) and item.get("id")
 ]
 available = set(ids)
-
 for model in (m.strip() for m in os.environ.get("PREFERRED_MODELS", "").split(",")):
     if model and model in available:
         print(model)
         raise SystemExit(0)
-
 print(ids[0] if ids else "")
 PY
+}
+
+select_e2e_model_from_json() {
+  _query_e2e_models_json "api" "select" "$1"
 }
 
 select_e2e_model_provider_from_json() {
-  local models_json="$1"
-  local model_id="$2"
-
-  MODELS_JSON="${models_json}" MODEL_ID="${model_id}" python3 - <<'PY'
-import json
-import os
-
-try:
-    payload = json.loads(os.environ.get("MODELS_JSON", ""))
-except Exception:
-    print("")
-    raise SystemExit(0)
-
-if not (isinstance(payload, dict) and payload.get("status") == "success" and isinstance(payload.get("data"), dict)):
-    print("")
-    raise SystemExit(0)
-models = payload["data"].get("models")
-if not isinstance(models, list):
-    print("")
-    raise SystemExit(0)
-
-model_id = os.environ.get("MODEL_ID", "")
-for item in models:
-    if isinstance(item, dict) and item.get("id") == model_id:
-        print(item.get("provider", ""))
-        raise SystemExit(0)
-print("")
-PY
+  _query_e2e_models_json "api" "provider" "$1" "$2"
 }
 
 select_e2e_model_from_cli_json() {
-  local models_json="$1"
-  local preferred_models="${TALOS_E2E_PREFERRED_MODELS:-deepseek-flash}"
-
-  MODELS_JSON="${models_json}" PREFERRED_MODELS="${preferred_models}" python3 - <<'PY'
-import json
-import os
-
-try:
-    payload = json.loads(os.environ.get("MODELS_JSON", ""))
-except Exception:
-    print("")
-    raise SystemExit(0)
-
-models = payload.get("models") if isinstance(payload, dict) else payload
-if not isinstance(models, list):
-    print("")
-    raise SystemExit(0)
-
-ids = [
-    item.get("id")
-    for item in models
-    if isinstance(item, dict) and isinstance(item.get("id"), str) and item.get("id")
-]
-available = set(ids)
-
-for model in (m.strip() for m in os.environ.get("PREFERRED_MODELS", "").split(",")):
-    if model and model in available:
-        print(model)
-        raise SystemExit(0)
-
-print(ids[0] if ids else "")
-PY
+  _query_e2e_models_json "cli" "select" "$1"
 }
 
 select_e2e_model_provider_from_cli_json() {
-  local models_json="$1"
-  local model_id="$2"
-
-  MODELS_JSON="${models_json}" MODEL_ID="${model_id}" python3 - <<'PY'
-import json
-import os
-
-try:
-    payload = json.loads(os.environ.get("MODELS_JSON", ""))
-except Exception:
-    print("")
-    raise SystemExit(0)
-
-models = payload.get("models") if isinstance(payload, dict) else payload
-if not isinstance(models, list):
-    print("")
-    raise SystemExit(0)
-
-model_id = os.environ.get("MODEL_ID", "")
-for item in models:
-    if isinstance(item, dict) and item.get("id") == model_id:
-        print(item.get("provider", ""))
-        raise SystemExit(0)
-print("")
-PY
+  _query_e2e_models_json "cli" "provider" "$1" "$2"
 }
 
 default_talos_home() {
@@ -751,38 +690,22 @@ PY
 
 usage_total_from_json() {
   local json="$1"
-  local usage_total
-  usage_total="$(json_get "${json}" "usage.tokens.total_tokens")"
-  if [[ -n "${usage_total}" ]]; then
-    echo "${usage_total}"
-    return 0
-  fi
-
-  usage_total="$(json_get "${json}" "usage.total_tokens")"
-  if [[ -n "${usage_total}" ]]; then
-    echo "${usage_total}"
-    return 0
-  fi
-
-  usage_total="$(json_get "${json}" "session.usage.tokens.total_tokens")"
-  if [[ -n "${usage_total}" ]]; then
-    echo "${usage_total}"
-    return 0
-  fi
-
-  usage_total="$(json_get "${json}" "session.usage.total_tokens")"
-  if [[ -n "${usage_total}" ]]; then
-    echo "${usage_total}"
-    return 0
-  fi
-
-  usage_total="$(json_get "${json}" "state.usage.tokens.total_tokens")"
-  if [[ -n "${usage_total}" ]]; then
-    echo "${usage_total}"
-    return 0
-  fi
-
-  json_get "${json}" "state.usage.total_tokens"
+  local usage_total path
+  for path in \
+    "usage.tokens.total_tokens" \
+    "usage.total_tokens" \
+    "session.usage.tokens.total_tokens" \
+    "session.usage.total_tokens" \
+    "state.usage.tokens.total_tokens" \
+    "state.usage.total_tokens"
+  do
+    usage_total="$(json_get "${json}" "${path}")"
+    if [[ -n "${usage_total}" ]]; then
+      echo "${usage_total}"
+      return 0
+    fi
+  done
+  return 0
 }
 
 send_message_ack() {
@@ -1177,3 +1100,8 @@ print("DETAIL_JSON " + json.dumps(record, ensure_ascii=False))
 PY
   rm -f "${request_file}" "${response_file}"
 }
+
+if [[ -f "${TALOS_E2E_DIR}/scripts/e2e_scenario_helpers.sh" ]]; then
+  # shellcheck disable=SC1091
+  source "${TALOS_E2E_DIR}/scripts/e2e_scenario_helpers.sh"
+fi

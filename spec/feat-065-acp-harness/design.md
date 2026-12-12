@@ -27,12 +27,13 @@ flowchart TB
     Gateway --> Service[Service: product and management use cases]
     Service --> Coordination[Coordinator / Server routing / Control Plane]
     Coordination --> Boundary[Worker API: RPC or Lib]
-    Boundary --> AgentAPI[Agent API]
+    Boundary --> AgentAPI[Agent API · WorkerExecution]
     Boundary --> Manager[Manager API]
     Boundary --> Metrics[Metrics API]
     Manager --> Definitions[Definitions / configuration / Workspace]
     Definitions --> Assembly[Instance assembly and publication]
     Assembly --> Router[AgentRouter: assembled Agent instances]
+    Manager -->|Session activity and model catalog| Router
     AgentAPI --> Router
     Router --> Harness[AgentHarness]
     Harness --> Provider[AgentProvider / AgentSession]
@@ -63,7 +64,16 @@ coordination may persist management projections, but must not perform Worker
 execution or reach into its private lifecycle state. Server routing selects a Worker;
 AgentRouter selects an assembled Agent inside that Worker. They are distinct.
 
-RPC and Lib use the same Worker admission, authorization and business operations.
+RPC and Lib share one WorkerExecution for authorization, leases and Session
+ownership. Clear retries hold the same reservation as Clear. Fork reserves its
+target before the Harness copies history. The Harness admits native replay only
+on idle Sessions. Work inspection and targeted cancellation remain available
+during a Turn. AgentDefinitions owns configuration and publication only.
+
+Declare product methods in the Gateway manifest and Worker operations in the
+generated protocol routes. The activity encoder checks the existing execution
+page budget before returning a response over the shared Worker connection.
+
 Lib is not permission to access Worker internals. No Server/Gateway dependency on
 Kernel/ACP implementations, vendor Sessions, YAML locks or Workspace file owners.
 Composition may construct a local Worker through its supported construction API.
@@ -144,6 +154,7 @@ agent/provider-acp/src/
   connection.rs           # SDK negotiation, process ownership and Session routing
   v1.rs                   # V1 client, typed field conversion and prompt completion
   session.rs              # existing AgentSession SPI and native bindings
+  session/turn.rs         # prompt delivery, acknowledgements and native events
   configuration.rs        # native models/options/capabilities
   input.rs                # trusted context and rich input mapping
   output.rs               # standard events, outcomes and updates
@@ -318,9 +329,12 @@ must not fabricate canonical Talos provenance.
   retains opaque IDs and typed values. An empty map requests native defaults.
   No synthetic LLM entry is required. `agentInput` declares supported attachments
   independently. Native Sessions use their advertised settings for permissions.
+  Reject Kernel permission overrides. A completed Turn with a Provider-managed
+  default can settle without a model ID. Skip model attribution in that case.
 - Optional `model/list.agentCapabilities` projects negotiated operations onto
   the existing model catalog. `dynamicInput` controls steering versus queueing.
   `backgroundWork`, `accountStatus` and `nativeHistory` gate Session controls.
+  The Harness verifies live input support before reserving the message.
   The Worker still checks the requested action and exact work item. A supported
   operation says nothing about account health or whether work currently exists.
   The Web client refreshes the Agent catalog after streaming finishes.
@@ -338,6 +352,8 @@ must not fabricate canonical Talos provenance.
   Explicit replay requires an idle Session and does not import
   messages into canonical history. Private bindings under `$TALOS_HOME/data/acp`
   contain native coordinates, cwd and anchors. No credentials or transcripts.
+  Before reusing a live handle, the Provider checks the binding again so that
+  a Clear from another Worker sharing the same home invalidates that handle.
 
 ## Capability coverage
 

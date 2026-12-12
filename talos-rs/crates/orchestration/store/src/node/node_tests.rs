@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use agent_protocol::{NodeHealth, NodeMode, NodeStatus};
 use talos_error::ErrorCode;
 use talos_storage::SqliteStorage;
@@ -8,25 +6,7 @@ use super::*;
 
 #[tokio::test]
 async fn outbound_migration_preserves_registered_nodes_and_security_constraints() {
-    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
-        .await
-        .unwrap();
-    let migrations = sqlx::migrate::Migrator::new(crate::migration::test_migrations_dir())
-        .await
-        .unwrap();
-    sqlx::migrate::Migrator {
-        migrations: std::borrow::Cow::Owned(
-            migrations
-                .iter()
-                .filter(|migration| migration.version < 202610110001)
-                .cloned()
-                .collect(),
-        ),
-        ..sqlx::migrate::Migrator::DEFAULT
-    }
-    .run(storage.pool())
-    .await
-    .unwrap();
+    let storage = crate::sqlite_helpers::sqlite_before_migration(202610110001).await;
     // Populate the previous schema through SQL; the current Store requires current migrations.
     sqlx::query("INSERT INTO agent_nodes(node_id, owner_user_id, display_name, mode, endpoint, status, credential_hash, credential_expires_at, lease_token_hash, lease_expires_at, health, created_at, updated_at) VALUES ('existing-node','owner','Existing laptop','remote','https://node.example','enabled',?,300,?,100,'unknown',10,10)")
         .bind([11u8;32].as_slice()).bind([22u8;32].as_slice()).execute(storage.pool()).await.unwrap();
@@ -117,13 +97,7 @@ async fn registration_survives_restart_and_stale_tokens_cannot_change_new_lease(
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("agent-nodes.db");
     let database_path = database.to_str().unwrap();
-    let storage = SqliteStorage::new(database_path).await.unwrap();
-    crate::migration::run_migrations(
-        storage.pool(),
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite"),
-    )
-    .await
-    .unwrap();
+    let storage = crate::sqlite_helpers::file_backed_sqlite(&database, 5).await;
     let nodes = DatabaseAgentNodeStore::new(&storage);
     let credential = [11; 32];
     let first_lease = [22; 32];

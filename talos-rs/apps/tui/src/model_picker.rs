@@ -2,12 +2,15 @@ use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Clear, List, ListItem, ListState, Paragraph},
+    widgets::{ListItem, Paragraph},
 };
 use talos_error::{TalosError, TalosResult};
 use talos_sdk::{ModelInfo, ModelSelection, ReasoningControl, ReasoningEffort};
 
-use crate::render::frame::RenderFrame;
+use crate::{
+    picker::{clear_and_fill_block, modal_option_styles, move_selection, render_arrow_list},
+    render::frame::RenderFrame,
+};
 
 /// Owns the transient `/model` picker state and rendering contract.
 ///
@@ -146,20 +149,14 @@ impl ModelPickerState {
     pub(crate) fn move_selection(&mut self, direction: i32) {
         match self.step {
             ModelPickerStep::Model => {
-                self.selected_model = move_selection(
-                    self.selected_model,
-                    self.models.len().saturating_sub(1),
-                    direction,
-                );
+                self.selected_model =
+                    move_selection(self.selected_model, self.models.len(), direction);
                 self.sync_selected_reasoning();
             }
             ModelPickerStep::Reasoning => {
                 let option_count = self.reasoning_options().len();
-                self.selected_reasoning = move_selection(
-                    self.selected_reasoning,
-                    option_count.saturating_sub(1),
-                    direction,
-                );
+                self.selected_reasoning =
+                    move_selection(self.selected_reasoning, option_count, direction);
             }
         }
     }
@@ -201,11 +198,8 @@ impl ModelPickerState {
             .unwrap_or(area.y)
             .max(area.y);
         let popup_rect = Rect::new(area.x, y, area.width, popup_height);
-
-        f.render_widget(Clear, popup_rect);
-
         let bg_style = Style::default().bg(Color::Rgb(70, 74, 88));
-        f.render_widget(Block::default().style(bg_style), popup_rect);
+        clear_and_fill_block(f, popup_rect, bg_style);
         match self.step {
             ModelPickerStep::Model => self.render_models(f, popup_rect, bg_style),
             ModelPickerStep::Reasoning => self.render_reasoning(f, popup_rect, bg_style),
@@ -253,24 +247,9 @@ impl ModelPickerState {
         } else {
             "General-purpose model."
         };
-        let selected_style = bg_style
-            .fg(Color::Rgb(134, 233, 255))
-            .add_modifier(Modifier::BOLD);
-        let normal_style = bg_style.fg(Color::Rgb(242, 243, 245));
-        let desc_style = if selected {
-            selected_style
-        } else {
-            bg_style.fg(Color::Rgb(178, 180, 188))
-        };
+        let (name_style, desc_style) = modal_option_styles(bg_style, selected);
         ListItem::new(Line::from(vec![
-            Span::styled(
-                name,
-                if selected {
-                    selected_style
-                } else {
-                    normal_style
-                },
-            ),
+            Span::styled(name, name_style),
             Span::raw("    "),
             Span::styled(description.to_string(), desc_style),
         ]))
@@ -322,24 +301,9 @@ impl ModelPickerState {
         let selected = index == self.selected_reasoning;
         let suffix = if is_current { " (current)" } else { "" };
         let label = format!("{}. {}{}", index + 1, option.label, suffix);
-        let selected_style = bg_style
-            .fg(Color::Rgb(134, 233, 255))
-            .add_modifier(Modifier::BOLD);
-        let normal_style = bg_style.fg(Color::Rgb(242, 243, 245));
-        let desc_style = if selected {
-            selected_style
-        } else {
-            bg_style.fg(Color::Rgb(178, 180, 188))
-        };
+        let (label_style, desc_style) = modal_option_styles(bg_style, selected);
         ListItem::new(Line::from(vec![
-            Span::styled(
-                label,
-                if selected {
-                    selected_style
-                } else {
-                    normal_style
-                },
-            ),
+            Span::styled(label, label_style),
             Span::raw("    "),
             Span::styled(option.description.to_string(), desc_style),
         ]))
@@ -395,17 +359,7 @@ fn render_options(
         area.height.saturating_sub(3),
     );
     if list_area.height > 0 {
-        let mut state = ListState::default();
-        state.select(Some(selected));
-        f.render_stateful_widget(
-            List::new(items)
-                .style(bg_style)
-                .highlight_style(bg_style)
-                .highlight_symbol("› ")
-                .highlight_spacing(ratatui::widgets::HighlightSpacing::Always),
-            list_area,
-            &mut state,
-        );
+        render_arrow_list(f, list_area, items, Some(selected), bg_style, bg_style);
     }
     render_footer(f, area, bg_style);
 }
@@ -425,16 +379,6 @@ fn render_footer(f: &mut impl RenderFrame, area: Rect, bg_style: Style) {
         .style(bg_style),
         footer_area,
     );
-}
-
-fn move_selection(current: usize, max: usize, direction: i32) -> usize {
-    if direction < 0 {
-        current.saturating_sub(1)
-    } else if current < max {
-        current + 1
-    } else {
-        current
-    }
 }
 
 #[cfg(test)]

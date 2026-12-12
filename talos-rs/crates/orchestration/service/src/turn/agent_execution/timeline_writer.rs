@@ -11,12 +11,11 @@ impl AgentExecutionDriver {
         mut events: AgentProgressEventReceiver,
         mut inputs: mpsc::Receiver<RunningInputCommit>,
         settlement: AgentRunSettlementReceiver,
-        _tail: (i64, u64),
         observation_stop: tokio_util::sync::CancellationToken,
     ) -> TalosResult<Option<AgentRunSettlement>> {
         if let Err(error) = self.project_worker(&active.session).await {
             return self
-                .recover_failed_execution(&active, 0, &error)
+                .recover_failed_execution(&active, &error)
                 .await
                 .map(Some);
         }
@@ -31,7 +30,7 @@ impl AgentExecutionDriver {
                 count = events.recv_many(&mut batch, 64) => {
                     batch.clear();
                     if count == 0 { break; }
-                    if let Err(error) = self.project_worker(&active.session).await { return self.recover_failed_execution(&active, 0, &error).await.map(Some); }
+                    if let Err(error) = self.project_worker(&active.session).await { return self.recover_failed_execution(&active, &error).await.map(Some); }
                 }
                 input = inputs.recv(), if inputs_open => match input {
                     Some(mut input) => {
@@ -75,7 +74,7 @@ impl AgentExecutionDriver {
             Ok(settlement) => settlement,
             Err(error) => {
                 return self
-                    .recover_failed_execution(&active, 0, &error)
+                    .recover_failed_execution(&active, &error)
                     .await
                     .map(Some)
             }
@@ -85,14 +84,13 @@ impl AgentExecutionDriver {
     }
 
     /// The same writer acknowledges live or recovered settlement delivery.
-    pub(super) async fn finish_product_delivery(
-        &self,
+    pub(super) fn finish_product_delivery(
         active: &ActiveTimelineStream,
         settlement: &AgentRunSettlement,
         purpose: &ExecutionPurpose,
     ) -> TalosResult<()> {
         if let AgentRunSettlement::Finished { .. } = settlement {
-            let _ = active.terminal_commit_tx.send(true);
+            active.terminal_commit_tx.send_replace(true);
         } else if purpose.is_compaction() {
             return Err(TalosError::new(
                 ErrorCode::ContextCompactionFailed,
@@ -107,12 +105,9 @@ impl AgentExecutionDriver {
     pub(super) async fn recover_failed_execution(
         &self,
         active: &ActiveTimelineStream,
-        _expected_event_seq: i64,
         error: &TalosError,
     ) -> TalosResult<AgentRunSettlement> {
-        let settlement = self
-            .recovered_worker_settlement(&active.identity, error)
-            .await?;
-        Ok(settlement)
+        self.recovered_worker_settlement(&active.identity, Some(active.admitted_through), error)
+            .await
     }
 }

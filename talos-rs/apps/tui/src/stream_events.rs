@@ -174,20 +174,24 @@ impl TuiApp {
             self.active_message
                 .get_or_insert_with(|| "Session task".into());
         }
-        let should_reconnect = active_turn.is_some();
-        if should_reconnect {
+        if let Some(active) = active_turn {
+            let turn_id = active.identity.turn_id;
+            self.active_stream_turn_id = Some(turn_id.clone());
             self.in_flight = true;
             self.stream_started_at = Some(Instant::now());
             self.last_stream_event_at = Some(Instant::now());
             if let (Some(client), Some(session_id)) =
                 (self.gateway_client.clone(), self.session_id.clone())
             {
-                let since_event_id = self.last_stream_event_id.clone();
+                let since_event_id = self
+                    .last_stream_event_id
+                    .clone()
+                    .or_else(|| self.session_event_cursor.clone());
                 let (tx, rx) = mpsc::channel(1);
                 self.pending_stream_connect = Some(rx);
                 let handle = tokio::spawn(async move {
                     let result = client
-                        .reconnect_active_turn_stream(&session_id, since_event_id)
+                        .observe_turn(&session_id, Some(turn_id), since_event_id)
                         .await;
                     if tx.send(result).await.is_err() {
                         error!("failed to deliver recovered stream to TUI task");
@@ -206,6 +210,7 @@ impl TuiApp {
 
     pub(crate) fn replay_history_snapshot(&mut self, response: SessionHistoryResponse) -> usize {
         let mut item_count = 0;
+        self.session_event_cursor = response.last_stable_event_id;
         self.active_stream_turn_id = None;
         self.last_stream_sequence = None;
         self.last_stream_event_id = None;

@@ -1,33 +1,13 @@
+use super::{run_migrations, test_migrations_dir};
+use crate::session::{AgentExecutionStore, DatabaseSessionStore};
 use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
 use std::sync::Arc;
 use talos_agent_api::{AgentEvent, AgentEventPayload, AgentTurnRef, AgentTurnStarted};
-use talos_storage::SqliteStorage;
-
-use super::{run_migrations, test_migrations_dir};
-use crate::session::{AgentExecutionStore, DatabaseSessionStore};
 
 #[tokio::test]
 async fn event_generation_keeps_existing_cursor_and_allows_reuse_of_a_retired_turn_key() {
-    let storage = Arc::new(
-        SqliteStorage::new_with_max_connections(":memory:", 1)
-            .await
-            .unwrap(),
-    );
+    let storage = Arc::new(crate::sqlite_helpers::sqlite_before_migration(202611180001).await);
     let pool = storage.pool();
-    let migrations = sqlx::migrate::Migrator::new(test_migrations_dir())
-        .await
-        .unwrap();
-    let previous = sqlx::migrate::Migrator {
-        migrations: std::borrow::Cow::Owned(
-            migrations
-                .iter()
-                .filter(|m| m.version < 202611180001)
-                .cloned()
-                .collect(),
-        ),
-        ..sqlx::migrate::Migrator::DEFAULT
-    };
-    previous.run(pool).await.unwrap();
     // A previously repaired installation has already retired the legacy table.
     sqlx::raw_sql(
         "DROP TRIGGER sessions_cleanup_after_delete;
@@ -57,6 +37,9 @@ async fn event_generation_keeps_existing_cursor_and_allows_reuse_of_a_retired_tu
         .execute(pool)
         .await
         .unwrap();
+    let migrations = sqlx::migrate::Migrator::new(test_migrations_dir())
+        .await
+        .unwrap();
     let blocked = migrations.run(pool).await.unwrap_err();
     assert!(blocked
         .to_string()
@@ -72,7 +55,7 @@ async fn event_generation_keeps_existing_cursor_and_allows_reuse_of_a_retired_tu
     let effects = DatabaseSessionStore::new(storage.clone()).await.unwrap();
     let id = AgentTurnRef::new("s", "t");
     let original = effects.get_agent_event(15).await.unwrap().unwrap();
-    assert_eq!(original.identity, id);
+    assert_eq!(original.event.identity, id);
     let (generation, private): (i64, String) = sqlx::query_as(
         "SELECT history_generation, execution_capture_json FROM agent_events WHERE event_seq=15",
     )

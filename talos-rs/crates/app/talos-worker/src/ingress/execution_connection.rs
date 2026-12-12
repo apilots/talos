@@ -1,12 +1,12 @@
 //! Worker-side carrier. All requests execute through the existing Harness adapter.
-use super::rpc::AgentHarnessRpcAdapter;
+use super::AgentHarnessRpcAdapter;
 use agent_client::response_window::ResponseWindow;
 use agent_client::{
     connection_writer::{closed, overloaded, Writer, CALL_CAPACITY, CONTROL_CALLS, MAX_CALLS},
     AgentNodeClient,
 };
 use agent_pb as pb;
-use agent_protocol::{error_pb, node_pb, NodeAuth};
+use agent_protocol::{error_pb, node_pb, worker_capability, NodeAuth};
 use futures_util::StreamExt;
 use std::sync::Arc;
 use std::{collections::HashMap, time::Duration};
@@ -49,7 +49,7 @@ pub async fn run_execution_connection(
         body: Some(pb::node_to_control_frame::Body::Connect(
             pb::ConnectNodeRequest {
                 auth: Some(node_pb::encode_auth(auth.clone())),
-                params: Some(pb::Empty {}),
+                capabilities: worker_capability::all_worker_capabilities(),
                 stream_heartbeat: true,
             },
         )),
@@ -70,6 +70,7 @@ pub async fn run_execution_connection(
         Some(pb::control_to_node_frame::Body::Connected(pb::ConnectNodeResponse {
             result: Some(pb::connect_node_response::Result::Ready(_)),
             stream_heartbeat,
+            ..
         })) => stream_heartbeat,
         Some(pb::control_to_node_frame::Body::Connected(pb::ConnectNodeResponse {
             result: Some(pb::connect_node_response::Result::Failure(error)),
@@ -177,7 +178,10 @@ async fn serve_calls(
                             if frame.call_id <= newest_call { return Err(invalid_frame()); }
                             if frame.request.is_none() { return Err(invalid_frame()); }
                             newest_call = frame.call_id;
-                            let control = matches!(&frame.request, Some(Call::Interrupt(_) | Call::Shutdown(_) | Call::SubmitInput(_)));
+                            let control = frame
+                                .request
+                                .as_ref()
+                                .is_some_and(agent_protocol::connection_pb::is_control_call);
                             if calls.len() >= MAX_CALLS + if control { CONTROL_CALLS } else { 0 } {
                                 send_failure(&writer, frame.call_id, 1, overloaded())?;
                                 continue;

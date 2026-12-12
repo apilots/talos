@@ -30,6 +30,8 @@ tracing = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
+talos-agent-store = { workspace = true, features = ["test-support"] }
+talos-store = { workspace = true, features = ["test-support"] }
 agent-protocol = { workspace = true }
 tempfile = "3"
 

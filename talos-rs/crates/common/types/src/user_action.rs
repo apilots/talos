@@ -175,31 +175,11 @@ pub struct DynamicToolResultParams {
     pub tool_name: String,
 }
 
-/// Result submitted by an external Dynamic Tool consumer.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct DynamicToolResult {
-    pub output: String,
-    pub success: bool,
-}
+pub use agent_pb::DynamicToolResult;
 
-/// Model-authored semantic question shown to the user.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct QuestionParams {
-    pub header: String,
-    pub question: String,
-    pub options: Vec<QuestionOption>,
-}
+pub use agent_pb::Question as QuestionParams;
 
-/// One mutually exclusive answer offered by a semantic question.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]
-#[serde(rename_all = "camelCase")]
-pub struct QuestionOption {
-    pub id: String,
-    pub label: String,
-    pub description: String,
-}
+pub use agent_pb::QuestionOption;
 
 /// Selected or free-form answer to a semantic question.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema, TS)]

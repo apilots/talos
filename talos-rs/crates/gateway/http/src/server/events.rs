@@ -10,17 +10,17 @@ use serde::Deserialize;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::StreamExt;
 
-use talos_agent_api::{RecoverTimelineResponse, SessionActiveTurnResponse, TimelineEvent};
+use talos_agent_api::{RecoverTimelineResponse, TimelineEvent};
 use talos_app_protocol::events::timeline_event_method;
 use talos_app_protocol::events::{SubscriptionTerminatedEvent, SubscriptionTerminatedReason};
 use talos_auth::RequestIdentity;
 use talos_service::{
     TimelineSubscriptionCloseReason, TimelineSubscriptionClosed, TimelineSubscriptionMessage,
 };
-use talos_types::{RecoverTimelineRequest, SessionActiveTurnRequest, SubscribeTimelineRequest};
+use talos_types::{RecoverTimelineRequest, SubscribeTimelineRequest};
 
 use super::access::shared_actor;
-use super::errors::{api_success, ApiError, JsonResponse};
+use super::errors::{ApiError, JsonResponse};
 use super::state::HttpApiState;
 
 #[derive(Debug, Deserialize)]
@@ -128,20 +128,12 @@ pub(super) async fn recover_timeline_handler(
         .limit
         .unwrap_or(state.base_config.agent.timeline_replay_batch_size)
         .max(1);
-    let response = state
-        .gateway
-        .recover_timeline(
-            &shared_actor(&actor.0),
-            RecoverTimelineRequest {
-                session_id: session_id.clone(),
-                after_event_id,
-                replay_limit: Some(limit),
-            },
-        )
-        .await
-        .map_err(ApiError::from_talos_error)?;
-
-    Ok(api_success(response))
+    let request = RecoverTimelineRequest {
+        session_id,
+        after_event_id,
+        replay_limit: Some(limit),
+    };
+    gateway_http_handler!(@respond state, actor, recover_timeline, request)
 }
 
 fn timeline_subscription_closed_sse_event(
@@ -177,21 +169,8 @@ fn parse_cursor(query_after_event_id: Option<String>, headers: &HeaderMap) -> Op
     })
 }
 
-pub(super) async fn get_active_turn_handler(
-    State(state): State<Arc<HttpApiState>>,
-    actor: axum::extract::Extension<RequestIdentity>,
-    Path(session_id): Path<String>,
-) -> Result<JsonResponse<SessionActiveTurnResponse>, ApiError> {
-    let snapshot = state
-        .gateway
-        .get_active_turn(
-            &shared_actor(&actor.0),
-            SessionActiveTurnRequest { session_id },
-        )
-        .await
-        .map_err(ApiError::from_talos_error)?;
-
-    Ok(api_success(snapshot))
+gateway_http_handlers! {
+    path pub(super) get_active_turn_handler => get_active_turn [session_id];
 }
 
 #[cfg(test)]

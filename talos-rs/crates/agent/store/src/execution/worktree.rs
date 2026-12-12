@@ -153,7 +153,8 @@ impl WorkerExecutionStore {
         result: Option<&WorktreeResult>,
     ) -> TalosResult<()> {
         let mut tx = self.pool.begin().await.map_err(database_error)?;
-        // Write the receipt before reading so concurrent journal writes cannot race a lock upgrade.
+        // Acquire the write lock before reading Session state. A deferred SQLite
+        // transaction cannot upgrade its read snapshot after another writer commits.
         sqlx::query(
             "UPDATE worktree_operations SET notice_json=?,result_json=?
              WHERE session_id=? AND turn_id=? AND operation_id=? AND user_id=?",

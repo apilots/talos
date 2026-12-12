@@ -39,7 +39,7 @@ serde_json = { workspace = true }
 serde.workspace = true
 talos-memory = { workspace = true }
 agent-client = { workspace = true }
-agent-pb = { workspace = true }
+agent-pb = { workspace = true, features = ["grpc"] }
 agent-protocol = { workspace = true }
 async-trait = { workspace = true }
 talos-agent-api = { workspace = true }
@@ -74,6 +74,7 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+talos-agent = { workspace = true, features = ["test-support"] }
 talos-agent-provider-acp.workspace = true
 flate2 = "1"
 sqlx.workspace = true

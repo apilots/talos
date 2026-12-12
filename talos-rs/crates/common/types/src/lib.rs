@@ -37,6 +37,7 @@ pub mod skills;
 pub mod subagent;
 pub mod talos;
 mod talos_content_display;
+pub mod tool_prompt;
 pub mod turn_api;
 pub mod usage;
 pub mod user_action;

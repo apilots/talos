@@ -1,7 +1,7 @@
 use super::access::shared_actor;
 use super::errors::{api_success, ApiError, JsonResponse};
 use super::state::HttpApiState;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
@@ -67,31 +67,14 @@ async fn local_computer_handler(
         .map_err(ApiError::from_talos_error)
 }
 
-pub(super) async fn list_computers_handler(
-    State(state): State<Arc<HttpApiState>>,
-    actor: axum::extract::Extension<RequestIdentity>,
-    Query(request): Query<talos_types::ComputerListRequest>,
-) -> Result<JsonResponse<talos_types::ComputerListResponse>, ApiError> {
-    let response = state
-        .gateway
-        .list_computers(&shared_actor(&actor.0), request)
-        .await
-        .map_err(ApiError::from_talos_error)?;
-    Ok(api_success(response))
-}
-
-pub(super) async fn read_computer_handler(
-    State(state): State<Arc<HttpApiState>>,
-    actor: axum::extract::Extension<RequestIdentity>,
-    Path(node_id): Path<String>,
-) -> Result<JsonResponse<talos_types::NodeInfo>, ApiError> {
-    let request = talos_types::GetNodeRequest { node_id };
-    let response = state
-        .gateway
-        .read_computer(&shared_actor(&actor.0), request)
-        .await
-        .map_err(ApiError::from_talos_error)?;
-    Ok(api_success(response))
+gateway_http_handlers! {
+    query pub(super) list_computers_handler => list_computers;
+    path pub(super) read_computer_handler => read_computer [node_id];
+    path_json pub(super) rename_computer_handler => rename_computer [node_id];
+    path_json pub(super) set_computer_status_handler => set_computer_status [node_id];
+    path pub(super) delete_computer_handler => delete_computer [node_id];
+    no_arg read_managed_worker_handler => read_managed_worker;
+    no_arg create_managed_worker_handler => create_managed_worker;
 }
 
 pub(super) async fn create_computer_handler(
@@ -109,36 +92,6 @@ pub(super) async fn create_computer_handler(
         api_success(response),
     )
         .into_response())
-}
-
-pub(super) async fn rename_computer_handler(
-    State(state): State<Arc<HttpApiState>>,
-    actor: axum::extract::Extension<RequestIdentity>,
-    Path(node_id): Path<String>,
-    Json(mut request): Json<talos_types::RenameComputerRequest>,
-) -> Result<JsonResponse<talos_types::NodeInfo>, ApiError> {
-    request.node_id = node_id;
-    let response = state
-        .gateway
-        .rename_computer(&shared_actor(&actor.0), request)
-        .await
-        .map_err(ApiError::from_talos_error)?;
-    Ok(api_success(response))
-}
-
-pub(super) async fn set_computer_status_handler(
-    State(state): State<Arc<HttpApiState>>,
-    actor: axum::extract::Extension<RequestIdentity>,
-    Path(node_id): Path<String>,
-    Json(mut request): Json<talos_types::SetComputerStatusRequest>,
-) -> Result<JsonResponse<talos_types::NodeInfo>, ApiError> {
-    request.node_id = node_id;
-    let response = state
-        .gateway
-        .set_computer_status(&shared_actor(&actor.0), request)
-        .await
-        .map_err(ApiError::from_talos_error)?;
-    Ok(api_success(response))
 }
 
 pub(super) async fn rotate_computer_credential_handler(
@@ -160,46 +113,6 @@ pub(super) async fn rotate_computer_credential_handler(
         .into_response())
 }
 
-pub(super) async fn delete_computer_handler(
-    State(state): State<Arc<HttpApiState>>,
-    actor: axum::extract::Extension<RequestIdentity>,
-    Path(node_id): Path<String>,
-) -> Result<JsonResponse<talos_types::DeleteComputerResponse>, ApiError> {
-    let response = state
-        .gateway
-        .delete_computer(
-            &shared_actor(&actor.0),
-            talos_types::DeleteComputerRequest { node_id },
-        )
-        .await
-        .map_err(ApiError::from_talos_error)?;
-    Ok(api_success(response))
-}
-
-async fn read_managed_worker_handler(
-    State(state): State<Arc<HttpApiState>>,
-    actor: axum::extract::Extension<RequestIdentity>,
-) -> Result<JsonResponse<ManagedWorkerResponse>, ApiError> {
-    let response = state
-        .gateway
-        .read_managed_worker(&shared_actor(&actor.0))
-        .await
-        .map_err(ApiError::from_talos_error)?;
-    Ok(api_success(response))
-}
-
-async fn create_managed_worker_handler(
-    State(state): State<Arc<HttpApiState>>,
-    actor: axum::extract::Extension<RequestIdentity>,
-) -> Result<JsonResponse<ManagedWorkerResponse>, ApiError> {
-    let response = state
-        .gateway
-        .create_managed_worker(&shared_actor(&actor.0))
-        .await
-        .map_err(ApiError::from_talos_error)?;
-    Ok(api_success(response))
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ManagedWorkerActionBody {
@@ -213,59 +126,30 @@ struct DeleteManagedWorkerBody {
     confirm_data_loss: bool,
 }
 
-async fn start_managed_worker_handler(
-    State(state): State<Arc<HttpApiState>>,
-    actor: axum::extract::Extension<RequestIdentity>,
-    Path(instance_id): Path<String>,
-    Json(body): Json<ManagedWorkerActionBody>,
-) -> Result<JsonResponse<ManagedWorkerResponse>, ApiError> {
-    let request = ManagedWorkerActionRequest {
-        instance_id,
-        expected_generation: body.expected_generation,
+macro_rules! managed_worker_action_handlers {
+    ($(($name:ident, $gw:ident)),+ $(,)?) => {
+        $(
+            async fn $name(
+                State(state): State<Arc<HttpApiState>>,
+                actor: axum::extract::Extension<RequestIdentity>,
+                Path(instance_id): Path<String>,
+                Json(body): Json<ManagedWorkerActionBody>,
+            ) -> Result<JsonResponse<ManagedWorkerResponse>, ApiError> {
+                let request = ManagedWorkerActionRequest {
+                    instance_id,
+                    expected_generation: body.expected_generation,
+                };
+                gateway_http_handler!(@respond state, actor, $gw, request)
+            }
+        )+
     };
-    let response = state
-        .gateway
-        .start_managed_worker(&shared_actor(&actor.0), request)
-        .await
-        .map_err(ApiError::from_talos_error)?;
-    Ok(api_success(response))
 }
 
-async fn stop_managed_worker_handler(
-    State(state): State<Arc<HttpApiState>>,
-    actor: axum::extract::Extension<RequestIdentity>,
-    Path(instance_id): Path<String>,
-    Json(body): Json<ManagedWorkerActionBody>,
-) -> Result<JsonResponse<ManagedWorkerResponse>, ApiError> {
-    let request = ManagedWorkerActionRequest {
-        instance_id,
-        expected_generation: body.expected_generation,
-    };
-    let response = state
-        .gateway
-        .stop_managed_worker(&shared_actor(&actor.0), request)
-        .await
-        .map_err(ApiError::from_talos_error)?;
-    Ok(api_success(response))
-}
-
-async fn reset_managed_worker_handler(
-    State(state): State<Arc<HttpApiState>>,
-    actor: axum::extract::Extension<RequestIdentity>,
-    Path(instance_id): Path<String>,
-    Json(body): Json<ManagedWorkerActionBody>,
-) -> Result<JsonResponse<ManagedWorkerResponse>, ApiError> {
-    let request = ManagedWorkerActionRequest {
-        instance_id,
-        expected_generation: body.expected_generation,
-    };
-    let response = state
-        .gateway
-        .reset_managed_worker(&shared_actor(&actor.0), request)
-        .await
-        .map_err(ApiError::from_talos_error)?;
-    Ok(api_success(response))
-}
+managed_worker_action_handlers!(
+    (start_managed_worker_handler, start_managed_worker),
+    (stop_managed_worker_handler, stop_managed_worker),
+    (reset_managed_worker_handler, reset_managed_worker),
+);
 
 async fn delete_managed_worker_handler(
     State(state): State<Arc<HttpApiState>>,
@@ -278,10 +162,5 @@ async fn delete_managed_worker_handler(
         expected_generation: body.expected_generation,
         confirm_data_loss: body.confirm_data_loss,
     };
-    let response = state
-        .gateway
-        .delete_managed_worker(&shared_actor(&actor.0), request)
-        .await
-        .map_err(ApiError::from_talos_error)?;
-    Ok(api_success(response))
+    gateway_http_handler!(@respond state, actor, delete_managed_worker, request)
 }

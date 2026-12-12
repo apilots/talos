@@ -1,18 +1,17 @@
-use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
+use crate::test_support::test_session_record;
+use crate::test_support::{last_projected_event, ProjectTestWorkerEvents, TestWorkerEvents};
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use super::*;
-use crate::migration::{run_migrations, test_migrations_dir};
 use crate::project::{ProjectStore, StorageProjectStore};
 use serde_json::Value;
 use talos_agent_api::{
     AgentEvent, AgentEventPayload, AgentMessage, AgentMessageRole, AgentMessageStarted,
     AgentMessageStatus, AgentStopReason, AgentTurnCompleted, AgentTurnRef, AgentTurnStarted,
 };
-use talos_storage::{Row, SqliteStorage, Storage};
+use talos_storage::{Row, Storage};
 use talos_types::talos::{SessionSourceProvider, SessionSourceType, TokenUsage};
-use talos_types::{ModelRef, ModelSelection, SessionConf, DEFAULT_SESSION_TITLE};
+use talos_types::{ModelRef, ModelSelection, SessionConf};
 
 #[path = "personal_agent_compatibility_tests.rs"]
 mod personal_agent_compatibility_tests;
@@ -24,35 +23,21 @@ fn record(
     current_directory: Option<PathBuf>,
 ) -> SessionRecord {
     SessionRecord {
-        session_kind: talos_types::SessionKind::Standard,
-        id: id.to_string(),
         agent_id: "agent-a".to_string(),
-        execution_node_id: "embedded".to_string(),
-        tree_identity: SessionTreeIdentity::Primary,
-        title: DEFAULT_SESSION_TITLE.to_string(),
         user_id: user_id.to_string(),
         source_type: SessionSourceType::Im,
         source_provider: SessionSourceProvider::Telegram,
         channel_id: Some("group-1".to_string()),
         thread_id: Some("topic-1".to_string()),
-        environment: None,
-        created_at: 1,
-        last_activity: 1,
-        message_count: 0,
-        latest_turn_seq: 0,
-        memory_processed_until_event_seq: 0,
-        usage: talos_types::SessionUsage::default(),
-        conf: SessionConf::default(),
         workspace_id: "workspace-alpha".to_string(),
         project_id,
         current_directory,
-        pinned: false,
+        ..test_session_record(id)
     }
 }
 
 async fn store() -> DatabaseSessionStore {
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    run_migrations(storage.pool(), &test_migrations_dir())
+    let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
     DatabaseSessionStore::new(storage).await.unwrap()
@@ -114,13 +99,7 @@ async fn commit_completed_turn(
             }),
         }]))
         .await
-        .map(|commit| {
-            commit
-                .events
-                .into_iter()
-                .last()
-                .expect("terminal Worker projection")
-        })
+        .map(last_projected_event)
         .expect("canonical Turn settlement should commit")
         .event_seq
 }
@@ -204,8 +183,7 @@ async fn subagent_identity_roundtrips_and_rejects_duplicate_tree_path() {
 
 #[tokio::test]
 async fn active_subagent_turn_check_uses_one_tree_query() {
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    run_migrations(storage.pool(), &test_migrations_dir())
+    let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
     let store = DatabaseSessionStore::new(storage.clone()).await.unwrap();
@@ -236,8 +214,7 @@ async fn active_subagent_turn_check_uses_one_tree_query() {
 
 #[tokio::test]
 async fn delete_session_tree_removes_runtime_rows_and_history() {
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    run_migrations(storage.pool(), &test_migrations_dir())
+    let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
     let store = DatabaseSessionStore::new(storage.clone()).await.unwrap();
@@ -315,8 +292,7 @@ async fn delete_session_tree_removes_runtime_rows_and_history() {
 
 #[tokio::test]
 async fn incompatible_typed_conf_is_rejected_on_read() {
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    run_migrations(storage.pool(), &test_migrations_dir())
+    let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
     let store = DatabaseSessionStore::new(storage.clone()).await.unwrap();
@@ -657,8 +633,7 @@ async fn memory_pending_uses_canonical_terminal_events_after_message_count_reset
 
 #[tokio::test]
 async fn test_list_projects_returns_session_count() {
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    run_migrations(storage.pool(), &test_migrations_dir())
+    let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
     let store = DatabaseSessionStore::new(storage.clone()).await.unwrap();
@@ -684,8 +659,7 @@ async fn test_list_projects_returns_session_count() {
 
 #[tokio::test]
 async fn session_patch_pinned_preserves_last_activity_and_allows_active_turn() {
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    run_migrations(storage.pool(), &test_migrations_dir())
+    let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
     let store = DatabaseSessionStore::new(storage.clone()).await.unwrap();

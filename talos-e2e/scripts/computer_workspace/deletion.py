@@ -9,21 +9,21 @@ import sys
 import urllib.error
 import urllib.request
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'multi_node'))
+from e2e_net import http_json_response
 from fixture import Cluster, ROOT, REPORT, data, free_port, require, wait_for
 from playwright.sync_api import sync_playwright, expect
 
 
 def public(cluster, path, method='GET', body=None, user='alice'):
-    request = urllib.request.Request(cluster.url + path, method=method,
-        data=None if body is None else json.dumps(body).encode(),
-        headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cluster.users[user]['access_token']})
-    try:
-        response = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=20)
-    except urllib.error.HTTPError as error:
-        response = error
-    with response:
-        return json.load(response)
+    return http_json_response(
+        cluster.url + path,
+        body=body,
+        token=cluster.users[user]['access_token'],
+        timeout=20,
+        method=method,
+    )[1]
 
 
 def run(cluster):

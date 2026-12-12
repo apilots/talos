@@ -1,9 +1,6 @@
 use talos_error::TalosResult;
 use talos_service::Actor;
-use talos_types::{
-    FsDirectoryCreateRequest, FsDirectoryCreateResponse, FsDirectoryReadRequest,
-    FsDirectoryReadResponse,
-};
+use talos_types::{FsDirectoryReadRequest, FsDirectoryReadResponse};
 
 use crate::gateway_service::ServiceGateway;
 
@@ -15,13 +12,5 @@ impl ServiceGateway {
     ) -> TalosResult<FsDirectoryReadResponse> {
         let directory = self.service.read_fs_directory(actor, request).await?;
         Ok(FsDirectoryReadResponse { directory })
-    }
-
-    pub(crate) async fn create_fs_directory(
-        &self,
-        actor: &Actor,
-        request: FsDirectoryCreateRequest,
-    ) -> TalosResult<FsDirectoryCreateResponse> {
-        self.service.create_fs_directory(actor, request).await
     }
 }

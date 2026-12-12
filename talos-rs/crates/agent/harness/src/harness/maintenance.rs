@@ -2,39 +2,68 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dashmap::mapref::entry::Entry;
-use talos_agent_api::{AgentEventPayload, AgentStopReason, AgentTurnRef, AgentTurnStarted};
+use talos_agent_api::AgentStopReason;
 use talos_error::TalosError;
 use talos_run_control::{
     ActiveRunControl, CancellationPolicy, RunControlScope, RunTaskCompletion, RunTermination,
 };
-use tokio::sync::oneshot;
 use uuid::Uuid;
 
+use super::execution::PausedExecution;
 use super::settlement::{
     cleanup_confirmed, cleanup_error, settle_completed, settle_failure, spawn_error,
 };
 use super::{ActiveOperation, Harness, SessionOperationKind, RUN_COMPLETION_TIMEOUT};
 use crate::{
-    event_sink::AgentEventPipeline, AgentAdmission, AgentAdmissionPermit, AgentContext,
-    AgentEventSink, AgentOperationControl, AgentProgressEventReceiver, AgentProvider, AgentResult,
-    AgentRunExecution, AgentRunSettlement, AgentRunSettlementReceiver, AgentSession,
-    AgentSessionContext, SessionCompactionParams,
+    AgentContext, AgentOperationControl, AgentProvider, AgentResult, AgentRunExecution,
+    AgentSession, AgentSessionContext, SessionCompactionParams,
 };
 
-struct CompactionDriver {
-    context: AgentContext,
-    identity: AgentTurnRef,
-    control: Arc<ActiveRunControl>,
-    pipeline: AgentEventPipeline,
-    sink: AgentEventSink,
-    start_rx: oneshot::Receiver<()>,
-    settlement_tx: oneshot::Sender<AgentResult<AgentRunSettlement>>,
+// Dropping an Activity request must also release its idle Session reservation.
+pub(super) struct ReplayReservation<'a, P: AgentProvider> {
+    harness: &'a Harness<P>,
+    session_id: String,
+    operation_id: String,
+}
+
+impl<P: AgentProvider> Drop for ReplayReservation<'_, P> {
+    fn drop(&mut self) {
+        self.harness
+            .finish_session_operation(&self.session_id, &self.operation_id, None);
+    }
 }
 
 impl<P> Harness<P>
 where
     P: AgentProvider,
 {
+    /// Native replay detaches the source. Exclude both in-flight Turns and
+    /// settled interactions that still own an outstanding user action.
+    pub(super) async fn reserve_native_replay(
+        &self,
+        session: &AgentSessionContext,
+    ) -> AgentResult<ReplayReservation<'_, P>> {
+        let (operation_id, _, _) = self.reserve_session_operation(&session.session_id, false)?;
+        let reservation = ReplayReservation {
+            harness: self,
+            session_id: session.session_id.clone(),
+            operation_id,
+        };
+        if self
+            .inner
+            .execution_store
+            .execution_state(session)
+            .await?
+            .is_some_and(|state| state.active_turn.is_some())
+        {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::ActiveTurnRunning,
+                "Native replay requires an idle Session.",
+            ));
+        }
+        Ok(reservation)
+    }
+
     /// Admit one user-requested compaction as a canonical Agent execution.
     pub async fn compact_session(&self, context: AgentContext) -> AgentResult<AgentRunExecution> {
         self.validate_agent_id(&context.session.agent_id)?;
@@ -63,66 +92,11 @@ where
             session_id: identity.session_id.clone(),
             operation_id: format!("compaction_{}", Uuid::new_v4().simple()),
         }));
-        self.reserve(&identity, control.clone())?;
-        let (pipeline, sink, progress) = AgentEventPipeline::fresh(identity.clone());
-        let started = match pipeline
-            .record(AgentEventPayload::TurnStarted(AgentTurnStarted {}))
-            .await
-        {
-            Ok(event) => event,
-            Err(error) => {
-                self.remove_exact(&identity);
-                return Err(error);
-            }
-        };
-        let (start_tx, start_rx) = oneshot::channel();
-        let admission_harness = self.clone();
-        let admission_pipeline = pipeline.clone();
-        let admission_control = control.clone();
-        let admission_session = context.session.clone();
-        let admission_event = started.clone();
-        let permit = AgentAdmissionPermit::new(async move {
-            admission_harness
-                .admit_execution(
-                    &admission_pipeline,
-                    &admission_control,
-                    None,
-                    &admission_session,
-                    &command,
-                    vec![admission_event],
-                )
-                .await?;
-            start_tx.send(()).map_err(|_| {
-                TalosError::new(
-                    talos_error::ErrorCode::ResourceNotFound,
-                    "admitted Agent compaction is no longer active",
-                )
-            })
-        });
-        let (settlement_tx, settlement_rx) = oneshot::channel();
-        let harness = self.clone();
-        let task = tokio::spawn(async move {
-            harness
-                .drive_compaction(CompactionDriver {
-                    context,
-                    identity,
-                    control,
-                    pipeline,
-                    sink,
-                    start_rx,
-                    settlement_tx,
-                })
-                .await;
-        });
-        drop(task);
-        Ok(AgentRunExecution {
-            admission: AgentAdmission {
-                events: vec![started],
-                permit,
-            },
-            events: AgentProgressEventReceiver::new(progress),
-            settlement: AgentRunSettlementReceiver::new(settlement_rx),
-        })
+        let (paused, execution) = self
+            .pause_execution(&context, command, control, None)
+            .await?;
+        tokio::spawn(self.clone().drive_compaction(paused, context));
+        Ok(execution)
     }
 
     /// Delete reconstructable Provider-owned state for one idle Session.
@@ -316,16 +290,15 @@ where
         Ok(())
     }
 
-    async fn drive_compaction(self, driver: CompactionDriver) {
-        let CompactionDriver {
-            context,
-            identity,
+    async fn drive_compaction(self, paused: PausedExecution, context: AgentContext) {
+        let identity = context.identity();
+        let PausedExecution {
             control,
             pipeline,
-            sink,
+            provider_sink: sink,
             start_rx,
             settlement_tx,
-        } = driver;
+        } = paused;
         tokio::select! {
             biased;
             () = control.cancellation().requested() => {
@@ -418,12 +391,12 @@ where
     ) -> AgentResult<()> {
         self.validate_agent_id(&params.agent_id)?;
         let session_id = params.session_id.clone();
-        let (operation_id, control, previous_pending) =
-            self.reserve_session_operation(&session_id, kind.clone())?;
+        let (operation_id, control, previous_pending) = self
+            .reserve_session_operation(&session_id, matches!(kind, SessionOperationKind::Close))?;
         let cached = match self.session(params, &control).await {
             Ok(session) => session,
             Err(error) => {
-                self.restore_session_operation(&session_id, &operation_id, previous_pending);
+                self.finish_session_operation(&session_id, &operation_id, previous_pending);
                 return Err(error);
             }
         };
@@ -451,24 +424,26 @@ where
                 self.keep_session_cleanup_pending(&session_id, &operation_id, cached.control);
                 return Err(cleanup_error(&session_settlement));
             }
+            self.inner.sessions.remove_if(&session_id, |_, current| {
+                Arc::ptr_eq(&current.session, &cached.session)
+            });
         }
-        if result.is_ok() {
-            if matches!(kind, SessionOperationKind::Close) {
-                self.inner.sessions.remove_if(&session_id, |_, current| {
-                    Arc::ptr_eq(&current.session, &cached.session)
-                });
-            }
-            self.remove_session_operation(&session_id, &operation_id);
-        } else {
-            self.restore_session_operation(&session_id, &operation_id, previous_pending);
-        }
+        self.finish_session_operation(
+            &session_id,
+            &operation_id,
+            if result.is_ok() {
+                None
+            } else {
+                previous_pending
+            },
+        );
         result
     }
 
     pub(super) fn reserve_session_operation(
         &self,
         session_id: &str,
-        kind: SessionOperationKind,
+        closing: bool,
     ) -> AgentResult<(String, Arc<ActiveRunControl>, Option<ActiveOperation>)> {
         if !self
             .inner
@@ -485,16 +460,17 @@ where
             session_id: session_id.to_string(),
             operation_id: operation_id.clone(),
         }));
-        let reservation = match self.inner.active.entry(session_id.to_string()) {
+        let reservation = ActiveOperation::Maintenance {
+            operation_id: operation_id.clone(),
+            control: control.clone(),
+        };
+        let previous = match self.inner.active.entry(session_id.to_string()) {
             Entry::Vacant(entry) => {
-                entry.insert(ActiveOperation::Maintenance {
-                    operation_id: operation_id.clone(),
-                    control: control.clone(),
-                });
-                (operation_id, control, None)
+                entry.insert(reservation);
+                None
             }
             Entry::Occupied(mut entry)
-                if matches!(kind, SessionOperationKind::Close)
+                if closing
                     && self.inner.sessions.contains_key(session_id)
                     && matches!(
                         entry.get(),
@@ -502,12 +478,7 @@ where
                             | ActiveOperation::MaintenanceCleanupPending { .. }
                     ) =>
             {
-                let previous = entry.get().clone();
-                entry.insert(ActiveOperation::Maintenance {
-                    operation_id: operation_id.clone(),
-                    control: control.clone(),
-                });
-                (operation_id, control, Some(previous))
+                Some(entry.insert(reservation))
             }
             Entry::Occupied(_) => {
                 return Err(TalosError::new(
@@ -521,28 +492,13 @@ where
             .accepting
             .load(std::sync::atomic::Ordering::Acquire)
         {
-            self.restore_session_operation(session_id, &reservation.0, reservation.2.clone());
+            self.finish_session_operation(session_id, &operation_id, previous);
             return Err(TalosError::new(
                 talos_error::ErrorCode::InternalError,
                 "Agent Harness is shutting down",
             ));
         }
-        Ok(reservation)
-    }
-
-    pub(super) fn remove_session_operation(&self, session_id: &str, operation_id: &str) {
-        if self.inner.active.get(session_id).is_some_and(|active| {
-            matches!(
-                active.value(),
-                ActiveOperation::Maintenance {
-                    operation_id: active_id,
-                    ..
-                } if active_id == operation_id
-            )
-        }) {
-            self.inner.active.remove(session_id);
-            self.inner.active_changed.notify_waiters();
-        }
+        Ok((operation_id, control, previous))
     }
 
     pub(super) fn keep_session_cleanup_pending(
@@ -551,42 +507,35 @@ where
         operation_id: &str,
         control: Arc<ActiveRunControl>,
     ) {
-        if let Entry::Occupied(mut entry) = self.inner.active.entry(session_id.to_string()) {
-            if matches!(
-                entry.get(),
-                ActiveOperation::Maintenance {
-                    operation_id: active_id,
-                    ..
-                } if active_id == operation_id
-            ) {
-                entry.insert(ActiveOperation::MaintenanceCleanupPending { control });
-                self.inner.active_changed.notify_waiters();
-            }
-        }
+        self.finish_session_operation(
+            session_id,
+            operation_id,
+            Some(ActiveOperation::MaintenanceCleanupPending { control }),
+        );
     }
 
-    fn restore_session_operation(
+    /// Remove or replace only the operation that owns the current Session slot.
+    pub(super) fn finish_session_operation(
         &self,
         session_id: &str,
         operation_id: &str,
-        previous_pending: Option<ActiveOperation>,
+        replacement: Option<ActiveOperation>,
     ) {
-        if let Entry::Occupied(mut entry) = self.inner.active.entry(session_id.to_string()) {
-            if matches!(
-                entry.get(),
-                ActiveOperation::Maintenance {
-                    operation_id: active_id,
-                    ..
-                } if active_id == operation_id
-            ) {
-                if let Some(previous_pending) = previous_pending {
-                    entry.insert(previous_pending);
-                } else {
-                    entry.remove();
-                }
-                self.inner.active_changed.notify_waiters();
-            }
+        let Entry::Occupied(mut entry) = self.inner.active.entry(session_id.to_string()) else {
+            return;
+        };
+        if !matches!(
+            entry.get(),
+            ActiveOperation::Maintenance { operation_id: current, .. } if current == operation_id
+        ) {
+            return;
         }
+        if let Some(next) = replacement {
+            entry.insert(next);
+        } else {
+            entry.remove();
+        }
+        self.inner.active_changed.notify_waiters();
     }
 }
 

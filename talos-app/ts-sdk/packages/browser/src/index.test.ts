@@ -54,7 +54,7 @@ describe("Browser files client", () => {
 
   it("uses XHR only when upload progress is requested", async () => {
     const onProgress = vi.fn();
-    const xhr = installSuccessfulXhr();
+    const xhr = installPendingXhr(true);
     const client = createBrowserTalosClient({
       baseUrl: "http://localhost:8080",
       getToken: () => "token-1",
@@ -221,86 +221,49 @@ describe("Browser timeline client", () => {
   });
 });
 
-interface FakeXhr {
-  abort: ReturnType<typeof vi.fn>;
-  body: Document | XMLHttpRequestBodyInit | null;
-  emitProgress: (loaded: number, total: number) => void;
-  finish: () => void;
-  finishWith: (status: number, responseText: string) => void;
-  open: ReturnType<typeof vi.fn>;
-  setRequestHeader: ReturnType<typeof vi.fn>;
-}
-
-function installSuccessfulXhr() {
-  return installPendingXhr(true);
-}
-
-function installPendingXhr(autoFinish = false): FakeXhr {
-  const instance: {
-    current?: {
-      onabort: (() => void) | null;
-      onerror: (() => void) | null;
-      onload: (() => void) | null;
-      upload: { onprogress: ((event: ProgressEvent) => void) | null };
-    };
-  } = {};
-  const getInstance = () => {
-    if (!instance.current) {
-      throw new Error("Fake XMLHttpRequest has not been constructed");
-    }
-    return instance.current;
-  };
-  const xhr: FakeXhr = {
-    abort: vi.fn(() => getInstance().onabort?.()),
-    body: null,
-    emitProgress: (loaded, total) =>
-      getInstance().upload.onprogress?.({
-        lengthComputable: true,
-        loaded,
-        total,
-      } as ProgressEvent),
-    finish: () => {
-      xhr.finishWith(200, JSON.stringify({ status: "success", data: { file: {} } }));
-    },
-    finishWith: (status, responseText) => {
-      Object.assign(getInstance(), {
-        status,
-        responseText,
-        statusText: status === 200 ? "OK" : "No Content",
-      });
-      getInstance().onload?.();
-    },
-    open: vi.fn(),
-    setRequestHeader: vi.fn(),
-  };
-  class FakeXmlHttpRequest {
+function installPendingXhr(autoFinish = false) {
+  const open = vi.fn();
+  const setRequestHeader = vi.fn();
+  const abort = vi.fn(function (this: UploadRequest) { this.onabort?.(); });
+  const requests: UploadRequest[] = [];
+  class UploadRequest {
     onabort: (() => void) | null = null;
-    onerror: (() => void) | null = null;
     onload: (() => void) | null = null;
-    responseText = "";
-    status = 0;
-    statusText = "";
     upload = { onprogress: null as ((event: ProgressEvent) => void) | null };
-    abort = xhr.abort;
-    open = xhr.open;
-    setRequestHeader = xhr.setRequestHeader;
+    body: Document | XMLHttpRequestBodyInit | null = null;
+    open = open;
+    setRequestHeader = setRequestHeader;
+    abort = abort;
 
-    constructor() {
-      instance.current = this;
-    }
+    constructor() { requests.push(this); }
 
     send(body: Document | XMLHttpRequestBodyInit | null) {
-      xhr.body = body;
-      if (autoFinish) {
-        queueMicrotask(() => {
-          xhr.emitProgress(2, 4);
-          xhr.finish();
-        });
-      }
+      this.body = body;
+      if (autoFinish) queueMicrotask(() => {
+        this.emitProgress(2, 4);
+        this.finishWith(200, success);
+      });
+    }
+
+    emitProgress(loaded: number, total: number) {
+      this.upload.onprogress?.({ lengthComputable: true, loaded, total } as ProgressEvent);
+    }
+
+    finishWith(status: number, responseText: string) {
+      Object.assign(this, { status, responseText, statusText: status === 200 ? "OK" : "No Content" });
+      this.onload?.();
     }
   }
-  vi.stubGlobal("XMLHttpRequest", FakeXmlHttpRequest);
-  return xhr;
+  const success = JSON.stringify({ status: "success", data: { file: {} } });
+  vi.stubGlobal("XMLHttpRequest", UploadRequest);
+  const current = () => requests.at(-1)!;
+  return {
+    open, setRequestHeader, abort,
+    get body() { return current()?.body ?? null; },
+    emitProgress: (loaded: number, total: number) => current().emitProgress(loaded, total),
+    finish: () => current().finishWith(200, success),
+    finishWith: (status: number, text: string) => current().finishWith(status, text),
+  };
 }
 
  it("connects desktop media through the SDK and sends current credentials only in the first frame",()=>{

@@ -8,6 +8,7 @@ use talos_agent_api::{
     SessionHistoryTurn,
 };
 use talos_error::{ErrorCode, TalosError, TalosResult};
+use talos_store::session::AgentEventRecord;
 use talos_types::SessionHistorySort;
 
 const MAX_HISTORY_READ_ATTEMPTS: usize = 3;
@@ -215,25 +216,14 @@ impl SessionHistoryService {
             .filter(|event| event.event.identity().session_id == session_id)
             .ok_or_else(invalid_history_cursor)?;
         if terminal_required
-            && !matches!(
-                event.event.agent_event().map(|event| &event.payload),
-                Some(AgentEventPayload::TurnCompleted(_) | AgentEventPayload::TurnFailed(_))
-            )
+            && !event
+                .event
+                .agent_event()
+                .is_some_and(|agent| agent.payload.is_terminal())
         {
             return Err(invalid_history_cursor());
         }
         Ok(())
-    }
-
-    async fn reduce_terminal(
-        &self,
-        terminal: talos_agent_api::TimelineEvent,
-    ) -> TalosResult<SessionHistoryTurn> {
-        let checkpoint = self
-            .event_service
-            .turn_checkpoint(terminal.event.identity(), terminal.event_seq)
-            .await?;
-        self.reduce_checkpoint(&terminal, checkpoint)
     }
 
     /// Enrich only returned Turns, never the pagination lookahead, at one shared high water.
@@ -278,27 +268,24 @@ impl SessionHistoryService {
         Ok(())
     }
 
-    fn reduce_checkpoint(
-        &self,
-        terminal: &talos_agent_api::TimelineEvent,
-        checkpoint: agent_protocol::AgentRunCheckpoint,
-    ) -> TalosResult<SessionHistoryTurn> {
-        let event = terminal
-            .event
-            .agent_event()
-            .ok_or_else(|| TalosError::internal("History completion must be an Agent event."))?;
-        let result = match &event.payload {
+    async fn reduce_terminal(&self, terminal: AgentEventRecord) -> TalosResult<SessionHistoryTurn> {
+        let event = terminal.event;
+        let checkpoint = self
+            .event_service
+            .turn_checkpoint(&event.identity, terminal.event_seq)
+            .await?;
+        let result = match event.payload {
             AgentEventPayload::TurnCompleted(completion) => {
                 AgentRunResult::Completed(AgentRunOutput {
                     messages: checkpoint.messages,
                     metrics: checkpoint.metrics,
-                    completion: completion.clone(),
+                    completion,
                 })
             }
             AgentEventPayload::TurnFailed(failure) => AgentRunResult::Failed(AgentRunFailure {
                 messages: checkpoint.messages,
                 metrics: checkpoint.metrics,
-                failure: failure.clone(),
+                failure,
             }),
             _ => {
                 return Err(TalosError::internal(
@@ -308,7 +295,7 @@ impl SessionHistoryService {
         };
         Ok(SessionHistoryTurn {
             automation_input: None,
-            identity: terminal.event.identity().clone(),
+            identity: event.identity,
             result,
             preceding_notices: Vec::new(),
             notices: Vec::new(),

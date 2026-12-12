@@ -12,3 +12,5 @@ export function milliseconds(
 }
 export const number = (value: number | null | undefined, locale: string) =>
   value == null ? "—" : new Intl.NumberFormat(locale).format(value);
+export const timestamp = (value: number | null | undefined, locale: string) =>
+  value == null ? "—" : new Date(value).toLocaleString(locale);

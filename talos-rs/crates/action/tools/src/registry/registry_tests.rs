@@ -87,6 +87,39 @@ fn local_tool_context(
         .with_sandbox_environment(environment)
 }
 
+fn allow_list_core_registry(allow: &[&str]) -> ToolRegistry {
+    let registry = ToolRegistry::new_with_policy(ToolPolicy::allow_list(allow.to_vec()));
+    register_core_local_tools(&registry);
+    registry
+}
+
+fn expect_sandbox_approval(
+    outcome: ToolDispatchOutcome,
+) -> (talos_types::SandboxApprovalParams, String) {
+    let ToolDispatchOutcome::Pending {
+        pending:
+            ToolPending::SandboxApproval {
+                params,
+                request_fingerprint,
+            },
+        ..
+    } = outcome
+    else {
+        panic!("expected SandboxApproval pending outcome, got {outcome:?}");
+    };
+    (params, request_fingerprint)
+}
+
+fn reply_sandbox_approval(
+    context: &ToolContext,
+    call_id: &str,
+    fingerprint: String,
+    decision: SandboxApprovalDecision,
+) {
+    context.set_sandbox_approval_fingerprint(call_id, fingerprint);
+    context.set_user_action_response(call_id, UserActionResponse::SandboxApproval(decision));
+}
+
 #[async_trait]
 impl Tool for LargeErrorTool {
     fn name(&self) -> &str {
@@ -210,27 +243,107 @@ async fn test_registry_tool_not_found() {
 }
 
 #[tokio::test]
-async fn test_registry_policy_enforcement() {
-    let policy = ToolPolicy::allow_list(vec!["read"]);
-    let registry = ToolRegistry::new_with_policy(policy);
+async fn test_registry_allow_list_and_validation_failures() {
+    enum RegisteredTools {
+        Echo,
+        Validation,
+        Permission,
+        Core,
+    }
 
-    let echo_tool = Arc::new(EchoTestTool);
-    registry.register(echo_tool);
+    struct FailureCase {
+        name: &'static str,
+        allow: &'static [&'static str],
+        tools: RegisteredTools,
+        tool_name: &'static str,
+        args: serde_json::Value,
+        expected_kind: TalosToolErrorKind,
+        expected_gate: &'static str,
+        expected_fragment: &'static str,
+    }
+    let cases = [
+        FailureCase {
+            name: "policy_enforcement",
+            allow: &["read"],
+            tools: RegisteredTools::Echo,
+            tool_name: "echo_test",
+            args: serde_json::json!("hello"),
+            expected_kind: TalosToolErrorKind::PermissionRejection,
+            expected_gate: GATE_SOURCE_ALLOW_LIST,
+            expected_fragment: "authorization denied",
+        },
+        FailureCase {
+            name: "validation_gate",
+            allow: &["validation_gate"],
+            tools: RegisteredTools::Validation,
+            tool_name: "validation_gate",
+            args: serde_json::json!({"path": "demo.txt"}),
+            expected_kind: TalosToolErrorKind::ValidationFailure,
+            expected_gate: GATE_SOURCE_TOOL_SEMANTIC,
+            expected_fragment: "validation gate rejected input",
+        },
+        FailureCase {
+            name: "permission_gate",
+            allow: &["permission_gate"],
+            tools: RegisteredTools::Permission,
+            tool_name: "permission_gate",
+            args: serde_json::json!({"path": "demo.txt"}),
+            expected_kind: TalosToolErrorKind::PermissionRejection,
+            expected_gate: GATE_SOURCE_TOOL_SEMANTIC,
+            expected_fragment: "authorization denied",
+        },
+        FailureCase {
+            name: "read_validation",
+            allow: &["Read"],
+            tools: RegisteredTools::Core,
+            tool_name: "Read",
+            args: serde_json::json!({}),
+            expected_kind: TalosToolErrorKind::ValidationFailure,
+            expected_gate: GATE_SOURCE_TOOL_SEMANTIC,
+            expected_fragment: "path is required",
+        },
+        FailureCase {
+            name: "edit_validation",
+            allow: &["Edit"],
+            tools: RegisteredTools::Core,
+            tool_name: "Edit",
+            args: serde_json::json!({"path": "demo.txt"}),
+            expected_kind: TalosToolErrorKind::ValidationFailure,
+            expected_gate: GATE_SOURCE_TOOL_SEMANTIC,
+            expected_fragment: "find/old_string is required",
+        },
+    ];
 
-    let input = serde_json::json!("hello");
-    let invocation = registry
-        .build_function_invocation("call-policy", "echo_test", input)
-        .unwrap();
-    let result = registry
-        .execute_invocation_with_context(invocation, ToolContext::default())
-        .await;
-
-    assert_tool_failure(
-        result.unwrap_err(),
-        TalosToolErrorKind::PermissionRejection,
-        GATE_SOURCE_ALLOW_LIST,
-        "authorization denied",
-    );
+    for case in cases {
+        let executes = Arc::new(AtomicUsize::new(0));
+        let registry = ToolRegistry::new_with_policy(ToolPolicy::allow_list(case.allow.to_vec()));
+        match case.tools {
+            RegisteredTools::Echo => registry.register(Arc::new(EchoTestTool)),
+            RegisteredTools::Validation => registry.register(Arc::new(ValidationGateTool {
+                executes: executes.clone(),
+            })),
+            RegisteredTools::Permission => registry.register(Arc::new(PermissionGateTool {
+                executes: executes.clone(),
+            })),
+            RegisteredTools::Core => register_core_local_tools(&registry),
+        }
+        let invocation = registry
+            .build_function_invocation(format!("call-{}", case.name), case.tool_name, case.args)
+            .unwrap_or_else(|e| panic!("case = {}: failed to build invocation: {e}", case.name));
+        let Err(err) = registry
+            .execute_invocation_with_context(invocation, ToolContext::default())
+            .await
+        else {
+            panic!("case = {}: expected failure", case.name);
+        };
+        assert_tool_failure(
+            err,
+            case.expected_kind,
+            case.expected_gate,
+            case.expected_fragment,
+        );
+        assert_eq!(executes.load(Ordering::SeqCst), 0, "case = {}", case.name);
+    }
 }
 
 #[tokio::test]
@@ -334,120 +447,6 @@ async fn test_registry_execute_invocation_with_context() {
 }
 
 #[tokio::test]
-async fn test_registry_pre_execute_validation_gate_runs_before_execute() {
-    let executes = Arc::new(AtomicUsize::new(0));
-    let tool = Arc::new(ValidationGateTool {
-        executes: executes.clone(),
-    });
-    let policy = ToolPolicy::allow_list(vec!["validation_gate"]);
-    let registry = ToolRegistry::new_with_policy(policy);
-    registry.register(tool);
-
-    let invocation = registry
-        .build_function_invocation(
-            "call-validation-gate",
-            "validation_gate",
-            serde_json::json!({"path": "demo.txt"}),
-        )
-        .unwrap();
-
-    let error = registry
-        .execute_invocation_with_context(invocation, ToolContext::default())
-        .await
-        .unwrap_err();
-
-    assert_tool_failure(
-        error,
-        TalosToolErrorKind::ValidationFailure,
-        GATE_SOURCE_TOOL_SEMANTIC,
-        "validation gate rejected input",
-    );
-    assert_eq!(executes.load(Ordering::SeqCst), 0);
-}
-
-#[tokio::test]
-async fn test_registry_pre_execute_permission_gate_runs_after_allow_list() {
-    let executes = Arc::new(AtomicUsize::new(0));
-    let tool = Arc::new(PermissionGateTool {
-        executes: executes.clone(),
-    });
-    let policy = ToolPolicy::allow_list(vec!["permission_gate"]);
-    let registry = ToolRegistry::new_with_policy(policy);
-    registry.register(tool);
-
-    let invocation = registry
-        .build_function_invocation(
-            "call-permission-gate",
-            "permission_gate",
-            serde_json::json!({"path": "demo.txt"}),
-        )
-        .unwrap();
-
-    let error = registry
-        .execute_invocation_with_context(invocation, ToolContext::default())
-        .await
-        .unwrap_err();
-
-    assert_tool_failure(
-        error,
-        TalosToolErrorKind::PermissionRejection,
-        GATE_SOURCE_TOOL_SEMANTIC,
-        "authorization denied",
-    );
-    assert_eq!(executes.load(Ordering::SeqCst), 0);
-}
-
-#[tokio::test]
-async fn test_read_tool_validation_returns_structured_failure() {
-    let policy = ToolPolicy::allow_list(vec!["Read"]);
-    let registry = ToolRegistry::new_with_policy(policy);
-    register_core_local_tools(&registry);
-
-    let invocation = registry
-        .build_function_invocation("call-read-validation", "Read", serde_json::json!({}))
-        .unwrap();
-
-    let error = registry
-        .execute_invocation_with_context(invocation, ToolContext::default())
-        .await
-        .unwrap_err();
-
-    assert_tool_failure(
-        error,
-        TalosToolErrorKind::ValidationFailure,
-        GATE_SOURCE_TOOL_SEMANTIC,
-        "path is required",
-    );
-}
-
-#[tokio::test]
-async fn test_edit_tool_validation_returns_structured_failure() {
-    let policy = ToolPolicy::allow_list(vec!["Edit"]);
-    let registry = ToolRegistry::new_with_policy(policy);
-    register_core_local_tools(&registry);
-
-    let invocation = registry
-        .build_function_invocation(
-            "call-edit-validation",
-            "Edit",
-            serde_json::json!({"path": "demo.txt"}),
-        )
-        .unwrap();
-
-    let error = registry
-        .execute_invocation_with_context(invocation, ToolContext::default())
-        .await
-        .unwrap_err();
-
-    assert_tool_failure(
-        error,
-        TalosToolErrorKind::ValidationFailure,
-        GATE_SOURCE_TOOL_SEMANTIC,
-        "find/old_string is required",
-    );
-}
-
-#[tokio::test]
 async fn sandbox_approval_allow_once_replays_the_same_bash_invocation_once() {
     let workspace = tempfile::tempdir().expect("temp dir should create");
     let workspace_path = std::fs::canonicalize(workspace.path()).expect("workspace should resolve");
@@ -547,8 +546,7 @@ async fn sandbox_approval_allow_once_replays_the_same_bash_invocation_once() {
 async fn sandbox_approval_rejects_a_changed_scope_without_side_effect() {
     let workspace = tempfile::tempdir().expect("temp dir should create");
     let marker = workspace.path().join("must-not-exist");
-    let registry = ToolRegistry::new_with_policy(ToolPolicy::allow_list(vec!["Bash"]));
-    register_core_local_tools(&registry);
+    let registry = allow_list_core_registry(&["Bash"]);
     let invocation = registry
         .build_function_invocation(
             "call-bash-scope",
@@ -565,10 +563,11 @@ async fn sandbox_approval_rejects_a_changed_scope_without_side_effect() {
         workspace_write_kernel_config(),
         workspace.path(),
     );
-    context.set_sandbox_approval_fingerprint("call-bash-scope", "sar_wrong_scope");
-    context.set_user_action_response(
+    reply_sandbox_approval(
+        &context,
         "call-bash-scope",
-        UserActionResponse::SandboxApproval(SandboxApprovalDecision::AllowOnce),
+        "sar_wrong_scope".to_string(),
+        SandboxApprovalDecision::AllowOnce,
     );
 
     let error = registry
@@ -589,8 +588,7 @@ async fn sandbox_approval_rejects_a_changed_scope_without_side_effect() {
 async fn sandbox_approval_deny_returns_a_tool_failure_without_execution() {
     let workspace = tempfile::tempdir().expect("temp dir should create");
     let marker = workspace.path().join("must-not-exist");
-    let registry = ToolRegistry::new_with_policy(ToolPolicy::allow_list(vec!["Bash"]));
-    register_core_local_tools(&registry);
+    let registry = allow_list_core_registry(&["Bash"]);
     let invocation = registry
         .build_function_invocation(
             "call-bash-deny",
@@ -629,8 +627,7 @@ async fn sandbox_approval_deny_returns_a_tool_failure_without_execution() {
 #[tokio::test]
 async fn test_registry_binds_full_access_permit_for_bash() {
     let workspace = tempfile::tempdir().expect("temp dir should create");
-    let registry = ToolRegistry::new_with_policy(ToolPolicy::allow_list(vec!["Bash"]));
-    register_core_local_tools(&registry);
+    let registry = allow_list_core_registry(&["Bash"]);
     let invocation = registry
         .build_function_invocation(
             "call-bash-sandbox-permit",
@@ -754,8 +751,7 @@ async fn missing_worker_rg_reports_an_actionable_dependency_error() {
 async fn test_registry_binds_workspace_write_permit_for_file_tool() {
     let workspace = tempfile::tempdir().expect("temp dir should create");
     let target = workspace.path().join("nested/output.txt");
-    let registry = ToolRegistry::new_with_policy(ToolPolicy::allow_list(vec!["Write"]));
-    register_core_local_tools(&registry);
+    let registry = allow_list_core_registry(&["Write"]);
     let invocation = registry
         .build_function_invocation(
             "call-write-sandbox-permit",
@@ -786,8 +782,7 @@ async fn test_registry_approves_file_write_outside_workspace_before_side_effect(
     let workspace = parent.path().join("workspace");
     std::fs::create_dir(&workspace).expect("workspace should create");
     let marker = parent.path().join("must-not-exist");
-    let registry = ToolRegistry::new_with_policy(ToolPolicy::allow_list(vec!["Write"]));
-    register_core_local_tools(&registry);
+    let registry = allow_list_core_registry(&["Write"]);
     let invocation = registry
         .build_function_invocation(
             "call-write-outside-workspace",
@@ -806,17 +801,7 @@ async fn test_registry_approves_file_write_outside_workspace_before_side_effect(
         .execute_invocation_with_context(invocation.clone(), context.clone())
         .await
         .expect("outside write should request approval");
-    let ToolDispatchOutcome::Pending {
-        pending:
-            ToolPending::SandboxApproval {
-                params,
-                request_fingerprint,
-            },
-        ..
-    } = pending
-    else {
-        panic!("outside write should request sandbox approval");
-    };
+    let (params, request_fingerprint) = expect_sandbox_approval(pending);
     assert_eq!(
         params.presentation,
         SandboxApprovalPresentation::FileSystem {
@@ -829,13 +814,11 @@ async fn test_registry_approves_file_write_outside_workspace_before_side_effect(
     );
     assert!(!marker.exists());
 
-    context.set_sandbox_approval_fingerprint(
+    reply_sandbox_approval(
+        &context,
         "call-write-outside-workspace",
         request_fingerprint.clone(),
-    );
-    context.set_user_action_response(
-        "call-write-outside-workspace",
-        UserActionResponse::SandboxApproval(SandboxApprovalDecision::Cancel),
+        SandboxApprovalDecision::Cancel,
     );
     let cancelled = registry
         .execute_invocation_with_context(invocation.clone(), context.clone())
@@ -847,13 +830,11 @@ async fn test_registry_approves_file_write_outside_workspace_before_side_effect(
         .contains("approval was cancelled"));
     assert!(!marker.exists());
 
-    context.set_sandbox_approval_fingerprint(
+    reply_sandbox_approval(
+        &context,
         "call-write-outside-workspace",
         request_fingerprint.clone(),
-    );
-    context.set_user_action_response(
-        "call-write-outside-workspace",
-        UserActionResponse::SandboxApproval(SandboxApprovalDecision::Deny),
+        SandboxApprovalDecision::Deny,
     );
     let denied = registry
         .execute_invocation_with_context(invocation.clone(), context.clone())
@@ -862,10 +843,11 @@ async fn test_registry_approves_file_write_outside_workspace_before_side_effect(
     assert!(matches!(denied, ToolDispatchOutcome::Executed { .. }));
     assert!(!marker.exists());
 
-    context.set_sandbox_approval_fingerprint("call-write-outside-workspace", request_fingerprint);
-    context.set_user_action_response(
+    reply_sandbox_approval(
+        &context,
         "call-write-outside-workspace",
-        UserActionResponse::SandboxApproval(SandboxApprovalDecision::AllowOnce),
+        request_fingerprint,
+        SandboxApprovalDecision::AllowOnce,
     );
     registry
         .execute_invocation_with_context(invocation, context)
@@ -884,8 +866,7 @@ async fn test_registry_requests_scoped_approval_for_file_read_outside_workspace(
     std::fs::create_dir(&workspace).expect("workspace should create");
     let outside = parent.path().join("outside.txt");
     std::fs::write(&outside, "outside").expect("fixture should write");
-    let registry = ToolRegistry::new_with_policy(ToolPolicy::allow_list(vec!["Read"]));
-    register_core_local_tools(&registry);
+    let registry = allow_list_core_registry(&["Read"]);
     let invocation = registry
         .build_function_invocation(
             "call-read-outside-workspace",
@@ -904,17 +885,7 @@ async fn test_registry_requests_scoped_approval_for_file_read_outside_workspace(
         .execute_invocation_with_context(invocation.clone(), context.clone())
         .await
         .expect("outside read should request approval");
-    let ToolDispatchOutcome::Pending {
-        pending:
-            ToolPending::SandboxApproval {
-                params,
-                request_fingerprint,
-            },
-        ..
-    } = outcome
-    else {
-        panic!("outside read should request sandbox approval");
-    };
+    let (params, request_fingerprint) = expect_sandbox_approval(outcome);
     assert_eq!(
         params.presentation,
         SandboxApprovalPresentation::FileSystem {
@@ -926,10 +897,11 @@ async fn test_registry_requests_scoped_approval_for_file_read_outside_workspace(
         }
     );
 
-    context.set_sandbox_approval_fingerprint("call-read-outside-workspace", request_fingerprint);
-    context.set_user_action_response(
+    reply_sandbox_approval(
+        &context,
         "call-read-outside-workspace",
-        UserActionResponse::SandboxApproval(SandboxApprovalDecision::AllowOnce),
+        request_fingerprint,
+        SandboxApprovalDecision::AllowOnce,
     );
     let approved = registry
         .execute_invocation_with_context(invocation, context)
@@ -1109,110 +1081,84 @@ fn test_request_time_selection_activates_memory_tools_only_for_memory_requests()
 }
 
 #[tokio::test]
-async fn test_external_dynamic_tools_require_tool_search_activation() {
+async fn test_deferred_tools_require_tool_search_activation() {
     use crate::spec::{
         default_governance_for_source, RegisteredToolSpec, ToolParallelism, ToolPayloadKind,
         ToolSource,
     };
     use talos_llm_provider::ToolDefinition;
 
-    let registry = ToolRegistry::new();
-    registry.register(Arc::new(ToolSearchTool));
-    registry.register_external_dynamic_tool(RegisteredToolSpec::new(
-        ToolDefinition::new("deferred_greet", "Greet the user", None),
-        ToolSource::Dynamic,
-        ToolPayloadKind::Function,
-        ToolParallelism::ParallelSafe,
-        false,
-        default_governance_for_source(ToolSource::Dynamic),
-    ));
-
-    let session_id = "session-selection";
-    let request = ToolSelectionRequest::default().with_session_id(session_id);
-    let names = registry
-        .get_tool_definitions_for_request(&request)
-        .into_iter()
-        .map(|definition| definition.name)
-        .collect::<Vec<_>>();
-
-    assert!(names.contains(&"ToolSearch".to_string()));
-    assert!(!names.contains(&"deferred_greet".to_string()));
-
-    let context = registry.build_context(session_id, "user-1", None);
-    let invocation = registry
-        .build_function_invocation(
-            "call-search",
-            "ToolSearch",
-            json!({ "query": "deferred_greet" }),
-        )
-        .expect("tool search invocation should build");
-    registry
-        .execute_invocation_with_context(invocation, context)
-        .await
-        .expect("tool search should activate the dynamic tool");
-
-    let activated_names = registry
-        .get_tool_definitions_for_request(&request)
-        .into_iter()
-        .map(|definition| definition.name)
-        .collect::<Vec<_>>();
-    assert!(activated_names.contains(&"deferred_greet".to_string()));
-}
-
-#[tokio::test]
-async fn test_mcp_tools_require_tool_search_activation() {
-    use crate::spec::{
-        default_governance_for_source, RegisteredToolSpec, ToolParallelism, ToolPayloadKind,
-        ToolSource,
-    };
-    use talos_llm_provider::ToolDefinition;
-
-    let registry = ToolRegistry::new();
-    registry.register(Arc::new(ToolSearchTool));
-    let tool_name = "mcp__playwright__browser_navigate";
-    let spec = RegisteredToolSpec::new(
-        ToolDefinition::new(
-            tool_name,
-            "Navigate a browser through Playwright MCP",
-            Some(json!({ "type": "object" })),
+    for (name, session_id, tool_name, is_mcp, query) in [
+        (
+            "dynamic",
+            "session-selection",
+            "deferred_greet",
+            false,
+            "deferred_greet",
         ),
-        ToolSource::Mcp,
-        ToolPayloadKind::Mcp,
-        ToolParallelism::ParallelSafe,
-        false,
-        default_governance_for_source(ToolSource::Mcp),
-    );
-    registry.register_handler(tool_name, spec, Arc::new(FakeMcpHandler));
+        (
+            "mcp",
+            "session-mcp-selection",
+            "mcp__playwright__browser_navigate",
+            true,
+            "playwright",
+        ),
+    ] {
+        let registry = ToolRegistry::new();
+        registry.register(Arc::new(ToolSearchTool));
+        if is_mcp {
+            let spec = RegisteredToolSpec::new(
+                ToolDefinition::new(
+                    tool_name,
+                    "Navigate a browser through Playwright MCP",
+                    Some(json!({ "type": "object" })),
+                ),
+                ToolSource::Mcp,
+                ToolPayloadKind::Mcp,
+                ToolParallelism::ParallelSafe,
+                false,
+                default_governance_for_source(ToolSource::Mcp),
+            );
+            registry.register_handler(tool_name, spec, Arc::new(FakeMcpHandler));
+        } else {
+            registry.register_external_dynamic_tool(RegisteredToolSpec::new(
+                ToolDefinition::new(tool_name, "Greet the user", None),
+                ToolSource::Dynamic,
+                ToolPayloadKind::Function,
+                ToolParallelism::ParallelSafe,
+                false,
+                default_governance_for_source(ToolSource::Dynamic),
+            ));
+        }
 
-    let session_id = "session-mcp-selection";
-    let request = ToolSelectionRequest::default().with_session_id(session_id);
-    let names = registry
-        .get_tool_definitions_for_request(&request)
-        .into_iter()
-        .map(|definition| definition.name)
-        .collect::<Vec<_>>();
-    assert!(names.contains(&"ToolSearch".to_string()));
-    assert!(!names.contains(&tool_name.to_string()));
+        let request = ToolSelectionRequest::default().with_session_id(session_id);
+        let names = registry
+            .get_tool_definitions_for_request(&request)
+            .into_iter()
+            .map(|definition| definition.name)
+            .collect::<Vec<_>>();
+        assert!(names.contains(&"ToolSearch".to_string()), "case = {name}");
+        assert!(!names.contains(&tool_name.to_string()), "case = {name}");
 
-    let context = registry.build_context(session_id, "user-1", None);
-    let invocation = registry
-        .build_function_invocation(
-            "call-search",
-            "ToolSearch",
-            json!({ "query": "playwright" }),
-        )
-        .expect("tool search invocation should build");
-    registry
-        .execute_invocation_with_context(invocation, context)
-        .await
-        .expect("tool search should activate the MCP tool");
+        let context = registry.build_context(session_id, "user-1", None);
+        let invocation = registry
+            .build_function_invocation("call-search", "ToolSearch", json!({ "query": query }))
+            .unwrap_or_else(|e| panic!("case = {name}: tool search invocation failed: {e:?}"));
+        registry
+            .execute_invocation_with_context(invocation, context)
+            .await
+            .unwrap_or_else(|e| panic!("case = {name}: tool search activation failed: {e:?}"));
 
-    let activated_names = registry
-        .get_tool_definitions_for_request(&request)
-        .into_iter()
-        .map(|definition| definition.name)
-        .collect::<Vec<_>>();
-    assert!(activated_names.contains(&tool_name.to_string()));
+        let activated_names = registry
+            .get_tool_definitions_for_request(&request)
+            .into_iter()
+            .map(|definition| definition.name)
+            .collect::<Vec<_>>();
+        assert!(
+            activated_names.contains(&tool_name.to_string()),
+            "case = {name}"
+        );
+    }
 }
 
 #[test]
@@ -1267,54 +1213,56 @@ async fn test_registry_dispatch_function_invocation() {
 }
 
 #[tokio::test]
-async fn test_registry_truncate_large_output_with_context_limit() {
-    let registry = ToolRegistry::new();
-    registry.register(Arc::new(EchoTestTool));
-
-    let context = ToolContext::new_with_kernel_config(
-        "session",
-        "user",
-        Some(test_kernel_config_with_output_limit(64)),
-    );
-
-    let large_text = "a".repeat(256);
-    let invocation = registry
-        .build_function_invocation("call-large", "echo_test", serde_json::json!(large_text))
-        .unwrap();
-    let result = registry
-        .execute_invocation_with_context(invocation, context)
-        .await
-        .unwrap();
-
-    assert!(!result.is_error());
-    assert!(result.content().len() <= 64);
-    assert!(result.content().contains("[truncated]"));
-}
-
-#[tokio::test]
-async fn test_registry_truncate_large_error_with_context_limit() {
-    let registry = ToolRegistry::new_with_policy(ToolPolicy::allow_list(vec!["large_error"]));
-    registry.register(Arc::new(LargeErrorTool));
-
-    let context = ToolContext::new_with_kernel_config(
-        "session",
-        "user",
-        Some(test_kernel_config_with_output_limit(80)),
-    );
-
-    let invocation = registry
-        .build_function_invocation("call-error", "large_error", serde_json::json!(null))
-        .unwrap();
-    let result = registry
-        .execute_invocation_with_context(invocation, context)
-        .await
-        .unwrap();
-
-    assert!(result.is_error());
-    let err = result
-        .payload()
-        .and_then(|payload| payload.error_message())
-        .unwrap_or_default();
-    assert!(err.len() <= 80);
-    assert!(err.contains("[truncated]"));
+async fn test_registry_truncates_large_output_and_error_with_context_limit() {
+    struct TruncateCase {
+        name: &'static str,
+        limit: usize,
+        tool: &'static str,
+        args: serde_json::Value,
+        expect_error: bool,
+    }
+    for case in [
+        TruncateCase {
+            name: "output_limit",
+            limit: 64,
+            tool: "echo_test",
+            args: serde_json::json!("a".repeat(256)),
+            expect_error: false,
+        },
+        TruncateCase {
+            name: "error_limit",
+            limit: 80,
+            tool: "large_error",
+            args: serde_json::json!(null),
+            expect_error: true,
+        },
+    ] {
+        let registry = ToolRegistry::new_with_policy(ToolPolicy::allow_list(vec![case.tool]));
+        registry.register(Arc::new(EchoTestTool));
+        registry.register(Arc::new(LargeErrorTool));
+        let context = ToolContext::new_with_kernel_config(
+            "session",
+            "user",
+            Some(test_kernel_config_with_output_limit(case.limit)),
+        );
+        let invocation = registry
+            .build_function_invocation(format!("call-{}", case.name), case.tool, case.args)
+            .unwrap();
+        let result = registry
+            .execute_invocation_with_context(invocation, context)
+            .await
+            .unwrap();
+        assert_eq!(result.is_error(), case.expect_error, "case = {}", case.name);
+        let text = if case.expect_error {
+            result
+                .payload()
+                .and_then(|payload| payload.error_message())
+                .unwrap_or_default()
+                .to_string()
+        } else {
+            result.content().to_string()
+        };
+        assert!(text.len() <= case.limit, "case = {}", case.name);
+        assert!(text.contains("[truncated]"), "case = {}", case.name);
+    }
 }

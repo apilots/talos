@@ -6,7 +6,11 @@ authors.workspace = true
 license.workspace = true
 description = "Worker execution journal, memory index and recovery storage"
 
+[features]
+test-support = ["dep:talos-config"]
+
 [dependencies]
+talos-config = { workspace = true, optional = true }
 talos-storage.workspace = true
 agent-protocol = { workspace = true }
 chrono = { workspace = true }

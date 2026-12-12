@@ -4,29 +4,24 @@ from pathlib import Path
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'computer_workspace'))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'workspace_resources'))
+from e2e_net import JsonFixtureHandler
 from deletion_auth_fixture import ContractAuthCluster
 from fixture import data, http, free_port, require, wait_for
 
 
-class ModelReply(BaseHTTPRequestHandler):
+class ModelReply(JsonFixtureHandler):
     text = 'Preview acceptance response.'
     tool_plans = {}
 
-    def log_message(self, *_args):
-        pass
-
     def do_GET(self):
         body = b'<!doctype html><title>Local website</title><h1>Local preview website</h1>'
-        self.send_response(200)
-        self.send_header('Content-Type', 'text/html')
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        self.send_bytes(200, body, 'text/html')
 
     def do_POST(self):
         request = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))))
@@ -34,14 +29,9 @@ class ModelReply(BaseHTTPRequestHandler):
             # Auxiliary memory reflection has its own typed model response.
             reflection = any('currentMemory' in str(message.get('content', '')) for message in request.get('messages', []))
             content = '{"operation":"noop"}' if reflection else self.text.splitlines()[0]
-            encoded = json.dumps({'id': 'preview-title', 'model': 'preview-model', 'choices': [
+            self.send_json(200, {'id': 'preview-title', 'model': 'preview-model', 'choices': [
                 {'index': 0, 'message': {'role': 'assistant', 'content': content}, 'finish_reason': 'stop'}],
-                'usage': {'prompt_tokens': 10, 'completion_tokens': 3, 'total_tokens': 13}}).encode()
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/json')
-            self.send_header('Content-Length', str(len(encoded)))
-            self.end_headers()
-            self.wfile.write(encoded)
+                'usage': {'prompt_tokens': 10, 'completion_tokens': 3, 'total_tokens': 13}})
             return
         messages = request.get('messages', [])
         user_index = next((index for index in range(len(messages) - 1, -1, -1)
@@ -69,11 +59,7 @@ class ModelReply(BaseHTTPRequestHandler):
         body = ''.join('data: ' + json.dumps({'id': 'preview-acceptance', 'object': 'chat.completion.chunk',
             'created': int(time.time()), 'model': 'preview-model', **chunk}) + '\n\n' for chunk in chunks) + 'data: [DONE]\n\n'
         encoded = body.encode()
-        self.send_response(200)
-        self.send_header('Content-Type', 'text/event-stream')
-        self.send_header('Content-Length', str(len(encoded)))
-        self.end_headers()
-        self.wfile.write(encoded)
+        self.send_bytes(200, encoded, 'text/event-stream')
 
 
 class PreviewCluster(ContractAuthCluster):

@@ -268,10 +268,8 @@ mod execution_tests;
 #[cfg(test)]
 #[path = "harness_management_tests.rs"]
 mod management_tests;
-#[cfg(test)]
-#[allow(dead_code)]
-#[path = "../tests/support/mod.rs"]
-mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
 #[cfg(test)]
 #[path = "harness_recording_tests.rs"]
@@ -280,6 +278,3 @@ mod recording_tests;
 #[cfg(test)]
 #[path = "harness_dream_tests.rs"]
 mod dream_tests;
-
-#[cfg(test)]
-use crate as agent;

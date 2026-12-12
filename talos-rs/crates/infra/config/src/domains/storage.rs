@@ -163,24 +163,20 @@ impl FileStorageConfig {
                 || origin.query().is_some()
                 || origin.fragment().is_some()
             {
-                return Err(TalosError::new(talos_error::ErrorCode::InvalidRequest,
+                return Err(crate::validate::invalid(
                     "storage.files.preview_base_url must be a dedicated HTTP(S) domain origin supporting wildcard preview subdomains."));
             }
         }
         if self.default.trim().is_empty() || self.default.trim() != self.default {
-            return Err(TalosError::new(talos_error::ErrorCode::InvalidRequest,
-                "storage.files.default must be a non-empty backend id without surrounding whitespace"
-                    .to_string(),
+            return Err(crate::validate::invalid(
+                "storage.files.default must be a non-empty backend id without surrounding whitespace",
             ));
         }
         if !self.backends.contains_key(&self.default) {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                format!(
-                    "storage.files.default references unknown backend: {}",
-                    self.default
-                ),
-            ));
+            return Err(crate::validate::invalid(format!(
+                "storage.files.default references unknown backend: {}",
+                self.default
+            )));
         }
 
         for (storage_id, backend) in &self.backends {
@@ -290,41 +286,31 @@ fn validate_s3_backend(storage_id: &str, s3: &S3FileStorageConfig) -> TalosResul
 
 fn validate_file_limits(limits: &FileStorageLimits) -> TalosResult<()> {
     for (name, value) in [
-        ("max_upload_bytes", u128::from(limits.max_upload_bytes)),
-        ("max_files_per_turn", limits.max_files_per_turn as u128),
-        (
-            "max_turn_file_bytes",
-            u128::from(limits.max_turn_file_bytes),
-        ),
-        ("max_filename_bytes", limits.max_filename_bytes as u128),
-        ("max_tags", limits.max_tags as u128),
-        ("max_tag_bytes", limits.max_tag_bytes as u128),
-        ("max_metadata_entries", limits.max_metadata_entries as u128),
+        ("max_upload_bytes", limits.max_upload_bytes),
+        ("max_files_per_turn", limits.max_files_per_turn as u64),
+        ("max_turn_file_bytes", limits.max_turn_file_bytes),
+        ("max_filename_bytes", limits.max_filename_bytes as u64),
+        ("max_tags", limits.max_tags as u64),
+        ("max_tag_bytes", limits.max_tag_bytes as u64),
+        ("max_metadata_entries", limits.max_metadata_entries as u64),
         (
             "max_metadata_key_bytes",
-            limits.max_metadata_key_bytes as u128,
+            limits.max_metadata_key_bytes as u64,
         ),
         (
             "max_metadata_value_bytes",
-            limits.max_metadata_value_bytes as u128,
+            limits.max_metadata_value_bytes as u64,
         ),
-        ("max_metadata_bytes", limits.max_metadata_bytes as u128),
+        ("max_metadata_bytes", limits.max_metadata_bytes as u64),
     ] {
-        if value == 0 {
-            return Err(TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                format!("storage.files.limits.{name} must be > 0"),
-            ));
-        }
+        crate::validate::require_positive(value, &format!("storage.files.limits.{name}"))?;
     }
-    if limits.max_metadata_value_bytes > limits.max_metadata_bytes {
-        return Err(TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            "storage.files.limits.max_metadata_value_bytes must be <= max_metadata_bytes"
-                .to_string(),
-        ));
-    }
-    Ok(())
+    crate::validate::require_le(
+        limits.max_metadata_value_bytes as u64,
+        limits.max_metadata_bytes as u64,
+        "storage.files.limits.max_metadata_value_bytes",
+        "max_metadata_bytes",
+    )
 }
 
 fn invalid_file_config_value(value: &str) -> bool {

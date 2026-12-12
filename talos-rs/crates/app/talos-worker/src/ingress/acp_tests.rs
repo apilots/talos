@@ -1,6 +1,6 @@
 //! Production Worker RPC/Lib, Harness and journal exercised with a real SDK process.
 use super::*;
-use agent_protocol::{AgentRunParams, AgentSessionContext};
+use agent_protocol::{AgentInterruptParams, AgentRunParams, AgentSessionContext};
 use std::collections::BTreeMap;
 use std::path::Path;
 use talos_agent_api::{
@@ -195,10 +195,11 @@ fn finished(settlement: AgentRunSettlement) {
 #[tokio::test]
 async fn acp_snapshot_is_canonical_through_worker_rpc_replay_and_history() {
     let fixture = Fixture::new().await;
-    let (remote, adapter, _, _, stop, task) = server_with_binder(
+    let (remote, adapter, server) = serve(
+        tempfile::tempdir().unwrap(),
         fixture.harness.clone(),
         None,
-        Some(fixture.workspace_base.clone()),
+        fixture.workspace_base.clone(),
     )
     .await;
     let params = fixture.params("session-1", "snapshot-turn", "snapshot");
@@ -262,12 +263,14 @@ async fn acp_snapshot_is_canonical_through_worker_rpc_replay_and_history() {
         node_id: "node-1".into(),
         token: "local-process-secret".into(),
     };
-    adapter.install_local_auth(&local_auth).unwrap();
+    adapter.execution().install_local_auth(&local_auth).unwrap();
     let local = adapter
+        .execution()
         .local_harness(
             TEST_AGENT_ID.into(),
             local_auth,
             uuid::Uuid::new_v4().to_string(),
+            Arc::new(|_, _| Box::pin(async { Ok(Box::new(()) as Box<dyn Send>) })),
         )
         .unwrap();
     let page = local
@@ -280,8 +283,7 @@ async fn acp_snapshot_is_canonical_through_worker_rpc_replay_and_history() {
         .unwrap();
     assert_eq!(page.events.len(), stored.len());
     remote.shutdown(Duration::from_secs(5)).await.unwrap();
-    stop.cancel();
-    task.await.unwrap();
+    server.close().await;
 }
 
 #[tokio::test]
@@ -548,6 +550,42 @@ async fn acp_shared_connection_survives_session_close_and_native_restart_resume(
         .methods()
         .iter()
         .any(|method| method == "session/resume"));
+
+    // Another Worker can clear the same home while this handle is idle.
+    let peer = talos_agent::create_agent_harness(
+        TEST_AGENT_ID.into(),
+        make_provider(fixture._home.path(), &fixture.log, "agent.py"),
+        fixture.journal.clone(),
+        Default::default(),
+    );
+    let cursor = peer
+        .read_session_execution_state(fixture.session.clone())
+        .await
+        .unwrap()
+        .unwrap()
+        .history_cursor;
+    peer.clear_session(fixture.session.clone(), cursor)
+        .await
+        .unwrap();
+    peer.shutdown(Duration::from_secs(5)).await.unwrap();
+    let before = fixture.methods().len();
+    let mut next = fixture.params("session-1", "after-clear", "new conversation");
+    next.context.history_cursor = Some(
+        reopened
+            .read_session_execution_state(fixture.session.clone())
+            .await
+            .unwrap()
+            .unwrap()
+            .history_cursor,
+    );
+    finished(invoke(reopened.as_ref(), next).await.1);
+    assert_eq!(
+        fixture.methods()[before..]
+            .iter()
+            .filter(|m| *m == "session/new")
+            .count(),
+        1
+    );
     reopened.shutdown(Duration::from_secs(5)).await.unwrap();
 }
 
@@ -776,6 +814,67 @@ async fn inspecting_a_restarted_session_does_not_restore_its_lost_approval() {
         .1,
     );
     reopened.shutdown(Duration::from_secs(5)).await.unwrap();
+}
+
+#[tokio::test]
+async fn agy_v1_rejects_dynamic_input_without_recording_or_stopping_the_prompt() {
+    let fixture = Fixture::with_fixture("agy.py").await;
+    let params = fixture.params("session-1", "running", "hold-input");
+    let identity = params.context.identity();
+    let mut execution = fixture.harness.start(params).await.unwrap();
+    execution.admission.permit.consume().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let event = execution.events.recv().await.unwrap();
+            if matches!(event.payload, AgentEventPayload::MessageBlockStarted(_)) {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("V1 prompt started");
+    let mut input = input_params(&identity, "rejected");
+    input.input.blocks = vec![block(AgentUserContent::Text {
+        text: "another question".into(),
+    })];
+    let err = fixture
+        .harness
+        .submit_input(input)
+        .await
+        .err()
+        .expect("V1 cannot accept live input");
+    assert!(err.is_code(ErrorCode::InvalidRequest));
+    let err = fixture
+        .harness
+        .session_activity(
+            fixture.session.clone(),
+            talos_types::SessionActivityAction::NativeHistory,
+        )
+        .await
+        .unwrap_err();
+    assert!(err.is_code(ErrorCode::ActiveTurnRunning));
+    finished(
+        invoke(
+            fixture.harness.as_ref(),
+            fixture.params("session-2", "release", "finish-input"),
+        )
+        .await
+        .1,
+    );
+    while execution.events.recv().await.is_some() {}
+    finished(execution.settlement.recv().await.unwrap());
+    let stored = fixture.journal.turn_events(&identity).await.unwrap();
+    assert!(!stored.iter().any(|event| matches!(&event.payload,
+        AgentEventPayload::MessageCompleted(message) if message.message_id == "rejected")));
+    assert!(!fixture
+        .methods()
+        .iter()
+        .any(|method| method == "session/cancel"));
+    fixture
+        .harness
+        .shutdown(Duration::from_secs(5))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

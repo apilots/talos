@@ -2,12 +2,13 @@
 import copy
 from contextlib import ExitStack
 import re
+from http.server import ThreadingHTTPServer
+from itertools import chain
 import base64
 import json
 import os
 from pathlib import Path
 import signal
-import socket
 import subprocess
 import sys
 import threading
@@ -15,11 +16,11 @@ import time
 import urllib.request
 import urllib.error
 import uuid
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from e2e_net import create_test_server_certificate, JsonFixtureHandler, allocate_ephemeral_port, http_json_response, wait_for
+from lifecycle import container_args, docker_create, stop_processes
 
-from lifecycle import container_args, docker_create
-
-ROOT = Path(__file__).resolve().parents[3]
+_fixture_parents = Path(__file__).resolve().parents
+ROOT = _fixture_parents[3] if len(_fixture_parents) > 3 else Path('/tmp')
 REPORT = Path(os.environ.get('TALOS_SCENARIO_REPORT_DIR', str(ROOT / 'output/browser-worker')))
 RUN = Path(os.environ.get('TALOS_E2E_TMP_ROOT', ROOT / '.tmp/browser-worker')) / 'task-run' / uuid.uuid4().hex
 REPORT.mkdir(parents=True,exist_ok=True)
@@ -64,39 +65,52 @@ def require(value, reason):
         raise AssertionError(reason)
 
 def free_port():
-    with socket.socket() as sock:
-        sock.bind(('127.0.0.1', 0))
-        return sock.getsockname()[1]
+    return allocate_ephemeral_port()
 
 def http(url, body=None, token=TOKEN):
     return http_response(url, body, token)[1]
 
 
 def http_response(url, body=None, token=TOKEN, *, method=None):
-    req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(),
-        headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token}, method=method)
-    try:
-        response = urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=30)
-    except urllib.error.HTTPError as error:
-        response = error
-    with response:
-        return response.status, json.load(response)
+    return http_json_response(url, body=body, token=token, timeout=30.0, method=method)
 
 def data(response):
     require(response.get('status') == 'success', 'Public API failed: ' + str(response.get('error')))
     return response['data']
 
+TERMINAL_EVENTS = ('turnCompleted', 'turnFailed', 'turnCancelled')
+
+def tool_turn(session, node, content):
+    return {'sessionId': session, 'nodeId': node, 'userPermissionMode': 'fullAccess',
+            'modelSelection': {'modelRef': {'provider': MODEL_PROVIDER, 'id': MODEL['id']}, 'reasoningEffort': None},
+            'input': {'content': content}}
+
+def agent_frames(response):
+    for line in response:
+        if line.startswith(b'data: '):
+            event = json.loads(line[6:]).get('event', {})
+            if event.get('type') == 'agent':
+                yield event['data'], line
+
+def turn_events(url, session, turn_id, *, timeout, token=TOKEN, strict=True):
+    headers = {'Authorization': 'Bearer ' + token} if token else {}
+    request = urllib.request.Request(url + f'/v1/sessions/{session}/events?limit=10000&turn_id={turn_id}', headers=headers)
+    events = []
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        for event, _ in agent_frames(response):
+            events.append(event)
+            kind = event['payload']['type'] if strict else event.get('payload', {}).get('type')
+            if kind in TERMINAL_EVENTS:
+                break
+    return events
+
+def tool_results(events):
+    return [event['payload']['data']['block']['content']['data'] for event in events
+            if event['payload']['type'] == 'messageBlockCompleted'
+            and event['payload']['data']['block']['content']['type'] == 'toolResult']
+
 def wait(probe, description, seconds=45):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        try:
-            result = probe()
-            if result:
-                return result
-        except (OSError, ValueError):
-            pass
-        time.sleep(.2)
-    raise AssertionError(description + ' timed out')
+    return wait_for(probe, description, seconds=seconds, interval=0.2)
 
 def find_elements(value):
     if isinstance(value, dict):
@@ -138,19 +152,15 @@ def has_download_receipt(value):
             return False
     return False
 
-class Fixture(BaseHTTPRequestHandler):
+def tool_call(call_id, name, args):
+    return {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': call_id, 'type': 'function',
+            'function': {'name': name, 'arguments': json.dumps(args)}}]}
+
+class Fixture(JsonFixtureHandler):
     browser_page_url = 'http://127.0.0.1:18080/'
     protocol_version = 'HTTP/1.1'
-    def log_message(self, *_):
-        pass
     def reply(self, value, status=200):
-        raw = json.dumps(value).encode()
-        self.send_response(status)
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('Content-Length', str(len(raw)))
-        self.send_header('Access-Control-Allow-Origin','*')
-        self.end_headers()
-        self.wfile.write(raw)
+        self.send_json(status, value, headers={'Access-Control-Allow-Origin': '*'})
     def do_GET(self):
         if self.path == '/v1/auth/config':
             return self.reply({'registration_enabled': True})
@@ -181,15 +191,37 @@ class Fixture(BaseHTTPRequestHandler):
                 'entitlement': {'can_use': True, 'plan': 'free', 'reason': None} if user else None, 'expires_at_ms': None})
         if self.path != '/v1/chat/completions':
             return self.reply({'error': 'not_found'}, 404)
+        return self.chat_completion(request)
+
+    def reply_completion(self, completion_id, message, finish='stop', *, created=None):
+        for call in message.get('tool_calls', []):
+            call.pop('index', None)
+        self.reply({'id': completion_id, 'object': 'chat.completion', 'created': created or int(time.time()),
+            'model': MODEL['id'], 'choices': [{'index': 0, 'message': message, 'finish_reason': finish}],
+            'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}})
+
+    def stream_completion(self, completion_id, deltas, finish='stop', *, created=None, flush=True):
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/event-stream')
+        self.send_header('Connection', 'close')
+        self.end_headers()
+        for delta in chain(deltas, ({},)):
+            chunk = {'id': completion_id, 'object': 'chat.completion.chunk', 'created': created or int(time.time()),
+                     'model': MODEL['id'], 'choices': [{'index': 0, 'delta': delta, 'finish_reason': None if delta else finish}]}
+            self.wfile.write(('data: ' + json.dumps(chunk) + '\n\n').encode())
+        self.wfile.write(b'data: [DONE]\n\n')
+        if flush:
+            self.wfile.flush()
+        self.close_connection = True
+
+    def chat_completion(self, request):
         names = [t['function']['name'] for t in request.get('tools', [])]
         if not names:
             try:
                 content = auxiliary_response(request)
             except (ValueError, KeyError, TypeError):
                 return self.reply({'error': {'message': 'Unsupported auxiliary workload', 'type': 'invalid_request_error'}}, 400)
-            return self.reply({'id': 'chat_auxiliary', 'object': 'chat.completion', 'created': int(time.time()), 'model': 'browser-fixture',
-                'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': content}, 'finish_reason': 'stop'}],
-                'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}})
+            return self.reply_completion('chat_auxiliary', {'role': 'assistant', 'content': content})
         tools = [m for m in request['messages'] if m['role'] == 'tool']
         step = sum(call.get('function',{}).get('name','').lower() != 'toolsearch'
                    for message in request['messages'] for call in message.get('tool_calls',[]))
@@ -233,8 +265,7 @@ class Fixture(BaseHTTPRequestHandler):
             require(name, 'Requested browser tool absent; catalog=' + repr(names))
             calls.append('ToolSearch' if name.lower() == 'toolsearch' else name)
             print('MODEL_STEP', len(calls), name, flush=True)
-            delta = {'role': 'assistant', 'tool_calls': [{'index': 0, 'id': 'call_' + uuid.uuid4().hex,
-                'type': 'function', 'function': {'name': name, 'arguments': json.dumps(args)}}]}
+            delta = tool_call('call_' + uuid.uuid4().hex, name, args)
             finish = 'tool_calls'
         else:
             require(any('Hello Worker' in str(m['content']) for m in tools), 'Fixture mutation was not observed by actual MCP state')
@@ -247,23 +278,8 @@ class Fixture(BaseHTTPRequestHandler):
                 require(any('browser-upload.png' in str(m['content']) for m in tools),'Authorized attachment did not reach the browser')
             delta, finish = {'role': 'assistant', 'content': 'BROWSER_WORKER_ACCEPTANCE_OK'}, 'stop'
         if request.get('stream'):
-            self.send_response(200)
-            self.send_header('Content-Type', 'text/event-stream')
-            self.send_header('Connection', 'close')
-            self.end_headers()
-            for item in [delta, {}]:
-                value = {'id': 'chat_fixture', 'object': 'chat.completion.chunk', 'created': int(time.time()),
-                    'model': 'browser-fixture', 'choices': [{'index': 0, 'delta': item, 'finish_reason': finish if not item else None}]}
-                self.wfile.write(('data: ' + json.dumps(value) + '\n\n').encode())
-            self.wfile.write(b'data: [DONE]\n\n')
-            self.wfile.flush()
-            self.close_connection = True
-        else:
-            delta.pop('index', None)
-            for call in delta.get('tool_calls', []):
-                call.pop('index', None)
-            self.reply({'id': 'chat_fixture', 'object': 'chat.completion', 'created': int(time.time()), 'model': 'browser-fixture',
-                'choices': [{'index': 0, 'message': delta, 'finish_reason': finish}], 'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}})
+            return self.stream_completion('chat_fixture', [delta], finish)
+        self.reply_completion('chat_fixture', delta, finish)
 
 def config(home, http_port, mock_port):
     import yaml
@@ -292,20 +308,10 @@ def configure(document, home, http_port, mock_port):
 def browser_task(url,node,attachment,label,verify_cookie=False):
     calls.clear()
     session = 'sess_browser_' + uuid.uuid4().hex
-    ack = data(http(url + '/v1/turns/start', {'sessionId': session, 'nodeId': node, 'userPermissionMode': 'fullAccess',
-        'modelSelection': {'modelRef': {'provider': MODEL_PROVIDER, 'id': MODEL['id']}, 'reasoningEffort': None},
-        'input': {'content': [{'type': 'text', 'text': 'BROWSER_WORKER_ACCEPTANCE BROWSER_KEEP_HOME '+('BROWSER_VERIFY_COOKIE ' if verify_cookie else '')+'BROWSER_UPLOAD_FILE_ID='+attachment},{'type':'file','fileId':attachment}]}}))
-    req = urllib.request.Request(url + f'/v1/sessions/{session}/events?limit=10000&turn_id=' + ack['turnId'], headers={'Authorization': 'Bearer ' + TOKEN})
-    events = []
-    with urllib.request.urlopen(req, timeout=150) as response:
-        for line in response:
-            if line.startswith(b'data: '):
-                record = json.loads(line[6:])
-                if record.get('event', {}).get('type') != 'agent':
-                    continue
-                event = record['event']['data']; events.append(event)
-                if event.get('payload', {}).get('type') in ('turnCompleted', 'turnFailed', 'turnCancelled'):
-                    break
+    text = 'BROWSER_WORKER_ACCEPTANCE BROWSER_KEEP_HOME ' + ('BROWSER_VERIFY_COOKIE ' if verify_cookie else '')
+    content = [{'type': 'text', 'text': text + 'BROWSER_UPLOAD_FILE_ID=' + attachment}, {'type': 'file', 'fileId': attachment}]
+    ack = data(http(url + '/v1/turns/start', tool_turn(session, node, content)))
+    events = turn_events(url, session, ack['turnId'], timeout=150, strict=False)
     (REPORT / (label+'-events.json')).write_text(json.dumps(events))
     require(events and events[-1]['payload']['type'] == 'turnCompleted', 'Turn did not complete: ' + str(events[-1]['payload'] if events else 'no events'))
     # Worker termination and derived product metadata have separate owners.
@@ -319,8 +325,7 @@ def browser_task(url,node,attachment,label,verify_cookie=False):
             'Completed Session list does not expose its generated title')
     require('BROWSER_WORKER_ACCEPTANCE_OK' in json.dumps(events), 'Fixture did not finish the browser task')
     require(len(calls) >= 7, 'Browser task skipped actions')
-    results = [e['payload']['data']['block']['content']['data'] for e in events
-        if e['payload']['type'] == 'messageBlockCompleted' and e['payload']['data']['block']['content']['type'] == 'toolResult']
+    results = tool_results(events)
     require(len(results)>=14 and all(result['toolName'].endswith('browser_download') for result in results[14:]),
             'A real browser tool was skipped or an unexpected action was repeated')
     require(sum(result['isError'] for result in results)==1,'Expected only the forged attachment rejection')
@@ -394,10 +399,7 @@ def run(plugin_packages_only=False, desktop_failure=False):
     ingress = f'https://127.0.0.1:{free_port()}'
     home = RUN / ('server-' + uuid.uuid4().hex[:8])
     cert, key = RUN / 'tls.crt', RUN / 'tls.key'
-    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=host.docker.internal',
-        '-addext', 'subjectAltName=DNS:host.docker.internal,IP:127.0.0.1', '-addext', 'basicConstraints=critical,CA:FALSE',
-        '-addext', 'keyUsage=critical,digitalSignature,keyEncipherment', '-addext', 'extendedKeyUsage=serverAuth',
-        '-keyout', str(key), '-out', str(cert)], check=True, capture_output=True)
+    create_test_server_certificate(cert, key, "host.docker.internal", "DNS:host.docker.internal,IP:127.0.0.1")
     document = config(home, http_port, mock.server_port)
     document['cloud'].update(agent_base_url=ingress, agent_trusted_ca_file=str(cert))
     document['agent_node'] = {'control_plane': {'bind_address': f'0.0.0.0:{rpc_port}', 'tls_certificate_file': str(cert),
@@ -589,9 +591,7 @@ print(json.dumps({'lockSha256':metadata['lockSha256'],'browserUseVersion':versio
             subprocess.run(['docker', 'logs', name], stdout=worker_log, stderr=worker_log)
         subprocess.run(['docker', 'rm', '-f', name], capture_output=True)
         subprocess.run(['docker', 'volume', 'rm', volume], capture_output=True)
-        server.send_signal(signal.SIGINT)
-        try: server.wait(timeout=15)
-        except subprocess.TimeoutExpired: server.kill(); server.wait(timeout=5)
+        stop_processes([server], grace=15, sig=signal.SIGINT, kill_timeout=5)
         log.close(); mock.shutdown(); mock.server_close()
 
 
@@ -637,13 +637,8 @@ def start_ingress(stack, directory, ingress, web, rpc_port, cert, key):
 
 
 def stop(process):
-    if process.poll() is None:
-        process.terminate()
-        try:
-            process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=5)
+    stop_processes([process], grace=10, kill_timeout=5)
+
 
 
 if __name__ == '__main__':

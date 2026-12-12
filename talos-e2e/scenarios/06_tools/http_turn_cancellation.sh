@@ -9,11 +9,7 @@ require_command curl
 require_command python3
 require_command ps
 
-if ! has_real_llm_key; then
-  echo "CASE turn_cancel_real_llm_precheck FAIL missing provider key in .env"
-  exit 1
-fi
-echo "CASE turn_cancel_real_llm_precheck PASS key_detected=true"
+require_e2e_llm_key "turn_cancel_real_llm_precheck"
 
 build_binaries
 start_server
@@ -28,33 +24,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-models_json="$(curl -sS "${GATEWAY_URL}/v1/models")"
-primary_model="$(select_e2e_model_from_json "${models_json}")"
-primary_provider="$(select_e2e_model_provider_from_json "${models_json}" "${primary_model}")"
-if [[ -z "${primary_model}" || -z "${primary_provider}" ]]; then
-  echo "CASE turn_cancel_select_model FAIL models=${models_json}"
-  exit 1
-fi
-export PRIMARY_MODEL="${primary_model}"
-export PRIMARY_PROVIDER="${primary_provider}"
-
-build_session_start_defaults() {
-  python3 - <<'PY'
-import json
-import os
-
-payload = {
-    "modelSelection": {
-        "modelRef": {
-            "provider": os.environ["PRIMARY_PROVIDER"],
-            "id": os.environ["PRIMARY_MODEL"],
-        },
-        "reasoningEffort": None,
-    },
-}
-print(json.dumps(payload, ensure_ascii=False))
-PY
-}
+select_e2e_primary_model "turn_cancel"
 
 build_turn_payload() {
   python3 - <<'PY'

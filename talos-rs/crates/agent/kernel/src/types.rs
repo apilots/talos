@@ -48,13 +48,7 @@ pub(crate) enum KernelRunItem {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum TurnPhase {
-    #[default]
-    Execution,
-    Planning,
-}
+pub use talos_types::tool_prompt::ToolSelectionPhase as TurnPhase;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]

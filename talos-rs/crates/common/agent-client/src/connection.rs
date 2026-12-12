@@ -3,10 +3,10 @@ use super::connection_writer::{
     closed, overloaded, Writer, CALL_CAPACITY, CONTROL_CALLS, MAX_CALLS,
 };
 use agent_pb as pb;
-use agent_protocol::{error_pb, node_pb, NodeAuth};
+use agent_protocol::{error_pb, node_pb, worker_capability, NodeAuth};
 use futures_util::{Stream, StreamExt};
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
@@ -45,6 +45,7 @@ pub struct AgentExecutionConnection {
     next_id: AtomicU64,
     stop: CancellationToken,
     auth: NodeAuth,
+    capabilities: BTreeSet<String>,
     heartbeat: watch::Sender<bool>,
 }
 
@@ -53,6 +54,7 @@ impl AgentExecutionConnection {
     /// and serializes Registry installation and replacement before acknowledging it.
     pub fn accept<S>(
         auth: NodeAuth,
+        capabilities: Vec<String>,
         inbound: S,
     ) -> (Arc<Self>, mpsc::Receiver<pb::ControlToNodeFrame>)
     where
@@ -68,6 +70,7 @@ impl AgentExecutionConnection {
             next_id: AtomicU64::new(1),
             stop,
             auth,
+            capabilities: capabilities.into_iter().collect(),
             heartbeat,
         });
         let reader = connection.clone();
@@ -141,9 +144,25 @@ impl AgentExecutionConnection {
                 pb::ConnectNodeResponse {
                     result: Some(pb::connect_node_response::Result::Ready(pb::Empty {})),
                     stream_heartbeat,
+                    capabilities: self.capabilities.iter().cloned().collect(),
                 },
             )),
         })
+    }
+
+    pub fn supports_capability(&self, capability: &str) -> bool {
+        self.capabilities.contains(capability)
+    }
+
+    fn ensure_capability(&self, request: &Call) -> TalosResult<()> {
+        let required = worker_capability::required_capability_for_call(request);
+        if self.supports_capability(required) {
+            return Ok(());
+        }
+        Err(TalosError::new(
+            ErrorCode::ServiceUnavailable,
+            format!("Worker does not advertise required '{required}' capability"),
+        ))
     }
 
     /// Wait for loss, revocation or explicit close so the publisher can withdraw this handle.
@@ -249,6 +268,8 @@ impl AgentExecutionConnection {
             .await
             .transpose()?
             .ok_or_else(|| error_pb::encode_status(&closed()))?;
+        self.ensure_capability(&first)
+            .map_err(|error| error_pb::encode_status(&error))?;
         let requests_closed = matches!(mode, RequestMode::Unary | RequestMode::ControlUnary);
         let id;
         let cancel = CancellationToken::new();
@@ -488,3 +509,7 @@ fn fail(pending: Pending, error: TalosError) {
     *pending.error.lock().expect("Agent call lock poisoned") = Some(error);
     pending.cancel.cancel();
 }
+
+#[cfg(test)]
+#[path = "connection_tests.rs"]
+mod tests;

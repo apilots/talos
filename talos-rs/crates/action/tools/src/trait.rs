@@ -132,6 +132,18 @@ where
     })
 }
 
+pub fn decode_tool_request<T>(input: Value, tool_name: &str) -> TalosResult<T>
+where
+    T: DeserializeOwned,
+{
+    serde_json::from_value(input).map_err(|err| {
+        talos_error::TalosError::new(
+            talos_error::ErrorCode::InvalidRequest,
+            format!("invalid {tool_name} arguments: {err}"),
+        )
+    })
+}
+
 #[cfg(test)]
 #[path = "trait_tests.rs"]
 mod tests;

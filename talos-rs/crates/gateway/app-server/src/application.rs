@@ -10,10 +10,7 @@ use talos_app_protocol::requests::{ClientRequest, ClientRequestParams, FileUploa
 use talos_auth::CloudSessionCache;
 use talos_gateway::{Gateway, ServiceGateway};
 use talos_service::{Actor, TalosService, TimelineSubscription};
-use talos_types::{
-    RecoverTimelineRequest, RetryTurnRequest as SharedRetryTurnRequest, StartTurnRequest,
-    SubscribeTimelineRequest,
-};
+use talos_types::{StartTurnRequest, SubscribeTimelineRequest};
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -222,30 +219,6 @@ impl AppServerApplication for TalosApplicationAdapter {
             body: body.body,
             started_turn: Some(started_turn),
         })
-    }
-}
-
-impl TalosApplicationAdapter {
-    async fn list_sessions(
-        &self,
-        actor: &Actor,
-        request: talos_types::SessionListRequest,
-    ) -> ApplicationResult<talos_types::SessionListResponse> {
-        self.gateway
-            .list_sessions(actor, request)
-            .await
-            .map_err(talos_error_to_api_error)
-    }
-
-    async fn patch_session(
-        &self,
-        actor: &Actor,
-        request: talos_types::SessionPatchRequest,
-    ) -> ApplicationResult<talos_types::SessionUpdateResponse> {
-        self.gateway
-            .patch_session(actor, request)
-            .await
-            .map_err(talos_error_to_api_error)
     }
 }
 

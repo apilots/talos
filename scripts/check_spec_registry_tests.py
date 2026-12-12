@@ -127,6 +127,20 @@ class RegistryTests(unittest.TestCase):
         )
         self.assertIn("Changed spec directory for feat-001", errors)
 
+    def test_integrated_upstream_replaces_only_colliding_draft_allocations(self):
+        (self.root / "REGISTRY.md").write_text(self.registry)
+        branch = RegistryBaseline(
+            ids={"feat-001", "feat-003"},
+            directories={"feat-001": Path("feat-001-draft")},
+            reservations={"feat-003": "Other draft"},
+        )
+        upstream = RegistryBaseline(
+            ids={"feat-001"},
+            directories={"feat-001": Path(self.name)},
+        )
+        _, errors = inspect_registry(self.root, branch.with_upstream(upstream))
+        self.assertEqual(errors, ["Removed spec allocation: feat-003"])
+
     def test_accepts_promoting_a_reservation_to_active(self):
         design = self.root / "feat-002-planned"
         design.mkdir()

@@ -192,13 +192,11 @@ impl McpConnectionManager {
                 McpResourceContents::Blob { .. } => None,
             })
             .collect();
-        let structured = serde_json::to_value(response).map_err(|error| {
-            TalosError::internal_with_source("Failed to encode the MCP resource result.", error)
-        })?;
-        Ok(ToolOutputPayload::success_with_content_items(
-            structured,
+        ToolOutputPayload::success_json_with_content_items(
+            &response,
+            "encode the MCP resource result",
             content_items,
-        ))
+        )
     }
 }
 

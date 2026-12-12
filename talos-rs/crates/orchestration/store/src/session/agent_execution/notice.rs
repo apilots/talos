@@ -1,6 +1,6 @@
 //! Product notices share the append-only log, not Agent lifecycle ownership.
 
-use talos_agent_api::{AgentEvent, AgentTurnRef, TimelineEventPayload, TimelineSystemNotice};
+use talos_agent_api::{AgentTurnRef, TimelineEventPayload, TimelineSystemNotice};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_storage::Row;
 
@@ -149,6 +149,28 @@ pub(super) async fn append(
     Ok(result)
 }
 
+/// A replay can repeat a warning on the same receipt, even after a restart.
+pub(super) async fn append_settlement_warning(
+    store: &DatabaseSessionStore,
+    fact: &crate::session::WorkerSettlementRecord,
+    warning: talos_agent_api::AgentSystemNotice,
+) -> TalosResult<Option<TimelineEventRecord>> {
+    let raw = crate::sqlite_helpers::encode_json(&warning, "Worker settlement warning")?;
+    let cursor = &fact.cursor;
+    let rows = store.storage.query(
+        "INSERT INTO agent_events(session_id,turn_id,sequence,occurred_at,persisted_at,payload_json,history_generation,settlement_worker_offset)
+         SELECT e.session_id,e.turn_id,NULL,e.occurred_at,?4,?5,e.history_generation,p.worker_offset
+         FROM worker_event_projection p JOIN visible_agent_events e ON e.event_seq=p.product_event_seq
+         WHERE p.session_id=?1 AND p.history_generation=?2 AND p.worker_offset=?3
+           AND p.settlement_applied_at IS NULL AND p.settlement_json <> 'null'
+         ON CONFLICT(session_id,history_generation,settlement_worker_offset,payload_json)
+           WHERE settlement_worker_offset IS NOT NULL DO NOTHING
+         RETURNING event_seq,session_id,turn_id,sequence,occurred_at,persisted_at,payload_json",
+        &[&cursor.session_id, &cursor.generation.to_string(), &cursor.offset.to_string(), &chrono::Utc::now().timestamp().to_string(), &raw],
+    ).await?;
+    rows.first().map(parse).transpose()
+}
+
 /// The existing receipt is the idempotency key; no separate notice registry is needed.
 pub(super) async fn complete_worker_settlement(
     store: &DatabaseSessionStore,
@@ -213,17 +235,7 @@ pub(super) async fn complete_worker_settlement(
 
 pub(crate) fn parse(row: &Row) -> TalosResult<TimelineEventRecord> {
     if row.get_i64("sequence").is_some() {
-        let record = parse_event_record(row)?;
-        return Ok(TimelineEventRecord {
-            event_seq: record.event_seq,
-            persisted_at: record.persisted_at,
-            event: TimelineEventPayload::Agent(AgentEvent {
-                identity: record.identity,
-                sequence: record.sequence,
-                occurred_at: record.occurred_at,
-                payload: record.payload,
-            }),
-        });
+        return parse_event_record(row).map(Into::into);
     }
     let missing = || TalosError::internal("The stored session notice is incomplete.");
     let raw = row.get_string("payload_json").ok_or_else(missing)?;

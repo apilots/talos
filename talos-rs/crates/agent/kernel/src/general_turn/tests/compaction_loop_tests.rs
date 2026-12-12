@@ -7,12 +7,38 @@ use talos_prompt::{
 use talos_skills::SkillSelector;
 use talos_types::talos::{ContextCompactionOutcome, ContextCompactionStage};
 
+fn compaction_fixture(
+    turns: i32,
+    buffer_tokens: usize,
+    user_message: impl Fn(i32) -> String,
+    assistant_message: impl Fn(i32) -> String,
+) -> (PathBuf, Arc<TestMemoryStore>, AgentKernelConfig) {
+    let workspace_dir = test_workspace_dir();
+    let memory_store = Arc::new(TestMemoryStore::new());
+    for idx in 0..turns {
+        memory_store.append_prompt_turn(
+            format!("turn-{idx}"),
+            i64::from(idx + 1),
+            vec![
+                (SessionPromptMessageRole::User, user_message(idx)),
+                (SessionPromptMessageRole::Assistant, assistant_message(idx)),
+            ],
+        );
+    }
+
+    let mut config = workspace_kernel_config(&workspace_dir);
+    config.prompt.bootstrap.enabled = false;
+    config.prompt.window.compaction_buffer_tokens = buffer_tokens;
+    config.prompt.window.reserved_output_tokens =
+        talos_config::ReservedOutputPolicy::Fixed { tokens: 128 };
+    (workspace_dir, memory_store, config)
+}
+
 #[tokio::test]
 async fn test_prepare_general_turn_injects_selected_skill_prompt_context() {
     let provider = Arc::new(NoopLlmProvider);
     let tool_registry = Arc::new(ToolRegistry::new());
-    let workspace_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&workspace_dir).expect("workspace directory should exist");
+    let workspace_dir = test_workspace_dir();
     let memory_store = Arc::new(TestMemoryStore::new());
     let skill_root = workspace_dir.join("skills").join("review");
     std::fs::create_dir_all(&skill_root).expect("skill root should exist");
@@ -72,8 +98,7 @@ async fn test_prepare_general_turn_injects_selected_skill_prompt_context() {
 async fn test_prepare_general_turn_uses_configured_skill_prompt_budget() {
     let provider = Arc::new(NoopLlmProvider);
     let tool_registry = Arc::new(ToolRegistry::new());
-    let workspace_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&workspace_dir).expect("workspace directory should exist");
+    let workspace_dir = test_workspace_dir();
     let memory_store = Arc::new(TestMemoryStore::new());
     let skills_root = workspace_dir.join("skills");
     for name in ["review", "docs", "design", "testing"] {
@@ -122,42 +147,20 @@ async fn test_prepare_general_turn_uses_configured_skill_prompt_budget() {
 
 #[tokio::test]
 async fn test_prepare_general_turn_compacts_session_history_when_prompt_exceeds_budget() {
-    let provider = Arc::new(SummaryProvider {
-        requests: std::sync::Mutex::new(Vec::new()),
-        responses: std::sync::Mutex::new(std::collections::VecDeque::from(vec![
+    let provider = Arc::new(SummaryProvider::new(vec![
             "{\"mode\":\"compaction\",\"title\":\"Prompt Compact\",\"facts\":[\"history condensed\"],\"open_tasks\":[\"continue the current turn\"]}".to_string(),
-        ])),
-    });
+        ]));
     let tool_registry = Arc::new(ToolRegistry::new());
-    let workspace_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&workspace_dir).expect("workspace directory should exist");
-    let memory_store = Arc::new(TestMemoryStore::new());
-    for idx in 0..24 {
-        memory_store.append_prompt_turn(
-            format!("turn-{idx}"),
-            i64::from(idx + 1),
-            vec![
-                (
-                    SessionPromptMessageRole::User,
-                    format!("historical user message {idx} requesting additional repository evidence and continuity details"),
-                ),
-                (
-                    SessionPromptMessageRole::Assistant,
-                    format!("historical assistant message {idx} with enough content to stress the prompt window and preserve a larger review trail across repeated follow-up turns").repeat(2),
-                ),
-            ],
-        );
-    }
-
-    let mut config = AgentKernelConfig {
-        workspace_dir: workspace_dir.to_string_lossy().to_string(),
-        ..Default::default()
-    };
-    configure_test_skill_root(&mut config, &workspace_dir);
-    config.prompt.bootstrap.enabled = false;
-    config.prompt.window.compaction_buffer_tokens = 32;
-    config.prompt.window.reserved_output_tokens =
-        talos_config::ReservedOutputPolicy::Fixed { tokens: 128 };
+    let (workspace_dir, memory_store, mut config) = compaction_fixture(
+        24,
+        32,
+        |idx| {
+            format!("historical user message {idx} requesting additional repository evidence and continuity details")
+        },
+        |idx| {
+            format!("historical assistant message {idx} with enough content to stress the prompt window and preserve a larger review trail across repeated follow-up turns").repeat(2)
+        },
+    );
     config.output.max_tokens = 1_234;
     config.output.upper_limit = 2_000;
     config.compaction.recent_messages_keep = 24;
@@ -279,52 +282,17 @@ async fn test_prepare_general_turn_compacts_session_history_when_prompt_exceeds_
     );
 }
 
-#[tokio::test]
-async fn test_prepare_general_turn_compacts_session_history_when_prompt_reaches_trigger_ratio() {
-    let provider = Arc::new(SummaryProvider {
-        requests: std::sync::Mutex::new(Vec::new()),
-        responses: std::sync::Mutex::new(std::collections::VecDeque::from(vec![
-            "{\"mode\":\"compaction\",\"title\":\"Prompt Compact\",\"facts\":[\"history condensed\"],\"open_tasks\":[\"continue the current turn\"]}".to_string(),
-        ])),
-    });
+async fn prepare_compaction_case(
+    context_window: u32,
+    provider: Arc<dyn LlmProvider>,
+    memory_store: Arc<TestMemoryStore>,
+    config: &AgentKernelConfig,
+    workspace_dir: &Path,
+) -> (InvocationContext, PreparedGeneralTurn) {
     let tool_registry = Arc::new(ToolRegistry::new());
     register_core_local_tools(tool_registry.as_ref());
-    let workspace_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&workspace_dir).expect("workspace directory should exist");
-    let memory_store = Arc::new(TestMemoryStore::new());
-    for idx in 0..4 {
-        memory_store.append_prompt_turn(
-            format!("turn-{idx}"),
-            i64::from(idx + 1),
-            vec![
-                (
-                    SessionPromptMessageRole::User,
-                    format!("historical user message {idx} with continuity"),
-                ),
-                (
-                    SessionPromptMessageRole::Assistant,
-                    format!("historical assistant message {idx} with enough content to cross the preemptive compaction trigger without exhausting the full prompt budget"),
-                ),
-            ],
-        );
-    }
-
-    let mut config = AgentKernelConfig {
-        workspace_dir: workspace_dir.to_string_lossy().to_string(),
-        ..Default::default()
-    };
-    configure_test_skill_root(&mut config, &workspace_dir);
-    config.prompt.bootstrap.enabled = false;
-    config.prompt.window.compaction_buffer_tokens = 32;
-    config.prompt.window.reserved_output_tokens =
-        talos_config::ReservedOutputPolicy::Fixed { tokens: 128 };
-    config.compaction.recent_messages_keep = 8;
-    config.compaction.trigger_ratio_percent = 1;
-    config.compaction.hard_ratio_percent = 100;
-
     let mut ctx = build_ctx_with_stream(None);
-    ctx.selected_model_info.model.context_window = 6_000;
-
+    ctx.selected_model_info.model.context_window = context_window;
     let prepared = prepare_general_turn(
         &mut ctx,
         "talos",
@@ -333,11 +301,33 @@ async fn test_prepare_general_turn_compacts_session_history_when_prompt_reaches_
         provider,
         tool_registry,
         memory_store,
-        &config,
-        Some(skill_options_from_config(&workspace_dir, &config)),
+        config,
+        Some(skill_options_from_config(workspace_dir, config)),
     )
     .await
     .expect("prompt prepare should succeed");
+    (ctx, prepared)
+}
+
+#[tokio::test]
+async fn test_prepare_general_turn_compacts_session_history_when_prompt_reaches_trigger_ratio() {
+    let provider = Arc::new(SummaryProvider::new(vec![
+            "{\"mode\":\"compaction\",\"title\":\"Prompt Compact\",\"facts\":[\"history condensed\"],\"open_tasks\":[\"continue the current turn\"]}".to_string(),
+        ]));
+    let (workspace_dir, memory_store, mut config) = compaction_fixture(
+        4,
+        32,
+        |idx| format!("historical user message {idx} with continuity"),
+        |idx| {
+            format!("historical assistant message {idx} with enough content to cross the preemptive compaction trigger without exhausting the full prompt budget")
+        },
+    );
+    config.compaction.recent_messages_keep = 8;
+    config.compaction.trigger_ratio_percent = 1;
+    config.compaction.hard_ratio_percent = 100;
+
+    let (_ctx, prepared) =
+        prepare_compaction_case(6_000, provider, memory_store, &config, &workspace_dir).await;
 
     let compaction = prepared
         .prompt_diagnostics
@@ -365,35 +355,14 @@ async fn test_run_general_turn_updates_compaction_state_to_recovery_after_succes
     ]));
     let tool_registry = Arc::new(ToolRegistry::new());
     register_core_local_tools(tool_registry.as_ref());
-    let workspace_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&workspace_dir).expect("workspace directory should exist");
-    let memory_store = Arc::new(TestMemoryStore::new());
-    for idx in 0..24 {
-        memory_store.append_prompt_turn(
-            format!("turn-{idx}"),
-            i64::from(idx + 1),
-            vec![
-                (
-                    SessionPromptMessageRole::User,
-                    format!("historical user message {idx}"),
-                ),
-                (
-                    SessionPromptMessageRole::Assistant,
-                    format!("historical assistant message {idx} with enough content to stress the prompt window and preserve continuity"),
-                ),
-            ],
-        );
-    }
-
-    let mut config = AgentKernelConfig {
-        workspace_dir: workspace_dir.to_string_lossy().to_string(),
-        ..Default::default()
-    };
-    configure_test_skill_root(&mut config, &workspace_dir);
-    config.prompt.bootstrap.enabled = false;
-    config.prompt.window.compaction_buffer_tokens = 32;
-    config.prompt.window.reserved_output_tokens =
-        talos_config::ReservedOutputPolicy::Fixed { tokens: 128 };
+    let (workspace_dir, memory_store, mut config) = compaction_fixture(
+        24,
+        32,
+        |idx| format!("historical user message {idx}"),
+        |idx| {
+            format!("historical assistant message {idx} with enough content to stress the prompt window and preserve continuity")
+        },
+    );
     config.compaction.recent_messages_keep = 24;
 
     let mut ctx = build_ctx_with_stream(None);
@@ -432,62 +401,22 @@ async fn test_run_general_turn_updates_compaction_state_to_recovery_after_succes
 
 #[tokio::test]
 async fn test_prepare_general_turn_drops_sections_only_after_compaction_exhausted() {
-    let provider = Arc::new(SummaryProvider {
-        requests: std::sync::Mutex::new(Vec::new()),
-        responses: std::sync::Mutex::new(std::collections::VecDeque::from(vec![
+    let provider = Arc::new(SummaryProvider::new(vec![
             "{\"mode\":\"compaction\",\"title\":\"Prompt Compact\",\"facts\":[\"history condensed\"],\"open_tasks\":[\"continue the current turn\"]}".to_string(),
-        ])),
-    });
-    let tool_registry = Arc::new(ToolRegistry::new());
-    register_core_local_tools(tool_registry.as_ref());
+        ]));
 
-    let workspace_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&workspace_dir).expect("workspace directory should exist");
-    let memory_store = Arc::new(TestMemoryStore::new());
-    for idx in 0..12 {
-        memory_store.append_prompt_turn(
-            format!("turn-{idx}"),
-            i64::from(idx + 1),
-            vec![
-                (
-                    SessionPromptMessageRole::User,
-                    format!("historical user message {idx}"),
-                ),
-                (
-                    SessionPromptMessageRole::Assistant,
-                    format!("historical assistant message {idx} with enough content to stress the compacted prompt window"),
-                ),
-            ],
-        );
-    }
-
-    let mut config = AgentKernelConfig {
-        workspace_dir: workspace_dir.to_string_lossy().to_string(),
-        ..Default::default()
-    };
-    configure_test_skill_root(&mut config, &workspace_dir);
-    config.prompt.bootstrap.enabled = false;
-    config.prompt.window.compaction_buffer_tokens = 64;
-    config.prompt.window.reserved_output_tokens =
-        talos_config::ReservedOutputPolicy::Fixed { tokens: 128 };
+    let (workspace_dir, memory_store, mut config) = compaction_fixture(
+        12,
+        64,
+        |idx| format!("historical user message {idx}"),
+        |idx| {
+            format!("historical assistant message {idx} with enough content to stress the compacted prompt window")
+        },
+    );
     config.compaction.recent_messages_keep = 24;
 
-    let mut ctx = build_ctx_with_stream(None);
-    ctx.selected_model_info.model.context_window = 900;
-
-    let prepared = prepare_general_turn(
-        &mut ctx,
-        "talos",
-        "assistant",
-        "continue",
-        provider,
-        tool_registry,
-        memory_store,
-        &config,
-        Some(skill_options_from_config(&workspace_dir, &config)),
-    )
-    .await
-    .expect("prompt prepare should succeed");
+    let (_ctx, prepared) =
+        prepare_compaction_case(900, provider, memory_store, &config, &workspace_dir).await;
 
     let compaction = prepared
         .prompt_diagnostics
@@ -511,64 +440,24 @@ async fn test_prepare_general_turn_drops_sections_only_after_compaction_exhauste
 
 #[tokio::test]
 async fn test_prepare_general_turn_records_rejected_compaction_when_summary_is_missing() {
-    let provider = Arc::new(SummaryProvider {
-        requests: std::sync::Mutex::new(Vec::new()),
-        responses: std::sync::Mutex::new(std::collections::VecDeque::from(vec![
-            "{\"title\":\"   \",\"facts\":[\"history condensed\"]}".to_string(),
-            "{\"title\":\"   \",\"facts\":[\"history condensed\"]}".to_string(),
-            "{\"title\":\"   \",\"facts\":[\"history condensed\"]}".to_string(),
-        ])),
-    });
-    let tool_registry = Arc::new(ToolRegistry::new());
-    register_core_local_tools(tool_registry.as_ref());
+    let provider = Arc::new(SummaryProvider::new(vec![
+        "{\"title\":\"   \",\"facts\":[\"history condensed\"]}".to_string(),
+        "{\"title\":\"   \",\"facts\":[\"history condensed\"]}".to_string(),
+        "{\"title\":\"   \",\"facts\":[\"history condensed\"]}".to_string(),
+    ]));
 
-    let workspace_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&workspace_dir).expect("workspace directory should exist");
-    let memory_store = Arc::new(TestMemoryStore::new());
-    for idx in 0..12 {
-        memory_store.append_prompt_turn(
-            format!("turn-{idx}"),
-            i64::from(idx + 1),
-            vec![
-                (
-                    SessionPromptMessageRole::User,
-                    format!("historical user message {idx}"),
-                ),
-                (
-                    SessionPromptMessageRole::Assistant,
-                    format!("historical assistant message {idx} with enough content to stress the compacted prompt window"),
-                ),
-            ],
-        );
-    }
-
-    let mut config = AgentKernelConfig {
-        workspace_dir: workspace_dir.to_string_lossy().to_string(),
-        ..Default::default()
-    };
-    configure_test_skill_root(&mut config, &workspace_dir);
-    config.prompt.bootstrap.enabled = false;
-    config.prompt.window.compaction_buffer_tokens = 64;
-    config.prompt.window.reserved_output_tokens =
-        talos_config::ReservedOutputPolicy::Fixed { tokens: 128 };
+    let (workspace_dir, memory_store, mut config) = compaction_fixture(
+        12,
+        64,
+        |idx| format!("historical user message {idx}"),
+        |idx| {
+            format!("historical assistant message {idx} with enough content to stress the compacted prompt window")
+        },
+    );
     config.compaction.recent_messages_keep = 24;
 
-    let mut ctx = build_ctx_with_stream(None);
-    ctx.selected_model_info.model.context_window = 900;
-
-    let prepared = prepare_general_turn(
-        &mut ctx,
-        "talos",
-        "assistant",
-        "continue",
-        provider,
-        tool_registry,
-        memory_store,
-        &config,
-        Some(skill_options_from_config(&workspace_dir, &config)),
-    )
-    .await
-    .expect("prompt prepare should succeed");
+    let (ctx, prepared) =
+        prepare_compaction_case(900, provider, memory_store, &config, &workspace_dir).await;
 
     let compaction = prepared
         .prompt_diagnostics
@@ -598,13 +487,10 @@ async fn test_prepare_general_turn_records_rejected_compaction_when_summary_is_m
 async fn test_prepare_general_turn_rejects_blocked_session_state() {
     let provider = Arc::new(NoopLlmProvider);
     let tool_registry = Arc::new(ToolRegistry::new());
-    let workspace_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&workspace_dir).expect("workspace directory should exist");
+    let workspace_dir = test_workspace_dir();
     let memory_store = Arc::new(TestMemoryStore::new());
-    let mut config = AgentKernelConfig::default();
+    let mut config = workspace_kernel_config(&workspace_dir);
     config.prompt.bootstrap.enabled = false;
-    config.workspace_dir = workspace_dir.to_string_lossy().to_string();
-    configure_test_skill_root(&mut config, &workspace_dir);
 
     let mut ctx = build_ctx_with_stream(None);
     ctx.session.state.compaction = Some(SessionCompactionState::blocked_prompt_budget_exhausted());
@@ -628,15 +514,11 @@ async fn test_prepare_general_turn_rejects_blocked_session_state() {
 
 #[tokio::test]
 async fn test_run_general_turn_blocks_session_when_budget_remains_exhausted() {
-    let provider = Arc::new(SummaryProvider {
-        requests: std::sync::Mutex::new(Vec::new()),
-        responses: std::sync::Mutex::new(std::collections::VecDeque::from(vec![
+    let provider = Arc::new(SummaryProvider::new(vec![
             "{\"mode\":\"compaction\",\"title\":\"Prompt Compact\",\"facts\":[\"history condensed\"],\"open_tasks\":[\"continue the current turn\"]}".to_string(),
-        ])),
-    });
+        ]));
     let tool_registry = Arc::new(ToolRegistry::new());
-    let workspace_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&workspace_dir).expect("workspace directory should exist");
+    let workspace_dir = test_workspace_dir();
     std::fs::write(
         workspace_dir.join("SOUL.md"),
         "# SOUL\n\nThis bootstrap file intentionally contains a very long stable prefix block to keep the static prompt above a tiny context window.\n\n"
@@ -646,11 +528,7 @@ async fn test_run_general_turn_blocks_session_when_budget_remains_exhausted() {
     let memory_store = Arc::new(TestMemoryStore::new());
     seed_recent_user_message(memory_store.as_ref()).await;
 
-    let mut config = AgentKernelConfig {
-        workspace_dir: workspace_dir.to_string_lossy().to_string(),
-        ..Default::default()
-    };
-    configure_test_skill_root(&mut config, &workspace_dir);
+    let mut config = workspace_kernel_config(&workspace_dir);
     config.prompt.bootstrap.auto_create_missing_files = false;
     config.prompt.window.compaction_buffer_tokens = 8;
     config.prompt.window.reserved_output_tokens =
@@ -688,8 +566,7 @@ async fn test_run_general_turn_blocks_session_when_budget_remains_exhausted() {
 async fn test_prepare_general_turn_uses_compacted_load_policy_during_recovery() {
     let provider = Arc::new(NoopLlmProvider);
     let tool_registry = Arc::new(ToolRegistry::new());
-    let workspace_dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
-    std::fs::create_dir_all(&workspace_dir).expect("workspace directory should exist");
+    let workspace_dir = test_workspace_dir();
     let memory_store = Arc::new(TestMemoryStore::new());
     for idx in 0..4 {
         memory_store.append_prompt_turn(

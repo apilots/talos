@@ -107,7 +107,13 @@ for line in sys.stdin:
             anchors.setdefault(sid, []).append(value)
             update(sid, "agent_message_chunk", messageId=value, content={"type": "text", "text": value})
             send(id=rid, result={"stopReason": "end_turn"})
-        elif value == "before-echo-cancel":
+        elif value == "finish-input":
+            old, prompt = pending.popitem()
+            text(old, "done")
+            send(id=prompt, result={"stopReason": "end_turn"})
+            text(sid, "released")
+            send(id=rid, result={"stopReason": "end_turn"})
+        elif value in ("before-echo-cancel", "hold-input"):
             pending[sid] = rid
             text(sid, "started")
         else:

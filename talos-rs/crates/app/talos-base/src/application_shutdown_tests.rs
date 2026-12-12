@@ -56,17 +56,7 @@ async fn runtime_shutdown_stops_local_execution_before_draining_product_facts() 
         }
     })).unwrap();
     fs::create_dir_all(config.talos_paths().conf_dir.clone()).unwrap();
-    let mut persisted = serde_json::to_value(&config).unwrap();
-    persisted["logging"].as_object_mut().unwrap().remove("file");
-    persisted["storage"]
-        .as_object_mut()
-        .unwrap()
-        .remove("connection_string");
-    fs::write(
-        config.source_path(),
-        serde_json::to_vec(&persisted).unwrap(),
-    )
-    .unwrap();
+    crate::tests::persist_fixture_config(&config);
     let runtime = build_application_runtime_with_migration_dir(config, &test_migrations_dir())
         .await
         .unwrap();

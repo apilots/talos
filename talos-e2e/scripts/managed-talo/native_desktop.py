@@ -3,7 +3,6 @@
 import json
 import os
 from pathlib import Path
-import socket
 import subprocess
 import sys
 import tempfile
@@ -16,13 +15,12 @@ from playwright.sync_api import Error, expect, sync_playwright
 ROOT = Path(__file__).resolve().parents[3]
 DESKTOP = ROOT / 'talos-app/desktop'
 sys.path.insert(0, str(ROOT / 'talos-e2e/scripts'))
+from e2e_net import allocate_ephemeral_port
 from lifecycle import stop_group
 
 
 def port():
-    with socket.socket() as listener:
-        listener.bind(('127.0.0.1', 0))
-        return listener.getsockname()[1]
+    return allocate_ephemeral_port()
 
 
 def electron():

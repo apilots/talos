@@ -4,7 +4,7 @@ use talos_error::TalosResult;
 use talos_types::talos::TalosContentItem;
 
 use crate::runtimes::fs_search::{run, GrepFilesRequest};
-use crate::spec::{ToolBehaviorFlags, ToolResultPolicy};
+use crate::spec::ToolBehaviorFlags;
 use crate::{decode_tool_input, Tool, ToolContext, ToolOutputPayload};
 use talos_tools_sandbox::ToolSandboxOperationKind;
 
@@ -12,13 +12,7 @@ pub struct GrepTool;
 
 #[async_trait]
 impl Tool for GrepTool {
-    fn name(&self) -> &str {
-        "Grep"
-    }
-
-    fn internal_name(&self) -> &str {
-        "grep"
-    }
+    tool_names!("Grep", internal = "grep");
 
     fn description(&self) -> &str {
         "A powerful search tool built on ripgrep.\n\nUsage:\n- Always use Grep for search tasks instead of shell grep or rg.\n- Supports full regex syntax.\n- Filter files with glob patterns.\n- Output modes: content, files_with_matches, or count.\n- Use multiline=true for cross-line patterns.\n- After Grep narrows candidate files, switch to Read for detailed inspection."
@@ -107,9 +101,8 @@ impl Tool for GrepTool {
     fn behavior_flags(&self) -> ToolBehaviorFlags {
         ToolBehaviorFlags {
             read_only: true,
-            destructive: false,
             concurrency_safe: true,
-            requires_user_interaction: false,
+            ..Default::default()
         }
     }
 
@@ -117,13 +110,7 @@ impl Tool for GrepTool {
         Some(ToolSandboxOperationKind::SpawnProcess)
     }
 
-    fn result_policy(&self) -> ToolResultPolicy {
-        ToolResultPolicy {
-            max_inline_bytes: 64 * 1024,
-            persist_large_output: false,
-            preview_lines: 100,
-        }
-    }
+    output_budget!(64 * 1024, preview_lines = 100, persist = false);
 
     async fn execute_payload(
         &self,
@@ -132,24 +119,19 @@ impl Tool for GrepTool {
     ) -> TalosResult<ToolOutputPayload> {
         let request: GrepFilesRequest = decode_tool_input(input, "Grep")?;
         let response = run(&request, &context).await?;
-        let structured = serde_json::to_value(&response).map_err(|err| {
-            talos_error::TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                format!("serialize Grep response: {}", err),
-            )
-        })?;
-        Ok(ToolOutputPayload::success_with_content_items(
-            structured,
+        ToolOutputPayload::success_json_with_content_items(
+            &response,
+            "serialize Grep response",
             vec![TalosContentItem::SearchResults {
-                query: Some(response.query),
-                matches: response.matches,
+                query: Some(response.query.clone()),
+                matches: response.matches.clone(),
                 offset: response.offset,
                 limit: response.limit,
                 total_matches: Some(response.total_matches),
                 more_available: response.more_available,
                 partial: response.partial,
             }],
-        ))
+        )
     }
 }
 

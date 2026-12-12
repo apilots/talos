@@ -12,10 +12,7 @@ pub struct AgentDefinitionListResult {
     pub data: Vec<crate::AgentDefinitionObservation>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentDefinitionReadParams {
-    pub agent_id: String,
-}
+pub use agent_pb::AgentDefinitionReadParams;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentDefinitionCreateParams {
@@ -26,17 +23,6 @@ pub struct AgentDefinitionCreateParams {
     pub provider_kind: AgentProviderKind,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentDefinitionUpdateParams {
-    pub agent_id: String,
-    pub expected_definition_revision: u64,
-    pub name: String,
-    pub enabled: bool,
-    pub description: String,
-}
+pub use agent_pb::AgentDefinitionUpdateParams;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentDefinitionDeleteParams {
-    pub agent_id: String,
-    pub expected_definition_revision: u64,
-}
+pub use agent_pb::AgentDefinitionDeleteParams;

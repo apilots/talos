@@ -41,6 +41,7 @@ async fn compact_mapped(
     mapper: &mut KernelAgentEventMapper,
 ) -> AgentResult<TokenUsage> {
     let provider = &session.provider;
+    let model = context.configured_model()?;
     let config = provider.effective_kernel_config(context);
     let llm_provider = provider
         .llm_provider_router
@@ -62,7 +63,6 @@ async fn compact_mapped(
         ))
         .await?;
 
-    let model = context.configured_model()?;
     let report = tokio::select! {
         result = compact_session_memory(
             MemoryFormationParams {

@@ -12,7 +12,8 @@
 - `crates/common/fs/`: bounded and safe filesystem operations.
 - `crates/common/knowledge-format/`: shared structured knowledge document format.
 - `crates/common/prompt/`: prompt and dynamic context construction.
-- `crates/common/types/`: shared domain and API objects.
+- `crates/common/types/`: shared domain and API objects, including Skill and tool prompt contracts.
+- `crates/common/agent-pb/`: generated protobuf messages and optional gRPC bindings.
 
 - `crates/common/agent-api/`: canonical Agent messages, events and history objects.
 - `crates/common/agent-protocol/` and `agent-pb/`: shared Worker ports and generated wire types.
@@ -43,13 +44,14 @@
 - `crates/gateway/relay-server/`: optional, bounded personal-product HTTP transport over outbound WSS. Cloud products enter their Server services directly; the Relay retains no product database.
 - `crates/orchestration/router/` and `coordinator/`: Agent binding and dispatch.
 - `crates/gateway/`: shared Gateway API, HTTP, JSON-RPC app-server, and protocol definitions.
+- `crates/gateway/sdk/`: Rust client for Gateway and App Server.
 
 ## Composition and entry points
 
-- `crates/app/talos-base/`: shared runtime composition for product binaries and embedded clients. `server` gates cloud authority/listeners; `relay` adds the Server relay, while `relay-client` composes personal outbound publishing. Personal entry points do not depend on Server implementation libraries.
+- `crates/app/talos-base/`: shared runtime composition for product binaries and embedded clients. `server` gates channel orchestration and cloud authority/listeners; `relay` adds the Server relay, while `relay-client` composes personal outbound publishing. Personal entry points do not depend on Server implementation libraries.
 - `crates/app/talos-worker/`: Worker Agent/Manager/Metrics APIs, instance composition and shared RPC/Lib ingress for embedded and standalone hosts.
 - `crates/app/talos-upgrade/`: release upgrade capability.
-- `apps/sdk/` and `apps/sdk-embedded/`: protocol and in-process Rust SDKs.
+- `apps/sdk-embedded/`: in-process Rust SDK.
 - `apps/tui/`: the `talos` terminal product.
 - `bin/app-server/`: local JSON-RPC adapter binary.
 - `bin/talos-server/`: HTTP and Web UI server binary.

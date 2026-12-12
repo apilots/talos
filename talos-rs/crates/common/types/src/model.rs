@@ -114,6 +114,23 @@ impl ModelSelection {
         }
     }
 
+    /// Apply the same selection checks at settings validation and Worker admission.
+    pub fn resolve_in_catalog(&self, catalog: Vec<ModelInfo>) -> crate::TalosResult<ModelInfo> {
+        let model = catalog
+            .into_iter()
+            .find(|model| {
+                model.provider == self.model_ref.provider && model.model.id == self.model_ref.id
+            })
+            .ok_or_else(|| {
+                crate::TalosError::localized(talos_error::ErrorLocalization::ModelNotConfigured {
+                    provider: self.model_ref.provider.clone(),
+                    model: self.model_ref.id.clone(),
+                })
+            })?;
+        self.resolve_reasoning(&model)?;
+        Ok(model)
+    }
+
     /// Resolves the product-level selection against the selected model's capabilities.
     pub fn resolve_reasoning(
         &self,

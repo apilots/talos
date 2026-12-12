@@ -87,6 +87,9 @@ impl TuiApp {
     }
 
     fn apply_cleared_session_snapshot(&mut self, session: &talos_sdk::SessionInfo) {
+        self.session_event_cursor = None;
+        self.session_history_expired = false;
+        self.session_subscription = None;
         self.apply_session_snapshot(session);
         self.input_buffer.clear();
         self.cursor_index = 0;

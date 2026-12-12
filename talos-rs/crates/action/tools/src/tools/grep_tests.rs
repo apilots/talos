@@ -22,9 +22,7 @@ async fn execute_payload_returns_search_results_content_item() {
         .await
         .expect("grep should execute");
 
-    let ToolOutputPayload::Function { content_items, .. } = payload else {
-        panic!("grep should return function payload");
-    };
+    let (_, content_items) = crate::test_support::function_output(payload);
     assert!(matches!(
         content_items.first(),
         Some(TalosContentItem::SearchResults { matches, .. }) if matches.len() == 1

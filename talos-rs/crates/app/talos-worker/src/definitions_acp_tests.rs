@@ -180,7 +180,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
             .local_harness(&host, id, &auth, &coordinator)
             .unwrap();
         use talos_types::AgentConfigValue;
-        let environment = worker.environment();
+        let environment = worker.local_environment(&host, auth.clone()).unwrap();
         let catalog = environment
             .list_models(context(), Some(id.to_owned()))
             .await
@@ -247,6 +247,26 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
                 })
                 .await
                 .expect("native prompt must start before additional input");
+                let activity = |action| {
+                    environment.session_activity(
+                        context(),
+                        talos_types::SessionActivityRequest {
+                            agent_id: id.into(),
+                            session_id: params.context.session.session_id.clone(),
+                            action,
+                        },
+                    )
+                };
+                assert!(activity(talos_types::SessionActivityAction::NativeHistory)
+                    .await
+                    .unwrap_err()
+                    .is_code(ErrorCode::ActiveTurnRunning));
+                assert!(matches!(
+                    activity(talos_types::SessionActivityAction::BackgroundWork)
+                        .await
+                        .unwrap(),
+                    talos_types::SessionActivityResponse::BackgroundWork { .. }
+                ));
                 let mut input = params.input.clone();
                 input.message_id = "additional".into();
                 input.blocks = vec![file];

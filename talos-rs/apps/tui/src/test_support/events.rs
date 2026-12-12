@@ -136,14 +136,7 @@ pub(crate) fn assistant_block_completed_event_for_block(
         started_at: sequence as i64,
         completed_at: Some(sequence as i64),
     };
-    timeline_event(
-        session_id,
-        sequence,
-        AgentEventPayload::MessageBlockCompleted(AgentMessageBlockCompleted {
-            message_id: message_id.into(),
-            block,
-        }),
-    )
+    message_block_completed(session_id, sequence, message_id, block)
 }
 
 pub(crate) fn commentary_block_started_event(
@@ -203,14 +196,7 @@ pub(crate) fn assistant_block_started_event_with_phase(
         started_at: sequence as i64,
         completed_at: None,
     };
-    timeline_event(
-        session_id,
-        sequence,
-        AgentEventPayload::MessageBlockStarted(AgentMessageBlockStarted {
-            message_id: message_id.into(),
-            block,
-        }),
-    )
+    message_block_started(session_id, sequence, message_id, block)
 }
 
 pub(crate) fn pending_assistant_text_delta_event(
@@ -280,14 +266,7 @@ pub(crate) fn reasoning_block_started_event(
         started_at: sequence as i64,
         completed_at: None,
     };
-    timeline_event(
-        session_id,
-        sequence,
-        AgentEventPayload::MessageBlockStarted(AgentMessageBlockStarted {
-            message_id: message_id.into(),
-            block,
-        }),
-    )
+    message_block_started(session_id, sequence, message_id, block)
 }
 
 pub(crate) fn turn_completed_event(session_id: impl Into<String>, sequence: u64) -> TimelineEvent {
@@ -327,14 +306,7 @@ pub(crate) fn execution_summary_completed_event(
         started_at: sequence as i64,
         completed_at: Some(sequence as i64),
     };
-    timeline_event(
-        session_id,
-        sequence,
-        AgentEventPayload::MessageBlockCompleted(AgentMessageBlockCompleted {
-            message_id: message_id.into(),
-            block,
-        }),
-    )
+    message_block_completed(session_id, sequence, message_id, block)
 }
 
 pub(crate) fn context_compaction_block_started_event(
@@ -357,14 +329,7 @@ pub(crate) fn context_compaction_block_started_event(
         started_at: sequence as i64,
         completed_at: None,
     };
-    timeline_event(
-        session_id,
-        sequence,
-        AgentEventPayload::MessageBlockStarted(AgentMessageBlockStarted {
-            message_id: message_id.into(),
-            block,
-        }),
-    )
+    message_block_started(session_id, sequence, message_id, block)
 }
 
 pub(crate) fn context_compaction_delta_event(
@@ -414,14 +379,7 @@ pub(crate) fn tool_call_block_started_event(
         started_at: sequence as i64,
         completed_at: None,
     };
-    timeline_event(
-        session_id,
-        sequence,
-        AgentEventPayload::MessageBlockStarted(AgentMessageBlockStarted {
-            message_id: message_id.into(),
-            block,
-        }),
-    )
+    message_block_started(session_id, sequence, message_id, block)
 }
 
 pub(crate) fn tool_result_block_completed_event(
@@ -453,14 +411,7 @@ pub(crate) fn tool_result_block_completed_event(
         started_at: sequence as i64,
         completed_at: Some(sequence as i64),
     };
-    timeline_event(
-        session_id,
-        sequence,
-        AgentEventPayload::MessageBlockCompleted(AgentMessageBlockCompleted {
-            message_id: message_id.into(),
-            block,
-        }),
-    )
+    message_block_completed(session_id, sequence, message_id, block)
 }
 
 pub(crate) fn tool_progress_event(
@@ -477,6 +428,38 @@ pub(crate) fn tool_progress_event(
             message_id: message_id.into(),
             block_id: format!("tool-{}", call_id.into()),
             delta: AgentMessageBlockDeltaContent::ToolProgress(progress),
+        }),
+    )
+}
+
+fn message_block_started(
+    session_id: impl Into<String>,
+    sequence: u64,
+    message_id: impl Into<String>,
+    block: AgentMessageBlock,
+) -> TimelineEvent {
+    timeline_event(
+        session_id,
+        sequence,
+        AgentEventPayload::MessageBlockStarted(AgentMessageBlockStarted {
+            message_id: message_id.into(),
+            block,
+        }),
+    )
+}
+
+fn message_block_completed(
+    session_id: impl Into<String>,
+    sequence: u64,
+    message_id: impl Into<String>,
+    block: AgentMessageBlock,
+) -> TimelineEvent {
+    timeline_event(
+        session_id,
+        sequence,
+        AgentEventPayload::MessageBlockCompleted(AgentMessageBlockCompleted {
+            message_id: message_id.into(),
+            block,
         }),
     )
 }

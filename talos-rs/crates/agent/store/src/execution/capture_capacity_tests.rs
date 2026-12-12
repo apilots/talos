@@ -2,11 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn maximum_execution_event_can_be_paged_and_overflow_is_rejected_atomically() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-        .await
-        .unwrap();
-    admit(&store).await;
+    let (_directory, store) = admitted_store().await;
     let AgentExecutionCommand::Input { params } = command() else {
         unreachable!()
     };
@@ -155,11 +151,7 @@ async fn maximum_execution_event_can_be_paged_and_overflow_is_rejected_atomicall
 
 #[tokio::test]
 async fn larger_capture_survives_store_and_wire_round_trip_and_rejects_overflow() {
-    let directory = tempfile::tempdir().unwrap();
-    let store = WorkerExecutionStore::open(&directory.path().join("worker.sqlite"))
-        .await
-        .unwrap();
-    admit(&store).await;
+    let (_directory, store) = admitted_store().await;
     let (mut capture, _) = history_supplement();
     capture.payloads.clear();
     let mut request = capture.requests.remove(0);
@@ -182,32 +174,7 @@ async fn larger_capture_survives_store_and_wire_round_trip_and_rejects_overflow(
     let error = store.append_supplement(overflow).await.unwrap_err();
     assert_eq!(error.error_code(), ErrorCode::SessionBudgetExceeded);
 
-    store
-        .append(
-            &session(),
-            vec![event(
-                2,
-                AgentEventPayload::TurnFailed(talos_agent_api::AgentTurnFailed {
-                    error: TalosError::new(ErrorCode::Cancelled, "Cancelled.").to_api_error(),
-                    retryable: false,
-                }),
-            )],
-            &checkpoint(2),
-            Some(agent_protocol::AgentExecutionSettlement::Finished {
-                memory_usage: vec![],
-                metrics: Default::default(),
-            }),
-        )
-        .await
-        .unwrap();
-    let page = store
-        .read_events(AgentSessionEventsParams {
-            session: session(),
-            after_cursor: None,
-            limit: 256,
-        })
-        .await
-        .unwrap();
+    let page = seal_and_read_capture(&store).await;
     let decoded = agent_protocol::execution_events_pb::decode_page(
         agent_protocol::execution_events_pb::encode_page(page).unwrap(),
     )

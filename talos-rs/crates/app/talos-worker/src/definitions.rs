@@ -96,40 +96,8 @@ impl AgentDefinitions {
             .cloned()
     }
 
-    #[cfg(test)]
-    fn harness(&self, id: &str) -> Option<Arc<dyn AgentHarness>> {
-        self.runtime(id).and_then(|runtime| runtime.harness)
-    }
-
-    pub(crate) async fn session_activity(
-        &self,
-        context: WorkerEnvironmentContext,
-        request: talos_types::SessionActivityRequest,
-    ) -> TalosResult<talos_types::SessionActivityResponse> {
-        let harness = self.router.harness(&request.agent_id)?;
-        let workspace = self.workspace(&context, &request.agent_id)?;
-        harness
-            .session_activity(
-                AgentSessionContext {
-                    agent_id: request.agent_id,
-                    session_id: request.session_id,
-                    workspace,
-                    definition: None,
-                },
-                request.action,
-            )
-            .await
-    }
-
-    pub(crate) async fn model_catalog(
-        &self,
-        context: &WorkerEnvironmentContext,
-        id: &str,
-    ) -> TalosResult<Option<talos_types::ModelListResponse>> {
-        self.router
-            .harness(id)?
-            .model_catalog(self.workspace(context, id)?)
-            .await
+    pub(crate) fn router(&self) -> &talos_agent::AgentRouter {
+        &self.router
     }
 
     pub(crate) fn workspace(

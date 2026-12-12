@@ -3,16 +3,9 @@ use super::*;
 async fn deletion_fixture(
     mode: TestAgentExecutionMode,
 ) -> (TalosService, Arc<DatabaseSessionStore>) {
-    let (service, store) = test_application(
-        Arc::new(TestAgentExecution { mode }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, store) = test_application_mode(mode).await;
     service
-        .create_session(
-            &Actor::regular("member-user"),
-            create_session_params("delete-target", request_source(), None),
-        )
+        .create_http_session(&Actor::regular("member-user"), "delete-target")
         .await
         .unwrap();
     (service, store)

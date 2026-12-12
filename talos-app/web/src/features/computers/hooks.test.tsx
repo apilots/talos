@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { PropsWithChildren } from "react";
+import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   useComputers,
@@ -31,9 +31,7 @@ function show() {
     defaultOptions: { queries: { retry: false } },
   });
   return renderHook(useComputers, {
-    wrapper: ({ children }: PropsWithChildren) => (
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
-    ),
+    wrapper: createQueryWrapper(client),
   });
 }
 beforeEach(() => {
@@ -142,7 +140,7 @@ it("reads details from the Server without filling them from a cached directory r
   });
   computers.read.mockImplementation(() => new Promise(() => {}));
   const { result } = renderHook(() => useComputer("server-worker"), {
-    wrapper: ({ children }: PropsWithChildren) => <QueryClientProvider client={query}>{children}</QueryClientProvider>,
+    wrapper: createQueryWrapper(query),
   });
   await waitFor(() => expect(computers.read).toHaveBeenCalledWith({ nodeId: "server-worker" }, expect.any(AbortSignal)));
   expect(result.current.data).toBeUndefined();
@@ -164,7 +162,7 @@ it("preserves selection but withdraws remote detail after a cloud timeout", asyn
 it("hides stale Computer detail after a failed refetch and restores it after recovery", async () => {
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const { result } = renderHook(() => useComputer("server-worker"), {
-    wrapper: ({ children }: PropsWithChildren) => <QueryClientProvider client={query}>{children}</QueryClientProvider>,
+    wrapper: createQueryWrapper(query),
   });
   await waitFor(() => expect(result.current.data?.nodeId).toBe("server-worker"));
   computers.read.mockRejectedValue(new TypeError("Offline"));

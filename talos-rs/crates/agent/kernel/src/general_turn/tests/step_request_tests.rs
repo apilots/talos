@@ -1,43 +1,20 @@
 use super::*;
 use talos_llm_provider::{ChatMessage, ModelSpeed, ReasoningEffort};
-use talos_prompt::{PromptMode, PromptWindowUsage};
 
 #[tokio::test]
 async fn test_build_general_turn_step_request() {
     let mut prepared = PreparedGeneralTurn {
-        registration: None,
-        trajectory: None,
-        browser_uploads: Vec::new(),
-        session_id: "s1".to_string(),
-        user_id: "u1".to_string(),
-        invocation_id: "i1".to_string(),
-        agent_id: "a1".to_string(),
-        workspace_id: "default".to_string(),
-        project_root: None,
         selected_model: "model".to_string(),
         max_output_tokens: Some(2_048),
         reasoning_effort: Some(ReasoningEffort::Medium),
         speed: ModelSpeed::Fast,
-        attachment_tokens: 0,
-        image_input_enabled: false,
-        messages: vec![ChatMessage::user("current user input")],
-        maintenance_usage: TokenUsage::default(),
-        tool_selection_request: talos_tools::ToolSelectionRequest::default().with_session_id("s1"),
-        prompt_diagnostics: PromptDiagnostics {
-            mode: PromptMode::Full,
-            included_sections: Vec::new(),
-            dropped_sections: Vec::new(),
-            bootstrap_files: Vec::new(),
-            total_estimated_tokens: 0,
-            static_estimated_tokens: 0,
-            dynamic_estimated_tokens: 0,
-            window_usage: PromptWindowUsage::default(),
-            session_history_compaction: None,
-        },
-        prompt_warning_state: None,
-        stream_tx: None,
-        message_rx: None,
-        run_tasks: crate::test_run_tasks(),
+        ..prepared_general_turn(
+            "s1",
+            "i1",
+            vec![ChatMessage::user("current user input")],
+            "s1",
+            None,
+        )
     };
     let mut state = GeneralTurnLoopState::new(&prepared);
 

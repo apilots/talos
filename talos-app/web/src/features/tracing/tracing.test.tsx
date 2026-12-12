@@ -1,52 +1,31 @@
-import type { TalosWebClient } from "@/shared/api/client";
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
 import type { AppProtocol as API } from "@talos/sdk-core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { installTracingDom, cleanupTracingDom } from "./tracing.test-utils";
+import { renderWithQueryClient } from "@/shared/test/query-wrapper";
+import { installTracingDom, trajectory as mocks } from "./tracing.test-utils";
 import { i18n } from "@/shared/i18n/setup";
 import { SessionTracingPanel } from "./components/SessionTracingPanel";
 import { history, identity, request, ref, prompt } from "./tracing.fixtures";
-const mocks = vi.hoisted(() => ({
-  capabilities: vi.fn<TalosWebClient["trajectory"]["capabilities"]>(),
-  readTurn: vi.fn<TalosWebClient["trajectory"]["readTurn"]>(),
-  readRequest: vi.fn<TalosWebClient["trajectory"]["readRequest"]>(),
-  readTool: vi.fn<TalosWebClient["trajectory"]["readTool"]>(),
-  payload: vi.fn<TalosWebClient["trajectory"]["payload"]>(),
-}));
-vi.mock("@/shared/api/client", () => ({
-  getTalosClient: () => ({ trajectory: mocks }),
-}));
 vi.mock("@/features/chat", () => ({
   useConnectionKey: () => "test-connection",
 }));
 function mount(visible = true) {
-  const cache = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
   const panel = (isVisible: boolean) => (
-    <QueryClientProvider client={cache}>
-      <SessionTracingPanel
-        sessionId="s"
-        visible={isVisible}
-        history={history}
-      />
-    </QueryClientProvider>
+    <SessionTracingPanel sessionId="s" visible={isVisible} history={history} />
   );
-  const result = render(panel(visible));
+  const result = renderWithQueryClient(panel(visible));
   return (next: boolean) => result.rerender(panel(next));
 }
 beforeEach(async () => {
   vi.clearAllMocks();
-  installTracingDom({ narrow: true });
+  installTracingDom();
   await i18n.changeLanguage("en");
   mocks.capabilities.mockResolvedValue({
     supported: true,
@@ -66,9 +45,6 @@ beforeEach(async () => {
     outputs: [],
   });
   mocks.payload.mockResolvedValue(prompt);
-});
-afterEach(() => {
-  cleanupTracingDom();
 });
 describe("Session tracing", () => {
   it("queries only while visible and cancels metadata paging and pending bodies", async () => {

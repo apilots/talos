@@ -2,13 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn first_turn_idempotency_conflict_does_not_leave_session_record() {
-    let (service, store) = test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::ExecutionFailed,
-        }),
-        configured_test_config(),
-    )
-    .await;
+    let (service, store) = test_application_mode(TestAgentExecutionMode::ExecutionFailed).await;
     let reservation = store
         .reserve_command(turn_submission_reservation(
             "session-idempotency-conflict",

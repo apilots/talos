@@ -1,4 +1,5 @@
 use super::*;
+use talos_error::ErrorCode;
 
 fn paths() -> crate::TalosPaths {
     crate::TalosPaths::from_home(PathBuf::from("/tmp/talos-home"))

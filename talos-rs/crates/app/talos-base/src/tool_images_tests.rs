@@ -1,14 +1,10 @@
 use super::*;
 use std::collections::BTreeMap;
-use talos_storage::SqliteStorage;
 use talos_store::{file::DatabaseFileStore, project::StorageProjectStore};
 
 #[tokio::test]
 async fn screenshots_use_owned_files_and_preserve_completed_uploads_on_later_failure() {
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    let migrations =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite");
-    talos_store::migration::run_migrations(storage.pool(), &migrations)
+    let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
     let root = tempfile::tempdir().unwrap();

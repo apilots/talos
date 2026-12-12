@@ -1,22 +1,21 @@
-use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
+use crate::test_support::{last_projected_event, ProjectTestWorkerEvents, TestWorkerEvents};
 use std::sync::Arc;
 
 use talos_agent_api::{
     AgentEvent, AgentEventPayload, AgentMessage, AgentMessageBlock, AgentMessageBlockContent,
-    AgentMessageBlockStatus, AgentMessageRole, AgentMessageStatus, AgentStopReason,
-    AgentTurnCompleted, AgentTurnRef,
+    AgentMessageBlockStatus, AgentMessageRole, AgentMessageStatus, AgentTurnRef,
 };
 use talos_storage::SqliteStorage;
 use talos_store::session::{AgentExecutionStore, DatabaseSessionStore};
 
 use super::SessionHistoryService;
 use crate::test_support::{
-    canonical_completed_message_events, commit_test_running_turn, run_test_migrations,
+    canonical_completed_message_events, commit_test_running_turn, complete_test_turn,
+    run_test_migrations,
 };
 use crate::TimelineEventService;
 
-#[path = "test_support.rs"]
-mod test_support;
+use crate::test_support::counting_storage as test_support;
 use test_support::CountingStorage;
 
 #[path = "reset_race_tests.rs"]
@@ -27,12 +26,7 @@ async fn fixture() -> (
     SessionHistoryService,
     Arc<CountingStorage>,
 ) {
-    let storage = Arc::new(CountingStorage::new(
-        SqliteStorage::new_with_max_connections(":memory:", 1)
-            .await
-            .expect("test storage should open"),
-    ));
-    run_test_migrations(storage.inner.pool()).await;
+    let storage = CountingStorage::in_memory().await;
     let store = Arc::new(
         DatabaseSessionStore::new(storage.clone())
             .await
@@ -55,7 +49,7 @@ async fn completed_history_reads_terminal_metrics_beyond_the_first_event_page() 
         }),
     );
     let admission = commit_test_running_turn(store.as_ref(), identity.clone(), user).await;
-    let mut sequence = admission.events.last().unwrap().sequence;
+    let mut sequence = admission.events.last().unwrap().event.sequence;
     let mut metrics = talos_agent_api::AgentRunMetrics::default();
     // Exercise the UI checkpoint page boundary without a transaction per token.
     let mut batch = Vec::new();
@@ -75,24 +69,8 @@ async fn completed_history_reads_terminal_metrics_beyond_the_first_event_page() 
                 .unwrap();
         }
     }
-    let terminal = store
-        .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
-            identity: identity.clone(),
-            sequence: sequence + 1,
-            occurred_at: 13,
-            payload: AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                stop_reason: AgentStopReason::EndTurn,
-            }),
-        }]))
-        .await
-        .map(|commit| {
-            commit
-                .events
-                .into_iter()
-                .last()
-                .expect("terminal Worker projection")
-        })
-        .unwrap();
+    let terminal =
+        last_projected_event(complete_test_turn(&store, &identity, sequence + 1, 13).await);
     let turns = history
         .read(&identity.session_id, None, Some(1))
         .await
@@ -160,6 +138,7 @@ async fn commit_completed_turn(store: &DatabaseSessionStore, identity: AgentTurn
             .events
             .last()
             .expect("admission should persist events")
+            .event
             .sequence
             + 1,
     );
@@ -174,21 +153,25 @@ async fn commit_completed_turn(store: &DatabaseSessionStore, identity: AgentTurn
             .await
             .expect("assistant message lifecycle should commit");
     }
-    let terminal = store
-        .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
-            identity,
-            sequence: terminal_sequence,
-            occurred_at: 13,
-            payload: AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                stop_reason: AgentStopReason::EndTurn,
-            }),
-        }]))
-        .await
-        .expect("terminal event should commit");
+    let terminal = complete_test_turn(store, &identity, terminal_sequence, 13).await;
     store
         .complete_worker_settlement(&terminal.cursor)
         .await
         .expect("history fixture settlement should complete");
+}
+
+async fn complete_numbered_turns(
+    store: &DatabaseSessionStore,
+    turns: impl IntoIterator<Item = u32>,
+) {
+    for turn in turns {
+        commit_completed_turn(
+            store,
+            AgentTurnRef::new("session-1", format!("turn-{turn}")),
+            &turn.to_string(),
+        )
+        .await;
+    }
 }
 
 #[tokio::test]
@@ -217,24 +200,12 @@ async fn history_reduces_only_canonical_events_into_complete_turns() {
 #[tokio::test]
 async fn history_notice_reads_do_not_grow_per_turn() {
     let (store, history, storage) = fixture().await;
-    commit_completed_turn(
-        store.as_ref(),
-        AgentTurnRef::new("session-1", "turn-1"),
-        "1",
-    )
-    .await;
+    complete_numbered_turns(&store, [1]).await;
     storage.take_notice_reads();
     history.read("session-1", None, Some(100)).await.unwrap();
     let single_turn_reads = storage.take_notice_reads();
 
-    for suffix in ["2", "3"] {
-        commit_completed_turn(
-            store.as_ref(),
-            AgentTurnRef::new("session-1", format!("turn-{suffix}")),
-            suffix,
-        )
-        .await;
-    }
+    complete_numbered_turns(&store, [2, 3]).await;
     let warning = publish_warning(&history, AgentTurnRef::new("session-1", "turn-2")).await;
     commit_completed_turn(
         store.as_ref(),
@@ -277,7 +248,7 @@ async fn history_does_not_load_a_long_running_turn() {
         ),
     )
     .await;
-    let mut sequence = admission.events.last().unwrap().sequence;
+    let mut sequence = admission.events.last().unwrap().event.sequence;
     for duration in 1..=2050 {
         sequence += 1;
         store
@@ -326,13 +297,7 @@ async fn history_does_not_load_a_long_running_turn() {
             }),
         }]))
         .await
-        .map(|commit| {
-            commit
-                .events
-                .into_iter()
-                .last()
-                .expect("terminal Worker projection")
-        })
+        .map(last_projected_event)
         .unwrap();
     let expected = history
         .read(&identity.session_id, None, Some(10))
@@ -373,14 +338,7 @@ async fn history_does_not_load_a_long_running_turn() {
 #[tokio::test]
 async fn history_notice_limits_apply_per_turn_without_poisoning_the_previous_page() {
     let (store, history, _) = fixture().await;
-    for suffix in ["1", "2"] {
-        commit_completed_turn(
-            store.as_ref(),
-            AgentTurnRef::new("session-1", format!("turn-{suffix}")),
-            suffix,
-        )
-        .await;
-    }
+    complete_numbered_turns(&store, [1, 2]).await;
     let first = publish_warning(&history, AgentTurnRef::new("session-1", "turn-1")).await;
     let mut second = Vec::new();
     for _ in 0..1024 {
@@ -531,18 +489,7 @@ async fn failed_git_placement_survives_later_completed_turns_and_pagination() {
 #[tokio::test]
 async fn history_cursor_keeps_a_fixed_high_water_mark() {
     let (store, history, _) = fixture().await;
-    commit_completed_turn(
-        store.as_ref(),
-        AgentTurnRef::new("session-1", "turn-1"),
-        "1",
-    )
-    .await;
-    commit_completed_turn(
-        store.as_ref(),
-        AgentTurnRef::new("session-1", "turn-2"),
-        "2",
-    )
-    .await;
+    complete_numbered_turns(&store, [1, 2]).await;
 
     let first = history
         .read("session-1", None, Some(1))
@@ -553,12 +500,7 @@ async fn history_cursor_keeps_a_fixed_high_water_mark() {
         .as_deref()
         .expect("another completed Turn should produce a cursor");
     let late_warning = publish_warning(&history, AgentTurnRef::new("session-1", "turn-2")).await;
-    commit_completed_turn(
-        store.as_ref(),
-        AgentTurnRef::new("session-1", "turn-3"),
-        "3",
-    )
-    .await;
+    complete_numbered_turns(&store, [3]).await;
 
     let second = history
         .read("session-1", Some(cursor), Some(10))
@@ -614,14 +556,7 @@ async fn history_cursor_rejects_a_nonterminal_page_boundary() {
 #[tokio::test]
 async fn history_reduces_only_returned_turns() {
     let (store, history, storage) = fixture().await;
-    for suffix in ["1", "2", "3"] {
-        commit_completed_turn(
-            store.as_ref(),
-            AgentTurnRef::new("session-1", format!("turn-{suffix}")),
-            suffix,
-        )
-        .await;
-    }
+    complete_numbered_turns(&store, [1, 2, 3]).await;
     storage.take_checkpoint_reads();
     let page = history.read("session-1", None, Some(1)).await.unwrap();
     let checkpoints = storage.take_checkpoint_reads();
@@ -635,14 +570,7 @@ async fn history_reduces_only_returned_turns() {
 async fn descending_history_keeps_snapshot_and_newest_replay_boundary() {
     use talos_types::SessionHistorySort::{Asc, Desc};
     let (store, history, storage) = fixture().await;
-    for suffix in ["1", "2", "3"] {
-        commit_completed_turn(
-            store.as_ref(),
-            AgentTurnRef::new("session-1", format!("turn-{suffix}")),
-            suffix,
-        )
-        .await;
-    }
+    complete_numbered_turns(&store, [1, 2, 3]).await;
     storage.take_checkpoint_reads();
     let first = history
         .read_sorted("session-1", None, Some(2), Desc)
@@ -674,12 +602,7 @@ async fn descending_history_keeps_snapshot_and_newest_replay_boundary() {
         talos_error::ErrorCode::InvalidRequest
     );
     publish_warning(&history, AgentTurnRef::new("session-1", "turn-1")).await;
-    commit_completed_turn(
-        store.as_ref(),
-        AgentTurnRef::new("session-1", "turn-4"),
-        "4",
-    )
-    .await;
+    complete_numbered_turns(&store, [4]).await;
     let older = history
         .read_sorted("session-1", Some(&cursor), Some(2), Desc)
         .await
@@ -699,14 +622,7 @@ async fn descending_history_keeps_snapshot_and_newest_replay_boundary() {
 async fn descending_history_does_not_reduce_the_lookahead() {
     use talos_types::SessionHistorySort::Desc;
     let (store, history, storage) = fixture().await;
-    for suffix in ["1", "2"] {
-        commit_completed_turn(
-            store.as_ref(),
-            AgentTurnRef::new("session-1", format!("turn-{suffix}")),
-            suffix,
-        )
-        .await;
-    }
+    complete_numbered_turns(&store, [1, 2]).await;
     storage.take_checkpoint_reads();
     let page = history
         .read_sorted("session-1", None, Some(1), Desc)

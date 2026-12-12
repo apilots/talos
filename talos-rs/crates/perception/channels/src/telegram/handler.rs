@@ -1,4 +1,7 @@
+use std::sync::Arc;
+
 use teloxide::prelude::*;
+use teloxide::types::Update;
 use tracing::{error, info};
 
 use crate::policy::PolicyChecker;
@@ -7,9 +10,10 @@ use crate::types::{AccessDecision, MessageContent};
 
 use super::bot::{AccountConfig, GroupConfig, TopicConfig};
 
+#[derive(Clone)]
 pub struct TelegramMessageHandler {
     config: AccountConfig,
-    bot: Bot,
+    pub(super) bot: Bot,
     ctx: ChannelRuntimeContext,
     policy_checker: PolicyChecker,
 }
@@ -33,30 +37,21 @@ impl TelegramMessageHandler {
         }
     }
 
-    pub async fn run(self) {
-        let policy_checker = self.policy_checker.clone();
-        let event_tx = self.ctx.event_tx.clone();
-        let account_id = self.config.id.clone();
-        let groups = self.config.groups.clone();
+    pub fn account_id(&self) -> &str {
+        &self.config.id
+    }
 
-        teloxide::repl(self.bot, move |bot: Bot, msg: Message| {
-            let policy_checker = policy_checker.clone();
-            let event_tx = event_tx.clone();
-            let account_id = account_id.clone();
-            let groups = groups.clone();
+    pub fn webhook_url(&self) -> Option<&str> {
+        self.config.webhook_url.as_deref()
+    }
+
+    pub async fn run(self) {
+        let handler = Arc::new(self);
+        teloxide::repl(handler.bot.clone(), move |msg: Message| {
+            let handler = handler.clone();
             async move {
                 if let Some(text) = msg.text() {
-                    if let Err(e) = Self::handle_message(
-                        bot,
-                        &msg,
-                        text,
-                        &policy_checker,
-                        &event_tx,
-                        &account_id,
-                        &groups,
-                    )
-                    .await
-                    {
+                    if let Err(e) = handler.process_message(&msg, text).await {
                         error!("Failed to handle message: {}", e);
                     }
                 }
@@ -66,14 +61,28 @@ impl TelegramMessageHandler {
         .await;
     }
 
-    async fn handle_message(
-        bot: Bot,
+    #[allow(dead_code)]
+    /// Processes an incoming update from Telegram.
+    pub async fn handle_update(&self, update: Update) {
+        let msg = match update.kind {
+            teloxide::types::UpdateKind::Message(ref msg) => msg,
+            _ => return,
+        };
+
+        let text = match msg.text() {
+            Some(t) => t,
+            None => return,
+        };
+
+        if let Err(e) = self.process_message(msg, text).await {
+            error!("Failed to process message: {}", e);
+        }
+    }
+
+    async fn process_message(
+        &self,
         msg: &Message,
         text: &str,
-        policy_checker: &PolicyChecker,
-        event_tx: &tokio::sync::mpsc::Sender<ChannelEvent>,
-        account_id: &str,
-        groups: &[GroupConfig],
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let user_id = msg
             .from()
@@ -86,16 +95,16 @@ impl TelegramMessageHandler {
         let is_mentioned = text.contains('@');
 
         let access = if is_group {
-            let group_config = groups.iter().find(|g| g.id == chat_id);
+            let group_config = self.config.groups.iter().find(|g| g.id == chat_id);
             check_group_access(
-                policy_checker,
+                &self.policy_checker,
                 &chat_id,
                 is_mentioned,
                 group_config,
                 &thread_id,
             )
         } else {
-            policy_checker.check_dm_access(&user_id, false)
+            self.policy_checker.check_dm_access(&user_id, false)
         };
 
         match access {
@@ -104,7 +113,8 @@ impl TelegramMessageHandler {
                 return Ok(());
             }
             AccessDecision::NeedPairing => {
-                bot.send_message(msg.chat.id, "Please pair with the bot first using /start")
+                self.bot
+                    .send_message(msg.chat.id, "Please pair with the bot first using /start")
                     .await?;
                 return Ok(());
             }
@@ -115,7 +125,7 @@ impl TelegramMessageHandler {
 
         let event = ChannelEvent::Message {
             channel_id: "telegram".to_string(),
-            account_id: account_id.to_string(),
+            account_id: self.config.id.clone(),
             user_id,
             chat_id,
             thread_id,
@@ -124,7 +134,7 @@ impl TelegramMessageHandler {
             reply_to_id: msg.reply_to_message().map(|m| m.id.0.to_string()),
         };
 
-        event_tx.send(event).await?;
+        self.ctx.event_tx.send(event).await?;
 
         Ok(())
     }
@@ -167,7 +177,7 @@ fn check_topic_access(topic: &TopicConfig, is_mentioned: bool) -> AccessDecision
     }
 }
 
-fn build_session_id(
+pub(super) fn build_session_id(
     chat_id: &str,
     thread_id: Option<&str>,
     user_id: &str,

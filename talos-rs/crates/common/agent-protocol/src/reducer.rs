@@ -117,6 +117,11 @@ impl AgentEventReducer {
         self.checkpoint.clone()
     }
 
+    /// Finish a read-only projection without copying the accumulated messages.
+    pub fn into_checkpoint(self) -> AgentRunCheckpoint {
+        self.checkpoint
+    }
+
     pub fn metrics(&self) -> AgentRunMetrics {
         self.checkpoint.metrics.clone()
     }

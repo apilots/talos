@@ -8,7 +8,7 @@ use talos_types::talos::{TalosContentItem, TalosToolTaskStatus};
 use crate::runtimes::bash::{
     run_bash_command_with_policy, BashCommandRequest, BashRunStatus, SandboxPermissions,
 };
-use crate::spec::{ToolBehaviorFlags, ToolResultPolicy, ToolVisibility};
+use crate::spec::{ToolBehaviorFlags, ToolVisibility};
 use crate::{Tool, ToolContext, ToolOutputPayload};
 
 pub struct BashTool;
@@ -31,13 +31,7 @@ struct BashInput {
 
 #[async_trait]
 impl Tool for BashTool {
-    fn name(&self) -> &str {
-        "Bash"
-    }
-
-    fn internal_name(&self) -> &str {
-        "bash"
-    }
+    tool_names!("Bash", internal = "bash");
 
     fn description(&self) -> &str {
         "Run a shell command.\n\nUsage:\n- Use Bash for running tests, builds, git commands, scripts, and other shell-only tasks.\n- Use Read, Grep, Edit, Write, and Glob instead of cat/head/tail, grep/rg, sed/awk, shell heredoc writes, or find when dedicated tools can answer directly.\n- Output previews are bounded by configured bytes and lines. Large output is saved on this Computer; use Grep or Read with offset/limit or byte_offset/max_bytes to inspect the returned path. Do not rerun a completed command just to recover its output.\n- Set timeout to the maximum command runtime in milliseconds.\n- If commands are independent and can run in parallel, issue multiple Bash tool calls in a single message."
@@ -67,20 +61,12 @@ impl Tool for BashTool {
 
     fn behavior_flags(&self) -> ToolBehaviorFlags {
         ToolBehaviorFlags {
-            read_only: false,
             destructive: true,
-            concurrency_safe: false,
-            requires_user_interaction: false,
+            ..Default::default()
         }
     }
 
-    fn result_policy(&self) -> ToolResultPolicy {
-        ToolResultPolicy {
-            max_inline_bytes: 32 * 1024,
-            persist_large_output: true,
-            preview_lines: 60,
-        }
-    }
+    output_budget!(32 * 1024, preview_lines = 60, persist = true);
 
     fn validate_input(&self, input: &Value) -> TalosResult<()> {
         parse_bash_input(input)?;
@@ -203,12 +189,7 @@ fn bash_output_chunk(response: &crate::runtimes::bash::BashSessionResponse) -> (
 }
 
 fn parse_bash_input(input: &Value) -> TalosResult<BashInput> {
-    let parsed: BashInput = serde_json::from_value(input.clone()).map_err(|err| {
-        TalosError::new(
-            talos_error::ErrorCode::InvalidRequest,
-            format!("invalid Bash arguments: {err}"),
-        )
-    })?;
+    let parsed: BashInput = crate::decode_tool_request(input.clone(), "Bash")?;
     if parsed.command.trim().is_empty() {
         return Err(TalosError::new(
             talos_error::ErrorCode::InvalidRequest,

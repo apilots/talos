@@ -540,17 +540,9 @@ fn context(identity: AgentTurnRef, workspace_root: &Path) -> AgentContext {
         model: Some(ModelInfo::from_provider_model(
             "test".to_string(),
             ProviderModelConfig {
-                reasoning_replay: Default::default(),
-                reasoning_efforts: None,
-                request_parameters: Default::default(),
-                id: "model".to_string(),
                 name: "Model".to_string(),
                 context_window: 32_768,
-                reasoning: false,
-                reasoning_effort: Default::default(),
-                speed: Default::default(),
-                input: Vec::new(),
-                cost: Default::default(),
+                ..ProviderModelConfig::new("model")
             },
         )),
         model_selection: ModelSelection::without_reasoning(ModelRef {

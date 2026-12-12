@@ -1,27 +1,12 @@
 //! Deterministic carrier regression; real Provider acceptance lives in group 18.
-use super::test_support::*;
-use super::AgentHarnessRpcAdapter;
-use agent_client::{AgentExecutionConnection, AgentNodeClient, AgentTlsTrust, RemoteAgentClient};
+use super::*;
+use agent_client::{AgentExecutionConnection, AgentNodeClient};
 use agent_pb as pb;
-use agent_protocol::AgentRunSettlement;
-use agent_protocol::{
-    AgentHarness, AgentInputParams, AgentInterruptParams, LeaseValidity, NodeAuth, Registration,
-};
-use std::{
-    pin::Pin,
-    sync::{atomic::Ordering, Arc},
-    time::Duration,
-};
-use tokio::{
-    sync::{mpsc, Semaphore},
-    time::Instant,
-};
+use agent_protocol::{AgentInputParams, AgentInterruptParams};
+use std::pin::Pin;
+use tokio::sync::{mpsc, Semaphore};
 use tokio_stream::{wrappers::ReceiverStream, StreamExt};
-use tokio_util::sync::CancellationToken;
-use tonic::{
-    transport::{Identity, Server, ServerTlsConfig},
-    Request, Response, Status, Streaming,
-};
+use tonic::{Request, Response, Status, Streaming};
 
 struct TitlePause {
     started: Semaphore,
@@ -71,10 +56,7 @@ impl AgentHarness for DreamHarness {
     fn interrupt(
         &self,
         params: AgentInterruptParams,
-    ) -> agent_protocol::AgentFuture<
-        '_,
-        agent_protocol::AgentResult<talos_agent_api::AgentInterruptOutcome>,
-    > {
+    ) -> agent_protocol::AgentFuture<'_, agent_protocol::AgentResult<AgentInterruptOutcome>> {
         self.0.interrupt(params)
     }
     fn compact_session(
@@ -135,7 +117,8 @@ impl pb::agent_node_control_server::AgentNodeControl for Control {
             unreachable!()
         };
         let auth = agent_protocol::node_pb::decode_auth(first.auth).unwrap();
-        let (connection, output) = AgentExecutionConnection::accept(auth, input);
+        let (connection, output) =
+            AgentExecutionConnection::accept(auth, first.capabilities, input);
         connection.ready().unwrap();
         self.0.send(connection).await.unwrap();
         Ok(Response::new(Box::pin(ReceiverStream::new(output).map(Ok))))
@@ -176,92 +159,56 @@ struct Connected {
     client: RemoteAgentClient,
     connection: Arc<AgentExecutionConnection>,
     adapter: AgentHarnessRpcAdapter,
-    stop: CancellationToken,
     worker: tokio::task::JoinHandle<agent_protocol::AgentResult<()>>,
-    server: tokio::task::JoinHandle<()>,
+    server: TlsServer,
 }
 impl Connected {
-    async fn new(harness: Arc<dyn AgentHarness>) -> Self {
-        Self::with_harnesses(vec![(TEST_AGENT_ID.into(), harness)]).await
-    }
-    async fn with_harnesses(harnesses: Vec<(String, Arc<dyn AgentHarness>)>) -> Self {
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        let certificate = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
-        let pem = certificate.cert.pem().into_bytes();
-        let identity = Identity::from_pem(&pem, certificate.signing_key.serialize_pem());
-        let socket = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = socket.local_addr().unwrap();
-        drop(socket);
-        let stop = CancellationToken::new();
-        let server_stop = stop.clone();
-        let (accepted, mut ready) = mpsc::channel(1);
-        let server = tokio::spawn(async move {
-            Server::builder()
-                .tls_config(ServerTlsConfig::new().identity(identity))
-                .unwrap()
-                .add_service(pb::agent_node_control_server::AgentNodeControlServer::new(
-                    Control(accepted),
-                ))
-                .serve_with_shutdown(address, server_stop.cancelled())
-                .await
-                .unwrap();
-        });
+    async fn new(provider: FakeProvider) -> Self {
         let home = tempfile::tempdir().unwrap();
-        let adapter = AgentHarnessRpcAdapter::new(
-            "node-1".into(),
-            Arc::new(std::sync::RwLock::new(
-                talos_config::Config::default()
-                    .with_runtime_paths(talos_config::TalosPaths::from_home(home.path().to_owned()))
-                    .with_workspace_definition(talos_config::WorkspaceDefinition::new(
-                        "workspace-1",
-                        "/tmp",
-                    )),
-            )),
-            harnesses,
+        let harness = create_agent_harness(
+            TEST_AGENT_ID.into(),
+            provider,
+            open_journal(home.path()).await,
+            Default::default(),
         );
-        let worker_home = home;
-        adapter
-            .install_registration(
-                Registration {
-                    lease_token: "lease-secret".into(),
-                    owner_user_id: "user-1".into(),
-                    validity: LeaseValidity {
-                        expires_at: 90,
-                        server_at: 0,
-                    },
-                },
-                Instant::now() + Duration::from_secs(90),
-            )
+        Self::connect(home, vec![(TEST_AGENT_ID.into(), harness)]).await
+    }
+
+    async fn connect(
+        home: tempfile::TempDir,
+        harnesses: Vec<(String, Arc<dyn AgentHarness>)>,
+    ) -> Self {
+        let adapter = AgentHarnessRpcAdapter::new(crate::ingress::WorkerExecution::new(
+            auth().node_id,
+            config(home.path()),
+            harnesses,
+        ));
+        register(&adapter, 90);
+        let (accepted, mut ready) = mpsc::channel(1);
+        let server = TlsServer::start(home, |builder| {
+            builder.add_service(pb::agent_node_control_server::AgentNodeControlServer::new(
+                Control(accepted),
+            ))
+        })
+        .await;
+        let node = AgentNodeClient::connect(&server.endpoint, server.trust())
+            .await
             .unwrap();
-        let auth = NodeAuth {
-            node_id: "node-1".into(),
-            token: "lease-secret".into(),
-        };
-        let node = AgentNodeClient::connect(
-            &format!("https://{address}"),
-            AgentTlsTrust::Certificate(pem.clone()),
-        )
-        .await
-        .unwrap();
         let worker_adapter = adapter.clone();
-        let worker_auth = auth.clone();
-        let worker_stop = stop.child_token();
+        let worker_stop = server.stop.child_token();
         let worker = tokio::spawn(async move {
-            let _home = worker_home;
-            super::run_execution_connection(&node, worker_auth, worker_adapter, worker_stop, None)
-                .await
+            crate::run_execution_connection(&node, auth(), worker_adapter, worker_stop, None).await
         });
         let connection = tokio::time::timeout(Duration::from_secs(5), ready.recv())
             .await
             .unwrap()
             .unwrap();
         let client =
-            RemoteAgentClient::from_connection(connection.clone(), TEST_AGENT_ID.into(), auth);
+            RemoteAgentClient::from_connection(connection.clone(), TEST_AGENT_ID.into(), auth());
         Self {
             client,
             connection,
             adapter,
-            stop,
             worker,
             server,
         }
@@ -270,7 +217,7 @@ impl Connected {
         self.connection.close();
         // Stop and drain the carrier before revoking its lease; buffered receipt
         // acknowledgements still belong to this live connection until it exits.
-        self.stop.cancel();
+        self.server.stop.cancel();
         let result = self.worker.await.unwrap();
         self.adapter.clear_registration();
         assert!(
@@ -278,76 +225,40 @@ impl Connected {
                 || result
                     .as_ref()
                     .err()
-                    .is_some_and(|error| error.is_code(talos_error::ErrorCode::ServiceUnavailable)),
+                    .is_some_and(|error| error.is_code(ErrorCode::ServiceUnavailable)),
             "{result:?}"
         );
         self.adapter.drain_disconnected().await.unwrap();
-        self.stop.cancel();
-        self.server.await.unwrap();
+        self.server.task.await.unwrap();
     }
 }
 
 #[tokio::test]
 async fn registered_worker_preserves_admission_input_settlement_and_management() {
-    let (_journal_directory, journal) = super::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::Input);
-    let fixture = Connected::new(talos_agent::create_agent_harness(
-        TEST_AGENT_ID.into(),
-        provider.clone(),
-        journal.clone(),
-        Default::default(),
-    ))
-    .await;
-    let identity = talos_agent_api::AgentTurnRef::new("session-1", "outbound-input");
-    let mut execution = fixture
-        .client
-        .start(run_params(identity.clone(), "message-1"))
-        .await
-        .unwrap();
-    assert!(!provider.started.load(Ordering::Acquire));
-    execution.admission.permit.consume().await.unwrap();
-    provider.wait_started().await;
-    let input = fixture
-        .client
-        .submit_input(AgentInputParams {
-            command: None,
-            agent_id: TEST_AGENT_ID.into(),
-            identity: identity.clone(),
-            input: user_message(&identity, "message-2"),
-        })
-        .await
-        .unwrap();
-    assert!(!provider.input_received.load(Ordering::Acquire));
-    input.permit.consume().await.unwrap();
-    while execution.events.recv().await.is_some() {}
-    let history_cursor = super::rpc_tests::commit_received_settlement(
+    let fixture = Connected::new(provider.clone()).await;
+    let identity = AgentTurnRef::new("session-1", "outbound-input");
+    let (mut events, settlement) = start_live(
         &fixture.client,
-        execution.settlement.recv().await.unwrap(),
+        &provider,
+        run_params(identity.clone(), "message-1"),
     )
     .await;
-    let mut compact_context = context(talos_agent_api::AgentTurnRef::new(
-        "session-1",
-        "outbound-compact",
-    ));
-    compact_context.history_cursor = Some(history_cursor);
-    let compact = fixture
-        .client
-        .compact_session(compact_context)
-        .await
-        .unwrap();
-    compact.admission.permit.consume().await.unwrap();
-    let history_cursor = super::rpc_tests::commit_received_settlement(
+    deliver_input(
         &fixture.client,
-        compact.settlement.recv().await.unwrap(),
+        &provider,
+        input_params(&identity, "message-2"),
     )
     .await;
+    while events.recv().await.is_some() {}
+    let history_cursor = compact_after_turn(&fixture.client, settlement, "outbound-compact").await;
     // A host without Workspace memory preserves its domain failure across both unary RPCs.
     assert!(fixture
         .client
         .read_workspace_memory(session_params())
         .await
         .unwrap_err()
-        .is_code(talos_error::ErrorCode::InvalidRequest));
+        .is_code(ErrorCode::InvalidRequest));
     assert!(fixture
         .client
         .update_workspace_memory(
@@ -358,71 +269,35 @@ async fn registered_worker_preserves_admission_input_settlement_and_management()
         )
         .await
         .unwrap_err()
-        .is_code(talos_error::ErrorCode::InvalidRequest));
-    fixture
-        .client
-        .clear_session(session_params(), history_cursor.clone())
-        .await
-        .unwrap();
-    fixture
-        .client
-        .close_session(
-            session_params(),
-            fixture
-                .client
-                .read_session_execution_state(session_params())
-                .await
-                .unwrap()
-                .unwrap()
-                .history_cursor,
-        )
-        .await
-        .unwrap();
-    fixture
-        .client
-        .shutdown(Duration::from_secs(5))
-        .await
-        .unwrap();
-    assert!(
-        provider.clear_called.load(Ordering::Acquire)
-            && provider.close_called.load(Ordering::Acquire)
-            && provider.shutdown_called.load(Ordering::Acquire)
-    );
+        .is_code(ErrorCode::InvalidRequest));
+    clear_close_and_shutdown(&fixture.client, &provider, history_cursor).await;
     fixture.close().await;
 }
 
 #[tokio::test]
 async fn outbound_cancel_before_commit_and_disconnect_after_commit_release_execution() {
-    let (_journal_directory, journal) = super::test_support::execution_store().await;
     let provider = FakeProvider::new(FakeMode::Release);
-    let fixture = Connected::new(talos_agent::create_agent_harness(
-        TEST_AGENT_ID.into(),
-        provider.clone(),
-        journal.clone(),
-        Default::default(),
-    ))
-    .await;
+    let fixture = Connected::new(provider.clone()).await;
     let first = fixture
         .client
         .start(run_params(
-            talos_agent_api::AgentTurnRef::new("session-1", "not-committed"),
+            AgentTurnRef::new("session-1", "not-committed"),
             "message-1",
         ))
         .await
         .unwrap();
     drop(first);
     assert!(!provider.started.load(Ordering::Acquire));
-    let identity = talos_agent_api::AgentTurnRef::new("session-2", "committed");
-    let run = fixture
-        .client
-        .start(run_params(identity.clone(), "message-2"))
-        .await
-        .unwrap();
-    run.admission.permit.consume().await.unwrap();
-    provider.wait_started().await;
+    let identity = AgentTurnRef::new("session-2", "committed");
+    let (_events, settlement) = start_live(
+        &fixture.client,
+        &provider,
+        run_params(identity.clone(), "message-2"),
+    )
+    .await;
     fixture.connection.close();
-    let error = run.settlement.recv().await.unwrap_err();
-    assert!(error.is_code(talos_error::ErrorCode::ServiceUnavailable));
+    let error = settlement.recv().await.unwrap_err();
+    assert!(error.is_code(ErrorCode::ServiceUnavailable));
     // A network-disconnect scenario waits for the Worker carrier to observe EOF
     // before withdrawing the lease. Receipts buffered before EOF are still valid.
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -436,57 +311,45 @@ async fn outbound_cancel_before_commit_and_disconnect_after_commit_release_execu
     fixture.adapter.drain_disconnected().await.unwrap();
     let error = fixture
         .client
-        .interrupt(AgentInterruptParams {
-            agent_id: TEST_AGENT_ID.into(),
-            identity,
-        })
+        .interrupt(interrupt_params(identity))
         .await
         .unwrap_err();
-    assert!(error.is_code(talos_error::ErrorCode::ServiceUnavailable));
+    assert!(error.is_code(ErrorCode::ServiceUnavailable));
     fixture.close().await;
 }
 
 #[tokio::test]
 async fn stalled_outbound_consumer_fails_only_its_call_while_other_calls_progress() {
-    let (_journal_directory, journal) = super::test_support::execution_store().await;
+    let home = tempfile::tempdir().unwrap();
+    let journal = open_journal(home.path()).await;
     let provider = FakeProvider::new(FakeMode::FloodProgress);
     let independent = FakeProvider::new(FakeMode::Release);
-    let fixture = Connected::with_harnesses(vec![
-        (
-            TEST_AGENT_ID.into(),
-            talos_agent::create_agent_harness(
-                TEST_AGENT_ID.into(),
-                provider.clone(),
-                journal.clone(),
-                Default::default(),
-            ),
-        ),
-        (
-            "agent-2".into(),
-            Arc::new(DreamHarness(
-                talos_agent::create_agent_harness(
-                    "agent-2".into(),
-                    independent.clone(),
-                    journal.clone(),
-                    Default::default(),
-                ),
-                None,
-            )),
-        ),
-    ])
-    .await;
-    let independent_client = RemoteAgentClient::from_connection(
-        fixture.connection.clone(),
-        "agent-2".into(),
-        NodeAuth {
-            node_id: "node-1".into(),
-            token: "lease-secret".into(),
-        },
+    let primary = create_agent_harness(
+        TEST_AGENT_ID.into(),
+        provider.clone(),
+        journal.clone(),
+        Default::default(),
     );
+    let other = create_agent_harness(
+        "agent-2".into(),
+        independent.clone(),
+        journal,
+        Default::default(),
+    );
+    let fixture = Connected::connect(
+        home,
+        vec![
+            (TEST_AGENT_ID.into(), primary),
+            ("agent-2".into(), Arc::new(DreamHarness(other, None))),
+        ],
+    )
+    .await;
+    let independent_client =
+        RemoteAgentClient::from_connection(fixture.connection.clone(), "agent-2".into(), auth());
     let mut blocked = fixture
         .client
         .start(run_params(
-            talos_agent_api::AgentTurnRef::new("session-1", "blocked"),
+            AgentTurnRef::new("session-1", "blocked"),
             "message-1",
         ))
         .await
@@ -497,10 +360,7 @@ async fn stalled_outbound_consumer_fails_only_its_call_while_other_calls_progres
     let other_calls = async {
         let compact = fixture
             .client
-            .compact_session(context(talos_agent_api::AgentTurnRef::new(
-                "session-2",
-                "independent",
-            )))
+            .compact_session(context(AgentTurnRef::new("session-2", "independent")))
             .await
             .unwrap();
         compact.admission.permit.consume().await.unwrap();
@@ -508,7 +368,7 @@ async fn stalled_outbound_consumer_fails_only_its_call_while_other_calls_progres
             compact.settlement.recv().await.unwrap(),
             AgentRunSettlement::Finished { .. }
         ));
-        let identity = talos_agent_api::AgentTurnRef::new("session-3", "interrupt-independent");
+        let identity = AgentTurnRef::new("session-3", "interrupt-independent");
         let mut params = run_params(identity.clone(), "message-3");
         params.context.session.agent_id = "agent-2".into();
         let run = independent_client.start(params).await.unwrap();
@@ -522,7 +382,7 @@ async fn stalled_outbound_consumer_fails_only_its_call_while_other_calls_progres
                 })
                 .await
                 .unwrap(),
-            talos_agent_api::AgentInterruptOutcome::Cancelled
+            AgentInterruptOutcome::Cancelled
         );
         assert!(matches!(
             run.settlement.recv().await.unwrap(),
@@ -544,7 +404,7 @@ async fn stalled_outbound_consumer_fails_only_its_call_while_other_calls_progres
         let result = independent_client
             .generate_session_title(agent_protocol::AgentSessionTitleParams {
                 mode: agent_protocol::AgentSessionTitleMode::Generate,
-                identity: talos_agent_api::AgentTurnRef::new(&session.session_id, "title-turn"),
+                identity: AgentTurnRef::new(&session.session_id, "title-turn"),
                 session,
             })
             .await
@@ -566,9 +426,7 @@ async fn stalled_outbound_consumer_fails_only_its_call_while_other_calls_progres
     })
     .await
     .unwrap();
-    assert!(failed
-        .unwrap_err()
-        .is_code(talos_error::ErrorCode::ServiceUnavailable));
+    assert!(failed.unwrap_err().is_code(ErrorCode::ServiceUnavailable));
     while blocked.events.recv().await.is_some() {}
     // Transport loss alone cannot confirm the missing business terminal fact.
     assert!(fixture
@@ -576,42 +434,37 @@ async fn stalled_outbound_consumer_fails_only_its_call_while_other_calls_progres
         .clear_session(session_params(), Default::default())
         .await
         .unwrap_err()
-        .is_code(talos_error::ErrorCode::ActiveTurnRunning));
-    assert!(
-        !fixture
-            .client
-            .read_session_execution_state(session_params())
-            .await
-            .unwrap()
-            .unwrap()
-            .handoff_ready
-    );
+        .is_code(ErrorCode::ActiveTurnRunning));
+    assert!(!execution_state(&fixture.client).await.handoff_ready);
     fixture.close().await;
 }
 
 #[tokio::test]
 async fn registered_worker_admits_next_turn_while_title_is_pending() {
-    let (_journal_directory, journal) = super::test_support::execution_store().await;
+    let home = tempfile::tempdir().unwrap();
     let pause = Arc::new(TitlePause {
         started: Semaphore::new(0),
         finish: Semaphore::new(0),
     });
-    let harness = talos_agent::create_agent_harness(
+    let harness = create_agent_harness(
         TEST_AGENT_ID.into(),
         FakeProvider::new(FakeMode::BurstProgress),
-        journal.clone(),
+        open_journal(home.path()).await,
         Default::default(),
     );
-    let fixture = Connected::with_harnesses(vec![(
-        TEST_AGENT_ID.into(),
-        Arc::new(DreamHarness(harness, Some(pause.clone()))),
-    )])
+    let fixture = Connected::connect(
+        home,
+        vec![(
+            TEST_AGENT_ID.into(),
+            Arc::new(DreamHarness(harness, Some(pause.clone()))),
+        )],
+    )
     .await;
     let session = session_params();
     let title = fixture
         .client
         .generate_session_title(agent_protocol::AgentSessionTitleParams {
-            identity: talos_agent_api::AgentTurnRef::new(&session.session_id, "completed"),
+            identity: AgentTurnRef::new(&session.session_id, "completed"),
             session: session.clone(),
             mode: agent_protocol::AgentSessionTitleMode::Generate,
         });
@@ -620,7 +473,7 @@ async fn registered_worker_admits_next_turn_while_title_is_pending() {
         let run = fixture
             .client
             .start(run_params(
-                talos_agent_api::AgentTurnRef::new(&session.session_id, "next"),
+                AgentTurnRef::new(&session.session_id, "next"),
                 "message-next",
             ))
             .await;
@@ -643,19 +496,11 @@ async fn registered_worker_admits_next_turn_while_title_is_pending() {
 
 #[tokio::test]
 async fn registered_worker_backpressures_a_consuming_progress_stream() {
-    let (_journal_directory, journal) = super::test_support::execution_store().await;
-    let provider = FakeProvider::new(FakeMode::BurstProgress);
-    let fixture = Connected::new(talos_agent::create_agent_harness(
-        TEST_AGENT_ID.into(),
-        provider,
-        journal.clone(),
-        Default::default(),
-    ))
-    .await;
+    let fixture = Connected::new(FakeProvider::new(FakeMode::BurstProgress)).await;
     let mut run = fixture
         .client
         .start(run_params(
-            talos_agent_api::AgentTurnRef::new("session-burst", "burst"),
+            AgentTurnRef::new("session-burst", "burst"),
             "message-burst",
         ))
         .await

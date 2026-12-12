@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
-import { createElement, type PropsWithChildren } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileInfo } from "@talos/sdk-browser";
@@ -40,18 +39,6 @@ const FILE: FileInfo = {
   updatedAt: 1_776_393_847,
 };
 
-function createWrapper() {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: { retry: false },
-      mutations: { retry: false },
-    },
-  });
-  return function Wrapper({ children }: PropsWithChildren) {
-    return createElement(QueryClientProvider, { client: queryClient }, children);
-  };
-}
-
 describe("useFilesPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -64,7 +51,7 @@ describe("useFilesPage", () => {
   });
 
   it("loads server files and reads the selected file", async () => {
-    const { result } = renderHook(() => useFilesPage(), { wrapper: createWrapper() });
+    const { result } = renderHook(() => useFilesPage(), { wrapper: createQueryWrapper() });
 
     await waitFor(() => expect(result.current.items).toEqual([FILE]));
     act(() => result.current.selectFile(FILE.fileId));
@@ -77,7 +64,7 @@ describe("useFilesPage", () => {
     const report = { ...FILE, fileId: "talo-report", originalFilename: "cloud-report.png" };
     selection.cloud.list.mockResolvedValue({ data: [report], nextCursor: null });
     selection.cloud.read.mockResolvedValue({ file: report });
-    const { result, rerender } = renderHook(() => useFilesPage(), { wrapper: createWrapper() });
+    const { result, rerender } = renderHook(() => useFilesPage(), { wrapper: createQueryWrapper() });
     await waitFor(() => expect(result.current.items).toEqual([FILE]));
 
     selection.nodeId = "my-talo";
@@ -97,7 +84,7 @@ describe("useFilesPage", () => {
     fileApi.list
       .mockResolvedValueOnce({ data: [FILE], nextCursor: "next-page" })
       .mockResolvedValueOnce({ data: [secondFile], nextCursor: null });
-    const { result } = renderHook(() => useFilesPage(), { wrapper: createWrapper() });
+    const { result } = renderHook(() => useFilesPage(), { wrapper: createQueryWrapper() });
 
     await waitFor(() => expect(result.current.hasMore).toBe(true));
     await act(async () => result.current.loadMore());
@@ -111,7 +98,7 @@ describe("useFilesPage", () => {
   });
 
   it("returns to the unfiltered file list from a selected file", async () => {
-    const { result } = renderHook(() => useFilesPage(), { wrapper: createWrapper() });
+    const { result } = renderHook(() => useFilesPage(), { wrapper: createQueryWrapper() });
 
     await waitFor(() => expect(result.current.items).toEqual([FILE]));
     act(() => {
@@ -129,7 +116,7 @@ describe("useFilesPage", () => {
   });
 
   it("uploads one browser file through the shared files API", async () => {
-    const { result } = renderHook(() => useFilesPage(), { wrapper: createWrapper() });
+    const { result } = renderHook(() => useFilesPage(), { wrapper: createQueryWrapper() });
     const data = new File(["content"], "notes.txt", { type: "text/plain" });
 
     await act(async () => result.current.uploadFile(data));
@@ -150,7 +137,7 @@ describe("useFilesPage", () => {
   });
 
   it("updates tags and metadata and deletes through deterministic file requests", async () => {
-    const { result } = renderHook(() => useFilesPage(), { wrapper: createWrapper() });
+    const { result } = renderHook(() => useFilesPage(), { wrapper: createQueryWrapper() });
 
     await act(async () =>
       result.current.updateFile(FILE.fileId, ["updated"], { source: "reviewed" }),

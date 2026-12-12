@@ -1,8 +1,9 @@
 syntax = "proto3";
 package talos.agent.v1;
-import "auth.proto";
-import "types.proto";
-import "resources.proto";
+import "common/primitives.proto";
+import "common/error.proto";
+import "common/auth.proto";
+import "common/execution_types.proto";
 
 // Invocation-bound Goal/Loop operations over the existing resource channels.
 // Native maintenance Job management is deliberately not part of this service.

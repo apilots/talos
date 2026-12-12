@@ -3,24 +3,14 @@ use serde_json::Value;
 use talos_error::{TalosError, TalosResult};
 use talos_types::MemoryGetRequest;
 
-use crate::spec::{ToolBehaviorFlags, ToolResultPolicy};
+use crate::spec::ToolBehaviorFlags;
 use crate::{Tool, ToolContext, ToolOutputPayload};
 
 pub struct MemoryGetTool;
 
 #[async_trait]
 impl Tool for MemoryGetTool {
-    fn name(&self) -> &str {
-        "MemoryGet"
-    }
-
-    fn internal_name(&self) -> &str {
-        "memory_get"
-    }
-
-    fn aliases(&self) -> &'static [&'static str] {
-        &["memory_get"]
-    }
+    tool_names!("MemoryGet", alias = "memory_get");
 
     fn description(&self) -> &str {
         "Get one complete long-term memory by the ID returned from MemorySearch."
@@ -29,19 +19,12 @@ impl Tool for MemoryGetTool {
     fn behavior_flags(&self) -> ToolBehaviorFlags {
         ToolBehaviorFlags {
             read_only: true,
-            destructive: false,
             concurrency_safe: true,
-            requires_user_interaction: false,
+            ..Default::default()
         }
     }
 
-    fn result_policy(&self) -> ToolResultPolicy {
-        ToolResultPolicy {
-            max_inline_bytes: 32 * 1024,
-            persist_large_output: false,
-            preview_lines: 60,
-        }
-    }
+    output_budget!(32 * 1024, preview_lines = 60, persist = false);
 
     fn parameters_schema(&self) -> Option<Value> {
         Some(serde_json::json!({
@@ -73,21 +56,8 @@ impl Tool for MemoryGetTool {
         input: Value,
         context: ToolContext,
     ) -> TalosResult<ToolOutputPayload> {
-        let reader = context.memory_reader().ok_or_else(|| {
-            TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                "memory_get requires memory access".to_string(),
-            )
-        })?;
-        let scope = context.memory_scope().ok_or_else(|| {
-            TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                "memory_get requires a memory scope".to_string(),
-            )
-        })?;
-        let request = serde_json::from_value::<MemoryGetRequest>(input).map_err(|err| {
-            TalosError::new(talos_error::ErrorCode::InvalidRequest, err.to_string())
-        })?;
+        let (reader, scope) = context.require_memory_reader_and_scope("memory_get")?;
+        let request: MemoryGetRequest = crate::decode_tool_request(input, "memory_get")?;
         let response = reader.get(scope, request).await?;
         ToolOutputPayload::success_json(&response, "serialize memory_get result")
     }

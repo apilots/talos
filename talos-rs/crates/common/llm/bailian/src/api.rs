@@ -5,12 +5,13 @@ use async_trait::async_trait;
 use reqwest::{header, Client};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_llm_provider::http::{
-    ModelHttpContext, ModelHttpResponse, ProviderHttpClients, TlsVerification,
+    endpoint_url, ModelHttpContext, ModelHttpResponse, ProviderHttpClients,
 };
 use talos_llm_provider::{
-    protocols::chat as chat_protocol, validate_inline_attachments, Attachment, AttachmentKind,
-    AttachmentUsage, ChatRequest, ChatResponse, ChatStream, LlmProtocol, LlmProvider,
-    ModelBlockStream, PromptCacheSupport, ProviderHttpTimeouts, ReasoningEffort,
+    protocols::chat as chat_protocol, standard_reasoning_budget_tokens,
+    validate_inline_attachments, Attachment, AttachmentKind, AttachmentUsage, ChatRequest,
+    ChatResponse, ChatStream, LlmProtocol, LlmProvider, ModelBlockStream, PromptCacheSupport,
+    ProviderHttpTimeouts, ReasoningEffort,
 };
 use tracing::info;
 
@@ -37,26 +38,6 @@ impl BailianConfig {
         self.base_url = url.into();
         self
     }
-
-    /// Use the shared HTTP policy when no explicit deadlines are supplied.
-    pub fn with_http_timeouts(mut self, timeouts: Option<ProviderHttpTimeouts>) -> Self {
-        self.http_timeouts = timeouts;
-        self
-    }
-
-    pub fn with_tls_insecure_skip_verify(mut self, skip: bool) -> Self {
-        self.tls_insecure_skip_verify = skip;
-        self
-    }
-
-    pub fn with_timeout(mut self, secs: u64) -> Self {
-        self.http_timeouts = Some(ProviderHttpTimeouts {
-            response_secs: secs,
-            stream_total_secs: secs,
-            ..ProviderHttpTimeouts::default()
-        });
-        self
-    }
 }
 
 /// Bailian LLM provider.
@@ -65,22 +46,9 @@ pub struct BailianProvider {
     clients: ProviderHttpClients,
 }
 
+talos_llm_provider::impl_provider_http!(BailianProvider, BailianConfig, "bailian", Client::builder);
+
 impl BailianProvider {
-    pub fn with_upstream_request_id_logging(mut self, enabled: bool) -> Self {
-        self.clients = self.clients.with_upstream_request_id_logging(enabled);
-        self
-    }
-
-    pub fn new(config: BailianConfig) -> Self {
-        let clients = ProviderHttpClients::new(
-            Client::builder,
-            config.http_timeouts.as_ref(),
-            TlsVerification::for_provider("bailian", config.tls_insecure_skip_verify),
-        )
-        .expect("Failed to build model HTTP clients");
-        Self { config, clients }
-    }
-
     pub(crate) fn build_headers(&self) -> header::HeaderMap {
         let mut headers = header::HeaderMap::new();
         if !self.config.api_key.is_empty() {
@@ -97,18 +65,10 @@ impl BailianProvider {
     }
 
     fn reasoning_budget_tokens(effort: ReasoningEffort) -> TalosResult<u32> {
-        Ok(match effort {
-            ReasoningEffort::Light => 1024,
-            ReasoningEffort::Medium => 2048,
-            ReasoningEffort::High => 4096,
-            ReasoningEffort::XHigh => 8192,
-            ReasoningEffort::Max => {
-                return Err(TalosError::new(
-                    ErrorCode::InvalidRequest,
-                    "Maximum reasoning effort requires a model with named effort support.",
-                ));
-            }
-        })
+        standard_reasoning_budget_tokens(
+            effort,
+            "Maximum reasoning effort requires a model with named effort support.",
+        )
     }
 
     pub(crate) fn build_request(
@@ -200,8 +160,7 @@ impl BailianProvider {
         self.validate_request_attachments(&request)?;
         let request_parameters = request.request_parameters.clone();
         let bailian_req = Self::build_request(request, stream)?;
-        let base_url = self.config.base_url.trim_end_matches('/');
-        let url = format!("{base_url}/chat/completions");
+        let url = endpoint_url(&self.config.base_url, "chat/completions");
 
         let context = ModelHttpContext {
             provider: self.name(),

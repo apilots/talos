@@ -1,4 +1,5 @@
 use super::*;
+use crate::generated_pb_codecs as gen;
 
 #[test]
 fn preview_conversion_contract_preserves_chunk_and_document_results() {
@@ -24,7 +25,8 @@ fn preview_conversion_contract_preserves_chunk_and_document_results() {
         },
     ] {
         assert_eq!(
-            decode_preview_read(Some(encode_preview_read(request.clone()).unwrap())).unwrap(),
+            gen::decode_preview_operation(gen::encode_preview_operation(request.clone()).unwrap())
+                .unwrap(),
             request
         );
     }
@@ -44,7 +46,8 @@ fn preview_conversion_contract_preserves_chunk_and_document_results() {
         }),
     ] {
         assert_eq!(
-            decode_preview_content(encode_preview_content(response.clone()).unwrap()).unwrap(),
+            gen::decode_preview_result(gen::encode_preview_result(response.clone()).unwrap())
+                .unwrap(),
             response
         );
     }
@@ -123,4 +126,34 @@ fn worktree_results_preserve_binding_occupancy_and_removal_flags() {
             pb::WorktreeOperationResponse::decode(encoded.encode_to_vec().as_slice()).unwrap();
         assert_eq!(decode_worktree_update(encoded).unwrap(), result);
     }
+}
+
+#[test]
+fn session_activity_rejects_oversized_history_and_task_output_before_dispatch() {
+    let history = |text| SessionActivityResponse::NativeHistory {
+        messages: vec![NativeHistoryMessage {
+            id: "entry".into(),
+            role: "assistant".into(),
+            text,
+        }],
+    };
+    let text = "x".repeat(crate::MAX_EXECUTION_PAGE_BYTES);
+    let tasks = SessionActivityResponse::BackgroundWork {
+        items: vec![AgentWorkItem {
+            kind: AgentWorkKind::Terminal,
+            id: "job".into(),
+            title: None,
+            status: None,
+            cancellable: true,
+            output: vec![TalosContentItem::Text { text: text.clone() }],
+        }],
+    };
+    for response in [history(text), tasks] {
+        assert!(encode_session_activity_result(response)
+            .unwrap_err()
+            .is_code(ErrorCode::InvalidRequest));
+    }
+    let response = history("ready".into());
+    let wire = encode_session_activity_result(response.clone()).unwrap();
+    assert_eq!(gen::decode_session_activity_result(wire).unwrap(), response);
 }

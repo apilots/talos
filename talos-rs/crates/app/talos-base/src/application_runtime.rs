@@ -92,25 +92,14 @@ pub(crate) async fn build_application_runtime_with_policy(
         None
     };
     let router: Arc<dyn Router> = Arc::new(RouterImpl::new());
-    let default_agent_id = if let Some(worker) = &worker {
-        worker
-            .deployments()
-            .first()
-            .ok_or_else(|| {
-                talos_error::TalosError::internal("Embedded Worker has no Agent deployment.")
-            })?
-            .agent_id
-            .clone()
-    } else {
-        // Routing policy selects an Agent identity; only Workers instantiate deployments.
-        talos_agent::AgentDefinitionLoader::load(&config.agent)?
-            .into_iter()
-            .next()
-            .ok_or_else(|| {
-                talos_error::TalosError::internal("Product routing has no Agent definition.")
-            })?
-            .id
-    };
+    // A missing Provider must never redirect a default binding to a different Agent.
+    let default_agent_id = talos_agent::AgentDefinitionLoader::load(&config.agent)?
+        .into_iter()
+        .min_by_key(|definition| !definition.enabled)
+        .ok_or_else(|| {
+            talos_error::TalosError::internal("Product routing has no Agent definition.")
+        })?
+        .id;
     router
         .add_binding(Binding {
             id: "default_binding".to_string(),

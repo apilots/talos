@@ -1,13 +1,13 @@
 //! Compose local and registered desktop media through the same relay contract.
 use std::sync::Arc;
 
-use agent_client::{AgentNodeClient, DesktopReservation};
+use agent_client::AgentNodeClient;
 use agent_protocol::AgentFuture;
 use agent_protocol::DesktopTransport;
 use talos_auth::AuthService;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_service::{Actor, DesktopIngress};
-use talos_types::DesktopStreamBinding;
+use talos_types::{DesktopReservation, DesktopStreamBinding};
 
 use crate::desktop_relay::{guard_transport, DesktopRelay};
 

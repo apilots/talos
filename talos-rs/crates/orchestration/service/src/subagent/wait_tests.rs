@@ -1,5 +1,5 @@
 use super::*;
-use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
+use crate::test_support::{last_projected_event, ProjectTestWorkerEvents, TestWorkerEvents};
 
 #[tokio::test]
 async fn wait_returns_an_already_completed_child() {
@@ -7,12 +7,11 @@ async fn wait_returns_an_already_completed_child() {
     let parent = create_parent(&services).await;
     let spawned = services
         .subagents
-        .spawn(SpawnSubagentRequest {
-            model_selection: None,
-            caller: parent.clone(),
-            task_name: "research".to_string(),
-            prompt: "Review the patch".to_string(),
-        })
+        .spawn(spawn_request(
+            parent.clone(),
+            "research",
+            "Review the patch",
+        ))
         .await
         .unwrap();
 
@@ -34,9 +33,7 @@ async fn wait_returns_an_already_completed_child() {
 
 #[tokio::test]
 async fn wait_reduces_a_completed_child_beyond_the_legacy_event_page() {
-    let services = test_services().await;
-    let parent = create_parent(&services).await;
-    let (child, turn_id) = create_running_child(&services, parent.clone()).await;
+    let (services, parent, child, turn_id) = running_child_fixture().await;
     let identity = talos_agent_api::AgentTurnRef::new(&child.session_id, &turn_id);
     services
         .store
@@ -49,7 +46,7 @@ async fn wait_reduces_a_completed_child_beyond_the_legacy_event_page() {
         .list_agent_turn_events(&identity, 64)
         .await
         .unwrap();
-    let mut sequence = events.last().unwrap().sequence + 1;
+    let mut sequence = events.last().unwrap().event.sequence + 1;
 
     for _ in 0..260 {
         services
@@ -78,13 +75,7 @@ async fn wait_reduces_a_completed_child_beyond_the_legacy_event_page() {
             }])
         })
         .await
-        .map(|commit| {
-            commit
-                .events
-                .into_iter()
-                .last()
-                .expect("terminal Worker projection")
-        })
+        .map(last_projected_event)
         .unwrap();
 
     let result = services
@@ -104,9 +95,7 @@ async fn wait_reduces_a_completed_child_beyond_the_legacy_event_page() {
 
 #[tokio::test]
 async fn wait_timeout_returns_the_running_child_as_pending() {
-    let services = test_services().await;
-    let parent = create_parent(&services).await;
-    let (child, _turn_id) = create_running_child(&services, parent.clone()).await;
+    let (services, parent, child, _turn_id) = running_child_fixture().await;
 
     let result = services
         .subagents
@@ -121,9 +110,7 @@ async fn wait_timeout_returns_the_running_child_as_pending() {
 
 #[tokio::test]
 async fn wait_resolves_a_relative_direct_child_target() {
-    let services = test_services().await;
-    let parent = create_parent(&services).await;
-    let (child, _) = create_running_child(&services, parent.clone()).await;
+    let (services, parent, child, _) = running_child_fixture().await;
 
     let result = services
         .subagents
@@ -143,9 +130,7 @@ async fn wait_resolves_a_relative_direct_child_target() {
 
 #[tokio::test]
 async fn wait_pending_snapshot_exposes_bounded_latest_commentary() {
-    let services = test_services().await;
-    let parent = create_parent(&services).await;
-    let (child, turn_id) = create_running_child(&services, parent.clone()).await;
+    let (services, parent, child, turn_id) = running_child_fixture().await;
     commit_agent_text(
         services.sessions.as_ref(),
         services.store.as_ref(),
@@ -175,9 +160,7 @@ async fn wait_pending_snapshot_exposes_bounded_latest_commentary() {
 
 #[tokio::test]
 async fn failed_outcome_exposes_a_bounded_preview_with_truncation_marker() {
-    let services = test_services().await;
-    let parent = create_parent(&services).await;
-    let (child, turn_id) = create_running_child(&services, parent.clone()).await;
+    let (services, parent, child, turn_id) = running_child_fixture().await;
     settle_canonical_turn(
         services.sessions.as_ref(),
         services.store.as_ref(),
@@ -214,9 +197,7 @@ async fn failed_outcome_exposes_a_bounded_preview_with_truncation_marker() {
 
 #[tokio::test]
 async fn wait_rejects_a_child_owned_by_another_parent() {
-    let services = test_services().await;
-    let parent = create_parent(&services).await;
-    let (child, _turn_id) = create_running_child(&services, parent.clone()).await;
+    let (services, parent, child, _turn_id) = running_child_fixture().await;
 
     let error = services
         .subagents
@@ -237,9 +218,7 @@ async fn wait_rejects_a_child_owned_by_another_parent() {
 
 #[tokio::test]
 async fn concurrent_waiters_observe_live_completion() {
-    let services = test_services().await;
-    let parent = create_parent(&services).await;
-    let (child, turn_id) = create_running_child(&services, parent.clone()).await;
+    let (services, parent, child, turn_id) = running_child_fixture().await;
     let request = WaitSubagentRequest {
         caller: parent,
         target: target(&child),

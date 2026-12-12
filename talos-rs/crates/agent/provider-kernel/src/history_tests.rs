@@ -66,7 +66,7 @@ fn oldest_projection_advances_only_the_retained_message_prefix() {
     let context = build_context(std::slice::from_ref(&window), &config);
     assert_eq!(
         (
-            context.recent_messages[0].header.id.as_str(),
+            context.prompt.recent_messages[0].header.id.as_str(),
             context.source_turns[0].completed_event_seq
         ),
         ("message-0", 2)

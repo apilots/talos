@@ -49,7 +49,7 @@ async fn started_turns(store: &DatabaseSessionStore) -> usize {
         .await
         .unwrap()
         .iter()
-        .filter(|event| matches!(event.payload, AgentEventPayload::TurnStarted(_)))
+        .filter(|event| matches!(event.event.payload, AgentEventPayload::TurnStarted(_)))
         .count()
 }
 

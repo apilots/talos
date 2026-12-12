@@ -24,6 +24,7 @@ pub enum ConfigPath {
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct ConfigGetRequest {
+    #[ts(optional = nullable)]
     pub node_id: Option<String>,
     #[serde(default)]
     pub path: ConfigPath,
@@ -33,6 +34,7 @@ pub struct ConfigGetRequest {
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct ConfigUpdateRequest {
+    #[ts(optional = nullable)]
     pub node_id: Option<String>,
     pub value: ConfigValue,
 }
@@ -41,26 +43,22 @@ pub struct ConfigUpdateRequest {
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct ConfigDeleteRequest {
+    #[ts(optional = nullable)]
     pub node_id: Option<String>,
     pub path: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-pub struct ConfigDeleteResponse {
-    pub success: bool,
-}
+pub use agent_pb::ConfigDeleted as ConfigDeleteResponse;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct ConfigReloadRequest {
+    #[ts(optional = nullable)]
     pub node_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-pub struct ConfigReloadResponse {
-    pub success: bool,
-}
+pub use agent_pb::ConfigReloaded as ConfigReloadResponse;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
 #[serde(tag = "type", content = "value", rename_all = "camelCase")]

@@ -1,15 +1,15 @@
 //! Shared synthetic Worker facts for product-side projection tests.
+use crate::session::{
+    AgentExecutionStore, CommandLease, DatabaseSessionStore, SessionStore, WorkerProjectionParams,
+};
 use agent_protocol::{
     AgentCommittedEvent, AgentExecutionPurpose, AgentExecutionSettlement, AgentSessionEventCursor,
     AgentSessionEventsResult,
 };
 use talos_agent_api::{AgentEvent, AgentEventPayload, AgentMessageRole, AgentRunMetrics};
 use talos_error::{TalosError, TalosResult};
-use talos_store::session::{
-    AgentExecutionStore, CommandLease, DatabaseSessionStore, SessionStore, WorkerProjectionParams,
-};
 
-pub(crate) struct TestWorkerEvents {
+pub struct TestWorkerEvents {
     pub events: Vec<AgentEvent>,
     pub metrics: Option<AgentRunMetrics>,
     pub command: Option<CommandLease>,
@@ -19,7 +19,7 @@ pub(crate) struct TestWorkerEvents {
     pub history_supplement: Option<talos_agent_api::trajectory::SessionHistorySupplement>,
 }
 impl TestWorkerEvents {
-    pub(crate) fn new(events: Vec<AgentEvent>) -> Self {
+    pub fn new(events: Vec<AgentEvent>) -> Self {
         Self {
             events,
             metrics: None,
@@ -32,9 +32,17 @@ impl TestWorkerEvents {
     }
 }
 
-pub(crate) use talos_store::session::WorkerProjectionCommit;
+pub use crate::session::WorkerProjectionCommit;
 
-pub(crate) trait ProjectTestWorkerEvents {
+pub fn last_projected_event(commit: WorkerProjectionCommit) -> crate::session::AgentEventRecord {
+    commit
+        .events
+        .into_iter()
+        .last()
+        .expect("terminal Worker projection")
+}
+
+pub trait ProjectTestWorkerEvents {
     fn project_test_events(
         &self,
         batch: TestWorkerEvents,
@@ -150,8 +158,8 @@ impl ProjectTestWorkerEvents for DatabaseSessionStore {
 }
 
 /// Minimal product binding for tests that only inspect synthetic Worker facts.
-pub(crate) fn test_session_record(session_id: &str) -> talos_store::session::SessionRecord {
-    talos_store::session::SessionRecord {
+pub fn test_session_record(session_id: &str) -> crate::session::SessionRecord {
+    crate::session::SessionRecord {
         session_kind: talos_types::SessionKind::Standard,
         id: session_id.into(),
         agent_id: "default".into(),

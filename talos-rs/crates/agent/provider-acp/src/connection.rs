@@ -541,7 +541,7 @@ pub(crate) async fn drain_replay<T>(
     loop {
         tokio::select! {
             biased;
-            Some(event) = incoming.recv() => match event {
+            event = incoming.recv() => match event.ok_or_else(|| Error::internal_error().data("ACP replay stream closed"))? {
                 Incoming::Update(update) => observe(*update),
                 Incoming::Interaction(action) => { let _ = action.cancel(); }
                 Incoming::V1End(_) => {}
@@ -585,7 +585,11 @@ pub(crate) async fn route(
     incoming: Incoming,
 ) -> Result<(), Error> {
     let Some(route) = routes.lock().unwrap().get(id.0.as_ref()).cloned() else {
-        return Err(Error::invalid_request().data("ACP event targets an unattached native Session"));
+        // Notifications can still arrive after detach or a slow consumer's eviction.
+        if let Incoming::Interaction(interaction) = incoming {
+            interaction.cancel()?;
+        }
+        return Ok(());
     };
     match (&incoming, route.work) {
         (Incoming::Update(update), work) => {
@@ -600,11 +604,25 @@ pub(crate) async fn route(
         (Incoming::Interaction(_), Some(work)) => work.lock().unwrap().permission(),
         _ => {}
     }
-    route
-        .sender
-        .send(incoming)
-        .await
-        .map_err(Error::into_internal_error)
+    // Ordered SDK callbacks share one reader. Let an active consumer drain a
+    // burst, but never let a suspended Session stall every other Session.
+    if route.sender.capacity() == 0 {
+        tokio::task::yield_now().await;
+    }
+    if let Err(error) = route.sender.try_send(incoming) {
+        let mut entries = routes.lock().unwrap();
+        if entries
+            .get(id.0.as_ref())
+            .is_some_and(|current| current.sender.same_channel(&route.sender))
+        {
+            entries.remove(id.0.as_ref());
+        }
+        drop(entries);
+        if let Incoming::Interaction(interaction) = error.into_inner() {
+            interaction.cancel()?;
+        }
+    }
+    Ok(())
 }
 
 fn driver_result(result: Result<Result<(), Error>, tokio::task::JoinError>) -> AgentResult<()> {
@@ -625,4 +643,24 @@ pub(crate) fn disconnected() -> TalosError {
         ErrorCode::ProviderUnavailable,
         "ACP connection ended while the operation was active",
     )
+}
+
+#[tokio::test]
+async fn stalled_session_cannot_hold_the_shared_reader() {
+    let routes = Routes::default();
+    let slow = schema::SessionId::from("slow");
+    let fast = schema::SessionId::from("fast");
+    let (stalled, _, _slow) = register(&routes, &slow, vec![], ProtocolVersion::V1).unwrap();
+    let (mut active, _, _fast) = register(&routes, &fast, vec![], ProtocolVersion::V1).unwrap();
+    let event = || Incoming::V1End(Box::new(Ok(schema::IdleStateUpdate::new())));
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        for _ in 0..=SESSION_EVENT_CAPACITY {
+            route(&routes, &slow, event()).await.unwrap();
+        }
+        route(&routes, &fast, event()).await.unwrap();
+        assert!(matches!(active.recv().await, Some(Incoming::V1End(_))));
+        assert!(stalled.is_closed());
+    })
+    .await
+    .unwrap();
 }

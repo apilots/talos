@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use talos_agent_api::AgentTurnRef;
 use talos_error::TalosResult;
 
-use super::record::{parse_active_turn, parse_event_record};
+use super::record::{parse_active_turn, parse_event_record, ACTIVE_TURN_QUERY};
 use super::{
     AgentActiveTurnRecord, AgentCancellationAdmission, AgentEventRecord, AgentExecutionStore,
     CommandLease, CommandReservation, IdempotencyReservation,
@@ -61,6 +61,14 @@ impl AgentExecutionStore for DatabaseSessionStore {
     ) -> TalosResult<crate::session::WorkerProjectionRebuildResult> {
         super::super::worker_projection::finish_rebuild(self, request_id).await
     }
+    async fn append_settlement_warning(
+        &self,
+        fact: &crate::session::WorkerSettlementRecord,
+        warning: talos_agent_api::AgentSystemNotice,
+    ) -> TalosResult<Option<super::TimelineEventRecord>> {
+        super::notice::append_settlement_warning(self, fact, warning).await
+    }
+
     async fn complete_worker_settlement(
         &self,
         cursor: &agent_protocol::AgentSessionEventCursor,
@@ -224,9 +232,24 @@ impl AgentExecutionStore for DatabaseSessionStore {
         super::cancellation::restore(self, admission).await
     }
 
-    async fn list_agent_turn_events(
+    async fn agent_turn_tail(&self, identity: &AgentTurnRef) -> TalosResult<Option<i64>> {
+        let rows = self
+            .storage
+            .query(
+                "SELECT event_seq FROM visible_agent_events
+             WHERE session_id = ? AND turn_id = ? AND sequence IS NOT NULL
+             ORDER BY sequence DESC LIMIT 1",
+                &[&identity.session_id, &identity.turn_id],
+            )
+            .await?;
+        Ok(rows.first().and_then(|row| row.get_i64("event_seq")))
+    }
+
+    async fn list_agent_turn_events_through(
         &self,
         identity: &AgentTurnRef,
+        after_sequence: u64,
+        through_event_seq: i64,
         limit: usize,
     ) -> TalosResult<Vec<AgentEventRecord>> {
         let limit = limit.clamp(1, MAX_EVENT_READ_LIMIT).to_string();
@@ -237,13 +260,15 @@ impl AgentExecutionStore for DatabaseSessionStore {
                 SELECT event_seq, session_id, turn_id, sequence,
                        occurred_at, persisted_at, payload_json
                 FROM visible_agent_events
-                WHERE session_id = ? AND turn_id = ? AND sequence IS NOT NULL
+                WHERE session_id = ? AND turn_id = ? AND sequence > ? AND event_seq <= ?
                 ORDER BY sequence ASC
                 LIMIT ?
                 "#,
                 &[
                     identity.session_id.as_str(),
                     identity.turn_id.as_str(),
+                    &after_sequence.to_string(),
+                    &through_event_seq.to_string(),
                     limit.as_str(),
                 ],
             )
@@ -288,40 +313,6 @@ impl AgentExecutionStore for DatabaseSessionStore {
                 WHERE event_seq = ? AND sequence IS NOT NULL
                 "#,
                 &[event_seq.as_str()],
-            )
-            .await?;
-        rows.first().map(parse_event_record).transpose()
-    }
-
-    async fn get_latest_agent_event_seq(&self, session_id: &str) -> TalosResult<Option<i64>> {
-        let rows = self
-            .storage
-            .query(
-                "SELECT MAX(event_seq) AS event_seq FROM visible_agent_events WHERE session_id = ? AND sequence IS NOT NULL",
-                &[session_id],
-            )
-            .await?;
-        Ok(rows.first().and_then(|row| row.get_i64("event_seq")))
-    }
-
-    async fn get_latest_agent_terminal_event(
-        &self,
-        session_id: &str,
-    ) -> TalosResult<Option<AgentEventRecord>> {
-        let rows = self
-            .storage
-            .query(
-                r#"
-                SELECT event_seq, session_id, turn_id, sequence,
-                       occurred_at, persisted_at, payload_json
-                FROM committed_agent_events
-                WHERE session_id = ?1
-                  AND history_generation = COALESCE((SELECT history_generation FROM sessions WHERE session_key = ?1), 0)
-                  AND json_extract(payload_json, '$.type') IN ('turnCompleted', 'turnFailed')
-                ORDER BY event_seq DESC
-                LIMIT 1
-                "#,
-                &[session_id],
             )
             .await?;
         rows.first().map(parse_event_record).transpose()
@@ -436,21 +427,7 @@ impl AgentExecutionStore for DatabaseSessionStore {
         &self,
         session_id: &str,
     ) -> TalosResult<Option<AgentActiveTurnRecord>> {
-        let rows = self
-            .storage
-            .query(
-                r#"
-                SELECT active.session_id, active.turn_id, active.initial_message_id,
-                       active.state, active.cancellation_request_id, active.last_event_seq,
-                       (SELECT event.payload_json FROM visible_agent_events AS event
-                        WHERE event.event_seq = active.last_event_seq) AS active_payload_json,
-                       active.updated_at
-                FROM agent_active_turns AS active
-                WHERE active.session_id = ?
-                "#,
-                &[session_id],
-            )
-            .await?;
+        let rows = self.storage.query(ACTIVE_TURN_QUERY, &[session_id]).await?;
         rows.first().map(parse_active_turn).transpose()
     }
 }

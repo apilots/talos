@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { createElement, type PropsWithChildren } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
+import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AppProtocol, TalosApiError, TalosStreamTerminatedError, type SessionHistoryResponse, type TimelineEvent } from "@talos/sdk-browser";
@@ -203,7 +203,7 @@ it("recovers completed automation provenance after replay wins an ordinary recon
   let finishActive!: (value: Awaited<ReturnType<typeof api.getActiveTurn>>) => void;
   api.getActiveTurn.mockImplementationOnce(() => new Promise(resolve => { finishActive = resolve; }));
   api.subscribeTimelineEvents.mockRejectedValueOnce(new Error("brief disconnect"));
-  const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
+  const wrapper = createQueryWrapper(client);
   renderHook(() => {
     const history = useSessionHistoryQuery("sess-1");
     return useSessionTimelineEvents("sess-1", history.data?.lastStableEventId ?? undefined, true, undefined, undefined, {

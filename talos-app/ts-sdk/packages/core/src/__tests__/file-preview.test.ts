@@ -10,7 +10,8 @@ it("assembles bounded chunks once for every transport", async () => {
   const read = vi.fn(({ offset, limit }: import("../types").FilePreviewReadRequest) => Promise.resolve(({ metadata: descriptor.metadata, offset,
     dataBase64: Buffer.from(source.subarray(offset, offset + limit)).toString("base64") })));
   const preview = createFilePreviewClient({ prepare: vi.fn(), read, close: vi.fn() }, (p, path) => `native://${p.previewId}/${path}`);
-  expect(await preview.content(descriptor)).toEqual(source);
+  const content = await preview.content(descriptor);
+  expect(Buffer.compare(content, source)).toBe(0);
   expect(read.mock.calls.map(([part]) => part)).toEqual([
     { previewId: "p", resourcePath: descriptor.entryPath, offset: 0, limit: 0 },
     { previewId: "p", resourcePath: descriptor.entryPath, offset: 0, limit: 1024 * 1024 },

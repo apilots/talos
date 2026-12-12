@@ -57,7 +57,7 @@ export function AgentOptionList({ options, selection, onChange, optionId, onBrow
   function select(option: OptionInfo, value: boolean | string) {
     if (!selection || selectedValue(option) === value) return;
     onChange(option.category === "model" && typeof value === "string"
-      ? { ...selection, modelRef: { ...selection.modelRef, id: value } }
+      ? { ...selection, modelRef: { ...selection.modelRef, id: value }, agentOptions: {} }
       : { ...selection, agentOptions: { ...selection.agentOptions, [option.id]: value } });
   }
 

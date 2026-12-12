@@ -5,17 +5,11 @@ use agent_protocol::DesktopTransport;
 use agent_protocol::{desktop_pb, error_pb, node_pb, NodeAuth};
 use futures_util::{Stream, StreamExt};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_types::{DesktopStreamBinding, WorkerDesktopOpen};
+use talos_types::{DesktopReservation, DesktopStreamBinding, WorkerDesktopOpen};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::sync::CancellationToken;
 use tonic::{transport::Channel, Request, Status};
-
-pub struct DesktopReservation {
-    pub nonce: String,
-    pub ticket: String,
-    pub expires_at: i64,
-}
 
 impl crate::AgentNodeClient {
     pub async fn reserve_desktop(
@@ -42,11 +36,7 @@ impl crate::AgentNodeClient {
                 {
                     return Err(invalid());
                 }
-                Ok(DesktopReservation {
-                    nonce: value.nonce,
-                    ticket: value.ticket,
-                    expires_at: value.expires_at,
-                })
+                Ok(value)
             }
             pb::desktop_reserve_response::Result::Failure(error) => {
                 Err(error_pb::decode_failure(error)?)

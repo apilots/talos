@@ -1,7 +1,8 @@
 use super::{ProjectStore, StorageProjectStore};
+use crate::test_support::test_session_record;
 use crate::{
     migration,
-    session::{DatabaseSessionStore, MockSessionStore, SessionQuery, SessionStore},
+    session::{DatabaseSessionStore, SessionQuery, SessionRecord, SessionStore},
 };
 use sqlx::Row;
 use std::{path::Path, sync::Arc};
@@ -9,28 +10,7 @@ use talos_error::ErrorCode;
 use talos_storage::SqliteStorage;
 
 async fn storage_before_affinity() -> Arc<SqliteStorage> {
-    let storage = Arc::new(
-        SqliteStorage::new_with_max_connections(":memory:", 1)
-            .await
-            .unwrap(),
-    );
-    let migrations = sqlx::migrate::Migrator::new(migration::test_migrations_dir())
-        .await
-        .unwrap();
-    sqlx::migrate::Migrator {
-        migrations: std::borrow::Cow::Owned(
-            migrations
-                .iter()
-                .filter(|migration| migration.version < 202610110002)
-                .cloned()
-                .collect(),
-        ),
-        ..sqlx::migrate::Migrator::DEFAULT
-    }
-    .run(storage.pool())
-    .await
-    .unwrap();
-    storage
+    Arc::new(crate::sqlite_helpers::sqlite_before_migration(202610110002).await)
 }
 async fn history(storage: &Arc<SqliteStorage>, id: &str, node: &str) {
     sqlx::query("INSERT INTO sessions(session_key,agent_id,workspace_id,project_id,user_id,source_type,source_provider,environment_json,conf_json,usage_json,created_at,last_activity,execution_node_id) VALUES (?,'default','workspace-1','project-1','user-1','desktop','sdk','null','{}',?,1,1,?)")
@@ -132,15 +112,14 @@ async fn same_path_is_unique_per_owner_and_node_and_session_lists_filter_node() 
         .is_code(ErrorCode::Conflict));
     let sessions = DatabaseSessionStore::new(storage).await.unwrap();
     for (id, project) in [("session-a", first), ("session-b", second)] {
-        let mut record = MockSessionStore::new()
-            .get_session_record("session-1")
-            .await
-            .unwrap()
-            .unwrap();
-        record.id = id.into();
-        record.user_id = "user-1".into();
-        record.project_id = Some(project.project_id);
-        record.execution_node_id = project.execution_node_id;
+        let record = SessionRecord {
+            execution_node_id: project.execution_node_id,
+            channel_id: Some("default".into()),
+            created_at: 0,
+            last_activity: 0,
+            project_id: Some(project.project_id),
+            ..test_session_record(id)
+        };
         sessions.insert_session_record(&record).await.unwrap();
     }
     let query = SessionQuery {

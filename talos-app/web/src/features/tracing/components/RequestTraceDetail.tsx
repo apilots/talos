@@ -1,6 +1,6 @@
-import { Copy } from "lucide-react";
 import { Button } from "@/shared/ui/Button";
 import { Select } from "@/shared/ui/Select";
+import { TraceCopyButton } from "./TracePrimitives";
 import { useTranslation } from "react-i18next";
 import type { TraceTab, useSessionTracing } from "../hooks/useSessionTracing";
 import { RequestSnapshotView } from "./RequestSnapshotView";
@@ -23,15 +23,11 @@ export function RequestParameters({
         loading={data.parameters.isFetching}
         error={data.parameters.isError}
       />
-      <Button
-        variant="secondary"
-        className="tracing-action"
+      <TraceCopyButton
+        label={t("copyParameters")}
         disabled={!data.parameters.data}
         onClick={() => onCopy(JSON.stringify(data.parameters.data, null, 2))}
-      >
-        <Copy aria-hidden size={14} />
-        {t("copyParameters")}
-      </Button>
+      />
     </details>
   );
 }
@@ -65,18 +61,14 @@ export function RequestTraceDetail({
     <>
       {data.request.isError ? <p role="alert">{t("readError")}</p> : null}
       <div className="tracing-body-toolbar">
-        <Button
-          variant="secondary"
-          className="tracing-action"
+        <TraceCopyButton
+          label={t("copyRecord")}
           disabled={
             !data.request.data ||
             (!["summary", "timing"].includes(tab) && !data.body.data)
           }
           onClick={snapshotCopy}
-        >
-          <Copy aria-hidden size={14} />
-          {t("copyRecord")}
-        </Button>
+        />
       </div>
       {data.request.isError || data.parameters.isError || data.body.isError ? (
         <Button variant="secondary" className="tracing-action" onClick={() => void data.retryRead()}>{t("retry")}</Button>

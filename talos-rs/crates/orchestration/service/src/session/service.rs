@@ -343,11 +343,7 @@ impl SessionService {
         Ok(sessions)
     }
 
-    /// Build the unique trusted execution Context for one logical Agent Turn.
-    ///
-    /// This Service boundary owns product binding and policy resolution. The
-    /// returned value crosses Coordinator, Harness, and Provider unchanged and
-    /// must never be persisted as a second Session snapshot.
+    /// Prepare a product-authorized request. The Worker owns effective model and path resolution.
     pub(crate) async fn build_agent_context(
         &self,
         record: &SessionRecord,
@@ -384,16 +380,6 @@ impl SessionService {
         };
         let info = self.session_info(record).await?;
         let model_selection = info.model_selection;
-        let model = if model_selection.agent_options.is_some() {
-            None
-        } else {
-            let catalog = self
-                .worker_environment(&record.execution_node_id, &record.user_id)
-                .await?
-                .list_models(Self::environment_context(&record.user_id, None), None)
-                .await?;
-            Self::resolve_catalog_selection(catalog, &model_selection)?
-        };
         let session_context = self.build_agent_session_context(record).await?;
         Ok(AgentContext {
             tree_identity: record.tree_identity.clone(),
@@ -403,7 +389,7 @@ impl SessionService {
             project_id: record.project_id.clone(),
             working_directory,
             environment: record.environment.clone(),
-            model,
+            model: None,
             model_selection,
             permission_mode: info.effective_mode,
         })
@@ -524,33 +510,6 @@ impl SessionService {
         Ok(())
     }
 
-    #[cfg(test)]
-    pub(crate) async fn record_compaction_usage(
-        &self,
-        record: SessionRecord,
-        usage: &talos_types::talos::TokenUsage,
-    ) -> TalosResult<SessionRecord> {
-        self.validate_persisted_model_selection(&record).await?;
-        let last_activity = chrono::Utc::now()
-            .timestamp_millis()
-            .try_into()
-            .unwrap_or_default();
-        let session_id = record.id;
-        self.session_store
-            .accumulate_session_usage(talos_store::session::AccumulateSessionUsageParams {
-                session_id: session_id.clone(),
-                tokens: usage.clone(),
-                last_activity,
-            })
-            .await?
-            .ok_or_else(|| {
-                TalosError::new(
-                    talos_error::ErrorCode::ResourceNotFound,
-                    format!("Session {session_id} was not found."),
-                )
-            })
-    }
-
     pub(crate) async fn discard_unstarted_session(&self, session_id: &str) -> TalosResult<bool> {
         self.session_store
             .discard_unstarted_session(session_id)
@@ -608,6 +567,19 @@ impl SessionService {
         Ok(patch)
     }
 
+    pub(crate) fn validate_permission_override(
+        selection: Option<&talos_types::ModelSelection>,
+        mode: Option<UserPermissionMode>,
+    ) -> TalosResult<()> {
+        if mode.is_some() && selection.is_some_and(|model| model.agent_options.is_some()) {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "This Agent manages permissions through its own settings.",
+            ));
+        }
+        Ok(())
+    }
+
     async fn build_session_record(
         &self,
         params: CreateSessionParams,
@@ -646,6 +618,10 @@ impl SessionService {
             .map(|patch_conf| SessionConfigOverridePolicy::merge_conf(&base_conf, patch_conf))
             .unwrap_or(base_conf);
         SessionConfigOverridePolicy::validate_conf(&conf)?;
+        Self::validate_permission_override(
+            conf.model_selection.as_ref(),
+            conf.user_permission_mode,
+        )?;
         let selection = conf.model_selection.get_or_insert(effective_selection);
         let model = Self::resolve_catalog_selection(catalog, selection)?;
         // An explicit child override inherits the selected Kernel model's default.
@@ -698,6 +674,12 @@ impl SessionService {
     ) -> TalosResult<Option<SessionRecord>> {
         if let Some(conf) = patch.conf.as_ref() {
             SessionConfigOverridePolicy::validate_conf(conf)?;
+            Self::validate_permission_override(
+                conf.model_selection
+                    .as_ref()
+                    .or(record.conf.model_selection.as_ref()),
+                conf.user_permission_mode,
+            )?;
             if let Some(selection) = &conf.model_selection {
                 let catalog = self
                     .worker_environment(&record.execution_node_id, &record.user_id)

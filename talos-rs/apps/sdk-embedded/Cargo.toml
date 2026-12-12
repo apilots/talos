@@ -19,6 +19,7 @@ acp-claude = ["talos-base/acp-claude"]
 async-trait = { workspace = true }
 bytes = { workspace = true }
 futures-util = { workspace = true }
+talos-app-protocol = { workspace = true }
 talos-auth = { workspace = true }
 talos-base = { workspace = true }
 talos-error = { workspace = true }

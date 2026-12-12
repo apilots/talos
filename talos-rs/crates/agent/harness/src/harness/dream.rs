@@ -5,7 +5,7 @@ use talos_error::{ErrorCode, TalosError};
 use talos_run_control::{ActiveRunControl, CancellationPolicy, RunTaskCompletion, RunTermination};
 
 use super::settlement::{cleanup_confirmed, cleanup_error, spawn_error};
-use super::{Harness, SessionOperationKind, RUN_COMPLETION_TIMEOUT};
+use super::{Harness, RUN_COMPLETION_TIMEOUT};
 use crate::{
     AgentOperationControl, AgentProvider, AgentResult, AgentSessionContext, MemoryUsageObserver,
 };
@@ -18,8 +18,7 @@ impl<P: AgentProvider> Harness<P> {
         self.validate_agent_id(&params.session.agent_id)?;
         let session_id = params.session.session_id.clone();
         // Dream formation requires the same idle Session admission as clear.
-        let (operation_id, control, _) =
-            self.reserve_session_operation(&session_id, SessionOperationKind::Clear)?;
+        let (operation_id, control, _) = self.reserve_session_operation(&session_id, false)?;
         let harness = self.clone();
         let (mut sender, receiver) = tokio::sync::oneshot::channel();
         tokio::spawn(async move {
@@ -42,7 +41,7 @@ impl<P: AgentProvider> Harness<P> {
                 })
                 .await;
             let result = if cleanup_confirmed(&settlement) {
-                harness.remove_session_operation(&session_id, &operation_id);
+                harness.finish_session_operation(&session_id, &operation_id, None);
                 result
             } else {
                 harness.keep_session_cleanup_pending(&session_id, &operation_id, control);

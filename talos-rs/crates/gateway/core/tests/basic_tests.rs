@@ -1,7 +1,6 @@
 use async_trait::async_trait;
 use opendal::{services::Memory, Operator};
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::sync::Arc;
 use talos_agent::{AgentHarness, AgentSessionContext};
 use talos_agent_api::{AgentEventPayload, AgentTurnCompleted};
@@ -14,7 +13,6 @@ use talos_service::TimelineEventService;
 use talos_service::{Actor, FileService, TalosService};
 use talos_storage::SqliteStorage;
 use talos_store::file::DatabaseFileStore;
-use talos_store::migration::run_migrations;
 use talos_store::profile::{DatabaseProfileStore, ProfileStore};
 use talos_store::project::{ProjectStore, StorageProjectStore};
 use talos_store::session::{AgentExecutionStore, DatabaseSessionStore, SessionStore};
@@ -236,10 +234,7 @@ async fn test_gateway() -> ServiceGateway {
 }
 
 async fn test_session_storage() -> (Arc<SqliteStorage>, Arc<DatabaseSessionStore>) {
-    let storage = Arc::new(SqliteStorage::new(":memory:").await.unwrap());
-    let migration_dir =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../conf/migrations/sqlite");
-    run_migrations(storage.pool(), &migration_dir)
+    let storage = talos_store::in_memory_storage_with_max_connections(5)
         .await
         .unwrap();
     let store = Arc::new(DatabaseSessionStore::new(storage.clone()).await.unwrap());
@@ -301,17 +296,9 @@ fn test_config() -> TalosConfig {
     config.llm.provider = "anthropic".to_string();
     config.llm.model = "claude-3-5-sonnet".to_string();
     config.llm.anthropic.models = vec![ProviderModelConfig {
-        reasoning_replay: Default::default(),
-        reasoning_efforts: None,
-        request_parameters: Default::default(),
-        id: config.llm.model.clone(),
         name: "Claude 3.5 Sonnet".to_string(),
         context_window: 32_768,
-        reasoning: false,
-        reasoning_effort: Default::default(),
-        speed: Default::default(),
-        input: Vec::new(),
-        cost: Default::default(),
+        ..ProviderModelConfig::new(config.llm.model.clone())
     }];
     config
 }

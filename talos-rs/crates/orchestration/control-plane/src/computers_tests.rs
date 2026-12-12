@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use talos_auth::UserRole;
 use talos_error::ErrorCode;
-use talos_storage::SqliteStorage;
 use talos_store::node::DatabaseAgentNodeStore;
 use talos_types::{ComputerListRequest, GetNodeRequest};
 
@@ -11,16 +10,7 @@ use crate::Actor;
 
 #[tokio::test]
 async fn computer_directory_scopes_search_and_pagination_without_exposing_private_embedded() {
-    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
-        .await
-        .unwrap();
-    talos_store::migration::run_migrations(
-        storage.pool(),
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../../conf/migrations/sqlite"),
-    )
-    .await
-    .unwrap();
+    let storage = talos_store::in_memory_storage().await.unwrap();
     let service = AgentNodeService::new(Arc::new(DatabaseAgentNodeStore::new(&storage)));
     service.register_embedded(true).await.unwrap();
     let owner = Actor::regular("owner");

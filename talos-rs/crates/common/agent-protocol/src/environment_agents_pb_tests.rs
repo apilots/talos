@@ -1,4 +1,6 @@
-use super::*;
+use crate::generated_pb_codecs as gen;
+use crate::{AgentDefinitionListResult, AgentDefinitionObservation};
+use talos_types::{AgentDefinitionInfo, AgentProviderKind};
 #[test]
 fn legacy_kernel_definitions_remain_available_in_worker_replies_and_snapshots() {
     let definition = AgentDefinitionInfo {
@@ -12,19 +14,16 @@ fn legacy_kernel_definitions_remain_available_in_worker_replies_and_snapshots() 
         definition_revision: 42,
         system: false,
     };
-    let mut wire = encode_agent_definition_info(definition.clone()).unwrap();
+    let mut wire = gen::encode_agent_definition_info_infallible(definition.clone());
     wire.provider_available = None;
-    assert_eq!(decode_agent_definition_info(wire).unwrap(), definition);
+    assert_eq!(gen::decode_agent_definition_info(wire).unwrap(), definition);
 
     let inventory = AgentDefinitionListResult {
         data: vec![AgentDefinitionObservation::from(&definition)],
     };
-    let mut wire = encode_list_agent_definitions_result(inventory.clone()).unwrap();
+    let mut wire = gen::encode_agent_definitions_infallible(inventory.clone());
     wire.data[0].provider_available = None;
-    assert_eq!(
-        decode_list_agent_definitions_result(wire).unwrap(),
-        inventory
-    );
+    assert_eq!(gen::decode_agent_definitions(wire).unwrap(), inventory);
 
     let snapshot = serde_json::to_value(&definition).unwrap();
     assert!(snapshot.get("providerAvailable").is_none());
@@ -48,25 +47,27 @@ fn definition_and_inventory_preserve_worker_availability_independently_of_enable
             system: false,
         };
         assert_eq!(
-            decode_agent_definition_info(encode_agent_definition_info(definition.clone()).unwrap())
-                .unwrap(),
+            gen::decode_agent_definition_info(gen::encode_agent_definition_info_infallible(
+                definition.clone()
+            ))
+            .unwrap(),
             definition
         );
         let result = AgentDefinitionListResult {
             data: vec![AgentDefinitionObservation::from(&definition)],
         };
         assert_eq!(
-            decode_list_agent_definitions_result(
-                encode_list_agent_definitions_result(result.clone()).unwrap()
-            )
-            .unwrap(),
+            gen::decode_agent_definitions(gen::encode_agent_definitions_infallible(result.clone()))
+                .unwrap(),
             result
         );
     }
 }
 #[test]
 fn unknown_provider_is_rejected_at_the_transport_boundary() {
-    assert!(decode_agent_provider(99)
-        .unwrap_err()
-        .is_code(talos_error::ErrorCode::InvalidRequest));
+    assert!(
+        gen::decode_agent_provider_kind(99, crate::environment_pb::invalid)
+            .unwrap_err()
+            .is_code(talos_error::ErrorCode::InvalidRequest)
+    );
 }

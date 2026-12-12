@@ -15,7 +15,7 @@ uuid = { workspace = true, features = ["v4"] }
 talos-memory = { workspace = true }
 bytes = { workspace = true }
 futures-util = { workspace = true }
-agent-pb = { workspace = true }
+agent-pb = { workspace = true, features = ["grpc"] }
 agent-protocol = { workspace = true }
 talos-agent-api = { workspace = true }
 talos-error = { workspace = true }

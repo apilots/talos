@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { AppProtocol } from "@talos/sdk-core";
-import type { DesktopRendererBridge } from "@talos/sdk-app-server/desktop";
+import { bridgeWithInvoke } from "./desktop-client.test-support";
 
 import { createDesktopTalosClient } from "./desktop-client";
 
 describe("createDesktopTalosClient profile", () => {
   it("exposes profile reads through the desktop bridge", async () => {
     const calls: Array<{ method: AppProtocol.ClientMethod; params: unknown }> = [];
-    const bridge = bridgeWithInvoke( function <T>(
+    const bridge = bridgeWithInvoke(function <T>(
       method: AppProtocol.ClientMethod,
       params?: unknown,
     ): Promise<T> {
@@ -45,11 +45,3 @@ describe("createDesktopTalosClient profile", () => {
     expect(calls).toEqual([{ method: "profile/read", params: {} }]);
   });
 });
-
-function bridgeWithInvoke(invoke: <T>(method: AppProtocol.ClientMethod, params?: unknown) => Promise<T>): DesktopRendererBridge {
-  return {
-    invoke: async <T>(method: AppProtocol.ClientMethod, params: unknown) => ({ status: "success", data: await invoke<T>(method, params) }),
-    onEvent: () => () => undefined,
-    onSubscriptionTerminated: () => () => undefined,
-  };
-}

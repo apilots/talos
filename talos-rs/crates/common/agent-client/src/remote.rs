@@ -17,7 +17,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::Endpoint;
 
-use crate::AgentTlsTrust;
+use crate::{transport_stream::RpcStream, AgentTlsTrust};
 use tonic::{Response, Status};
 
 #[path = "remote_dream.rs"]
@@ -147,29 +147,15 @@ impl RemoteAgentClient {
 
     async fn open_run<T, F>(
         &self,
-        sender: mpsc::Sender<T>,
+        start: T,
         commit: T,
-        call: F,
+        call: impl FnOnce(ReceiverStream<T>) -> F,
     ) -> AgentResult<AgentRunExecution>
     where
         T: Send + 'static,
-        F: Future<
-                Output = Result<
-                    Response<crate::transport_stream::RpcStream<pb::RunResponse>>,
-                    Status,
-                >,
-            > + Send,
+        F: Future<Output = Result<Response<RpcStream<pb::RunResponse>>, Status>> + Send,
     {
-        let (inbound, first) = wait_for_rpc(async {
-            let mut inbound = call.await.map_err(crate::decode_rpc_status)?.into_inner();
-            let first = inbound
-                .message()
-                .await
-                .map_err(crate::decode_rpc_status)?
-                .ok_or_else(invalid_response)?;
-            Ok((inbound, first))
-        })
-        .await?;
+        let (sender, inbound, first) = open_admission(start, call).await?;
         let admission = match first.result.ok_or_else(invalid_response)? {
             pb::run_response::Result::Admission(value) => {
                 harness_pb::decode_admission_events(*value)?
@@ -233,28 +219,16 @@ impl RemoteAgentClient {
             params.context.project_id.clone(),
         );
         let params = harness_pb::encode_run_params(params)?;
-        let (tx, rx) = mpsc::channel(2);
-        tx.send(pb::StartRequest {
+        use pb::start_params::Body;
+        let request = |body| pb::StartRequest {
             caller: Some(caller.clone()),
             auth: Some(node_pb::encode_auth(self.auth.clone())),
-            params: Some(pb::StartParams {
-                body: Some(pb::start_params::Body::Run(Box::new(params))),
-            }),
-        })
-        .await
-        .map_err(|_| transport_closed())?;
-        let rpc = self.transport.clone();
-        let call = rpc.start(ReceiverStream::new(rx));
+            params: Some(pb::StartParams { body: Some(body) }),
+        };
         self.open_run(
-            tx,
-            pb::StartRequest {
-                caller: Some(caller.clone()),
-                auth: Some(node_pb::encode_auth(self.auth.clone())),
-                params: Some(pb::StartParams {
-                    body: Some(pb::start_params::Body::Commit(Box::new(pb::Empty {}))),
-                }),
-            },
-            call,
+            request(Body::Run(Box::new(params))),
+            request(Body::Commit(Box::new(pb::Empty {}))),
+            |stream| self.transport.start(stream),
         )
         .await
     }
@@ -267,30 +241,16 @@ impl RemoteAgentClient {
             context.project_id.clone(),
         );
         let context = harness_pb::encode_context(context)?;
-        let (tx, rx) = mpsc::channel(2);
-        tx.send(pb::CompactSessionRequest {
+        use pb::compact_session_params::Body;
+        let request = |body| pb::CompactSessionRequest {
             caller: Some(caller.clone()),
             auth: Some(node_pb::encode_auth(self.auth.clone())),
-            params: Some(pb::CompactSessionParams {
-                body: Some(pb::compact_session_params::Body::Context(Box::new(context))),
-            }),
-        })
-        .await
-        .map_err(|_| transport_closed())?;
-        let rpc = self.transport.clone();
-        let call = rpc.compact_session(ReceiverStream::new(rx));
+            params: Some(pb::CompactSessionParams { body: Some(body) }),
+        };
         self.open_run(
-            tx,
-            pb::CompactSessionRequest {
-                caller: Some(caller.clone()),
-                auth: Some(node_pb::encode_auth(self.auth.clone())),
-                params: Some(pb::CompactSessionParams {
-                    body: Some(pb::compact_session_params::Body::Commit(Box::new(
-                        pb::Empty {},
-                    ))),
-                }),
-            },
-            call,
+            request(Body::Context(Box::new(context))),
+            request(Body::Commit(Box::new(pb::Empty {}))),
+            |stream| self.transport.compact_session(stream),
         )
         .await
     }
@@ -298,8 +258,7 @@ impl RemoteAgentClient {
     async fn run_input(&self, params: AgentInputParams) -> AgentResult<AgentAdmission> {
         self.check_agent(&params.agent_id)?;
         let params = harness_pb::encode_input_params(params)?;
-        let (tx, rx) = mpsc::channel(2);
-        tx.send(pb::SubmitInputRequest {
+        let request = pb::SubmitInputRequest {
             caller: Some(pb::CoordinatorCallContext {
                 coordinator_id: self.coordinator_id.clone(),
                 ..Default::default()
@@ -308,25 +267,9 @@ impl RemoteAgentClient {
             params: Some(pb::SubmitInputParams {
                 body: Some(pb::submit_input_params::Body::Input(Box::new(params))),
             }),
-        })
-        .await
-        .map_err(|_| transport_closed())?;
-        let (mut inbound, first) = wait_for_rpc(async {
-            let mut inbound = self
-                .transport
-                .clone()
-                .submit_input(ReceiverStream::new(rx))
-                .await
-                .map_err(crate::decode_rpc_status)?
-                .into_inner();
-            let first = inbound
-                .message()
-                .await
-                .map_err(crate::decode_rpc_status)?
-                .ok_or_else(invalid_response)?;
-            Ok((inbound, first))
-        })
-        .await?;
+        };
+        let (tx, mut inbound, first) =
+            open_admission(request, |stream| self.transport.submit_input(stream)).await?;
         let events = match first.result.ok_or_else(invalid_response)? {
             pb::input_response::Result::Admission(value) => {
                 harness_pb::decode_admission_events(value)?
@@ -469,8 +412,36 @@ impl RemoteAgentClient {
     }
 }
 
+/// Keep the request stream open for the commit frame. A single deadline covers
+/// both the transport handshake and the initial admission response.
+async fn open_admission<T, R, F>(
+    request: T,
+    call: impl FnOnce(ReceiverStream<T>) -> F,
+) -> AgentResult<(mpsc::Sender<T>, RpcStream<R>, R)>
+where
+    T: Send + 'static,
+    R: Send + 'static,
+    F: Future<Output = Result<Response<RpcStream<R>>, Status>> + Send,
+{
+    let (tx, rx) = mpsc::channel(2);
+    tx.send(request).await.map_err(|_| transport_closed())?;
+    wait_for_rpc(async move {
+        let mut inbound = call(ReceiverStream::new(rx))
+            .await
+            .map_err(crate::decode_rpc_status)?
+            .into_inner();
+        let first = inbound
+            .message()
+            .await
+            .map_err(crate::decode_rpc_status)?
+            .ok_or_else(invalid_response)?;
+        Ok((tx, inbound, first))
+    })
+    .await
+}
+
 async fn read_run(
-    mut inbound: crate::transport_stream::RpcStream<pb::RunResponse>,
+    mut inbound: RpcStream<pb::RunResponse>,
     accepted_tx: oneshot::Sender<AgentResult<()>>,
     progress_tx: mpsc::Sender<talos_agent_api::AgentEvent>,
     settlement_tx: oneshot::Sender<AgentResult<AgentRunSettlement>>,

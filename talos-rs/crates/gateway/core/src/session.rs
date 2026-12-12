@@ -1,11 +1,10 @@
-use talos_agent_api::{SessionActiveTurnResponse, SessionHistoryResponse};
+use talos_agent_api::SessionActiveTurnResponse;
 use talos_error::TalosResult;
 use talos_service::Actor;
 use talos_types::{
     SessionActiveTurnRequest, SessionClearRequest, SessionClearResponse, SessionCloseRequest,
     SessionCloseResponse, SessionCompactRequest, SessionCompactResponse, SessionDeleteRequest,
-    SessionDeleteResponse, SessionForkRequest, SessionGetRequest, SessionGetResponse,
-    SessionHistoryRequest, SessionInfo, SessionListRequest, SessionListResponse,
+    SessionDeleteResponse, SessionForkRequest, SessionGetRequest, SessionGetResponse, SessionInfo,
     SessionPatchRequest, SessionRebuildViewRequest, SessionRebuildViewResponse,
     SessionUpdateResponse,
 };
@@ -13,14 +12,6 @@ use talos_types::{
 use crate::{require_non_empty, ServiceGateway};
 
 impl ServiceGateway {
-    pub(crate) async fn list_sessions(
-        &self,
-        actor: &Actor,
-        request: SessionListRequest,
-    ) -> TalosResult<SessionListResponse> {
-        self.service.list_sessions(actor, request).await
-    }
-
     pub(crate) async fn get_session(
         &self,
         actor: &Actor,
@@ -31,14 +22,6 @@ impl ServiceGateway {
             .get_session_with_options(actor, request)
             .await?;
         Ok(SessionGetResponse { session })
-    }
-
-    pub(crate) async fn get_session_history(
-        &self,
-        actor: &Actor,
-        request: SessionHistoryRequest,
-    ) -> TalosResult<SessionHistoryResponse> {
-        self.service.get_session_history(actor, request).await
     }
 
     pub(crate) async fn get_active_turn(

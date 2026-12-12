@@ -22,9 +22,7 @@ async fn backspace_ctrl_h_updates_command_completion() {
     app.cursor_index = 4;
     app.show_command_autocomplete = true;
     app.command_input_buffer = "mod".to_owned();
-    app.handle_input(KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL))
-        .await
-        .unwrap();
+    press_with(&mut app, KeyCode::Char('h'), KeyModifiers::CONTROL).await;
     assert_eq!(app.input_buffer, "/mo");
     assert_eq!(app.command_input_buffer, "mo");
     assert_eq!(app.cursor_index, 3);

@@ -1,18 +1,10 @@
-use super::super::tests::{
-    configured_test_config, test_application, TestAgentExecution, TestAgentExecutionMode,
-};
+use super::super::tests::{test_application_mode, TestAgentExecutionMode};
 use super::*;
-use std::sync::Arc;
 
 async fn service() -> TalosService {
-    test_application(
-        Arc::new(TestAgentExecution {
-            mode: TestAgentExecutionMode::Accepted,
-        }),
-        configured_test_config(),
-    )
-    .await
-    .0
+    test_application_mode(TestAgentExecutionMode::Accepted)
+        .await
+        .0
 }
 
 fn seed_ticket(service: &TalosService, actor: Actor) -> String {

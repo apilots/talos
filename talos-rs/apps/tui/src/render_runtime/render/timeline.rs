@@ -2,12 +2,14 @@
 
 use talos_sdk::{
     AgentAssistantTextPhase, AgentMessageBlock, AgentMessageBlockContent,
-    AgentMessageBlockDeltaContent, AgentToolCallArguments, AgentUserContent,
+    AgentMessageBlockDeltaContent, AgentUserContent,
 };
 
 use crate::render_runtime::common::style::StyledLine;
 use crate::render_runtime::render::live::{LiveReducer, LiveTextKind};
-use crate::render_runtime::render::user_input_display;
+use crate::render_runtime::render::{
+    context_compaction_notice, tool_arguments_text, user_input_display,
+};
 use crate::render_runtime::transcript::block::{FinalizedTranscriptBlock, TranscriptBlockKind};
 
 /// Applies one canonical block-started event to render runtime live state.
@@ -109,10 +111,7 @@ pub(crate) fn apply_block_completed(
         AgentMessageBlockContent::ExecutionSummary(_) => Vec::new(),
         AgentMessageBlockContent::ContextCompaction(compaction) => text_finalized_block(
             TranscriptBlockKind::SystemNotice,
-            compaction
-                .message
-                .as_deref()
-                .unwrap_or("Context compaction completed"),
+            context_compaction_notice(compaction.message.as_deref()),
         ),
         AgentMessageBlockContent::SystemNotice(notice) => {
             text_finalized_block(TranscriptBlockKind::SystemNotice, notice.message())
@@ -128,14 +127,6 @@ fn assistant_text_state(phase: AgentAssistantTextPhase) -> (LiveTextKind, bool) 
         AgentAssistantTextPhase::Pending => (LiveTextKind::Commentary, false),
         AgentAssistantTextPhase::Commentary => (LiveTextKind::Commentary, true),
         AgentAssistantTextPhase::FinalAnswer => (LiveTextKind::FinalAnswer, true),
-    }
-}
-
-fn tool_arguments_text(arguments: &AgentToolCallArguments) -> String {
-    match arguments {
-        AgentToolCallArguments::Streaming { json_fragment } => json_fragment.clone(),
-        AgentToolCallArguments::Complete { value } => serde_json::to_string(value)
-            .unwrap_or_else(|error| format!("<invalid tool arguments: {error}>")),
     }
 }
 

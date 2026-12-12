@@ -1,7 +1,8 @@
 import { useTranslation } from "react-i18next";
 import type { AppProtocol as API } from "@talos/sdk-core";
 import { apiErrorMessage } from "@/shared/i18n/apiErrorMessage";
-import { milliseconds, number } from "../model/formatters";
+import { milliseconds, number, timestamp } from "../model/formatters";
+import { TraceIdentifiersDetails } from "./TracePrimitives";
 export function RequestMetricsView({
   detail,
   callRecord,
@@ -23,7 +24,7 @@ export function RequestMetricsView({
     [t("generation"), callRecord?.metrics?.generationMs],
   ] as const;
   const offset = (value: number | null | undefined) =>
-    value == null ? "—" : new Date(value).toLocaleString(i18n.language);
+    timestamp(value, i18n.language);
   const rows = timing
     ? [
         [
@@ -37,9 +38,7 @@ export function RequestMetricsView({
         [t("segment"), callRecord?.metrics?.segmentId ?? "—"],
         [
           t("clockStartedAt"),
-          clock?.startedAt == null
-            ? "—"
-            : new Date(clock.startedAt * 1000).toLocaleString(i18n.language),
+          offset(clock?.startedAt == null ? null : clock.startedAt * 1000),
         ],
       ]
     : [
@@ -86,16 +85,14 @@ export function RequestMetricsView({
           ))}
         </tbody>
       </table>
-      <details className="tracing-identifiers">
-        <summary>{t("identifiers")}</summary>
-        <p className="tracing-field-note">{t("identifierHelp")}</p>
-        <dl className="tracing-timing">
-          <dt>{t("modelRequestId")}</dt>
-          <dd><code>{detail?.request.modelRequestId ?? "—"}</code></dd>
-          <dt>{t("callRecordId")}</dt>
-          <dd><code>{callRecord?.callRecordId ?? "—"}</code></dd>
-        </dl>
-      </details>
+      <TraceIdentifiersDetails
+        title={t("identifiers")}
+        help={t("identifierHelp")}
+        rows={[
+          [t("modelRequestId"), detail?.request.modelRequestId],
+          [t("callRecordId"), callRecord?.callRecordId],
+        ]}
+      />
       {callRecord?.error ? (
         <p className="tracing-error">
           {callRecord.error.code} · {apiErrorMessage(callRecord.error)}

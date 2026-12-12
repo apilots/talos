@@ -34,7 +34,7 @@ pub struct AgentNodeRunner {
     deployments: Vec<Deployment>,
     system_info: Option<talos_types::NodeSystemInfo>,
     lease_observer: Option<AgentNodeLeaseObserver>,
-    execution_adapter: Option<super::rpc::AgentHarnessRpcAdapter>,
+    execution_adapter: Option<super::AgentHarnessRpcAdapter>,
     inventory: Option<tokio::sync::watch::Receiver<()>>,
 }
 
@@ -92,7 +92,7 @@ impl AgentNodeRunner {
 
     /// Enable outbound execution through this node's existing Harness adapter.
     /// Its lease observer must install every published lease before Connect starts.
-    pub fn with_execution_adapter(mut self, adapter: super::rpc::AgentHarnessRpcAdapter) -> Self {
+    pub fn with_execution_adapter(mut self, adapter: super::AgentHarnessRpcAdapter) -> Self {
         self.execution_adapter = Some(adapter);
         self
     }

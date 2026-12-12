@@ -607,6 +607,8 @@ impl TuiApp {
                 self.finish_active_stream("session switched", false, false);
             }
             self.session_subscription = None;
+            self.session_event_cursor = None;
+            self.session_history_expired = false;
             self.session_subscription_session_id = None;
             self.pending_user_action = None;
         }
@@ -638,7 +640,11 @@ impl TuiApp {
             let result = match client.get_session_history(&session_id).await {
                 Ok(history) => {
                     let live_recovery = match client.get_active_turn(&session_id).await {
-                        Ok(Some(_)) => Some(client.recover_timeline(&session_id, None).await),
+                        Ok(Some(_)) => Some(
+                            client
+                                .recover_timeline(&session_id, history.last_stable_event_id.clone())
+                                .await,
+                        ),
                         Ok(None) => None,
                         Err(err) => Some(Err(err)),
                     };

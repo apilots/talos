@@ -44,8 +44,7 @@ async fn session_held_during_queue_read_does_not_disable_the_next_turn() {
 
 #[tokio::test]
 async fn queue_uses_server_capacity_and_preserves_fifo() {
-    let mut app = create_app_server_app();
-    app.initialize_session().await;
+    let mut app = initialized_app().await;
 
     assert!(app.send_user_message("m1".to_string()).await.unwrap());
     for index in 2..=11 {
@@ -83,20 +82,12 @@ async fn queue_selection_updates_reorders_and_deletes_server_messages() {
             .await
     );
 
-    app.handle_input(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL))
-        .await
-        .unwrap();
-    app.handle_input(KeyEvent::new(KeyCode::Down, KeyModifiers::CONTROL))
-        .await
-        .unwrap();
-    app.handle_input(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press_with(&mut app, KeyCode::Char('q'), KeyModifiers::CONTROL).await;
+    press_with(&mut app, KeyCode::Down, KeyModifiers::CONTROL).await;
+    press(&mut app, KeyCode::Char('e')).await;
     app.input_buffer = "updated".to_string();
     app.cursor_index = app.input_buffer.chars().count();
-    app.handle_input(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press(&mut app, KeyCode::Enter).await;
 
     assert_eq!(
         app.message_queue.messages,
@@ -123,12 +114,8 @@ async fn queue_selection_updates_reorders_and_deletes_server_messages() {
         ]
     );
 
-    app.handle_input(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL))
-        .await
-        .unwrap();
-    app.handle_input(KeyEvent::new(KeyCode::Delete, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press_with(&mut app, KeyCode::Char('q'), KeyModifiers::CONTROL).await;
+    press(&mut app, KeyCode::Delete).await;
     assert_eq!(
         app.message_queue.messages,
         vec![QueuedMessage {
@@ -330,12 +317,30 @@ async fn idle_view_displays_a_peer_turn_that_already_finished() {
             None,
         )
         .data;
+        state.next_history_error = Some(talos_error::TalosError::internal("retry later"));
+        state.session_history_turns[0].completed_event_seq = 13;
         state.message_queue_subscribers[0]
-            .try_send(crate::client::SessionEvent::TurnChanged(12))
+            .try_send(crate::client::SessionEvent::TurnChanged {
+                terminal: true,
+                event_seq: 12,
+                event_id: "ev_12".into(),
+            })
             .unwrap();
     }
 
+    app.session_event_cursor = Some("ev_5".into());
     app.poll_session_events().await;
+    app.poll_session_events().await;
+    assert_eq!(app.session_event_cursor.as_deref(), Some("ev_5"));
+    assert!(app.message_queue_retry_at.is_some());
+    app.message_queue_retry_at = Some(std::time::Instant::now());
+    app.poll_session_events().await;
+    app.session_subscription = None;
+    app.ensure_session_subscription().await;
+    assert_eq!(
+        client.state.lock().unwrap().subscription_cursor.as_deref(),
+        Some("ev_13")
+    );
     assert!(app
         .render_runtime
         .store()
@@ -343,6 +348,73 @@ async fn idle_view_displays_a_peer_turn_that_already_finished() {
         .iter()
         .flat_map(|block| &block.lines)
         .any(|line| line.plain_text().contains("answer from peer")));
+}
+
+#[tokio::test]
+async fn reconnect_renders_completed_peer_before_observing_next_turn() {
+    let (mut app, client) = connected_app().await;
+    {
+        let mut state = client.state.lock().unwrap();
+        state.session_history_turns = completed_history_response(
+            vec![completed_text_message(
+                "reply",
+                AgentMessageRole::Agent,
+                "previous answer",
+            )],
+            None,
+        )
+        .data;
+        state.session_history_turns[0].completed_event_seq = 13;
+        state.active_turn_id = Some("turn-test".into());
+        state.reconnect_events = vec![turn_started_event("sess-test", 1)];
+        for (event_seq, terminal) in [(13, true), (14, false)] {
+            state.message_queue_subscribers[0]
+                .try_send(crate::client::SessionEvent::TurnChanged {
+                    event_seq,
+                    terminal,
+                    event_id: format!("ev_{event_seq}"),
+                })
+                .unwrap();
+        }
+    }
+    app.poll_session_events().await;
+    assert_eq!(app.active_stream_turn_id.as_deref(), Some("turn-test"));
+    assert_eq!(app.session_event_cursor.as_deref(), Some("ev_13"));
+    assert!(interactive_transcript_text(&app).contains("previous answer"));
+}
+
+#[tokio::test]
+async fn expired_session_cursor_reloads_history_before_subscribing() {
+    let (mut app, client) = connected_app().await;
+    app.session_subscription = None;
+    app.session_event_cursor = Some("ev_5".into());
+    {
+        let mut state = client.state.lock().unwrap();
+        state.next_subscription_error = Some(talos_error::TalosError::new(
+            talos_error::ErrorCode::EventCursorExpired,
+            "old generation",
+        ));
+        state.session_history_turns = completed_history_response(
+            vec![completed_text_message(
+                "reply",
+                AgentMessageRole::Agent,
+                "new generation",
+            )],
+            None,
+        )
+        .data;
+    }
+    app.ensure_session_subscription().await;
+    assert!(app.session_event_cursor.is_none());
+    assert!(app.message_queue_retry_at.is_some());
+    app.message_queue_retry_at = Some(std::time::Instant::now());
+    app.ensure_session_subscription().await;
+    assert_eq!(
+        client.state.lock().unwrap().subscription_cursor.as_deref(),
+        Some("ev_9")
+    );
+    assert!(app.session_subscription.is_some());
+    assert!(interactive_transcript_text(&app).contains("new generation"));
 }
 
 #[tokio::test]

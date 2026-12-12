@@ -304,6 +304,41 @@ struct Fixture {
 }
 
 impl Fixture {
+    async fn refresh_directory(
+        &self,
+        actor: &talos_service::Actor,
+    ) -> talos_error::TalosResult<()> {
+        self.runtime.host.refresh_computer_directory(actor).await
+    }
+
+    fn spawn_directory_refresh(
+        &self,
+        actor: talos_service::Actor,
+    ) -> tokio::task::JoinHandle<talos_error::TalosResult<()>> {
+        let host = self.runtime.host.clone();
+        tokio::spawn(async move { host.refresh_computer_directory(&actor).await })
+    }
+
+    async fn list_computers(
+        &self,
+        actor: &talos_service::Actor,
+        request: talos_types::ComputerListRequest,
+    ) -> talos_error::TalosResult<talos_types::ComputerListResponse> {
+        self.runtime.service.list_computers(actor, request).await
+    }
+
+    async fn read_computer(
+        &self,
+        actor: &talos_service::Actor,
+        node_id: String,
+    ) -> talos_error::TalosResult<talos_types::NodeInfo> {
+        self.runtime
+            .service
+            .nodes
+            .read_computer(actor, talos_types::GetNodeRequest { node_id })
+            .await
+    }
+
     async fn start() -> Self {
         use axum::{routing::post, Json, Router};
         use serde_json::json;
@@ -326,17 +361,7 @@ impl Fixture {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         config.cloud.agent_base_url = format!("https://{}", listener.local_addr().unwrap());
         config.cloud.agent_trusted_ca_file = Some(cert);
-        let mut persisted = serde_json::to_value(&config).unwrap();
-        persisted["logging"].as_object_mut().unwrap().remove("file");
-        persisted["storage"]
-            .as_object_mut()
-            .unwrap()
-            .remove("connection_string");
-        std::fs::write(
-            config.source_path(),
-            serde_json::to_vec(&persisted).unwrap(),
-        )
-        .unwrap();
+        crate::tests::persist_fixture_config(&config);
         let (entered, observed) = tokio::sync::mpsc::unbounded_channel();
         let release = Arc::new(tokio::sync::Semaphore::new(0));
         let directory = Arc::new(std::sync::RwLock::new(

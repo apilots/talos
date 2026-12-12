@@ -29,7 +29,7 @@ arboard = "3.6.1"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 talos-error = { workspace = true }
 talos-types = { workspace = true }
-talos-sdk = { path = "../sdk" }
+talos-sdk.workspace = true
 talos-sdk-embedded = { path = "../sdk-embedded", default-features = false }
 talos-base = { workspace = true }
 talos-logging = { workspace = true }

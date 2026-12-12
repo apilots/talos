@@ -1,0 +1,45 @@
+syntax = "proto3";
+package talos.agent.v1;
+import "common/auth.proto";
+import "common/error.proto";
+import "skills.proto";
+import "browser.proto";
+import "plugins.proto";
+import "environment.proto";
+import "fs.proto";
+import "config.proto";
+import "desktop.proto";
+import "memory.proto";
+
+// Unary Worker environment calls share the same authenticated envelope.
+service TalosServerService {
+  rpc SubmitRequest(TalosRequest) returns (TalosResponse);
+  rpc WorktreeOperation(WorktreeOperationRequest) returns (stream WorktreeOperationResponse);
+}
+
+message TalosRequest {
+  RequestHeader header = 1;
+  oneof payload {
+    SkillCommand skill = 10;
+    BrowserCommand browser = 11;
+    PluginCommand plugins = 12;
+    EnvironmentCommand environment = 13;
+    ConfigCommand config = 14;
+    DesktopCommand desktop = 15;
+    MemoryCommand memory = 16;
+  }
+}
+
+message TalosResponse {
+  ResponseHeader header = 1;
+  oneof result {
+    Failure failure = 2;
+    SkillReply skill = 10;
+    BrowserReply browser = 11;
+    PluginReply plugins = 12;
+    EnvironmentReply environment = 13;
+    ConfigReply config = 14;
+    DesktopReply desktop = 15;
+    MemoryReply memory = 16;
+  }
+}

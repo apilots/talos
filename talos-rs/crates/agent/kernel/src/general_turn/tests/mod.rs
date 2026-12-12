@@ -17,6 +17,20 @@ struct TestMemoryStore {
     memory_cursor: std::sync::atomic::AtomicU64,
 }
 
+fn memory_workspace() -> (AgentKernelConfig, MemoryScope) {
+    let workspace_root = test_workspace_dir();
+    let config = AgentKernelConfig {
+        workspace_dir: workspace_root.to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    let scope = MemoryScope {
+        workspace_id: "default".into(),
+        user_id: "user-1".into(),
+        workspace_root,
+    };
+    (config, scope)
+}
+
 impl TestMemoryStore {
     fn new() -> Self {
         Self {
@@ -27,6 +41,23 @@ impl TestMemoryStore {
             summaries: Mutex::new(Vec::new()),
             transcript: Mutex::new(Vec::new()),
             memory_cursor: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    fn formation<'a>(
+        &'a self,
+        config: &'a AgentKernelConfig,
+        scope: &'a MemoryScope,
+    ) -> MemoryFormationParams<'a> {
+        MemoryFormationParams {
+            session_id: "s1",
+            producer_agent_id: "agent-1",
+            dream_memory_store: self,
+            memory_scope: scope,
+            session_artifact_store: self,
+            session_prompt_context_source: self,
+            memory_progress_store: self,
+            kernel_config: config,
         }
     }
 
@@ -68,6 +99,7 @@ impl TestMemoryStore {
             completed_at: completed_event_seq,
         });
         context
+            .prompt
             .recent_messages
             .extend(
                 messages
@@ -158,24 +190,26 @@ impl SessionPromptContextSource for TestMemoryStore {
                     .source_turns
                     .retain(|turn| uncovered_turns.contains(&turn.turn_id));
                 context
+                    .prompt
                     .recent_messages
                     .retain(|message| uncovered_turns.contains(&message.header.turn_id));
             }
-            if context.recent_messages.len() > config.recent_messages_limit {
+            if context.prompt.recent_messages.len() > config.recent_messages_limit {
                 match config.recent_window {
                     SessionPromptRecentWindow::Latest => {
-                        context.recent_messages = context.recent_messages.split_off(
-                            context.recent_messages.len() - config.recent_messages_limit,
+                        context.prompt.recent_messages = context.prompt.recent_messages.split_off(
+                            context.prompt.recent_messages.len() - config.recent_messages_limit,
                         );
                     }
                     SessionPromptRecentWindow::OldestUncovered => {
                         context
+                            .prompt
                             .recent_messages
                             .truncate(config.recent_messages_limit);
                     }
                 }
             }
-            context.summaries = if config.include_summary {
+            context.prompt.summaries = if config.include_summary {
                 let session_id = self
                     .session_id
                     .lock()
@@ -508,37 +542,144 @@ mod stream_live_tool_result_tests;
 mod stream_tests;
 mod tool_loop_tests;
 
+type ChatStepFn = Box<dyn Fn(usize, ChatRequest) -> TalosResult<ChatResponse> + Send + Sync>;
+
+pub(super) struct ScriptedProvider {
+    name: &'static str,
+    pub(super) round: AtomicUsize,
+    handler: ChatStepFn,
+}
+
+impl ScriptedProvider {
+    pub(super) fn new(
+        name: &'static str,
+        handler: impl Fn(usize, ChatRequest) -> TalosResult<ChatResponse> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            name,
+            round: AtomicUsize::new(0),
+            handler: Box::new(handler),
+        }
+    }
+}
+
+pub(super) fn stop_response(model: String, content: impl Into<String>) -> ChatResponse {
+    ChatResponse {
+        content: content.into(),
+        reasoning: ReasoningOutput::default(),
+        model,
+        usage: Usage::default(),
+        finish_reason: Some("stop".to_string()),
+        tool_calls: None,
+    }
+}
+
+fn tool_response(
+    model: String,
+    content: impl Into<String>,
+    reasoning: ReasoningOutput,
+    tool_calls: Vec<FunctionCall>,
+) -> ChatResponse {
+    ChatResponse {
+        content: content.into(),
+        reasoning,
+        model,
+        usage: Usage::default(),
+        finish_reason: Some("tool_calls".to_string()),
+        tool_calls: Some(tool_calls),
+    }
+}
+
+#[async_trait]
+impl LlmProvider for ScriptedProvider {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    async fn chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
+        self.chat_with_tools(request).await
+    }
+
+    async fn chat_with_tools(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
+        let round = self.round.fetch_add(1, Ordering::SeqCst);
+        (self.handler)(round, request)
+    }
+
+    async fn stream(&self, _request: ChatRequest) -> TalosResult<ChatStream> {
+        let (_tx, rx) = mpsc::channel::<TalosResult<ChatChunk>>(1);
+        Ok(ChatStream::new(rx))
+    }
+
+    fn default_model(&self) -> String {
+        self.name.to_string()
+    }
+}
+
 struct NoopLlmProvider;
-
-#[derive(Default)]
-struct ExecLoopProvider {
-    round: AtomicUsize,
-}
-
-struct StreamingToolCallIdProvider;
-
-struct StreamingToolExecutionProvider {
-    path: String,
-}
-
-struct LengthFinishProvider;
-
-#[derive(Default)]
-struct EmptyFinalAfterToolsProvider {
-    round: AtomicUsize,
-    finalization_context_had_tool_result: AtomicBool,
-    dir_path: String,
-}
-
-#[derive(Default)]
-struct SalvageAfterEmptyFinalProvider {
-    round: AtomicUsize,
-    dir_path: String,
-}
 
 struct SummaryProvider {
     responses: Mutex<VecDeque<String>>,
     requests: Mutex<Vec<ChatRequest>>,
+}
+
+fn prepared_general_turn(
+    session_id: &str,
+    invocation_id: &str,
+    messages: Vec<ChatMessage>,
+    tool_selection_session: &str,
+    trajectory: Option<Arc<dyn crate::trajectory::KernelTrajectoryRecorder>>,
+) -> PreparedGeneralTurn {
+    PreparedGeneralTurn {
+        registration: None,
+        trajectory,
+        browser_uploads: Vec::new(),
+        session_id: session_id.to_string(),
+        user_id: "u1".to_string(),
+        invocation_id: invocation_id.to_string(),
+        agent_id: "a1".to_string(),
+        workspace_id: "default".to_string(),
+        project_root: None,
+        selected_model: "mock-model".to_string(),
+        max_output_tokens: None,
+        reasoning_effort: None,
+        speed: Default::default(),
+        attachment_tokens: 0,
+        image_input_enabled: false,
+        messages,
+        maintenance_usage: TokenUsage::default(),
+        tool_selection_request: talos_tools::ToolSelectionRequest::default()
+            .with_session_id(tool_selection_session),
+        prompt_diagnostics: PromptDiagnostics {
+            mode: talos_prompt::PromptMode::Full,
+            included_sections: Vec::new(),
+            dropped_sections: Vec::new(),
+            bootstrap_files: Vec::new(),
+            total_estimated_tokens: 0,
+            static_estimated_tokens: 0,
+            dynamic_estimated_tokens: 0,
+            window_usage: talos_prompt::PromptWindowUsage::default(),
+            session_history_compaction: None,
+        },
+        prompt_warning_state: None,
+        stream_tx: None,
+        message_rx: None,
+        run_tasks: crate::test_run_tasks(),
+    }
+}
+
+fn test_workspace_dir() -> PathBuf {
+    let workspace = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&workspace).expect("workspace directory should exist");
+    workspace
+}
+
+fn workspace_kernel_config(workspace: &Path) -> AgentKernelConfig {
+    let mut config = AgentKernelConfig {
+        workspace_dir: workspace.to_string_lossy().to_string(),
+        ..Default::default()
+    };
+    configure_test_skill_root(&mut config, workspace);
+    config
 }
 
 fn configure_test_skill_root(config: &mut AgentKernelConfig, workspace_dir: &Path) -> PathBuf {
@@ -630,47 +771,25 @@ impl LlmProvider for NoopLlmProvider {
         Ok(ChatStream::new(rx))
     }
 
-    async fn stream_model_blocks(&self, _request: ChatRequest) -> TalosResult<ModelBlockStream> {
-        let (tx, rx) = mpsc::channel::<TalosResult<ModelBlockStreamEvent>>(4);
-        tokio::spawn(async move {
-            tx.send(Ok(ModelBlockStreamEvent::BlockStarted(
-                ModelBlockStarted::assistant_text(
-                    None,
-                    talos_llm_provider::ModelOutputPhase::Unknown,
-                ),
-            )))
+    async fn stream_model_blocks(&self, request: ChatRequest) -> TalosResult<ModelBlockStream> {
+        let mut events =
+            stream_tests::answer_events("ok", talos_llm_provider::ModelOutputPhase::Unknown, None);
+        *events
+            .last_mut()
+            .expect("answer should include a terminal event") = ModelBlockStreamEvent::Done {
+            finish_reason: Some("stop".to_string()),
+            usage: Some(Usage {
+                prompt_tokens: 1,
+                completion_tokens: 1,
+                reasoning_tokens: None,
+                total_tokens: 2,
+                cache_creation_input_tokens: None,
+                cache_read_input_tokens: None,
+            }),
+        };
+        stream_tests::ScriptedModelBlockProvider::new("noop", events)
+            .stream_model_blocks(request)
             .await
-            .expect("assistant start should send");
-            tx.send(Ok(ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "assistant_text".to_string(),
-                delta: ModelBlockDelta::AssistantText {
-                    delta: "ok".to_string(),
-                },
-            }))
-            .await
-            .expect("assistant delta should send");
-            tx.send(Ok(ModelBlockStreamEvent::BlockCompleted(
-                ModelBlockCompleted {
-                    model_item_id: "assistant_text".to_string(),
-                },
-            )))
-            .await
-            .expect("assistant completed should send");
-            tx.send(Ok(ModelBlockStreamEvent::Done {
-                finish_reason: Some("stop".to_string()),
-                usage: Some(Usage {
-                    prompt_tokens: 1,
-                    completion_tokens: 1,
-                    reasoning_tokens: None,
-                    total_tokens: 2,
-                    cache_creation_input_tokens: None,
-                    cache_read_input_tokens: None,
-                }),
-            }))
-            .await
-            .expect("done should send");
-        });
-        Ok(ModelBlockStream::new(rx))
     }
 
     fn default_model(&self) -> String {
@@ -678,101 +797,75 @@ impl LlmProvider for NoopLlmProvider {
     }
 }
 
-#[async_trait]
-impl LlmProvider for ExecLoopProvider {
-    fn name(&self) -> &str {
-        "exec-loop"
-    }
-
-    async fn chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
-        self.chat_with_tools(request).await
-    }
-
-    async fn chat_with_tools(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
-        let round = self.round.fetch_add(1, Ordering::SeqCst);
-        match round {
-            0 => Ok(ChatResponse {
-                content: "Run bash and use its final output.".to_string(),
+fn exec_loop_provider() -> ScriptedProvider {
+    ScriptedProvider::new("exec-loop", |round, request| match round {
+        0 => Ok(ChatResponse {
+            content: "Run bash and use its final output.".to_string(),
+            reasoning: ReasoningOutput::default(),
+            model: request.model,
+            usage: Usage {
+                prompt_tokens: 60,
+                completion_tokens: 10,
+                total_tokens: 70,
+                reasoning_tokens: Some(3),
+                ..Usage::default()
+            },
+            finish_reason: Some("tool_calls".to_string()),
+            tool_calls: Some(vec![FunctionCall::new(
+                "call_bash",
+                "Bash",
+                json!({
+                    "command": "sleep 0.02; printf 'done:ok\\n'",
+                    "description": "Run a short command for verification.",
+                    "timeout": 5_000
+                }),
+            )]),
+        }),
+        1 => {
+            let tool_message = request
+                .messages
+                .iter()
+                .find(|msg| {
+                    msg.role == talos_llm_provider::Role::Tool
+                        && msg.tool_call_id.as_deref() == Some("call_bash")
+                })
+                .expect("Bash tool message should exist");
+            let payload: Value =
+                serde_json::from_str(&tool_message.content).expect("Bash payload should parse");
+            assert_eq!(
+                payload.get("type").and_then(Value::as_str),
+                Some("bash_output")
+            );
+            assert_eq!(
+                payload.get("status").and_then(Value::as_str),
+                Some("completed")
+            );
+            let output = payload
+                .get("stdout")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            Ok(ChatResponse {
+                content: format!("Final answer after bash output: {}", output.trim()),
                 reasoning: ReasoningOutput::default(),
                 model: request.model,
                 usage: Usage {
-                    prompt_tokens: 60,
-                    completion_tokens: 10,
-                    total_tokens: 70,
-                    reasoning_tokens: Some(3),
+                    prompt_tokens: 90,
+                    completion_tokens: 20,
+                    total_tokens: 110,
+                    reasoning_tokens: Some(5),
                     ..Usage::default()
                 },
-                finish_reason: Some("tool_calls".to_string()),
-                tool_calls: Some(vec![FunctionCall::new(
-                    "call_bash",
-                    "Bash",
-                    json!({
-                        "command": "sleep 0.02; printf 'done:ok\\n'",
-                        "description": "Run a short command for verification.",
-                        "timeout": 5_000
-                    }),
-                )]),
-            }),
-            1 => {
-                let tool_message = request
-                    .messages
-                    .iter()
-                    .find(|msg| {
-                        msg.role == talos_llm_provider::Role::Tool
-                            && msg.tool_call_id.as_deref() == Some("call_bash")
-                    })
-                    .expect("Bash tool message should exist");
-                let payload: Value =
-                    serde_json::from_str(&tool_message.content).expect("Bash payload should parse");
-                assert_eq!(
-                    payload.get("type").and_then(Value::as_str),
-                    Some("bash_output")
-                );
-                assert_eq!(
-                    payload.get("status").and_then(Value::as_str),
-                    Some("completed")
-                );
-                let output = payload
-                    .get("stdout")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                Ok(ChatResponse {
-                    content: format!("Final answer after bash output: {}", output.trim()),
-                    reasoning: ReasoningOutput::default(),
-                    model: request.model,
-                    usage: Usage {
-                        prompt_tokens: 90,
-                        completion_tokens: 20,
-                        total_tokens: 110,
-                        reasoning_tokens: Some(5),
-                        ..Usage::default()
-                    },
-                    finish_reason: Some("stop".to_string()),
-                    tool_calls: None,
-                })
-            }
-            _ => panic!("unexpected provider round"),
+                finish_reason: Some("stop".to_string()),
+                tool_calls: None,
+            })
         }
-    }
-
-    async fn stream(&self, _request: ChatRequest) -> TalosResult<ChatStream> {
-        let (_tx, rx) = mpsc::channel::<TalosResult<ChatChunk>>(1);
-        Ok(ChatStream::new(rx))
-    }
-
-    fn default_model(&self) -> String {
-        "exec-loop".to_string()
-    }
+        _ => panic!("unexpected provider round"),
+    })
 }
 
-#[async_trait]
-impl LlmProvider for LengthFinishProvider {
-    fn name(&self) -> &str {
-        "length-finish"
-    }
-
-    async fn chat(&self, _request: ChatRequest) -> TalosResult<ChatResponse> {
+fn length_finish_provider() -> ScriptedProvider {
+    ScriptedProvider::new("length-finish", |_, _| {
         Ok(ChatResponse {
             content: "partial answer".to_string(),
             reasoning: ReasoningOutput::default(),
@@ -788,281 +881,7 @@ impl LlmProvider for LengthFinishProvider {
             finish_reason: Some("length".to_string()),
             tool_calls: None,
         })
-    }
-
-    async fn stream(&self, _request: ChatRequest) -> TalosResult<ChatStream> {
-        let (_tx, rx) = mpsc::channel::<TalosResult<ChatChunk>>(1);
-        Ok(ChatStream::new(rx))
-    }
-
-    fn default_model(&self) -> String {
-        "length-finish".to_string()
-    }
-}
-
-#[async_trait]
-impl LlmProvider for StreamingToolCallIdProvider {
-    fn name(&self) -> &str {
-        "streaming-tool-call-id"
-    }
-
-    async fn chat(&self, _request: ChatRequest) -> TalosResult<ChatResponse> {
-        panic!("chat should not be called in stream_round test");
-    }
-
-    async fn stream(&self, _request: ChatRequest) -> TalosResult<ChatStream> {
-        let (_tx, rx) = mpsc::channel::<TalosResult<ChatChunk>>(1);
-        Ok(ChatStream::new(rx))
-    }
-
-    async fn stream_model_blocks(&self, _request: ChatRequest) -> TalosResult<ModelBlockStream> {
-        let (tx, rx) = mpsc::channel::<TalosResult<ModelBlockStreamEvent>>(8);
-        tokio::spawn(async move {
-            tx.send(Ok(ModelBlockStreamEvent::BlockStarted(
-                ModelBlockStarted::tool_call(
-                    0,
-                    Some(String::new()),
-                    Some("MemorySearch".to_string()),
-                ),
-            )))
-            .await
-            .expect("tool start should send");
-            tx.send(Ok(ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "tool_call_0".to_string(),
-                delta: ModelBlockDelta::ToolArguments {
-                    delta: json!({ "query": "talos项目" }).to_string(),
-                },
-            }))
-            .await
-            .expect("tool args should send");
-            tx.send(Ok(ModelBlockStreamEvent::BlockCompleted(
-                ModelBlockCompleted {
-                    model_item_id: "tool_call_0".to_string(),
-                },
-            )))
-            .await
-            .expect("tool completed should send");
-            tx.send(Ok(ModelBlockStreamEvent::Done {
-                finish_reason: Some("tool_calls".to_string()),
-                usage: None,
-            }))
-            .await
-            .expect("done event should send");
-        });
-        Ok(ModelBlockStream::new(rx))
-    }
-
-    fn default_model(&self) -> String {
-        "streaming-tool-call-id".to_string()
-    }
-}
-
-#[async_trait]
-impl LlmProvider for StreamingToolExecutionProvider {
-    fn name(&self) -> &str {
-        "streaming-tool-execution"
-    }
-
-    async fn chat(&self, _request: ChatRequest) -> TalosResult<ChatResponse> {
-        panic!("chat should not be called in stream_round test");
-    }
-
-    async fn stream(&self, _request: ChatRequest) -> TalosResult<ChatStream> {
-        let (_tx, rx) = mpsc::channel::<TalosResult<ChatChunk>>(1);
-        Ok(ChatStream::new(rx))
-    }
-
-    async fn stream_model_blocks(&self, _request: ChatRequest) -> TalosResult<ModelBlockStream> {
-        let (tx, rx) = mpsc::channel::<TalosResult<ModelBlockStreamEvent>>(8);
-        let path = self.path.clone();
-        tokio::spawn(async move {
-            tx.send(Ok(ModelBlockStreamEvent::BlockStarted(
-                ModelBlockStarted::assistant_text(
-                    None,
-                    talos_llm_provider::ModelOutputPhase::Unknown,
-                ),
-            )))
-            .await
-            .expect("assistant start should send");
-            tx.send(Ok(ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "assistant_text".to_string(),
-                delta: ModelBlockDelta::AssistantText {
-                    delta: "Inspecting a file.".to_string(),
-                },
-            }))
-            .await
-            .expect("text delta should send");
-            tx.send(Ok(ModelBlockStreamEvent::BlockCompleted(
-                ModelBlockCompleted {
-                    model_item_id: "assistant_text".to_string(),
-                },
-            )))
-            .await
-            .expect("assistant completed should send");
-            tx.send(Ok(ModelBlockStreamEvent::BlockStarted(
-                ModelBlockStarted::tool_call(
-                    0,
-                    Some("call_read".to_string()),
-                    Some("read".to_string()),
-                ),
-            )))
-            .await
-            .expect("tool start should send");
-            tx.send(Ok(ModelBlockStreamEvent::BlockDelta {
-                model_item_id: "tool_call_0".to_string(),
-                delta: ModelBlockDelta::ToolArguments {
-                    delta: format!("{{\"path\":\"{}\"}}", path),
-                },
-            }))
-            .await
-            .expect("tool delta should send");
-            tx.send(Ok(ModelBlockStreamEvent::BlockCompleted(
-                ModelBlockCompleted {
-                    model_item_id: "tool_call_0".to_string(),
-                },
-            )))
-            .await
-            .expect("tool completed should send");
-            tx.send(Ok(ModelBlockStreamEvent::Done {
-                finish_reason: Some("tool_calls".to_string()),
-                usage: None,
-            }))
-            .await
-            .expect("done event should send");
-        });
-        Ok(ModelBlockStream::new(rx))
-    }
-
-    fn default_model(&self) -> String {
-        "streaming-tool-execution".to_string()
-    }
-}
-
-#[async_trait]
-impl LlmProvider for EmptyFinalAfterToolsProvider {
-    fn name(&self) -> &str {
-        "empty-final-after-tools"
-    }
-
-    async fn chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
-        self.chat_with_tools(request).await
-    }
-
-    async fn chat_with_tools(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
-        match self.round.fetch_add(1, Ordering::SeqCst) {
-            0 => Ok(ChatResponse {
-                content: "Inspect the project root first.".to_string(),
-                reasoning: ReasoningOutput::default(),
-                model: request.model,
-                usage: Usage::default(),
-                finish_reason: Some("tool_calls".to_string()),
-                tool_calls: Some(vec![FunctionCall::new(
-                    "call_list",
-                    "Glob",
-                    json!({
-                        "path": self.dir_path,
-                        "pattern": "**/*",
-                        "limit": 50
-                    }),
-                )]),
-            }),
-            1 => Ok(ChatResponse {
-                content: String::new(),
-                reasoning: ReasoningOutput::default(),
-                model: request.model,
-                usage: Usage::default(),
-                finish_reason: Some("stop".to_string()),
-                tool_calls: None,
-            }),
-            _ => {
-                let has_tool_result = request
-                    .messages
-                    .iter()
-                    .any(|message| message.role == talos_llm_provider::Role::Tool);
-                self.finalization_context_had_tool_result
-                    .store(has_tool_result, Ordering::SeqCst);
-                assert!(
-                    has_tool_result,
-                    "forced finalization should retain tool results as evidence"
-                );
-                Ok(ChatResponse {
-                    content: "Final architecture summary based on verified tool results."
-                        .to_string(),
-                    reasoning: ReasoningOutput::default(),
-                    model: request.model,
-                    usage: Usage::default(),
-                    finish_reason: Some("stop".to_string()),
-                    tool_calls: None,
-                })
-            }
-        }
-    }
-
-    async fn stream(&self, _request: ChatRequest) -> TalosResult<ChatStream> {
-        let (_tx, rx) = mpsc::channel::<TalosResult<ChatChunk>>(1);
-        Ok(ChatStream::new(rx))
-    }
-
-    fn default_model(&self) -> String {
-        "empty-final-after-tools".to_string()
-    }
-}
-
-#[async_trait]
-impl LlmProvider for SalvageAfterEmptyFinalProvider {
-    fn name(&self) -> &str {
-        "salvage-after-empty-final"
-    }
-
-    async fn chat(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
-        self.chat_with_tools(request).await
-    }
-
-    async fn chat_with_tools(&self, request: ChatRequest) -> TalosResult<ChatResponse> {
-        match self.round.fetch_add(1, Ordering::SeqCst) {
-            0 => Ok(ChatResponse {
-                content: "Inspect the project root first.".to_string(),
-                reasoning: ReasoningOutput::default(),
-                model: request.model,
-                usage: Usage::default(),
-                finish_reason: Some("tool_calls".to_string()),
-                tool_calls: Some(vec![FunctionCall::new(
-                    "call_list",
-                    "Glob",
-                    json!({
-                        "path": self.dir_path,
-                        "pattern": "**/*",
-                        "limit": 50
-                    }),
-                )]),
-            }),
-            1 | 2 => Ok(ChatResponse {
-                content: String::new(),
-                reasoning: ReasoningOutput::default(),
-                model: request.model,
-                usage: Usage::default(),
-                finish_reason: Some("stop".to_string()),
-                tool_calls: None,
-            }),
-            _ => Ok(ChatResponse {
-                content: "Salvaged final answer from verified tool results.".to_string(),
-                reasoning: ReasoningOutput::default(),
-                model: request.model,
-                usage: Usage::default(),
-                finish_reason: Some("stop".to_string()),
-                tool_calls: None,
-            }),
-        }
-    }
-
-    async fn stream(&self, _request: ChatRequest) -> TalosResult<ChatStream> {
-        let (_tx, rx) = mpsc::channel::<TalosResult<ChatChunk>>(1);
-        Ok(ChatStream::new(rx))
-    }
-
-    fn default_model(&self) -> String {
-        "salvage-after-empty-final".to_string()
-    }
+    })
 }
 
 #[async_trait]
@@ -1141,17 +960,9 @@ fn build_ctx_with_stream_for_session(
         selected_model_info: talos_types::ModelInfo::from_provider_model(
             "p1",
             talos_types::ProviderModelConfig {
-                reasoning_replay: Default::default(),
-                reasoning_efforts: None,
-                request_parameters: Default::default(),
-                id: "m1".to_string(),
                 name: "m1".to_string(),
                 context_window: 0,
-                reasoning: false,
-                reasoning_effort: Default::default(),
-                speed: Default::default(),
-                input: Vec::new(),
-                cost: Default::default(),
+                ..talos_types::ProviderModelConfig::new("m1")
             },
         ),
         phase: TurnPhase::Execution,

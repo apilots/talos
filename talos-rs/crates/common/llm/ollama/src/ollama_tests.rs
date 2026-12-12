@@ -1,10 +1,8 @@
 use super::*;
+use talos_llm_provider::test_support::spawn_captured_response;
 use talos_llm_provider::{
     ChatMessage, FunctionCall, LlmProvider, ReasoningContinuation, ReasoningEffort,
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
-use tokio::sync::oneshot;
 
 #[test]
 fn chat_maps_reasoning_effort_for_ollama() {
@@ -56,43 +54,16 @@ fn chat_replays_reasoning_before_tool_calls() {
 
 #[tokio::test]
 async fn chat_uses_ollama_v1_endpoint_and_identity() {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("test server should bind");
-    let addr = listener
-        .local_addr()
-        .expect("test server address should exist");
-    let (path_tx, path_rx) = oneshot::channel();
-    tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.expect("request should arrive");
-        let mut buffer = vec![0; 4096];
-        let read = socket.read(&mut buffer).await.expect("request should read");
-        let request = String::from_utf8_lossy(&buffer[..read]);
-        let path = request
-            .lines()
-            .next()
-            .and_then(|line| line.split_whitespace().nth(1))
-            .unwrap_or_default()
-            .to_string();
-        path_tx.send(path).expect("path should send");
+    let body = serde_json::json!({
+        "model": "qwen3",
+        "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+    })
+    .to_string();
+    let (base_url, captured) =
+        spawn_captured_response("200 OK", "application/json", vec![body]).await;
 
-        let body = serde_json::json!({
-            "model": "qwen3",
-            "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
-            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
-        })
-        .to_string();
-        let response = format!(
-            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        socket
-            .write_all(response.as_bytes())
-            .await
-            .expect("response should write");
-    });
-
-    let provider = OllamaProvider::new(OllamaConfig::new(format!("http://{addr}"), "qwen3"));
+    let provider = OllamaProvider::new(OllamaConfig::new(base_url, "qwen3"));
     let response = provider
         .chat(ChatRequest::new_user("hello", "qwen3"))
         .await
@@ -100,8 +71,13 @@ async fn chat_uses_ollama_v1_endpoint_and_identity() {
 
     assert_eq!(provider.name(), "ollama");
     assert_eq!(provider.default_model(), "qwen3");
+    let (headers, _) = captured.await.expect("path should be captured");
     assert_eq!(
-        path_rx.await.expect("path should be captured"),
+        headers
+            .lines()
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .unwrap_or_default(),
         "/v1/chat/completions"
     );
     assert_eq!(response.content, "ok");

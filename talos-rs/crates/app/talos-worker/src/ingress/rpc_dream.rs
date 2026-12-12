@@ -17,24 +17,27 @@ impl AgentHarnessRpcAdapter {
             .transpose()?
             .ok_or_else(|| status_from_error(invalid_request()))?;
         let auth = node_pb::decode_auth(first.auth).map_err(status_from_error)?;
-        let lease = self.authorize(&auth).map_err(status_from_error)?;
+        let lease = self.execution.authorize(&auth).map_err(status_from_error)?;
         let params = agent_protocol::dream_pb::decode_params(
             first.params,
-            &self.config.read().expect("Worker config lock poisoned"),
+            &self
+                .execution
+                .config
+                .read()
+                .expect("Worker config lock poisoned"),
         )
         .map_err(status_from_error)?;
         let context = params.session.clone();
-        let harness = self.harness(&context.agent_id).map_err(status_from_error)?;
+        let harness = self
+            .execution
+            .harness(&context.agent_id)
+            .map_err(status_from_error)?;
         let peer = self
             .coordinator_id(first.caller.as_ref(), &context)
             .map_err(status_from_error)?;
-        let ownership = self
-            .session_owner
-            .pin(&context.session_id)
-            .map_err(status_from_error)?;
         let reflection = self
-            .session_gate
-            .reflection(&context, peer)
+            .execution
+            .reserve_reflection(&context, peer)
             .map_err(status_from_error)?;
         let resource_guard = self
             .bind_resources(&auth, &context, first.caller.as_ref())
@@ -42,7 +45,6 @@ impl AgentHarnessRpcAdapter {
             .map_err(status_from_error)?;
         let (tx, rx) = mpsc::channel(2);
         tokio::spawn(async move {
-            let _ownership = ownership;
             let _reflection = reflection;
             let _resources = resource_guard;
             let result = tokio::select! {

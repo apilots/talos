@@ -1,14 +1,10 @@
 use super::*;
 use talos_auth::{UserRole, UserType};
-use talos_storage::SqliteStorage;
 use talos_store::node::DatabaseAgentNodeStore;
 use talos_types::{ComputerListRequest, GetNodeRequest};
 
 async fn seeded_service() -> (AgentNodeService, ManagedWorkerRecord) {
-    let storage = SqliteStorage::new_with_max_connections(":memory:", 1)
-        .await
-        .unwrap();
-    crate::test_support::run_test_migrations(storage.pool()).await;
+    let storage = talos_store::in_memory_storage().await.unwrap();
     let service = AgentNodeService::new(Arc::new(DatabaseAgentNodeStore::new(&storage)));
     let record = ManagedWorkerRecord {
         instance_id: "instance".into(),

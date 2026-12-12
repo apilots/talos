@@ -41,7 +41,7 @@
 .tracing-parameters {
   flex: none;
   margin-bottom: 16px;
-  border: 1px solid rgb(var(--color-divider));
+  border: var(--trace-divider);
   border-radius: 8px;
   background: rgb(var(--color-surface) / 0.5);
 }
@@ -54,7 +54,6 @@
   cursor: pointer;
   color: rgb(var(--color-muted));
   font-size: var(--trace-meta);
-  list-style: none;
 }
 .tracing-parameters > div {
   padding-inline: 16px;
@@ -75,10 +74,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
-  font:
-    12.5px/1.8 "IBM Plex Mono",
-    ui-monospace,
-    monospace;
+  font: 12.5px/1.8 var(--trace-mono);
   margin-block: 10px 16px;
   tab-size: 2;
 }
@@ -107,7 +103,7 @@
 }
 .tracing-statistics > div + div {
   padding-left: 12px;
-  border-left: 1px solid rgb(var(--color-divider));
+  border-left: var(--trace-divider);
 }
 .tracing-statistics dt {
   font-size: var(--trace-meta);
@@ -148,7 +144,7 @@
   text-align: left;
   vertical-align: top;
   padding-block: 10px;
-  border-bottom: 1px solid rgb(var(--color-divider));
+  border-bottom: var(--trace-divider);
   overflow-wrap: anywhere;
 }
 .tracing-timing-table th {
@@ -165,7 +161,7 @@
 }
 .tracing-message {
   padding-block: 20px;
-  border-bottom: 1px solid rgb(var(--color-divider));
+  border-bottom: var(--trace-divider);
   scroll-margin-top: 12px;
 }
 .tracing-message.is-current {
@@ -191,7 +187,7 @@
   font-weight: 500;
 }
 .tracing-detail-body details {
-  border-bottom: 1px solid rgb(var(--color-divider));
+  border-bottom: var(--trace-divider);
   padding-block: 8px;
 }
 .tracing-detail-body details > summary {
@@ -218,7 +214,7 @@
   grid-template-columns: minmax(100px, 36%) minmax(0, 1fr);
   gap: 8px 12px;
   padding-block: 12px;
-  border-bottom: 1px solid rgb(var(--color-divider));
+  border-bottom: var(--trace-divider);
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
@@ -232,9 +228,7 @@
   padding: 12px;
   line-height: 1.7;
 }
-.tracing-root[data-narrow="true"] .tracing-inspector > header {
-  padding: 14px;
-}
+.tracing-root[data-narrow="true"] .tracing-inspector > header,
 .tracing-root[data-narrow="true"] .tracing-detail-body {
   padding: 14px;
 }
@@ -275,6 +269,6 @@
   color: rgb(var(--color-muted));
 }
 .tracing-identifiers code {
-  font: 12px/1.7 ui-monospace, monospace;
+  font: 12px/1.7 var(--trace-mono);
   user-select: all;
 }

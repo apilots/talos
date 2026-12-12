@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
-import { createElement, type PropsWithChildren } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
+import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ModelSelection, SessionInfo } from "@talos/sdk-browser";
@@ -38,8 +38,7 @@ vi.mock("@/shared/store/app-store", () => ({
 
 function createQueryHarness() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const wrapper = ({ children }: PropsWithChildren) =>
-    createElement(QueryClientProvider, { client: queryClient }, children);
+  const wrapper = createQueryWrapper(queryClient);
   return { queryClient, wrapper };
 }
 

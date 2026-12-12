@@ -4,16 +4,15 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use agent_pb as pb;
-use agent_protocol::{error_pb, harness_pb, node_pb, resources_pb, NodeAuth};
+use agent_protocol::{error_pb, generated_pb_codecs as gen, node_pb, NodeAuth};
 use agent_protocol::{AttachmentReader, ResolvedAttachment, TurnFileScope};
 use bytes::Bytes;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_llm_provider::{Attachment, AttachmentKind};
 use talos_types::{
-    AgentCaller, AgentTarget, AgentTreeSnapshot, CollaborationToolResult, FileInfo,
-    FollowUpSubagentRequest, InterruptSubagentRequest, ListSubagentsRequest, SendMessageResult,
-    SendSubagentMessageRequest, SpawnSubagentRequest, SubagentSnapshot, SubagentSpawnResult,
-    WaitSubagentRequest,
+    AgentTreeSnapshot, FileInfo, FollowUpSubagentRequest, InterruptSubagentRequest,
+    ListSubagentsRequest, SendMessageResult, SendSubagentMessageRequest, SpawnSubagentRequest,
+    SubagentSnapshot, SubagentSpawnResult, WaitSubagentRequest,
 };
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
@@ -208,14 +207,7 @@ impl AgentSessionDataClient {
             pb::SpawnSubagentRequest {
                 caller: self.caller.clone(),
                 auth: Some(node_pb::encode_auth(self.auth())),
-                params: Some(pb::SpawnSubagentParams {
-                    caller: Some(encode_caller(request.caller)),
-                    task_name: request.task_name,
-                    model_selection: request
-                        .model_selection
-                        .map(harness_pb::encode_model_selection),
-                    prompt: request.prompt,
-                }),
+                params: Some(gen::encode_spawn_subagent_params_infallible(request)),
             },
             Duration::from_secs(10),
         ))
@@ -224,10 +216,7 @@ impl AgentSessionDataClient {
         .into_inner();
         match response.result.ok_or_else(invalid_response)? {
             pb::spawn_subagent_response::Result::Spawned(value) => {
-                match decode_collaboration(pb::collaboration_result::Result::SpawnAgent(value))? {
-                    CollaborationToolResult::SpawnAgent(value) => Ok(value),
-                    _ => Err(invalid_response()),
-                }
+                gen::decode_subagent_spawn_result(value)
             }
             pb::spawn_subagent_response::Result::Failure(value) => {
                 Err(error_pb::decode_failure(value)?)
@@ -246,11 +235,7 @@ impl AgentSessionDataClient {
             pb::SendSubagentMessageRequest {
                 caller: self.caller.clone(),
                 auth: Some(node_pb::encode_auth(self.auth())),
-                params: Some(pb::SendSubagentMessageParams {
-                    caller: Some(encode_caller(request.caller)),
-                    target: Some(encode_target(request.target)),
-                    message: request.message,
-                }),
+                params: Some(gen::encode_send_subagent_message_params_infallible(request)),
             },
             Duration::from_secs(10),
         ))
@@ -259,10 +244,7 @@ impl AgentSessionDataClient {
         .into_inner();
         match response.result.ok_or_else(invalid_response)? {
             pb::send_subagent_message_response::Result::Sent(value) => {
-                match decode_collaboration(pb::collaboration_result::Result::SendMessage(value))? {
-                    CollaborationToolResult::SendMessage(value) => Ok(value),
-                    _ => Err(invalid_response()),
-                }
+                gen::decode_send_message_result(value)
             }
             pb::send_subagent_message_response::Result::Failure(value) => {
                 Err(error_pb::decode_failure(value)?)
@@ -283,11 +265,7 @@ impl AgentSessionDataClient {
             pb::WaitSubagentRequest {
                 caller: self.caller.clone(),
                 auth: Some(node_pb::encode_auth(self.auth())),
-                params: Some(pb::WaitSubagentParams {
-                    caller: Some(encode_caller(request.caller)),
-                    target: Some(encode_target(request.target)),
-                    timeout_ms: request.timeout_ms,
-                }),
+                params: Some(gen::encode_wait_subagent_params_infallible(request)),
             },
             deadline,
         ))
@@ -308,10 +286,7 @@ impl AgentSessionDataClient {
             pb::InterruptSubagentRequest {
                 caller: self.caller.clone(),
                 auth: Some(node_pb::encode_auth(self.auth())),
-                params: Some(pb::InterruptSubagentParams {
-                    caller: Some(encode_caller(request.caller)),
-                    target: Some(encode_target(request.target)),
-                }),
+                params: Some(gen::encode_interrupt_subagent_params_infallible(request)),
             },
             Duration::from_secs(10),
         ))
@@ -332,11 +307,7 @@ impl AgentSessionDataClient {
             pb::FollowUpSubagentRequest {
                 caller: self.caller.clone(),
                 auth: Some(node_pb::encode_auth(self.auth())),
-                params: Some(pb::FollowUpSubagentParams {
-                    caller: Some(encode_caller(request.caller)),
-                    target: Some(encode_target(request.target)),
-                    prompt: request.prompt,
-                }),
+                params: Some(gen::encode_follow_up_subagent_params_infallible(request)),
             },
             Duration::from_secs(10),
         ))
@@ -357,9 +328,7 @@ impl AgentSessionDataClient {
             pb::ListSubagentsRequest {
                 caller: self.caller.clone(),
                 auth: Some(node_pb::encode_auth(self.auth())),
-                params: Some(pb::ListSubagentsParams {
-                    caller: Some(encode_caller(request.caller)),
-                }),
+                params: Some(gen::encode_list_subagents_params_infallible(request)),
             },
             Duration::from_secs(10),
         ))
@@ -367,12 +336,7 @@ impl AgentSessionDataClient {
         .map_err(crate::decode_rpc_status)?
         .into_inner();
         match response.result.ok_or_else(invalid_response)? {
-            pb::list_subagents_response::Result::Tree(value) => {
-                match decode_collaboration(pb::collaboration_result::Result::ListAgents(value))? {
-                    CollaborationToolResult::ListAgents(value) => Ok(value),
-                    _ => Err(invalid_response()),
-                }
-            }
+            pb::list_subagents_response::Result::Tree(value) => gen::decode_agent_tree(value),
             pb::list_subagents_response::Result::Failure(value) => {
                 Err(error_pb::decode_failure(value)?)
             }
@@ -442,9 +406,7 @@ impl AgentSessionDataClient {
         let response = response?.into_inner();
         upload?;
         match response.result.ok_or_else(invalid_response)? {
-            pb::save_tool_image_response::Result::File(value) => {
-                resources_pb::decode_tool_file(value)
-            }
+            pb::save_tool_image_response::Result::File(value) => gen::decode_tool_file_info(value),
             pb::save_tool_image_response::Result::Failure(value) => {
                 Err(error_pb::decode_failure(value)?)
             }
@@ -462,43 +424,12 @@ impl AttachmentReader for AgentSessionDataClient {
     }
 }
 
-fn encode_caller(value: AgentCaller) -> pb::AgentCaller {
-    pb::AgentCaller {
-        session_id: value.session_id,
-        turn_id: value.turn_id,
-        agent_id: value.agent_id,
-    }
-}
-
-fn encode_target(value: AgentTarget) -> pb::AgentTarget {
-    let target = match value {
-        AgentTarget::DirectChild { name } => pb::agent_target::Target::DirectChildName(name),
-        AgentTarget::Descendant { path } => {
-            pb::agent_target::Target::DescendantPath(path.as_str().to_owned())
-        }
-    };
-    pb::AgentTarget {
-        target: Some(target),
-    }
-}
-
-fn decode_collaboration(
-    result: pb::collaboration_result::Result,
-) -> TalosResult<CollaborationToolResult> {
-    harness_pb::decode_collaboration(pb::CollaborationResult {
-        result: Some(result),
-    })
-}
-
 fn decode_snapshot_response(
     response: pb::SubagentSnapshotResponse,
 ) -> TalosResult<SubagentSnapshot> {
     match response.result.ok_or_else(invalid_response)? {
         pb::subagent_snapshot_response::Result::Snapshot(value) => {
-            match decode_collaboration(pb::collaboration_result::Result::WaitAgent(value))? {
-                CollaborationToolResult::WaitAgent(value) => Ok(value),
-                _ => Err(invalid_response()),
-            }
+            gen::decode_subagent_snapshot(value)
         }
         pb::subagent_snapshot_response::Result::Failure(value) => {
             Err(error_pb::decode_failure(value)?)

@@ -14,6 +14,8 @@ mod router;
 
 use std::sync::Arc;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use harness::test_support;
 use harness::Harness;
 
 pub use agent_protocol::AgentEventReducer;

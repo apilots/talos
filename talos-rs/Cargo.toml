@@ -63,6 +63,7 @@ members = [
     "crates/orchestration/control-plane",
     # Gateway
     "crates/gateway/core",
+    "crates/gateway/sdk",
     "crates/gateway/http",
     "crates/gateway/app-protocol",
     "crates/gateway/app-server",
@@ -72,7 +73,6 @@ members = [
     "crates/app/talos-base",
     "crates/app/talos-worker",
     # Apps
-    "apps/sdk",
     "apps/sdk-embedded",
     "apps/app-server-test-client",
     "apps/tui",
@@ -104,6 +104,7 @@ tokio-stream = "0.1"
 async-trait = "0.1"
 bytes = "1"
 prost = "0.14"
+prost-types = "0.14"
 tonic = { version = "0.14", features = ["transport", "tls-native-roots"] }
 rustls = "0.23"
 tonic-prost = "0.14"
@@ -213,7 +214,7 @@ talos-config = { path = "crates/infra/config" }
 talos-logging = { path = "crates/infra/logging" }
 talos-storage = { path = "crates/infra/storage" }
 talos-channel = { path = "crates/perception/channels" }
-talos-sdk = { path = "apps/sdk" }
+talos-sdk = { path = "crates/gateway/sdk" }
 talos-sdk-embedded = { path = "apps/sdk-embedded" }
 talos-base = { path = "crates/app/talos-base", default-features = false }
 talos-worker = { path = "crates/app/talos-worker" }

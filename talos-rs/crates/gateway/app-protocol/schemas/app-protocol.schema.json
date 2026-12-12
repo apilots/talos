@@ -300,6 +300,77 @@
       ],
       "type": "string"
     },
+    "AgentConfigChoice": {
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "group": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "groupId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "type": "object"
+    },
+    "AgentConfigOption": {
+      "properties": {
+        "category": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "choices": {
+          "items": {
+            "$ref": "#/definitions/AgentConfigChoice"
+          },
+          "type": "array"
+        },
+        "current": {
+          "$ref": "#/definitions/AgentConfigValue"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "choices",
+        "current",
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
     "AgentConfigValue": {
       "anyOf": [
         {
@@ -1736,6 +1807,29 @@
           "type": "object"
         }
       ]
+    },
+    "AgentSessionCapabilities": {
+      "properties": {
+        "accountStatus": {
+          "type": "boolean"
+        },
+        "backgroundWork": {
+          "type": "boolean"
+        },
+        "dynamicInput": {
+          "type": "boolean"
+        },
+        "nativeHistory": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "accountStatus",
+        "backgroundWork",
+        "dynamicInput",
+        "nativeHistory"
+      ],
+      "type": "object"
     },
     "AgentStopReason": {
       "description": "Provider-neutral successful stop reason.",
@@ -5409,24 +5503,6 @@
           "properties": {
             "method": {
               "enum": [
-                "session/active_turn"
-              ],
-              "type": "string"
-            },
-            "params": {
-              "$ref": "#/definitions/SessionActiveTurnRequest"
-            }
-          },
-          "required": [
-            "method",
-            "params"
-          ],
-          "type": "object"
-        },
-        {
-          "properties": {
-            "method": {
-              "enum": [
                 "session/activity"
               ],
               "type": "string"
@@ -5451,6 +5527,24 @@
             },
             "params": {
               "$ref": "#/definitions/SessionSubagentsRequest"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "session/active_turn"
+              ],
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/definitions/SessionActiveTurnRequest"
             }
           },
           "required": [
@@ -7214,6 +7308,17 @@
       ],
       "type": "object"
     },
+    "ConfigDeleteResponse": {
+      "properties": {
+        "success": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "success"
+      ],
+      "type": "object"
+    },
     "ConfigGetRequest": {
       "properties": {
         "nodeId": {
@@ -7251,6 +7356,93 @@
         }
       },
       "type": "object"
+    },
+    "ConfigReloadResponse": {
+      "properties": {
+        "success": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "success"
+      ],
+      "type": "object"
+    },
+    "ConfigResponse": {
+      "oneOf": [
+        {
+          "properties": {
+            "config": {
+              "$ref": "#/definitions/LlmConfig"
+            },
+            "model_readiness": {
+              "$ref": "#/definitions/ModelReadiness"
+            },
+            "provider_capabilities": {
+              "additionalProperties": {
+                "$ref": "#/definitions/ProviderProtocolCapabilities"
+              },
+              "type": "object"
+            },
+            "provider_keys": {
+              "additionalProperties": {
+                "$ref": "#/definitions/ProviderKeyStatus"
+              },
+              "type": "object"
+            },
+            "type": {
+              "enum": [
+                "llm"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "config",
+            "model_readiness",
+            "provider_capabilities",
+            "provider_keys",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "config": {
+              "$ref": "#/definitions/WebSearchToolConfig"
+            },
+            "type": {
+              "enum": [
+                "webSearch"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "config",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "policy": {
+              "$ref": "#/definitions/SessionMessageSendPolicy"
+            },
+            "type": {
+              "enum": [
+                "sessionMessageSendPolicy"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "policy",
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "ConfigUpdateRequest": {
       "properties": {
@@ -7326,6 +7518,39 @@
           "type": "object"
         }
       ]
+    },
+    "ContentDigest": {
+      "properties": {
+        "algorithm": {
+          "$ref": "#/definitions/ContentDigestAlgorithm"
+        },
+        "file_count": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "total_size_bytes": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "algorithm",
+        "file_count",
+        "total_size_bytes",
+        "value"
+      ],
+      "type": "object"
+    },
+    "ContentDigestAlgorithm": {
+      "enum": [
+        "sha256"
+      ],
+      "type": "string"
     },
     "ContextCompactionMetrics": {
       "description": "Public metrics for a context compaction maintenance item.",
@@ -8316,6 +8541,33 @@
         }
       ]
     },
+    "FeatureKind": {
+      "enum": [
+        "ui",
+        "runtime",
+        "integration"
+      ],
+      "type": "string"
+    },
+    "FeaturePlugin": {
+      "properties": {
+        "feature_kind": {
+          "$ref": "#/definitions/FeatureKind"
+        },
+        "manifest_path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "feature_kind",
+        "manifest_path",
+        "name"
+      ],
+      "type": "object"
+    },
     "FileContentResponse": {
       "description": "Wire response for authenticated file content; SDKs decode bytes for callers.",
       "properties": {
@@ -8923,6 +9175,52 @@
       ],
       "type": "object"
     },
+    "FsDirectoryCreateResponse": {
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "FsDirectoryEntry": {
+      "properties": {
+        "hidden": {
+          "type": "boolean"
+        },
+        "is_symlink": {
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/definitions/FsEntryKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "readable": {
+          "type": "boolean"
+        },
+        "writable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "hidden",
+        "is_symlink",
+        "kind",
+        "name",
+        "path",
+        "readable",
+        "writable"
+      ],
+      "type": "object"
+    },
     "FsDirectoryReadRequest": {
       "properties": {
         "nodeId": {
@@ -8951,6 +9249,572 @@
       },
       "type": "object"
     },
+    "FsDirectoryReadResponse": {
+      "properties": {
+        "directory": {
+          "$ref": "#/definitions/FsDirectorySnapshot"
+        }
+      },
+      "required": [
+        "directory"
+      ],
+      "type": "object"
+    },
+    "FsDirectorySnapshot": {
+      "properties": {
+        "entries": {
+          "items": {
+            "$ref": "#/definitions/FsDirectoryEntry"
+          },
+          "type": "array"
+        },
+        "parent": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "readable": {
+          "type": "boolean"
+        },
+        "writable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "entries",
+        "path",
+        "readable",
+        "writable"
+      ],
+      "type": "object"
+    },
+    "FsEntryKind": {
+      "enum": [
+        "directory"
+      ],
+      "type": "string"
+    },
+    "GatewayRpcResults": {
+      "description": "Index each JSON-RPC result by wire method, including alias and null results.",
+      "properties": {
+        "agent/create": {
+          "$ref": "#/definitions/PersonalAgentInfo"
+        },
+        "agent/delete": {
+          "$ref": "#/definitions/AgentDeleteResponse"
+        },
+        "agent/list": {
+          "$ref": "#/definitions/AgentListResponse"
+        },
+        "agent/read": {
+          "$ref": "#/definitions/PersonalAgentInfo"
+        },
+        "agent/update": {
+          "$ref": "#/definitions/PersonalAgentInfo"
+        },
+        "agentProvider/list": {
+          "$ref": "#/definitions/AgentProviderListResponse"
+        },
+        "auth/login/cancel": {
+          "$ref": "#/definitions/CloudLoginCancelResponse"
+        },
+        "auth/login/start": {
+          "$ref": "#/definitions/CloudLoginStartResponse"
+        },
+        "auth/login/status": {
+          "$ref": "#/definitions/CloudLoginStatusResponse"
+        },
+        "auth/logout": {
+          "$ref": "#/definitions/AuthLogoutResponse"
+        },
+        "auth/session/clear": {
+          "$ref": "#/definitions/AuthSessionClearResponse"
+        },
+        "auth/session/read": {
+          "$ref": "#/definitions/AuthSessionReadResponse"
+        },
+        "automation/commandCatalog": {
+          "$ref": "#/definitions/AutomationCommandCatalogResponse"
+        },
+        "automation/execute": {
+          "$ref": "#/definitions/AutomationControlResult"
+        },
+        "automation/list": {
+          "$ref": "#/definitions/AutomationListResponse"
+        },
+        "automation/read": {
+          "$ref": "#/definitions/SessionAutomationSnapshot"
+        },
+        "automation/resolveCommand": {
+          "$ref": "#/definitions/AutomationCommandResolveResponse"
+        },
+        "browser/operate": {
+          "$ref": "#/definitions/BrowserSnapshot"
+        },
+        "builtinJob/control": {
+          "$ref": "#/definitions/BuiltinJobInfo"
+        },
+        "builtinJob/list": {
+          "$ref": "#/definitions/BuiltinJobListResponse"
+        },
+        "computer/create": {
+          "$ref": "#/definitions/CreatedNode"
+        },
+        "computer/createManagedWorker": {
+          "$ref": "#/definitions/ManagedWorkerResponse"
+        },
+        "computer/delete": {
+          "$ref": "#/definitions/DeleteComputerResponse"
+        },
+        "computer/deleteManagedWorker": {
+          "$ref": "#/definitions/ManagedWorkerResponse"
+        },
+        "computer/list": {
+          "$ref": "#/definitions/ComputerListResponse"
+        },
+        "computer/local": {
+          "$ref": "#/definitions/LocalComputerResponse"
+        },
+        "computer/read": {
+          "$ref": "#/definitions/NodeInfo"
+        },
+        "computer/readManagedWorker": {
+          "$ref": "#/definitions/ManagedWorkerResponse"
+        },
+        "computer/rename": {
+          "$ref": "#/definitions/NodeInfo"
+        },
+        "computer/resetManagedWorker": {
+          "$ref": "#/definitions/ManagedWorkerResponse"
+        },
+        "computer/rotateCredential": {
+          "$ref": "#/definitions/NodeCredential"
+        },
+        "computer/setStatus": {
+          "$ref": "#/definitions/NodeInfo"
+        },
+        "computer/startManagedWorker": {
+          "$ref": "#/definitions/ManagedWorkerResponse"
+        },
+        "computer/stopManagedWorker": {
+          "$ref": "#/definitions/ManagedWorkerResponse"
+        },
+        "config/delete": {
+          "$ref": "#/definitions/ConfigDeleteResponse"
+        },
+        "config/get": {
+          "$ref": "#/definitions/ConfigResponse"
+        },
+        "config/reload": {
+          "$ref": "#/definitions/ConfigReloadResponse"
+        },
+        "config/update": {
+          "$ref": "#/definitions/ConfigResponse"
+        },
+        "desktop/open": {
+          "$ref": "#/definitions/DesktopViewGrant"
+        },
+        "desktop/streamClose": {
+          "type": "null"
+        },
+        "desktop/streamOpen": {
+          "type": "null"
+        },
+        "desktop/streamSend": {
+          "type": "null"
+        },
+        "desktop/workerEnroll": {
+          "$ref": "#/definitions/DesktopWorkerIdentityResponse"
+        },
+        "desktop/workerIdentity": {
+          "$ref": "#/definitions/DesktopWorkerIdentityResponse"
+        },
+        "event/subscribe": {
+          "$ref": "#/definitions/SubscribeTimelineResponse"
+        },
+        "event/unsubscribe": {
+          "$ref": "#/definitions/EventUnsubscribeResponse"
+        },
+        "file/content": {
+          "$ref": "#/definitions/FileContentResponse"
+        },
+        "file/delete": {
+          "$ref": "#/definitions/FileDeleteResponse"
+        },
+        "file/list": {
+          "$ref": "#/definitions/FileListResponse"
+        },
+        "file/preview/close": {
+          "$ref": "#/definitions/FilePreviewCloseResponse"
+        },
+        "file/preview/prepare": {
+          "$ref": "#/definitions/FilePreviewDescriptor"
+        },
+        "file/preview/read": {
+          "$ref": "#/definitions/FilePreviewContent"
+        },
+        "file/read": {
+          "$ref": "#/definitions/FileReadResponse"
+        },
+        "file/update": {
+          "$ref": "#/definitions/FileUpdateResponse"
+        },
+        "file/upload": {
+          "$ref": "#/definitions/FileUploadResponse"
+        },
+        "fs/directory/create": {
+          "$ref": "#/definitions/FsDirectoryCreateResponse"
+        },
+        "fs/directory/read": {
+          "$ref": "#/definitions/FsDirectoryReadResponse"
+        },
+        "git/checkout/read": {
+          "$ref": "#/definitions/GitCheckoutResponse"
+        },
+        "initialize": {
+          "$ref": "#/definitions/InitializeResponse"
+        },
+        "mcp/server/auth/read": {
+          "$ref": "#/definitions/McpAuthenticationResponse"
+        },
+        "mcp/server/auth/start": {
+          "$ref": "#/definitions/McpAuthenticationStartResponse"
+        },
+        "mcp/server/credentials/update": {
+          "$ref": "#/definitions/McpAuthenticationResponse"
+        },
+        "mcp/server/import": {
+          "$ref": "#/definitions/PluginInstallResponse"
+        },
+        "mcp/server/list": {
+          "$ref": "#/definitions/McpServerListResponse"
+        },
+        "memory/file/list": {
+          "$ref": "#/definitions/MemoryFileListResponse"
+        },
+        "memory/file/read": {
+          "$ref": "#/definitions/MemoryFileReadResponse"
+        },
+        "memory/file/write": {
+          "$ref": "#/definitions/MemoryFileWriteResponse"
+        },
+        "memory/get": {
+          "$ref": "#/definitions/MemoryGetResponse"
+        },
+        "memory/search": {
+          "$ref": "#/definitions/MemorySearchResponse"
+        },
+        "messageQueue/add": {
+          "$ref": "#/definitions/MessageQueue"
+        },
+        "messageQueue/delete": {
+          "$ref": "#/definitions/MessageQueue"
+        },
+        "messageQueue/list": {
+          "$ref": "#/definitions/MessageQueue"
+        },
+        "messageQueue/reorder": {
+          "$ref": "#/definitions/MessageQueue"
+        },
+        "messageQueue/start": {
+          "$ref": "#/definitions/StartTurnResponse"
+        },
+        "messageQueue/update": {
+          "$ref": "#/definitions/MessageQueue"
+        },
+        "model/list": {
+          "$ref": "#/definitions/ModelListResponse"
+        },
+        "plugin/disable": {
+          "$ref": "#/definitions/PluginDisableResponse"
+        },
+        "plugin/enable": {
+          "$ref": "#/definitions/PluginEnableResponse"
+        },
+        "plugin/install": {
+          "$ref": "#/definitions/PluginInstallResponse"
+        },
+        "plugin/list": {
+          "$ref": "#/definitions/PluginListResponse"
+        },
+        "plugin/read": {
+          "$ref": "#/definitions/PluginReadResponse"
+        },
+        "plugin/search": {
+          "$ref": "#/definitions/PluginSearchResponse"
+        },
+        "plugin/source/add": {
+          "$ref": "#/definitions/PluginSourceAddResponse"
+        },
+        "plugin/source/list": {
+          "$ref": "#/definitions/PluginSourceListResponse"
+        },
+        "plugin/source/refresh": {
+          "$ref": "#/definitions/PluginSourceRefreshResponse"
+        },
+        "plugin/source/remove": {
+          "$ref": "#/definitions/PluginSourceRemoveResponse"
+        },
+        "plugin/uninstall": {
+          "$ref": "#/definitions/PluginUninstallResponse"
+        },
+        "plugin/update": {
+          "$ref": "#/definitions/PluginUpdateResponse"
+        },
+        "profile/read": {
+          "$ref": "#/definitions/ProfileReadResponse"
+        },
+        "project/create": {
+          "$ref": "#/definitions/ProjectCreateResponse"
+        },
+        "project/delete": {
+          "$ref": "#/definitions/ProjectDeleteResponse"
+        },
+        "project/list": {
+          "$ref": "#/definitions/ProjectListResponse"
+        },
+        "project/patch": {
+          "$ref": "#/definitions/ProjectPatchResponse"
+        },
+        "project/read": {
+          "$ref": "#/definitions/ProjectReadResponse"
+        },
+        "session/active_turn": {
+          "$ref": "#/definitions/SessionActiveTurnResponse"
+        },
+        "session/activity": {
+          "$ref": "#/definitions/SessionActivityResponse"
+        },
+        "session/clear": {
+          "$ref": "#/definitions/SessionClearResponse"
+        },
+        "session/close": {
+          "$ref": "#/definitions/SessionCloseResponse"
+        },
+        "session/compact": {
+          "$ref": "#/definitions/SessionCompactResponse"
+        },
+        "session/delete": {
+          "$ref": "#/definitions/SessionDeleteResponse"
+        },
+        "session/fork": {
+          "$ref": "#/definitions/SessionInfo"
+        },
+        "session/get": {
+          "$ref": "#/definitions/SessionGetResponse"
+        },
+        "session/history": {
+          "$ref": "#/definitions/SessionHistoryResponse"
+        },
+        "session/list": {
+          "$ref": "#/definitions/SessionListResponse"
+        },
+        "session/patch": {
+          "$ref": "#/definitions/SessionUpdateResponse"
+        },
+        "session/rebuildView": {
+          "$ref": "#/definitions/SessionRebuildViewResponse"
+        },
+        "session/subagents": {
+          "$ref": "#/definitions/SessionSubagentsResponse"
+        },
+        "skills/list": {
+          "$ref": "#/definitions/SkillsListResponse"
+        },
+        "skills/read": {
+          "$ref": "#/definitions/SkillsReadResponse"
+        },
+        "skills/refresh": {
+          "$ref": "#/definitions/SkillsListResponse"
+        },
+        "skills/resolve": {
+          "$ref": "#/definitions/SkillsResolveResponse"
+        },
+        "skills/suggest": {
+          "$ref": "#/definitions/SkillsSuggestResponse"
+        },
+        "timeline/recover": {
+          "$ref": "#/definitions/RecoverTimelineResponse"
+        },
+        "trajectory/capabilities": {
+          "$ref": "#/definitions/TrajectoryCapabilitiesResponse"
+        },
+        "trajectory/readPayload": {
+          "$ref": "#/definitions/TrajectoryReadPayloadResponse"
+        },
+        "trajectory/readRequest": {
+          "$ref": "#/definitions/TrajectoryReadModelRequestResponse"
+        },
+        "trajectory/readTool": {
+          "$ref": "#/definitions/TrajectoryReadToolResponse"
+        },
+        "trajectory/readTurn": {
+          "$ref": "#/definitions/TrajectoryReadTurnResponse"
+        },
+        "turn/input": {
+          "$ref": "#/definitions/SubmitTurnInputResponse"
+        },
+        "turn/interrupt": {
+          "$ref": "#/definitions/InterruptTurnResponse"
+        },
+        "turn/retry": {
+          "$ref": "#/definitions/StartTurnResponse"
+        },
+        "turn/start": {
+          "$ref": "#/definitions/StartTurnResponse"
+        },
+        "user/current": {
+          "$ref": "#/definitions/UserCurrentResponse"
+        },
+        "workspace/doc/list": {
+          "$ref": "#/definitions/WorkspaceDocListResponse"
+        },
+        "workspace/doc/read": {
+          "$ref": "#/definitions/WorkspaceDocReadResponse"
+        },
+        "workspace/doc/write": {
+          "$ref": "#/definitions/WorkspaceDocWriteResponse"
+        },
+        "workspace/info": {
+          "$ref": "#/definitions/WorkspaceInfoResponse"
+        }
+      },
+      "required": [
+        "agent/create",
+        "agent/delete",
+        "agent/list",
+        "agent/read",
+        "agent/update",
+        "agentProvider/list",
+        "auth/login/cancel",
+        "auth/login/start",
+        "auth/login/status",
+        "auth/logout",
+        "auth/session/clear",
+        "auth/session/read",
+        "automation/commandCatalog",
+        "automation/execute",
+        "automation/list",
+        "automation/read",
+        "automation/resolveCommand",
+        "browser/operate",
+        "builtinJob/control",
+        "builtinJob/list",
+        "computer/create",
+        "computer/createManagedWorker",
+        "computer/delete",
+        "computer/deleteManagedWorker",
+        "computer/list",
+        "computer/local",
+        "computer/read",
+        "computer/readManagedWorker",
+        "computer/rename",
+        "computer/resetManagedWorker",
+        "computer/rotateCredential",
+        "computer/setStatus",
+        "computer/startManagedWorker",
+        "computer/stopManagedWorker",
+        "config/delete",
+        "config/get",
+        "config/reload",
+        "config/update",
+        "desktop/open",
+        "desktop/streamClose",
+        "desktop/streamOpen",
+        "desktop/streamSend",
+        "desktop/workerEnroll",
+        "desktop/workerIdentity",
+        "event/subscribe",
+        "event/unsubscribe",
+        "file/content",
+        "file/delete",
+        "file/list",
+        "file/preview/close",
+        "file/preview/prepare",
+        "file/preview/read",
+        "file/read",
+        "file/update",
+        "file/upload",
+        "fs/directory/create",
+        "fs/directory/read",
+        "git/checkout/read",
+        "initialize",
+        "mcp/server/auth/read",
+        "mcp/server/auth/start",
+        "mcp/server/credentials/update",
+        "mcp/server/import",
+        "mcp/server/list",
+        "memory/file/list",
+        "memory/file/read",
+        "memory/file/write",
+        "memory/get",
+        "memory/search",
+        "messageQueue/add",
+        "messageQueue/delete",
+        "messageQueue/list",
+        "messageQueue/reorder",
+        "messageQueue/start",
+        "messageQueue/update",
+        "model/list",
+        "plugin/disable",
+        "plugin/enable",
+        "plugin/install",
+        "plugin/list",
+        "plugin/read",
+        "plugin/search",
+        "plugin/source/add",
+        "plugin/source/list",
+        "plugin/source/refresh",
+        "plugin/source/remove",
+        "plugin/uninstall",
+        "plugin/update",
+        "profile/read",
+        "project/create",
+        "project/delete",
+        "project/list",
+        "project/patch",
+        "project/read",
+        "session/active_turn",
+        "session/activity",
+        "session/clear",
+        "session/close",
+        "session/compact",
+        "session/delete",
+        "session/fork",
+        "session/get",
+        "session/history",
+        "session/list",
+        "session/patch",
+        "session/rebuildView",
+        "session/subagents",
+        "skills/list",
+        "skills/read",
+        "skills/refresh",
+        "skills/resolve",
+        "skills/suggest",
+        "timeline/recover",
+        "trajectory/capabilities",
+        "trajectory/readPayload",
+        "trajectory/readRequest",
+        "trajectory/readTool",
+        "trajectory/readTurn",
+        "turn/input",
+        "turn/interrupt",
+        "turn/retry",
+        "turn/start",
+        "user/current",
+        "workspace/doc/list",
+        "workspace/doc/read",
+        "workspace/doc/write",
+        "workspace/info"
+      ],
+      "type": "object"
+    },
     "GetNodeRequest": {
       "properties": {
         "nodeId": {
@@ -8959,6 +9823,60 @@
       },
       "required": [
         "nodeId"
+      ],
+      "type": "object"
+    },
+    "GitBranchKind": {
+      "enum": [
+        "local",
+        "remoteTracking"
+      ],
+      "type": "string"
+    },
+    "GitBranchRef": {
+      "additionalProperties": false,
+      "properties": {
+        "fullRef": {
+          "description": "Full ref accepted by Git placement, such as refs/heads/main.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/GitBranchKind"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "fullRef",
+        "kind",
+        "name"
+      ],
+      "type": "object"
+    },
+    "GitCheckoutContext": {
+      "additionalProperties": false,
+      "properties": {
+        "branches": {
+          "items": {
+            "$ref": "#/definitions/GitBranchRef"
+          },
+          "type": "array"
+        },
+        "checkoutRoot": {
+          "type": "string"
+        },
+        "currentBranch": {
+          "description": "Fully qualified current branch. A detached checkout has no branch.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "branches",
+        "checkoutRoot"
       ],
       "type": "object"
     },
@@ -8972,6 +9890,22 @@
       "required": [
         "source"
       ],
+      "type": "object"
+    },
+    "GitCheckoutResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "checkout": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/GitCheckoutContext"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
       "type": "object"
     },
     "GitCheckoutSource": {
@@ -10196,6 +11130,63 @@
       ],
       "type": "object"
     },
+    "MarketplaceSource": {
+      "properties": {
+        "created_at_ms": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "id": {
+          "$ref": "#/definitions/MarketplaceSourceId"
+        },
+        "kind": {
+          "$ref": "#/definitions/MarketplaceSourceKind"
+        },
+        "last_checked_at_ms": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "last_checked_commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "location": {
+          "$ref": "#/definitions/MarketplaceSourceLocation"
+        },
+        "source_type": {
+          "$ref": "#/definitions/MarketplaceSourceType"
+        },
+        "sparse_paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "updated_at_ms": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "created_at_ms",
+        "display_name",
+        "id",
+        "kind",
+        "location",
+        "source_type",
+        "sparse_paths",
+        "updated_at_ms"
+      ],
+      "type": "object"
+    },
     "MarketplaceSourceId": {
       "type": "string"
     },
@@ -10285,6 +11276,87 @@
           "type": "object"
         }
       ]
+    },
+    "MarketplaceSourceKind": {
+      "enum": [
+        "git",
+        "local_folder",
+        "local_package"
+      ],
+      "type": "string"
+    },
+    "MarketplaceSourceLocation": {
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "git"
+              ],
+              "type": "string"
+            },
+            "reference": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "reference",
+            "url"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "local_folder"
+              ],
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "local_package"
+              ],
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "sha256": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path",
+            "sha256"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "MarketplaceSourceType": {
+      "enum": [
+        "official",
+        "user"
+      ],
+      "type": "string"
     },
     "McpAuthentication": {
       "oneOf": [
@@ -10885,6 +11957,21 @@
       ],
       "type": "object"
     },
+    "McpServerPlugin": {
+      "properties": {
+        "manifest_path": {
+          "type": "string"
+        },
+        "server": {
+          "$ref": "#/definitions/McpServerDefinition"
+        }
+      },
+      "required": [
+        "manifest_path",
+        "server"
+      ],
+      "type": "object"
+    },
     "McpServerSource": {
       "oneOf": [
         {
@@ -11070,6 +12157,38 @@
       ],
       "type": "string"
     },
+    "MemoryFileDetail": {
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        },
+        "section_count": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "updated_at": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "version_token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "content",
+        "date",
+        "section_count",
+        "version_token"
+      ],
+      "type": "object"
+    },
     "MemoryFileListRequest": {
       "properties": {
         "before_date": {
@@ -11113,6 +12232,20 @@
       },
       "type": "object"
     },
+    "MemoryFileListResponse": {
+      "properties": {
+        "data": {
+          "items": {
+            "$ref": "#/definitions/MemoryFileSummary"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "type": "object"
+    },
     "MemoryFileReadRequest": {
       "properties": {
         "date": {
@@ -11129,6 +12262,45 @@
       },
       "required": [
         "date"
+      ],
+      "type": "object"
+    },
+    "MemoryFileReadResponse": {
+      "properties": {
+        "file": {
+          "$ref": "#/definitions/MemoryFileDetail"
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "type": "object"
+    },
+    "MemoryFileSummary": {
+      "properties": {
+        "date": {
+          "type": "string"
+        },
+        "section_count": {
+          "format": "uint",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "updated_at": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "version_token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "date",
+        "section_count",
+        "version_token"
       ],
       "type": "object"
     },
@@ -11162,6 +12334,17 @@
       ],
       "type": "object"
     },
+    "MemoryFileWriteResponse": {
+      "properties": {
+        "file": {
+          "$ref": "#/definitions/MemoryFileDetail"
+        }
+      },
+      "required": [
+        "file"
+      ],
+      "type": "object"
+    },
     "MemoryGetRequest": {
       "properties": {
         "memoryId": {
@@ -11181,6 +12364,61 @@
       ],
       "type": "object"
     },
+    "MemoryGetResponse": {
+      "properties": {
+        "memory": {
+          "$ref": "#/definitions/MemoryInfo"
+        }
+      },
+      "required": [
+        "memory"
+      ],
+      "type": "object"
+    },
+    "MemoryImportance": {
+      "enum": [
+        "low",
+        "normal",
+        "high"
+      ],
+      "type": "string"
+    },
+    "MemoryInfo": {
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "importance": {
+          "$ref": "#/definitions/MemoryImportance"
+        },
+        "kind": {
+          "$ref": "#/definitions/MemoryKind"
+        },
+        "memoryId": {
+          "type": "string"
+        },
+        "occurredAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "source": {
+          "$ref": "#/definitions/MemorySourceInfo"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "body",
+        "importance",
+        "kind",
+        "memoryId",
+        "occurredAt",
+        "source",
+        "title"
+      ],
+      "type": "object"
+    },
     "MemoryKind": {
       "enum": [
         "preference",
@@ -11190,6 +12428,48 @@
         "episode"
       ],
       "type": "string"
+    },
+    "MemorySearchHit": {
+      "properties": {
+        "importance": {
+          "$ref": "#/definitions/MemoryImportance"
+        },
+        "kind": {
+          "$ref": "#/definitions/MemoryKind"
+        },
+        "memoryId": {
+          "type": "string"
+        },
+        "occurredAt": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "preview": {
+          "type": "string"
+        },
+        "rank": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "source": {
+          "$ref": "#/definitions/MemorySourceInfo"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "importance",
+        "kind",
+        "memoryId",
+        "occurredAt",
+        "preview",
+        "rank",
+        "source",
+        "title"
+      ],
+      "type": "object"
     },
     "MemorySearchRequest": {
       "properties": {
@@ -11242,6 +12522,53 @@
       },
       "required": [
         "query"
+      ],
+      "type": "object"
+    },
+    "MemorySearchResponse": {
+      "properties": {
+        "data": {
+          "items": {
+            "$ref": "#/definitions/MemorySearchHit"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "type": "object"
+    },
+    "MemorySourceInfo": {
+      "properties": {
+        "date": {
+          "type": "string"
+        },
+        "fromSeq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "untilSeq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "date"
       ],
       "type": "object"
     },
@@ -11496,6 +12823,121 @@
       },
       "type": "object"
     },
+    "ModelInfo": {
+      "description": "Adds provider identity to canonical configured model metadata.",
+      "properties": {
+        "context_window": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "cost": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ModelCostConfig"
+            }
+          ],
+          "default": {
+            "cache_read": 0.0,
+            "cache_write": 0.0,
+            "input": 0.0,
+            "output": 0.0
+          }
+        },
+        "id": {
+          "type": "string"
+        },
+        "input": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/ModelInputKind"
+          },
+          "type": "array"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "provider_name": {
+          "default": null,
+          "description": "Display label only; routing continues to use provider.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reasoning": {
+          "default": false,
+          "type": "boolean"
+        },
+        "reasoning_effort": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ReasoningEffort"
+            }
+          ],
+          "default": "medium"
+        },
+        "reasoning_efforts": {
+          "default": null,
+          "description": "Accepted effort levels, independent of configured thinking switches. Omitted/null permits the four standard levels; Max requires an explicit entry. An empty list explicitly disables graded effort.",
+          "items": {
+            "$ref": "#/definitions/ReasoningEffort"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "reasoning_replay": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ReasoningReplay"
+            }
+          ],
+          "default": "protocol_default",
+          "description": "Only custom Chat providers may override the protocol's reasoning replay."
+        },
+        "request_parameters": {
+          "additionalProperties": true,
+          "default": {},
+          "description": "Optional JSON request-body extensions; never credentials or runtime history.",
+          "type": "object"
+        },
+        "selection_capabilities": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ModelSelectionCapabilities"
+            }
+          ],
+          "default": {
+            "default_fast": false,
+            "default_reasoning_effort": null,
+            "fast": false,
+            "reasoning": "none",
+            "reasoning_efforts": []
+          },
+          "description": "Configuration-derived controls for clients; never a second capability store."
+        },
+        "speed": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ModelSpeed"
+            }
+          ],
+          "default": "standard"
+        }
+      },
+      "required": [
+        "id",
+        "provider"
+      ],
+      "type": "object"
+    },
     "ModelInputKind": {
       "enum": [
         "text",
@@ -11524,6 +12966,74 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "ModelListResponse": {
+      "properties": {
+        "agentCapabilities": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AgentSessionCapabilities"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Negotiated operations for an Agent-owned Session, independent of model choice."
+        },
+        "agentInput": {
+          "description": "Input kinds advertised by a Provider that manages its own model catalog.",
+          "items": {
+            "$ref": "#/definitions/ModelInputKind"
+          },
+          "type": "array"
+        },
+        "agentOptions": {
+          "items": {
+            "$ref": "#/definitions/AgentConfigOption"
+          },
+          "type": "array"
+        },
+        "defaultModelSelection": {
+          "$ref": "#/definitions/ModelSelection"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/definitions/ModelInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "defaultModelSelection",
+        "models"
+      ],
+      "type": "object"
+    },
+    "ModelReadiness": {
+      "properties": {
+        "issues": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "ready": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "issues",
+        "model",
+        "provider",
+        "ready"
+      ],
       "type": "object"
     },
     "ModelRef": {
@@ -11618,6 +13128,43 @@
       },
       "required": [
         "modelRef"
+      ],
+      "type": "object"
+    },
+    "ModelSelectionCapabilities": {
+      "description": "Read-only projection; the model's configuration remains the source of truth.",
+      "properties": {
+        "default_fast": {
+          "type": "boolean"
+        },
+        "default_reasoning_effort": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReasoningEffort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fast": {
+          "type": "boolean"
+        },
+        "reasoning": {
+          "$ref": "#/definitions/ReasoningControl"
+        },
+        "reasoning_efforts": {
+          "items": {
+            "$ref": "#/definitions/ReasoningEffort"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "default_fast",
+        "fast",
+        "reasoning",
+        "reasoning_efforts"
       ],
       "type": "object"
     },
@@ -12000,6 +13547,33 @@
         }
       ]
     },
+    "PackageKind": {
+      "enum": [
+        "npm",
+        "python",
+        "binary"
+      ],
+      "type": "string"
+    },
+    "PackagePlugin": {
+      "properties": {
+        "manifest_path": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "package_kind": {
+          "$ref": "#/definitions/PackageKind"
+        }
+      },
+      "required": [
+        "manifest_path",
+        "name",
+        "package_kind"
+      ],
+      "type": "object"
+    },
     "PayloadRef": {
       "additionalProperties": false,
       "description": "Reference to content frozen inside one private execution-history supplement.",
@@ -12067,6 +13641,156 @@
       ],
       "type": "object"
     },
+    "Plugin": {
+      "properties": {
+        "definition": {
+          "$ref": "#/definitions/PluginDefinition"
+        },
+        "documents": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/PluginDocumentRef"
+          },
+          "type": "array"
+        },
+        "id": {
+          "$ref": "#/definitions/PluginId"
+        },
+        "kind": {
+          "$ref": "#/definitions/PluginKind"
+        },
+        "metadata": {
+          "$ref": "#/definitions/PluginMetadata"
+        },
+        "path_in_source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_id": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MarketplaceSourceId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "status": {
+          "$ref": "#/definitions/PluginStatus"
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/definitions/PluginWarning"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "definition",
+        "id",
+        "kind",
+        "metadata",
+        "status",
+        "warnings"
+      ],
+      "type": "object"
+    },
+    "PluginConflictReason": {
+      "enum": [
+        "invalid_manifest",
+        "same_name_different_source",
+        "target_path_exists",
+        "target_path_missing",
+        "local_changes_detected",
+        "unsupported_kind"
+      ],
+      "type": "string"
+    },
+    "PluginDefinition": {
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "skill"
+              ],
+              "type": "string"
+            },
+            "plugin": {
+              "$ref": "#/definitions/SkillPlugin"
+            }
+          },
+          "required": [
+            "kind",
+            "plugin"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "mcp_server"
+              ],
+              "type": "string"
+            },
+            "plugin": {
+              "$ref": "#/definitions/McpServerPlugin"
+            }
+          },
+          "required": [
+            "kind",
+            "plugin"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "package"
+              ],
+              "type": "string"
+            },
+            "plugin": {
+              "$ref": "#/definitions/PackagePlugin"
+            }
+          },
+          "required": [
+            "kind",
+            "plugin"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "feature"
+              ],
+              "type": "string"
+            },
+            "plugin": {
+              "$ref": "#/definitions/FeaturePlugin"
+            }
+          },
+          "required": [
+            "kind",
+            "plugin"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "PluginDisableRequest": {
       "properties": {
         "install_id": {
@@ -12083,6 +13807,83 @@
         "install_id"
       ],
       "type": "object"
+    },
+    "PluginDisableResponse": {
+      "properties": {
+        "plugin": {
+          "$ref": "#/definitions/Plugin"
+        }
+      },
+      "required": [
+        "plugin"
+      ],
+      "type": "object"
+    },
+    "PluginDocument": {
+      "properties": {
+        "contents": {
+          "type": "string"
+        },
+        "media_type": {
+          "$ref": "#/definitions/PluginDocumentMediaType"
+        },
+        "path": {
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/definitions/PluginDocumentRole"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "contents",
+        "media_type",
+        "path",
+        "role",
+        "title"
+      ],
+      "type": "object"
+    },
+    "PluginDocumentMediaType": {
+      "enum": [
+        "markdown",
+        "json",
+        "text"
+      ],
+      "type": "string"
+    },
+    "PluginDocumentRef": {
+      "properties": {
+        "media_type": {
+          "$ref": "#/definitions/PluginDocumentMediaType"
+        },
+        "path": {
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/definitions/PluginDocumentRole"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "media_type",
+        "path",
+        "role",
+        "title"
+      ],
+      "type": "object"
+    },
+    "PluginDocumentRole": {
+      "enum": [
+        "primary",
+        "readme",
+        "manifest"
+      ],
+      "type": "string"
     },
     "PluginEnableRequest": {
       "properties": {
@@ -12101,8 +13902,68 @@
       ],
       "type": "object"
     },
+    "PluginEnableResponse": {
+      "properties": {
+        "plugin": {
+          "$ref": "#/definitions/Plugin"
+        }
+      },
+      "required": [
+        "plugin"
+      ],
+      "type": "object"
+    },
     "PluginId": {
       "type": "string"
+    },
+    "PluginInstall": {
+      "properties": {
+        "content_digest": {
+          "$ref": "#/definitions/ContentDigest"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "id": {
+          "$ref": "#/definitions/PluginInstallId"
+        },
+        "installed_at_ms": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "installed_path": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/PluginKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "plugin_id": {
+          "$ref": "#/definitions/PluginId"
+        },
+        "source": {
+          "$ref": "#/definitions/PluginInstallSource"
+        },
+        "updated_at_ms": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "content_digest",
+        "enabled",
+        "id",
+        "installed_at_ms",
+        "installed_path",
+        "kind",
+        "name",
+        "plugin_id",
+        "source",
+        "updated_at_ms"
+      ],
+      "type": "object"
     },
     "PluginInstallConflictPolicy": {
       "enum": [
@@ -12141,6 +14002,99 @@
         "target"
       ],
       "type": "object"
+    },
+    "PluginInstallResponse": {
+      "properties": {
+        "install": {
+          "$ref": "#/definitions/PluginInstall"
+        },
+        "plugin": {
+          "$ref": "#/definitions/Plugin"
+        }
+      },
+      "required": [
+        "install",
+        "plugin"
+      ],
+      "type": "object"
+    },
+    "PluginInstallSource": {
+      "oneOf": [
+        {
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "marketplace"
+              ],
+              "type": "string"
+            },
+            "path_in_source": {
+              "type": "string"
+            },
+            "reference": {
+              "type": "string"
+            },
+            "source_id": {
+              "$ref": "#/definitions/MarketplaceSourceId"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "commit",
+            "kind",
+            "path_in_source",
+            "reference",
+            "source_id",
+            "url"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "local_path"
+              ],
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "path_in_source": {
+              "type": "string"
+            },
+            "source_id": {
+              "$ref": "#/definitions/MarketplaceSourceId"
+            }
+          },
+          "required": [
+            "kind",
+            "path",
+            "path_in_source",
+            "source_id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "enum": [
+                "manual"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "PluginInstallTarget": {
       "oneOf": [
@@ -12254,6 +14208,27 @@
       ],
       "type": "object"
     },
+    "PluginListResponse": {
+      "properties": {
+        "plugins": {
+          "items": {
+            "$ref": "#/definitions/Plugin"
+          },
+          "type": "array"
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/definitions/PluginWarning"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "plugins",
+        "warnings"
+      ],
+      "type": "object"
+    },
     "PluginListStatusFilter": {
       "enum": [
         "installed",
@@ -12263,6 +14238,45 @@
         "conflict"
       ],
       "type": "string"
+    },
+    "PluginMetadata": {
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "display_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "icon": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "license": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "short_description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "description",
+        "name"
+      ],
+      "type": "object"
     },
     "PluginReadRequest": {
       "properties": {
@@ -12278,6 +14292,24 @@
       },
       "required": [
         "plugin_id"
+      ],
+      "type": "object"
+    },
+    "PluginReadResponse": {
+      "properties": {
+        "documents": {
+          "items": {
+            "$ref": "#/definitions/PluginDocument"
+          },
+          "type": "array"
+        },
+        "plugin": {
+          "$ref": "#/definitions/Plugin"
+        }
+      },
+      "required": [
+        "documents",
+        "plugin"
       ],
       "type": "object"
     },
@@ -12350,6 +14382,27 @@
       ],
       "type": "object"
     },
+    "PluginSearchResponse": {
+      "properties": {
+        "plugins": {
+          "items": {
+            "$ref": "#/definitions/Plugin"
+          },
+          "type": "array"
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/definitions/PluginWarning"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "plugins",
+        "warnings"
+      ],
+      "type": "object"
+    },
     "PluginSearchStatusFilter": {
       "enum": [
         "any",
@@ -12381,6 +14434,31 @@
       ],
       "type": "object"
     },
+    "PluginSourceAddResponse": {
+      "properties": {
+        "plugins": {
+          "items": {
+            "$ref": "#/definitions/Plugin"
+          },
+          "type": "array"
+        },
+        "source": {
+          "$ref": "#/definitions/MarketplaceSource"
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/definitions/PluginWarning"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "plugins",
+        "source",
+        "warnings"
+      ],
+      "type": "object"
+    },
     "PluginSourceListRequest": {
       "properties": {
         "nodeId": {
@@ -12390,6 +14468,20 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "PluginSourceListResponse": {
+      "properties": {
+        "sources": {
+          "items": {
+            "$ref": "#/definitions/MarketplaceSource"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "sources"
+      ],
       "type": "object"
     },
     "PluginSourceRefreshRequest": {
@@ -12406,6 +14498,31 @@
       },
       "required": [
         "source_id"
+      ],
+      "type": "object"
+    },
+    "PluginSourceRefreshResponse": {
+      "properties": {
+        "plugins": {
+          "items": {
+            "$ref": "#/definitions/Plugin"
+          },
+          "type": "array"
+        },
+        "source": {
+          "$ref": "#/definitions/MarketplaceSource"
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/definitions/PluginWarning"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "plugins",
+        "source",
+        "warnings"
       ],
       "type": "object"
     },
@@ -12426,6 +14543,167 @@
       ],
       "type": "object"
     },
+    "PluginSourceRemoveResponse": {
+      "properties": {
+        "removed": {
+          "type": "boolean"
+        },
+        "source_id": {
+          "$ref": "#/definitions/MarketplaceSourceId"
+        }
+      },
+      "required": [
+        "removed",
+        "source_id"
+      ],
+      "type": "object"
+    },
+    "PluginStatus": {
+      "oneOf": [
+        {
+          "properties": {
+            "status": {
+              "enum": [
+                "not_installed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "install_id": {
+              "$ref": "#/definitions/PluginInstallId"
+            },
+            "installed_commit": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "installed_path": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "installed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "enabled",
+            "install_id",
+            "installed_path",
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "install_id": {
+              "$ref": "#/definitions/PluginInstallId"
+            },
+            "installed_commit": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "installed_path": {
+              "type": "string"
+            },
+            "latest_commit": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "update_available"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "enabled",
+            "install_id",
+            "installed_path",
+            "latest_commit",
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "install_id": {
+              "$ref": "#/definitions/PluginInstallId"
+            },
+            "installed_commit": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "installed_path": {
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "source_missing"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "enabled",
+            "install_id",
+            "installed_path",
+            "status"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "install_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/PluginInstallId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "reason": {
+              "$ref": "#/definitions/PluginConflictReason"
+            },
+            "status": {
+              "enum": [
+                "conflict"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "reason",
+            "status"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "PluginUninstallRequest": {
       "properties": {
         "install_id": {
@@ -12440,6 +14718,21 @@
       },
       "required": [
         "install_id"
+      ],
+      "type": "object"
+    },
+    "PluginUninstallResponse": {
+      "properties": {
+        "install_id": {
+          "$ref": "#/definitions/PluginInstallId"
+        },
+        "uninstalled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "install_id",
+        "uninstalled"
       ],
       "type": "object"
     },
@@ -12476,6 +14769,75 @@
         "install_id"
       ],
       "type": "object"
+    },
+    "PluginUpdateResponse": {
+      "properties": {
+        "install": {
+          "$ref": "#/definitions/PluginInstall"
+        },
+        "plugin": {
+          "$ref": "#/definitions/Plugin"
+        }
+      },
+      "required": [
+        "install",
+        "plugin"
+      ],
+      "type": "object"
+    },
+    "PluginWarning": {
+      "properties": {
+        "code": {
+          "$ref": "#/definitions/PluginWarningCode"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PluginKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_id": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MarketplaceSourceId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "PluginWarningCode": {
+      "enum": [
+        "invalid_manifest",
+        "missing_required_field",
+        "unsupported_plugin_kind",
+        "nested_plugin",
+        "path_escaped_source",
+        "invalid_source_layout",
+        "orphan_install_directory",
+        "source_refresh_failed"
+      ],
+      "type": "string"
     },
     "ProfileDailyUsage": {
       "description": "Represents finalized usage attributed to one calendar day.",
@@ -12615,6 +14977,17 @@
       ],
       "type": "object"
     },
+    "ProjectCreateResponse": {
+      "properties": {
+        "project": {
+          "$ref": "#/definitions/ProjectInfo"
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
     "ProjectDeleteRequest": {
       "properties": {
         "project_id": {
@@ -12623,6 +14996,66 @@
       },
       "required": [
         "project_id"
+      ],
+      "type": "object"
+    },
+    "ProjectDeleteResponse": {
+      "properties": {
+        "success": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "success"
+      ],
+      "type": "object"
+    },
+    "ProjectInfo": {
+      "properties": {
+        "created_at": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "directory": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "nodeId": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "session_count": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "status": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ProjectStatus"
+            }
+          ],
+          "default": {
+            "reason": null,
+            "state": "available"
+          }
+        },
+        "updated_at": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "created_at",
+        "directory",
+        "name",
+        "nodeId",
+        "project_id",
+        "session_count",
+        "updated_at"
       ],
       "type": "object"
     },
@@ -12637,6 +15070,20 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "ProjectListResponse": {
+      "properties": {
+        "projects": {
+          "items": {
+            "$ref": "#/definitions/ProjectInfo"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "projects"
+      ],
       "type": "object"
     },
     "ProjectPatchRequest": {
@@ -12655,6 +15102,17 @@
       },
       "type": "object"
     },
+    "ProjectPatchResponse": {
+      "properties": {
+        "project": {
+          "$ref": "#/definitions/ProjectInfo"
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
     "ProjectReadRequest": {
       "properties": {
         "project_id": {
@@ -12665,6 +15123,58 @@
         "project_id"
       ],
       "type": "object"
+    },
+    "ProjectReadResponse": {
+      "properties": {
+        "project": {
+          "$ref": "#/definitions/ProjectInfo"
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "type": "object"
+    },
+    "ProjectStatus": {
+      "properties": {
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ProjectUnavailableReason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "state": {
+          "$ref": "#/definitions/ProjectStatusState"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "ProjectStatusState": {
+      "enum": [
+        "available",
+        "missing",
+        "not_directory",
+        "permission_denied",
+        "nodeUnavailable"
+      ],
+      "type": "string"
+    },
+    "ProjectUnavailableReason": {
+      "enum": [
+        "path_not_found",
+        "not_directory",
+        "permission_denied",
+        "nodeUnavailable"
+      ],
+      "type": "string"
     },
     "PromptWarning": {
       "oneOf": [
@@ -12897,6 +15407,17 @@
       },
       "type": "object"
     },
+    "ProviderKeyStatus": {
+      "properties": {
+        "api_key_configured": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "api_key_configured"
+      ],
+      "type": "object"
+    },
     "ProviderModelConfig": {
       "additionalProperties": false,
       "properties": {
@@ -12982,6 +15503,25 @@
       },
       "required": [
         "id"
+      ],
+      "type": "object"
+    },
+    "ProviderProtocolCapabilities": {
+      "description": "Protocol capabilities exposed to configuration clients for one provider.",
+      "properties": {
+        "default_protocol": {
+          "$ref": "#/definitions/LlmProtocol"
+        },
+        "protocols": {
+          "items": {
+            "$ref": "#/definitions/LlmProtocol"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "default_protocol",
+        "protocols"
       ],
       "type": "object"
     },
@@ -13135,6 +15675,14 @@
           "type": "object"
         }
       ]
+    },
+    "ReasoningControl": {
+      "enum": [
+        "none",
+        "toggle",
+        "effort"
+      ],
+      "type": "string"
     },
     "ReasoningEffort": {
       "enum": [
@@ -14264,6 +16812,18 @@
       ],
       "type": "object"
     },
+    "SessionClearResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "$ref": "#/definitions/SessionInfo"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
     "SessionCloseRequest": {
       "additionalProperties": false,
       "properties": {
@@ -14276,6 +16836,18 @@
       ],
       "type": "object"
     },
+    "SessionCloseResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "success": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "success"
+      ],
+      "type": "object"
+    },
     "SessionCompactRequest": {
       "additionalProperties": false,
       "properties": {
@@ -14285,6 +16857,18 @@
       },
       "required": [
         "sessionId"
+      ],
+      "type": "object"
+    },
+    "SessionCompactResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "$ref": "#/definitions/SessionInfo"
+        }
+      },
+      "required": [
+        "session"
       ],
       "type": "object"
     },
@@ -14326,6 +16910,18 @@
       },
       "required": [
         "sessionId"
+      ],
+      "type": "object"
+    },
+    "SessionDeleteResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "success": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "success"
       ],
       "type": "object"
     },
@@ -15140,6 +17736,18 @@
       ],
       "type": "object"
     },
+    "SessionUpdateResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "session": {
+          "$ref": "#/definitions/SessionInfo"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "type": "object"
+    },
     "SessionUsage": {
       "description": "Session-owned usage combining cumulative token accounting with the latest context snapshot.",
       "properties": {
@@ -15179,6 +17787,121 @@
       ],
       "type": "object"
     },
+    "SkillDocument": {
+      "properties": {
+        "contents": {
+          "type": "string"
+        },
+        "summary": {
+          "$ref": "#/definitions/SkillSummary"
+        }
+      },
+      "required": [
+        "contents",
+        "summary"
+      ],
+      "type": "object"
+    },
+    "SkillLoadError": {
+      "properties": {
+        "kind": {
+          "$ref": "#/definitions/SkillLoadErrorKind"
+        },
+        "message": {
+          "type": "string"
+        },
+        "path": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "root": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "message",
+        "root"
+      ],
+      "type": "object"
+    },
+    "SkillLoadErrorKind": {
+      "description": "Classifies skill loading failures at the skills domain boundary.",
+      "enum": [
+        "skill_root_read_failed",
+        "skill_directory_read_failed",
+        "missing_skill_file",
+        "skill_file_metadata_read_failed",
+        "skill_file_too_large",
+        "skill_file_read_failed",
+        "invalid_frontmatter",
+        "missing_required_field"
+      ],
+      "type": "string"
+    },
+    "SkillMetadata": {
+      "properties": {
+        "argument_hint": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "author": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "display_name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "icon": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SkillPlugin": {
+      "properties": {
+        "skill_md_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "skill_md_path"
+      ],
+      "type": "object"
+    },
+    "SkillScope": {
+      "enum": [
+        "project",
+        "plugin",
+        "external",
+        "system"
+      ],
+      "type": "string"
+    },
     "SkillSelector": {
       "properties": {
         "name": {
@@ -15198,6 +17921,156 @@
       },
       "type": "object"
     },
+    "SkillSuggestion": {
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "metadata": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SkillMetadata"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/definitions/SkillScope"
+        },
+        "short_description": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_install": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_plugin": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "description",
+        "name",
+        "path",
+        "root",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "SkillSummary": {
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "metadata": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SkillMetadata"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "read_only": {
+          "type": "boolean"
+        },
+        "root": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/definitions/SkillScope"
+        },
+        "short_description": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_install": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_plugin": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "description",
+        "enabled",
+        "name",
+        "path",
+        "read_only",
+        "root",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "SkillWarning": {
+      "properties": {
+        "code": {
+          "$ref": "#/definitions/SkillWarningCode"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "SkillWarningCode": {
+      "description": "Stable warning codes emitted by skill selection and prompt injection.",
+      "enum": [
+        "skill_not_found",
+        "ambiguous_skill_name",
+        "skill_injection_failed"
+      ],
+      "type": "string"
+    },
     "SkillsListRequest": {
       "properties": {
         "include_disabled": {
@@ -15213,6 +18086,27 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "SkillsListResponse": {
+      "properties": {
+        "data": {
+          "items": {
+            "$ref": "#/definitions/SkillSummary"
+          },
+          "type": "array"
+        },
+        "errors": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/SkillLoadError"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "data"
+      ],
       "type": "object"
     },
     "SkillsReadRequest": {
@@ -15231,6 +18125,17 @@
       },
       "required": [
         "selector"
+      ],
+      "type": "object"
+    },
+    "SkillsReadResponse": {
+      "properties": {
+        "document": {
+          "$ref": "#/definitions/SkillDocument"
+        }
+      },
+      "required": [
+        "document"
       ],
       "type": "object"
     },
@@ -15271,6 +18176,27 @@
       },
       "type": "object"
     },
+    "SkillsResolveResponse": {
+      "properties": {
+        "data": {
+          "items": {
+            "$ref": "#/definitions/SkillSummary"
+          },
+          "type": "array"
+        },
+        "warnings": {
+          "default": [],
+          "items": {
+            "$ref": "#/definitions/SkillWarning"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "type": "object"
+    },
     "SkillsSuggestRequest": {
       "properties": {
         "limit": {
@@ -15295,6 +18221,20 @@
           "type": "string"
         }
       },
+      "type": "object"
+    },
+    "SkillsSuggestResponse": {
+      "properties": {
+        "data": {
+          "items": {
+            "$ref": "#/definitions/SkillSuggestion"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "data"
+      ],
       "type": "object"
     },
     "SnapshotAttachment": {
@@ -18443,6 +21383,42 @@
       ],
       "type": "object"
     },
+    "WorkspaceDocInfo": {
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "exists": {
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/definitions/WorkspaceDocKind"
+        },
+        "path": {
+          "type": "string"
+        },
+        "updated_at": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "version_token": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "content",
+        "exists",
+        "kind",
+        "path"
+      ],
+      "type": "object"
+    },
     "WorkspaceDocKind": {
       "enum": [
         "soul",
@@ -18472,6 +21448,20 @@
       },
       "type": "object"
     },
+    "WorkspaceDocListResponse": {
+      "properties": {
+        "data": {
+          "items": {
+            "$ref": "#/definitions/WorkspaceDocSummary"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "type": "object"
+    },
     "WorkspaceDocReadRequest": {
       "properties": {
         "agentId": {
@@ -18494,6 +21484,49 @@
       },
       "required": [
         "kind"
+      ],
+      "type": "object"
+    },
+    "WorkspaceDocReadResponse": {
+      "properties": {
+        "doc": {
+          "$ref": "#/definitions/WorkspaceDocInfo"
+        }
+      },
+      "required": [
+        "doc"
+      ],
+      "type": "object"
+    },
+    "WorkspaceDocSummary": {
+      "properties": {
+        "exists": {
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/definitions/WorkspaceDocKind"
+        },
+        "path": {
+          "type": "string"
+        },
+        "updated_at": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "version_token": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "exists",
+        "kind",
+        "path"
       ],
       "type": "object"
     },
@@ -18533,6 +21566,17 @@
       ],
       "type": "object"
     },
+    "WorkspaceDocWriteResponse": {
+      "properties": {
+        "doc": {
+          "$ref": "#/definitions/WorkspaceDocInfo"
+        }
+      },
+      "required": [
+        "doc"
+      ],
+      "type": "object"
+    },
     "WorkspaceInfoRequest": {
       "additionalProperties": false,
       "description": "Read the configured default Workspace for the trusted current actor. This is not a Session workspace selector and accepts no client path or user ID.",
@@ -18546,6 +21590,26 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "WorkspaceInfoResponse": {
+      "description": "Read-only target Worker locations resolved by its configuration. Available to the same authenticated actor as workspace documents; no filesystem write is implied.",
+      "properties": {
+        "rootPrefix": {
+          "type": "string"
+        },
+        "userWorkspaceDir": {
+          "type": "string"
+        },
+        "workspaceId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "rootPrefix",
+        "userWorkspaceDir",
+        "workspaceId"
+      ],
       "type": "object"
     }
   },

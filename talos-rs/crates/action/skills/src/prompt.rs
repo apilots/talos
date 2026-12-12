@@ -1,66 +1,11 @@
 use crate::catalog::{refresh, resolve};
 use crate::loader::read_skill_contents;
-use crate::model::{SkillSelector, SkillWarning, SkillWarningCode};
-use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use crate::model::SkillWarningCode;
 use talos_error::{TalosError, TalosResult};
-
-pub trait SkillProvider: Send + Sync {
-    fn prompt_context(&self, request: SkillPromptRequest) -> TalosResult<SkillPromptContext>;
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SkillPromptRequest {
-    pub text: String,
-    #[serde(default)]
-    pub selected: Vec<SkillSelector>,
-    pub budget: SkillPromptBudget,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SkillPromptBudget {
-    pub max_available_summary_bytes: usize,
-    pub max_skill_md_bytes: usize,
-}
-
-impl Default for SkillPromptBudget {
-    fn default() -> Self {
-        Self {
-            max_available_summary_bytes: 8 * 1024,
-            max_skill_md_bytes: 64 * 1024,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SkillPromptContext {
-    pub available_summary: String,
-    pub injections: Vec<SkillPromptInjection>,
-    pub warnings: Vec<SkillPromptWarning>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SkillPromptInjection {
-    pub name: String,
-    pub root: PathBuf,
-    pub path: PathBuf,
-    pub contents: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SkillPromptWarning {
-    pub code: SkillWarningCode,
-    pub message: String,
-}
-
-impl From<SkillWarning> for SkillPromptWarning {
-    fn from(warning: SkillWarning) -> Self {
-        Self {
-            code: warning.code,
-            message: warning.message,
-        }
-    }
-}
+pub use talos_types::skills::{
+    SkillPromptBudget, SkillPromptContext, SkillPromptInjection, SkillPromptRequest,
+    SkillPromptWarning, SkillProvider,
+};
 
 #[derive(Debug, Clone)]
 pub struct LocalSkillProvider {

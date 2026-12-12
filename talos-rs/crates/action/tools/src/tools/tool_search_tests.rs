@@ -31,12 +31,7 @@ async fn tool_search_uses_catalog_snapshot() {
         )
         .await
         .expect("tool_search should succeed");
-    let ToolOutputPayload::Function {
-        structured_content, ..
-    } = result
-    else {
-        panic!("expected function payload");
-    };
+    let (structured_content, _) = crate::test_support::function_output(result);
     let matches = structured_content
         .as_ref()
         .and_then(|value| value.get("matches"))

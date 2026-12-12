@@ -60,9 +60,7 @@ async fn publication_conflicts_release_preparations_and_running_turns_allow_retr
             .with_plugin_manager(plugins),
         );
         let (service, store) = test_application_with_environment(
-            Arc::new(TestAgentExecution {
-                mode: TestAgentExecutionMode::Accepted,
-            }),
+            TestAgentExecution::fixture(TestAgentExecutionMode::Accepted),
             Arc::new(crate::test_support::NoopAgentCoordinator),
             config,
             Some(environment),
@@ -70,10 +68,7 @@ async fn publication_conflicts_release_preparations_and_running_turns_allow_retr
         .await;
         let actor = Actor::regular("member-user");
         service
-            .create_session(
-                &actor,
-                create_session_params("blocked", request_source(), None),
-            )
+            .create_http_session(&actor, "blocked")
             .await
             .unwrap();
         let identity = AgentTurnRef::new("blocked", "running");

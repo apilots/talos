@@ -179,14 +179,14 @@ function isSameTimelineSource(item: ChatTimelineItem, sourceItemId: string) {
   return timelineSourceId(item) === sourceItemId;
 }
 
-export function upsertTimelineItemInStream(
+function updateTimelineItems(
   stream: StreamSessionState,
   sessionId: string,
   turnId: string,
-  item: ChatTimelineItem,
+  sourceItemId: string,
+  update: (items: ChatTimelineItem[]) => ChatTimelineItem[],
 ) {
   const blocks = [...stream.blocks];
-  const sourceItemId = timelineSourceId(item);
   const existingTimelineIndex = blocks.findIndex(
     (block) =>
       isTurnTimelineBlock(block, sessionId, turnId) &&
@@ -200,15 +200,25 @@ export function upsertTimelineItemInStream(
   if (timeline.kind !== "timeline") {
     return stream;
   }
-  const existingIndex = timeline.items.findIndex((entry) => isSameTimelineSource(entry, sourceItemId));
-  const items = [...timeline.items];
-  if (existingIndex >= 0) {
-    items[existingIndex] = mergeTimelineItem(items[existingIndex], item);
-  } else {
-    items.push(item);
-  }
+  const items = update(timeline.items);
   blocks[timelineIndex] = { ...timeline, items, metrics: stream.turnMetrics ?? timeline.metrics, live: true };
   return { ...stream, isStreaming: true, blocks };
+}
+
+export function upsertTimelineItemInStream(
+  stream: StreamSessionState,
+  sessionId: string,
+  turnId: string,
+  item: ChatTimelineItem,
+) {
+  const sourceItemId = timelineSourceId(item);
+  return updateTimelineItems(stream, sessionId, turnId, sourceItemId, (current) => {
+    const items = [...current];
+    const index = items.findIndex((entry) => isSameTimelineSource(entry, sourceItemId));
+    if (index >= 0) items[index] = mergeTimelineItem(items[index], item);
+    else items.push(item);
+    return items;
+  });
 }
 
 export function replaceTimelineItemInStream(
@@ -251,38 +261,25 @@ export function appendTimelineItemTextInStream(
   chunk: string,
   sequence?: number,
 ) {
-  const blocks = [...stream.blocks];
   const sourceItemId = timelineSourceId(sourceItem);
-  const existingTimelineIndex = blocks.findIndex(
-    (block) =>
-      isTurnTimelineBlock(block, sessionId, turnId) &&
-      block.items.some((entry) => isSameTimelineSource(entry, sourceItemId)),
-  );
-  const timelineIndex =
-    existingTimelineIndex >= 0
-      ? existingTimelineIndex
-      : ensureTimelineBlock(stream, blocks, sessionId, turnId);
-  const timeline = blocks[timelineIndex];
-  if (timeline.kind !== "timeline") {
-    return stream;
-  }
-  const sameSource = (item: ChatTimelineItem): item is TextTimelineItem =>
-    isTextTimelineItem(item) && isSameTimelineSource(item, sourceItemId);
-  const items = timeline.items.filter((item) => !sameSource(item) || item.text.trim() !== "");
-  const lastItem = items.at(-1);
-  if (lastItem && sameSource(lastItem)) {
-    items[items.length - 1] = { ...lastItem, text: lastItem.text + chunk };
-  } else if (sourceItem.kind !== "tool_call") {
-    const hasExistingSegment = items.some(sameSource);
-    items.push({
-      ...sourceItem,
-      itemId: hasExistingSegment ? `${sourceItemId}::segment-${sequence ?? items.length}` : sourceItemId,
-      sourceItemId,
-      text: chunk,
-    });
-  }
-  blocks[timelineIndex] = { ...timeline, items, metrics: stream.turnMetrics ?? timeline.metrics, live: true };
-  return { ...stream, isStreaming: true, blocks };
+  return updateTimelineItems(stream, sessionId, turnId, sourceItemId, (current) => {
+    const sameSource = (item: ChatTimelineItem): item is TextTimelineItem =>
+      isTextTimelineItem(item) && isSameTimelineSource(item, sourceItemId);
+    const items = current.filter((item) => !sameSource(item) || item.text.trim() !== "");
+    const lastItem = items.at(-1);
+    if (lastItem && sameSource(lastItem)) {
+      items[items.length - 1] = { ...lastItem, text: lastItem.text + chunk };
+    } else if (sourceItem.kind !== "tool_call") {
+      const hasExistingSegment = items.some(sameSource);
+      items.push({
+        ...sourceItem,
+        itemId: hasExistingSegment ? `${sourceItemId}::segment-${sequence ?? items.length}` : sourceItemId,
+        sourceItemId,
+        text: chunk,
+      });
+    }
+    return items;
+  });
 }
 
 export function commitTimelineAssistantTextInStream(
@@ -338,30 +335,6 @@ export function updateTimelineToolInStream(
     };
   });
   return { ...stream, isStreaming: true, blocks };
-}
-
-export function completeTimelineItemInStream(
-  stream: StreamSessionState,
-  sessionId: string,
-  turnId: string,
-  itemId: string,
-  status: ChatTimelineItem["status"],
-  completedAtMs: number,
-) {
-  const blocks = stream.blocks.map((block) => {
-    if (!isTurnTimelineBlock(block, sessionId, turnId)) {
-      return block;
-    }
-    return {
-      ...block,
-      items: block.items.map((item) =>
-        item.itemId === itemId || item.sourceItemId === itemId
-          ? { ...item, status, completedAtMs }
-          : item,
-      ),
-    };
-  });
-  return { ...stream, blocks };
 }
 
 export function setTimelineLiveInStream(stream: StreamSessionState, live: boolean) {

@@ -13,7 +13,7 @@ use talos_service::{
 };
 use talos_types::SubscribeTimelineRequest;
 use tokio::io::{duplex, split, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::mpsc;
 
 use super::*;
 use crate::application::{ApplicationResponse, ApplicationResult};
@@ -35,7 +35,7 @@ struct MockApp {
     cancelled_turns: Mutex<Vec<String>>,
     cancelled_actors: Mutex<Vec<String>>,
     drained: Mutex<usize>,
-    live_tx: Mutex<Option<broadcast::Sender<TimelineEvent>>>,
+    live_subscriptions: bool,
     stream_txs: Mutex<Vec<mpsc::Sender<TimelineSubscriptionMessage>>>,
 }
 
@@ -145,33 +145,30 @@ impl AppServerApplication for MockApp {
         _actor: &Actor,
         params: SubscribeTimelineRequest,
     ) -> ApplicationResult<talos_service::TimelineSubscription> {
-        let live_tx = self.live_tx.lock().expect("live tx lock").as_ref().cloned();
-        match live_tx {
-            Some(_live_tx) => {
-                let (_tx, events) = mpsc::channel(16);
-                let subscription_id = {
-                    let mut stream_txs = self.stream_txs.lock().expect("stream tx lock");
-                    let subscription_id = format!("sub_mock_{}", stream_txs.len() + 1);
-                    stream_txs.push(_tx);
-                    subscription_id
-                };
-                Ok(talos_service::TimelineSubscription {
-                    subscription_id,
-                    session_id: params.session_id,
-                    high_water_mark_event_id: None,
-                    replay: TimelineReplay {
-                        events: Vec::new(),
-                        high_water_mark_event_id: None,
-                        next_cursor: None,
-                        last_event_seq: 0,
-                        cursor_status: TimelineCursorStatus::FromBeginning,
-                    },
-                    events,
-                    has_live_turn: false,
-                })
-            }
-            None => Err(ApiError::new(ErrorCode::ResourceNotFound)),
+        if !self.live_subscriptions {
+            return Err(ApiError::new(ErrorCode::ResourceNotFound));
         }
+        let (tx, events) = mpsc::channel(16);
+        let subscription_id = {
+            let mut stream_txs = self.stream_txs.lock().expect("stream tx lock");
+            let subscription_id = format!("sub_mock_{}", stream_txs.len() + 1);
+            stream_txs.push(tx);
+            subscription_id
+        };
+        Ok(talos_service::TimelineSubscription {
+            subscription_id,
+            session_id: params.session_id,
+            high_water_mark_event_id: None,
+            replay: TimelineReplay {
+                events: Vec::new(),
+                high_water_mark_event_id: None,
+                next_cursor: None,
+                last_event_seq: 0,
+                cursor_status: TimelineCursorStatus::FromBeginning,
+            },
+            events,
+            has_live_turn: false,
+        })
     }
 
     async fn cancel_active_turn(
@@ -298,13 +295,14 @@ async fn capture_runtime_logs<T>(operation: impl std::future::Future<Output = T>
 async fn incoming_jsonl_frame_respects_the_configured_byte_limit() {
     let initialize = initialize_request("secret");
     let max_incoming_frame_bytes = initialize.len();
-    let (output, log) = capture_runtime_logs(run_with_app_validator_and_frame_limit(
-        format!("{initialize}{}\n", "x".repeat(max_incoming_frame_bytes + 1)),
-        Arc::new(MockApp::default()),
-        Arc::new(ExistingTokenValidator),
-        AppServerConfig::default(),
-        max_incoming_frame_bytes,
-    ))
+    let (output, log) = capture_runtime_logs(
+        RuntimeTestHarness::new()
+            .max_frame_bytes(max_incoming_frame_bytes)
+            .run(format!(
+                "{initialize}{}\n",
+                "x".repeat(max_incoming_frame_bytes + 1)
+            )),
+    )
     .await;
     let messages = parse_output(&output);
 
@@ -375,20 +373,15 @@ async fn run_with_reader(reader: impl AsyncRead + Unpin) -> String {
 
 #[tokio::test]
 async fn invalid_credentials_return_unauthorized() {
-    let output = run_with_app_validator_and_config(
-        format!(
+    let output = RuntimeTestHarness::new()
+        .validator(Arc::new(RejectingValidator))
+        .auth_enabled()
+        .run(format!(
             "{}{}",
             initialize_request("secret"),
             session_read_request_with_actor_token("bad")
-        ),
-        Arc::new(MockApp::default()),
-        Arc::new(RejectingValidator),
-        AppServerConfig {
-            auth_enabled: true,
-            ..AppServerConfig::default()
-        },
-    )
-    .await;
+        ))
+        .await;
     let messages = parse_output(&output);
 
     assert_eq!(result_error(&messages[1])["code"], "unauthenticated");
@@ -441,16 +434,15 @@ async fn auth_disabled_dispatches_business_requests_as_anonymous() {
 #[tokio::test]
 async fn auth_enabled_requires_request_actor_credentials_after_initialize() {
     let app = Arc::new(MockApp::default());
-    let output = run_with_app_validator_and_config(
-        format!("{}{}", initialize_request("secret"), session_read_request()),
-        app.clone(),
-        Arc::new(ExistingTokenValidator),
-        AppServerConfig {
-            auth_enabled: true,
-            ..AppServerConfig::default()
-        },
-    )
-    .await;
+    let output = RuntimeTestHarness::new()
+        .app(app.clone())
+        .auth_enabled()
+        .run(format!(
+            "{}{}",
+            initialize_request("secret"),
+            session_read_request()
+        ))
+        .await;
     let messages = parse_output(&output);
 
     assert_eq!(result_error(&messages[1])["code"], "unauthenticated");
@@ -460,20 +452,15 @@ async fn auth_enabled_requires_request_actor_credentials_after_initialize() {
 #[tokio::test]
 async fn auth_enabled_allows_session_cache_read_after_local_initialize() {
     let app = Arc::new(MockApp::default());
-    let output = run_with_app_validator_and_config(
-        format!(
+    let output = RuntimeTestHarness::new()
+        .app(app.clone())
+        .auth_enabled()
+        .run(format!(
             "{}{}",
             initialize_request("secret"),
             auth_session_read_request()
-        ),
-        app.clone(),
-        Arc::new(ExistingTokenValidator),
-        AppServerConfig {
-            auth_enabled: true,
-            ..AppServerConfig::default()
-        },
-    )
-    .await;
+        ))
+        .await;
     let messages = parse_output(&output);
 
     assert!(result_data(&messages[1])["ok"].as_bool().unwrap_or(false));
@@ -489,20 +476,15 @@ async fn auth_enabled_allows_session_cache_read_after_local_initialize() {
 #[tokio::test]
 async fn auth_enabled_dispatches_with_existing_session_token_credentials() {
     let app = Arc::new(MockApp::default());
-    let output = run_with_app_validator_and_config(
-        format!(
+    let output = RuntimeTestHarness::new()
+        .app(app.clone())
+        .auth_enabled()
+        .run(format!(
             "{}{}",
             initialize_request("secret"),
             session_read_request_with_actor_token("user-token")
-        ),
-        app.clone(),
-        Arc::new(ExistingTokenValidator),
-        AppServerConfig {
-            auth_enabled: true,
-            ..AppServerConfig::default()
-        },
-    )
-    .await;
+        ))
+        .await;
     let messages = parse_output(&output);
 
     assert!(result_data(&messages[1])["ok"].as_bool().unwrap_or(false));
@@ -576,9 +558,10 @@ async fn turn_start_uses_initialized_client_kind_as_session_source() {
 
 #[tokio::test]
 async fn idle_subscription_does_not_block_shutdown_after_background_drain() {
-    let app = Arc::new(MockApp::default());
-    let (live_tx, _live_rx) = broadcast::channel(16);
-    *app.live_tx.lock().expect("live tx lock") = Some(live_tx);
+    let app = Arc::new(MockApp {
+        live_subscriptions: true,
+        ..Default::default()
+    });
 
     let output = tokio::time::timeout(
         std::time::Duration::from_secs(1),
@@ -602,39 +585,11 @@ async fn idle_subscription_does_not_block_shutdown_after_background_drain() {
 
 #[tokio::test]
 async fn event_unsubscribe_stops_only_target_subscription() {
-    let app = Arc::new(MockApp::default());
-    let (live_tx, _live_rx) = broadcast::channel(16);
-    *app.live_tx.lock().expect("live tx lock") = Some(live_tx);
+    let (app, mut connection) = TestConnection::subscribe(&[2, 3]).await;
 
-    let (client, server) = duplex(16 * 1024);
-    let (server_read, server_write) = split(server);
-    let server_task = tokio::spawn(run_jsonl(
-        server_read,
-        server_write,
-        app.clone(),
-        Arc::new(ExistingTokenValidator),
-        AppServerConfig::default(),
-    ));
-    let (client_read, mut client_write) = split(client);
-    let mut output = BufReader::new(client_read).lines();
-
-    client_write
-        .write_all(
-            format!(
-                "{}{}{}{}",
-                initialize_request("secret"),
-                initialized_notification(),
-                event_subscribe_request_with_id(2),
-                event_subscribe_request_with_id(3)
-            )
-            .as_bytes(),
-        )
-        .await
-        .expect("write requests");
-
-    let initialize = read_output_line(&mut output).await;
-    let first_subscribe = read_output_line(&mut output).await;
-    let second_subscribe = read_output_line(&mut output).await;
+    let initialize = connection.response().await;
+    let first_subscribe = connection.response().await;
+    let second_subscribe = connection.response().await;
     assert_eq!(result_data(&initialize)["protocol_version"]["major"], 0);
     assert_eq!(result_data(&first_subscribe)["sessionId"], "s1");
     assert_eq!(result_data(&second_subscribe)["sessionId"], "s1");
@@ -664,8 +619,8 @@ async fn event_unsubscribe_stops_only_target_subscription() {
         .await
         .expect("send second subscription event");
 
-    let first_notification = read_output_line(&mut output).await;
-    let second_notification = read_output_line(&mut output).await;
+    let first_notification = connection.response().await;
+    let second_notification = connection.response().await;
     assert_eq!(
         first_notification["params"]["subscriptionId"],
         first_subscription_id
@@ -677,11 +632,10 @@ async fn event_unsubscribe_stops_only_target_subscription() {
     );
     assert_eq!(second_notification["params"]["event"]["eventId"], "ev_2");
 
-    client_write
-        .write_all(event_unsubscribe_request(4, &first_subscription_id).as_bytes())
-        .await
-        .expect("write unsubscribe request");
-    let unsubscribe = read_output_line(&mut output).await;
+    connection
+        .send(&event_unsubscribe_request(4, &first_subscription_id))
+        .await;
+    let unsubscribe = connection.response().await;
     assert_eq!(
         result_data(&unsubscribe)["subscriptionId"],
         first_subscription_id
@@ -702,50 +656,22 @@ async fn event_unsubscribe_stops_only_target_subscription() {
         )))
         .await
         .expect("second subscription should remain active");
-    let remaining_notification = read_output_line(&mut output).await;
+    let remaining_notification = connection.response().await;
     assert_eq!(
         remaining_notification["params"]["subscriptionId"],
         second_subscription_id
     );
     assert_eq!(remaining_notification["params"]["event"]["eventId"], "ev_4");
 
-    client_write.shutdown().await.expect("shutdown input");
-    server_task.await.expect("server join").expect("server run");
+    connection.finish().await;
 }
 
 #[tokio::test]
 async fn closed_subscription_sends_completed_notification() {
-    let app = Arc::new(MockApp::default());
-    let (live_tx, _live_rx) = broadcast::channel(16);
-    *app.live_tx.lock().expect("live tx lock") = Some(live_tx);
+    let (app, mut connection) = TestConnection::subscribe(&[2]).await;
 
-    let (client, server) = duplex(16 * 1024);
-    let (server_read, server_write) = split(server);
-    let server_task = tokio::spawn(run_jsonl(
-        server_read,
-        server_write,
-        app.clone(),
-        Arc::new(ExistingTokenValidator),
-        AppServerConfig::default(),
-    ));
-    let (client_read, mut client_write) = split(client);
-    let mut output = BufReader::new(client_read).lines();
-
-    client_write
-        .write_all(
-            format!(
-                "{}{}{}",
-                initialize_request("secret"),
-                initialized_notification(),
-                event_subscribe_request()
-            )
-            .as_bytes(),
-        )
-        .await
-        .expect("write requests");
-
-    let _initialize = read_output_line(&mut output).await;
-    let subscribe = read_output_line(&mut output).await;
+    let _initialize = connection.response().await;
+    let subscribe = connection.response().await;
     let subscription_id = result_data(&subscribe)["subscriptionId"]
         .as_str()
         .expect("subscription id")
@@ -767,49 +693,21 @@ async fn closed_subscription_sends_completed_notification() {
         .await
         .expect("send completed close");
 
-    let notification = read_output_line(&mut output).await;
+    let notification = connection.response().await;
     assert_eq!(notification["method"], "subscription/terminated");
     assert_eq!(notification["params"]["subscriptionId"], subscription_id);
     assert_eq!(notification["params"]["sessionId"], "s1");
     assert_eq!(notification["params"]["reason"], "completed");
 
-    client_write.shutdown().await.expect("shutdown input");
-    server_task.await.expect("server join").expect("server run");
+    connection.finish().await;
 }
 
 #[tokio::test]
 async fn message_queue_change_uses_live_notification_without_subscription_envelope() {
-    let app = Arc::new(MockApp::default());
-    let (live_tx, _live_rx) = broadcast::channel(16);
-    *app.live_tx.lock().expect("live tx lock") = Some(live_tx);
+    let (app, mut connection) = TestConnection::subscribe(&[2]).await;
 
-    let (client, server) = duplex(16 * 1024);
-    let (server_read, server_write) = split(server);
-    let server_task = tokio::spawn(run_jsonl(
-        server_read,
-        server_write,
-        app.clone(),
-        Arc::new(ExistingTokenValidator),
-        AppServerConfig::default(),
-    ));
-    let (client_read, mut client_write) = split(client);
-    let mut output = BufReader::new(client_read).lines();
-
-    client_write
-        .write_all(
-            format!(
-                "{}{}{}",
-                initialize_request("secret"),
-                initialized_notification(),
-                event_subscribe_request()
-            )
-            .as_bytes(),
-        )
-        .await
-        .expect("write requests");
-
-    let _initialize = read_output_line(&mut output).await;
-    let _subscribe = read_output_line(&mut output).await;
+    let _initialize = connection.response().await;
+    let _subscribe = connection.response().await;
     let sender = app
         .stream_txs
         .lock()
@@ -827,7 +725,7 @@ async fn message_queue_change_uses_live_notification_without_subscription_envelo
         .await
         .expect("send message queue change");
 
-    let notification = read_output_line(&mut output).await;
+    let notification = connection.response().await;
     assert_eq!(notification["method"], "messageQueue/changed");
     assert_eq!(
         notification["params"],
@@ -835,43 +733,15 @@ async fn message_queue_change_uses_live_notification_without_subscription_envelo
     );
     assert!(notification["params"].get("subscriptionId").is_none());
 
-    client_write.shutdown().await.expect("shutdown input");
-    server_task.await.expect("server join").expect("server run");
+    connection.finish().await;
 }
 
 #[tokio::test]
 async fn lagged_subscription_close_is_not_reported_as_completed() {
-    let app = Arc::new(MockApp::default());
-    let (live_tx, _live_rx) = broadcast::channel(16);
-    *app.live_tx.lock().expect("live tx lock") = Some(live_tx);
+    let (app, mut connection) = TestConnection::subscribe(&[2]).await;
 
-    let (client, server) = duplex(16 * 1024);
-    let (server_read, server_write) = split(server);
-    let server_task = tokio::spawn(run_jsonl(
-        server_read,
-        server_write,
-        app.clone(),
-        Arc::new(ExistingTokenValidator),
-        AppServerConfig::default(),
-    ));
-    let (client_read, mut client_write) = split(client);
-    let mut output = BufReader::new(client_read).lines();
-
-    client_write
-        .write_all(
-            format!(
-                "{}{}{}",
-                initialize_request("secret"),
-                initialized_notification(),
-                event_subscribe_request()
-            )
-            .as_bytes(),
-        )
-        .await
-        .expect("write requests");
-
-    let _initialize = read_output_line(&mut output).await;
-    let subscribe = read_output_line(&mut output).await;
+    let _initialize = connection.response().await;
+    let subscribe = connection.response().await;
     let subscription_id = result_data(&subscribe)["subscriptionId"]
         .as_str()
         .expect("subscription id")
@@ -893,76 +763,159 @@ async fn lagged_subscription_close_is_not_reported_as_completed() {
         .await
         .expect("send lagged close");
 
-    let notification = read_output_line(&mut output).await;
+    let notification = connection.response().await;
     assert_eq!(notification["method"], "subscription/terminated");
     assert_eq!(notification["params"]["subscriptionId"], subscription_id);
     assert_eq!(notification["params"]["reason"], "lagged");
 
-    client_write.shutdown().await.expect("shutdown input");
-    server_task.await.expect("server join").expect("server run");
+    connection.finish().await;
 }
 
-async fn run_with_input(input: String) -> String {
-    run_with_app(input, Arc::new(MockApp::default())).await
+struct TestConnection {
+    input: tokio::io::WriteHalf<tokio::io::DuplexStream>,
+    output: tokio::io::Lines<BufReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>>,
+    runtime: tokio::task::JoinHandle<ProtocolResult<()>>,
 }
 
-async fn run_with_app(input: String, app: Arc<MockApp>) -> String {
-    run_with_app_and_validator(input, app, Arc::new(ExistingTokenValidator)).await
+impl TestConnection {
+    fn new(
+        capacity: usize,
+        app: Arc<MockApp>,
+        validator: Arc<dyn ActorCredentialValidator>,
+        config: AppServerConfig,
+    ) -> Self {
+        let (client, server) = duplex(capacity);
+        let (reader, writer) = split(server);
+        let runtime = tokio::spawn(run_jsonl(reader, writer, app, validator, config));
+        let (output, input) = split(client);
+        Self {
+            input,
+            output: BufReader::new(output).lines(),
+            runtime,
+        }
+    }
+
+    async fn subscribe(ids: &[u64]) -> (Arc<MockApp>, Self) {
+        let app = Arc::new(MockApp {
+            live_subscriptions: true,
+            ..Default::default()
+        });
+        let mut connection = Self::new(
+            16 * 1024,
+            app.clone(),
+            Arc::new(ExistingTokenValidator),
+            AppServerConfig::default(),
+        );
+        let mut frames = initialize_request("secret") + &initialized_notification();
+        for &id in ids {
+            frames.push_str(&event_subscribe_request_with_id(id));
+        }
+        connection.send(&frames).await;
+        (app, connection)
+    }
+
+    async fn send(&mut self, frames: &str) {
+        self.input
+            .write_all(frames.as_bytes())
+            .await
+            .expect("write requests");
+    }
+
+    async fn finish(mut self) {
+        self.input.shutdown().await.expect("shutdown input");
+        self.runtime
+            .await
+            .expect("server join")
+            .expect("server run");
+    }
+
+    async fn response(&mut self) -> serde_json::Value {
+        read_output_line(&mut self.output).await
+    }
 }
 
-async fn run_with_app_and_validator(
-    input: String,
-    app: Arc<MockApp>,
-    validator: Arc<dyn ActorCredentialValidator>,
-) -> String {
-    run_with_app_validator_and_config(input, app, validator, AppServerConfig::default()).await
-}
-
-async fn run_with_app_validator_and_config(
-    input: String,
-    app: Arc<MockApp>,
-    validator: Arc<dyn ActorCredentialValidator>,
-    config: AppServerConfig,
-) -> String {
-    run_with_app_validator_and_frame_limit(
-        input,
-        app,
-        validator,
-        config,
-        DEFAULT_MAX_INCOMING_FRAME_BYTES,
-    )
-    .await
-}
-
-async fn run_with_app_validator_and_frame_limit(
-    input: String,
+struct RuntimeTestHarness {
     app: Arc<MockApp>,
     validator: Arc<dyn ActorCredentialValidator>,
     config: AppServerConfig,
     max_incoming_frame_bytes: usize,
-) -> String {
-    let (mut client, server) = duplex(16 * 1024);
-    let (server_read, server_write) = split(server);
-    let server_task = tokio::spawn(run_jsonl_with_max_frame_bytes(
-        server_read,
-        server_write,
-        app,
-        validator,
-        config,
-        max_incoming_frame_bytes,
-    ));
-    client
-        .write_all(input.as_bytes())
-        .await
-        .expect("write input");
-    client.shutdown().await.expect("shutdown input");
-    let mut output = String::new();
-    client
-        .read_to_string(&mut output)
-        .await
-        .expect("read output");
-    server_task.await.expect("server join").expect("server run");
-    output
+}
+
+impl RuntimeTestHarness {
+    fn new() -> Self {
+        Self {
+            app: Arc::new(MockApp::default()),
+            validator: Arc::new(ExistingTokenValidator),
+            config: AppServerConfig::default(),
+            max_incoming_frame_bytes: DEFAULT_MAX_INCOMING_FRAME_BYTES,
+        }
+    }
+
+    fn app(mut self, app: Arc<MockApp>) -> Self {
+        self.app = app;
+        self
+    }
+
+    fn validator(mut self, validator: Arc<dyn ActorCredentialValidator>) -> Self {
+        self.validator = validator;
+        self
+    }
+
+    fn auth_enabled(mut self) -> Self {
+        self.config.auth_enabled = true;
+        self
+    }
+
+    fn max_frame_bytes(mut self, bytes: usize) -> Self {
+        self.max_incoming_frame_bytes = bytes;
+        self
+    }
+
+    async fn run(self, input: String) -> String {
+        let (mut client, server) = duplex(16 * 1024);
+        let (server_read, server_write) = split(server);
+        let server_task = tokio::spawn(run_jsonl_with_max_frame_bytes(
+            server_read,
+            server_write,
+            self.app,
+            self.validator,
+            self.config,
+            self.max_incoming_frame_bytes,
+        ));
+        client
+            .write_all(input.as_bytes())
+            .await
+            .expect("write input");
+        client.shutdown().await.expect("shutdown input");
+        let mut output = String::new();
+        client
+            .read_to_string(&mut output)
+            .await
+            .expect("read output");
+        server_task.await.expect("server join").expect("server run");
+        output
+    }
+}
+
+async fn run_with_input(input: String) -> String {
+    RuntimeTestHarness::new().run(input).await
+}
+
+async fn run_with_app(input: String, app: Arc<MockApp>) -> String {
+    RuntimeTestHarness::new().app(app).run(input).await
+}
+
+fn rpc_frame(id: Option<u64>, method: &str, params: Option<serde_json::Value>) -> String {
+    let mut frame = serde_json::Map::new();
+    frame.insert("jsonrpc".into(), json!("2.0"));
+    if let Some(id) = id {
+        frame.insert("id".into(), json!(id));
+    }
+    frame.insert("method".into(), json!(method));
+    if let Some(params) = params {
+        frame.insert("params".into(), params);
+    }
+    format!("{}\n", serde_json::Value::Object(frame))
 }
 
 fn initialize_request(_token: &str) -> String {
@@ -970,38 +923,22 @@ fn initialize_request(_token: &str) -> String {
 }
 
 fn initialize_request_for_kind(kind: &str) -> String {
-    format!(
-        "{}\n",
-        json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "client_info": {
-                    "name": "test",
-                    "version": "0.1.5",
-                    "kind": kind
-                },
-                "capabilities": {
-                    "protocol_version": ProtocolVersion::CURRENT,
-                    "supports_server_requests": false,
-                    "supports_event_replay": true
-                }
+    rpc_frame(
+        Some(1),
+        "initialize",
+        Some(json!({
+            "client_info": { "name": "test", "version": "0.1.5", "kind": kind },
+            "capabilities": {
+                "protocol_version": ProtocolVersion::CURRENT,
+                "supports_server_requests": false,
+                "supports_event_replay": true
             }
-        })
+        })),
     )
 }
 
 fn session_read_request() -> String {
-    format!(
-        "{}\n",
-        json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "session/get",
-            "params": { "sessionId": "s1" }
-        })
-    )
+    rpc_frame(Some(2), "session/get", Some(json!({ "sessionId": "s1" })))
 }
 
 fn session_read_request_with_actor_token(token: &str) -> String {
@@ -1023,47 +960,27 @@ fn session_read_request_with_actor_token(token: &str) -> String {
 }
 
 fn auth_session_read_request() -> String {
-    format!(
-        "{}\n",
-        json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "auth/session/read",
-            "params": {}
-        })
-    )
+    rpc_frame(Some(2), "auth/session/read", Some(json!({})))
 }
 
 fn turn_start_request() -> String {
-    format!(
-        "{}\n",
-        json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "turn/start",
-            "params": {
-                "sessionId": "s1",
-                "input": {
-                    "content": [{ "type": "text", "text": "hello" }]
-                },
-                "modelSelection": null,
-                "userPermissionMode": null,
-                "projectId": null,
-                "currentDirectory": null,
-                "clientRequestId": "request-1"
-            }
-        })
+    rpc_frame(
+        Some(2),
+        "turn/start",
+        Some(json!({
+            "sessionId": "s1",
+            "input": { "content": [{ "type": "text", "text": "hello" }] },
+            "modelSelection": null,
+            "userPermissionMode": null,
+            "projectId": null,
+            "currentDirectory": null,
+            "clientRequestId": "request-1"
+        })),
     )
 }
 
 fn initialized_notification() -> String {
-    format!(
-        "{}\n",
-        json!({
-            "jsonrpc": "2.0",
-            "method": "initialized"
-        })
-    )
+    rpc_frame(None, "initialized", None)
 }
 
 fn event_subscribe_request() -> String {
@@ -1071,35 +988,25 @@ fn event_subscribe_request() -> String {
 }
 
 fn event_subscribe_request_with_id(id: u64) -> String {
-    format!(
-        "{}\n",
-        json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": "event/subscribe",
-            "params": {
-                "sessionId": "s1",
-                "turnId": null,
-                "sinceEventId": null,
-                "replayLimit": 1,
-                "closeWhenIdle": null,
-                "closeOnTerminal": null
-            }
-        })
+    rpc_frame(
+        Some(id),
+        "event/subscribe",
+        Some(json!({
+            "sessionId": "s1",
+            "turnId": null,
+            "sinceEventId": null,
+            "replayLimit": 1,
+            "closeWhenIdle": null,
+            "closeOnTerminal": null
+        })),
     )
 }
 
 fn event_unsubscribe_request(id: u64, subscription_id: &str) -> String {
-    format!(
-        "{}\n",
-        json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": "event/unsubscribe",
-            "params": {
-                "subscriptionId": subscription_id
-            }
-        })
+    rpc_frame(
+        Some(id),
+        "event/unsubscribe",
+        Some(json!({ "subscriptionId": subscription_id })),
     )
 }
 

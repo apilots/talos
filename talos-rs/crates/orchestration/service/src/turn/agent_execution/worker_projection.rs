@@ -1,7 +1,7 @@
 //! One product ingestion path for both live delivery and cursor recovery.
 use super::AgentExecutionDriver;
 use agent_protocol::{AgentExecutionSettlement, AgentSessionContext, AgentSessionEventsParams};
-use talos_agent_api::{AgentEvent, AgentEventPayload, AgentTurnRef};
+use talos_agent_api::{AgentEventPayload, AgentTurnRef};
 use talos_error::{ErrorCode, TalosError, TalosResult};
 use talos_store::session::WorkerProjectionParams;
 
@@ -61,10 +61,13 @@ impl AgentExecutionDriver {
                 })
                 .await?;
             let changed = !commit.events.is_empty();
-            let identity = commit.events.last().map(|event| event.identity.clone());
+            let identity = commit
+                .events
+                .last()
+                .map(|record| record.event.identity.clone());
             if let Some(queue) = &self.message_queue {
-                for event in &commit.events {
-                    if let AgentEventPayload::MessageCompleted(message) = &event.payload {
+                for record in &commit.events {
+                    if let AgentEventPayload::MessageCompleted(message) = &record.event.payload {
                         if message.role == talos_agent_api::AgentMessageRole::User {
                             queue
                                 .acknowledge_admission(&session.session_id, &message.message_id)?;
@@ -92,9 +95,12 @@ impl AgentExecutionDriver {
         }
     }
 
-    pub(super) async fn recovered_worker_settlement(
+    /// A continuation must not recover a prior waiting receipt on the same Turn.
+    /// An interrupt without a live admission requires a terminal receipt.
+    pub(in crate::turn) async fn recovered_worker_settlement(
         &self,
         identity: &AgentTurnRef,
+        admitted_through: Option<u64>,
         original: &TalosError,
     ) -> TalosResult<agent_protocol::AgentRunSettlement> {
         let record = self
@@ -114,15 +120,15 @@ impl AgentExecutionDriver {
                 .into_iter()
                 .rev()
             {
-                if fact.event.identity != *identity {
+                let event = fact.record.event;
+                if event.identity != *identity
+                    || match admitted_through {
+                        Some(sequence) => event.sequence <= sequence,
+                        None => !event.payload.is_terminal(),
+                    }
+                {
                     continue;
                 }
-                let event = AgentEvent {
-                    identity: fact.event.identity,
-                    sequence: fact.event.sequence,
-                    occurred_at: fact.event.occurred_at,
-                    payload: fact.event.payload,
-                };
                 return Ok(match fact.settlement {
                     AgentExecutionSettlement::WaitingForInput { metrics } => {
                         agent_protocol::AgentRunSettlement::WaitingForInput { event, metrics }

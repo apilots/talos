@@ -4,14 +4,7 @@ use agent_protocol::{AgentDefinitionObservation, NodeMode};
 use talos_storage::SqliteStorage;
 
 async fn setup() -> (Arc<SqliteStorage>, StorageAgentMetadataStore) {
-    let storage = Arc::new(
-        SqliteStorage::new_with_max_connections(":memory:", 1)
-            .await
-            .unwrap(),
-    );
-    crate::migration::run_migrations(storage.pool(), &crate::migration::test_migrations_dir())
-        .await
-        .unwrap();
+    let storage = crate::in_memory_storage().await.unwrap();
     let nodes = DatabaseAgentNodeStore::new(storage.as_ref());
     for (node_id, owner_id) in [
         ("node-a", "owner"),

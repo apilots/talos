@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_support::commit_test_running_turn;
-use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
+use crate::test_support::{last_projected_event, ProjectTestWorkerEvents, TestWorkerEvents};
 
 #[tokio::test]
 async fn retry_accepts_the_exact_initial_message_of_a_failed_canonical_turn() {
@@ -135,18 +135,13 @@ async fn commit_terminal_source(
                 .events
                 .last()
                 .expect("canonical admission event")
+                .event
                 .sequence
                 .saturating_add(1),
             occurred_at: 2,
             payload,
         }]))
         .await
-        .map(|commit| {
-            commit
-                .events
-                .into_iter()
-                .last()
-                .expect("terminal Worker projection")
-        })
+        .map(last_projected_event)
         .expect("canonical terminal source should commit");
 }

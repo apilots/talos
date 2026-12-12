@@ -20,14 +20,7 @@ async fn worker_title_requires_a_visible_completed_turn_and_preserves_existing_t
         .set_generated_title(&identity, "Too early")
         .await
         .unwrap());
-    let mut events = admission();
-    events.push(fact(
-        14,
-        3,
-        AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-            stop_reason: AgentStopReason::EndTurn,
-        }),
-    ));
+    let events = completed();
     store.project_worker_events(params(events)).await.unwrap();
     assert!(store
         .set_generated_title(&identity, "Generated title")

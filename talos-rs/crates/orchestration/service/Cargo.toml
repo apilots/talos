@@ -31,7 +31,6 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 agent-protocol = { workspace = true }
-agent-client = { workspace = true }
 talos-auth = { workspace = true }
 talos-config = { workspace = true }
 talos-coordinator = { path = "../coordinator", optional = true }
@@ -52,6 +51,7 @@ uuid = { workspace = true, features = ["v4", "v7"] }
 [dev-dependencies]
 talos-agent-store.workspace = true
 talos-agent.workspace = true
+talos-store = { workspace = true, features = ["test-support"] }
 talos-worker.workspace = true
 flate2 = "1"
 tokio = { workspace = true, features = ["test-util"] }

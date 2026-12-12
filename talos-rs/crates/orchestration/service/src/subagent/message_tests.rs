@@ -32,12 +32,7 @@ async fn send_message_rejects_a_non_running_child() {
     let parent = create_parent(&services).await;
     let spawned = services
         .subagents
-        .spawn(SpawnSubagentRequest {
-            model_selection: None,
-            caller: parent.clone(),
-            task_name: "research".to_string(),
-            prompt: "Review".to_string(),
-        })
+        .spawn(spawn_request(parent.clone(), "research", "Review"))
         .await
         .unwrap();
 
@@ -58,7 +53,12 @@ async fn send_message_rejects_a_non_running_child() {
         .unwrap_err();
 
     assert!(error.is_code(talos_error::ErrorCode::Conflict));
-    assert!(services.executor.inputs.lock().unwrap().is_empty());
+    assert!(services
+        .executor
+        .submitted_inputs
+        .lock()
+        .unwrap()
+        .is_empty());
 }
 
 #[tokio::test]
@@ -66,7 +66,7 @@ async fn send_message_admits_input_then_settles_a_provider_rejection() {
     let services = test_services().await;
     let parent = create_parent(&services).await;
     let (child, _turn_id) = create_live_running_child(&services, parent.clone()).await;
-    *services.executor.input_error.lock().unwrap() = Some(TalosError::new(
+    *services.executor.input_delivery_error.lock().unwrap() = Some(TalosError::new(
         talos_error::ErrorCode::ResourceNotFound,
         "message input closed".to_string(),
     ));
@@ -89,7 +89,7 @@ async fn send_message_admits_input_then_settles_a_provider_rejection() {
         .await
         .unwrap()
         .unwrap();
-    let CanonicalAgentEventPayload::TurnFailed(failure) = terminal.payload else {
+    let CanonicalAgentEventPayload::TurnFailed(failure) = terminal.event.payload else {
         panic!("Provider input rejection must fail the admitted Turn");
     };
     assert_eq!(failure.error.code, talos_error::ErrorCode::ResourceNotFound);

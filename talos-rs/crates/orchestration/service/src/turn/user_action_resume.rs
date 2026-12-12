@@ -1,9 +1,9 @@
 use super::*;
 use talos_agent_api::{
-    ActiveTurnState, AgentEventPayload as CanonicalAgentEventPayload, AgentMessageBlockContent,
-    AgentMessageRole, AgentPendingInput, AgentUserContent,
+    ActiveTurnState, AgentEvent, AgentEventPayload as CanonicalAgentEventPayload,
+    AgentMessageBlockContent, AgentMessageRole, AgentPendingInput, AgentUserContent,
 };
-use talos_store::session::{AgentActiveTurnRecord, AgentEventRecord};
+use talos_store::session::AgentActiveTurnRecord;
 use talos_types::UserActionParams;
 
 impl TurnService {
@@ -84,7 +84,13 @@ impl TurnService {
                 return Err(error);
             }
         };
-        self.complete_resumed_turn(session, identity, completion, ownership);
+        self.spawn_turn_completion(
+            identity,
+            &session.execution_node_id,
+            None,
+            completion,
+            ownership,
+        );
         Ok(UserActionState::Resuming)
     }
 }
@@ -156,24 +162,14 @@ impl TurnService {
         &self,
         identity: &AgentTurnRef,
         action_id: &str,
-    ) -> TalosResult<Vec<AgentEventRecord>> {
-        let tail = self
-            .execution
-            .execution_store
-            .get_latest_agent_event_seq(&identity.session_id)
-            .await?
-            .unwrap_or_default();
+    ) -> TalosResult<Vec<AgentEvent>> {
         let mut events = Vec::new();
         crate::timeline::scan_turn_events(
             self.execution.execution_store.as_ref(),
             identity,
-            tail,
             |event| {
-                if matches!(
-                    &event.payload,
-                    CanonicalAgentEventPayload::TurnCompleted(_)
-                        | CanonicalAgentEventPayload::TurnFailed(_)
-                ) || matches!(&event.payload, CanonicalAgentEventPayload::WaitingForInput(pending)
+                if event.payload.is_terminal()
+                    || matches!(&event.payload, CanonicalAgentEventPayload::WaitingForInput(pending)
                     if pending.action_id() == action_id)
                     || submitted_user_action_response(std::slice::from_ref(&event), action_id)
                         .is_some()
@@ -190,7 +186,7 @@ impl TurnService {
     async fn user_action_state(
         &self,
         identity: &AgentTurnRef,
-        events: &[AgentEventRecord],
+        events: &[AgentEvent],
         response: &UserActionResponse,
     ) -> TalosResult<UserActionState> {
         if let Some(terminal) = events.iter().rev().find_map(|event| match &event.payload {
@@ -226,7 +222,7 @@ impl TurnService {
 }
 
 fn requested_user_action<'a>(
-    events: &'a [AgentEventRecord],
+    events: &'a [AgentEvent],
     action_id: Option<&str>,
 ) -> Option<&'a talos_types::PendingUserAction> {
     events.iter().rev().find_map(|event| match &event.payload {
@@ -240,7 +236,7 @@ fn requested_user_action<'a>(
 }
 
 fn submitted_user_action_response<'a>(
-    events: &'a [AgentEventRecord],
+    events: &'a [AgentEvent],
     action_id: &str,
 ) -> Option<&'a UserActionResponse> {
     events.iter().rev().find_map(|event| match &event.payload {

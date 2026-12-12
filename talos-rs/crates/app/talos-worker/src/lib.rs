@@ -19,9 +19,11 @@ mod registration;
 mod resource_binding;
 mod resource_tools;
 mod rpc_host;
+#[cfg(feature = "test-support")]
+pub use ingress::WorkerExecution;
 pub use ingress::{
-    run_execution_connection, AgentHarnessRpcAdapter, AgentInvocationResourceBinder,
-    AgentNodeLeaseObserver, AgentNodeLeaseUpdate, AgentNodeRunner, WorkerSessionResources,
+    run_execution_connection, AgentHarnessRpcAdapter, AgentNodeLeaseObserver, AgentNodeLeaseUpdate,
+    AgentNodeRunner, WorkerSessionResources,
 };
 mod runtime;
 mod session_title;
@@ -50,3 +52,6 @@ mod definitions;
 #[cfg(test)]
 #[path = "harness_replay_tests.rs"]
 mod harness_replay_tests;
+
+#[cfg(test)]
+mod test_support;

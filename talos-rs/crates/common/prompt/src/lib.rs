@@ -40,8 +40,8 @@ pub use types::{
     PromptWarningState, PromptWindowUsage, RegionEnvelopePolicy, RegionPlacement, RegionPriority,
     RequestContextInjection, SectionCacheScope, SessionContinuity, SessionHistoryCompaction,
     SessionHistoryCompactionOutcome, SessionHistoryCompactionTrigger, SessionPromptContext,
-    SessionPromptMessage, SessionPromptSummary, SessionToolExchangeContext,
-    SessionToolExchangeOutcome, SessionToolResultContext, TalosMessageRole,
-    UserWorkspaceMemoryPromptContext, UserWorkspaceMemoryPromptFileState, VerifiedPathEvidence,
-    WorkspaceBootstrapFile, WorkspaceBootstrapFileKind,
+    SessionPromptEntryHeader, SessionPromptMessage, SessionPromptSummary,
+    SessionToolExchangeContext, SessionToolExchangeOutcome, SessionToolResultContext,
+    TalosMessageRole, UserWorkspaceMemoryPromptContext, UserWorkspaceMemoryPromptFileState,
+    VerifiedPathEvidence, WorkspaceBootstrapFile, WorkspaceBootstrapFileKind,
 };

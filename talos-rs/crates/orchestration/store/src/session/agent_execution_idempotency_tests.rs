@@ -221,10 +221,7 @@ async fn expired_reservation_repairs_an_existing_canonical_admission() {
         ))
         .await
         .unwrap();
-    let commit = store
-        .project_test_events(initial_admission(admission()))
-        .await
-        .unwrap();
+    let commit = store.admit_turn().await;
 
     let repaired = store
         .reserve_command(reservation(

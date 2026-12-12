@@ -17,6 +17,7 @@ mod message_queue;
 mod model_picker;
 mod model_selection;
 mod permission_picker;
+mod picker;
 mod render;
 mod render_runtime;
 pub mod run;
@@ -109,6 +110,8 @@ pub struct TuiApp {
     pub(crate) tasks_expanded: bool,
     pub(crate) message_queue: MessageQueue,
     pub(crate) session_subscription: Option<client::SessionSubscription>,
+    pub(crate) session_event_cursor: Option<String>,
+    pub(crate) session_history_expired: bool,
     pub(crate) session_subscription_session_id: Option<String>,
     pub(crate) message_queue_retry_at: Option<Instant>,
     pub(crate) message_queue_turn_reconcile_pending: bool,
@@ -118,10 +121,8 @@ pub struct TuiApp {
     pub(crate) in_flight: bool,
     pub(crate) received_output_delta: bool,
     pub(crate) active_message: Option<String>,
-    pub(crate) active_message_raw: Option<String>,
-    pub(crate) active_message_skills: Vec<SkillSuggestion>,
-    pub(crate) active_message_file_ids: Vec<String>,
-    pub(crate) active_retry_count: u8,
+    pub(crate) reconnected_without_event: bool,
+    pub(crate) retry_request: Option<talos_sdk::StartTurnRequest>,
     pub(crate) pending_session_connect: Option<mpsc::Receiver<TalosResult<String>>>,
     pub(crate) pending_session_task: Option<tokio::task::JoinHandle<()>>,
     pub(crate) pending_stream_connect:

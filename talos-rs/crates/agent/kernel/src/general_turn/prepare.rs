@@ -7,7 +7,7 @@ use super::*;
 use crate::ExecutionBranch;
 use talos_prompt::{DynamicTrimPolicy, PromptSectionKind};
 use talos_skills::{LocalSkillProvider, SkillPromptBudget, SkillPromptRequest};
-use talos_tools::{ToolSelectionPhase, ToolSelectionRequest};
+use talos_tools::ToolSelectionRequest;
 use talos_types::talos::{ContextCompactionOutcome, ContextCompactionStage};
 
 fn build_tool_selection_request(
@@ -17,10 +17,7 @@ fn build_tool_selection_request(
     kernel_config: &AgentKernelConfig,
 ) -> ToolSelectionRequest {
     ToolSelectionRequest {
-        phase: match phase {
-            PromptPhase::Planning => ToolSelectionPhase::Planning,
-            PromptPhase::Execution => ToolSelectionPhase::Execution,
-        },
+        phase,
         planner_mode: Some(kernel_config.planner_mode.as_str().to_string()),
         user_input: Some(input.to_string()),
         session_id: Some(session_id.to_string()),
@@ -139,68 +136,12 @@ async fn rebuild_prompt_assembly(
             summary_max_chars: load_policy.session_summary_max_chars,
         })
         .await?;
-    let session_prompt_context = talos_prompt::SessionPromptContext {
-        summaries: context
-            .summaries
-            .into_iter()
-            .map(|summary| talos_prompt::SessionPromptSummary {
-                id: summary.id,
-                content: summary.content,
-            })
-            .collect(),
-        recent_messages: context
-            .recent_messages
-            .into_iter()
-            .map(|message| talos_prompt::SessionPromptMessage {
-                id: message.header.id,
-                role: match message.role {
-                    SessionPromptMessageRole::User => talos_prompt::TalosMessageRole::User,
-                    SessionPromptMessageRole::Assistant => {
-                        talos_prompt::TalosMessageRole::Assistant
-                    }
-                    SessionPromptMessageRole::System => talos_prompt::TalosMessageRole::System,
-                },
-                text: message.text,
-            })
-            .collect(),
-        recent_tool_results: context
-            .recent_tool_results
-            .into_iter()
-            .map(|result| talos_prompt::SessionToolResultContext {
-                tool_name: result.tool_name,
-                content: result.content,
-                is_error: result.is_error,
-                truncated: result.truncated,
-            })
-            .collect(),
-        recent_tool_exchanges: context
-            .recent_tool_exchanges
-            .into_iter()
-            .map(|exchange| talos_prompt::SessionToolExchangeContext {
-                tool_name: exchange.tool_name,
-                arguments_preview: exchange.arguments_preview,
-                outcome: match exchange.outcome {
-                    SessionToolExchangeOutcome::Succeeded => {
-                        talos_prompt::SessionToolExchangeOutcome::Succeeded
-                    }
-                    SessionToolExchangeOutcome::Failed => {
-                        talos_prompt::SessionToolExchangeOutcome::Failed
-                    }
-                    SessionToolExchangeOutcome::Pending => {
-                        talos_prompt::SessionToolExchangeOutcome::Pending
-                    }
-                },
-                output_preview: exchange.output_preview,
-                output_truncated: exchange.output_truncated,
-            })
-            .collect(),
-    };
     let mut assembly = build_prompt_builder(
         agent_name,
         agent_description,
         input,
         tool_definition_provider.as_ref(),
-        session_prompt_context,
+        context.prompt,
         kernel_config,
         session_id,
         phase,
@@ -445,10 +386,7 @@ pub async fn prepare_general_turn(
     }
     let session_continuity = ctx.session.state.continuity.clone();
 
-    let phase = match ctx.phase {
-        crate::TurnPhase::Planning => PromptPhase::Planning,
-        crate::TurnPhase::Execution => PromptPhase::Execution,
-    };
+    let phase = ctx.phase;
 
     let initial_load_policy =
         build_initial_prompt_load_policy(kernel_config, session_compaction_state.as_ref());

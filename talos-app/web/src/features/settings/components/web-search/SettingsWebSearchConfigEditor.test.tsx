@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
-import { createElement, type PropsWithChildren } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -19,20 +18,6 @@ vi.mock("@/features/settings/api", () => ({
 vi.mock("@/features/chat", () => ({
   useConnectionKey: () => "settings-web-search-test",
 }));
-
-function createWrapper() {
-  const queryClient = new QueryClient({
-    defaultOptions: {
-      queries: {
-        retry: false,
-      },
-    },
-  });
-
-  return function Wrapper({ children }: PropsWithChildren) {
-    return createElement(QueryClientProvider, { client: queryClient }, children);
-  };
-}
 
 function webSearchResponse(): Awaited<ReturnType<typeof getWebSearchConfig>> {
   return {
@@ -74,7 +59,7 @@ describe("SettingsWebSearchConfigEditor", () => {
       },
     });
 
-    render(<SettingsWebSearchConfigEditor />, { wrapper: createWrapper() });
+    render(<SettingsWebSearchConfigEditor />, { wrapper: createQueryWrapper() });
 
     fireEvent.click(await screen.findByRole("button", { name: "Brave" }));
     fireEvent.change(screen.getByLabelText("API Key"), {

@@ -138,16 +138,7 @@ pub fn resolve_requested_path(
     request: &ReadFileRequest,
     context: &ToolContext,
 ) -> TalosResult<PathBuf> {
-    let raw_path = request
-        .path
-        .as_deref()
-        .or(request.file_path.as_deref())
-        .ok_or_else(|| {
-            TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                "path is required".to_string(),
-            )
-        })?;
+    let raw_path = request.required_path(talos_error::ErrorCode::ToolExecutionFailed)?;
     resolve_tool_path(raw_path, context)
 }
 
@@ -157,17 +148,11 @@ pub fn requested_file_system_access(
 ) -> TalosResult<Vec<RequestedFileSystemAccess>> {
     let path = resolve_requested_path(request, context)?;
     let path = normalize_existing_tool_path(&path)?;
-    Ok(vec![RequestedFileSystemAccess::new(
+    crate::runtimes::requested_fs_access(
         FileSystemOperation::Read,
-        vec![path],
+        path,
+        "The requested filesystem access is invalid.",
     )
-    .map_err(|error| {
-        TalosError::from_source(
-            talos_error::ErrorCode::ToolExecutionFailed,
-            "The requested filesystem access is invalid.",
-            error,
-        )
-    })?])
 }
 
 pub fn normalize_existing_tool_path(path: &Path) -> TalosResult<AbsolutePathBuf> {
@@ -215,12 +200,14 @@ pub fn normalize_write_scope(path: &Path) -> TalosResult<AbsolutePathBuf> {
 
 pub fn resolve_tool_path(raw_path: &str, context: &ToolContext) -> TalosResult<PathBuf> {
     let path = PathBuf::from(raw_path);
-    let resolved = if path.is_absolute() {
-        path
+    if path.is_absolute() {
+        Ok(path)
     } else {
-        resolve_base_dir(context)?.join(path)
-    };
-    Ok(resolved)
+        Ok(crate::runtimes::resolve_path(
+            &resolve_base_dir(context)?,
+            raw_path,
+        ))
+    }
 }
 
 async fn ensure_readable_regular_file(
@@ -307,12 +294,8 @@ fn format_line(line: &str) -> String {
     if expanded.len() <= MAX_LINE_LENGTH {
         return expanded;
     }
-
-    let mut cutoff = MAX_LINE_LENGTH;
-    while cutoff > 0 && !expanded.is_char_boundary(cutoff) {
-        cutoff -= 1;
-    }
-    format!("{}...[truncated]", &expanded[..cutoff])
+    let prefix = crate::output_budget::floor_char_boundary_str(&expanded, MAX_LINE_LENGTH);
+    format!("{prefix}...[truncated]")
 }
 
 fn expand_tabs(line: &str) -> String {

@@ -1,7 +1,16 @@
 //! Projection of the existing Talos error contract to Agent protobuf failures.
 
+use crate::generated_pb_codecs as gen;
 use agent_pb as pb;
-use talos_error::{ApiError, ErrorCode, ErrorLocalization, TalosError, TalosResult};
+use talos_error::{ApiError, ErrorCode, TalosError, TalosResult};
+
+pub(crate) fn encode_api_failure(error: talos_error::ApiError) -> pb::Failure {
+    encode_failure(&TalosError::from(error))
+}
+
+pub(crate) fn decode_api_failure(value: pb::Failure) -> TalosResult<talos_error::ApiError> {
+    Ok(decode_failure(value)?.to_api_error())
+}
 
 pub fn encode_failure(error: &TalosError) -> pb::Failure {
     pb::Failure {
@@ -10,59 +19,12 @@ pub fn encode_failure(error: &TalosError) -> pb::Failure {
 }
 
 pub fn encode_api_error(api: ApiError) -> pb::ApiError {
-    let localization = api.localization.map(|value| match value {
-        ErrorLocalization::AutomationRequest { reason } => {
-            pb::api_error::Localization::AutomationRequest(pb::AutomationRequestLocalization {
-                reason: automation_reason_to_wire(reason),
-            })
-        }
-        ErrorLocalization::BrowserCapabilityUnavailable { operation, reason } => {
-            pb::api_error::Localization::BrowserCapabilityUnavailable(
-                pb::BrowserCapabilityUnavailable {
-                    operation: browser_operation_to_wire(operation),
-                    reason: browser_reason_to_wire(reason),
-                },
-            )
-        }
-        ErrorLocalization::ComputerDeletionActive => {
-            pb::api_error::Localization::ComputerDeletionActive(pb::Empty {})
-        }
-        ErrorLocalization::ComputerRegistrationRemoved => {
-            pb::api_error::Localization::ComputerRegistrationRemoved(pb::Empty {})
-        }
-        ErrorLocalization::ComputerDeletionUnverified => {
-            pb::api_error::Localization::ComputerDeletionUnverified(pb::Empty {})
-        }
-        ErrorLocalization::ModelNotConfigured { provider, model } => {
-            pb::api_error::Localization::ModelNotConfigured(pb::ModelNotConfigured {
-                provider,
-                model,
-            })
-        }
-        ErrorLocalization::AttachmentCountExceeded { limit, actual } => {
-            pb::api_error::Localization::AttachmentCountExceeded(pb::AttachmentCountExceeded {
-                limit,
-                actual,
-            })
-        }
-        ErrorLocalization::SessionHeld {
-            session_id,
-            owner_kind,
-            pid,
-            host,
-            since,
-        } => pb::api_error::Localization::SessionHeld(pb::SessionHeld {
-            session_id,
-            owner_kind: session_owner_kind_to_wire(owner_kind),
-            pid,
-            host,
-            since,
-        }),
-    });
     pb::ApiError {
-        code: encode_code(api.code) as i32,
+        code: gen::encode_error_code(api.code),
         message: api.message,
-        localization,
+        localization: api
+            .localization
+            .map(gen::encode_error_localization_infallible),
     }
 }
 
@@ -71,52 +33,10 @@ pub fn decode_failure(failure: pb::Failure) -> TalosResult<TalosError> {
 }
 
 pub fn decode_api_error(error: pb::ApiError) -> TalosResult<ApiError> {
-    let code = decode_code(error.code)?;
+    let code = gen::decode_error_code(error.code, malformed_failure)?;
     let localization = error
         .localization
-        .map(|value| -> TalosResult<ErrorLocalization> {
-            Ok(match value {
-                pb::api_error::Localization::AutomationRequest(value) => {
-                    ErrorLocalization::AutomationRequest {
-                        reason: automation_reason_from_wire(value.reason)?,
-                    }
-                }
-                pb::api_error::Localization::BrowserCapabilityUnavailable(value) => {
-                    ErrorLocalization::BrowserCapabilityUnavailable {
-                        operation: browser_operation_from_wire(value.operation)?,
-                        reason: browser_reason_from_wire(value.reason)?,
-                    }
-                }
-                pb::api_error::Localization::ComputerDeletionActive(_) => {
-                    ErrorLocalization::ComputerDeletionActive
-                }
-                pb::api_error::Localization::ComputerRegistrationRemoved(_) => {
-                    ErrorLocalization::ComputerRegistrationRemoved
-                }
-                pb::api_error::Localization::ComputerDeletionUnverified(_) => {
-                    ErrorLocalization::ComputerDeletionUnverified
-                }
-                pb::api_error::Localization::ModelNotConfigured(value) => {
-                    ErrorLocalization::ModelNotConfigured {
-                        provider: value.provider,
-                        model: value.model,
-                    }
-                }
-                pb::api_error::Localization::AttachmentCountExceeded(value) => {
-                    ErrorLocalization::AttachmentCountExceeded {
-                        limit: value.limit,
-                        actual: value.actual,
-                    }
-                }
-                pb::api_error::Localization::SessionHeld(value) => ErrorLocalization::SessionHeld {
-                    session_id: value.session_id,
-                    owner_kind: session_owner_kind_from_wire(value.owner_kind)?,
-                    pid: value.pid,
-                    host: value.host,
-                    since: value.since,
-                },
-            })
-        })
+        .map(gen::decode_error_localization)
         .transpose()?;
     ApiError::from_wire_parts(code, error.message, localization)
 }
@@ -177,109 +97,14 @@ pub fn decode_status(status: tonic::Status) -> TalosError {
     TalosError::from_source(code, "Agent RPC did not complete", status)
 }
 
-fn encode_code(code: ErrorCode) -> pb::ErrorCode {
-    match code {
-        ErrorCode::InvalidRequest => pb::ErrorCode::InvalidRequest,
-        ErrorCode::InvalidRetryRequest => pb::ErrorCode::InvalidRetryRequest,
-        ErrorCode::Unauthenticated => pb::ErrorCode::Unauthenticated,
-        ErrorCode::PermissionDenied => pb::ErrorCode::PermissionDenied,
-        ErrorCode::ResourceNotFound => pb::ErrorCode::ResourceNotFound,
-        ErrorCode::SessionNotFound => pb::ErrorCode::SessionNotFound,
-        ErrorCode::ResourceExpired => pb::ErrorCode::ResourceExpired,
-        ErrorCode::Conflict => pb::ErrorCode::Conflict,
-        ErrorCode::ActiveTurnRunning => pb::ErrorCode::ActiveTurnRunning,
-        ErrorCode::MessageQueueFull => pb::ErrorCode::MessageQueueFull,
-        ErrorCode::MessageQueueBusy => pb::ErrorCode::MessageQueueBusy,
-        ErrorCode::RetrySourceCompleted => pb::ErrorCode::RetrySourceCompleted,
-        ErrorCode::RetrySourceMismatch => pb::ErrorCode::RetrySourceMismatch,
-        ErrorCode::IdempotencyConflict => pb::ErrorCode::IdempotencyConflict,
-        ErrorCode::InvalidCursor => pb::ErrorCode::InvalidCursor,
-        ErrorCode::EventCursorExpired => pb::ErrorCode::EventCursorExpired,
-        ErrorCode::FsDisabled => pb::ErrorCode::FsDisabled,
-        ErrorCode::InvalidPath => pb::ErrorCode::InvalidPath,
-        ErrorCode::PathOutsideRoot => pb::ErrorCode::PathOutsideRoot,
-        ErrorCode::SymlinkNotSupported => pb::ErrorCode::SymlinkNotSupported,
-        ErrorCode::PathNotFound => pb::ErrorCode::PathNotFound,
-        ErrorCode::NotDirectory => pb::ErrorCode::NotDirectory,
-        ErrorCode::InvalidName => pb::ErrorCode::InvalidName,
-        ErrorCode::AlreadyExists => pb::ErrorCode::AlreadyExists,
-        ErrorCode::UploadTooLarge => pb::ErrorCode::UploadTooLarge,
-        ErrorCode::UnsupportedMediaType => pb::ErrorCode::UnsupportedMediaType,
-        ErrorCode::AttachmentLimitExceeded => pb::ErrorCode::AttachmentLimitExceeded,
-        ErrorCode::UnsupportedAttachment => pb::ErrorCode::UnsupportedAttachment,
-        ErrorCode::FileInputRejected => pb::ErrorCode::FileInputRejected,
-        ErrorCode::ContextWindowExceeded => pb::ErrorCode::ContextWindowExceeded,
-        ErrorCode::SessionBudgetExceeded => pb::ErrorCode::SessionBudgetExceeded,
-        ErrorCode::UsageLimitExceeded => pb::ErrorCode::UsageLimitExceeded,
-        ErrorCode::ContextCompactionFailed => pb::ErrorCode::ContextCompactionFailed,
-        ErrorCode::ProviderUnavailable => pb::ErrorCode::ProviderUnavailable,
-        ErrorCode::ToolExecutionFailed => pb::ErrorCode::ToolExecutionFailed,
-        ErrorCode::Timeout => pb::ErrorCode::Timeout,
-        ErrorCode::Cancelled => pb::ErrorCode::Cancelled,
-        ErrorCode::ServiceUnavailable => pb::ErrorCode::ServiceUnavailable,
-        ErrorCode::RunForcedAbort => pb::ErrorCode::RunForcedAbort,
-        ErrorCode::RunCleanupUnconfirmed => pb::ErrorCode::RunCleanupUnconfirmed,
-        ErrorCode::SessionHeld => pb::ErrorCode::SessionHeld,
-        ErrorCode::InternalError => pb::ErrorCode::InternalError,
-    }
-}
-
-fn decode_code(value: i32) -> TalosResult<ErrorCode> {
-    let code = match pb::ErrorCode::try_from(value).map_err(|_| malformed_failure())? {
-        pb::ErrorCode::Unspecified => return Err(malformed_failure()),
-        pb::ErrorCode::InvalidRequest => ErrorCode::InvalidRequest,
-        pb::ErrorCode::InvalidRetryRequest => ErrorCode::InvalidRetryRequest,
-        pb::ErrorCode::Unauthenticated => ErrorCode::Unauthenticated,
-        pb::ErrorCode::PermissionDenied => ErrorCode::PermissionDenied,
-        pb::ErrorCode::ResourceNotFound => ErrorCode::ResourceNotFound,
-        pb::ErrorCode::SessionNotFound => ErrorCode::SessionNotFound,
-        pb::ErrorCode::ResourceExpired => ErrorCode::ResourceExpired,
-        pb::ErrorCode::Conflict => ErrorCode::Conflict,
-        pb::ErrorCode::ActiveTurnRunning => ErrorCode::ActiveTurnRunning,
-        pb::ErrorCode::MessageQueueFull => ErrorCode::MessageQueueFull,
-        pb::ErrorCode::MessageQueueBusy => ErrorCode::MessageQueueBusy,
-        pb::ErrorCode::RetrySourceCompleted => ErrorCode::RetrySourceCompleted,
-        pb::ErrorCode::RetrySourceMismatch => ErrorCode::RetrySourceMismatch,
-        pb::ErrorCode::IdempotencyConflict => ErrorCode::IdempotencyConflict,
-        pb::ErrorCode::InvalidCursor => ErrorCode::InvalidCursor,
-        pb::ErrorCode::EventCursorExpired => ErrorCode::EventCursorExpired,
-        pb::ErrorCode::FsDisabled => ErrorCode::FsDisabled,
-        pb::ErrorCode::InvalidPath => ErrorCode::InvalidPath,
-        pb::ErrorCode::PathOutsideRoot => ErrorCode::PathOutsideRoot,
-        pb::ErrorCode::SymlinkNotSupported => ErrorCode::SymlinkNotSupported,
-        pb::ErrorCode::PathNotFound => ErrorCode::PathNotFound,
-        pb::ErrorCode::NotDirectory => ErrorCode::NotDirectory,
-        pb::ErrorCode::InvalidName => ErrorCode::InvalidName,
-        pb::ErrorCode::AlreadyExists => ErrorCode::AlreadyExists,
-        pb::ErrorCode::UploadTooLarge => ErrorCode::UploadTooLarge,
-        pb::ErrorCode::UnsupportedMediaType => ErrorCode::UnsupportedMediaType,
-        pb::ErrorCode::AttachmentLimitExceeded => ErrorCode::AttachmentLimitExceeded,
-        pb::ErrorCode::UnsupportedAttachment => ErrorCode::UnsupportedAttachment,
-        pb::ErrorCode::FileInputRejected => ErrorCode::FileInputRejected,
-        pb::ErrorCode::ContextWindowExceeded => ErrorCode::ContextWindowExceeded,
-        pb::ErrorCode::SessionBudgetExceeded => ErrorCode::SessionBudgetExceeded,
-        pb::ErrorCode::UsageLimitExceeded => ErrorCode::UsageLimitExceeded,
-        pb::ErrorCode::ContextCompactionFailed => ErrorCode::ContextCompactionFailed,
-        pb::ErrorCode::ProviderUnavailable => ErrorCode::ProviderUnavailable,
-        pb::ErrorCode::ToolExecutionFailed => ErrorCode::ToolExecutionFailed,
-        pb::ErrorCode::Timeout => ErrorCode::Timeout,
-        pb::ErrorCode::Cancelled => ErrorCode::Cancelled,
-        pb::ErrorCode::ServiceUnavailable => ErrorCode::ServiceUnavailable,
-        pb::ErrorCode::RunForcedAbort => ErrorCode::RunForcedAbort,
-        pb::ErrorCode::RunCleanupUnconfirmed => ErrorCode::RunCleanupUnconfirmed,
-        pb::ErrorCode::SessionHeld => ErrorCode::SessionHeld,
-        pb::ErrorCode::InternalError => ErrorCode::InternalError,
-    };
-    Ok(code)
-}
-
-fn malformed_failure() -> TalosError {
+pub(crate) fn malformed_failure() -> TalosError {
     TalosError::internal("Agent RPC failure payload is malformed")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use talos_error::ErrorLocalization;
 
     #[test]
     fn local_tonic_deadline_is_not_a_business_cancellation() {
@@ -363,52 +188,3 @@ mod tests {
         ));
     }
 }
-
-macro_rules! localization_enum {
-    ($encode:ident,$decode:ident,$kind:ident,$($variant:ident),+) => {
-        fn $encode(value:talos_error::$kind)->i32 {match value {$(talos_error::$kind::$variant=>pb::$kind::$variant as i32,)+}}
-        fn $decode(value:i32)->TalosResult<talos_error::$kind> {match pb::$kind::try_from(value).map_err(|_|malformed_failure())? {$(pb::$kind::$variant=>Ok(talos_error::$kind::$variant),)+_=>Err(malformed_failure())}}
-    };
-}
-localization_enum!(
-    browser_operation_to_wire,
-    browser_operation_from_wire,
-    BrowserCapabilityOperation,
-    RemoteDesktop,
-    TakeControl,
-    ReleaseControl,
-    OpenLocal
-);
-localization_enum!(
-    browser_reason_to_wire,
-    browser_reason_from_wire,
-    BrowserCapabilityReason,
-    NativeHost,
-    NotBundled,
-    HostPolicy,
-    UnsupportedVersion,
-    ClientMismatch
-);
-localization_enum!(
-    session_owner_kind_to_wire,
-    session_owner_kind_from_wire,
-    SessionOwnerKind,
-    Tui,
-    Exec,
-    Cli,
-    Server,
-    Desktop,
-    Unknown
-);
-localization_enum!(
-    automation_reason_to_wire,
-    automation_reason_from_wire,
-    AutomationRequestReason,
-    SelectedModeManagementConflict,
-    SelectedModeConflict,
-    ComputerRequired,
-    ChatRequired,
-    TaskNotFound,
-    GoalNotFound,
-    SystemSkillUnavailable
-);

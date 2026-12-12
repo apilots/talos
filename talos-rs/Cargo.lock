@@ -87,9 +87,14 @@ name = "agent-pb"
 version = "0.1.21-SNAPSHOT"
 dependencies = [
  "prost",
+ "prost-build",
+ "prost-types",
+ "schemars 0.8.22",
+ "serde",
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
+ "ts-rs",
 ]
 
 [[package]]
@@ -100,6 +105,7 @@ dependencies = [
  "bytes",
  "futures-util",
  "prost",
+ "prost-types",
  "serde",
  "serde_json",
  "talos-agent-api",
@@ -6499,14 +6505,11 @@ dependencies = [
  "async-trait",
  "chrono",
  "serde",
- "talos-agent-api",
  "talos-config",
  "talos-error",
- "talos-service",
  "talos-types",
  "teloxide",
  "tokio",
- "tokio-test",
  "tokio-util",
  "tracing",
 ]
@@ -6657,6 +6660,7 @@ dependencies = [
  "talos-agent-kernel",
  "talos-agent-provider-kernel",
  "talos-agent-store",
+ "talos-app-protocol",
  "talos-auth",
  "talos-config",
  "talos-coordinator",
@@ -7055,6 +7059,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "futures-util",
+ "talos-app-protocol",
  "talos-auth",
  "talos-base",
  "talos-error",
@@ -7077,7 +7082,6 @@ dependencies = [
 name = "talos-service"
 version = "0.1.21-SNAPSHOT"
 dependencies = [
- "agent-client",
  "agent-protocol",
  "async-trait",
  "base64 0.22.1",
@@ -7277,6 +7281,7 @@ dependencies = [
 name = "talos-types"
 version = "0.1.21-SNAPSHOT"
 dependencies = [
+ "agent-pb",
  "bytes",
  "schemars 0.8.22",
  "serde",
@@ -7738,17 +7743,6 @@ dependencies = [
  "futures-core",
  "pin-project-lite",
  "tokio",
-]
-
-[[package]]
-name = "tokio-test"
-version = "0.4.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f6d24790a10a7af737693a3e8f1d03faef7e6ca0cc99aae5066f533766de545"
-dependencies = [
- "futures-core",
- "tokio",
- "tokio-stream",
 ]
 
 [[package]]

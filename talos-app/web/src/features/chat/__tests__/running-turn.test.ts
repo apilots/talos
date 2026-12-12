@@ -42,9 +42,11 @@ describe("running Turn state and offset", () => {
     }];
     restoreActiveTurn("sess-1", snapshot);
     expect(useAppStore.getState().streams["sess-1"]?.pendingUserAction).toEqual(snapshot.pendingInput?.type === "userAction" ? snapshot.pendingInput.action : undefined);
+    applyStreamEventBatch("sess-1", [baseEvent({ type: "messageSnapshot", data: snapshot.messages[0] }, 10)]);
+    expect(useAppStore.getState().streams["sess-1"]?.connectionState).toBe("detached");
     applyStreamEventBatch("sess-1", [baseEvent({ type: "messageBlockDelta", data: {
       messageId: "msg-1", blockId: "tool-1", delta: { type: "toolCallArguments", data: { jsonFragment: "1}" } },
-    } }, 10)]);
+    } }, 11)]);
     const tools = useAppStore.getState().streams["sess-1"]?.blocks.flatMap((block) => block.kind === "timeline" ? block.items : []);
     expect(tools).toHaveLength(1);
     expect(tools?.[0]).toMatchObject({ kind: "tool_call", arguments: '{"x":1}' });

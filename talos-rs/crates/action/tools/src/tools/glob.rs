@@ -1,10 +1,10 @@
 use async_trait::async_trait;
 use serde_json::Value;
-use talos_error::{TalosError, TalosResult};
+use talos_error::TalosResult;
 use talos_types::talos::TalosContentItem;
 
 use crate::runtimes::fs_glob::{requested_file_system_access, run, GlobFilesRequest};
-use crate::spec::{ToolBehaviorFlags, ToolResultPolicy};
+use crate::spec::ToolBehaviorFlags;
 use crate::{Tool, ToolContext, ToolOutputPayload};
 use talos_tools_sandbox::{RequestedFileSystemAccess, ToolSandboxOperationKind};
 
@@ -12,13 +12,7 @@ pub struct GlobTool;
 
 #[async_trait]
 impl Tool for GlobTool {
-    fn name(&self) -> &str {
-        "Glob"
-    }
-
-    fn internal_name(&self) -> &str {
-        "glob"
-    }
+    tool_names!("Glob", internal = "glob");
 
     fn description(&self) -> &str {
         "Find files by name or path pattern.\n\nUsage:\n- Use Glob for file discovery instead of shell find. Use a direct path check if you only need to verify whether an exact path exists.\n- Glob walks the directory tree under path. A broad search root can be expensive even with a specific pattern.\n- Results are sorted and paginated.\n- Default noisy directories such as .git, node_modules, target, dist, and build are skipped."
@@ -46,9 +40,8 @@ impl Tool for GlobTool {
     fn behavior_flags(&self) -> ToolBehaviorFlags {
         ToolBehaviorFlags {
             read_only: true,
-            destructive: false,
             concurrency_safe: true,
-            requires_user_interaction: false,
+            ..Default::default()
         }
     }
 
@@ -61,53 +54,32 @@ impl Tool for GlobTool {
         input: &Value,
         context: &ToolContext,
     ) -> TalosResult<Vec<RequestedFileSystemAccess>> {
-        let request: GlobFilesRequest = serde_json::from_value(input.clone()).map_err(|error| {
-            TalosError::new(
-                talos_error::ErrorCode::InvalidRequest,
-                format!("invalid Glob arguments: {error}"),
-            )
-        })?;
+        let request: GlobFilesRequest = crate::decode_tool_request(input.clone(), "Glob")?;
         requested_file_system_access(&request, context)
     }
 
-    fn result_policy(&self) -> ToolResultPolicy {
-        ToolResultPolicy {
-            max_inline_bytes: 32 * 1024,
-            persist_large_output: false,
-            preview_lines: 100,
-        }
-    }
+    output_budget!(32 * 1024, preview_lines = 100, persist = false);
 
     async fn execute_payload(
         &self,
         input: Value,
         context: ToolContext,
     ) -> TalosResult<ToolOutputPayload> {
-        let request: GlobFilesRequest = serde_json::from_value(input).map_err(|err| {
-            TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                format!("invalid Glob arguments: {}", err),
-            )
-        })?;
+        let request: GlobFilesRequest = crate::decode_tool_input(input, "Glob")?;
         let response = run(&request, &context).await?;
-        let structured = serde_json::to_value(&response).map_err(|err| {
-            TalosError::new(
-                talos_error::ErrorCode::ToolExecutionFailed,
-                format!("serialize Glob response: {}", err),
-            )
-        })?;
-        Ok(ToolOutputPayload::success_with_content_items(
-            structured,
+        ToolOutputPayload::success_json_with_content_items(
+            &response,
+            "serialize Glob response",
             vec![TalosContentItem::SearchResults {
-                query: Some(response.query),
-                matches: response.matches,
+                query: Some(response.query.clone()),
+                matches: response.matches.clone(),
                 offset: response.offset,
                 limit: response.limit,
                 total_matches: Some(response.total_matches),
                 more_available: response.more_available,
                 partial: response.partial,
             }],
-        ))
+        )
     }
 }
 

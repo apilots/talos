@@ -8,7 +8,7 @@ use crate::{
 use chrono::Utc;
 use talos_config::parse_timezone;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_skills::{SkillPromptContext, SkillPromptInjection};
+use talos_types::skills::{SkillPromptContext, SkillPromptInjection};
 
 #[path = "assembler/git_repository_state.rs"]
 mod git_repository_state;
@@ -90,7 +90,8 @@ fn build_requested_tool_preference_hint_payload(builder: &PromptBuilder<'_>) -> 
     let tool_registry = builder.tool_registry?;
     let selection_request = builder.tool_selection_request();
     let mut requested_tools = tool_registry
-        .get_tool_definitions_for_request(&selection_request)
+        .prompt_tools(&selection_request)
+        .active
         .into_iter()
         .filter_map(|tool| {
             let name = tool.name;
@@ -114,42 +115,18 @@ fn build_requested_tool_preference_hint_payload(builder: &PromptBuilder<'_>) -> 
 pub(crate) fn build_expanded_tool_catalog_payload(builder: &PromptBuilder<'_>) -> Option<String> {
     let tool_registry = builder.tool_registry?;
     let selection_request = builder.tool_selection_request();
-    let selection = tool_registry.get_tool_selection(&selection_request);
-    if selection.model_definitions().is_empty() {
+    let catalog = tool_registry.prompt_tools(&selection_request);
+    if catalog.active.is_empty() {
         return None;
     }
-
-    let active_summary = selection
-        .visible_specs()
-        .into_iter()
-        .map(|spec| {
-            format!(
-                "- {}: {}",
-                spec.definition.name,
-                spec.definition.description.trim()
-            )
-        })
-        .collect::<Vec<_>>();
-
-    let deferred_summary = selection
-        .deferred_specs()
-        .iter()
-        .map(|spec| {
-            format!(
-                "- {}: {}",
-                spec.definition.name,
-                spec.definition.description.trim()
-            )
-        })
-        .collect::<Vec<_>>();
-
-    let mut lines = Vec::new();
-    lines.extend(active_summary);
-    if !deferred_summary.is_empty() {
+    let render = |tool: &talos_types::tool_prompt::ToolPromptEntry| {
+        format!("- {}: {}", tool.name, tool.description.trim())
+    };
+    let mut lines = catalog.active.iter().map(render).collect::<Vec<_>>();
+    if !catalog.deferred.is_empty() {
         lines.push("- deferred_tools:".to_string());
-        lines.extend(deferred_summary);
+        lines.extend(catalog.deferred.iter().map(render));
     }
-
     Some(lines.join("\n"))
 }
 

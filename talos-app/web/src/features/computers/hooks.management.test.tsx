@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
+import { createQueryWrapper } from "@/shared/test/query-wrapper";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { PropsWithChildren } from "react";
+import { QueryClient } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TalosApiError } from "@talos/sdk-core";
 import { useCanManageComputer, useComputers } from "./hooks";
@@ -63,9 +63,7 @@ it("allows the owner of an embedded Computer to configure it regardless of host 
     defaultOptions: { queries: { retry: false } },
   });
   const { result } = renderHook(useCanManageComputer, {
-    wrapper: ({ children }: PropsWithChildren) => (
-      <QueryClientProvider client={query}>{children}</QueryClientProvider>
-    ),
+    wrapper: createQueryWrapper(query),
   });
   await waitFor(() => expect(result.current).toBe(true));
 });
@@ -82,7 +80,7 @@ it.each([
   useAppStore.getState().selectComputer(scope, selectedId);
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const { result } = renderHook(useCanManageComputer, {
-    wrapper: ({ children }: PropsWithChildren) => <QueryClientProvider client={query}>{children}</QueryClientProvider>,
+    wrapper: createQueryWrapper(query),
   });
   await waitFor(() => expect(query.getQueryState(["talos", scope, "local-computer"])?.status).toBe("success"));
   await waitFor(() => expect(query.getQueryState(["talos", scope, "computer", selectedId])?.status).toBe("error"));
@@ -101,7 +99,7 @@ it.each([
   useAppStore.getState().selectComputer(scope, selectedId);
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const { result } = renderHook(useCanManageComputer, {
-    wrapper: ({ children }: PropsWithChildren) => <QueryClientProvider client={query}>{children}</QueryClientProvider>,
+    wrapper: createQueryWrapper(query),
   });
   await waitFor(() => expect(query.getQueryState(["talos", scope, "computer", selectedId])?.status).toBe("error"));
   expect(query.getQueryState(["talos", scope, "local-computer"])?.status).toBe("pending");
@@ -117,7 +115,7 @@ it("does not grant remote configuration from cached ownership when the directory
   computers.read.mockResolvedValue({ nodeId: "remote-worker", ownerUserId: "alice" });
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const { result } = renderHook(useCanManageComputer, {
-    wrapper: ({ children }: PropsWithChildren) => <QueryClientProvider client={query}>{children}</QueryClientProvider>,
+    wrapper: createQueryWrapper(query),
   });
   await waitFor(() => expect(result.current).toBe(true));
   computers.read.mockRejectedValue(new TypeError("Directory unavailable"));
@@ -134,7 +132,7 @@ it("keeps an offline identity display row without granting configuration when De
   useAppStore.getState().selectComputer(scope, "embedded");
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const { result } = renderHook(() => ({ computers: useComputers(), canManage: useCanManageComputer() }), {
-    wrapper: ({ children }: PropsWithChildren) => <QueryClientProvider client={query}>{children}</QueryClientProvider>,
+    wrapper: createQueryWrapper(query),
   });
   await waitFor(() => expect(result.current.computers.identity.isError).toBe(true));
   await waitFor(() => expect(result.current.computers.list.isError).toBe(true));
@@ -160,9 +158,7 @@ it("does not grant access to the center private Computer", async () => {
     defaultOptions: { queries: { retry: false } },
   });
   const { result } = renderHook(useCanManageComputer, {
-    wrapper: ({ children }: PropsWithChildren) => (
-      <QueryClientProvider client={query}>{children}</QueryClientProvider>
-    ),
+    wrapper: createQueryWrapper(query),
   });
   await waitFor(() => expect(result.current).toBe(false));
 });
@@ -175,7 +171,7 @@ it("retains local identity and configuration across a failed identity poll, then
   const scope = connectionScope(useAppStore.getState().connection);
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const { result } = renderHook(() => ({ computers: useComputers(), canManage: useCanManageComputer() }), {
-    wrapper: ({ children }: PropsWithChildren) => <QueryClientProvider client={query}>{children}</QueryClientProvider>,
+    wrapper: createQueryWrapper(query),
   });
   await waitFor(() => expect(result.current.canManage).toBe(true));
   desktop.identity.mockRejectedValue(new TypeError("IPC interrupted"));

@@ -13,16 +13,12 @@ async fn test_model_picker_enters_reasoning_step_and_esc_returns_to_model_step()
     app.reasoning_effort_override = Some(ReasoningEffort::High);
 
     app.toggle_model_picker();
-    app.handle_input(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press(&mut app, KeyCode::Enter).await;
 
     let mut picker = app.model_picker.clone().expect("model picker should open");
     assert!(!picker.back());
 
-    app.handle_input(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press(&mut app, KeyCode::Esc).await;
 
     let mut picker = app
         .model_picker
@@ -43,15 +39,9 @@ async fn test_model_picker_confirm_writes_command_result_block() {
     app.reasoning_effort_override = Some(ReasoningEffort::Medium);
 
     app.toggle_model_picker();
-    app.handle_input(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-        .await
-        .unwrap();
-    app.handle_input(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE))
-        .await
-        .unwrap();
-    app.handle_input(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press(&mut app, KeyCode::Enter).await;
+    press(&mut app, KeyCode::Down).await;
+    press(&mut app, KeyCode::Enter).await;
 
     let transcript = interactive_transcript_text(&app);
     assert!(app.model_picker.is_none());
@@ -59,17 +49,11 @@ async fn test_model_picker_confirm_writes_command_result_block() {
     assert!(transcript.contains("Model changed to gpt-5.5 high"));
 
     app.toggle_model_picker();
-    app.handle_input(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press(&mut app, KeyCode::Enter).await;
     for _ in 0..2 {
-        app.handle_input(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE))
-            .await
-            .unwrap();
+        press(&mut app, KeyCode::Up).await;
     }
-    app.handle_input(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press(&mut app, KeyCode::Enter).await;
 
     assert_eq!(app.reasoning_effort_override, Some(ReasoningEffort::Light));
     assert_eq!(
@@ -77,15 +61,9 @@ async fn test_model_picker_confirm_writes_command_result_block() {
         Some(ReasoningEffort::Light)
     );
     app.toggle_model_picker();
-    app.handle_input(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-        .await
-        .unwrap();
-    app.handle_input(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE))
-        .await
-        .unwrap();
-    app.handle_input(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))
-        .await
-        .unwrap();
+    press(&mut app, KeyCode::Enter).await;
+    press(&mut app, KeyCode::Up).await;
+    press(&mut app, KeyCode::Enter).await;
     assert_eq!(
         app.current_model_selection().unwrap().reasoning_effort,
         None

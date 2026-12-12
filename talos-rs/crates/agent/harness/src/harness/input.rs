@@ -17,7 +17,11 @@ where
     /// Reserve one typed User message and return its durable-delivery permit.
     pub async fn submit_input(&self, params: AgentInputParams) -> AgentResult<AgentAdmission> {
         self.validate_agent_id(&params.agent_id)?;
-        self.validate_running_input_capabilities(&params.input)?;
+        self.require_capability(
+            self.inner.provider.supports_dynamic_input().await,
+            "dynamicInput",
+        )?;
+        self.validate_content_capabilities(&params.input)?;
         if params.input.turn_id != params.identity.turn_id {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
@@ -87,11 +91,6 @@ where
             Ok(())
         });
         Ok(AgentAdmission { events, permit })
-    }
-
-    fn validate_running_input_capabilities(&self, input: &AgentMessage) -> AgentResult<()> {
-        self.require_capability(self.inner.capabilities.dynamic_input, "dynamicInput")?;
-        self.validate_content_capabilities(input)
     }
 
     pub(super) fn validate_content_capabilities(&self, input: &AgentMessage) -> AgentResult<()> {

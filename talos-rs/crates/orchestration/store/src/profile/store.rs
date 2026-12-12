@@ -59,6 +59,12 @@ impl DatabaseProfileStore {
             storage: storage.clone(),
         }
     }
+
+    /// Creates an isolated migrated SQLite `:memory:` Profile repository for tests.
+    pub async fn in_memory() -> TalosResult<Self> {
+        let storage = crate::sqlite_helpers::in_memory_sqlite().await?;
+        Ok(Self::new(&storage))
+    }
 }
 
 #[async_trait]

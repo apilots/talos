@@ -13,7 +13,7 @@ use talos_store::session::{
     CommandLease, CommandReservation, IdempotencyReservation, IdempotentCommand, SessionRecord,
 };
 use talos_types::{
-    ModelRef, ModelUsageKind, SessionInfo, StartTurnRequest, StartTurnResponse, TalosConfig,
+    ModelUsageKind, SessionInfo, StartTurnRequest, StartTurnResponse, TalosConfig,
     TurnCommandStatus, UserActionResponse, UserActionState,
 };
 use tokio::sync::oneshot;
@@ -519,7 +519,6 @@ impl TurnService {
             || chrono::Utc::now().timestamp(),
             |command| command.created_at / 1_000,
         );
-        let profile_context = self.profile_turn_context(&session, request_id.clone());
 
         let mut placement_completed = false;
         let prepare = async {
@@ -610,8 +609,8 @@ impl TurnService {
             automation.emit(&session_id);
         }
         self.spawn_turn_completion(
-            AgentTurnRef::new(&session_id, &turn_id),
-            profile_context,
+            identity,
+            &session.execution_node_id,
             auto_dispatch_ready,
             completion,
             ownership,
@@ -707,7 +706,7 @@ impl TurnService {
                         .to_string(),
                 )
             })?;
-        match terminal.payload {
+        match terminal.event.payload {
             talos_agent_api::AgentEventPayload::TurnCompleted(_) => Err(TalosError::new(
                 talos_error::ErrorCode::RetrySourceCompleted,
                 "The original turn has already completed; refresh session history instead."
@@ -806,18 +805,6 @@ impl TurnService {
         {
             error!(error = %error, "failed to release uncommitted idempotency lease");
         }
-    }
-
-    fn complete_resumed_turn(
-        &self,
-        session: SessionRecord,
-        identity: AgentTurnRef,
-        completion: oneshot::Receiver<TalosResult<AgentRunSettlement>>,
-        ownership: Option<talos_run_control::SessionLease>,
-    ) {
-        let request_id = format!("req_{}", Uuid::new_v4().simple());
-        let profile_context = self.profile_turn_context(&session, request_id);
-        self.spawn_turn_completion(identity, profile_context, None, completion, ownership);
     }
 }
 

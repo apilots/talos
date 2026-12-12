@@ -1,18 +1,18 @@
-use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
+use crate::test_support::{last_projected_event, ProjectTestWorkerEvents, TestWorkerEvents};
 use std::sync::Arc;
 
 use talos_agent_api::{
     AgentAssistantText, AgentAssistantTextPhase, AgentEvent, AgentEventPayload, AgentMessage,
     AgentMessageBlock, AgentMessageBlockContent, AgentMessageBlockDelta,
     AgentMessageBlockDeltaContent, AgentMessageBlockStarted, AgentMessageBlockStatus,
-    AgentMessageRole, AgentMessageStarted, AgentMessageStatus, AgentStopReason, AgentTurnCompleted,
-    AgentTurnRef, TimelineEventPayload,
+    AgentMessageRole, AgentMessageStarted, AgentMessageStatus, AgentTurnRef, TimelineEventPayload,
 };
-use talos_storage::SqliteStorage;
 use talos_store::session::{AgentActiveTurnRecord, DatabaseSessionStore};
 
 use super::*;
-use crate::test_support::{commit_test_running_turn, run_test_migrations};
+use crate::test_support::{
+    admit_empty_user_turn, commit_test_running_turn, complete_test_turn, timeline_fixture,
+};
 use crate::{TimelineSubscribeCommand, TimelineSubscriptionMessage};
 
 struct Fixture {
@@ -24,34 +24,21 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
-        let storage = Arc::new(
-            SqliteStorage::new_with_max_connections(":memory:", 1)
-                .await
-                .unwrap(),
-        );
-        run_test_migrations(storage.pool()).await;
-        let store = Arc::new(DatabaseSessionStore::new(storage).await.unwrap());
+        let (store, service) = timeline_fixture().await;
         let identity = AgentTurnRef::new("session-1", "turn-1");
-        let admitted = commit_test_running_turn(
-            store.as_ref(),
-            identity,
-            AgentMessage {
-                message_id: "input".into(),
-                turn_id: "turn-1".into(),
-                role: AgentMessageRole::User,
-                status: AgentMessageStatus::Completed,
-                blocks: vec![],
-                created_at: 10,
-                completed_at: Some(10),
-            },
-        )
-        .await;
+        let admitted = admit_empty_user_turn(&store, &identity, "input").await;
         Self {
-            service: TimelineEventService::new(store.clone()),
+            service,
             store,
-            sequence: admitted.events.last().unwrap().sequence,
+            sequence: admitted.events.last().unwrap().event.sequence,
             active: admitted.active_turn.unwrap(),
         }
+    }
+
+    async fn finish(&self) -> talos_store::session::AgentEventRecord {
+        last_projected_event(
+            complete_test_turn(&self.store, &self.active.identity, self.sequence + 1, 12).await,
+        )
     }
 
     async fn bind_metadata_goal(&self) {
@@ -261,25 +248,7 @@ async fn completion_after_running_turn_capture_is_delivered_after_its_offset() {
         .await
         .unwrap()
         .unwrap();
-    let terminal = f
-        .store
-        .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
-            identity: f.active.identity,
-            sequence: f.sequence + 1,
-            occurred_at: 12,
-            payload: AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                stop_reason: AgentStopReason::EndTurn,
-            }),
-        }]))
-        .await
-        .map(|commit| {
-            commit
-                .events
-                .into_iter()
-                .last()
-                .expect("terminal Worker projection")
-        })
-        .unwrap();
+    let terminal = f.finish().await;
     let snapshot = f.service.read_turn_snapshot(captured, 0).await.unwrap();
     assert_eq!(snapshot.last_sequence, f.sequence);
     let idle = f.service.read_active_turn("session-1").await.unwrap();
@@ -306,25 +275,7 @@ async fn completion_after_running_turn_capture_is_delivered_after_its_offset() {
 #[tokio::test]
 async fn parallel_history_boundary_covers_the_preceding_completed_turn() {
     let f = Fixture::new().await;
-    let terminal = f
-        .store
-        .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
-            identity: f.active.identity.clone(),
-            sequence: f.sequence + 1,
-            occurred_at: 12,
-            payload: AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                stop_reason: AgentStopReason::EndTurn,
-            }),
-        }]))
-        .await
-        .map(|commit| {
-            commit
-                .events
-                .into_iter()
-                .last()
-                .expect("terminal Worker projection")
-        })
-        .unwrap();
+    let terminal = f.finish().await;
     let next = commit_test_running_turn(
         f.store.as_ref(),
         AgentTurnRef::new("session-1", "turn-2"),
@@ -457,25 +408,8 @@ async fn completed_history_keeps_the_exact_input_binding_after_later_user_steer(
         .await
         .unwrap();
     f.active = admitted.active_turn.unwrap();
-    f.sequence = admitted.events.last().unwrap().sequence;
-    f.store
-        .project_test_events(TestWorkerEvents::new(vec![AgentEvent {
-            identity: f.active.identity.clone(),
-            sequence: f.sequence + 1,
-            occurred_at: 12,
-            payload: AgentEventPayload::TurnCompleted(AgentTurnCompleted {
-                stop_reason: AgentStopReason::EndTurn,
-            }),
-        }]))
-        .await
-        .map(|commit| {
-            commit
-                .events
-                .into_iter()
-                .last()
-                .expect("terminal Worker projection")
-        })
-        .unwrap();
+    f.sequence = admitted.events.last().unwrap().event.sequence;
+    f.finish().await;
     let history = crate::SessionHistoryService::new(Arc::new(f.service))
         .read("session-1", None, None)
         .await

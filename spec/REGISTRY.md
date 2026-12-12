@@ -8,6 +8,8 @@ Run `python3 scripts/check_spec_registry.py --next feat` to display the next fea
 
 | ID | Directory | Status |
 | --- | --- | --- |
+| refactor-051 | [Architecture upgrade](refactor-051-architecture-upgrade/design.md) | draft |
+| refactor-050 | [代码库去冗余与样板收敛](refactor-050-codebase-simplification/design.md) | draft |
 | refactor-049 | [Worker business modules](refactor-049-worker-business-modules/design.md) | implemented |
 | feat-064 | [Personal Agents management](feat-064-personal-agents/design.md) | active |
 | feat-065 | [Third-party Agent Providers through ACP](feat-065-acp-harness/design.md) | draft |

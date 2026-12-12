@@ -40,4 +40,3 @@ pub fn decode_rpc_status(status: tonic::Status) -> talos_error::TalosError {
 mod environment;
 pub use environment::AgentEnvironmentClient;
 mod desktop;
-pub use desktop::DesktopReservation;

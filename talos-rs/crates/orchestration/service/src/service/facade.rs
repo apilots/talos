@@ -394,7 +394,7 @@ impl TalosService {
             .await
     }
 
-    pub async fn session_subagents(
+    pub async fn get_session_subagents(
         &self,
         actor: &Actor,
         request: talos_types::SessionSubagentsRequest,
@@ -629,8 +629,16 @@ impl TalosService {
                 format!("session '{}' project binding is immutable", session.id),
             ));
         }
+        SessionService::validate_permission_override(
+            session.conf.model_selection.as_ref(),
+            request.user_permission_mode,
+        )?;
         let mut patch = SessionPatch::default();
-        if let Some(selection) = request.model_selection.as_ref() {
+        if let Some(selection) = request
+            .model_selection
+            .as_ref()
+            .filter(|selection| Some(*selection) != session.conf.model_selection.as_ref())
+        {
             patch.conf = Some(SessionConfigOverridePolicy::single_model_selection_conf(
                 selection,
             ));

@@ -50,7 +50,7 @@ History、Memory、Subagent 对象要逐字段投影；无法无损投影时先�
   handles through the original lifecycle. A control-plane restart waits for
   registration and a new execution stream.
 
-本清单对应的协议定义在 [resources.proto](../../../talos-rs/crates/orchestration/agent-pb/proto/resources.proto)。
+本清单对应的协议定义在 [resources.proto](../../../talos-rs/crates/common/agent-pb/proto/resources.proto)。
 生产组合和验收证据见[节点接口](node-api.md)及[阶段 9](../plans/09-review-ablation.md)。
 
 控制面资源 adapter 位于 [agent_node_resources_rpc.rs](../../../talos-rs/crates/app/talos-base/src/agent_node_resources_rpc.rs)；注册/管理与 listener 组合位于 [agent_node_rpc.rs](../../../talos-rs/crates/app/talos-base/src/agent_node_rpc.rs)。

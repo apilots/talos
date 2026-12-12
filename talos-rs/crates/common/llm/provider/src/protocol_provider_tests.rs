@@ -1,14 +1,12 @@
 use super::*;
+use crate::test_support::{read_http_request, request_parts};
 use crate::ModelBlockDelta;
 use crate::{
     apply_thinking_selection, ChatMessage, FunctionCall, ModelBlockStreamEvent, ReasoningBlock,
     ReasoningContinuation, ReasoningEncryptedBlock, ReasoningTextBlock,
 };
 use serde_json::json;
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
-};
+use tokio::{io::AsyncWriteExt, net::TcpListener};
 
 fn provider(protocol: LlmProtocol, replay: ReasoningReplay) -> ProtocolProvider {
     let config: ProviderConfig = serde_json::from_value(json!({
@@ -222,35 +220,8 @@ async fn capture(
         let mut requests = Vec::new();
         for (content_type, body) in replies {
             let (mut socket, _) = listener.accept().await.unwrap();
-            let mut bytes = Vec::new();
-            let start = loop {
-                let mut chunk = [0; 4096];
-                let n = socket.read(&mut chunk).await.unwrap();
-                assert_ne!(n, 0);
-                bytes.extend_from_slice(&chunk[..n]);
-                if let Some(n) = bytes.windows(4).position(|part| part == b"\r\n\r\n") {
-                    break n + 4;
-                }
-            };
-            let headers = String::from_utf8(bytes[..start].to_vec()).unwrap();
-            let length: usize = headers
-                .lines()
-                .find_map(|line| {
-                    line.to_ascii_lowercase()
-                        .strip_prefix("content-length:")
-                        .map(|v| v.trim().parse().unwrap())
-                })
-                .unwrap();
-            while bytes.len() < start + length {
-                let mut chunk = [0; 4096];
-                let n = socket.read(&mut chunk).await.unwrap();
-                assert_ne!(n, 0);
-                bytes.extend_from_slice(&chunk[..n]);
-            }
-            requests.push((
-                headers,
-                serde_json::from_slice(&bytes[start..start + length]).unwrap(),
-            ));
+            let bytes = read_http_request(&mut socket).await;
+            requests.push(request_parts(&bytes));
             let response=format!("HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",body.len());
             socket.write_all(response.as_bytes()).await.unwrap();
         }

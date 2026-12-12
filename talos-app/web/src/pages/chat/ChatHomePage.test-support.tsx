@@ -1,16 +1,13 @@
-import { cleanup, render as renderView } from "@testing-library/react";
+import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createJSONStorage } from "zustand/middleware";
-import type { ComponentProps, ReactElement } from "react";
+import { installMemoryPersistence } from "@/shared/store/app-store.test-support";
+import type { ComponentProps } from "react";
 import { useAppStore } from "@/shared/store/app-store";
 import { createDefaultProjects } from "@/shared/types/domain";
 import { setTalosClientFactory, resetTalosClientFactory, type TalosWebClient } from "@/shared/api/client";
 
-export function render(ui: ReactElement) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return renderView(ui, { wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
-}
+
+export { renderWithQueryClient as render } from "@/shared/test/query-wrapper";
 
 let testProjects = createDefaultProjects();
 const composer = vi.hoisted(() => ({ real: false, nextSession: 0, catalog: vi.fn<(nodeId?: string, agentId?: string) => import("@talos/sdk-browser").ModelListResponse | undefined>() }));
@@ -88,18 +85,7 @@ beforeEach(() => {
   composer.real = false; composer.nextSession = 0;
   setTalosClientFactory(() => ({ turns: { start: startTurn }, fs: { gitCheckout: vi.fn().mockResolvedValue({ checkout: null }) }, automation: { commandCatalog: vi.fn().mockResolvedValue({ data: [] }) } }) as unknown as TalosWebClient);
 
-  const storage = new Map<string, string>();
-  useAppStore.persist.setOptions({
-    storage: createJSONStorage(() => ({
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        storage.set(key, value);
-      },
-      removeItem: (key: string) => {
-        storage.delete(key);
-      },
-    })),
-  });
+  installMemoryPersistence();
 
   const [unboundProject] = createDefaultProjects();
   testProjects = [

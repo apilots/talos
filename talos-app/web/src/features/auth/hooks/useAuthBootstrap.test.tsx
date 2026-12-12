@@ -2,7 +2,7 @@
 
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createJSONStorage } from "zustand/middleware";
+import { installMemoryPersistence } from "@/shared/store/app-store.test-support";
 
 import { useAppStore } from "@/shared/store/app-store";
 import { useAuthBootstrap } from "./useAuthBootstrap";
@@ -34,18 +34,7 @@ describe("useAuthBootstrap", () => {
     getCurrentUserWithTokenMock.mockReset();
     readDesktopCloudSessionMock.mockReset();
     clearDesktopCloudSessionMock.mockReset().mockResolvedValue(undefined);
-    const storage = new Map<string, string>();
-    useAppStore.persist.setOptions({
-      storage: createJSONStorage(() => ({
-        getItem: (key: string) => storage.get(key) ?? null,
-        setItem: (key: string, value: string) => {
-          storage.set(key, value);
-        },
-        removeItem: (key: string) => {
-          storage.delete(key);
-        },
-      })),
-    });
+    installMemoryPersistence();
     useAppStore.setState((state) => ({
       ...state,
       connection: {

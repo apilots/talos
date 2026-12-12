@@ -1,29 +1,25 @@
 //! Typed projection of Worker-owned Dream execution and product consumption positions.
 
-use crate::{dream::*, error_pb, execution_events_pb, harness_pb};
+use crate::generated_pb_codecs::{
+    decode_dream_memory_cursor as decode_cursor,
+    encode_dream_memory_cursor_infallible as encode_cursor,
+};
+
+use crate::{dream::*, harness_pb};
 use agent_pb as pb;
 use talos_error::{ErrorCode, TalosError, TalosResult};
 
-fn invalid() -> TalosError {
+pub(crate) fn invalid() -> TalosError {
     TalosError::new(
         ErrorCode::InvalidRequest,
         "Dream Memory execution data is invalid.",
     )
 }
-fn encode_cursor(value: DreamMemoryCursor) -> pb::DreamMemoryCursor {
-    pb::DreamMemoryCursor {
-        generation: value.generation,
-        offset: value.offset,
-    }
-}
-fn decode_cursor(value: pb::DreamMemoryCursor) -> TalosResult<DreamMemoryCursor> {
+pub(crate) fn validate_cursor(value: &DreamMemoryCursor) -> TalosResult<()> {
     if value.offset < 0 {
         return Err(invalid());
     }
-    Ok(DreamMemoryCursor {
-        generation: value.generation,
-        offset: value.offset,
-    })
+    Ok(())
 }
 pub fn encode_params(value: DreamMemoryParams) -> pb::DreamMemoryParams {
     pb::DreamMemoryParams {
@@ -41,43 +37,10 @@ pub fn decode_params(
         after_cursor: value.after_cursor.map(decode_cursor).transpose()?,
     })
 }
-pub fn encode_result(value: DreamMemoryResult) -> pb::DreamMemoryResult {
-    pb::DreamMemoryResult {
-        formation: value.formation.map(|formation| pb::DreamMemoryFormation {
-            covers_until_seq: formation.covers_until_seq,
-            model_usage: Some(execution_events_pb::encode_memory_usage(
-                formation.model_usage,
-            )),
-            failure: formation
-                .failure
-                .map(|error| error_pb::encode_failure(&TalosError::from(error))),
-        }),
-        next_cursor: Some(encode_cursor(value.next_cursor)),
-        processed_until_seq: value.processed_until_seq,
-    }
-}
-pub fn decode_result(value: pb::DreamMemoryResult) -> TalosResult<DreamMemoryResult> {
-    Ok(DreamMemoryResult {
-        formation: value
-            .formation
-            .map(|formation| -> TalosResult<DreamMemoryFormation> {
-                Ok(DreamMemoryFormation {
-                    covers_until_seq: formation.covers_until_seq,
-                    model_usage: execution_events_pb::decode_memory_usage(
-                        formation.model_usage.ok_or_else(invalid)?,
-                    )?,
-                    failure: formation
-                        .failure
-                        .map(error_pb::decode_failure)
-                        .transpose()?
-                        .map(|error| error.to_api_error()),
-                })
-            })
-            .transpose()?,
-        next_cursor: decode_cursor(value.next_cursor.ok_or_else(invalid)?)?,
-        processed_until_seq: value.processed_until_seq,
-    })
-}
+pub use crate::generated_pb_codecs::{
+    decode_dream_memory_result as decode_result,
+    encode_dream_memory_result_infallible as encode_result,
+};
 
 #[cfg(test)]
 #[path = "dream_pb_tests.rs"]

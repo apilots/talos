@@ -35,17 +35,7 @@ async fn account_maintenance_reuses_auth_context_and_records_owned_lifetime() {
         tls_certificate_file: home.path().join("unused.crt"),
         tls_private_key_file: home.path().join("unused.key"),
     });
-    let mut persisted = serde_json::to_value(&config).unwrap();
-    persisted["logging"].as_object_mut().unwrap().remove("file");
-    persisted["storage"]
-        .as_object_mut()
-        .unwrap()
-        .remove("connection_string");
-    std::fs::write(
-        config.source_path(),
-        serde_json::to_vec(&persisted).unwrap(),
-    )
-    .unwrap();
+    crate::tests::persist_fixture_config(&config);
     let app = Router::new().route("/v1/auth/introspect", post(
         |State(fixture): State<CloudFixture>, Json(request): Json<Value>| async move {
             fixture.requests.send(request["token"].as_str().unwrap().into()).unwrap();
@@ -472,29 +462,12 @@ fn snapshot_config(home: &Path) -> Config {
     config.cloud.agent_base_url = "https://127.0.0.1:9".into();
     config.agent.kernel.tools.enable_mcp_tools = false;
     config.llm.anthropic.models = vec![talos_config::ProviderModelConfig {
-        reasoning_replay: Default::default(),
-        reasoning_efforts: None,
-        request_parameters: Default::default(),
-        id: config.llm.model.clone(),
         name: config.llm.model.clone(),
         context_window: 32768,
-        reasoning: false,
-        reasoning_effort: Default::default(),
-        speed: Default::default(),
         input: vec![],
-        cost: Default::default(),
+        ..talos_config::ProviderModelConfig::new(config.llm.model.clone())
     }];
-    let mut persisted = serde_json::to_value(&config).unwrap();
-    persisted["logging"].as_object_mut().unwrap().remove("file");
-    persisted["storage"]
-        .as_object_mut()
-        .unwrap()
-        .remove("connection_string");
-    std::fs::write(
-        config.source_path(),
-        serde_json::to_vec(&persisted).unwrap(),
-    )
-    .unwrap();
+    crate::tests::persist_fixture_config(&config);
     config
 }
 

@@ -63,3 +63,20 @@ fn bind_full_access_permit(
     };
     context.bind_sandbox_permit(permit);
 }
+
+pub(crate) fn function_output(
+    payload: crate::ToolOutputPayload,
+) -> (
+    Option<serde_json::Value>,
+    Vec<talos_types::TalosContentItem>,
+) {
+    let crate::ToolOutputPayload::Function {
+        structured_content,
+        content_items,
+        ..
+    } = payload
+    else {
+        panic!("expected Function tool payload");
+    };
+    (structured_content, content_items)
+}

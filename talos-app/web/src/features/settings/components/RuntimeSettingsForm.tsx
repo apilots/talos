@@ -8,7 +8,7 @@ import type {
   WorkerRuntimeProfile,
   WorkerRuntimeSettingsResponse,
 } from "@talos/sdk-browser";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
@@ -19,6 +19,15 @@ import { RuntimeDeploymentSettings } from "./RuntimeDeploymentSettings";
 
 const selectClass =
   "form-control-focus w-full rounded-[var(--radius-control)] border border-border bg-card px-4 py-3 text-sm text-ink";
+
+function LabeledField({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="block space-y-2 text-sm text-muted">
+      <span>{label}</span>
+      {children}
+    </label>
+  );
+}
 
 type Feedback =
   | { type: "validated" | "saved" }
@@ -93,14 +102,12 @@ export function RuntimeSettingsForm({
       void submit("save");
     }}>
       <fieldset className="space-y-4" disabled={busy !== null}>
-        <label className="block space-y-2 text-sm text-muted">
-          <span>{t("workerImage")}</span>
+        <LabeledField label={t("workerImage")}>
           <Input className="font-mono" value={worker.image} onChange={(event) => editWorker({ image: event.target.value })} />
-        </label>
-        <label className="block space-y-2 text-sm text-muted">
-          <span>{t("controlPlane")}</span>
+        </LabeledField>
+        <LabeledField label={t("controlPlane")}>
           <Input value={worker.controlPlaneEndpoint} onChange={(event) => editWorker({ controlPlaneEndpoint: event.target.value })} />
-        </label>
+        </LabeledField>
         <div className="space-y-2 text-sm text-muted">
           <label htmlFor="runtime-worker-ca">{t("trustedCa")}</label>
           <Input aria-describedby="runtime-worker-ca-help" className="font-mono" id="runtime-worker-ca" placeholder={t("systemTrust")} value={worker.trustedCaFile ?? ""} onChange={(event) => editWorker({ trustedCaFile: event.target.value })} />
@@ -109,34 +116,29 @@ export function RuntimeSettingsForm({
         {backend === "kubernetes" ? (
           <>
             <div className="grid gap-4 sm:grid-cols-2">
-              <label className="block space-y-2 text-sm text-muted">
-                <span>{t("namespace")}</span>
+              <LabeledField label={t("namespace")}>
                 <Input value={namespace} onChange={(event) => setNamespace(event.target.value)} />
-              </label>
-              <label className="block space-y-2 text-sm text-muted">
-                <span>{t("storageClass")}</span>
+              </LabeledField>
+              <LabeledField label={t("storageClass")}>
                 <Input value={storageClass} onChange={(event) => setStorageClass(event.target.value)} />
-              </label>
+              </LabeledField>
             </div>
-            <label className="block space-y-2 text-sm text-muted">
-              <span>{t("authentication")}</span>
+            <LabeledField label={t("authentication")}>
               <select className={selectClass} value={source} onChange={(event) => setSource(event.target.value as WorkerKubeconfigSource)}>
                 <option value="inCluster">{t("source.inCluster")}</option>
                 <option value="mounted" disabled={!kubernetes.mountedKubeconfigPath}>{t("source.mounted")}</option>
                 <option value="pasted">{t("source.pasted")}</option>
               </select>
-            </label>
+            </LabeledField>
             {source === "mounted" ? (
-              <label className="block space-y-2 text-sm text-muted">
-                <span>{t("mountedPath")}</span>
+              <LabeledField label={t("mountedPath")}>
                 <Input className="font-mono" readOnly value={kubernetes.mountedKubeconfigPath ?? ""} />
-              </label>
+              </LabeledField>
             ) : null}
             {source !== "inCluster" ? (
-              <label className="block space-y-2 text-sm text-muted">
-                <span>{t("context")}</span>
+              <LabeledField label={t("context")}>
                 <Input placeholder={t("currentContext")} value={context} onChange={(event) => setContext(event.target.value)} />
-              </label>
+              </LabeledField>
             ) : null}
             {source === "pasted" ? (
               <div className="space-y-2 text-sm text-muted">

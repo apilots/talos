@@ -1,8 +1,8 @@
-use super::{environment_pb::invalid, environment_plugins_pb as plugins, *};
+use super::{environment_pb::invalid, generated_pb_codecs as gen, *};
 use agent_pb as pb;
 use talos_error::TalosResult;
 
-pub fn encode_callback_target(value: McpOAuthCallbackTarget) -> pb::McpOAuthCallbackTarget {
+fn encode_callback_target(value: McpOAuthCallbackTarget) -> pb::McpOAuthCallbackTarget {
     use pb::mcp_o_auth_callback_target::Target;
     pb::McpOAuthCallbackTarget {
         target: Some(match value {
@@ -11,7 +11,7 @@ pub fn encode_callback_target(value: McpOAuthCallbackTarget) -> pb::McpOAuthCall
         }),
     }
 }
-pub fn decode_callback_target(
+fn decode_callback_target(
     value: Option<pb::McpOAuthCallbackTarget>,
 ) -> TalosResult<McpOAuthCallbackTarget> {
     use pb::mcp_o_auth_callback_target::Target;
@@ -28,7 +28,7 @@ pub fn encode_complete_mcp_authentication_params(
 ) -> TalosResult<pb::McpAuthenticationCallbackParams> {
     use pb::mcp_authentication_callback_params::Outcome;
     Ok(pb::McpAuthenticationCallbackParams {
-        server: Some(plugins::encode_mcp_definition_ref(value.server)?),
+        server: Some(gen::encode_mcp_definition_ref(value.server)?),
         attempt_id: value.attempt_id,
         state: value.state,
         issuer: value.issuer,
@@ -60,20 +60,28 @@ pub fn decode_complete_mcp_authentication_params(
         _ => return Err(invalid()),
     };
     Ok(McpAuthenticationCallbackParams {
-        server: plugins::decode_mcp_definition_ref(value.server.ok_or_else(invalid)?)?,
+        server: gen::decode_mcp_definition_ref(value.server.ok_or_else(invalid)?)?,
         attempt_id: value.attempt_id,
         state: value.state,
         issuer: value.issuer,
         outcome,
     })
 }
-pub fn encode_complete_mcp_authentication_result(
-    value: talos_types::McpAuthenticationResponse,
-) -> TalosResult<pb::McpAuthenticationResult> {
-    plugins::encode_mcp_authentication_response(value)
+pub fn encode_start_mcp_authentication_params(
+    value: McpAuthenticationStartParams,
+) -> TalosResult<pb::McpAuthenticationStartCommand> {
+    Ok(pb::McpAuthenticationStartCommand {
+        request: Some(gen::encode_mcp_authentication_start_request(value.request)?),
+        callback_target: Some(encode_callback_target(value.callback_target)),
+    })
 }
-pub fn decode_complete_mcp_authentication_result(
-    value: pb::McpAuthenticationResult,
-) -> TalosResult<talos_types::McpAuthenticationResponse> {
-    plugins::decode_mcp_authentication_response(value)
+
+pub fn decode_start_mcp_authentication_params(
+    value: Option<pb::McpAuthenticationStartCommand>,
+) -> TalosResult<McpAuthenticationStartParams> {
+    let value = value.ok_or_else(invalid)?;
+    Ok(McpAuthenticationStartParams {
+        request: gen::decode_mcp_authentication_start_request(value.request.ok_or_else(invalid)?)?,
+        callback_target: decode_callback_target(value.callback_target)?,
+    })
 }

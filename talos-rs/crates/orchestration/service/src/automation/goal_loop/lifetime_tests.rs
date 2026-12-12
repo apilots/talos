@@ -1,7 +1,7 @@
 //! Goal natural duration and indefinite Loop lifecycle use the original state owner.
 use super::*;
 use crate::automation::goal_loop::AutomationCaller;
-use crate::test_support::{ProjectTestWorkerEvents, TestWorkerEvents};
+use crate::test_support::{last_projected_event, ProjectTestWorkerEvents, TestWorkerEvents};
 
 async fn model_request(
     service: &TalosService,
@@ -348,11 +348,11 @@ async fn unrelated_user_failure_preserves_the_active_goal() {
         crate::test_support::test_user_input("Answer an unrelated question"),
     )
     .await;
-    let event = CanonicalAgentEvent {
+    let event = crate::test_support::canonical_event(
         identity,
-        sequence: commit.events.last().unwrap().sequence + 1,
-        occurred_at: chrono::Utc::now().timestamp(),
-        payload: CanonicalAgentEventPayload::TurnFailed(talos_agent_api::AgentTurnFailed {
+        commit.events.last().unwrap().event.sequence + 1,
+        chrono::Utc::now().timestamp(),
+        CanonicalAgentEventPayload::TurnFailed(talos_agent_api::AgentTurnFailed {
             error: talos_error::TalosError::new(
                 talos_error::ErrorCode::InternalError,
                 "The ordinary User task failed.",
@@ -360,17 +360,11 @@ async fn unrelated_user_failure_preserves_the_active_goal() {
             .to_api_error(),
             retryable: false,
         }),
-    };
+    );
     store
         .project_test_events(TestWorkerEvents::new(vec![event.clone()]))
         .await
-        .map(|commit| {
-            commit
-                .events
-                .into_iter()
-                .last()
-                .expect("terminal Worker projection")
-        })
+        .map(last_projected_event)
         .unwrap();
     let session = store.get_session_record("alice").await.unwrap().unwrap();
     service

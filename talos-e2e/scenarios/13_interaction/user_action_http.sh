@@ -8,11 +8,7 @@ source "${SCRIPT_DIR}/../../scripts/common.sh"
 require_command curl
 require_command python3
 
-if ! has_real_llm_key; then
-  echo "CASE user_action_real_llm_precheck FAIL missing provider key in .env"
-  exit 1
-fi
-echo "CASE user_action_real_llm_precheck PASS key_detected=true"
+require_e2e_llm_key "user_action_real_llm_precheck"
 
 build_binaries
 start_server
@@ -41,34 +37,7 @@ submit_user_action_json() {
     -d "${payload}")"
 }
 
-models_json="$(curl -sS "${GATEWAY_URL}/v1/models")"
-primary_model="$(select_e2e_model_from_json "${models_json}")"
-primary_provider="$(select_e2e_model_provider_from_json "${models_json}" "${primary_model}")"
-if [[ -z "${primary_model}" || -z "${primary_provider}" ]]; then
-  echo "CASE user_action_select_model FAIL models=${models_json}"
-  exit 1
-fi
-export PRIMARY_MODEL="${primary_model}"
-export PRIMARY_PROVIDER="${primary_provider}"
-echo "CASE user_action_select_model PASS model=${primary_model}"
-
-build_session_start_defaults() {
-  python3 - <<'PY'
-import json
-import os
-
-print(json.dumps({
-    "modelSelection": {
-        "modelRef": {
-            "provider": os.environ["PRIMARY_PROVIDER"],
-            "id": os.environ["PRIMARY_MODEL"],
-        },
-        "reasoningEffort": None,
-    },
-    "currentDirectory": os.environ["APPROVAL_WORKSPACE"],
-}))
-PY
-}
+select_e2e_primary_model "user_action"
 
 build_question_payload() {
   local marker="$1"
@@ -196,7 +165,7 @@ PY
 }
 
 session_id="$(new_session_id)"
-remember_session_start_defaults "${session_id}" "$(build_session_start_defaults)"
+remember_session_start_defaults "${session_id}" "$(build_session_start_defaults "$APPROVAL_WORKSPACE")"
 echo "CASE user_action_session_id PASS session_id=${session_id}"
 
 bootstrap_payload='{"input":{"content":[{"type":"text","text":"Reply with exactly INTERACTION_SESSION_READY"}]}}'
@@ -219,21 +188,51 @@ for mode in askForApproval approveForMe fullAccess; do
   echo "CASE session_permission_${mode} PASS"
 done
 
+# Assign the waiting Turn and pending action to variables local to the caller.
+start_user_action_turn() {
+  local case_name="$1" payload="$2" ack_var="$3" turn_var="$4" pending_var="$5"
+  local request_ack request_turn waiting_events waiting_response waiting_action
+
+  request_ack="$(send_message_ack "${session_id}" "${payload}")"
+  request_turn="$(api_json_get "${request_ack}" "turnId")"
+  waiting_events="$(scenario_report_path "${case_name}_waiting_events.log")"
+  collect_timeline_events "${session_id}" "${request_turn}" "${waiting_events}" "" "waitingForInput,turnFailed"
+  waiting_response="$(message_response_from_events "${request_ack}" "${waiting_events}")"
+  waiting_action="$(pending_action_from_events "${waiting_events}")"
+  printf '%s' "${waiting_response}" > "$(scenario_report_path "${case_name}_waiting.json")"
+  printf -v "$ack_var" '%s' "$request_ack"
+  printf -v "$turn_var" '%s' "$request_turn"
+  printf -v "$pending_var" '%s' "$waiting_action"
+}
+
+submit_and_resume_user_action() {
+  local case_name="$1" turn_id="$2" ack_json="$3" waiting_event_id="$4" marker="$5" submit_payload="$6"
+  local submit_json resumed_events resumed_response
+
+  submit_json="$(submit_user_action_json "${submit_payload}")"
+  if [[ "$(json_get "${submit_json}" "identity.turnId")" != "${turn_id}" || -z "$(json_get "${submit_json}" "messageId")" ]]; then
+    echo "CASE ${case_name}_submit FAIL response=${submit_json}"
+    return 1
+  fi
+
+  resumed_events="$(scenario_report_path "${case_name}_resumed_events.log")"
+  collect_timeline_events "${session_id}" "${turn_id}" "${resumed_events}" "${waiting_event_id}"
+  resumed_response="$(message_response_from_events "${ack_json}" "${resumed_events}")"
+  if [[ "$(extract_output_text "${resumed_response}")" != "${marker}" ]]; then
+    echo "CASE ${case_name}_resume FAIL response=${resumed_response}"
+    return 1
+  fi
+}
+
 run_question() {
   local case_name="$1"
   local answer_json="$2"
   local marker="$3"
-  local payload ack_json turn_id waiting_events waiting_response pending action_id waiting_event_id
-  local recovery_json recovery_file submit_payload submit_json resumed_events resumed_response
+  local payload ack_json turn_id pending action_id waiting_event_id
+  local recovery_json recovery_file submit_payload
 
   payload="$(build_question_payload "${marker}")"
-  ack_json="$(send_message_ack "${session_id}" "${payload}")"
-  turn_id="$(api_json_get "${ack_json}" "turnId")"
-  waiting_events="$(scenario_report_path "${case_name}_waiting_events.log")"
-  collect_timeline_events "${session_id}" "${turn_id}" "${waiting_events}" "" "waitingForInput,turnFailed"
-  waiting_response="$(message_response_from_events "${ack_json}" "${waiting_events}")"
-  pending="$(pending_action_from_events "${waiting_events}")"
-  printf '%s' "${waiting_response}" > "$(scenario_report_path "${case_name}_waiting.json")"
+  start_user_action_turn "$case_name" "$payload" ack_json turn_id pending
   PENDING="${pending}" RESPONSE_FILE="$(scenario_report_path "${case_name}_waiting.json")" python3 - <<'PY'
 import json
 import os
@@ -272,19 +271,7 @@ PY
   action_id="$(json_get "${pending}" "action.actionId")"
   waiting_event_id="$(json_get "${pending}" "eventId")"
   submit_payload="{\"identity\":{\"sessionId\":\"${session_id}\",\"turnId\":\"${turn_id}\"},\"input\":{\"type\":\"userActionResponse\",\"actionId\":\"${action_id}\",\"response\":{\"type\":\"question\",\"response\":${answer_json}}},\"clientRequestId\":null}"
-  submit_json="$(submit_user_action_json "${submit_payload}")"
-  if [[ "$(json_get "${submit_json}" "identity.turnId")" != "${turn_id}" || -z "$(json_get "${submit_json}" "messageId")" ]]; then
-    echo "CASE ${case_name}_submit FAIL response=${submit_json}"
-    exit 1
-  fi
-
-  resumed_events="$(scenario_report_path "${case_name}_resumed_events.log")"
-  collect_timeline_events "${session_id}" "${turn_id}" "${resumed_events}" "${waiting_event_id}"
-  resumed_response="$(message_response_from_events "${ack_json}" "${resumed_events}")"
-  if [[ "$(extract_output_text "${resumed_response}")" != "${marker}" ]]; then
-    echo "CASE ${case_name}_resume FAIL response=${resumed_response}"
-    exit 1
-  fi
+  submit_and_resume_user_action "$case_name" "$turn_id" "$ack_json" "$waiting_event_id" "$marker" "$submit_payload"
   assert_terminal_turn "${case_name}" "${turn_id}" "completed"
   echo "CASE ${case_name} PASS action_id=${action_id}"
 }
@@ -306,19 +293,13 @@ run_sandbox_approval() {
   local decision="$2"
   local marker="$3"
   local side_effect="${APPROVAL_WORKSPACE}/${case_name}-marker"
-  local command payload ack_json turn_id waiting_events waiting_response pending action_id waiting_event_id
-  local submit_payload submit_json resumed_events resumed_response expected_terminal
+  local command payload ack_json turn_id pending action_id waiting_event_id
+  local submit_payload
 
   rm -f "${side_effect}"
   command="test ! -s '${TALOS_HOME}/.env' && printf '${case_name}' > '${side_effect}'"
   payload="$(build_approval_payload "${command}" "${marker}")"
-  ack_json="$(send_message_ack "${session_id}" "${payload}")"
-  turn_id="$(api_json_get "${ack_json}" "turnId")"
-  waiting_events="$(scenario_report_path "${case_name}_waiting_events.log")"
-  collect_timeline_events "${session_id}" "${turn_id}" "${waiting_events}" "" "waitingForInput,turnFailed"
-  waiting_response="$(message_response_from_events "${ack_json}" "${waiting_events}")"
-  pending="$(pending_action_from_events "${waiting_events}")"
-  printf '%s' "${waiting_response}" > "$(scenario_report_path "${case_name}_waiting.json")"
+  start_user_action_turn "$case_name" "$payload" ack_json turn_id pending
   PENDING="${pending}" RESPONSE_FILE="$(scenario_report_path "${case_name}_waiting.json")" COMMAND="${command}" python3 - <<'PY'
 import json
 import os
@@ -345,20 +326,7 @@ PY
   action_id="$(json_get "${pending}" "action.actionId")"
   waiting_event_id="$(json_get "${pending}" "eventId")"
   submit_payload="{\"identity\":{\"sessionId\":\"${session_id}\",\"turnId\":\"${turn_id}\"},\"input\":{\"type\":\"userActionResponse\",\"actionId\":\"${action_id}\",\"response\":{\"type\":\"sandboxApproval\",\"response\":\"${decision}\"}},\"clientRequestId\":null}"
-  submit_json="$(submit_user_action_json "${submit_payload}")"
-  expected_terminal="completed"
-  if [[ "$(json_get "${submit_json}" "identity.turnId")" != "${turn_id}" || -z "$(json_get "${submit_json}" "messageId")" ]]; then
-    echo "CASE ${case_name}_submit FAIL response=${submit_json}"
-    exit 1
-  fi
-
-  resumed_events="$(scenario_report_path "${case_name}_resumed_events.log")"
-  collect_timeline_events "${session_id}" "${turn_id}" "${resumed_events}" "${waiting_event_id}"
-  resumed_response="$(message_response_from_events "${ack_json}" "${resumed_events}")"
-  if [[ "$(extract_output_text "${resumed_response}")" != "${marker}" ]]; then
-    echo "CASE ${case_name}_resume FAIL response=${resumed_response}"
-    exit 1
-  fi
+  submit_and_resume_user_action "$case_name" "$turn_id" "$ack_json" "$waiting_event_id" "$marker" "$submit_payload"
   if [[ "${decision}" == "allowOnce" ]]; then
     if [[ "$(cat "${side_effect}")" != "${case_name}" ]]; then
       echo "CASE ${case_name} FAIL side_effect_not_exactly_once"
@@ -368,7 +336,7 @@ PY
     echo "CASE ${case_name} FAIL rejected_side_effect_exists"
     exit 1
   fi
-  assert_terminal_turn "${case_name}" "${turn_id}" "${expected_terminal}"
+  assert_terminal_turn "${case_name}" "${turn_id}" "completed"
   echo "CASE ${case_name} PASS action_id=${action_id}"
 }
 

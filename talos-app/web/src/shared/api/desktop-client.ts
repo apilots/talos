@@ -2,23 +2,9 @@ import { createElectronAppServerClient, getDesktopServerInfo, type DesktopRender
 import { TalosStreamTerminatedError } from "@talos/sdk-core";
 import type {
   AppProtocol,
-  ConfigResponse,
-  ConfigPath,
-  ConfigValue,
   DocUpdateRequest,
-  LlmConfig,
-  MemoryFileListRequest,
-  MemoryFileReadRequest,
-  MemoryFileWriteRequest,
-  MemoryGetRequest,
-  MemorySearchRequest,
-  StartTurnResponse,
-  SessionListRequest,
   SessionPatchRequest,
   SessionEventStreamOptions,
-  TimelineEvent,
-  RecoverTimelineResponse,
-  WorkspaceDocKind,
 } from "@talos/sdk-core";
 
 import type { TalosWebClient } from "./client";
@@ -49,24 +35,6 @@ export function createDesktopTalosClient(
     getActorCredentials: () => actorCredentialsFromToken(getToken()),
   });
 
-  const turns = {
-    start: async (request: AppProtocol.StartTurnRequest): Promise<StartTurnResponse> => {
-      return client.startTurn(
-        toProtocolStartTurnRequest(request, request.clientRequestId ?? createClientRequestId()),
-      );
-    },
-    retry: (request: AppProtocol.RetryTurnRequest) =>
-      client.retryTurn(request),
-    input: (request: AppProtocol.SubmitTurnInputRequest) => client.submitTurnInput(request),
-    events: (
-      sessionId: string,
-      afterEventId: string | undefined,
-      onEvent: (event: TimelineEvent) => void,
-      signal?: AbortSignal,
-      options?: SessionEventStreamOptions,
-    ) => streamTimelineEvents(client, sessionId, afterEventId ?? null, onEvent, signal, options),
-  };
-
   return {
     agents: client.agents,
     agentProviders: client.agentProviders,
@@ -85,18 +53,27 @@ export function createDesktopTalosClient(
       read: () => client.readProfile(),
     },
     llm: {
-      get: (target = {}): Promise<ConfigResponse> => client.configGet("llm", target),
-      update: (config: LlmConfig, target = {}): Promise<ConfigResponse> => client.configUpdate({ type: "llm", value: config }, target),
+      get: (target = {}) => client.configGet("llm", target),
+      update: (config, target = {}) => client.configUpdate({ type: "llm", value: config }, target),
     },
     config: {
-      get: (path: ConfigPath = "llm", target = {}): Promise<ConfigResponse> => client.configGet(path, target),
-      update: (value: ConfigValue, target = {}): Promise<ConfigResponse> => client.configUpdate(value, target),
+      get: (path = "llm", target = {}) => client.configGet(path, target),
+      update: (value, target = {}) => client.configUpdate(value, target),
     },
     models: {
       list: (target = {}) => client.listModels(target),
     },
     sessions: {
-      list: (query?: SessionListRequest) =>
+      get: client.sessions.get,
+      close: client.sessions.close,
+      delete: client.sessions.delete,
+      compact: client.sessions.compact,
+      clear: client.sessions.clear,
+      fork: client.sessions.fork,
+      activity: client.sessions.activity,
+      subagents: client.sessions.subagents,
+      history: client.sessions.history,
+      list: (query) =>
         client.listSessions({
           nodeId: query?.nodeId,
           projectId: query?.projectId ?? null,
@@ -104,8 +81,6 @@ export function createDesktopTalosClient(
           offset: query?.offset ?? null,
           ...(query?.includeAgentIdentity ? { includeAgentIdentity: true } : {}),
         }),
-      get: (request: Parameters<TalosWebClient["sessions"]["get"]>[0]) =>
-        client.getSession(request),
       patch: (request: SessionPatchRequest) =>
         client.patchSession({
           sessionId: request.sessionId,
@@ -113,29 +88,10 @@ export function createDesktopTalosClient(
           currentDirectory: toProtocolDirectoryPatch(request.currentDirectory),
           ...(request.pinned !== undefined ? { pinned: request.pinned } : {}),
         }),
-      close: (request: Parameters<TalosWebClient["sessions"]["close"]>[0]) =>
-        client.closeSession(request),
-      delete: (request: Parameters<TalosWebClient["sessions"]["delete"]>[0]) =>
-        client.deleteSession(request),
-      cancel: (request: Parameters<TalosWebClient["sessions"]["cancel"]>[0]) =>
+      cancel: (request) =>
         client.interruptTurn(request),
-      compact: (request: Parameters<TalosWebClient["sessions"]["compact"]>[0]) =>
-        client.compactSession(request),
-      clear: (request: Parameters<TalosWebClient["sessions"]["clear"]>[0]) =>
-        client.clearSession(request),
-      fork: (request: Parameters<TalosWebClient["sessions"]["fork"]>[0]) =>
-        client.forkSession(request),
-      activity: request => client.sessionActivity(request),
-      activeTurn: (request: Parameters<TalosWebClient["sessions"]["activeTurn"]>[0]) =>
-        client.getActiveTurn(request),
-      subagents: request => client.getSessionSubagents(request),
-      history: (
-        request: Parameters<TalosWebClient["sessions"]["history"]>[0],
-      ) =>
-        client.getSessionHistory(request),
-      recoverTimeline: (
-        request: Parameters<TalosWebClient["sessions"]["recoverTimeline"]>[0],
-      ): Promise<RecoverTimelineResponse> =>
+      activeTurn: client.sessions.active_turn,
+      recoverTimeline: (request) =>
         client.recoverTimeline({
           sessionId: request.sessionId,
           afterEventId: request.afterEventId ?? null,
@@ -144,13 +100,10 @@ export function createDesktopTalosClient(
     },
     messageQueue: client.messageQueue,
     projects: {
+      create: client.projects.create,
+      patch: client.projects.patch,
+      delete: client.projects.delete,
       list: (query = {}) => client.listProjects(query),
-      create: (body: Parameters<TalosWebClient["projects"]["create"]>[0]) =>
-        client.createProject(body),
-      patch: (request: Parameters<TalosWebClient["projects"]["patch"]>[0]) =>
-        client.patchProject(request),
-      delete: (request: Parameters<TalosWebClient["projects"]["delete"]>[0]) =>
-        client.deleteProject(request),
     },
     files: { ...client.files, preview: {
       ...client.files.preview,
@@ -159,71 +112,51 @@ export function createDesktopTalosClient(
     fs: {
       gitCheckout: (request) => client.readGitCheckout(request),
       directory: {
-        read: (query?: Parameters<TalosWebClient["fs"]["directory"]["read"]>[0]) =>
+        read: (query) =>
           client.readFsDirectory({ ...query, path: query?.path ?? null }),
-        create: (body: Parameters<TalosWebClient["fs"]["directory"]["create"]>[0]) =>
+        create: (body) =>
           client.createFsDirectory(body),
       },
     },
     memory: {
-      list: (query?: MemoryFileListRequest) => client.listMemoryFiles(query ?? {}),
-      get: (request: MemoryFileReadRequest) => client.readMemoryFile(request),
-      put: (request: MemoryFileWriteRequest) =>
-        client.writeMemoryFile(request).then((response) => response),
-      search: (query: MemorySearchRequest) => client.searchMemory(query),
-      getEntry: (request: MemoryGetRequest) => client.getMemory(request),
+      list: (query) => client.listMemoryFiles(query ?? {}),
+      get: (request) => client.readMemoryFile(request),
+      put: (request) =>
+        client.writeMemoryFile(request),
+      search: (query) => client.searchMemory(query),
+      getEntry: (request) => client.getMemory(request),
     },
     workspaceDocs: {
       info: (target = {}) => client.workspaceInfo(target),
-      get: (kind: WorkspaceDocKind, target = {}) => client.readWorkspaceDoc(kind, target),
-      put: (kind: WorkspaceDocKind, request: DocUpdateRequest, target = {}) =>
-        client
-          .writeWorkspaceDoc(kind, request.content, expectedVersionToken(request), target)
-          .then((response) => response),
+      get: (kind, target = {}) => client.readWorkspaceDoc(kind, target),
+      put: (kind, request: DocUpdateRequest, target = {}) =>
+        client.writeWorkspaceDoc(kind, request.content, expectedVersionToken(request), target),
     },
     skills: {
-      list: (query?: Parameters<TalosWebClient["skills"]["list"]>[0]) => client.listSkills(query),
-      suggest: (query: Parameters<TalosWebClient["skills"]["suggest"]>[0]) =>
-        client.suggestSkills(query),
-      read: (request: Parameters<TalosWebClient["skills"]["read"]>[0]) =>
-        client.readSkill(request),
+      read: client.skills.read,
+      suggest: client.skills.suggest,
+      list: (query) => client.listSkills(query),
     },
-    desktop: {
-      open: client.desktop.open,
-      connect: client.desktop.connect,
-    },
+    desktop: { open: client.desktop.open, connect: client.desktop.connect },
     browser: { operate: (request) => client.browser(request) },
     mcp: {
-      import: (request: Parameters<TalosWebClient["mcp"]["import"]>[0]) => client.importMcpServer(request),
-      startAuthentication: (request: Parameters<TalosWebClient["mcp"]["startAuthentication"]>[0]) => client.startMcpAuthentication(request),
-      readAuthentication: (request: Parameters<TalosWebClient["mcp"]["readAuthentication"]>[0]) => client.readMcpAuthentication(request),
-      updateCredentials: (request: Parameters<TalosWebClient["mcp"]["updateCredentials"]>[0]) => client.updateMcpCredentials(request),
+      import: (request) => client.importMcpServer(request),
+      startAuthentication: (request) => client.startMcpAuthentication(request),
+      readAuthentication: (request) => client.readMcpAuthentication(request),
+      updateCredentials: (request) => client.updateMcpCredentials(request),
 
-      list: (request?: Parameters<TalosWebClient["mcp"]["list"]>[0]) => client.listMcpServers(request),
+      list: (request) => client.listMcpServers(request),
     },
-    plugin: {
-      search: (request: Parameters<TalosWebClient["plugin"]["search"]>[0]) =>
-        client.searchPlugins(request),
-      list: (request: Parameters<TalosWebClient["plugin"]["list"]>[0]) =>
-        client.listPlugins(request),
-      read: (request: Parameters<TalosWebClient["plugin"]["read"]>[0]) =>
-        client.readPlugin(request),
-      install: (request: Parameters<TalosWebClient["plugin"]["install"]>[0]) =>
-        client.installPlugin(request),
-      update: (request: Parameters<TalosWebClient["plugin"]["update"]>[0]) =>
-        client.updatePlugin(request),
-      uninstall: (request: Parameters<TalosWebClient["plugin"]["uninstall"]>[0]) =>
-        client.uninstallPlugin(request),
-      enable: (request: Parameters<TalosWebClient["plugin"]["enable"]>[0]) =>
-        client.enablePlugin(request),
-      disable: (request: Parameters<TalosWebClient["plugin"]["disable"]>[0]) =>
-        client.disablePlugin(request),
-      sources: {
-        add: (request: Parameters<TalosWebClient["plugin"]["sources"]["add"]>[0]) =>
-          client.addPluginSource(request),
-      },
+    plugin: client.plugin,
+    turns: {
+      start: async (request) => client.startTurn({
+        ...request, clientRequestId: request.clientRequestId ?? createClientRequestId(),
+      }),
+      retry: (request) => client.retryTurn(request),
+      input: (request) => client.submitTurnInput(request),
+      events: (sessionId, afterEventId, onEvent, signal, options) =>
+        streamTimelineEvents(client, sessionId, afterEventId ?? null, onEvent, signal, options),
     },
-    turns,
   } satisfies TalosWebClient;
 }
 
@@ -235,29 +168,7 @@ function streamTimelineEvents(
   signal?: AbortSignal,
   options?: SessionEventStreamOptions,
 ): Promise<void> {
-  return streamUntilTerminal(client, sessionId, signal, (event) => {
-    onEvent(event);
-  }, options?.onOpen, sinceEventId, null, !options?.persistent, !options?.persistent,
-  options?.onMessageQueueChanged, options?.onActiveTurnChanged, options?.onAutomationChanged);
-}
-
-function streamUntilTerminal(
-  client: ReturnType<typeof createElectronAppServerClient>,
-  sessionId: string,
-  signal: AbortSignal | undefined,
-  onEvent: (
-    event: AppProtocol.TimelineEvent,
-    stop: () => void,
-  ) => void | Promise<void>,
-  afterSubscribe?: () => void | Promise<void>,
-  sinceEventId: string | null = null,
-  turnId: string | null = null,
-  closeWhenIdle = false,
-  closeOnTerminal = false,
-  onMessageQueueChanged?: (notification: AppProtocol.MessageQueueChangedNotification) => void,
-  onActiveTurnChanged?: (notification: AppProtocol.SessionActiveTurnChangedNotification) => void,
-  onAutomationChanged?: (notification: AppProtocol.AutomationChangedNotification) => void,
-): Promise<void> {
+  const { persistent, onOpen, onMessageQueueChanged, onActiveTurnChanged, onAutomationChanged } = options ?? {};
   return new Promise((resolve, reject) => {
     let settled = false;
     let subscriptionId: string | null = null;
@@ -310,7 +221,7 @@ function streamUntilTerminal(
       if (event.event.data.identity.sessionId !== sessionId) {
         return;
       }
-      void Promise.resolve().then(() => onEvent(event, finish)).catch(fail);
+      void Promise.resolve().then(() => { onEvent(event); }).catch(fail);
     });
     cleanupFns.push(unsubscribe);
 
@@ -346,18 +257,18 @@ function streamUntilTerminal(
 
     void client.subscribeEvents({
       sessionId,
-      turnId,
+      turnId: null,
       sinceEventId,
       replayLimit: null,
-      closeWhenIdle,
-      closeOnTerminal,
+      closeWhenIdle: !persistent,
+      closeOnTerminal: !persistent,
     }).then((response) => {
       if (settled) {
         void client.unsubscribeEvents(response.subscriptionId).catch(() => undefined);
         return undefined;
       }
       subscriptionId = response.subscriptionId;
-      return afterSubscribe?.();
+      return onOpen?.();
     }).catch(fail);
   });
 }
@@ -382,16 +293,6 @@ function toProtocolSessionConf(
   return {
     modelSelection: conf.modelSelection,
     userPermissionMode: conf.userPermissionMode,
-  };
-}
-
-function toProtocolStartTurnRequest(
-  request: AppProtocol.StartTurnRequest,
-  clientRequestId: string,
-): AppProtocol.StartTurnRequest {
-  return {
-    ...request,
-    clientRequestId,
   };
 }
 

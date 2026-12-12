@@ -13,41 +13,42 @@ export function workerRuntimeClient() {
   return getServerTalosClient().workerRuntime;
 }
 
-function expectLlmConfig(response: ConfigResponse): LlmConfigResponse {
-  if (response.type !== "llm") {
-    throw new Error("Expected llm config response.");
-  }
-  return response;
+function resolveClient(nodeId?: string) {
+  return nodeId ? getTalosClient({ nodeId }) : getTalosClient();
 }
 
-function expectWebSearchConfig(
+function expectConfigResponse<T extends ConfigResponse["type"]>(
   response: ConfigResponse,
-): WebSearchConfigResponse {
-  if (response.type !== "webSearch") {
-    throw new Error("Expected web search config response.");
+  type: T,
+  label: string,
+): Extract<ConfigResponse, { type: T }> {
+  if (response.type !== type) {
+    throw new Error(`Expected ${label} config response.`);
   }
-  return response;
+  return response as Extract<ConfigResponse, { type: T }>;
 }
 
 export async function getLlmConfig(nodeId?: string): Promise<LlmConfigResponse> {
-  const client = nodeId ? await getTalosClient({ nodeId }) : getTalosClient();
-  return expectLlmConfig(await client.llm.get());
+  const client = await resolveClient(nodeId);
+  return expectConfigResponse(await client.llm.get(), "llm", "llm");
 }
 
 export async function updateLlmConfig(config: LlmConfig, nodeId?: string): Promise<LlmConfigResponse> {
-  const client = nodeId ? await getTalosClient({ nodeId }) : getTalosClient();
-  return expectLlmConfig(await client.llm.update(config));
+  const client = await resolveClient(nodeId);
+  return expectConfigResponse(await client.llm.update(config), "llm", "llm");
 }
 
 export async function getWebSearchConfig(): Promise<WebSearchConfigResponse> {
-  return expectWebSearchConfig(await getTalosClient().config.get("webSearch"));
+  return expectConfigResponse(await getTalosClient().config.get("webSearch"), "webSearch", "web search");
 }
 
 export async function updateWebSearchConfig(
   config: WebSearchToolConfig,
 ): Promise<WebSearchConfigResponse> {
-  return expectWebSearchConfig(
+  return expectConfigResponse(
     await getTalosClient().config.update({ type: "webSearch", value: config }),
+    "webSearch",
+    "web search",
   );
 }
 

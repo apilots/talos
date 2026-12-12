@@ -288,6 +288,12 @@ fn identity() -> BrowserInvocationIdentity {
         call_id: "call".into(),
     }
 }
+pub(crate) fn runtime_fixture(host: BrowserHostKind) -> (tempfile::TempDir, Arc<BrowserRuntime>) {
+    let home = tempfile::tempdir().unwrap();
+    let runtime = BrowserRuntime::new(home.path().into(), host, Arc::new(|| Ok(true))).unwrap();
+    (home, runtime)
+}
+
 fn runtime(home: &std::path::Path) -> Arc<BrowserRuntime> {
     BrowserRuntime::new(home.into(), BrowserHostKind::Desktop, Arc::new(|| Ok(true))).unwrap()
 }
