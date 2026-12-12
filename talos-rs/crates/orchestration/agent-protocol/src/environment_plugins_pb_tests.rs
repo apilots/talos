@@ -1,4 +1,4 @@
-use super::*;
+use crate::generated_pb_codecs as gen;
 use talos_types as d;
 
 #[test]

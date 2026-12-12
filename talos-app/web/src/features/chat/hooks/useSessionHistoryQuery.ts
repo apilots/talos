@@ -5,9 +5,8 @@ import { getSessionHistory } from "../api";
 import { chronological, mergeHistoryPages, refreshSessionHistory, hasHistoryTurn } from "../session-history-pages";
 import { chatKeys, useConnectionKey } from "./chat-query-keys";
 
-export function useSessionHistoryQuery(sessionId: string, enabled = true) {
+export function useSessionHistoryQuery(sessionId: string, enabled = true, computerId = sessionRouteComputer(sessionId)) {
   const connectionKey = useConnectionKey();
-  const computerId = sessionRouteComputer(sessionId);
   const queryClient = useQueryClient();
   const queryKey = chatKeys.sessionHistory(connectionKey, sessionId, computerId);
   const query = useQuery({

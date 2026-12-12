@@ -1,12 +1,9 @@
 //! Authenticated environment ingress shares the Harness lease and connection lifecycle.
 use super::*;
-use std::path::PathBuf;
+use agent_protocol::{
+    environment_pb as wire, AgentFuture, AgentResult, WorkerEnvironment, WorkerEnvironmentContext,
+};
 
-use talos_types::{ModelListResponse, ProjectStatus, WorkspaceInfoResponse};
-
-use agent_protocol::{AgentFuture, AgentResult};
-
-use agent_protocol::{environment_pb as wire, WorkerEnvironment, WorkerEnvironmentContext};
 impl AgentHarnessRpcAdapter {
     #[must_use]
     pub fn with_environment(mut self, environment: Arc<dyn WorkerEnvironment>) -> Self {
@@ -15,11 +12,11 @@ impl AgentHarnessRpcAdapter {
     }
     fn environment_context(
         &self,
-        auth: Option<pb::NodeAuth>,
-        context: Option<pb::WorkerEnvironmentContext>,
+        header: Option<pb::RequestHeader>,
     ) -> TalosResult<(Lease, WorkerEnvironmentContext, Arc<dyn WorkerEnvironment>)> {
-        let lease = self.authorize(&node_pb::decode_auth(auth)?)?;
-        let context = wire::decode_context(context)?;
+        let header = header.ok_or_else(wire::invalid)?;
+        let lease = self.authorize(&node_pb::decode_auth(header.auth)?)?;
+        let context = wire::decode_context(header.environment)?;
         let environment = self.environment.clone().ok_or_else(|| {
             TalosError::new(
                 ErrorCode::ServiceUnavailable,
@@ -29,48 +26,21 @@ impl AgentHarnessRpcAdapter {
         Ok((lease, context, environment))
     }
 }
-macro_rules! environment_rpc {
-    ($method:ident, $request:ident, $response:ident, $result:ident, $variant:ident, $decode:expr, $encode:expr, $requires_reload:expr) => {
-        fn $method<'life0, 'async_trait>(&'life0 self, request: Request<pb::$request>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Response<pb::$response>, Status>> + Send + 'async_trait>>
-        where 'life0: 'async_trait, Self: 'async_trait {
-            Box::pin(async move {
-            let request = request.into_inner();
-            let result = async {
-                let (lease, context, environment) = self.environment_context(request.auth, request.context)?;
-                let params = ($decode)(request.params)?;
-                let _configuration = if ($requires_reload)(&params) {
-                    Some(self.session_gate.reserve_configuration()?)
-                } else {
-                    None
-                };
-                let operation = environment.$method(context, params);
-                let value = tokio::select! { biased; _ = lease.ended() => return Err(unauthenticated()), value = operation => value? };
-                ($encode)(value)
-            }.await;
-            Ok(Response::new(pb::$response { result: Some(match result {
-                Ok(value) => pb::$result::Result::$variant(value.into()),
-                Err(error) => {
-                    talos_logging::report_error(&error);
-                    pb::$result::Result::Failure(error_pb::encode_failure(&error).into())
-                }
-            }) }))
-            })
+
+// Keep the configuration reservation alive through the operation on both transports.
+macro_rules! invoke_environment {
+    ($adapter:expr, $lease:ident, $reserve:expr, $operation:expr) => {{
+        let _configuration = if $reserve {
+            Some($adapter.session_gate.reserve_configuration()?)
+        } else {
+            None
+        };
+        tokio::select! {
+            biased;
+            _ = $lease.ended() => Err(unauthenticated()),
+            result = $operation => result,
         }
-    };
-}
-macro_rules! expand_standard_environment_rpc {
-    ($method:ident, $params_ty:ty, $resp_ty:ty, $request:ident, $response:ident, $result:ident, $variant:ident, $enc_params:expr, $dec_params:expr, $enc_result:expr, $dec_result:expr, $boxed:ident, ($reserve:expr)) => {
-        environment_rpc!(
-            $method,
-            $request,
-            $response,
-            $result,
-            $variant,
-            $dec_params,
-            $enc_result,
-            $reserve
-        );
-    };
+    }};
 }
 
 macro_rules! submit_params {
@@ -82,18 +52,28 @@ macro_rules! submit_params {
     };
 }
 macro_rules! submit_dispatch {
-    (($payload:ident, $environment:ident, $context:ident, $lease:ident) $(($group:ident, $cmd:ident, $cmd_mod:ident, $reply:ident, $reply_mod:ident) [
-        $(($method:ident, $params:ty, $result:ty, $command:ident, $response:ident, $enc:expr, $dec:expr, $er:expr, $dr:expr, $boxed:ident, $command_box:ident))*
-    ])*) => {
+    (@call $env:ident, $method:ident, $context:ident, $arg:ident, $ty:ty) => {
+        $env.$method($context, $arg)
+    };
+    (@call $env:ident, $method:ident, $context:ident, $arg:ident,) => {
+        $env.$method($context)
+    };
+    (($adapter:ident, $payload:ident, $environment:ident, $context:ident, $lease:ident)
+        $(($group:ident, $cmd:ident, $cmd_mod:ident, $reply:ident, $reply_mod:ident) [
+            $(($method:ident, $($params:ty)?, $result:ty, $command:ident, $response:ident,
+               $enc:expr, $dec:expr, $er:expr, $dr:expr, $boxed:ident, $command_box:ident, ($reserve:expr)))*
+        ])*
+    ) => {
         match $payload { $(pb::talos_request::Payload::$group(command) => {
             let reply = match command.command.ok_or_else(wire::invalid)? {
                 $(pb::$cmd_mod::Command::$command(params) => {
                     let params = ($dec)(Some(submit_params!($command_box, params)))?;
-                    let value = tokio::select! {
-                        biased;
-                        _ = $lease.ended() => return Err(unauthenticated()),
-                        value = $environment.$method($context, params) => value?,
-                    };
+                    let value = invoke_environment!(
+                        $adapter,
+                        $lease,
+                        ($reserve)(&params),
+                        submit_dispatch!(@call $environment, $method, $context, params, $($params)?)
+                    )?;
                     pb::$reply_mod::Reply::$response(($er)(value)?.into())
                 })*
             };
@@ -110,12 +90,11 @@ impl pb::talos_server_service_server::TalosServerService for AgentHarnessRpcAdap
     ) -> Result<Response<pb::TalosResponse>, Status> {
         let request = request.into_inner();
         let result: TalosResult<pb::talos_response::Result> = async {
-            let header = request.header.ok_or_else(wire::invalid)?;
-            let (lease, context, environment) =
-                self.environment_context(header.auth, header.environment)?;
+            let (lease, context, environment) = self.environment_context(request.header)?;
             let payload = request.payload.ok_or_else(wire::invalid)?;
             agent_protocol::for_each_submit_rpc!(
                 submit_dispatch,
+                self,
                 payload,
                 environment,
                 context,
@@ -135,83 +114,7 @@ impl pb::talos_server_service_server::TalosServerService for AgentHarnessRpcAdap
             result: Some(result),
         }))
     }
-}
 
-#[tonic::async_trait]
-impl pb::worker_environment_rpc_server::WorkerEnvironmentRpc for AgentHarnessRpcAdapter {
-    agent_protocol::for_each_standard_environment_rpc!(expand_standard_environment_rpc);
-    async fn get_workspace_info(
-        &self,
-        request: Request<pb::GetWorkspaceInfoRequest>,
-    ) -> Result<Response<pb::GetWorkspaceInfoResponse>, Status> {
-        let request = request.into_inner();
-        let result = async {
-            let (lease, context, environment) = self.environment_context(request.auth, request.context)?;
-            request.params.ok_or_else(wire::invalid)?;
-            let operation = environment.workspace_info(context);
-            let value = tokio::select! { biased; _ = lease.ended() => return Err(unauthenticated()), value = operation => value? };
-            wire::encode_workspace(value)
-        }.await;
-        Ok(Response::new(pb::GetWorkspaceInfoResponse {
-            result: Some(match result {
-                Ok(value) => pb::get_workspace_info_response::Result::Info(value),
-                Err(error) => {
-                    talos_logging::report_error(&error);
-                    pb::get_workspace_info_response::Result::Failure(error_pb::encode_failure(
-                        &error,
-                    ))
-                }
-            }),
-        }))
-    }
-    async fn list_worker_models(
-        &self,
-        request: Request<pb::ListWorkerModelsRequest>,
-    ) -> Result<Response<pb::ListWorkerModelsResponse>, Status> {
-        let request = request.into_inner();
-        let result = async {
-            let (lease, context, environment) = self.environment_context(request.auth, request.context)?;
-            request.params.ok_or_else(wire::invalid)?;
-            let operation = environment.list_models(context);
-            let value = tokio::select! { biased; _ = lease.ended() => return Err(unauthenticated()), value = operation => value? };
-            wire::encode_catalog(value)
-        }.await;
-        Ok(Response::new(pb::ListWorkerModelsResponse {
-            result: Some(match result {
-                Ok(value) => pb::list_worker_models_response::Result::Catalog(value),
-                Err(error) => {
-                    talos_logging::report_error(&error);
-                    pb::list_worker_models_response::Result::Failure(error_pb::encode_failure(
-                        &error,
-                    ))
-                }
-            }),
-        }))
-    }
-    async fn get_project_status(
-        &self,
-        request: Request<pb::GetProjectStatusRequest>,
-    ) -> Result<Response<pb::GetProjectStatusResponse>, Status> {
-        let request = request.into_inner();
-        let result = async {
-            let (lease, context, environment) = self.environment_context(request.auth, request.context)?;
-
-            let operation = environment.project_status(context, wire::directory(request.params)?);
-            let value = tokio::select! { biased; _ = lease.ended() => return Err(unauthenticated()), value = operation => value? };
-            wire::encode_status(value)
-        }.await;
-        Ok(Response::new(pb::GetProjectStatusResponse {
-            result: Some(match result {
-                Ok(value) => pb::get_project_status_response::Result::Status(value),
-                Err(error) => {
-                    talos_logging::report_error(&error);
-                    pb::get_project_status_response::Result::Failure(error_pb::encode_failure(
-                        &error,
-                    ))
-                }
-            }),
-        }))
-    }
     type WorktreeOperationStream = RpcStream<pb::WorktreeOperationResponse>;
 
     async fn worktree_operation(
@@ -221,7 +124,7 @@ impl pb::worker_environment_rpc_server::WorkerEnvironmentRpc for AgentHarnessRpc
         use agent_protocol::environment_worktree_operation_pb as worktree_wire;
         let request = request.into_inner();
         let (lease, context, environment) = self
-            .environment_context(request.auth, request.context)
+            .environment_context(request.header)
             .map_err(status_from_error)?;
         let params = worktree_wire::decode_worktree_request(
             request
@@ -249,54 +152,6 @@ impl pb::worker_environment_rpc_server::WorkerEnvironmentRpc for AgentHarnessRpc
         });
         Ok(Response::new(Box::pin(output)))
     }
-
-    async fn git_checkout(
-        &self,
-        request: Request<pb::GitCheckoutRequest>,
-    ) -> Result<Response<pb::GitCheckoutResponse>, Status> {
-        use pb::git_checkout_response::Result as Outcome;
-        let request = request.into_inner();
-        let result = async {
-            let (lease, context, environment) = self.environment_context(request.auth, request.context)?;
-            let operation = environment.git_checkout(context, request.directory.into());
-            let value = tokio::select! { biased; _ = lease.ended() => return Err(unauthenticated()), value = operation => value? };
-            Ok(wire::encode_git_checkout_result(value))
-        }.await;
-        Ok(Response::new(pb::GitCheckoutResponse {
-            result: Some(match result {
-                Ok(value) => Outcome::CheckoutResult(value),
-                Err(error) => {
-                    talos_logging::report_error(&error);
-                    Outcome::Failure(error_pb::encode_failure(&error))
-                }
-            }),
-        }))
-    }
-
-    async fn validate_project_directory(
-        &self,
-        request: Request<pb::ValidateProjectDirectoryRequest>,
-    ) -> Result<Response<pb::ValidateProjectDirectoryResponse>, Status> {
-        let request = request.into_inner();
-        let result = async {
-            let (lease, context, environment) = self.environment_context(request.auth, request.context)?;
-
-            let operation = environment.validate_project_directory(context, wire::directory(request.params)?);
-            let value = tokio::select! { biased; _ = lease.ended() => return Err(unauthenticated()), value = operation => value? };
-            wire::encode_validated(value)
-        }.await;
-        Ok(Response::new(pb::ValidateProjectDirectoryResponse {
-            result: Some(match result {
-                Ok(value) => pb::validate_project_directory_response::Result::Directory(value),
-                Err(error) => {
-                    talos_logging::report_error(&error);
-                    pb::validate_project_directory_response::Result::Failure(
-                        error_pb::encode_failure(&error),
-                    )
-                }
-            }),
-        }))
-    }
 }
 
 // Local callers use the existing environment owner and the same configuration
@@ -316,29 +171,42 @@ impl AgentHarnessRpcAdapter {
         }))
     }
 }
+impl LocalEnvironment {
+    fn authorized_environment(
+        &self,
+        context: &WorkerEnvironmentContext,
+    ) -> TalosResult<(Lease, &dyn WorkerEnvironment)> {
+        let lease = self.adapter.authorize(&self.auth)?;
+        wire::validate_context(context).map_err(|_| invalid_request())?;
+        let environment = self.adapter.environment.as_deref().ok_or_else(|| {
+            TalosError::new(
+                ErrorCode::ServiceUnavailable,
+                "Worker environment is unavailable",
+            )
+        })?;
+        Ok((lease, environment))
+    }
+}
 macro_rules! local_environment {
     ($method:ident, ($($param:ident: $ty:ty)?), $result:ty, $reserve:expr) => {
-        fn $method(&self, context: WorkerEnvironmentContext, $($param: $ty)?) -> AgentFuture<'_, AgentResult<$result>> {
+        fn $method(
+            &self,
+            context: WorkerEnvironmentContext,
+            $($param: $ty,)?
+        ) -> AgentFuture<'_, AgentResult<$result>> {
             Box::pin(async move {
-                let lease = self.adapter.authorize(&self.auth)?;
-                if context.user_id.trim().is_empty() || context.workspace_id.as_ref().is_some_and(|id| id.trim().is_empty()) { return Err(invalid_request()); }
-                let _configuration = if $reserve { Some(self.adapter.session_gate.reserve_configuration()?) } else { None };
-                let environment = self.adapter.environment.as_ref().ok_or_else(|| TalosError::new(ErrorCode::ServiceUnavailable, "Worker environment is unavailable"))?;
-                tokio::select! { biased; _ = lease.ended() => Err(unauthenticated()), result = environment.$method(context, $($param)?) => result }
+                let (lease, environment) = self.authorized_environment(&context)?;
+                invoke_environment!(self.adapter, lease, ($reserve)(&($($param)?)), environment.$method(context $(, $param)?))
             })
         }
     };
 }
-macro_rules! expand_local_standard_environment {
-    ($method:ident, $params_ty:ty, $resp_ty:ty, $request:ident, $response:ident, $result:ident, $variant:ident, $enc_params:expr, $dec_params:expr, $enc_result:expr, $dec_result:expr, $boxed:ident, ($reserve:expr)) => {
-        local_environment!($method, (params: $params_ty), $resp_ty, ($reserve)(&params));
-    };
-}
 macro_rules! expand_local_submit_environment {
-    (() $(($group:ident, $cmd:ident, $cmd_mod:ident, $reply:ident, $reply_mod:ident) [
-        $(($method:ident, $params:ty, $result:ty, $command:ident, $response:ident, $enc:expr, $dec:expr, $er:expr, $dr:expr, $boxed:ident, $command_box:ident))*
+    (() $($group:tt [
+        $(($method:ident, $($params:ty)?, $result:ty, $command:ident, $response:ident,
+           $enc:expr, $dec:expr, $er:expr, $dr:expr, $boxed:ident, $command_box:ident, ($reserve:expr)))*
     ])*) => {
-        $($(local_environment!($method, (params: $params), $result, false);)*)*
+        $($(local_environment!($method, ($(params: $params)?), $result, $reserve);)*)*
     };
 }
 impl WorkerEnvironment for LocalEnvironment {
@@ -382,27 +250,18 @@ impl WorkerEnvironment for LocalEnvironment {
         })
     }
 
-    agent_protocol::for_each_standard_environment_rpc!(expand_local_standard_environment);
     agent_protocol::for_each_submit_rpc!(expand_local_submit_environment);
-    local_environment!(workspace_info, (), WorkspaceInfoResponse, false);
-    local_environment!(list_models, (), ModelListResponse, false);
     fn worktree(
         &self,
         context: WorkerEnvironmentContext,
         request: talos_types::WorktreeRequest,
     ) -> AgentFuture<'_, AgentResult<agent_protocol::WorktreeUpdateStream>> {
         Box::pin(async move {
-            let (lease, context, environment) = self.adapter.environment_context(
-                Some(node_pb::encode_auth(self.auth.clone())),
-                Some(context),
-            )?;
+            let (lease, environment) = self.authorized_environment(&context)?;
             let updates = environment.worktree(context, request).await?;
             Ok(leased_worktree_updates(lease, updates))
         })
     }
-    local_environment!(git_checkout, (directory: PathBuf), talos_types::GitCheckoutResponse, false);
-    local_environment!(project_status, (directory: PathBuf), ProjectStatus, false);
-    local_environment!(validate_project_directory, (directory: PathBuf), PathBuf, false);
 }
 
 fn leased_worktree_updates(

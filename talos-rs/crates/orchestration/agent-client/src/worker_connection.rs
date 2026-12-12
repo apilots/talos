@@ -56,7 +56,6 @@ impl AgentNodeClient {
             body: Some(pb::node_to_control_frame::Body::Connect(
                 pb::ConnectNodeRequest {
                     auth: Some(node_pb::encode_auth(auth.clone())),
-                    params: Some(pb::Empty {}),
                     stream_heartbeat: true,
                     capabilities: worker_capability::all_worker_capabilities(),
                 },

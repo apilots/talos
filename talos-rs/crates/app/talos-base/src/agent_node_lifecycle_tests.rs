@@ -81,9 +81,8 @@ impl Fixture {
                             node_id: self.credential.node_id.clone(),
                             token: token.to_owned(),
                         }),
-                        params: Some(pb::Empty {}),
                         stream_heartbeat: false,
-                        capabilities: Vec::new(),
+                        capabilities: agent_protocol::worker_capability::all_worker_capabilities(),
                     },
                 )),
             })

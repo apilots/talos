@@ -297,6 +297,18 @@ impl TimelineEventService {
         self.execution_store.get_agent_active_turn(session_id).await
     }
 
+    pub(crate) async fn turn_started_at(
+        &self,
+        identity: &AgentTurnRef,
+    ) -> TalosResult<Option<i64>> {
+        Ok(self
+            .execution_store
+            .list_agent_turn_events(identity, 1)
+            .await?
+            .first()
+            .map(|record| record.event.occurred_at))
+    }
+
     pub(crate) async fn get_latest_terminal_event(
         &self,
         session_id: &str,

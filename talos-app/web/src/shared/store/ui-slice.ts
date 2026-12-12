@@ -14,7 +14,8 @@ type ResizingPane = "sidebar" | "workspace" | null;
 
 export interface UiSlice {
   desktopBrowser: DesktopBrowserState | null;
-  syncDesktopBrowser: (state: DesktopBrowserState | null) => void;
+  syncDesktopBrowser: (state: DesktopBrowserState | null, presentation?: "split" | "hint") => void;
+  workspaceAgentTabId: string | null;
   workspaceFocusRevision: number;
   sidebarWidth: number;
   workspaceWidth: number | null;
@@ -94,6 +95,7 @@ export function normalizeProjects(projects?: ProjectView[]) {
 export function createUiSlice(set: UiSliceSetter): UiSlice {
   const updateWorkspace: UiSliceSetter = updater => set(state => {
     const next = updater(state);
+    if (next.workspaceOpen !== undefined) next.workspaceAgentTabId = null;
     return { ...next, ...(state.workspaceOwner ? { workspaceSnapshots: {
       ...state.workspaceSnapshots, [workspaceOwnerKey(state.workspaceOwner)]: snapshotWorkspace({ ...state, ...next }),
     } } : {}) };
@@ -108,29 +110,39 @@ export function createUiSlice(set: UiSliceSetter): UiSlice {
   return {
     workspaceFocusRevision: 0,
     desktopBrowser: null,
-    syncDesktopBrowser: browser => set(state => {
+    workspaceAgentTabId: null,
+    syncDesktopBrowser: (browser, presentation) => set(state => {
       const previous = state.desktopBrowser;
       if (browser && previous?.sessionId === browser.sessionId && browser.revision <= previous.revision) return {};
       const byId = new Map(browser?.tabs.map(tab => [tab.id, { ...tab, kind: "browser" as const }]) ?? []);
       const known = new Set(previous?.tabs.map(tab => tab.id));
+      const context = state.workspaceOwner?.context;
+      const start = browser?.agentStart;
+      const agentTab = presentation && !state.workspaceOpen && start && context?.kind === "session" && context.sessionId === start.sessionId
+        ? byId.get(start.tabId) : undefined;
       const reconcile = (snapshot: WorkspaceSnapshot, current: boolean): WorkspaceSnapshot => {
         const windows: WorkspaceWindow[] = snapshot.workspaceWindows.flatMap((window): WorkspaceWindow[] => {
           if (window.kind !== "browser") return [window];
           const tab = byId.get(window.id); return tab ? [tab] : [];
         });
-        if (current) windows.push(...[...byId.values()].filter(tab => !known.has(tab.id) && !windows.some(window => window.kind === "browser" && window.id === tab.id)));
+        if (current) windows.push(...[...byId.values()].filter(tab => (!known.has(tab.id) || tab === agentTab) && !windows.some(window => window.kind === "browser" && window.id === tab.id)));
         const reveal = current && browser?.revealTabId ? windows.find(window => window.kind === "browser" && window.id === browser.revealTabId) : undefined;
         const selected = windows.find(window => workspaceWindowKey(window) === snapshot.workspaceActiveKey);
         const neighbor = windows[Math.max(0, Math.min(snapshot.workspaceWindows.findIndex(window => workspaceWindowKey(window) === snapshot.workspaceActiveKey), windows.length - 1))];
-        return { workspaceWindows: windows, workspaceActiveKey: reveal ? workspaceWindowKey(reveal) : selected ? snapshot.workspaceActiveKey : neighbor ? workspaceWindowKey(neighbor) : null,
-          workspaceOpen: windows.length > 0 && (Boolean(reveal) || snapshot.workspaceOpen) };
+        const preview = current ? agentTab : undefined;
+        const active = reveal ?? preview ?? selected ?? neighbor;
+        return { workspaceWindows: windows, workspaceActiveKey: active ? workspaceWindowKey(active) : null,
+          workspaceOpen: windows.length > 0 && (Boolean(reveal) || snapshot.workspaceOpen || (Boolean(preview) && presentation === "split")) };
       };
       const next = reconcile(snapshotWorkspace(state), true);
       const reveal = next.workspaceActiveKey !== state.workspaceActiveKey && browser?.revealTabId && next.workspaceWindows.some(window => window.kind === "browser" && window.id === browser.revealTabId);
       const snapshots = Object.fromEntries(Object.entries(state.workspaceSnapshots).map(([key, snapshot]) => [key,
         state.workspaceOwner && workspaceBelongsToScope(key, state.workspaceOwner.scope) ? reconcile(snapshot, false) : snapshot]));
       if (state.workspaceOwner) snapshots[workspaceOwnerKey(state.workspaceOwner)] = next;
+      // Loading and title updates can arrive before React commits the initial presentation.
+      const retained = state.workspaceAgentTabId && byId.has(state.workspaceAgentTabId) ? state.workspaceAgentTabId : null;
       return { ...next, workspaceSnapshots: snapshots, desktopBrowser: browser,
+        workspaceAgentTabId: browser?.revealTabId ? null : agentTab?.id ?? retained,
         workspaceFocusRevision: state.workspaceFocusRevision + (reveal ? 1 : 0), workspaceExpanded: next.workspaceWindows.length > 0 && state.workspaceExpanded };
     }),
     sidebarWidth: SIDEBAR_WIDTH.initial,
@@ -149,13 +161,19 @@ export function createUiSlice(set: UiSliceSetter): UiSlice {
       const key = workspaceOwnerKey(owner);
       if (state.workspaceOwner && workspaceOwnerKey(state.workspaceOwner) === key) return {};
       const snapshot = state.workspaceSnapshots[key] ?? emptyWorkspace;
-      return { ...snapshot, workspaceOwner: owner, workspaceOpen: restoreOpen && snapshot.workspaceOpen, workspaceExpanded: false };
+      return { ...snapshot, workspaceOwner: owner, workspaceOpen: restoreOpen && snapshot.workspaceOpen, workspaceExpanded: false, workspaceAgentTabId: null };
     }),
     openWorkspaceWindow: (window) => updateWorkspace((state) => {
+      if (window.kind === "subagents" && (state.workspaceOwner?.context.kind !== "session" || state.workspaceOwner.context.sessionId !== window.sessionId)) return {};
       const key = workspaceWindowKey(window);
+      const existing = state.workspaceWindows.some(entry => workspaceWindowKey(entry) === key);
+      const windows = existing ? state.workspaceWindows.map(entry => {
+        if (workspaceWindowKey(entry) !== key) return entry;
+        if (window.kind === "subagents") return { ...window, listRevision: state.workspaceFocusRevision + 1 };
+        return "position" in window && window.position ? { ...entry, position: window.position } : entry;
+      }) : [...state.workspaceWindows, window];
       return {
-        workspaceWindows: state.workspaceWindows.some(entry => workspaceWindowKey(entry) === key)
-          ? (window.kind !== "computer" && window.position ? state.workspaceWindows.map(entry => workspaceWindowKey(entry) === key ? { ...entry, position: window.position } : entry) : state.workspaceWindows) : [...state.workspaceWindows, window],
+        workspaceWindows: windows,
         workspaceActiveKey: key,
         workspaceOpen: true,
         workspaceFocusRevision: state.workspaceFocusRevision + 1,

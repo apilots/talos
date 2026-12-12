@@ -123,8 +123,16 @@ impl TalosWorker {
                 system_info.hostname.as_deref(),
             )
         };
+        let model_config = active_config.clone();
         let tool_registry = Arc::new(
-            ToolRegistry::new_with_sandbox(sandbox).with_worker_environment(tool_environment),
+            ToolRegistry::new_with_sandbox(sandbox)
+                .with_worker_environment(tool_environment)
+                .with_subagent_models(move || {
+                    let config = model_config
+                        .read()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    talos_types::resolve_model_catalog(&config.llm)
+                }),
         );
         tool_registry.set_worktree_control(Arc::new(crate::worktree::WorkerWorktreeToolControl(
             worktrees.clone(),

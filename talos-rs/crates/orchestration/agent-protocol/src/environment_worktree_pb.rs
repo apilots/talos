@@ -1,9 +1,6 @@
 //! Typed Git placement and saved checkout projections for the Worker transport.
 
-pub use crate::generated_pb_codecs::{
-    decode_git_checkout_result, decode_worktree_binding,
-    encode_git_checkout_result_infallible as encode_git_checkout_result, encode_worktree_binding,
-};
+pub use crate::generated_pb_codecs::{decode_worktree_binding, encode_worktree_binding};
 
 use super::{invalid, path, pb};
 use talos_error::TalosResult;

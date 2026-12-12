@@ -117,7 +117,8 @@ impl pb::agent_node_control_server::AgentNodeControl for Control {
             unreachable!()
         };
         let auth = agent_protocol::node_pb::decode_auth(first.auth).unwrap();
-        let (connection, output) = AgentExecutionConnection::accept(auth, input);
+        let (connection, output) =
+            AgentExecutionConnection::accept(auth, first.capabilities, input);
         connection.ready().unwrap();
         self.0.send(connection).await.unwrap();
         Ok(Response::new(Box::pin(ReceiverStream::new(output).map(Ok))))

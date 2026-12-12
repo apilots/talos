@@ -23,6 +23,7 @@ from deletion_auth_fixture import ContractAuthCluster
 from fixture import ROOT, REPORT, data, free_port, require, wait_for
 from registration import configure_desktop, start_ingress
 from resources import PreviewPage, sidebar_focus, observe_workspace_exit, verify_workspace_exit, settle_workspace
+from workspace_resources.desktop_runtime import cdp_ready, prepare_entry, prepare_renderer
 from playwright.sync_api import expect, sync_playwright
 
 
@@ -41,51 +42,11 @@ desktop_resource_marker = local_file
 '''
 
 
-def prepare_entry(home):
-    """Only select the disposable Electron profile before loading production main."""
-    entry = home / 'production-entry'
-    entry.mkdir(parents=True, exist_ok=True)
-    (home / 'electron-profile').mkdir(mode=0o700, exist_ok=True)
-    package = json.loads((ROOT / 'talos-app/desktop/package.json').read_text())
-    (entry / 'package.json').write_text(json.dumps({
-        'name': 'talos-desktop-resources-e2e', 'version': package['version'],
-        'type': 'module', 'main': 'main.mjs'}))
-    (entry / 'main.mjs').write_text('''import path from 'node:path';
-import {pathToFileURL} from 'node:url';
-import {app} from 'electron';
-app.setPath('userData', path.join(process.env.TALOS_HOME, 'electron-profile'));
-app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1');
-await import(pathToFileURL(path.join(process.env.TALOS_RESOURCE_DIR, 'talos-app/desktop/dist/main.js')).href);
-''')
-    return entry
-
-
-def prepare_renderer(home):
-    """Build the product hash-router renderer without replacing shared build output."""
-    destination = home / 'renderer'
-    env = dict(os.environ, VITE_TALOS_DESKTOP='1', TALOS_WEB_BASE='./')
-    with (REPORT / 'desktop-resources-renderer-build.log').open('wb') as output:
-        subprocess.run(['pnpm', '--dir', str(ROOT / 'talos-app/web'), 'exec', 'vite',
-                        'build', '--outDir', str(destination)], env=env,
-                       stdout=output, stderr=subprocess.STDOUT, check=True, timeout=180)
-    renderer = destination / 'index.html'
-    require(renderer.is_file(), 'Desktop product renderer was not built')
-    return renderer
-
-
 def invoke(page, token, method, params):
     # Exercise the real public preload/IPC envelope.
     return data(page.evaluate('''async ({token, method, params}) => window.talos.invoke(
         method, params, {actorCredentials: {credential: {type: 'existing_session_token', token}}})''',
         {'token': token, 'method': method, 'params': params}))
-
-
-def cdp_ready(process, endpoint):
-    require(process.poll() is None, 'Owned production Desktop exited before CDP admission')
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with opener.open(endpoint + '/json/version', timeout=2) as response:
-        document = json.load(response)
-    return bool(document.get('webSocketDebuggerUrl'))
 
 
 def native_pages(page):
@@ -376,7 +337,7 @@ def run(cluster, exercise_resources=None, user='alice'):
         'access_token': cluster.users[user]['access_token'], 'token_type': 'Bearer',
         'expires_at_ms': now + 3_600_000, 'last_used_at_ms': now, 'user': cluster.users[user]['user']}))
     auth.chmod(0o600)
-    renderer = prepare_renderer(home)
+    renderer = prepare_renderer(home, REPORT)
     entry = prepare_entry(home)
     main = ROOT / 'talos-app/desktop/dist/main.js'
     require(main.is_file() and main.with_name('preload.cjs').is_file(), 'Build the current Desktop main and preload before acceptance')

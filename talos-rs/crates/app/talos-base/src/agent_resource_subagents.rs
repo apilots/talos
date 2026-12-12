@@ -33,7 +33,9 @@ impl pb::agent_subagent_control_rpc_server::AgentSubagentControlRpc for NodeSuba
     ) -> Result<Response<pb::SpawnSubagentResponse>, Status> {
         let result = async {
             let request = request.into_inner();
-            let params = resources_pb::decode_spawn_params(request.params)?;
+            let params = gen::decode_spawn_subagent_params(
+                request.params.ok_or_else(resources_pb::invalid)?,
+            )?;
             self.authorize(request.auth, &params.caller, request.caller.as_ref())
                 .await?;
             self.control.spawn(params).await
@@ -42,7 +44,7 @@ impl pb::agent_subagent_control_rpc_server::AgentSubagentControlRpc for NodeSuba
         Ok(Response::new(pb::SpawnSubagentResponse {
             result: Some(match result {
                 Ok(value) => pb::spawn_subagent_response::Result::Spawned(
-                    resources_pb::encode_spawn_result(value),
+                    gen::encode_subagent_spawn_result_infallible(value),
                 ),
                 Err(error) => pb::spawn_subagent_response::Result::Failure(failure(error)),
             }),
@@ -55,7 +57,9 @@ impl pb::agent_subagent_control_rpc_server::AgentSubagentControlRpc for NodeSuba
     ) -> Result<Response<pb::SendSubagentMessageResponse>, Status> {
         let result = async {
             let request = request.into_inner();
-            let params = resources_pb::decode_send_params(request.params)?;
+            let params = gen::decode_send_subagent_message_params(
+                request.params.ok_or_else(resources_pb::invalid)?,
+            )?;
             self.authorize(request.auth, &params.caller, request.caller.as_ref())
                 .await?;
             self.control.send_message(params).await
@@ -64,7 +68,7 @@ impl pb::agent_subagent_control_rpc_server::AgentSubagentControlRpc for NodeSuba
         Ok(Response::new(pb::SendSubagentMessageResponse {
             result: Some(match result {
                 Ok(value) => pb::send_subagent_message_response::Result::Sent(
-                    resources_pb::encode_send_result(value),
+                    gen::encode_send_message_result_infallible(value),
                 ),
                 Err(error) => pb::send_subagent_message_response::Result::Failure(failure(error)),
             }),
@@ -77,7 +81,9 @@ impl pb::agent_subagent_control_rpc_server::AgentSubagentControlRpc for NodeSuba
     ) -> Result<Response<pb::SubagentSnapshotResponse>, Status> {
         let result = async {
             let request = request.into_inner();
-            let params = resources_pb::decode_wait_params(request.params)?;
+            let params = gen::decode_wait_subagent_params(
+                request.params.ok_or_else(resources_pb::invalid)?,
+            )?;
             self.authorize(request.auth, &params.caller, request.caller.as_ref())
                 .await?;
             self.control.wait(params).await
@@ -92,7 +98,9 @@ impl pb::agent_subagent_control_rpc_server::AgentSubagentControlRpc for NodeSuba
     ) -> Result<Response<pb::SubagentSnapshotResponse>, Status> {
         let result = async {
             let request = request.into_inner();
-            let params = resources_pb::decode_interrupt_params(request.params)?;
+            let params = gen::decode_interrupt_subagent_params(
+                request.params.ok_or_else(resources_pb::invalid)?,
+            )?;
             self.authorize(request.auth, &params.caller, request.caller.as_ref())
                 .await?;
             self.control.interrupt(params).await
@@ -107,7 +115,9 @@ impl pb::agent_subagent_control_rpc_server::AgentSubagentControlRpc for NodeSuba
     ) -> Result<Response<pb::SubagentSnapshotResponse>, Status> {
         let result = async {
             let request = request.into_inner();
-            let params = resources_pb::decode_follow_up_params(request.params)?;
+            let params = gen::decode_follow_up_subagent_params(
+                request.params.ok_or_else(resources_pb::invalid)?,
+            )?;
             self.authorize(request.auth, &params.caller, request.caller.as_ref())
                 .await?;
             self.control.follow_up(params).await
@@ -122,7 +132,9 @@ impl pb::agent_subagent_control_rpc_server::AgentSubagentControlRpc for NodeSuba
     ) -> Result<Response<pb::ListSubagentsResponse>, Status> {
         let result = async {
             let request = request.into_inner();
-            let params = resources_pb::decode_list_params(request.params)?;
+            let params = gen::decode_list_subagents_params(
+                request.params.ok_or_else(resources_pb::invalid)?,
+            )?;
             self.authorize(request.auth, &params.caller, request.caller.as_ref())
                 .await?;
             self.control.list(params).await
@@ -130,9 +142,9 @@ impl pb::agent_subagent_control_rpc_server::AgentSubagentControlRpc for NodeSuba
         .await;
         Ok(Response::new(pb::ListSubagentsResponse {
             result: Some(match result {
-                Ok(value) => {
-                    pb::list_subagents_response::Result::Tree(resources_pb::encode_tree(value))
-                }
+                Ok(value) => pb::list_subagents_response::Result::Tree(
+                    gen::encode_agent_tree_infallible(value),
+                ),
                 Err(error) => pb::list_subagents_response::Result::Failure(failure(error)),
             }),
         }))
@@ -145,7 +157,7 @@ fn snapshot_response(
     pb::SubagentSnapshotResponse {
         result: Some(match result {
             Ok(value) => pb::subagent_snapshot_response::Result::Snapshot(
-                resources_pb::encode_snapshot(value),
+                gen::encode_subagent_snapshot_infallible(value),
             ),
             Err(error) => pb::subagent_snapshot_response::Result::Failure(failure(error)),
         }),

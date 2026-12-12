@@ -1,5 +1,6 @@
-use super::*;
+use crate::generated_pb_codecs as gen;
 use crate::{AgentDefinitionListResult, AgentDefinitionObservation};
+use agent_pb as pb;
 use talos_types::{AgentDefinitionInfo, AgentProviderKind};
 #[test]
 fn complete_definition_round_trip_preserves_setup_and_revision() {
@@ -14,7 +15,10 @@ fn complete_definition_round_trip_preserves_setup_and_revision() {
         system: false,
     };
     assert_eq!(
-        decode_agent_definition_info(definition_info_pb(definition.clone())).unwrap(),
+        gen::decode_agent_definition_info(gen::encode_agent_definition_info_infallible(
+            definition.clone()
+        ))
+        .unwrap(),
         definition
     );
 }
@@ -39,7 +43,7 @@ fn definition_list_round_trip_preserves_only_observation_fields() {
 }
 #[test]
 fn unknown_provider_is_rejected_at_the_transport_boundary() {
-    assert!(decode_agent_definition_info(pb::AgentDefinitionInfo {
+    assert!(gen::decode_agent_definition_info(pb::AgentDefinitionInfo {
         provider_kind: 99,
         ..Default::default()
     })

@@ -33,8 +33,8 @@ mod environment_oauth_pb;
 pub mod environment_pb;
 mod environment_plugin_changes;
 mod environment_plugin_changes_pb;
-mod environment_plugins_pb;
-mod environment_skills_pb;
+#[cfg(test)]
+mod environment_plugins_pb_tests;
 pub mod error_pb;
 pub mod harness_pb;
 pub mod memory_pb;
@@ -119,4 +119,5 @@ mod agent_definitions;
 pub use agent_definitions::*;
 mod agent_publication;
 pub use agent_publication::*;
-mod environment_agents_pb;
+#[cfg(test)]
+mod environment_agents_pb_tests;

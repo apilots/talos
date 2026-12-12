@@ -104,3 +104,66 @@ async fn list_rejects_an_agent_tree_beyond_the_response_limit() {
 
     assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
 }
+
+#[tokio::test]
+async fn session_page_lists_only_admitted_children_active_first_with_independent_history() {
+    use talos_types::{SessionSubagentStatus as Status, SessionSubagentsRequest};
+    let services = test_services().await;
+    let parent = create_parent(&services).await;
+    let root = services
+        .sessions
+        .load_record(&parent.session_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let other = create_parent_named(&services, "other-parent", "other-turn").await;
+    create_running_child_named(&services, other, "foreign").await;
+    let (running, _) = create_running_child(&services, parent.clone()).await;
+    let finished = services
+        .subagents
+        .spawn(spawn_request(parent.clone(), "done", "Finish"))
+        .await
+        .unwrap()
+        .subagent;
+    services
+        .subagents
+        .wait(wait_request(parent.clone(), &finished, 1000))
+        .await
+        .unwrap();
+    let request = |cursor| SessionSubagentsRequest {
+        session_id: parent.session_id.clone(),
+        cursor,
+        limit: Some(1),
+    };
+    let first = services
+        .subagents
+        .session_page(&root, request(None))
+        .await
+        .unwrap();
+    assert_eq!(first.data.len(), 1);
+    assert_eq!(first.data[0].subagent, running);
+    assert_eq!(first.data[0].status, Status::Running);
+    assert_eq!(first.data[0].model_selection.model_ref.id, "test-model");
+    assert_eq!(first.next_cursor, Some(running.session_id));
+    let second = services
+        .subagents
+        .session_page(&root, request(first.next_cursor))
+        .await
+        .unwrap();
+    assert_eq!(second.data.len(), 1);
+    assert_eq!(second.data[0].subagent, finished);
+    assert_eq!(second.data[0].status, Status::Completed);
+    let terminal = services
+        .timeline
+        .get_latest_terminal_event(&finished.session_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(second.data[0].status_at, terminal.event.occurred_at);
+    assert!(second.next_cursor.is_none());
+    assert!(services
+        .subagents
+        .session_page(&root, request(Some("foreign".into())))
+        .await
+        .is_err());
+}

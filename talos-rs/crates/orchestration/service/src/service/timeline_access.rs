@@ -20,7 +20,10 @@ impl TalosService {
         actor: &Actor,
         request: SubscribeTimelineRequest,
     ) -> ServiceResult<TimelineSubscription> {
-        let session = self.access.load_session(actor, &request.session_id).await?;
+        let session = self
+            .access
+            .load_history_session(actor, &request.session_id)
+            .await?;
         if self
             .sessions
             .supports_worker_execution(&request.session_id)
@@ -37,7 +40,11 @@ impl TalosService {
             close_when_idle: request.close_when_idle.unwrap_or(false),
             close_on_terminal: request.close_on_terminal.unwrap_or(false),
         };
-        let subscription = if request.turn_id.is_none() {
+        let subscription = if request.turn_id.is_none()
+            && matches!(
+                session.tree_identity,
+                talos_types::SessionTreeIdentity::Primary
+            ) {
             let automation = self.turns.installed_automation();
             self.events
                 .subscribe_with_changes(
@@ -107,7 +114,12 @@ impl TalosService {
                 self.turns.observe_active_turn(session).await?;
             }
         }
-        if personal {
+        if personal
+            || !matches!(
+                session.tree_identity,
+                talos_types::SessionTreeIdentity::Primary
+            )
+        {
             return Ok(());
         }
         if let Err(error) = self.reconcile_session_goal(&session.id).await {
@@ -121,7 +133,10 @@ impl TalosService {
         actor: &Actor,
         request: RecoverTimelineRequest,
     ) -> ServiceResult<talos_agent_api::RecoverTimelineResponse> {
-        let session = self.access.load_session(actor, &request.session_id).await?;
+        let session = self
+            .access
+            .load_history_session(actor, &request.session_id)
+            .await?;
         if self
             .sessions
             .supports_worker_execution(&request.session_id)

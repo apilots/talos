@@ -1,22 +1,15 @@
-use std::path::PathBuf;
-
 use crate as agent_protocol;
 use crate::{AgentFuture, AgentResult};
-use talos_types::{ModelListResponse, ProjectStatus, WorkspaceInfoResponse};
-
-macro_rules! environment_signature {
-    ($method:ident, $params:ty, $result:ty, $($wire:tt)*) => {
-        fn $method(
-            &self,
-            context: WorkerEnvironmentContext,
-            params: $params,
-        ) -> AgentFuture<'_, AgentResult<$result>>;
-    };
-}
 
 macro_rules! submit_signatures {
-    (() $($group:tt [$(($($method:tt)*))*])*) => {
-        $($(environment_signature!($($method)*);)*)*
+    (() $($group:tt [$(($method:ident, $($params:ty)?, $result:ty, $($wire:tt)*))*])*) => {
+        $($(
+            fn $method(
+                &self,
+                context: WorkerEnvironmentContext,
+                $(params: $params,)?
+            ) -> AgentFuture<'_, AgentResult<$result>>;
+        )*)*
     };
 }
 
@@ -68,22 +61,8 @@ pub trait WorkerEnvironment: Send + Sync {
 
     // Inventory reads observe earlier definition writes on the same Connect stream,
     // including writes whose replies were lost.
-    for_each_standard_environment_rpc!(environment_signature);
     for_each_submit_rpc!(submit_signatures);
 
-    fn workspace_info(
-        &self,
-        context: WorkerEnvironmentContext,
-    ) -> AgentFuture<'_, AgentResult<WorkspaceInfoResponse>>;
-    fn list_models(
-        &self,
-        context: WorkerEnvironmentContext,
-    ) -> AgentFuture<'_, AgentResult<ModelListResponse>>;
-    fn git_checkout(
-        &self,
-        context: WorkerEnvironmentContext,
-        directory: PathBuf,
-    ) -> AgentFuture<'_, AgentResult<talos_types::GitCheckoutResponse>>;
     fn worktree(
         &self,
         context: WorkerEnvironmentContext,
@@ -97,15 +76,4 @@ pub trait WorkerEnvironment: Send + Sync {
             ))
         })
     }
-    fn project_status(
-        &self,
-        context: WorkerEnvironmentContext,
-        directory: PathBuf,
-    ) -> AgentFuture<'_, AgentResult<ProjectStatus>>;
-    /// Validate existence/access and return the node's canonical absolute directory.
-    fn validate_project_directory(
-        &self,
-        context: WorkerEnvironmentContext,
-        directory: PathBuf,
-    ) -> AgentFuture<'_, AgentResult<PathBuf>>;
 }

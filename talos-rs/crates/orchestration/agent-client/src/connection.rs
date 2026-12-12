@@ -6,7 +6,7 @@ use agent_pb as pb;
 use agent_protocol::{error_pb, node_pb, worker_capability, NodeAuth};
 use futures_util::{Stream, StreamExt};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
@@ -45,7 +45,7 @@ pub struct AgentExecutionConnection {
     next_id: AtomicU64,
     stop: CancellationToken,
     auth: NodeAuth,
-    capabilities: Option<HashSet<String>>,
+    capabilities: BTreeSet<String>,
     heartbeat: watch::Sender<bool>,
 }
 
@@ -53,18 +53,6 @@ impl AgentExecutionConnection {
     /// Accept an already authenticated lease stream. The ingress owns lease validation
     /// and serializes Registry installation and replacement before acknowledging it.
     pub fn accept<S>(
-        auth: NodeAuth,
-        inbound: S,
-    ) -> (Arc<Self>, mpsc::Receiver<pb::ControlToNodeFrame>)
-    where
-        S: Stream<Item = Result<pb::NodeToControlFrame, Status>> + Send + 'static,
-    {
-        Self::accept_with_capabilities(auth, Vec::new(), inbound)
-    }
-
-    /// Accept an authenticated lease stream with explicit Worker module capabilities.
-    /// An empty capability list advertises full built-in Worker support.
-    pub fn accept_with_capabilities<S>(
         auth: NodeAuth,
         capabilities: Vec<String>,
         inbound: S,
@@ -76,18 +64,13 @@ impl AgentExecutionConnection {
         let stop = CancellationToken::new();
         let (writer, output) = Writer::new(stop.clone());
         let (heartbeat, mut heartbeat_enabled) = watch::channel(false);
-        let capabilities = if capabilities.is_empty() {
-            None
-        } else {
-            Some(capabilities.into_iter().collect())
-        };
         let connection = Arc::new(Self {
             writer,
             calls: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
             stop,
             auth,
-            capabilities,
+            capabilities: capabilities.into_iter().collect(),
             heartbeat,
         });
         let reader = connection.clone();
@@ -156,27 +139,19 @@ impl AgentExecutionConnection {
     }
 
     fn send_ready(&self, stream_heartbeat: bool) -> TalosResult<()> {
-        let mut capabilities: Vec<String> = self
-            .capabilities
-            .as_ref()
-            .map(|caps| caps.iter().cloned().collect())
-            .unwrap_or_default();
-        capabilities.sort();
         self.writer.control(pb::ControlToNodeFrame {
             body: Some(pb::control_to_node_frame::Body::Connected(
                 pb::ConnectNodeResponse {
                     result: Some(pb::connect_node_response::Result::Ready(pb::Empty {})),
                     stream_heartbeat,
-                    capabilities,
+                    capabilities: self.capabilities.iter().cloned().collect(),
                 },
             )),
         })
     }
 
     pub fn supports_capability(&self, capability: &str) -> bool {
-        self.capabilities
-            .as_ref()
-            .is_none_or(|caps| caps.contains(capability))
+        self.capabilities.contains(capability)
     }
 
     fn ensure_capability(&self, request: &Call) -> TalosResult<()> {

@@ -1,3 +1,4 @@
+import { AppProtocol } from "@talos/sdk-core";
 import type { ChatRenderBlock, ChatTimelineItem, ChatToolStatus } from "@/shared/types/ui";
 import { toolActivity } from "./toolDisplay";
 
@@ -60,13 +61,15 @@ export function timelineProcessTiming(items: ChatTimelineItem[], { error, metric
     if (item.startedAtMs > 0) earliest = Math.min(earliest, item.startedAtMs);
     latest = Math.max(latest, item.completedAtMs ?? 0);
   }
-  const outcome = error || metrics?.state === "failed"
-    ? "processFailed"
+  const interrupted = error?.code === AppProtocol.ErrorCode.Cancelled;
+  const outcome = interrupted ? "processInterrupted"
+    : error || metrics?.state === "failed" ? "processFailed"
     : cancelled && metrics?.state !== "completed" ? "processStopped" : "processWorked";
+  const durationMs = metrics?.durationMs ?? (latest >= earliest ? latest - earliest : null);
   return {
     outcome,
     startedAtMs: Number.isFinite(earliest) ? earliest : null,
-    durationMs: metrics?.durationMs ?? (latest >= earliest ? latest - earliest : null),
+    durationMs: interrupted && durationMs === 0 ? null : durationMs,
   } as const;
 }
 

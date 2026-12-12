@@ -169,9 +169,6 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
                 certificate.signing_key.serialize_pem(),
             )))
             .unwrap()
-            .add_service(
-                pb::worker_environment_rpc_server::WorkerEnvironmentRpcServer::new(adapter.clone()),
-            )
             .add_service(pb::talos_server_service_server::TalosServerServiceServer::new(adapter))
             .serve_with_incoming_shutdown(incoming, stopped.cancelled_owned())
             .await
@@ -399,8 +396,7 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
         .unwrap_err()
         .is_code(ErrorCode::InvalidRequest));
 
-    // Phase 1B TalosServerService::SubmitRequest contract over both Direct and Outbound:
-    // auth rejection and business failure preserve structured TalosError across envelopes.
+    // Direct and Connect must preserve authentication and command errors in TalosResponse.
     let bad_direct = agent_client::AgentEnvironmentClient::connect(
         &format!("https://{address}"),
         agent_client::AgentTlsTrust::Certificate(pem.into_bytes()),
@@ -411,6 +407,11 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
     )
     .await
     .unwrap();
+    assert!(bad_direct
+        .workspace_info(context.clone())
+        .await
+        .unwrap_err()
+        .is_code(ErrorCode::Unauthenticated));
     assert!(bad_direct
         .list_skills(context.clone(), Default::default())
         .await
@@ -426,23 +427,44 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
         .is_code(ErrorCode::Unauthenticated));
     {
         use futures_util::StreamExt;
-        let plugin_payload = pb::talos_request::Payload::Plugins(pb::PluginCommand {
-            command: Some(pb::plugin_command::Command::ListPluginSources(
-                Box::default(),
-            )),
-        });
-        let skill_payload = pb::talos_request::Payload::Skill(pb::SkillCommand {
-            command: Some(pb::skill_command::Command::List(pb::SkillsListParams {
-                include_disabled: false,
-            })),
-        });
-        for payload in [skill_payload, plugin_payload] {
+        use pb::talos_request::Payload;
+        let bad_lease = [
+            Payload::Skill(pb::SkillCommand {
+                command: Some(pb::skill_command::Command::List(Default::default())),
+            }),
+            Payload::Plugins(pb::PluginCommand {
+                command: Some(pb::plugin_command::Command::ListPluginSources(
+                    Box::default(),
+                )),
+            }),
+            Payload::Environment(pb::EnvironmentCommand {
+                command: Some(pb::environment_command::Command::WorkspaceInfo(
+                    Box::default(),
+                )),
+            }),
+        ];
+        let missing_command = [
+            Payload::Skill(Default::default()),
+            Payload::Environment(Default::default()),
+            Payload::Config(Default::default()),
+            Payload::Memory(Default::default()),
+            Payload::Desktop(Default::default()),
+        ];
+        for (payload, token, expected) in bad_lease
+            .into_iter()
+            .map(|payload| (payload, "wrong-lease-token", ErrorCode::Unauthenticated))
+            .chain(
+                missing_command
+                    .into_iter()
+                    .map(|payload| (payload, auth.token.as_str(), ErrorCode::InvalidRequest)),
+            )
+        {
             let bad_connect_call =
                 pb::worker_rpc_call::Request::Talos(Box::new(pb::TalosRequest {
                     header: Some(pb::RequestHeader {
                         auth: Some(pb::NodeAuth {
                             node_id: auth.node_id.clone(),
-                            token: "wrong-lease-token".into(),
+                            token: token.into(),
                         }),
                         environment: Some(context.clone()),
                     }),
@@ -461,7 +483,7 @@ async fn environment_transport_scenario(transport: talos_config::AgentNodeTransp
             };
             assert!(error_pb::decode_failure(*failure)
                 .unwrap()
-                .is_code(ErrorCode::Unauthenticated));
+                .is_code(expected));
         }
     }
     direct_stop.cancel();

@@ -1,4 +1,5 @@
 use super::*;
+use crate::generated_pb_codecs as gen;
 
 #[test]
 fn session_message_send_policy_roundtrips_through_worker_config() {
@@ -7,7 +8,8 @@ fn session_message_send_policy_roundtrips_through_worker_config() {
         path: ConfigPath::SessionMessageSendPolicy,
     };
     assert_eq!(
-        decode_get_config_params(Some(encode_get_config_params(request.clone()).unwrap())).unwrap(),
+        gen::decode_config_get_params(gen::encode_config_get_params(request.clone()).unwrap())
+            .unwrap(),
         request
     );
     for policy in [
@@ -19,13 +21,15 @@ fn session_message_send_policy_roundtrips_through_worker_config() {
             value: ConfigValue::SessionMessageSendPolicy(policy),
         };
         assert_eq!(
-            decode_update_config_params(Some(encode_update_config_params(update.clone()).unwrap()))
-                .unwrap(),
+            gen::decode_config_update_params(
+                gen::encode_config_update_params(update.clone()).unwrap()
+            )
+            .unwrap(),
             update
         );
         let result = ConfigResponse::SessionMessageSendPolicy { policy };
         assert_eq!(
-            decode_config_result(encode_config_result(result.clone()).unwrap()).unwrap(),
+            gen::decode_config_read(gen::encode_config_read(result.clone()).unwrap()).unwrap(),
             result
         );
     }

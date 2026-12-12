@@ -86,6 +86,7 @@ import type {
   SessionInfo,
   SessionListResponse,
   SessionRebuildViewResponse,
+  SessionSubagentsResponse,
   SessionUpdateResponse,
   SkillsListResponse,
   SkillsReadResponse,
@@ -158,6 +159,7 @@ interface GatewayRpcResults {
   "session/clear": SessionClearResponse;
   "session/fork": SessionInfo;
   "session/rebuildView": SessionRebuildViewResponse;
+  "session/subagents": SessionSubagentsResponse;
   "session/active_turn": SessionActiveTurnResponse;
   "session/history": SessionHistoryResponse;
   "timeline/recover": RecoverTimelineResponse;
@@ -464,6 +466,10 @@ export abstract class GeneratedGatewayClient {
 
   rebuildSessionView(request: GatewayRpcMethodMap["session/rebuildView"]["params"]) {
     return this.call("session/rebuildView", request);
+  }
+
+  getSessionSubagents(request: GatewayRpcMethodMap["session/subagents"]["params"]) {
+    return this.call("session/subagents", request);
   }
 
   getActiveTurn(request: GatewayRpcMethodMap["session/active_turn"]["params"]) {
@@ -960,6 +966,8 @@ export function createSessionRpc(call: GatewayGroupCall<"session">) {
       call("session/fork", request),
     rebuildView: (request: GatewayRpcMethodMap["session/rebuildView"]["params"]) =>
       call("session/rebuildView", request),
+    subagents: (request: GatewayRpcMethodMap["session/subagents"]["params"]) =>
+      call("session/subagents", request),
     active_turn: (request: GatewayRpcMethodMap["session/active_turn"]["params"]) =>
       call("session/active_turn", request),
     history: (request: GatewayRpcMethodMap["session/history"]["params"]) =>

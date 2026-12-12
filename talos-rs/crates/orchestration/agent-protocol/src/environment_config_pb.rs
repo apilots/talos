@@ -1,5 +1,4 @@
 //! Lossless projections of existing configuration DTOs; no configuration mirror.
-pub use crate::generated_pb_codecs::encode_config_get_params as encode_get_config_params;
 use crate::generated_pb_codecs::encode_llm_protocol as protocol;
 
 use super::environment_pb::invalid;
@@ -98,21 +97,6 @@ pub(crate) fn decode_llm(value: pb::LlmConfig) -> TalosResult<LlmConfig> {
         ollama: decode_provider(value.ollama)?,
         openrouter: decode_provider(value.openrouter)?,
     })
-}
-pub fn decode_get_config_params(
-    value: Option<pb::ConfigGetParams>,
-) -> TalosResult<ConfigGetRequest> {
-    crate::generated_pb_codecs::decode_config_get_params(value.ok_or_else(invalid)?)
-}
-pub use crate::generated_pb_codecs::{
-    decode_config_read as decode_config_result, encode_config_read as encode_config_result,
-    encode_config_update_params as encode_update_config_params,
-};
-
-pub fn decode_update_config_params(
-    value: Option<pb::ConfigUpdateParams>,
-) -> TalosResult<ConfigUpdateRequest> {
-    crate::generated_pb_codecs::decode_config_update_params(value.ok_or_else(invalid)?)
 }
 pub fn encode_reload_config_params(_: ConfigReloadRequest) -> TalosResult<pb::Empty> {
     Ok(pb::Empty {})

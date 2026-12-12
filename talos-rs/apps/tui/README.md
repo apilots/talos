@@ -52,6 +52,17 @@ Command mode intentionally reuses the TUI `GatewayClient` adapter for model,
 session, and turn streaming behavior. It does not maintain a separate
 standalone CLI runtime.
 
+### Interrupted runs
+
+Use `talos exec --events FILE "hello"` to create a JSONL journal. The
+[CLI](src/cli/trajectory.rs) flushes each lifecycle event, completed message
+block and usage update as an `AgentEvent`. Token deltas are omitted. Protect
+the journal like `--transcript` because it can contain model and tool content.
+
+If execution stops mid-write, retain complete lines and flag the truncated
+tail. The journal supplements the final `--trajectory` export. [Bench](../../../docs/reference/BENCHMARKS.md)
+marks interrupted runs in ATIF and leaves unreported usage unknown.
+
 ## Interactive TUI mode
 
 The TUI supports:

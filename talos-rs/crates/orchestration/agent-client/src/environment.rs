@@ -6,9 +6,8 @@ use agent_protocol::{
     WorkerEnvironmentContext,
 };
 use futures_util::StreamExt;
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_types::*;
 use tonic::{transport::Endpoint, Request};
 #[derive(Clone)]
 pub struct AgentEnvironmentClient {
@@ -97,6 +96,13 @@ impl AgentEnvironmentClient {
         }
     }
 
+    fn request_header(&self, context: WorkerEnvironmentContext) -> pb::RequestHeader {
+        pb::RequestHeader {
+            auth: Some(node_pb::encode_auth(self.auth.clone())),
+            environment: Some(context),
+        }
+    }
+
     async fn submit_talos(
         &self,
         context: WorkerEnvironmentContext,
@@ -105,16 +111,10 @@ impl AgentEnvironmentClient {
         if self.is_closed() {
             return Err(crate::connection_writer::closed());
         }
-        let mut request = Request::new(pb::TalosRequest {
-            header: Some(pb::RequestHeader {
-                auth: Some(node_pb::encode_auth(self.auth.clone())),
-                environment: Some(context),
-            }),
+        let request = Request::new(pb::TalosRequest {
+            header: Some(self.request_header(context)),
             payload: Some(payload),
         });
-        if let Some(timeout) = agent_protocol::submit_request_timeout(request.get_ref()) {
-            request.set_timeout(timeout);
-        }
         let response = self
             .transport
             .submit_request(request)
@@ -151,71 +151,7 @@ impl WorkerEnvironment for AgentEnvironmentClient {
     ) -> AgentFuture<'_, TalosResult<Option<agent_protocol::SessionExecutionState>>> {
         self.history_state(session)
     }
-    agent_protocol::for_each_standard_environment_rpc!(environment_method);
     agent_protocol::for_each_submit_rpc!(submit_methods);
-    fn workspace_info(
-        &self,
-        context: WorkerEnvironmentContext,
-    ) -> AgentFuture<'_, TalosResult<WorkspaceInfoResponse>> {
-        Box::pin(async move {
-            invoke!(
-                self,
-                get_workspace_info,
-                pb::GetWorkspaceInfoRequest {
-                    auth: Some(node_pb::encode_auth(self.auth.clone())),
-                    context: Some(context),
-                    params: Some(pb::WorkspaceInfoParams {})
-                },
-                get_workspace_info_response,
-                Info,
-                decode_workspace,
-                unboxed
-            )
-        })
-    }
-    fn list_models(
-        &self,
-        context: WorkerEnvironmentContext,
-    ) -> AgentFuture<'_, TalosResult<ModelListResponse>> {
-        Box::pin(async move {
-            invoke!(
-                self,
-                list_worker_models,
-                pb::ListWorkerModelsRequest {
-                    auth: Some(node_pb::encode_auth(self.auth.clone())),
-                    context: Some(context),
-                    params: Some(pb::ModelListParams {})
-                },
-                list_worker_models_response,
-                Catalog,
-                decode_catalog,
-                unboxed
-            )
-        })
-    }
-    fn project_status(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: PathBuf,
-    ) -> AgentFuture<'_, TalosResult<ProjectStatus>> {
-        Box::pin(async move {
-            invoke!(
-                self,
-                get_project_status,
-                pb::GetProjectStatusRequest {
-                    auth: Some(node_pb::encode_auth(self.auth.clone())),
-                    context: Some(context),
-                    params: Some(pb::ProjectDirectoryParams {
-                        directory: wire::path(params)?
-                    })
-                },
-                get_project_status_response,
-                Status,
-                decode_status,
-                unboxed
-            )
-        })
-    }
     fn worktree(
         &self,
         context: WorkerEnvironmentContext,
@@ -229,8 +165,7 @@ impl WorkerEnvironment for AgentEnvironmentClient {
         Box::pin(async move {
             use agent_protocol::environment_worktree_operation_pb as worktree_wire;
             let request = pb::WorktreeOperationRequest {
-                auth: Some(node_pb::encode_auth(self.auth.clone())),
-                context: Some(context),
+                header: Some(self.request_header(context)),
                 params: Some(worktree_wire::encode_worktree_request(request)?),
             };
             let updates = self
@@ -245,52 +180,6 @@ impl WorkerEnvironment for AgentEnvironmentClient {
                     .and_then(worktree_wire::decode_worktree_update)
             }))
                 as futures_util::stream::BoxStream<'static, _>)
-        })
-    }
-
-    fn git_checkout(
-        &self,
-        context: WorkerEnvironmentContext,
-        directory: PathBuf,
-    ) -> AgentFuture<'_, TalosResult<talos_types::GitCheckoutResponse>> {
-        Box::pin(async move {
-            invoke!(
-                self,
-                git_checkout,
-                pb::GitCheckoutRequest {
-                    auth: Some(node_pb::encode_auth(self.auth.clone())),
-                    context: Some(context),
-                    directory: wire::path(directory)?,
-                },
-                git_checkout_response,
-                CheckoutResult,
-                decode_git_checkout_result,
-                unboxed
-            )
-        })
-    }
-
-    fn validate_project_directory(
-        &self,
-        context: WorkerEnvironmentContext,
-        params: PathBuf,
-    ) -> AgentFuture<'_, TalosResult<PathBuf>> {
-        Box::pin(async move {
-            invoke!(
-                self,
-                validate_project_directory,
-                pb::ValidateProjectDirectoryRequest {
-                    auth: Some(node_pb::encode_auth(self.auth.clone())),
-                    context: Some(context),
-                    params: Some(pb::ProjectDirectoryParams {
-                        directory: wire::path(params)?
-                    })
-                },
-                validate_project_directory_response,
-                Directory,
-                decode_validated,
-                unboxed
-            )
         })
     }
 }

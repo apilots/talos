@@ -1,0 +1,80 @@
+/* The website can have a different palette from the app. Keep both edges visible. */
+:host {
+  all: initial !important;
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2147483647 !important;
+  pointer-events: none !important;
+  overflow: clip !important;
+  contain: strict !important;
+  direction: ltr !important;
+}
+
+* {
+  pointer-events: none;
+  position: absolute;
+  user-select: none;
+  color: #1955d9;
+  forced-color-adjust: none;
+}
+
+.pointer, .caret { anchor-name: --agent; }
+.pointer + .badge { position-area: bottom right; margin: 2px; }
+.badge {
+  position-anchor: --agent;
+  position-area: top right;
+  position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+  margin: 7px 0;
+  font: 600 12px/21px system-ui, sans-serif;
+  padding: 0 7px;
+  background: #1955d9;
+  color: white;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1.5px white, 0 2px 6px #081c5055;
+}
+
+.caret {
+  width: 2px;
+  height: 20px;
+  border-radius: 1px;
+  transform: translate(-50%, -50%);
+  background: currentColor;
+  box-shadow: 0 0 0 1px white;
+}
+
+.caret::before {
+  content: "";
+  position: absolute;
+  left: -2px;
+  top: -3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 1px white;
+}
+
+.pointer {
+  width: 21px;
+  margin: -2px;
+  transform-origin: 2px 2px;
+  filter: drop-shadow(0 1px 2px #06174966);
+}
+
+.ripple {
+  width: 40px;
+  height: 40px;
+  margin: -20px;
+  border-radius: 50%;
+  background: #2968ff33;
+  box-shadow: 0 0 0 2px white, 0 0 0 4px currentColor;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ripple { animation: pulse 760ms ease-out both; }
+  @keyframes pulse {
+    from { transform: scale(.32); }
+    55% { opacity: 1; }
+    to { transform: scale(1.25); opacity: 0; }
+  }
+}

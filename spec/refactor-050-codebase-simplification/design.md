@@ -9,9 +9,9 @@ members. Reduce handwritten translation and repeated execution of the same busin
 scenario. A layer owns the facts it can independently observe. Two suites can
 mention the same Turn and still catch entirely different failures.
 
-Against main `dfecef7a4`, the branch saves 9,145 of 203,584 test lines.
+Against main `92e4895f3`, the branch saves 9,109 of 204,332 test lines.
 The original 50,000–70,000 and 30%–35% targets both remain open. Keep #271
-Draft. The [measured ledger](execution-plan.md#implementation-ledger) includes
+Draft. The [measured ledger](execution-plan.md#worker-protocol-cutover) includes
 new support code and distinguishes total savings from path reclassification.
 
 ## Architecture and reuse
@@ -43,9 +43,20 @@ Personal Agent management remains on its authorized Worker API.
 | Product state | Reuse typed records, canonical events, production projections, SQLite and existing SDK calls at the layer already using them. | Store owns durability. Service owns actor decisions and orchestration. Worker owns execution. Clients own rendering, interruption and reconnect state. |
 | Tests | Use existing test frameworks to run named cases over the same business operations. Use independent expected values, distinct mutable state and real adapters. | Keep fault timing, ordering, error details, negative side effects, logs and artifact capture. Never compute expected wire output with the serializer under test. |
 
-The T1.5 secondary envelope pilot covers Skill, Browser and 20 Plugin operations.
-Automation has Worker-to-Control-Plane authority and keeps its own RPC. Extending
-the pilot requires equivalent authority, direction and semantics. Prefer direct
+T1.5 covers every unary Worker environment operation. `TalosServerService`
+provides `SubmitRequest` for 52 commands across seven domains and a separate
+server stream for `WorktreeOperation` progress. Both use `RequestHeader`.
+The same descriptors supply library signatures, direct gRPC calls and reverse
+Connect dispatch. Configuration reservations and lease cancellation apply
+to both local and remote execution. Automation and subagent control retain
+their Worker-to-Server authority. Harness owns its execution streams.
+
+Server and Worker must deploy together. Old handshake tags are reserved.
+Reject malformed handshakes and workers with no recognized capability before
+replacing the live publication. Never infer full access from an empty list.
+There is no legacy RPC service, dual decoder or version fallback.
+
+Prefer direct
 reuse over another registry or custom generator. Preserve the provider transport
 boundary at `ModelHttpRequest::send_accepted`. Do not merge crates, remove core
 SPI traits, add upward dependencies or weaken product dependency checks. Preserve

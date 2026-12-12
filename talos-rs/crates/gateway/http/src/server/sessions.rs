@@ -50,6 +50,27 @@ pub(super) async fn get_session_handler(
     gateway_http_handler!(@respond state, actor, get_session, request)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SubagentsQuery {
+    cursor: Option<String>,
+    limit: Option<usize>,
+}
+
+pub(super) async fn session_subagents_handler(
+    State(state): State<Arc<HttpApiState>>,
+    actor: axum::extract::Extension<RequestIdentity>,
+    Path(session_id): Path<String>,
+    Query(query): Query<SubagentsQuery>,
+) -> Result<JsonResponse<talos_types::SessionSubagentsResponse>, ApiError> {
+    let request = talos_types::SessionSubagentsRequest {
+        session_id,
+        cursor: query.cursor,
+        limit: query.limit,
+    };
+    gateway_http_handler!(@respond state, actor, get_session_subagents, request)
+}
+
 pub(super) async fn get_session_history_handler(
     State(state): State<Arc<HttpApiState>>,
     actor: axum::extract::Extension<RequestIdentity>,

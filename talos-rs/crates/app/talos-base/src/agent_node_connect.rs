@@ -193,7 +193,16 @@ impl NodeControlRpc {
             )));
         };
         let auth = node_pb::decode_auth(first.auth).map_err(control_status)?;
-        node_pb::require_empty(first.params).map_err(control_status)?;
+        if !first
+            .capabilities
+            .iter()
+            .any(|name| agent_protocol::worker_capability::ALL.contains(&name.as_str()))
+        {
+            return Err(control_status(TalosError::new(
+                ErrorCode::InvalidRequest,
+                "Agent Connect requires at least one supported Worker capability",
+            )));
+        }
         let lifecycle = self.nodes.lock_lifecycle(&auth.node_id).await;
         let deployments = self
             .nodes
@@ -204,11 +213,8 @@ impl NodeControlRpc {
             .revoke_publication(&auth)
             .await
             .map_err(control_status)?;
-        let (connection, output) = AgentExecutionConnection::accept_with_capabilities(
-            auth.clone(),
-            first.capabilities,
-            input,
-        );
+        let (connection, output) =
+            AgentExecutionConnection::accept(auth.clone(), first.capabilities, input);
         let revoke = self
             .remote_publisher
             .publish(

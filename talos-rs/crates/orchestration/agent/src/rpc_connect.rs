@@ -2,7 +2,6 @@
 use super::*;
 use pb::agent_harness_rpc_server::AgentHarnessRpc;
 use pb::talos_server_service_server::TalosServerService;
-use pb::worker_environment_rpc_server::WorkerEnvironmentRpc;
 use pb::worker_rpc_call::Request as Call;
 use pb::worker_rpc_result::Response as Reply;
 

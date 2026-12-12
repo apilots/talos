@@ -53,6 +53,7 @@ macro_rules! gateway_api_manifest {
             (SessionClear, "session/clear", clear_session, $crate::__reexports::talos_types::SessionClearRequest, $crate::__reexports::talos_types::SessionClearResponse, [], obj, normal, none);
             (SessionFork, "session/fork", fork_session, $crate::__reexports::talos_types::SessionForkRequest, $crate::__reexports::talos_types::SessionInfo, [], obj, normal, none);
             (SessionRebuildView, "session/rebuildView", rebuild_session_view, $crate::__reexports::talos_types::SessionRebuildViewRequest, $crate::__reexports::talos_types::SessionRebuildViewResponse, [], obj, normal, none);
+            (SessionSubagents, "session/subagents", get_session_subagents, $crate::__reexports::talos_types::SessionSubagentsRequest, $crate::__reexports::talos_types::SessionSubagentsResponse, [], obj, normal, none);
             (SessionActiveTurn, "session/active_turn", get_active_turn, $crate::__reexports::talos_types::SessionActiveTurnRequest, $crate::__reexports::talos_agent_api::SessionActiveTurnResponse, [], obj, normal, none);
             (SessionHistory, "session/history", get_session_history, $crate::__reexports::talos_types::SessionHistoryRequest, $crate::__reexports::talos_agent_api::SessionHistoryResponse, [], obj, normal, none);
             (TimelineRecover, "timeline/recover", recover_timeline, $crate::__reexports::talos_types::RecoverTimelineRequest, $crate::__reexports::talos_agent_api::RecoverTimelineResponse, [], obj, normal, none);

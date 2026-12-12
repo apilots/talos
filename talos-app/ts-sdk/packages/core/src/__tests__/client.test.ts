@@ -4,6 +4,16 @@ import { describe, expect, it, vi } from "vitest";
 import type { HttpAdapter } from "../adapters";
 
 describe("TalosClient", () => {
+  it("pages subagents on the selected Computer with an encoded root Session ID", async () => {
+    const request = vi.fn().mockResolvedValue({ data: [], nextCursor: null });
+    const client = createHttpClient(request).forComputer("worker-1");
+    await client.sessions.subagents({ sessionId: "root/a", cursor: "next+page", limit: 32 });
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      "http://localhost:8080/v1/sessions/root%2Fa/subagents?cursor=next%2Bpage&limit=32",
+      { headers: { "x-talos-computer": "worker-1" } },
+    );
+  });
+
   it("preserves history sort and cursor in the HTTP request", async () => {
     const request = vi.fn().mockResolvedValue({ data: [], nextCursor: null, lastStableEventId: null });
     const client = createHttpClient(request);

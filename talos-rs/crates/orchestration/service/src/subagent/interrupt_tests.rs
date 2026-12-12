@@ -84,11 +84,11 @@ async fn interrupt_is_idempotent_for_a_terminal_child() {
     let parent = create_parent(&services).await;
     let spawned = services
         .subagents
-        .spawn(SpawnSubagentRequest {
-            caller: parent.clone(),
-            task_name: "research".to_string(),
-            prompt: "Review the patch".to_string(),
-        })
+        .spawn(spawn_request(
+            parent.clone(),
+            "research",
+            "Review the patch",
+        ))
         .await
         .unwrap();
     let child = spawned.subagent;

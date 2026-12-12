@@ -131,6 +131,7 @@ fn test_config() -> TalosConfig {
     let mut alternate = config.llm.anthropic.models[0].clone();
     alternate.id = "alternate-model".into();
     alternate.reasoning = true;
+    alternate.reasoning_effort = talos_types::ReasoningEffort::Medium;
     alternate.reasoning_efforts = Some(vec![
         talos_types::ReasoningEffort::Medium,
         talos_types::ReasoningEffort::High,
@@ -223,11 +224,16 @@ async fn create_parent_with_conf(
     parent_ref
 }
 
-fn spawn_request(caller: AgentCaller, task_name: &str, prompt: &str) -> SpawnSubagentRequest {
+fn spawn_request(
+    caller: AgentCaller,
+    task_name: &str,
+    prompt: impl Into<String>,
+) -> SpawnSubagentRequest {
     SpawnSubagentRequest {
         caller,
         task_name: task_name.to_owned(),
-        prompt: prompt.to_owned(),
+        prompt: prompt.into(),
+        model_selection: None,
     }
 }
 
@@ -470,11 +476,11 @@ async fn spawn_creates_bound_child_and_initial_turn() {
 
     let spawned = services
         .subagents
-        .spawn(SpawnSubagentRequest {
-            caller: parent.clone(),
-            task_name: "research".to_string(),
-            prompt: "Review the patch".to_string(),
-        })
+        .spawn(spawn_request(
+            parent.clone(),
+            "research",
+            "Review the patch",
+        ))
         .await
         .unwrap();
     let child = spawned.subagent.clone();
@@ -540,11 +546,7 @@ async fn spawn_rejects_a_caller_agent_that_does_not_own_the_parent_session() {
 
     let error = services
         .subagents
-        .spawn(SpawnSubagentRequest {
-            caller: parent,
-            task_name: "research".to_string(),
-            prompt: "Review the patch".to_string(),
-        })
+        .spawn(spawn_request(parent, "research", "Review the patch"))
         .await
         .unwrap_err();
 
@@ -570,11 +572,7 @@ async fn spawn_rejects_inactive_or_child_parent() {
     .await;
     let error = services
         .subagents
-        .spawn(SpawnSubagentRequest {
-            caller: parent,
-            task_name: "research".to_string(),
-            prompt: "Review the patch".to_string(),
-        })
+        .spawn(spawn_request(parent, "research", "Review the patch"))
         .await
         .unwrap_err();
 
@@ -589,15 +587,46 @@ async fn spawn_rejects_an_initial_prompt_over_the_hard_byte_cap() {
 
     let error = services
         .subagents
-        .spawn(SpawnSubagentRequest {
-            caller: parent,
-            task_name: "research".to_string(),
-            prompt: "x".repeat(32 * 1024 + 1),
-        })
+        .spawn(spawn_request(parent, "research", "x".repeat(32 * 1024 + 1)))
         .await
         .unwrap_err();
 
     assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
+}
+
+#[tokio::test]
+async fn spawn_selects_a_child_model_without_changing_the_parent_or_falling_back() {
+    let services = test_services().await;
+    let parent = create_parent(&services).await;
+    let selection = ModelSelection::new(
+        ModelRef {
+            provider: "anthropic".into(),
+            id: "alternate-model".into(),
+        },
+        Some(talos_types::ReasoningEffort::High),
+    );
+    let mut request = SpawnSubagentRequest {
+        model_selection: Some(selection.clone()),
+        ..spawn_request(parent, "review", "Review")
+    };
+    let mut invalid = request.clone();
+    invalid.model_selection.as_mut().unwrap().model_ref.id = "unconfigured".into();
+    assert!(services.subagents.spawn(invalid).await.is_err());
+    services.subagents.spawn(request.clone()).await.unwrap();
+    let turns = services.executor.recorded_turns(1).await;
+    assert_eq!(turns[0].context.model_selection, selection);
+    request.task_name = "default_effort".into();
+    request.model_selection.as_mut().unwrap().reasoning_effort = None;
+    services.subagents.spawn(request.clone()).await.unwrap();
+    let turns = services.executor.recorded_turns(2).await;
+    let mut expected = selection;
+    expected.reasoning_effort = Some(talos_types::ReasoningEffort::Medium);
+    assert_eq!(turns[1].context.model_selection, expected);
+    request.task_name = "sibling".into();
+    request.model_selection = None;
+    services.subagents.spawn(request).await.unwrap();
+    let turns = services.executor.recorded_turns(3).await;
+    assert_eq!(turns[2].context.model_selection.model_ref.id, "test-model");
 }
 
 #[tokio::test]
@@ -625,26 +654,22 @@ async fn spawn_supports_recursive_child_parent() {
     .await;
     let child_result = services
         .subagents
-        .spawn(SpawnSubagentRequest {
-            caller: parent,
-            task_name: "research".to_string(),
-            prompt: "Review the patch".to_string(),
-        })
+        .spawn(spawn_request(parent, "research", "Review the patch"))
         .await
         .unwrap();
     let child = child_result.subagent;
 
     let nested = services
         .subagents
-        .spawn(SpawnSubagentRequest {
-            caller: AgentCaller {
+        .spawn(spawn_request(
+            AgentCaller {
                 session_id: child.session_id.clone(),
                 turn_id: child_result.turn.turn_id,
                 agent_id: "default".to_string(),
             },
-            task_name: "nested".to_string(),
-            prompt: "Review recursively".to_string(),
-        })
+            "nested",
+            "Review recursively",
+        ))
         .await
         .unwrap()
         .subagent;
@@ -668,11 +693,11 @@ async fn child_admission_is_atomic_per_tree_and_releases_at_settlement() {
     *services.executor.hold_running_turn.lock().unwrap() = true;
     let parent = create_parent(&services).await;
     let spawn = |caller: AgentCaller, name: &str| {
-        services.subagents.spawn(SpawnSubagentRequest {
+        services.subagents.spawn(spawn_request(
             caller,
-            task_name: name.to_string(),
-            prompt: "Check one independent work item".to_string(),
-        })
+            name,
+            "Check one independent work item",
+        ))
     };
     let (first, second) = tokio::join!(
         spawn(parent.clone(), "first"),

@@ -40,7 +40,7 @@ pub fn encode_session_context(value: AgentSessionContext) -> pb::SessionContext 
         workspace_id: value.workspace.workspace_id,
         definition: value
             .definition
-            .map(crate::environment_agents_pb::definition_info_pb),
+            .map(crate::generated_pb_codecs::encode_agent_definition_info_infallible),
     }
 }
 
@@ -55,7 +55,7 @@ pub fn decode_session_context(
     Ok(AgentSessionContext {
         definition: value
             .definition
-            .map(crate::environment_pb::decode_agent_definition_info)
+            .map(crate::generated_pb_codecs::decode_agent_definition_info)
             .transpose()?,
         agent_id: value.agent_id,
         session_id: value.session_id,

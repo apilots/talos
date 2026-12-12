@@ -107,6 +107,8 @@ import type {
   SessionGetResponse,
   SessionActiveTurnResponse,
   SessionActiveTurnChangedNotification,
+  SessionSubagentsRequest,
+  SessionSubagentsResponse,
   SessionHistoryRequest,
   SessionHistoryResponse,
   SessionListRequest,
@@ -417,6 +419,11 @@ export class TalosClient {
       this.getJson(`/v1/sessions/${request.sessionId}/active-turn`),
     activeTurnById: (sessionId: string): Promise<SessionActiveTurnResponse> =>
       this.sessions.activeTurn({ sessionId }),
+    subagents: (request: SessionSubagentsRequest): Promise<SessionSubagentsResponse> =>
+      this.getQueryJson(`/v1/sessions/${encodeURIComponent(request.sessionId)}/subagents`, {
+        cursor: request.cursor ?? undefined,
+        limit: request.limit ?? undefined,
+      }),
     history: (request: SessionHistoryRequest): Promise<SessionHistoryResponse> =>
       this.getQueryJson(`/v1/sessions/${request.sessionId}/history`, {
         cursor: request.cursor ?? undefined,

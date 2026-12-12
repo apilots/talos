@@ -113,9 +113,8 @@ impl Ingress {
                 body: Some(pb::node_to_control_frame::Body::Connect(
                     pb::ConnectNodeRequest {
                         auth: Some(auth),
-                        params: Some(pb::Empty {}),
                         stream_heartbeat: false,
-                        capabilities: Vec::new(),
+                        capabilities: agent_protocol::worker_capability::all_worker_capabilities(),
                     },
                 )),
             })
@@ -354,8 +353,11 @@ async fn connect_reports_available_only_after_publication_completes() {
     let nodes = &fixture.control.nodes;
     let _lifecycle = nodes.lock_lifecycle(&auth.node_id).await;
     let deployments = nodes.outbound_deployments(&auth).await.unwrap();
-    let (connection, _output) =
-        AgentExecutionConnection::accept(auth.clone(), futures_util::stream::pending());
+    let (connection, _output) = AgentExecutionConnection::accept(
+        auth.clone(),
+        agent_protocol::worker_capability::all_worker_capabilities(),
+        futures_util::stream::pending(),
+    );
     let publisher = &fixture.publisher;
     let environment = publisher
         .install_routes(&auth, deployments, &connection, false)
@@ -384,8 +386,11 @@ async fn publication_rejection_removes_installed_routes_and_closes_transport() {
     let nodes = &fixture.control.nodes;
     let _lifecycle = nodes.lock_lifecycle(&auth.node_id).await;
     let deployments = nodes.outbound_deployments(&auth).await.unwrap();
-    let (connection, _output) =
-        AgentExecutionConnection::accept(auth.clone(), futures_util::stream::pending());
+    let (connection, _output) = AgentExecutionConnection::accept(
+        auth.clone(),
+        agent_protocol::worker_capability::all_worker_capabilities(),
+        futures_util::stream::pending(),
+    );
     let publisher = &fixture.publisher;
     let environment = publisher
         .install_routes(&auth, deployments, &connection, false)
@@ -462,6 +467,24 @@ async fn connect_replaces_only_the_live_stream_and_disable_revokes_it() {
             .is_none()
     );
     drop(first_sender);
+    // A replacement without usable modules must leave the published stream available.
+    for capabilities in [Vec::new(), vec!["automation".to_owned()]] {
+        let denied = ingress
+            .client
+            .clone()
+            .connect(tokio_stream::iter([pb::NodeToControlFrame {
+                body: Some(pb::node_to_control_frame::Body::Connect(
+                    pb::ConnectNodeRequest {
+                        auth: Some(auth.clone()),
+                        capabilities,
+                        stream_heartbeat: false,
+                    },
+                )),
+            }]))
+            .await
+            .unwrap_err();
+        assert!(error_pb::decode_status(denied).is_code(ErrorCode::InvalidRequest));
+    }
     // Give the superseded stream's cleanup task the lifecycle lock before checking publication.
     tokio::task::yield_now().await;
     {
@@ -699,9 +722,8 @@ async fn websocket_oversized_frame_closes_publication() {
                     node_id: fixture.credential.node_id.clone(),
                     token: registration.lease_token,
                 }),
-                params: Some(pb::Empty {}),
                 stream_heartbeat: true,
-                capabilities: Vec::new(),
+                capabilities: agent_protocol::worker_capability::all_worker_capabilities(),
             },
         )),
     };

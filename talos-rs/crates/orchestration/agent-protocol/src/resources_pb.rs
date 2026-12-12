@@ -1,59 +1,9 @@
 //! Typed projections for the control-plane data read by a remote Harness.
 
-pub use crate::generated_pb_codecs::{
-    decode_tool_file_info as decode_tool_file, encode_agent_tree_infallible as encode_tree,
-    encode_send_message_result_infallible as encode_send_result,
-    encode_subagent_snapshot_infallible as encode_snapshot,
-    encode_subagent_spawn_result_infallible as encode_spawn_result,
-    encode_tool_file_info as encode_tool_file,
-};
-
 use agent_pb as pb;
 use std::str::FromStr;
 use talos_error::{ErrorCode, TalosError, TalosResult};
-use talos_types::{
-    AgentCaller, AgentPath, AgentTarget, FileInfo, FileScope, FollowUpSubagentRequest,
-    InterruptSubagentRequest, ListSubagentsRequest, SendSubagentMessageRequest,
-    SpawnSubagentRequest, WaitSubagentRequest,
-};
-
-use crate::generated_pb_codecs as gen;
-
-pub fn decode_spawn_params(
-    value: Option<pb::SpawnSubagentParams>,
-) -> TalosResult<SpawnSubagentRequest> {
-    gen::decode_spawn_subagent_params(value.ok_or_else(invalid)?)
-}
-
-pub fn decode_send_params(
-    value: Option<pb::SendSubagentMessageParams>,
-) -> TalosResult<SendSubagentMessageRequest> {
-    gen::decode_send_subagent_message_params(value.ok_or_else(invalid)?)
-}
-
-pub fn decode_wait_params(
-    value: Option<pb::WaitSubagentParams>,
-) -> TalosResult<WaitSubagentRequest> {
-    gen::decode_wait_subagent_params(value.ok_or_else(invalid)?)
-}
-
-pub fn decode_interrupt_params(
-    value: Option<pb::InterruptSubagentParams>,
-) -> TalosResult<InterruptSubagentRequest> {
-    gen::decode_interrupt_subagent_params(value.ok_or_else(invalid)?)
-}
-
-pub fn decode_follow_up_params(
-    value: Option<pb::FollowUpSubagentParams>,
-) -> TalosResult<FollowUpSubagentRequest> {
-    gen::decode_follow_up_subagent_params(value.ok_or_else(invalid)?)
-}
-
-pub fn decode_list_params(
-    value: Option<pb::ListSubagentsParams>,
-) -> TalosResult<ListSubagentsRequest> {
-    gen::decode_list_subagents_params(value.ok_or_else(invalid)?)
-}
+use talos_types::{AgentCaller, AgentPath, AgentTarget, FileInfo, FileScope};
 
 pub(crate) fn validate_scope(scope: &FileScope) -> TalosResult<()> {
     if matches!(scope, FileScope::Project { project_id } if project_id.is_empty()) {
@@ -101,9 +51,13 @@ pub(crate) fn decode_target(value: Option<pb::AgentTarget>) -> TalosResult<Agent
     }
 }
 
-pub(crate) fn invalid() -> TalosError {
+pub fn invalid() -> TalosError {
     TalosError::new(
         ErrorCode::InvalidRequest,
         "Agent Session data RPC payload is invalid",
     )
 }
+
+#[cfg(test)]
+#[path = "resources_pb_tests.rs"]
+mod tests;

@@ -9,3 +9,24 @@ pub use crate::generated_pb_codecs::connection_auth as auth;
 pub fn is_control_call(request: &pb::worker_rpc_call::Request) -> bool {
     crate::generated_is_control_call(request)
 }
+
+/// The direct and reverse transports use the same deadline for a given operation.
+pub fn submit_request_timeout(request: &pb::TalosRequest) -> std::time::Duration {
+    use pb::plugin_command::Command::*;
+    let command = match &request.payload {
+        Some(pb::talos_request::Payload::Plugins(plugins)) => plugins.command.as_ref(),
+        _ => None,
+    };
+    std::time::Duration::from_secs(match command {
+        Some(PreparePluginChange(_)) => 600,
+        Some(InstallPlugin(_) | UpdatePlugin(_)) => 300,
+        Some(
+            AddPluginSource(_)
+            | RefreshPluginSource(_)
+            | SearchPlugins(_)
+            | StartMcpAuthentication(_)
+            | CompleteMcpAuthentication(_),
+        ) => 60,
+        _ => 10,
+    })
+}

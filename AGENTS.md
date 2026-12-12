@@ -6,6 +6,7 @@ Read [lessons from merged work](LESSONS.md) before starting a change.
 - Obtain explicit authorization before merging, publishing, deploying or using external credentials.
 - Keep tests, lint and Git hooks enabled throughout validation.
 - Run Rust tests with `just test -p <package>` (Nextest). Run frontend repository checks with `pnpm --dir talos-app check:repo`.
+- For each new development task, run `git fetch origin main`, create a worktree from `origin/main` under the configured worktree root, keep temporary files there, and remove the worktree and task branch after the PR merges.
 
 ## Read when relevant
 

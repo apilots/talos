@@ -398,11 +398,11 @@ message PluginPreparedResult { string preparation_id = 1; }
 message WorkerPluginInstallParams { PluginInstallParams request = 1; string preparation_id = 2; }
 message WorkerPluginUpdateParams { PluginUpdateParams request = 1; string preparation_id = 2; }
 
-message StartMcpAuthenticationRequest { reserved 1, 2; reserved "auth", "context"; McpAuthenticationStartParams params = 3; McpOAuthCallbackTarget callback_target = 4; }
+message McpAuthenticationStartCommand { McpAuthenticationStartParams request = 1; McpOAuthCallbackTarget callback_target = 2; }
 
 message PluginCommand {
   oneof command {
-    StartMcpAuthenticationRequest start_mcp_authentication = 20;
+    McpAuthenticationStartCommand start_mcp_authentication = 20;
     PluginSourceAddParams add_plugin_source = 19;
     PluginSourceRefreshParams refresh_plugin_source = 18;
     PluginSourceRemoveParams remove_plugin_source = 17;

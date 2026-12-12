@@ -182,3 +182,21 @@ it("rejects persisted owners that imitate array indices without an array identit
   const snapshot = { workspaceWindows: [{ kind: "computer", nodeId: "worker" }], workspaceOpen: true };
   expect(restoreWorkspaces({ [JSON.stringify({ 0: "actor", 1: "general", 2: null, length: 3 })]: snapshot })).toEqual({});
 });
+
+it("keeps a single subagents tab inside its originating session", () => {
+  const store = useAppStore.getState();
+  const childList = { kind: "subagents" as const, sessionId: "root" };
+  const session = { scope: "actor", context: { kind: "session" as const, sessionId: "root" } };
+  store.openWorkspaceWindow(childList);
+  expect(useAppStore.getState().workspaceWindows).toEqual([]);
+  store.setWorkspaceContext(session, true);
+  store.openWorkspaceWindow(childList);
+  store.openWorkspaceWindow(computer("local"));
+  store.openWorkspaceWindow(childList);
+  expect(useAppStore.getState().workspaceWindows).toEqual([{ ...childList, listRevision: useAppStore.getState().workspaceFocusRevision }, computer("local")]);
+  expect(useAppStore.getState().workspaceActiveKey).toBe(workspaceWindowKey(childList));
+  const snapshot = useAppStore.getState().workspaceSnapshots[workspaceOwnerKey(session)];
+  const restored = restoreWorkspaces({ [workspaceOwnerKey(session)]: snapshot, [ownerKey]: snapshot });
+  expect(restored[ownerKey].workspaceWindows).toEqual([computer("local")]);
+  expect(restored[workspaceOwnerKey(session)].workspaceWindows).toEqual([childList, computer("local")]);
+});

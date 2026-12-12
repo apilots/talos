@@ -11,9 +11,45 @@ The implementation also replaces two simulated storage implementations,
 eliminates the Agent/client cycle and shares Worker API signatures. Each
 transport, authorization, recovery and UI observation keeps its own owner.
 
+## Worker protocol cutover
+
+Main `92e4895f3` adds child Session inspection, spawn model selection and browser
+feedback. The manifest drives the child query through Gateway, App Server and
+SDK consumers. HTTP keeps its query and path extraction. Six subagent control
+operations use generated parameter and result codecs. Custom Gateway clients
+implement the Personal Agent methods and `get_session_subagents`. Custom tool
+definition providers also implement `ToolPromptProvider`.
+
+The former 26 unary Environment RPCs now join the 26 Skill, Browser and Plugin
+commands. The old service, individual request and response wrappers, empty
+parameter DTOs and parallel method registry are removed. The progress stream
+shares the new service and authentication header. Reserved numbers prevent
+wire tag reuse. Run Server and Worker from the same build.
+
+| Source | Main raw | Main SLOC | Branch raw | Branch SLOC | Net raw reduction | Net SLOC reduction |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Production including tracked SDK output | 277,435 | 258,287 | 261,385 | 242,745 | 16,050 | 15,542 |
+| Tests, fixtures and E2E | 204,332 | 189,998 | 195,223 | 181,212 | 9,109 | 8,786 |
+| Total | 481,767 | 448,285 | 456,608 | 423,957 | 25,159 | 24,328 |
+
+Relative to `af68fbaf1` the integrated tree adds 36 production and 784 test
+lines. Main added 1,012 and 748 respectively. This improves production savings
+by 976 lines and costs 36 test lines after accounting for upstream changes.
+The absolute test floor leaves **40,891** lines. The 30% floor requires 61,300
+lines and leaves **52,191**. Neither target is met. Against the original frozen
+`dfecef7a4` tree the branch saves 15,038 production and 8,361 test lines.
+
+### Cutover validation
+
+- Rust Nextest ran 2,515 tests across 72 binaries with 18 existing skips. The first run passed. After generating capabilities from live routes, 2,514 passed and the Kernel live-input streaming case hit its five-second limit. The unchanged case passed alone in 1.74 seconds.
+- Frontend type checks, lint, repository checks and builds passed. Vitest passed 1,430 tests with one existing skip. All 17 repository tests passed. Local Python suites passed 273 tests with six skips.
+- Formatting, both Clippy runs, product dependencies and release contract checks passed. Protocol regeneration produced no diff. Existing ts-rs warnings about unsupported Serde attributes remain.
+- Checked both handshake directions against the previous descriptors. Mixed builds cannot complete the handshake. The replacement regression covers empty and unroutable capabilities.
+- Real-service E2E remains reserved for release. CI monitoring is off.
+
 ## Implementation ledger
 
-Raw test savings since `932995de9` include new helper and fixture costs.
+Historical test savings from `932995de9` to `af68fbaf1` include new helper and fixture costs.
 These are disjoint groups, ordered by measured net reduction.
 
 | Area | Test raw saved | Test SLOC saved | Surviving evidence |
@@ -168,7 +204,7 @@ when evaluated.
 | T1.2 | After T1.1 derive enums and compatible shapes in `agent-protocol` | Zero values, optional presence, unknown values and oneof round trips | 2,800–3,800 |
 | T1.3 | After T1.2 retire mechanical Environment, Plugin and Harness mappings | Preserve semantic validation, typed errors and domain-only projections | 5,500–6,800 |
 | T1.4 | After T1.3 share gRPC and Connect signatures in Agent and client | Registration, Start and CompactSession sharing Run, SubmitInput, auth, deadlines and cancel | Measure both paths |
-| T1.5 | After T1.4 and T2.1 reuse public messages and secondary envelopes | Pilot in [design](design.md#architecture-and-reuse), JSON, Schema and TS parity, no private state leakage | Measure pilot |
+| T1.5 | After T1.4 and T2.1 reuse public messages and secondary envelopes | Worker cutover in [design](design.md#architecture-and-reuse), JSON, Schema and TS parity, no private state leakage | Measure cutover |
 | T2.1 | Define product method metadata in App Protocol | Decode, schema and binding consistency for generated methods | 1,400–2,000 |
 | T2.2 | After T2.1 expand Gateway, App Server and SDK forwarding per consumer | Local, remote, embedded and control-plane exceptions stay with their owners | 3,000–4,000 |
 | T2.3 | After T2.1 generate TS SDK methods | Regenerate tracked output and type-check actual clients | 1,200–1,800 |
@@ -186,11 +222,11 @@ when evaluated.
 
 ### Counting rules
 
-Use committed trees for both sides. Freeze integrated main at `dfecef7a4`,
+Use committed trees for both sides. Preserve the initial main at `dfecef7a4`,
 the previous checkpoint at `917a5932c` and the inspected source at `932995de9`.
 Record the new revision separately for any subsequent implementation.
 Compare each batch with its immediate predecessor and cumulative progress
-with the same integrated main.
+with its integrated main. Show the original baseline separately after each sync.
 
 1. Count tracked `rs ts tsx js jsx mjs cjs py sh sql css scss html proto`
    source. Count one raw line per newline plus a final unterminated line.
@@ -220,7 +256,7 @@ with the same integrated main.
   and assertion strength. Preserve per-case state and diagnostic names.
 - At final local acceptance run `just fmt-check`, `just clippy --locked --all-targets`,
   `just clippy-tests`, `just deps-check`, descriptor checks, same-build Server
-  and Worker compatibility and `just gen-app-protocol`. Verify repeatable output.
+  and Worker interoperability and `just gen-app-protocol`. Verify repeatable output.
   Run `just test --workspace --features talos-base/server`,
   `pnpm --dir talos-app check:repo`, `pnpm --dir talos-app ci:frontend-app`
   and the local Python suites. Record initial failures and isolated reruns.
@@ -249,6 +285,8 @@ test-only modules count toward the totals. All 325 named Rust tests in the
 affected files retain their names in the same files.
 
 ### Cumulative change from `dfecef7a4`
+
+Historical checkpoint at `af68fbaf1` before the next main sync.
 
 | Source | Main raw | Main SLOC | Current raw | Current SLOC | Net raw reduction | Net SLOC reduction |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -300,20 +338,20 @@ SDK output (848 SLOC). Both revisions use the counting rules above.
 The dispositions below record the last implementation review. They carry
 forward unfinished production tasks and do not grant any additional savings.
 
-The comparison point is main `dfecef7a4`. The original targets still apply.
+The current comparison point is integrated main `92e4895f3`. The original targets still apply.
 The maintainer requested that PR #271 remain Draft until they are met.
 
 | ID | Review issue | Disposition | Status |
 | --- | --- | --- | --- |
 | R01 | Spec and baseline | Link both refactor-050 documents and use the same integrated main revision for production and tests. | Corrected |
-| R02 | Phase 1B pilot | Skill, Browser and all 20 Plugin operations share the secondary ingress. Automation uses its Worker-to-Control-Plane RPC. Its required fields, typed enums, tagged schedules and origins retain their validation adapters. | Pilot implemented with semantic exceptions |
+| R02 | Phase 1B | All 52 unary Worker environment operations use one ingress. Worktree progress remains a stream on the same service. Automation retains its Worker-to-Server authority. | Environment cutover complete |
 | R03 | Mirror DTOs | Reuse nine more prost messages directly, including Agent Definition read/update/delete, both metrics, question, search match and two configuration results. Keep provider kinds and validated identities typed. | Partial |
-| R04 | Generator and registry size | The agent-protocol generator fell from 3,557 to 3,045 lines. All 84 translated enums come from descriptors. Only the 42 domain path exceptions require explicit bindings. The struct registry fell from 199 to 190 entries. | Size target open |
-| R05 | RPC mappings | The Worker environment trait shares 47 method signatures with the generated direct and submission lists. One descriptor pass resolves 45 direct and reverse methods. It derives the service client, request and response variants and streaming direction. Shared SessionRequest messages use the method name to select the right variant. Control modes, deadlines, capability checks and reload reservations remain explicit. | Implemented |
-| R06 | Handwritten codecs | Reuse canonical codecs for Skill, Browser results, directory and preview operations. Removed redundant Desktop and Config adapters. Keep Browser routing, OAuth and other semantic projections. | Partial |
-| R07 | Public PB coupling | The pilot shares compatible public messages only. The message crate lives in `crates/common/agent-pb` and keeps gRPC optional. Schema descriptions live with the proto declarations. Public JSON, Schema and TS metadata remain explicit. | Boundary retained |
+| R04 | Generator and registry size | The agent-protocol generator fell from 3,557 to 2,786 lines. All 84 translated enums come from descriptors. Only the 42 domain path exceptions require explicit bindings. The struct registry fell from 199 to 190 entries. | Size target open |
+| R05 | RPC mappings | Descriptors generate 52 environment signatures and resolve 19 transport methods across Harness and TalosServerService. The capability set comes directly from the routed operations. Control modes, deadlines, capability checks and reload reservations remain explicit. | Implemented |
+| R06 | Handwritten codecs | Generated codecs now cover subagent control, configuration, directory and preview DTOs. Retain OAuth, validated paths and domain-specific checks. | Semantic adapters retained |
+| R07 | Public PB coupling | Only public messages with matching semantics are shared. The message crate lives in `crates/common/agent-pb` and keeps gRPC optional. Schema descriptions live with the proto declarations. Public JSON, Schema and TS metadata remain explicit. | Boundary retained |
 | R08 | Gateway policy | Gateway, App Server, SDK and Embedded SDK own their dispatch overrides. The Gateway trait, SDK methods, Personal Agent routes and HTTP scope bindings use the shared manifest. | Implemented |
-| R09 | Boxing and public exposure | prost-build loads a single descriptor set for helpers and prost/tonic. Build inputs come from the two existing proto directories. Boxing and public exposure remain explicit compatibility choices. | Partial |
+| R09 | Boxing and public exposure | prost-build loads a single descriptor set for helpers and prost/tonic. Build inputs come from the two existing proto directories. Boxing and public exposure remain explicit layout and API choices. | Partial |
 | R10 | Production reduction | Count the generator, policy tables, shared helpers and checked-in SDK output. Keep required fields, managed upgrades and Personal Agent defaults. | Target open |
 | R11 | Test reduction | Retain the 50,000–70,000 raw-line target with all coverage. Include test support, shared fixtures and Rust cfg(test) blocks. | Target open |
 | R12 | Delivery units | The maintainer requested a single branch and the existing PR. | Accepted deviation |

@@ -44,3 +44,5 @@ export { restoreComposerRequest } from "./composer-request";
 
 export type { ComposerComputerTarget } from "./components/ComposerComputerPicker";
 export { useComposerGitPlacement, type ComposerGitDraft } from "./hooks/useComposerGitPlacement";
+
+export { isActiveSubagent, useSubagents, useChildTranscript, useConversationBlocks } from "./hooks/useSubagents";

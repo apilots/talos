@@ -297,7 +297,7 @@ pub const ONEOF_FIELD_SPECS: &[OneofSpec] = &[
 
 #[rustfmt::skip]
 pub const STRUCT_SPECS: &[StructSpec] = &[
-    // Skills (environment_skills_pb.rs)
+    // Skills
     StructSpec::new("SkillsListParams", "talos_types::SkillsListRequest", ENV_INV, true, true).extra(&[("node_id", "None")]),
     StructSpec::new("SkillsRefreshParams", "talos_types::SkillsRefreshRequest", ENV_INV, true, true).extra(&[("node_id", "None")]),
     StructSpec::new("SkillsSuggestParams", "talos_types::SkillsSuggestRequest", ENV_INV, true, true).extra(&[("node_id", "None")]).rules(&[("limit", FieldRule::OptTryInto)]),
@@ -335,7 +335,7 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
     StructSpec::new("AutomationSessionSnapshot", "talos_types::SessionAutomationSnapshot", AUTO_INV, false, true).named("automation_snapshot").rules(&[("goal", FieldRule::Opt)]).checks(None, Some("crate::automation_pb::facts::validate_snapshot")),
     StructSpec::new("AutomationInputOrigin", "talos_types::AutomationInputOrigin", AUTO_INV, false, true).checks(None, Some("crate::automation_pb::validate_input_origin")),
     StructSpec::new("AutomationControlResult", "talos_types::AutomationControlResult", AUTO_INV, false, true).rules(&[("created_object", FieldRule::Opt), ("bound_origin", FieldRule::Opt)]),
-    // Plugins & MCP (environment_plugins_pb/, environment_plugin_changes_pb.rs, environment_oauth_pb.rs)
+    // Plugins & MCP (environment_plugin_changes_pb.rs, environment_oauth_pb.rs)
     StructSpec::new("ContentDigest", "talos_types::ContentDigest", ENV_INV, true, true),
     StructSpec::new("PluginInstall", "talos_types::PluginInstall", ENV_INV, true, true).rules(&[("id", FieldRule::Newtype("talos_types::PluginInstallId")), ("plugin_id", FieldRule::Newtype("talos_types::PluginId")), ("installed_path", FieldRule::Path)]),
     StructSpec::new("FeaturePlugin", "talos_types::FeaturePlugin", ENV_INV, true, true),
@@ -445,7 +445,7 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
     StructSpec::new("WorktreeResult", "talos_types::WorktreeResult", ENV_INV, true, true).rules(&[("binding", FieldRule::Opt)]),
     // Resources (resources_pb.rs)
     StructSpec::new("AgentCaller", "talos_types::AgentCaller", "crate::resources_pb::invalid", false, true).checks(None, Some("crate::resources_pb::validate_caller")),
-    StructSpec::new("SpawnSubagentParams", "talos_types::SpawnSubagentRequest", "crate::resources_pb::invalid", false, true),
+    StructSpec::new("SpawnSubagentParams", "talos_types::SpawnSubagentRequest", "crate::resources_pb::invalid", false, true).rules(&[("model_selection", FieldRule::Opt)]),
     StructSpec::new("SendSubagentMessageParams", "talos_types::SendSubagentMessageRequest", "crate::resources_pb::invalid", false, true).rules(&[("target", FieldRule::Expr { enc: "crate::resources_pb::encode_target(value.target)", dec: "crate::resources_pb::decode_target(value.target)?" })]),
     StructSpec::new("WaitSubagentParams", "talos_types::WaitSubagentRequest", "crate::resources_pb::invalid", false, true).rules(&[("target", FieldRule::Expr { enc: "crate::resources_pb::encode_target(value.target)", dec: "crate::resources_pb::decode_target(value.target)?" })]),
     StructSpec::new("InterruptSubagentParams", "talos_types::InterruptSubagentRequest", "crate::resources_pb::invalid", false, true).rules(&[("target", FieldRule::Expr { enc: "crate::resources_pb::encode_target(value.target)", dec: "crate::resources_pb::decode_target(value.target)?" })]),

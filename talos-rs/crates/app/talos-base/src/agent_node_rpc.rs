@@ -156,11 +156,6 @@ impl NodeRpcServer {
         if let Some(adapter) = self.worker_adapter {
             routes = routes
                 .add_service(
-                    pb::worker_environment_rpc_server::WorkerEnvironmentRpcServer::new(
-                        adapter.clone(),
-                    ),
-                )
-                .add_service(
                     pb::talos_server_service_server::TalosServerServiceServer::new(adapter.clone()),
                 )
                 .add_service(pb::agent_harness_rpc_server::AgentHarnessRpcServer::new(

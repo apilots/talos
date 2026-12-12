@@ -1,0 +1,108 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { i18n } from "@/shared/i18n/setup";
+import { useAppStore } from "@/shared/store/app-store";
+import { connectionScope } from "@/shared/store/connection-scope";
+import type { ChatRenderBlock, ChatTimelineItem } from "@/shared/types/ui";
+import { useConversationBlocks } from "@/features/chat";
+import { chatKeys } from "@/features/chat/hooks/chat-query-keys";
+import { historyTextItem, sessionHistory } from "@/features/chat/__tests__/streaming-fixtures";
+import { SubagentsMenu } from "./SubagentsMenu";
+import { SubagentsPanel } from "./SubagentsPanel";
+
+const api = vi.hoisted(() => ({
+  history: vi.fn(),
+  events: vi.fn<(id: string, after: string | undefined, onEvent: unknown, signal: AbortSignal) => Promise<void>>(() => new Promise(() => undefined)),
+  subagents: vi.fn(),
+}));
+
+vi.mock("@/shared/api/client", async original => ({
+  ...await original<typeof import("@/shared/api/client")>(),
+  getTalosClient: () => ({
+    fs: { gitCheckout: () => Promise.resolve({ checkout: { currentBranch: "refs/heads/main" } }) },
+    models: { list: () => Promise.resolve({ models: [] }) },
+    sessions: { ...api, activeTurn: () => Promise.resolve({ activeTurn: null, latestEventId: "ev_2", lastCompletedEventSeq: 2 }) },
+    turns: { events: api.events },
+  }),
+}));
+
+afterEach(async () => { cleanup(); vi.unstubAllGlobals(); await i18n.changeLanguage("en"); });
+
+function Workspace() {
+  const open = useAppStore(state => state.workspaceOpen);
+  return <>
+    <SubagentsMenu sessionId="root" project="talos" />
+    {open && <SubagentsPanel sessionId="root" visible />}
+  </>;
+}
+
+it("opens a row of avatars, then the list and a read-only child transcript", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const store = useAppStore.getState();
+  store.setWorkspaceContext({ scope: "actor", context: { kind: "session", sessionId: "root" } }, true);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(chatKeys.session(connectionScope(store.connection), "root"), { session: { id: "root", nodeId: "embedded" } });
+  api.subagents.mockResolvedValue({
+    data: [{ subagent: { sessionId: "child", path: "/root/Verify" }, status: "completed",
+      statusAt: 1, modelSelection: { modelRef: { provider: "deepseek", id: "deepseek-v4-pro" }, reasoningEffort: "high" } }],
+    nextCursor: null,
+  });
+  api.history.mockResolvedValue(sessionHistory([historyTextItem("answer", "assistant_text", "final_answer", "Checks passed")]));
+  render(<QueryClientProvider client={client}><Workspace /></QueryClientProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Session overview" }));
+  expect(await screen.findByText("talos · main")).toBeVisible();
+  const avatars = await screen.findByRole("button", { name: "Open Subagents" });
+  expect(avatars.textContent).toBe("");
+  fireEvent.click(avatars);
+  const row = await screen.findByRole("button", { name: /Verify/ });
+  expect(row).not.toHaveTextContent("deepseek");
+  fireEvent.click(row);
+  const header = (await screen.findByRole("heading", { name: "Verify" })).closest("header");
+  expect(header).toHaveTextContent("Verifydeepseek-v4-pro · High");
+  expect(header?.querySelector(".agent-avatar")).toBeVisible();
+  expect(await screen.findByText("Checks passed")).toBeVisible();
+  expect(api.history).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "child" }));
+  expect(screen.queryByRole("textbox")).toBeNull();
+  await waitFor(() => expect(api.events).toHaveBeenCalled());
+  const subscription = api.events.mock.calls.at(-1);
+  expect(subscription?.[0]).toBe("child");
+  const key = chatKeys.subagents(connectionScope(store.connection), "root");
+  const original = client.getQueryData(key);
+  await act(async () => { client.setQueryData(key, { pages: [{ data: [], nextCursor: "another" }], pageParams: [null] }); await Promise.resolve(); });
+  await waitFor(() => expect(row).not.toBeInTheDocument());
+  expect(screen.getByText("Checks passed")).toBeVisible();
+  await act(async () => { client.setQueryData(key, original); await Promise.resolve(); });
+  await waitFor(() => expect(screen.getAllByText("Verify")).toHaveLength(2));
+  expect(screen.getByRole("button", { name: "Back to Subagents" })).toBeVisible();
+  await act(async () => { await i18n.changeLanguage("zh-CN"); });
+  expect(header).toHaveTextContent("deepseek-v4-pro · High");
+  fireEvent.click(screen.getByRole("button", { name: "返回 Subagents 列表" }));
+  expect(await screen.findByRole("button", { name: /Verify/ })).toHaveFocus();
+  expect(subscription?.[3].aborted).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "会话概览" }));
+  expect(await screen.findByText("Subagents")).toBeVisible();
+  expect(screen.getByRole("button", { name: "打开 Subagents 列表" })).toBeVisible();
+});
+
+it("keeps actionable collaboration errors and ordinary tools, with a fallback for older servers", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const call: ChatTimelineItem = {
+    kind: "tool_call", itemId: "1", callId: "spawn", phase: "acting", status: "completed",
+    toolName: "spawn_agent", arguments: {}, progress: [], startedAtMs: 1,
+  };
+  const failed = { ...call, itemId: "2", isError: true };
+  const ordinary = { ...call, itemId: "3", toolName: "Read" };
+  const blocks: ChatRenderBlock[] = [{ id: "turn", kind: "timeline", items: [call, failed, ordinary] }];
+  api.subagents.mockResolvedValue({ data: [], nextCursor: null });
+  const { result } = renderHook(() => useConversationBlocks("root", blocks, true), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  expect(result.current).toEqual([{ ...blocks[0], items: [failed, ordinary] }]);
+  expect(blocks[0]).toMatchObject({ items: [call, failed, ordinary] });
+  api.subagents.mockRejectedValueOnce(new Error("Unsupported"));
+  await act(async () => { await client.invalidateQueries(); });
+  await waitFor(() => expect(result.current).toEqual(blocks));
+});

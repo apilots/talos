@@ -32,29 +32,7 @@ pub struct AgentCapabilities {
 pub mod worker_capability {
     use agent_pb::worker_rpc_call::Request;
 
-    pub const HARNESS: &str = "harness";
-    pub const ENVIRONMENT: &str = "environment";
-    pub const PLUGINS: &str = "plugins";
-    pub const SKILLS: &str = "skills";
-    pub const BROWSER: &str = "browser";
-    pub const CONFIG: &str = "config";
-    pub const MEMORY: &str = "memory";
-    pub const AUTOMATION: &str = "automation";
-    pub const DESKTOP: &str = "desktop";
-    pub const RESOURCES: &str = "resources";
-
-    pub const ALL: &[&str] = &[
-        HARNESS,
-        ENVIRONMENT,
-        PLUGINS,
-        SKILLS,
-        BROWSER,
-        CONFIG,
-        MEMORY,
-        AUTOMATION,
-        DESKTOP,
-        RESOURCES,
-    ];
+    pub use crate::routed_capabilities::*;
 
     pub fn all_worker_capabilities() -> Vec<String> {
         ALL.iter().map(|cap| (*cap).to_string()).collect()

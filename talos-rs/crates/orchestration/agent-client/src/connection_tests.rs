@@ -12,7 +12,7 @@ fn test_auth() -> NodeAuth {
 async fn capability_gating_allows_declared_modules_and_rejects_missing_ones() {
     let (_in_tx, in_rx) = mpsc::channel::<Result<pb::NodeToControlFrame, Status>>(4);
     let inbound = tokio_stream::wrappers::ReceiverStream::new(in_rx);
-    let (conn, mut outbound) = AgentExecutionConnection::accept_with_capabilities(
+    let (conn, mut outbound) = AgentExecutionConnection::accept(
         test_auth(),
         vec![worker_capability::HARNESS.to_string()],
         inbound,
@@ -59,21 +59,14 @@ async fn capability_gating_allows_declared_modules_and_rejects_missing_ones() {
 }
 
 #[tokio::test]
-async fn empty_capability_list_defaults_to_full_builtin_support() {
-    let (_in_tx, in_rx) = mpsc::channel::<Result<pb::NodeToControlFrame, Status>>(4);
-    let inbound = tokio_stream::wrappers::ReceiverStream::new(in_rx);
-    let (conn, _outbound) = AgentExecutionConnection::accept(test_auth(), inbound);
-    assert!(conn.supports_capability(worker_capability::HARNESS));
-    assert!(conn.supports_capability(worker_capability::SKILLS));
-    assert!(conn.supports_capability(worker_capability::DESKTOP));
-    conn.close();
-}
-
-#[tokio::test]
 async fn control_calls_use_headroom_beyond_max_normal_calls() {
     let (_in_tx, in_rx) = mpsc::channel::<Result<pb::NodeToControlFrame, Status>>(4);
     let inbound = tokio_stream::wrappers::ReceiverStream::new(in_rx);
-    let (conn, mut outbound) = AgentExecutionConnection::accept(test_auth(), inbound);
+    let (conn, mut outbound) = AgentExecutionConnection::accept(
+        test_auth(),
+        worker_capability::all_worker_capabilities(),
+        inbound,
+    );
     let mut active = Vec::with_capacity(MAX_CALLS);
     for _ in 0..MAX_CALLS {
         let stream = conn
@@ -93,12 +86,14 @@ async fn control_calls_use_headroom_beyond_max_normal_calls() {
         active.push(stream);
     }
 
+    let config = Call::Talos(Box::new(pb::TalosRequest {
+        header: None,
+        payload: Some(pb::talos_request::Payload::Config(pb::ConfigCommand {
+            command: Some(pb::config_command::Command::GetConfig(Box::default())),
+        })),
+    }));
     let overflow = conn
-        .invoke(
-            stream::iter([pb::worker_rpc_call::Request::GetConfig(Box::default())]),
-            1_000,
-            RequestMode::Unary,
-        )
+        .invoke(stream::iter([config]), 1_000, RequestMode::Unary)
         .await
         .err()
         .expect("normal call beyond MAX_CALLS must be rejected");
@@ -128,7 +123,11 @@ async fn control_calls_use_headroom_beyond_max_normal_calls() {
 async fn invoke_timeout_emits_cancel_and_returns_timeout() {
     let (_in_tx, in_rx) = mpsc::channel::<Result<pb::NodeToControlFrame, Status>>(4);
     let inbound = tokio_stream::wrappers::ReceiverStream::new(in_rx);
-    let (conn, mut outbound) = AgentExecutionConnection::accept(test_auth(), inbound);
+    let (conn, mut outbound) = AgentExecutionConnection::accept(
+        test_auth(),
+        worker_capability::all_worker_capabilities(),
+        inbound,
+    );
     let mut stream = conn
         .invoke(
             stream::iter([pb::worker_rpc_call::Request::Shutdown(Box::default())]),

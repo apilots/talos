@@ -10,6 +10,13 @@ const BOXED_PATHS: &[&str] = &[
     ".talos.agent.v1.SkillReply.reply.read",
     ".talos.agent.v1.PluginReply.reply",
     ".talos.agent.v1.PluginCommand.command",
+    ".talos.agent.v1.EnvironmentCommand.command",
+    ".talos.agent.v1.EnvironmentReply.reply",
+    ".talos.agent.v1.ConfigCommand.command",
+    ".talos.agent.v1.ConfigReply.reply",
+    ".talos.agent.v1.DesktopCommand.command",
+    ".talos.agent.v1.MemoryCommand.command",
+    ".talos.agent.v1.MemoryReply.reply",
     ".talos.agent.v1.TalosResponse.result",
     ".talos.agent.v1.WorkerRpcCall.request",
     ".talos.agent.v1.WorkerRpcResult.response",
@@ -22,7 +29,6 @@ const BOXED_PATHS: &[&str] = &[
     ".talos.agent.v1.ConfigUpdateParams.value.llm",
     ".talos.agent.v1.ConfigUpdateParams.value.web_search",
     ".talos.agent.v1.CreateNodeResponse.result",
-    ".talos.agent.v1.GetConfigResponse.result",
     ".talos.agent.v1.GetNodeResponse.result",
     ".talos.agent.v1.PluginDefinition.value",
     ".talos.agent.v1.PluginInstallTarget.value",
@@ -31,7 +37,6 @@ const BOXED_PATHS: &[&str] = &[
     ".talos.agent.v1.StartParams.body",
     ".talos.agent.v1.SubmitInputParams.body",
     ".talos.agent.v1.AgentExecutionSettlement.state",
-    ".talos.agent.v1.UpdateConfigResponse.result",
 ];
 
 // Public domain types whose Rust, JSON, schema and TS layouts equal the wire type.

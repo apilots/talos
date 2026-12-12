@@ -7,7 +7,7 @@ use std::sync::Arc;
 #[cfg(feature = "server")]
 use agent_pb as pb;
 #[cfg(feature = "server")]
-use agent_protocol::{node_pb, resources_pb};
+use agent_protocol::{generated_pb_codecs as gen, node_pb, resources_pb};
 #[cfg(feature = "server")]
 use futures_util::Stream;
 #[cfg(feature = "server")]

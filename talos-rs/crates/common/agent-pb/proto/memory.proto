@@ -111,43 +111,22 @@ message MemorySearchHits {
   repeated MemorySearchHit data = 1;
 }
 
-message ListMemoryFilesRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  MemoryFileListParams params = 3;
+message MemoryCommand {
+  oneof command {
+    MemoryFileListParams list_memory_files = 40;
+    MemoryFileReadParams read_memory_file = 41;
+    MemoryFileWriteParams write_memory_file = 42;
+    MemorySearchParams search_memory = 43;
+    MemoryGetParams get_memory = 44;
+  }
 }
-message ListMemoryFilesResponse {
-  oneof result { MemoryFiles files = 1; Failure failure = 2; }
-}
-message ReadMemoryFileRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  MemoryFileReadParams params = 3;
-}
-message ReadMemoryFileResponse {
-  oneof result { MemoryFile file = 1; Failure failure = 2; }
-}
-message WriteMemoryFileRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  MemoryFileWriteParams params = 3;
-}
-message WriteMemoryFileResponse {
-  oneof result { MemoryFile file = 1; Failure failure = 2; }
-}
-message SearchMemoryRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  MemorySearchParams params = 3;
-}
-message SearchMemoryResponse {
-  oneof result { MemorySearchHits hits = 1; Failure failure = 2; }
-}
-message GetMemoryRequest {
-  NodeAuth auth = 1;
-  WorkerEnvironmentContext context = 2;
-  MemoryGetParams params = 3;
-}
-message GetMemoryResponse {
-  oneof result { MemoryRecord memory = 1; Failure failure = 2; }
+
+message MemoryReply {
+  oneof reply {
+    MemoryFiles list_memory_files = 40;
+    MemoryFile read_memory_file = 41;
+    MemoryFile write_memory_file = 42;
+    MemorySearchHits search_memory = 43;
+    MemoryRecord get_memory = 44;
+  }
 }

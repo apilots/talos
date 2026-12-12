@@ -61,6 +61,9 @@ describe("createDesktopTalosClient", () => {
         if (method === "session/get") {
           return Promise.resolve({ session: { id: "session-1" } } as T);
         }
+        if (method === "session/subagents") {
+          return Promise.resolve({ data: [], nextCursor: "page-2" } as T);
+        }
         if (method === "session/history") {
           return Promise.resolve({
             data: [],
@@ -86,6 +89,8 @@ describe("createDesktopTalosClient", () => {
       activeTurn: null,
       latestEventId: null,
     });
+    await expect(client.sessions.subagents({ sessionId: "session-1", cursor: null, limit: 32 }))
+      .resolves.toEqual({ data: [], nextCursor: "page-2" });
     await client.projects.delete({ project_id: "project-1" });
 
     expect(calls).toEqual([
@@ -95,6 +100,7 @@ describe("createDesktopTalosClient", () => {
         params: { sessionId: "session-1", cursor: null, limit: null },
       },
       { method: "session/active_turn", params: { sessionId: "session-1" } },
+      { method: "session/subagents", params: { sessionId: "session-1", cursor: null, limit: 32 } },
       { method: "project/delete", params: { project_id: "project-1" } },
     ]);
   });

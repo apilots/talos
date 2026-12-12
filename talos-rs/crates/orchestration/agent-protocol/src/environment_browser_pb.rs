@@ -1,9 +1,4 @@
 //! Typed Browser projection; caller/node identity stays in the existing envelope.
-pub use crate::generated_pb_codecs::{
-    decode_browser_snapshot as decode_browser_result,
-    encode_browser_snapshot as encode_browser_result,
-};
-
 use crate::environment_pb::invalid;
 use crate::generated_pb_codecs as gen;
 use agent_pb as pb;
@@ -61,7 +56,8 @@ mod tests {
             },
         };
         assert_eq!(
-            decode_browser_result(encode_browser_result(snapshot.clone()).unwrap()).unwrap(),
+            gen::decode_browser_snapshot(gen::encode_browser_snapshot(snapshot.clone()).unwrap())
+                .unwrap(),
             snapshot
         );
         for operation in [

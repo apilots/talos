@@ -1,8 +1,6 @@
 syntax = "proto3";
 package talos.agent.v1;
 import "common/primitives.proto";
-import "common/error.proto";
-import "common/auth.proto";
 
 enum ConfigPath {
   CONFIG_PATH_UNSPECIFIED = 0;
@@ -59,14 +57,20 @@ message ConfigRead {
 message ConfigDeleted { bool success = 1; }
 message ConfigReloaded { bool success = 1; }
 
-message GetConfigRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; ConfigGetParams params = 3; }
-message GetConfigResponse { oneof result { ConfigRead config = 1; Failure failure = 2; } }
+message ConfigCommand {
+  oneof command {
+    ConfigGetParams get_config = 50;
+    ConfigUpdateParams update_config = 51;
+    ConfigDeleteParams delete_config = 52;
+    Empty reload_config = 53;
+  }
+}
 
-message UpdateConfigRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; ConfigUpdateParams params = 3; }
-message UpdateConfigResponse { oneof result { ConfigRead config = 1; Failure failure = 2; } }
-
-message DeleteConfigRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; ConfigDeleteParams params = 3; }
-message DeleteConfigResponse { oneof result { ConfigDeleted deleted = 1; Failure failure = 2; } }
-
-message ReloadConfigRequest { NodeAuth auth = 1; WorkerEnvironmentContext context = 2; Empty params = 3; }
-message ReloadConfigResponse { oneof result { ConfigReloaded reloaded = 1; Failure failure = 2; } }
+message ConfigReply {
+  oneof reply {
+    ConfigRead get_config = 50;
+    ConfigRead update_config = 51;
+    ConfigDeleted delete_config = 52;
+    ConfigReloaded reload_config = 53;
+  }
+}

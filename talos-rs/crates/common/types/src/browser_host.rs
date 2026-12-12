@@ -26,6 +26,9 @@ pub enum BrowserHostOperation {
     Probe,
     Execute {
         action: BrowserAction,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        turn: Option<crate::AgentTurnRef>,
         target_id: Option<String>,
         element: Option<Box<BrowserHostElement>>,
         upload: Option<BrowserHostUpload>,

@@ -39,6 +39,22 @@ Database migrations handle persisted state during upgrade.
 Upgrade clients and Workers together before selecting Max. Provider aliases
 reuse the advertised reasoning option.
 
+## Subagents
+
+`spawn_agent` accepts an optional `modelSelection` with a `modelRef` (provider
+and id) and optional `reasoningEffort`. Omit the selection to inherit the
+calling session's effective model and effort. An explicit model without an
+effort uses that model's default. Invalid selections fail before child creation.
+The Worker advertises configured model identities and supported efforts in
+the tool description.
+
+`session/subagents` and `GET /v1/sessions/{sessionId}/subagents` page through
+a primary session's descendants, active first. Each entry includes the child
+reference, effective model selection, status and status timestamp. The same
+actor can read child history, active turn and timeline under the parent's
+access checks. Child sessions remain outside ordinary session management
+and direct turn submission.
+
 ## Compatibility review
 
 Review affected callers and replay paths for changes to fields, defaults, errors,

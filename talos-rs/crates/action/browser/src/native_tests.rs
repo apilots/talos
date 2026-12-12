@@ -150,6 +150,13 @@ async fn switching_browser_backends_resets_target_before_first_navigation() {
         )
         .await
         .unwrap();
+        let requests = host.requests.lock().unwrap();
+        let expected_turn =
+            (kind == BrowserTargetKind::Managed).then(|| AgentTurnRef::new("session", turn));
+        assert!(requests.iter().rev().take(3).all(|(_, op)| matches!(op,
+            BrowserHostOperation::Execute { turn, .. } if *turn == expected_turn
+        )));
+        drop(requests);
         let segment = targets(&host);
         let id = match kind {
             BrowserTargetKind::Managed => "17",

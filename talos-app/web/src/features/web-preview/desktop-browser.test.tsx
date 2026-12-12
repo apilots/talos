@@ -13,6 +13,23 @@ beforeEach(() => {
   useAppStore.setState({ desktopBrowser: null, workspaceWindows: [], workspaceOpen: false, workspaceActiveKey: null });
 });
 afterEach(() => { cleanup(); });
+it("uses the current presentation at action time without rebinding on resize or Settings", async () => {
+  useAppStore.getState().setWorkspaceContext({ scope: "actor", context: { kind: "session", sessionId: "chat" } }, true);
+  const agentStart = { sessionId: "chat", tabId: "1" };
+  const { rerender } = renderHook(({ mode }: { mode?: "split" | "hint" }) => useDesktopBrowserWorkspace(mode), { initialProps: {} });
+  await waitFor(() => expect(useAppStore.getState().desktopBrowser?.revision).toBe(1));
+  act(() => fixture.receive?.({ ...state(2), agentStart }));
+  expect(useAppStore.getState()).toMatchObject({ workspaceOpen: false, workspaceAgentTabId: null });
+  rerender({ mode: "hint" });
+  act(() => fixture.receive?.({ ...state(3), agentStart }));
+  expect(useAppStore.getState()).toMatchObject({ workspaceOpen: false, workspaceAgentTabId: "1" });
+  rerender({ mode: "split" });
+  expect(useAppStore.getState().workspaceOpen).toBe(false);
+  act(() => fixture.receive?.({ ...state(4), agentStart }));
+  expect(useAppStore.getState().workspaceOpen).toBe(true);
+  expect(fixture.request).toHaveBeenCalledTimes(1);
+});
+
 it("binds with actor credentials, silently receives Agent tabs and withdraws on scope change", async() => {
   const { unmount } = renderHook(useDesktopBrowserWorkspace);
   await waitFor(() => expect(useAppStore.getState().workspaceWindows).toHaveLength(1));

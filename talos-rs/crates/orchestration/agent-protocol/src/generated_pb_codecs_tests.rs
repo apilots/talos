@@ -1,4 +1,5 @@
 use agent_pb as pb;
+use pb::{talos_request::Payload, worker_rpc_call::Request as Call};
 use talos_error::{ErrorCode, TalosError};
 use talos_types::{
     AutomationInputOrigin, AutomationTurnOrigin, BrowserInputMode, DesktopStreamBinding,
@@ -7,8 +8,7 @@ use talos_types::{
 };
 
 use crate::{
-    automation_pb, connection_pb, desktop_pb, environment_skills_pb, generated_pb_codecs, node_pb,
-    LeaseValidity, NodeAuth,
+    automation_pb, connection_pb, desktop_pb, generated_pb_codecs, node_pb, LeaseValidity, NodeAuth,
 };
 
 fn test_invalid() -> TalosError {
@@ -79,50 +79,60 @@ fn reasoning_effort_round_trips_xhigh_variant_alias() {
     assert!(generated_pb_codecs::decode_reasoning_effort(99, test_invalid).is_err());
 }
 
+fn unary_call(payload: Payload, auth: Option<pb::NodeAuth>) -> Call {
+    Call::Talos(Box::new(pb::TalosRequest {
+        header: auth.map(|auth| pb::RequestHeader {
+            auth: Some(auth),
+            environment: None,
+        }),
+        payload: Some(payload),
+    }))
+}
+
+fn desktop_open() -> Payload {
+    Payload::Desktop(pb::DesktopCommand {
+        command: Some(pb::desktop_command::Command::DesktopOpen(Box::default())),
+    })
+}
+
 #[test]
 fn connection_auth_extracts_auth_across_boxed_and_present_requests() {
     let auth = pb::NodeAuth {
         node_id: "node-1".into(),
         token: "secret-token".into(),
     };
-    let with_auth =
-        pb::worker_rpc_call::Request::DesktopOpen(Box::new(pb::DesktopOpenRpcRequest {
-            auth: Some(auth.clone()),
-            context: None,
+    for request in [
+        Call::WorktreeOperation(Box::new(pb::WorktreeOperationRequest {
+            header: Some(pb::RequestHeader {
+                auth: Some(auth.clone()),
+                environment: None,
+            }),
             params: None,
-        }));
-    assert_eq!(connection_pb::auth(&with_auth), Some(&auth));
-
-    let boxed_with_auth =
-        pb::worker_rpc_call::Request::ForkSessionHistory(Box::new(pb::ForkSessionHistoryRequest {
+        })),
+        Call::ForkSessionHistory(Box::new(pb::ForkSessionHistoryRequest {
             auth: Some(auth.clone()),
             params: None,
             caller: None,
-        }));
-    assert_eq!(connection_pb::auth(&boxed_with_auth), Some(&auth));
-
-    let missing_auth = pb::worker_rpc_call::Request::Talos(Box::new(pb::TalosRequest {
-        header: None,
-        payload: Some(pb::talos_request::Payload::Plugins(pb::PluginCommand {
+        })),
+        unary_call(desktop_open(), Some(auth.clone())),
+        unary_call(
+            Payload::Skill(pb::SkillCommand {
+                command: Some(pb::skill_command::Command::List(Default::default())),
+            }),
+            Some(auth.clone()),
+        ),
+    ] {
+        assert_eq!(connection_pb::auth(&request), Some(&auth));
+    }
+    let missing_auth = unary_call(
+        Payload::Plugins(pb::PluginCommand {
             command: Some(pb::plugin_command::Command::UpdateMcpCredentials(
                 Box::default(),
             )),
-        })),
-    }));
-    assert_eq!(connection_pb::auth(&missing_auth), None);
-
-    let talos_with_auth = pb::worker_rpc_call::Request::Talos(Box::new(pb::TalosRequest {
-        header: Some(pb::RequestHeader {
-            auth: Some(auth.clone()),
-            environment: None,
         }),
-        payload: Some(pb::talos_request::Payload::Skill(pb::SkillCommand {
-            command: Some(pb::skill_command::Command::List(pb::SkillsListParams {
-                include_disabled: false,
-            })),
-        })),
-    }));
-    assert_eq!(connection_pb::auth(&talos_with_auth), Some(&auth));
+        None,
+    );
+    assert_eq!(connection_pb::auth(&missing_auth), None);
 }
 
 #[test]
@@ -161,12 +171,11 @@ fn desktop_skills_automation_and_node_codecs_round_trip_and_validate() {
         include_disabled: true,
     };
     let encoded_skills =
-        environment_skills_pb::encode_list_skills_params(skills_req.clone()).unwrap();
+        generated_pb_codecs::encode_skills_list_params(skills_req.clone()).unwrap();
     assert_eq!(
-        environment_skills_pb::decode_list_skills_params(Some(encoded_skills)).unwrap(),
+        generated_pb_codecs::decode_skills_list_params(encoded_skills).unwrap(),
         skills_req
     );
-    assert!(environment_skills_pb::decode_list_skills_params(None).is_err());
 
     let origin = AutomationInputOrigin {
         message_id: "msg-1".into(),
@@ -221,7 +230,6 @@ fn desktop_skills_automation_and_node_codecs_round_trip_and_validate() {
 #[test]
 fn control_call_and_capability_routing_cover_control_and_module_variants() {
     use crate::worker_capability;
-    use pb::worker_rpc_call::Request as Call;
 
     for control_req in [
         Call::SubmitInput(Box::default()),
@@ -231,55 +239,80 @@ fn control_call_and_capability_routing_cover_control_and_module_variants() {
     ] {
         assert!(connection_pb::is_control_call(&control_req));
     }
-    let skill_talos = || {
-        Call::Talos(Box::new(pb::TalosRequest {
-            header: None,
-            payload: Some(pb::talos_request::Payload::Skill(pb::SkillCommand {
-                command: Some(pb::skill_command::Command::List(pb::SkillsListParams {
-                    include_disabled: false,
-                })),
-            })),
-        }))
-    };
-    let browser_talos = || {
-        Call::Talos(Box::new(pb::TalosRequest {
-            header: None,
-            payload: Some(pb::talos_request::Payload::Browser(pb::BrowserCommand {
-                command: Some(pb::browser_command::Command::Execute(pb::BrowserParams {
-                    operation: None,
-                })),
-            })),
-        }))
-    };
     for normal_req in [
         Call::Start(Box::default()),
         Call::CompactSession(Box::default()),
-        skill_talos(),
         Call::WorktreeOperation(Box::default()),
     ] {
         assert!(!connection_pb::is_control_call(&normal_req));
     }
 
-    for (command, seconds) in [
+    for (payload, expected) in [
         (
-            pb::plugin_command::Command::ListPlugins(Box::default()),
-            None,
+            Payload::Skill(pb::SkillCommand {
+                command: Some(pb::skill_command::Command::List(Default::default())),
+            }),
+            worker_capability::SKILLS,
         ),
         (
+            Payload::Browser(pb::BrowserCommand {
+                command: Some(pb::browser_command::Command::Execute(Default::default())),
+            }),
+            worker_capability::BROWSER,
+        ),
+        (
+            Payload::Plugins(pb::PluginCommand {
+                command: Some(pb::plugin_command::Command::ListPlugins(Box::default())),
+            }),
+            worker_capability::PLUGINS,
+        ),
+        (
+            Payload::Environment(pb::EnvironmentCommand {
+                command: Some(pb::environment_command::Command::WorkspaceInfo(
+                    Box::default(),
+                )),
+            }),
+            worker_capability::ENVIRONMENT,
+        ),
+        (
+            Payload::Config(pb::ConfigCommand {
+                command: Some(pb::config_command::Command::GetConfig(Box::default())),
+            }),
+            worker_capability::CONFIG,
+        ),
+        (
+            Payload::Memory(pb::MemoryCommand {
+                command: Some(pb::memory_command::Command::GetMemory(Box::default())),
+            }),
+            worker_capability::MEMORY,
+        ),
+        (desktop_open(), worker_capability::DESKTOP),
+    ] {
+        let call = unary_call(payload, None);
+        assert!(!connection_pb::is_control_call(&call));
+        assert_eq!(
+            worker_capability::required_capability_for_call(&call),
+            expected
+        );
+    }
+
+    for (command, seconds) in [
+        (pb::plugin_command::Command::ListPlugins(Box::default()), 10),
+        (
             pb::plugin_command::Command::AddPluginSource(Box::default()),
-            Some(60),
+            60,
         ),
         (
             pb::plugin_command::Command::PreparePluginChange(Box::default()),
-            Some(600),
+            600,
         ),
         (
             pb::plugin_command::Command::InstallPlugin(Box::default()),
-            Some(300),
+            300,
         ),
         (
             pb::plugin_command::Command::StartMcpAuthentication(Box::default()),
-            Some(60),
+            60,
         ),
     ] {
         let request = pb::TalosRequest {
@@ -289,8 +322,8 @@ fn control_call_and_capability_routing_cover_control_and_module_variants() {
             })),
         };
         assert_eq!(
-            crate::submit_request_timeout(&request),
-            seconds.map(std::time::Duration::from_secs)
+            connection_pb::submit_request_timeout(&request),
+            std::time::Duration::from_secs(seconds)
         );
     }
 
@@ -309,36 +342,7 @@ fn control_call_and_capability_routing_cover_control_and_module_variants() {
         worker_capability::RESOURCES
     );
     assert_eq!(
-        worker_capability::required_capability_for_call(&skill_talos()),
-        worker_capability::SKILLS
-    );
-    assert_eq!(
         worker_capability::required_capability_for_call(&Call::WorktreeOperation(Box::default())),
         worker_capability::ENVIRONMENT
-    );
-    assert_eq!(
-        worker_capability::required_capability_for_call(&Call::Talos(Box::new(pb::TalosRequest {
-            header: None,
-            payload: Some(pb::talos_request::Payload::Plugins(pb::PluginCommand {
-                command: Some(pb::plugin_command::Command::ListPlugins(Box::default())),
-            })),
-        }))),
-        worker_capability::PLUGINS
-    );
-    assert_eq!(
-        worker_capability::required_capability_for_call(&Call::GetConfig(Box::default())),
-        worker_capability::CONFIG
-    );
-    assert_eq!(
-        worker_capability::required_capability_for_call(&Call::GetMemory(Box::default())),
-        worker_capability::MEMORY
-    );
-    assert_eq!(
-        worker_capability::required_capability_for_call(&browser_talos()),
-        worker_capability::BROWSER
-    );
-    assert_eq!(
-        worker_capability::required_capability_for_call(&Call::DesktopOpen(Box::default())),
-        worker_capability::DESKTOP
     );
 }

@@ -4,10 +4,8 @@ use std::{
     error::Error,
 };
 
-use super::emit_environment_rpc::{emit_standard_entry, variants};
-use super::rpc_routes_specs::{
-    ResolvedRpc, StreamDir, TimeoutSpec, ENV_RPCS, HARNESS_RPCS, TALOS_RPCS,
-};
+use super::emit_environment_rpc::variants;
+use super::rpc_routes_specs::{ResolvedRpc, StreamDir, TimeoutSpec, HARNESS_RPCS, TALOS_RPCS};
 use crate::{short_type, to_pascal_ident, to_snake_name, CodegenCtx};
 
 /// SessionRequest is shared by several methods. Other messages may have a
@@ -34,16 +32,13 @@ fn envelope_field<'a>(
 pub fn resolve_all(
     fds: &FileDescriptorSet,
     ctx: &CodegenCtx,
-) -> Result<(Vec<ResolvedRpc>, String), Box<dyn Error>> {
+) -> Result<Vec<ResolvedRpc>, Box<dyn Error>> {
     let calls = variants(ctx, "WorkerRpcCall", "request")?;
     let replies = variants(ctx, "WorkerRpcResult", "response")?;
-    let plugins = variants(ctx, "PluginCommand", "command")?;
     let mut seen_calls = BTreeSet::new();
     let mut resolved = Vec::new();
-    let mut standard_entries = String::new();
     for (service, specs) in [
         ("AgentHarnessRpc", HARNESS_RPCS),
-        ("WorkerEnvironmentRpc", ENV_RPCS),
         ("TalosServerService", TALOS_RPCS),
     ] {
         let descriptor = fds
@@ -56,11 +51,6 @@ pub fn resolve_all(
         let mut methods: BTreeMap<_, _> = descriptor.method.iter().map(|m| (m.name(), m)).collect();
         for spec in specs {
             let method_snake = to_snake_name(spec.proto_method);
-            if service == "WorkerEnvironmentRpc"
-                && plugins.iter().any(|field| field.name() == method_snake)
-            {
-                continue;
-            }
             let method = methods
                 .remove(spec.proto_method)
                 .ok_or_else(|| format!("unknown or duplicate {service}.{}", spec.proto_method))?;
@@ -121,7 +111,6 @@ pub fn resolve_all(
                 connect_handler,
                 capability: spec.capability,
             };
-            emit_standard_entry(&mut standard_entries, ctx, &r, spec.flavor)?;
             resolved.push(r);
         }
         if !methods.is_empty() {
@@ -133,5 +122,5 @@ pub fn resolve_all(
             return Err(format!("unmapped WorkerRpcCall.request field: {}", field.name()).into());
         }
     }
-    Ok((resolved, standard_entries))
+    Ok(resolved)
 }

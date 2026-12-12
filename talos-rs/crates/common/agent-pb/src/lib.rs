@@ -55,7 +55,6 @@ mod tests {
             "desktop.proto",
             "automation.proto",
             "resources.proto",
-            "environment_agents.proto",
         ];
         let mut message_names = BTreeSet::new();
         let mut enum_names = BTreeSet::new();
@@ -134,7 +133,6 @@ mod tests {
                 node_id: "node-1".to_string(),
                 token: "secret".to_string(),
             }),
-            params: Some(Empty {}),
             stream_heartbeat: true,
             capabilities: vec!["harness".to_string()],
         };

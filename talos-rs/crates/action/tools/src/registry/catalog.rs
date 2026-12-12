@@ -23,11 +23,25 @@ impl ToolRegistry {
     }
 
     pub fn tool_catalog(&self) -> ToolCatalog {
+        self.build_catalog(false)
+    }
+
+    // Dispatch and local policy checks only need the static tool metadata.
+    pub(super) fn build_catalog(&self, for_model: bool) -> ToolCatalog {
         let mut specs = self
             .specs
             .iter()
             .map(|entry| entry.value().clone())
             .collect::<Vec<_>>();
+        if let (true, Some(models), Some(spawn)) = (
+            for_model,
+            &self.subagent_models,
+            specs.iter_mut().find(|spec| {
+                spec.source == ToolSource::Collaboration && spec.definition.name == "spawn_agent"
+            }),
+        ) {
+            crate::tools::subagent::describe_models(&mut spawn.definition.description, models());
+        }
         if let Some(manager) = self.mcp_manager.get("default") {
             specs.extend(manager.all_tool_specs());
         }
@@ -46,6 +60,28 @@ impl ToolRegistry {
         ToolCatalog::new(specs)
     }
 
+    /// Get a list of available tool names.
+    pub fn list_tool_names(&self) -> Vec<String> {
+        self.tool_catalog()
+            .specs()
+            .iter()
+            .map(|spec| spec.definition.name.clone())
+            .collect()
+    }
+
+    /// Get a list of available tool names that are allowed by policy.
+    pub fn list_allowed_tool_names(&self) -> Vec<String> {
+        self.tool_catalog()
+            .specs()
+            .iter()
+            .filter(|spec| {
+                Self::is_static_policy_exempt(spec)
+                    || self.policy_checker.policy.is_allowed(&spec.definition.name)
+            })
+            .map(|spec| spec.definition.name.clone())
+            .collect()
+    }
+
     /// Check if a tool is available and allowed by policy.
     pub fn is_tool_available(&self, name: &str) -> bool {
         self.tool_catalog()
@@ -59,7 +95,7 @@ impl ToolRegistry {
 
     /// Return all registered tools as model-friendly definitions.
     pub fn get_tool_definitions(&self) -> Vec<ToolDefinition> {
-        self.tool_catalog().model_definitions()
+        self.build_catalog(true).model_definitions()
     }
 
     pub fn tool_supports_parallel(&self, name: &str, workspace_roots: &[&std::path::Path]) -> bool {

@@ -2,7 +2,7 @@
 
 [Coverage ownership across 18 journeys](spec/refactor-050-codebase-simplification/design.md#workflow-reuse) ·
 [Source ranges and estimates](spec/refactor-050-codebase-simplification/execution-plan.md#net-reduction-estimate) ·
-[Measured results](spec/refactor-050-codebase-simplification/execution-plan.md#cumulative-change-from-dfecef7a4)
+[Measured results](spec/refactor-050-codebase-simplification/execution-plan.md#worker-protocol-cutover)
 
 **Draft** · `refactor/049-phase1-pb` · [PR #271](https://github.com/apilots/talos/pull/271)
 
@@ -17,22 +17,25 @@ settlement. Do not bypass the Harness or move execution into Server.
    Reuse the existing descriptor lists for the Worker environment API.
 2. Use the same SQLite projection and shared execution objects across compatible
    tests. Keep independent state, real transport, timing, failure and UI checks.
-3. Compare against integrated main `dfecef7a4`. Run scoped cases while working,
-   then the full local gates. Reserve real-service E2E for release.
+3. Integrate main `92e4895f3`. Generate the Session subagent query from the
+   Gateway manifest. Preserve read-only access, model selection and browser feedback.
+4. Ship Server and Worker together. All 52 unary Worker environment operations
+   use the same PB envelope. Worktree progress streams on the same service.
+   Only advertised capabilities are available. No legacy route remains.
 
 ## Target and evidence
 
-| Source | Main raw | Previous `932995de9` | Current raw | Saved this batch | Saved since main |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Production | 276,423 | 262,226 | 261,349 | 877 | 15,074 |
-| Tests and fixtures | 203,584 | 196,133 | 194,439 | 1,694 | 9,145 |
-| Total | 480,007 | 458,359 | 455,788 | 2,571 | 24,219 |
+| Source | Integrated main | Branch | Net raw reduction |
+| --- | ---: | ---: | ---: |
+| Production | 277,435 | 261,385 | 16,050 |
+| Tests and fixtures | 204,332 | 195,223 | 9,109 |
+| Total | 481,767 | 456,608 | 25,159 |
 
-Keep the original **50,000–70,000 lines and 30%–35%** test targets. The
-shortfalls are **40,855** and **51,931** lines respectively. The previous
-1,198-line batch is already included. See the [ledger](spec/refactor-050-codebase-simplification/execution-plan.md#implementation-ledger)
-for classification effects and retained coverage. The 18 reviewed journeys do
-not justify removing another layer. Keep #271 Draft.
+Keep both test targets **50,000–70,000 lines and 30%–35%**. The respective
+shortfalls are **40,891** and **52,191** lines against the integrated main.
+The [ledger](spec/refactor-050-codebase-simplification/execution-plan.md#worker-protocol-cutover)
+also records the original frozen baseline and the cost of retaining new coverage.
+Keep #271 Draft and reserve real-service E2E for release.
 
 # Worker Turn Storage and Session Fork
 

@@ -22,7 +22,7 @@ export class DesktopBrowserHost {
   readonly workspace = new BrowserWorkspace((user, create) => this.account(user, create));
   private account(user:string,create=false):WebsiteAccount|undefined {
     let account=this.accounts.get(user);
-    if(!account && create){if(this.accounts.size>=2)throw new Error("Browser account capacity exceeded.");account=new WebsiteAccount(user,()=>this.workspace.publish(user));this.accounts.set(user,account);}
+    if(!account && create){if(this.accounts.size>=2)throw new Error("Browser account capacity exceeded.");account=new WebsiteAccount(user,agentStart=>this.workspace.publish(user, null, agentStart));this.accounts.set(user,account);}
     return account;
   }
   private chrome: ChromeConnection | undefined;
@@ -167,8 +167,9 @@ export class DesktopBrowserHost {
         throw new Error("The browser tab was closed. Inspect the page again.");
       }
       if (!tab && action.kind==="state") tab=tabs[0];
+      const onStart = !connected && operation.turn ? account.firstTarget(operation.turn) : undefined;
       if (action.kind==="tab") {
-        if (action.action==="open") { tab=await wait(()=>owner.open(checkedUrl(action.url ?? "about:blank"),check)); }
+        if (action.action==="open") { tab=await wait(()=>owner.open(checkedUrl(action.url ?? "about:blank"),check,onStart)); }
         else {
           const tabId=action.tabId ?? (action.action==="close" ? operation.targetId : null);
           tab=tabs.find(t=>t.id===tabId);
@@ -180,6 +181,8 @@ export class DesktopBrowserHost {
       }
       if (!tab) {check();tab=await wait(()=>owner.open("about:blank",check));}
       const current=tab;
+      const feedback = !connected && operation.turn ? current.feedback : undefined;
+      if (action.kind !== "tab" || action.action !== "open") onStart?.(current);
       input=current.send;
       const send:Send=(method,params)=>wait(()=>current.send(method,params));
       const prepareInput=async()=>{
@@ -212,6 +215,7 @@ export class DesktopBrowserHost {
           await send("Input.dispatchMouseEvent",{type:"mouseMoved",x,y});
           await send("Input.dispatchMouseEvent",{type:"mousePressed",x,y,button:"left",buttons:1,clickCount:1});
           await send("Input.dispatchMouseEvent",{type:"mouseReleased",x,y,button:"left",buttons:0,clickCount:1});
+          feedback?.click(x, y);
           await send("Runtime.evaluate",{expression:"new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(0))))",awaitPromise:true,returnByValue:true});
         } else if(action.kind==="fill") {
           if(!["input","textarea"].includes(element.tag)&&element.attributes.contenteditable!=="true")throw new Error("Select a text input or editable element.");
@@ -231,7 +235,9 @@ export class DesktopBrowserHost {
             }
           }`});
           if(selected.exceptionDetails)throw new Error("Browser text selection failed.");
+          const showCaret = await feedback?.prepareFill();
           await send("Input.insertText",{text:action.text});
+          showCaret?.();
         } else {
           const upload=operation.upload;
           if(!upload || upload.dataBase64.length>28*1024*1024)throw new Error("An authorized Turn attachment is required.");

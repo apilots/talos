@@ -4,8 +4,17 @@ import path from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
 import {app,WebContentsView,session,type BaseWindow,type DownloadItem,type Session} from "electron";
 import {trackInputs,release,type Send} from "./browser-input";
-import type {DesktopBrowserBounds,DesktopBrowserTab} from "@talos/sdk-app-server/desktop";
-export type WebsiteTab={id:string;send:Send;view?:WebContentsView;url:()=>string;title:()=>string};
+import { BrowserFeedback, type InputFeedback } from "./browser-feedback";
+import type { AppProtocol } from "@talos/sdk-core";
+import type {DesktopBrowserBounds,DesktopBrowserTab,DesktopBrowserState} from "@talos/sdk-app-server/desktop";
+export type WebsiteTab = {
+  id: string;
+  send: Send;
+  view?: WebContentsView;
+  url: () => string;
+  title: () => string;
+  feedback?: InputFeedback;
+};
 export const MAX_TABS=16;
 const resources=path.join(path.dirname(fileURLToPath(import.meta.url)),"browser-window");
 const homeUrl=pathToFileURL(path.join(resources,"home/home.html")).href;
@@ -24,12 +33,16 @@ export interface WebsitePreviewOptions {
 }
 /** Owns isolated website targets. Presentation never changes the operation target. */
 export class WebsiteAccount {
+  private readonly feedback = new BrowserFeedback();
   private window:BaseWindow|undefined;
   private presentation:{id:string;bounds:DesktopBrowserBounds}|undefined;
   private get detachedWhileMinimized():boolean {return this.platform==="darwin" && Boolean(this.window?.isMinimized());}
   private readonly windowClosed=()=>this.attach(undefined);
   private readonly synchronizeViews=()=>{
-    const window=this.window;if(!window || window.isDestroyed())return;
+    const window=this.window;
+    if (!window || window.isDestroyed()) { this.feedback.present(); return; }
+    const selected = this.presentation && this.views.get(this.presentation.id);
+    this.feedback.present(window.isMinimized() ? undefined : selected?.view?.webContents);
     for(const tab of this.views.values())if(tab.view) {
       // A minimized macOS native ancestor suspends its compositor even with
       // backgroundThrottling disabled. Detached targets keep painting without
@@ -40,13 +53,22 @@ export class WebsiteAccount {
     }
   };
   private readonly views=new Map<string,WebsiteTab>();
+  private readonly lastPresentedTurn = new Map<string, string>();
   private readonly partition:string;
   error:string|null=null;
   private downloadSession:Session|undefined;
   private readonly downloads=new Map<DownloadItem,string>();
   private downloadPath:string|undefined;
   get downloadDirectory():string {return this.downloadPath??=downloadRoot(this.user);}
-  constructor(private readonly user:string,private readonly changed:()=>void=()=>{},private readonly platform:NodeJS.Platform=process.platform,private readonly preview?:WebsitePreviewOptions) {this.partition=preview?.partition??`persist:talos-browser-${createHash("sha256").update(user).digest("hex").slice(0,32)}`;}
+  constructor(private readonly user:string,private readonly changed:(agentStart?: DesktopBrowserState["agentStart"])=>void=()=>{},private readonly platform:NodeJS.Platform=process.platform,private readonly preview?:WebsitePreviewOptions) {this.partition=preview?.partition??`persist:talos-browser-${createHash("sha256").update(user).digest("hex").slice(0,32)}`;}
+  /** Record a turn only when a target exists. Renderer rebinds must respect manual collapse. */
+  firstTarget({sessionId, turnId}: AppProtocol.AgentTurnRef) {
+    if (this.lastPresentedTurn.get(sessionId) === turnId) return;
+    return (tab: WebsiteTab) => {
+      this.lastPresentedTurn.set(sessionId, turnId);
+      this.changed({ sessionId, tabId: tab.id });
+    };
+  }
   private checkedUrl(url:string):string {
     if(this.preview && new URL(url).protocol==="talos-preview:")return new URL(url).href;
     return checkedUrl(url);
@@ -103,7 +125,7 @@ export class WebsiteAccount {
   snapshot():DesktopBrowserTab[] {
     return [...this.views.values()].map(tab=>({id:tab.id,title:tab.title()||"New tab",url:tab.url(),back:tab.view?.webContents.navigationHistory.canGoBack()??false,forward:tab.view?.webContents.navigationHistory.canGoForward()??false,loading:tab.view?.webContents.isLoading()??false}));
   }
-  async open(url:string,check:()=>void=()=>{}):Promise<WebsiteTab> {
+  async open(url:string,check:()=>void=()=>{},onCreated?:(tab:WebsiteTab)=>void):Promise<WebsiteTab> {
     check();if(this.views.size>=MAX_TABS)throw new Error("Browser tab capacity exceeded.");
     this.checkedUrl(url);
     const browserSession=session.fromPartition(this.partition);
@@ -125,11 +147,16 @@ export class WebsiteAccount {
       try {const result:unknown=await wc.debugger.sendCommand(method,params);if(!result||typeof result!=="object"||Array.isArray(result))throw new Error("Invalid browser command response.");return result as Record<string,unknown>;}
       finally {if(keyEvent && --keyDispatches===0 && !wc.isDestroyed())wc.setIgnoreMenuShortcuts(false);}
     };
-    const tab:WebsiteTab={id,view,send:trackInputs(send),url:()=>wc.getURL()===homeUrl?"about:blank":wc.getURL(),title:()=>wc.getTitle()};
+    const tab: WebsiteTab = {
+      id, view, send: trackInputs(send),
+      url: () => wc.getURL() === homeUrl ? "about:blank" : wc.getURL(),
+      title: () => wc.getTitle(),
+      feedback: this.preview ? undefined : this.feedback.bind(wc),
+    };
     view.setBounds({x:0,y:0,width:1180,height:752});
     this.views.set(id,tab);
     if(this.window && !this.detachedWhileMinimized)this.window.contentView.addChildView(view,0);
-    wc.once("destroyed",()=>{this.views.delete(id);this.changed();});
+    wc.once("destroyed",()=>{if(this.presentation?.id===id)this.feedback.present();this.views.delete(id);this.changed();});
     // Reapply after navigation so a detached, minimized target can capture its first frame.
     wc.on("did-finish-load",()=>wc.setBackgroundThrottling(false));
     wc.on("content-bounds-updated",event=>event.preventDefault());
@@ -145,7 +172,8 @@ export class WebsiteAccount {
       if(this.preview && wc.getURL().startsWith("talos-preview:") && /^https?:/.test(target)){event.preventDefault();this.preview.onPopup(target);}
     }catch{event.preventDefault();}};
     wc.on("will-navigate",navigation);wc.on("will-redirect",navigation);
-    this.changed();check();await wc.loadURL(url==="about:blank"?homeUrl:this.checkedUrl(url));check();this.changed();return tab;
+    if (onCreated) onCreated(tab); else this.changed();
+    check();await wc.loadURL(url==="about:blank"?homeUrl:this.checkedUrl(url));check();this.changed();return tab;
   }
   attach(window:BaseWindow|undefined):void {
     if(this.window===window)return;
@@ -176,7 +204,11 @@ export class WebsiteAccount {
     const wc=this.views.get(id)?.view?.webContents;if(!wc)throw new Error("Unknown tab.");
     let timer:ReturnType<typeof setTimeout>|undefined;
     try {
-      const image=await Promise.race([wc.capturePage(undefined,{stayHidden:true,stayAwake:true}),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error("Browser capture timed out.")),3000);})]);
+      const capture = async () => {
+        await this.feedback.beforeCapture(wc);
+        return wc.capturePage(undefined,{stayHidden:true,stayAwake:true});
+      };
+      const image=await Promise.race([capture(),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(new Error("Browser capture timed out.")),3000);})]);
       if(image.isEmpty())throw new Error("Browser page could not be captured.");
       return image.toPNG().toString("base64");
     } finally {clearTimeout(timer);}
@@ -194,6 +226,6 @@ export class WebsiteAccount {
       try {rmSync(directory,{recursive:true,force:true});}catch(error){this.failDownload(error);}
     }
     for(const tab of this.views.values())tab.view?.webContents.close({waitForBeforeUnload:false});
-    this.views.clear();this.changed();
+    this.views.clear();this.lastPresentedTurn.clear();this.changed();
   }
 }
