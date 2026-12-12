@@ -21,6 +21,21 @@ it("shows a failed history turn even without generated text and reacts to locale
   expect(screen.getByRole("alert").textContent).toMatchInlineSnapshot('"提供方“local”未配置模型“alpha”。"');
 });
 
+it("localizes the interruption heading without changing the backend message", async () => {
+  const error: AppProtocol.ApiError = {
+    code: AppProtocol.ErrorCode.Cancelled,
+    message: "Agent run was interrupted",
+    localization: null,
+  };
+  render(<MessageTimelineBlock block={{ id: "interrupted", kind: "timeline", items: [], error }}
+    copiedLabel="Copied" copyLabel="Copy" helpfulLabel="Helpful" notHelpfulLabel="Not helpful" />);
+  expect(screen.getByText("Interrupted")).not.toBeNull();
+  expect(screen.getByRole("alert").textContent).toBe(error.message);
+  await act(() => i18n.changeLanguage("zh-CN"));
+  expect(screen.getByText("已中断")).not.toBeNull();
+  expect(screen.getByRole("alert").textContent).toBe(error.message);
+});
+
 it("keeps turn warnings in their original activity position and translates on render", async () => {
   const notice: AppProtocol.AgentSystemNotice = { level: "warning", content: { type: "promptWarning", data: {
     message: "Prompt bootstrap file is missing: IDENTITY.md",

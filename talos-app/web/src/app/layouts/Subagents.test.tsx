@@ -3,7 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import "@/shared/i18n/setup";
+import { i18n } from "@/shared/i18n/setup";
 import { useAppStore } from "@/shared/store/app-store";
 import { connectionScope } from "@/shared/store/connection-scope";
 import type { ChatRenderBlock, ChatTimelineItem } from "@/shared/types/ui";
@@ -29,7 +29,7 @@ vi.mock("@/shared/api/client", async original => ({
   }),
 }));
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(async () => { cleanup(); vi.unstubAllGlobals(); await i18n.changeLanguage("en"); });
 
 function Workspace() {
   const open = useAppStore(state => state.workspaceOpen);
@@ -76,9 +76,15 @@ it("opens a row of avatars, then the list and a read-only child transcript", asy
   expect(screen.getByText("Checks passed")).toBeVisible();
   await act(async () => { client.setQueryData(key, original); await Promise.resolve(); });
   await waitFor(() => expect(screen.getAllByText("Verify")).toHaveLength(2));
-  fireEvent.click(screen.getByRole("button", { name: "Back to subagents" }));
+  expect(screen.getByRole("button", { name: "Back to Subagents" })).toBeVisible();
+  await act(async () => { await i18n.changeLanguage("zh-CN"); });
+  expect(header).toHaveTextContent("deepseek-v4-pro · High");
+  fireEvent.click(screen.getByRole("button", { name: "返回 Subagents 列表" }));
   expect(await screen.findByRole("button", { name: /Verify/ })).toHaveFocus();
   expect(subscription?.[3].aborted).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "会话概览" }));
+  expect(await screen.findByText("Subagents")).toBeVisible();
+  expect(screen.getByRole("button", { name: "打开 Subagents 列表" })).toBeVisible();
 });
 
 it("keeps actionable collaboration errors and ordinary tools, with a fallback for older servers", async () => {
