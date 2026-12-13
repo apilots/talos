@@ -81,7 +81,8 @@ it("shows native output, cancels only the selected work kind and reads history o
   api.sessions.activity.mockResolvedValueOnce({ type: "backgroundWork", items: [
     { kind: "tool", id: "shared", title: "Review file", status: null, cancellable: false, output: [] }, terminal,
   ] }).mockResolvedValueOnce({ type: "cancelWork", item: { ...terminal, status: "cancelled", cancellable: false } })
-    .mockResolvedValueOnce({ type: "nativeHistory", messages: [{ id: "m1", role: "assistant", text: "Provider-only message" }] });
+    .mockResolvedValueOnce({ type: "nativeHistory", messages: [{ id: "m1", role: "assistant", text: "Provider-only message" }] })
+    .mockResolvedValueOnce({ type: "backgroundWork", items: [] });
   const cache = new QueryClient();
   const view = render(nativeDetails(cache));
   try {
@@ -95,8 +96,8 @@ it("shows native output, cancels only the selected work kind and reads history o
     expect(screen.getByText("Review file")).toBeTruthy();
     fireEvent.click(screen.getByText("Provider history"));
     await screen.findByText("Provider-only message");
-    expect(api.sessions.activity).toHaveBeenCalledTimes(3);
-    expect(api.sessions.activity).toHaveBeenLastCalledWith({ sessionId: "s1", action: { type: "nativeHistory" } });
+    await waitFor(() => expect(screen.queryByText("Review file")).toBeNull());
+    expect(api.sessions.activity).toHaveBeenLastCalledWith({ sessionId: "s1", action: { type: "backgroundWork" } });
   } finally { view.unmount(); cache.clear(); }
 });
 

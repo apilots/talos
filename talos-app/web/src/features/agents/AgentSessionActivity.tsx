@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AppProtocol, TalosApiError } from "@talos/sdk-core";
 import { RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { isServiceUnavailable } from "@/shared/api/is-service-unavailable";
 import { getTalosClient } from "@/shared/api/client";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { outputContentToText } from "@/shared/types/domain";
@@ -44,7 +45,9 @@ export function AgentSessionActivity({ sessionId, nodeId, agentId, lastCompleted
     },
   });
   const work = useQuery({
-    queryKey, enabled: showWork, retry: false, refetchOnWindowFocus: false,
+    queryKey, enabled: showWork,
+    retry: (count, error) => count === 0 && isServiceUnavailable(error),
+    refetchOnWindowFocus: false,
     refetchInterval: query => !stop.isPending && !query.state.error &&
       query.state.data?.some(item => item.status === "running" || item.status === "queued")
       ? 2_000 : false,
@@ -68,6 +71,7 @@ export function AgentSessionActivity({ sessionId, nodeId, agentId, lastCompleted
       if (result.type !== "nativeHistory") throw new Error(t("loadFailed"));
       return result.messages;
     },
+    onSuccess: () => { void cache.invalidateQueries({ queryKey }); },
   });
 
   if (!catalog) return null;

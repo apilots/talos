@@ -132,12 +132,12 @@ pub(crate) struct Work {
     terminals: BTreeMap<String, Terminal>,
     children: BTreeMap<String, schema::SubagentUpdate>,
     idle: bool,
-    background: bool,
+    background_reported: bool,
 }
 
 impl Work {
     pub(crate) fn has_active(&self) -> bool {
-        self.background
+        self.listed.values().any(|listed| *listed)
     }
 
     // A permission may arrive before the corresponding RequiresAction update.
@@ -151,7 +151,7 @@ impl Work {
         let key = match update {
             StateUpdate(state) => {
                 if let Some(items) = state.background() {
-                    self.background = !items.is_empty();
+                    self.background_reported = true;
                     self.replace(items);
                 }
                 let was_idle = self.idle;
@@ -305,6 +305,12 @@ impl Work {
     }
 
     pub(crate) fn items(&self) -> AgentResult<Vec<AgentWorkItem>> {
+        if !self.background_reported {
+            return Err(TalosError::new(
+                ErrorCode::ResourceExpired,
+                "Native background state is unknown",
+            ));
+        }
         let mut items = Vec::new();
         for ((kind, id), listed) in &self.listed {
             let mut item = AgentWorkItem {

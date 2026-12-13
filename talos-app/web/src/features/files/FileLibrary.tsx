@@ -3,7 +3,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { ChevronRight, FileText, FolderOpen, Image as ImageIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { fileListQueryKey } from "@/features/files/api";
+import { sessionFileListKey } from "@/features/files/api";
 import { getTalosClient } from "@/shared/api/client";
 import { userVisibleErrorMessage } from "@/shared/i18n/apiErrorMessage";
 import { cn } from "@/shared/lib/cn";
@@ -34,7 +34,7 @@ export function FileLibrary({ active, nodeId, sessionId, available, unavailableL
   const filesQuery = useInfiniteQuery({
     enabled: Boolean(active && nodeId && sessionId && available),
     initialPageParam: undefined as string | undefined,
-    queryKey: [...fileListQueryKey(scope), nodeId, "library", sessionId],
+    queryKey: [...sessionFileListKey(scope, sessionId), nodeId],
     queryFn: async ({ pageParam }) =>
       (await getTalosClient({ service: "files", nodeId })).files.list({
         ...(pageParam ? { cursor: pageParam } : {}),

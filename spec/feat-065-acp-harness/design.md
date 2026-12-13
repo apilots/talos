@@ -370,6 +370,10 @@ must not fabricate canonical Talos provenance.
   (kind and exact ID), `nativeHistory` or `accountStatus`. The caller cannot
   supply an arbitrary native Session ID. The UI reads private history and account
   facts on demand. Activity previews are bounded and do not replace the journal.
+  A background read may resume the bound V2 Session after replay or disconnect.
+  Only the new attachment's reported work and cancellation capabilities apply.
+  An omitted snapshot leaves status unknown. An empty snapshot reports no
+  managed tasks. Never resubmit a prompt or restore an approval or cancellation.
 - Direct conversations in Agents have no project binding. Fork applies to
   eligible ordinary Sessions only. It needs the native capability and a verified
   end-of-Turn cursor. V1 and V2 retain the final identified assistant message
@@ -421,8 +425,11 @@ artifact. Foreground Tool output can supply inline PNG, JPEG, WebP or embedded
 PDF bytes. Provider checks the declared MIME type against detected bytes and
 applies file count and byte limits. The active Session's authorized storage
 saves each distinct file once per Turn. Canonical Tool results retain the
-returned file IDs, never inline bytes. Native links and paths confer no read
-access. Neither replay nor background previews import files. After local V1
+returned file IDs, never inline bytes. A successful non-project Turn can also
+publish documents and media added by completed foreground tools. Only explicit
+ACP diff additions inside the bound workspace qualify. Read final bytes once
+per path, excluding links, hidden files and Talos state. File service policy
+still applies. Replay, background previews and arbitrary URIs cannot import files. After local V1
 failure, the Session drains updates through the outstanding prompt result
 before allowing reuse. When the peer cannot close a V1 Session, a close
 request conflicts until the outstanding prompt has drained.

@@ -428,7 +428,70 @@ impl TurnOutput {
                 }
             }
         }
-        let snapshot = &tool.snapshot;
+        tool.publish(&events, &self.terminals, Vec::new()).await
+    }
+
+    // Read the final bytes once the foreground has succeeded, never during
+    // approval, history replay, or a later background notification.
+    pub(crate) async fn import_workspace_files(
+        &mut self,
+        provider: &crate::ProviderInner,
+        context: &talos_agent::AgentSessionContext,
+    ) -> AgentResult<()> {
+        let events = self.events().clone();
+        let mut seen = std::collections::BTreeSet::new();
+        for tool in self.tools.values_mut() {
+            if tool.detached
+                || !matches!(
+                    tool.snapshot.status.value(),
+                    Some(schema::ToolCallStatus::Completed)
+                )
+            {
+                continue;
+            }
+            let mut artifacts = Vec::new();
+            for path in tool
+                .added_paths()
+                .filter(|path| seen.insert(path.to_path_buf()))
+            {
+                if let Some(item) = self.files.workspace_file(provider, context, path).await? {
+                    artifacts.push(item);
+                }
+            }
+            if !artifacts.is_empty() {
+                tool.publish(&events, &self.terminals, artifacts).await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Tool {
+    fn added_paths(&self) -> impl Iterator<Item = &std::path::Path> {
+        self.snapshot
+            .content
+            .value()
+            .into_iter()
+            .flatten()
+            .filter_map(|block| match block {
+                schema::ToolCallContent::Diff(diff) => Some(&diff.changes),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|change| match &change.operation {
+                schema::DiffChangeOperation::Add(file) => Some(file.path.0.as_path()),
+                _ => None,
+            })
+    }
+
+    async fn publish(
+        &mut self,
+        events: &AgentEventSink,
+        terminals: &BTreeMap<String, Terminal>,
+        artifacts: Vec<TalosContentItem>,
+    ) -> AgentResult<()> {
+        let snapshot = &self.snapshot;
+        let key = snapshot.tool_call_id.to_string();
         let name = snapshot
             .name
             .value()
@@ -450,7 +513,8 @@ impl TurnOutput {
             progress: Vec::new(),
         })];
         if let Some(output) = snapshot.content.value() {
-            let output = tool_content(output, &self.terminals, Some(&tool.files))?;
+            let mut output = tool_content(output, terminals, Some(&self.files))?;
+            output.extend(artifacts);
             content.push(AgentMessageBlockContent::ToolResult(AgentToolResult {
                 metrics: None,
                 call_id: key,
@@ -462,7 +526,7 @@ impl TurnOutput {
                 ),
             }));
         }
-        tool.blocks = events.replace_message_blocks(&tool.handle, content).await?;
+        self.blocks = events.replace_message_blocks(&self.handle, content).await?;
         Ok(())
     }
 }

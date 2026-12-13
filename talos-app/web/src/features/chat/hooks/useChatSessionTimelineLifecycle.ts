@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { sessionFileListKey } from "@/features/files/api";
 
 import {
   chatKeys,
@@ -69,8 +70,11 @@ export function useChatSessionTimelineLifecycle({
     },
     messageQueue,
     {
-      onCompletedTurn: (turn, eventId) => queryClient.setQueryData<SessionHistoryResponse>(chatKeys.sessionHistory(connectionKey, sessionId, observerComputerId),
-        current => appendHistoryTurn(current, turn, eventId)),
+      onCompletedTurn: (turn, eventId) => {
+        queryClient.setQueryData<SessionHistoryResponse>(chatKeys.sessionHistory(connectionKey, sessionId, observerComputerId),
+          current => appendHistoryTurn(current, turn, eventId));
+        void queryClient.invalidateQueries({ queryKey: sessionFileListKey(connectionKey, sessionId) });
+      },
       onNotice: event => queryClient.setQueryData<SessionHistoryResponse>(chatKeys.sessionHistory(connectionKey, sessionId, observerComputerId),
         current => appendHistoryNotice(current, event)),
       onActiveTurnMetadata: snapshot => {

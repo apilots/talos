@@ -52,6 +52,13 @@ def tool_image(session_id, data):
                             "type": "image", "mimeType": "image/png", "data": data}}]})
 
 
+def report_watch(session_id):
+    update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "job-1", "name": "watch",
+                        "status": "in_progress", "capabilities": {"cancel": {}}})
+    update(session_id, {"sessionUpdate": "state_update", "state": "idle",
+                        "background": [{"type": "tool_call", "toolCallId": "job-1"}]})
+
+
 def options(session_id=None):
     selected = state["sessions"].get(session_id, {}).get("model", "opaque-small")
     reasoning = state["sessions"].get(session_id, {}).get("reasoning", "medium")
@@ -152,7 +159,10 @@ for line in sys.stdin:
                                         "capabilities": {"fork": {}}, "anchor": {
                                             "type": "agent_message", "messageId": message_id, "position": "after"}})
             update(session_id, {"sessionUpdate": "replay_complete"})
-        idle(session_id)
+        if state["sessions"][session_id].get("watch"):
+            report_watch(session_id)
+        else:
+            idle(session_id)
         respond(request, {"configOptions": options(session_id)})
     elif method == "session/set_config_option":
         session_id = params["sessionId"]
@@ -235,6 +245,20 @@ for line in sys.stdin:
                               {"optionId": "allow-opaque", "name": "Allow once", "kind": "allow_once"}]}})
             update(session_id, {"sessionUpdate": "state_update", "state": "requires_action", "background": []})
             continue
+        if value == "watch":
+            session["watch"] = True
+            session["history"].append([message_id, "Watching"])
+            persist()
+            text(session_id, message_id, "Watching")
+            report_watch(session_id)
+            continue
+        if value == "workspace-files":
+            root = Path(session["cwd"])
+            (root / "notes.txt").write_text("ready")
+            changes = [{"operation": "add", "path": str(path)} for path in
+                       [root / "notes.txt", root / "notes.txt", root / "IDENTITY.md", log_path]]
+            update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "write", "name": "Write",
+                                "status": "completed", "content": [{"type": "diff", "changes": changes}]})
         if value == "background":
             update(session_id, {"sessionUpdate": "terminal_update", "terminalId": "term-1", "command": "build",
                                 "capabilities": {"cancel": {}}})
@@ -276,6 +300,8 @@ for line in sys.stdin:
     elif method == "tool_call/cancel":
         session_id = params["sessionId"]
         assert params["toolCallId"] == "job-1"
+        state["sessions"][session_id].pop("watch", None)
+        persist()
         update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": "job-1", "status": "cancelled"})
         idle(session_id)
         respond(request, {})

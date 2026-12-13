@@ -162,7 +162,43 @@ impl AcpSession {
             let _ = native.session.close().await;
             return Err(error);
         }
-        Ok(LiveSession {
+        Ok(LiveSession::new(connection, binding, native))
+    }
+
+    // Only a read can restore observation. Never replay a prompt, approval or
+    // cancellation on a replacement attachment.
+    async fn work_connection(&self, binding: &Binding, restore: bool) -> AgentResult<Handle> {
+        if let Some(connection) = self.provider.existing_handle().await {
+            if connection.work(&binding.session_id).is_some() {
+                return Ok(connection);
+            }
+        }
+        if !restore {
+            return Err(TalosError::new(
+                ErrorCode::ResourceExpired,
+                "Native Session is not attached",
+            ));
+        }
+        let mut state = self.live.try_lock().map_err(|_| busy())?;
+        LiveSession::discard_disconnected(&mut state);
+        if let Some(live) = state.as_ref() {
+            return Ok(live.connection.clone());
+        }
+        let connection = self.provider.handle().await?;
+        connection.v2()?;
+        let native = connection.resume(&binding.session_id, &binding.cwd).await?;
+        *state = Some(LiveSession::new(
+            connection.clone(),
+            binding.clone(),
+            native,
+        ));
+        Ok(connection)
+    }
+}
+
+impl LiveSession {
+    fn new(connection: Handle, binding: Binding, native: NativeSession) -> Self {
+        Self {
             connection,
             binding,
             native,
@@ -170,7 +206,7 @@ impl AcpSession {
             pending: None,
             prompt: PromptState::Idle,
             response: None,
-        })
+        }
     }
 }
 
@@ -222,12 +258,13 @@ impl AgentSession for AcpSession {
         let binding = Binding::load(&self.binding_file)?.ok_or_else(|| {
             TalosError::new(ErrorCode::ResourceNotFound, "No native Session binding")
         })?;
-        // A new process cannot observe or cancel work from a lost attachment.
-        let detached =
-            || TalosError::new(ErrorCode::ResourceExpired, "Native Session is not attached");
-        let connection = self.provider.existing_handle().await.ok_or_else(detached)?;
+        let connection = self
+            .work_connection(&binding, action == Action::BackgroundWork)
+            .await?;
         let v2 = connection.v2()?;
-        let work = connection.work(&binding.session_id).ok_or_else(detached)?;
+        let work = connection.work(&binding.session_id).ok_or_else(|| {
+            TalosError::new(ErrorCode::ResourceExpired, "Native Session is not attached")
+        })?;
         if let Action::CancelWork { kind, id } = action {
             crate::work::cancel(&work, v2, &binding.session_id.into(), kind, &id).await?;
             let item = work
@@ -409,6 +446,14 @@ impl AgentSession for AcpSession {
                 cancel_guard.armed = false;
             }
             Ok(SessionTurnResult::Completed { .. }) => {
+                if turn.context.project_id.is_none()
+                    && live.binding.cwd == self.context.workspace.root
+                {
+                    foreground
+                        .output
+                        .import_workspace_files(&self.provider, &self.context)
+                        .await?;
+                }
                 foreground
                     .output
                     .finish(AgentMessageStatus::Completed)

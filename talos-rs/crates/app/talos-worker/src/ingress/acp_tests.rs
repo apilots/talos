@@ -12,6 +12,9 @@ use talos_types::{
     AgentUserContent, ExternalPermissionResponse, UserActionResponse, UserPermissionMode,
 };
 
+#[path = "acp_file_tests.rs"]
+mod files;
+
 struct Fixture {
     _home: tempfile::TempDir,
     journal: Arc<talos_agent_store::WorkerExecutionStore>,
@@ -743,6 +746,10 @@ async fn native_replay_and_exact_fork_preserve_the_canonical_journal() {
     };
     assert_eq!(messages.len(), 301);
     assert_eq!(messages[0].text, "authoritative answer");
+    assert!(matches!(
+        harness.session_activity(fixture.session.clone(), SessionActivityAction::BackgroundWork).await.unwrap(),
+        SessionActivityResponse::BackgroundWork {items} if items.is_empty()
+    ));
     assert_eq!(
         fixture.journal.turn_events(&identity).await.unwrap(),
         events
@@ -793,6 +800,48 @@ async fn oversized_native_preview_closes_replay_but_preserves_exact_fork() {
         })
         .await
         .unwrap();
+    harness.shutdown(Duration::from_secs(5)).await.unwrap();
+}
+
+#[tokio::test]
+async fn background_read_resumes_the_bound_session_without_repeating_the_prompt() {
+    use talos_types::{
+        AgentWorkKind, SessionActivityAction as Action, SessionActivityResponse as Response,
+    };
+    let fixture = Fixture::new().await;
+    let harness = fixture.harness.as_ref();
+    let params = fixture.params("session-1", "start", "watch");
+    finished(invoke(harness, params).await.1);
+    let cursor = fixture
+        .journal
+        .execution_state(&fixture.session)
+        .await
+        .unwrap()
+        .unwrap()
+        .history_cursor;
+    harness
+        .close_session(fixture.session.clone(), cursor)
+        .await
+        .unwrap();
+    let activity = |action| harness.session_activity(fixture.session.clone(), action);
+    let Response::BackgroundWork { items } = activity(Action::BackgroundWork).await.unwrap() else {
+        panic!()
+    };
+    assert!(matches!(items.as_slice(), [job] if job.id == "job-1" && job.cancellable));
+    activity(Action::CancelWork {
+        kind: AgentWorkKind::Tool,
+        id: "job-1".into(),
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        fixture
+            .methods()
+            .iter()
+            .filter(|m| *m == "session/prompt")
+            .count(),
+        1
+    );
     harness.shutdown(Duration::from_secs(5)).await.unwrap();
 }
 
@@ -1096,135 +1145,5 @@ async fn v1_fork_requires_an_exact_still_authorized_turn_boundary() {
     let calls = std::fs::read_to_string(&fixture.log).unwrap();
     let request = serde_json::from_str::<serde_json::Value>(calls.lines().last().unwrap()).unwrap();
     assert_eq!(request["params"]["sessionId"], "child");
-    harness.shutdown(Duration::from_secs(5)).await.unwrap();
-}
-
-#[tokio::test]
-async fn inline_tool_files_use_saved_library_ids_without_persisting_native_bytes() {
-    use talos_types::TalosContentItem;
-    let fixture = Fixture::with_fixture("agy.py").await;
-    let params = fixture.params("session-1", "render", "files");
-    let identity = params.context.identity();
-    let (events, settlement) = invoke(fixture.harness.as_ref(), params).await;
-    finished(settlement);
-    assert_eq!(
-        events,
-        fixture.journal.turn_events(&identity).await.unwrap()
-    );
-    let wire = serde_json::to_string(&events).unwrap();
-    for private in [
-        "iVBORw0KGgoBAgM=",
-        "JVBERi0xLjQK",
-        "not-a-grant.png",
-        "untrusted.invalid",
-    ] {
-        assert!(!wire.contains(private));
-    }
-    let history = fixture
-        .journal
-        .history_messages(&identity, None, 20, 1_000_000)
-        .await
-        .unwrap();
-    let output = history
-        .messages
-        .iter()
-        .flat_map(|message| &message.blocks)
-        .find_map(|block| match &block.content {
-            AgentMessageBlockContent::ToolResult(result) => Some(&result.content),
-            _ => None,
-        })
-        .expect("completed Tool files");
-    assert!(
-        matches!(&output[0], TalosContentItem::Text { text } if text == "URL (file:///secret)")
-    );
-    let TalosContentItem::Json { value } = &output[1] else {
-        panic!("expected a file reference")
-    };
-    assert_eq!(
-        serde_json::to_value(value).unwrap()["files"][0]["fileId"],
-        "saved-agent-output.pdf"
-    );
-    assert!(
-        matches!(&output[2], TalosContentItem::Image { file_id, mime_type, .. } if file_id == "saved-agent-output.png" && mime_type == "image/png")
-    );
-    assert_eq!(
-        std::fs::read(fixture._home.path().join("saved/agent-output.pdf")).unwrap(),
-        b"%PDF-1.4\n"
-    );
-    fixture
-        .harness
-        .shutdown(Duration::from_secs(5))
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
-async fn failed_file_import_cannot_settle_or_write_into_the_next_v1_turn() {
-    check_failed_file_import(Fixture::with_fixture("agy.py").await, /* v1 */ true).await;
-}
-
-#[tokio::test]
-async fn failed_file_import_cannot_settle_or_write_into_the_next_v2_turn() {
-    let fixture = Fixture::new().await;
-    // A rejected prompt never ran, so no idle update will follow it.
-    let (_, settlement) = invoke(
-        fixture.harness.as_ref(),
-        fixture.params("session-1", "rejected", "reject"),
-    )
-    .await;
-    assert!(
-        matches!(settlement, AgentRunSettlement::Finished { result: Err(error), .. }
-        if error.is_code(ErrorCode::InvalidRequest))
-    );
-    check_failed_file_import(fixture, /* v1 */ false).await;
-}
-
-async fn check_failed_file_import(fixture: Fixture, v1: bool) {
-    let harness = fixture.harness.as_ref();
-    for (turn, code) in [
-        ("bad-mime", ErrorCode::UnsupportedMediaType),
-        ("too-early", ErrorCode::Conflict),
-    ] {
-        let (_, settlement) = invoke(harness, fixture.params("session-1", turn, turn)).await;
-        let AgentRunSettlement::Finished { result, .. } = settlement else {
-            panic!("expected failure")
-        };
-        assert!(result.unwrap_err().is_code(code));
-        if turn == "bad-mime" {
-            // Fill the abandoned queue while cancellation is still unacknowledged.
-            let flood = fixture.params("session-2", "flood", "flood");
-            finished(invoke(harness, flood).await.1);
-        }
-    }
-    let close = async || {
-        let state = fixture
-            .journal
-            .execution_state(&fixture.session)
-            .await
-            .unwrap()
-            .unwrap();
-        harness
-            .close_session(fixture.session.clone(), state.history_cursor)
-            .await
-    };
-    if v1 {
-        // No native close support. Dropping the route would lose the prompt barrier.
-        assert!(close().await.unwrap_err().is_code(ErrorCode::Conflict));
-    }
-    // A round trip on a different Session orders the late updates and native completion.
-    finished(
-        invoke(harness, fixture.params("session-2", "barrier", "release"))
-            .await
-            .1,
-    );
-    if v1 {
-        close().await.unwrap();
-    }
-    finished(
-        invoke(harness, fixture.params("session-1", "next", "next"))
-            .await
-            .1,
-    );
-    assert!(!fixture._home.path().join("saved").exists());
     harness.shutdown(Duration::from_secs(5)).await.unwrap();
 }

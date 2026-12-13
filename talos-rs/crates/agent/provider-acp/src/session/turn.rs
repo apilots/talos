@@ -7,7 +7,7 @@ use talos_types::{PendingUserAction, UserActionParams, UserActionState};
 
 impl LiveSession {
     // A lost process invalidates the attachment, never the durable binding.
-    // Only a new explicit Turn may resume it. Never resubmit a failed prompt.
+    // A status read may resume observation. Never resubmit a failed prompt.
     pub(super) fn discard_disconnected(state: &mut Option<Self>) {
         state.take_if(|live| live.native.incoming.is_closed());
     }
