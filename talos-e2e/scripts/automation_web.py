@@ -79,7 +79,7 @@ def home_retry(page, origin, database, fixture, project, computer_id):
     page.locator('input[type=file]').set_input_files([str(document), str(second_document)])
     expect(page.get_by_role('button', name='Remove report.png', exact=True)).to_be_visible()
     expect(page.get_by_role('button', name='Remove chart.png', exact=True)).to_be_visible()
-    page.get_by_role('button', name='Full access', exact=True).click()
+    page.get_by_role('button', name='Default · Full access', exact=True).click()
     page.get_by_role('button', name=re.compile('^Ask for approval')).click()
     page.get_by_role('button', name='Add', exact=True).click()
     page.get_by_role('button', name='Loop', exact=True).click()
