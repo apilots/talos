@@ -93,14 +93,14 @@ export function AgentSessionActivity({ sessionId, nodeId, agentId, lastCompleted
         <div className="flex items-center gap-2">
           <div className="min-w-0 flex-1">
             <p className="break-words">{item.title || item.id}</p>
-            <p className="mt-1 text-[11px] text-muted">{t(`workKind.${item.kind}`)}{item.status && ` · ${t(`workStatus.${item.status}`)}`}</p>
+            <p className="mt-1 text-[11px] text-muted">{t(`workKind.${item.kind}`)} · {t(`workStatus.${work.isError ? "unknown" : item.status ?? "unknown"}`)}</p>
           </div>
           {item.cancellable && <button type="button" className="rounded-lg border border-border px-2 py-1 text-[11px] hover:bg-hover disabled:opacity-40"
             disabled={stop.isPending || work.isFetching || work.isError} onClick={() => stop.mutate({ kind: item.kind, id: item.id })}>{t("stop")}</button>}
         </div>
         {item.output.length > 0 && <details>
           <summary className="cursor-pointer text-muted">{t("output")}</summary>
-          {item.status ? <ToolResultRenderer compact contentItems={item.output} progress={[]} live={false}
+          {!work.isError && item.status ? <ToolResultRenderer compact contentItems={item.output} progress={[]} live={false}
             status={item.status === "completed" ? "done" : item.status === "failed" || item.status === "timed_out" ? "error" : item.status} />
             : <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words">{outputContentToText(item.output)}</pre>}
         </details>}

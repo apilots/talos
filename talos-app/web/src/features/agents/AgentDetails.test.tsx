@@ -88,7 +88,7 @@ it("shows native output, cancels only the selected work kind and reads history o
   try {
     fireEvent.click(await screen.findByText("Output"));
     expect(screen.getByText("Built one package")).toBeTruthy();
-    expect(screen.getByText("Tool")).toBeTruthy();
+    expect(screen.getByText("Tool · Status unknown")).toBeTruthy();
     expect(api.sessions.activity).toHaveBeenCalledExactlyOnceWith({ sessionId: "s1", action: { type: "backgroundWork" } });
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await screen.findByText("Terminal · Cancelled");
