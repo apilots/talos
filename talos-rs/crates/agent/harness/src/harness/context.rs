@@ -3,6 +3,17 @@ use super::Harness;
 use crate::{AgentContext, AgentProvider, AgentResult, AgentSessionContext};
 
 impl<P: AgentProvider> Harness<P> {
+    pub(super) fn provider_defaults(&self) -> Option<talos_config::AgentProviderDefaults> {
+        let binding = self.inner.services.binding.as_ref()?;
+        let config = binding.config.read().expect("Worker config lock");
+        let definition = binding.definition.read().expect("Agent definition lock");
+        config
+            .agent
+            .providers
+            .get(&definition.provider_kind())
+            .cloned()
+    }
+
     pub(super) async fn resolve_session(
         &self,
         session: AgentSessionContext,

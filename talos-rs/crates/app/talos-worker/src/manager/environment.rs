@@ -309,6 +309,22 @@ impl WorkerEnvironment for Manager {
     ) -> AgentFuture<'_, TalosResult<ConfigResponse>> {
         Box::pin(async move {
             actor(&context)?;
+            if let ConfigValue::AgentProviders {
+                provider_kind,
+                defaults: Some(defaults),
+            } = &params.value
+            {
+                let catalog = self
+                    .list_models(
+                        context,
+                        agent_protocol::ModelListParams {
+                            agent_id: None,
+                            provider_kind: Some(*provider_kind),
+                        },
+                    )
+                    .await?;
+                defaults.validate(&catalog)?;
+            }
             self.config()?.update_config(params).await
         })
     }
@@ -492,18 +508,7 @@ impl WorkerEnvironment for Manager {
                 }
             }
             let config = self.snapshot();
-            ModelListResponse::configured(
-                &config.llm,
-                Some(
-                    (&config
-                        .agent
-                        .kernel
-                        .tools
-                        .sandbox_policy
-                        .user_permission_mode)
-                        .into(),
-                ),
-            )
+            ModelListResponse::configured(&config, None)
         })
     }
     fn preview_resource(

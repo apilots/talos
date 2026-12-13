@@ -94,6 +94,7 @@ pub(super) async fn put_llm_handler(
 fn parse_config_path(path: &str) -> Result<ConfigPath, ApiError> {
     match path {
         "llm" => Ok(ConfigPath::Llm),
+        "agentProviders" => Ok(ConfigPath::AgentProviders),
         "webSearch" | "web-search" => Ok(ConfigPath::WebSearch),
         "sessionMessageSendPolicy" => Ok(ConfigPath::SessionMessageSendPolicy),
         other => Err(ApiError::from_talos_error(talos_error::TalosError::new(

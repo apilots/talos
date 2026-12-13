@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use talos_error::{TalosError, TalosResult};
 
-use crate::{AgentKernelConfig, ModelRef};
+use crate::{AgentKernelConfig, ModelRef, ReasoningEffort, ToolUserPermissionModeConfig};
 
 fn is_empty_description(description: &Option<String>) -> bool {
     description.as_deref().is_none_or(str::is_empty)
@@ -66,6 +66,65 @@ impl Default for MessageQueueConfig {
             max_messages_per_session: 10,
             default_send_policy: SessionMessageSendPolicy::Queue,
         }
+    }
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Serialize,
+    Deserialize,
+    schemars::JsonSchema,
+    ts_rs::TS,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+pub enum AgentProviderKind {
+    Kernel,
+    Codex,
+    Antigravity,
+    Pi,
+    Claude,
+}
+
+/// Per-Provider defaults for new Sessions.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct AgentProviderDefaults {
+    /// When absent, inherit both model and reasoning effort.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<ModelRef>,
+    /// With an explicit model, absence selects Off or the native default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<ReasoningEffort>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<ToolUserPermissionModeConfig>,
+}
+
+impl AgentProviderDefaults {
+    pub(crate) fn validate(&self) -> TalosResult<()> {
+        if self
+            .model
+            .as_ref()
+            .is_some_and(|model| model.provider.trim().is_empty() || model.id.trim().is_empty())
+        {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Agent Provider model requires a non-empty provider and id.",
+            ));
+        }
+        if self.model.is_none() && self.reasoning_effort.is_some() {
+            return Err(TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Agent Provider reasoning_effort requires a model.",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -220,6 +279,9 @@ pub struct AgentConfig {
     /// Optional model used by Agent-owned auxiliary model calls.
     pub inner_model: Option<ModelRef>,
 
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub providers: BTreeMap<AgentProviderKind, AgentProviderDefaults>,
+
     /// Session-scoped in-memory message queue settings.
     pub message_queue: MessageQueueConfig,
 
@@ -243,12 +305,26 @@ fn default_agent_name() -> String {
     "talos".to_string()
 }
 
+impl AgentConfig {
+    /// Use the Worker-wide Kernel override, falling back to the selected Kernel's own policy.
+    pub fn default_kernel_permission_mode<'a>(
+        &'a self,
+        kernel: &'a AgentKernelConfig,
+    ) -> &'a ToolUserPermissionModeConfig {
+        self.providers
+            .get(&AgentProviderKind::Kernel)
+            .and_then(|defaults| defaults.permission_mode.as_ref())
+            .unwrap_or(&kernel.tools.sandbox_policy.user_permission_mode)
+    }
+}
+
 impl Default for AgentConfig {
     fn default() -> Self {
         Self {
             name: default_agent_name(),
             identity: None,
             inner_model: None,
+            providers: BTreeMap::new(),
             message_queue: MessageQueueConfig::default(),
             subagent_admission: SubagentAdmissionConfig::default(),
             timeline_replay_batch_size: 1_024,

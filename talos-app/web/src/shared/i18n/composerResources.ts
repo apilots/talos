@@ -10,6 +10,7 @@ export const composerResources = {
     approveForMeDescription: "Automatically run safe actions and ask before risky commands.",
     fullAccess: "Full access",
     fullAccessDescription: "Allow network and file access within Worker policy.",
+    providerFullAccessConfirmation: "Full access removes sandbox restrictions for chats that inherit this provider’s defaults on this computer. Continue?",
     fullAccessConfirmation: "Full access removes sandbox restrictions for this session. Continue?",
     gitSettings: {
       title: "Additional settings",
@@ -198,6 +199,7 @@ export const composerResources = {
     approveForMeDescription: "安全操作自动执行，风险命令执行前询问。",
     fullAccess: "Full access",
     fullAccessDescription: "允许在 Worker 策略范围内访问网络和文件。",
+    providerFullAccessConfirmation: "完全访问将移除这台电脑上使用此提供方默认设置的对话的沙箱限制，是否继续？",
     fullAccessConfirmation: "Full access 将移除此会话的沙箱限制，是否继续？",
     gitSettings: {
       title: "\u9644\u52a0\u8bbe\u7f6e",

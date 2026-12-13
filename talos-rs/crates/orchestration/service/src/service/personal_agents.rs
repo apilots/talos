@@ -59,7 +59,7 @@ impl TalosService {
             agent_id: target.agent_id.clone(),
         })
     }
-    async fn ensure_agent_definition_management(
+    pub(super) async fn ensure_agent_definition_management(
         &self,
         actor: &Actor,
         node_id: &str,

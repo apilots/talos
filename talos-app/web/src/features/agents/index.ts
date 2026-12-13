@@ -7,4 +7,3 @@ export { agentPath, useAgent, useAgents, useAgentSummary } from "./queries";
 export { useAgentProviders } from "./queries";
 export { AgentProviderSelect } from "./AgentProviderSelect";
 export type { AgentProviderBrand } from "./AgentProviderLogo";
-export { providerDefaultsKey, readProviderDefaults } from "./provider-defaults";

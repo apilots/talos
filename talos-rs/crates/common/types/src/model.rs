@@ -56,17 +56,32 @@ pub struct ModelListResponse {
 
 impl ModelListResponse {
     pub fn configured(
-        llm: &LlmConfig,
-        default_permission_mode: Option<crate::UserPermissionMode>,
+        config: &TalosConfig,
+        bound_permission_mode: Option<crate::UserPermissionMode>,
     ) -> crate::TalosResult<Self> {
+        let defaults = config
+            .agent
+            .providers
+            .get(&crate::AgentProviderKind::Kernel);
+        let default_model_selection =
+            match defaults.and_then(ModelSelection::from_provider_defaults) {
+                Some(selection) => selection,
+                None => resolve_default_model_selection(&config.llm)?,
+            };
+        let default_permission_mode = bound_permission_mode.unwrap_or_else(|| {
+            config
+                .agent
+                .default_kernel_permission_mode(&config.agent.kernel)
+                .into()
+        });
         Ok(Self {
             permission_modes: crate::UserPermissionMode::ALL.to_vec(),
-            default_permission_mode,
+            default_permission_mode: Some(default_permission_mode),
             agent_capabilities: None,
             agent_input: Vec::new(),
             agent_options: Vec::new(),
-            models: resolve_model_catalog(llm),
-            default_model_selection: resolve_default_model_selection(llm)?,
+            models: resolve_model_catalog(&config.llm),
+            default_model_selection,
         })
     }
 }
@@ -132,6 +147,13 @@ impl ModelSelection {
             model_ref,
             reasoning_effort,
         }
+    }
+
+    pub fn from_provider_defaults(defaults: &talos_config::AgentProviderDefaults) -> Option<Self> {
+        Some(Self::new(
+            defaults.model.clone()?,
+            defaults.reasoning_effort,
+        ))
     }
 
     pub fn without_reasoning(model_ref: ModelRef) -> Self {

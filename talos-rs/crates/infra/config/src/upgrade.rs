@@ -412,8 +412,8 @@ fn align_template_shape(
         }
         if let Some(key_name) = key.as_str() {
             path.push(key_name.to_string());
-            // Older templates did not include the supported dynamic catalog.
-            if path == ["llm", "custom_providers"].as_slice() {
+            // Keep optional catalogs even when the template omits them.
+            if is_provider_map_path(path) {
                 aligned.insert(key.clone(), original_value.clone());
             } else {
                 report.removed_paths.push(format_path(path));
@@ -445,8 +445,7 @@ fn normalize_value(
     let mut normalized = original_map.clone();
     for (key, original_value) in original_map {
         let Some(template_value) = template_map.get(key) else {
-            // Shape alignment permits this only for an older template's
-            // supported dynamic catalog. Final validation still applies.
+            // Optional Provider maps still undergo final validation.
             continue;
         };
         let Some(key_name) = key.as_str() else {
@@ -651,8 +650,12 @@ fn write_backup(config_path: &Path) -> TalosResult<PathBuf> {
     )))
 }
 
+fn is_provider_map_path(path: &[String]) -> bool {
+    path == ["llm", "custom_providers"].as_slice() || path == ["agent", "providers"].as_slice()
+}
+
 fn is_dynamic_map_path(path: &[String]) -> bool {
-    path == ["llm", "custom_providers"].as_slice()
+    is_provider_map_path(path)
         || path == ["storage", "files", "backends"].as_slice()
         || path == ["logging", "target_levels"].as_slice()
 }

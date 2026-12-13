@@ -163,6 +163,9 @@ pub(crate) fn validate_runtime_config(config: &Config) -> TalosResult<()> {
     );
 
     require_resolved(&config.agent.name, "agent.name")?;
+    for defaults in config.agent.providers.values() {
+        defaults.validate()?;
+    }
     if let Some(model_ref) = &config.agent.inner_model {
         let provider = model_ref.provider.trim();
         let model = model_ref.id.trim();

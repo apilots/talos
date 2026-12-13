@@ -57,6 +57,91 @@ fn create() -> AgentDefinitionCreateParams {
 }
 
 #[tokio::test]
+async fn kernel_catalog_uses_published_defaults_before_and_after_agent_creation() {
+    use talos_config::{
+        AgentProviderDefaults, ModelRef, ReasoningEffort, ToolUserPermissionModeConfig,
+    };
+    use talos_types::{ModelSelection, UserPermissionMode};
+
+    let home = tempfile::tempdir().unwrap();
+    let worker = build_worker(home.path()).await;
+    let definitions = worker.agent_definitions();
+    let environment = worker.environment();
+    let mut candidate = worker.config().read().unwrap().clone();
+    let model = ModelRef {
+        provider: candidate.llm.provider.clone(),
+        id: "alternate".into(),
+    };
+    let mut alternate = candidate.llm.anthropic.models[0].clone();
+    alternate.id = model.id.clone();
+    alternate.reasoning = true;
+    alternate.reasoning_effort = ReasoningEffort::High;
+    candidate.llm.anthropic.models.push(alternate);
+    candidate.agent.providers.insert(
+        AgentProviderKind::Kernel,
+        AgentProviderDefaults {
+            model: Some(model.clone()),
+            reasoning_effort: None,
+            permission_mode: Some(ToolUserPermissionModeConfig::AskForApproval),
+        },
+    );
+    definitions.prepare_config(candidate).unwrap().publish();
+    let list = |agent_id, provider_kind| {
+        environment.list_models(
+            context(),
+            ModelListParams {
+                agent_id,
+                provider_kind,
+            },
+        )
+    };
+    let preview = list(None, Some(AgentProviderKind::Kernel)).await.unwrap();
+    assert_eq!(
+        preview.default_model_selection,
+        ModelSelection::without_reasoning(model)
+    );
+    assert_eq!(
+        preview.default_permission_mode,
+        Some(UserPermissionMode::AskForApproval)
+    );
+    assert_eq!(list(None, None).await.unwrap(), preview);
+    assert_eq!(list(Some("default".into()), None).await.unwrap(), preview);
+
+    let created = definitions.create(context(), create()).await.unwrap();
+    assert_eq!(
+        list(Some(created.agent_id.clone()), None).await.unwrap(),
+        preview
+    );
+    let mut candidate = worker.config().read().unwrap().clone();
+    let mut kernel = candidate.agent.kernel.clone();
+    kernel.tools.sandbox_policy.user_permission_mode = ToolUserPermissionModeConfig::ApproveForMe;
+    candidate.agent.agents[0].provider = Some(AgentProviderConfig::Kernel {
+        kernel: Box::new(kernel),
+    });
+    definitions
+        .prepare_config(candidate.clone())
+        .unwrap()
+        .publish();
+    let bound = definitions.read_definition(&created.agent_id).unwrap();
+    assert_eq!(
+        list(Some(bound.agent_id.clone()), None).await.unwrap(),
+        preview
+    );
+
+    candidate.agent.providers.clear();
+    let original = talos_types::resolve_default_model_selection(&candidate.llm).unwrap();
+    definitions.prepare_config(candidate).unwrap().publish();
+    let inherited = list(Some(bound.agent_id.clone()), None).await.unwrap();
+    assert_eq!(inherited.default_model_selection, original);
+    assert_eq!(
+        inherited.default_permission_mode,
+        Some(UserPermissionMode::ApproveForMe)
+    );
+    assert_eq!(definitions.read_definition(&bound.agent_id).unwrap(), bound);
+    worker.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn definition_reads_wait_for_an_admitted_publication() {
     use std::future::poll_fn;
     use std::task::Poll;

@@ -40,7 +40,7 @@ export function useModelsQuery(nodeId?: string, agentId?: string, providerKind?:
   const scope = useProductScope();
   const target = nodeId ?? selected;
   return useQuery({
-    queryKey: chatKeys.models(JSON.stringify(providerKind ? [scope, target, "provider", providerKind] : agentId ? [scope, target, agentId] : [scope, target])),
+    queryKey: [...chatKeys.models(JSON.stringify([scope, target])), { agentId, providerKind }],
     queryFn: () => listModels(target, agentId, providerKind),
     enabled: Boolean(target),
     staleTime: 60_000,

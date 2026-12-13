@@ -78,7 +78,21 @@ A、B 复用现有 Session、审批与任务接口。C 复用模型目录和能�
 | 状态 | 场景 | 验收结果 |
 |---|---|---|
 | 已完成 | 目录和选择器 | 复用 ModelInfo、ModelSelection 和同一模型控件。创建前按 Provider 查询，绑定后按 Agent 查询。 |
-| 已完成 | 默认行为 | Settings 按账号、电脑、Provider 在当前浏览器保存偏好。创建时可覆盖模型和思考深度，此后 Provider 锁定。普通对话保留项目入口，Agents 使用固定会话。 |
+| 已完成 | 默认行为 | Settings 通过配置管理 API 保存到所选 Worker 的 agent.providers。创建时可覆盖模型和思考深度，此后 Provider 锁定。普通对话保留项目入口，Agents 使用固定会话。 |
 | 已验证 | 模型与思考 | Talos 项目会话、Codex Light、Pi Flash 首轮与续轮 Off、Claude Code 已实测。权限和思考档位由执行端公布。 |
 | 已验证 | 交互与历史 | Claude 审批刷新后批准、拒绝、PNG 输入和 Library。重启后检查标题和原生历史。 |
 | 受限 | Agy 和文件 | Agy 未发消息。未登记的原生写盘文件不自动进入 Library。附件沿用现有 MIME 策略。 |
+
+## Worker 上的 Agent Provider 默认配置 · 2026-12-13
+
+| 状态 | 任务与归属 | 依赖和结果 |
+|---|---|---|
+| 已完成 | 配置与存储 · infra/config | 复用配置锁和 YAML 局部更新，按 Provider 保存或重置，保留其他配置及注释。 |
+| 已完成 | 管理接口 · common、gateway、service、Worker Manager | 扩展 config/get 和 config/update。Server 校验管理权限并路由，Worker 校验、落盘、发布。 |
+| 已完成 | 运行时 · Worker、Agent Harness | 与存储并行，复用模型目录和权限映射。会话显式模型优先，其次为 Agent、Worker 和执行端默认值。 |
+| 已完成 | 设置与对话 · SDK、Web | 复用配置编辑器和选择控件。删除浏览器偏好读写，不把旧偏好导入 Worker。创建后锁定 Agent Provider。 |
+| 已验证 | 联调 · 隔离开发环境 | 保存 Talos 和 Codex，重启后换浏览器创建 Agent，用模拟 ACP 进程验证继承和会话覆盖。单项重置保留其他配置及显式选择。三组非法配置均返回 400，YAML 未变。 |
+
+验证范围为本地 dev YAML、TLS 注册的个人 Worker、Web 和模拟 ACP 进程。本次未调用真实模型。
+
+本地检查通过。Rust 850 项、Web 606 项，另通过 Clippy、协议生成和前端仓库检查。

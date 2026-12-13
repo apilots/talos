@@ -338,10 +338,9 @@ must not fabricate canonical Talos provenance.
   only explicit overrides. An unspecified mode inherits the executing Agent's
   policy, including for child Sessions. A completed Turn with a Provider-managed
   default can settle without a model ID. Skip model attribution in that case.
-- Settings stores Web defaults locally by product scope, Computer and Agent Provider.
-  An explicit choice overrides the Agent's model, then the saved preference,
-  then the executing Provider's default. A bound Session keeps its selections.
-  Only creation can bind an Agent Provider. No composer changes this binding.
+- Settings edits the selected Worker's Agent Provider defaults through the
+  existing configuration API. Only creation can bind an Agent Provider.
+  No composer changes this binding.
 - On Kernel routes, `model/list.defaultPermissionMode` reports the default
   from the executing Worker. `SessionInfo.effectiveMode` is null for inheritance.
   Clients show the catalog default or unknown while offline. An explicit
@@ -461,3 +460,43 @@ products without ACP. Verify actual dependency graphs and builds, not tests of
 feature names. After the simulation gate, probe adapters in an isolated home without a
 prompt. Report negotiated capabilities separately from authenticated Turn tests.
 Use minimal low-cost prompts only for authorized, pre-authenticated acceptance.
+
+## Worker-owned Agent Provider defaults
+
+The selected Worker owns one optional `agent.providers` entry per kind
+(`kernel`, `codex`, `antigravity`, `pi`, `claude`). The outer key identifies the
+Agent runtime. Inside a model reference, `provider` identifies the model source.
+For example, a Worker can set a Kernel permission while inheriting its LLM:
+
+```yaml
+agent:
+  providers:
+    kernel:
+      permission_mode: ask_for_approval
+    codex:
+      model: { provider: codex, id: example-model }
+      reasoning_effort: medium
+      permission_mode: approve_for_me
+```
+
+1. Settings reads `config/get` with path `agentProviders` and sends
+   `config/update` with a single `providerKind` and its replacement `defaults`.
+   Null resets just that entry. The Server checks management access and routes
+   by Computer. RPC and local calls use the same Worker Manager.
+2. The Worker checks explicit choices against its model and permission catalog.
+   The configuration service prepares a reload, updates that YAML entry under
+   the existing file lock and publishes after a successful save. Reset needs
+   no running adapter. The Web client refreshes model queries for that Worker.
+3. Model selection follows explicit Session choice, Agent model override,
+   Worker default, then the underlying Kernel or native default. Reasoning
+   belongs to the model. Omit both to inherit. An explicit model without an
+   effort means Off or native default where supported. A required effort
+   cannot be omitted.
+4. Explicit permissions take precedence over inherited defaults. Kernel falls
+   back to its sandbox policy. ACP maps product permissions inside the Provider.
+   Defaults do not grant unsupported capabilities. Inheritance stays distinct
+   from an explicit Session override.
+
+Saving defaults leaves Agent definitions, existing explicit selections, LLM
+credentials and external Agent files intact. Browser preferences are neither
+read nor migrated to a shared Worker.

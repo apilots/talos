@@ -6,12 +6,13 @@ use talos_error::{TalosError, TalosResult};
 use talos_fs::FileSystem;
 
 use crate::{
-    model_readiness_for_llm, EnvSecretStore, LlmConfig, LlmConfigRead, ProviderConfig,
-    ProviderKeyStatus, RuntimeEnv, SessionMessageSendPolicy, WebSearchProviderRuntimeConfig,
-    WebSearchToolConfig,
+    model_readiness_for_llm, AgentProviderDefaults, AgentProviderKind, EnvSecretStore, LlmConfig,
+    LlmConfigRead, ProviderConfig, ProviderKeyStatus, RuntimeEnv, SessionMessageSendPolicy,
+    WebSearchProviderRuntimeConfig, WebSearchToolConfig,
 };
 
 mod agent_definitions;
+mod agent_providers;
 mod memory;
 pub use memory::InMemoryLlmConfigStore;
 mod custom_provider;
@@ -45,6 +46,17 @@ pub trait ConfigStore: Send + Sync {
 
     /// Read the UI-facing web search config with API keys redacted.
     fn load_web_search_read(&self) -> TalosResult<WebSearchToolConfig>;
+
+    fn load_agent_providers(
+        &self,
+    ) -> TalosResult<BTreeMap<AgentProviderKind, AgentProviderDefaults>>;
+
+    /// Replace one Provider's defaults, or reset that Provider when absent.
+    fn save_agent_provider(
+        &self,
+        kind: AgentProviderKind,
+        defaults: Option<&AgentProviderDefaults>,
+    ) -> TalosResult<()>;
 
     fn load_session_message_send_policy(&self) -> TalosResult<SessionMessageSendPolicy>;
 
@@ -200,6 +212,26 @@ impl ConfigStore for YamlConfigStore {
         let raw = self.load_web_search_raw_unsanitized()?;
         let runtime_env = RuntimeEnv::load(&self.env_path)?;
         Ok(build_web_search_config_read(raw, &runtime_env))
+    }
+
+    fn load_agent_providers(
+        &self,
+    ) -> TalosResult<BTreeMap<AgentProviderKind, AgentProviderDefaults>> {
+        agent_providers::load(&self.read_config_text()?)
+    }
+
+    fn save_agent_provider(
+        &self,
+        kind: AgentProviderKind,
+        defaults: Option<&AgentProviderDefaults>,
+    ) -> TalosResult<()> {
+        let _lock = talos_fs::std_fs().with_file_lock(&self.lock_path())?;
+        let original = self.read_config_text()?;
+        let updated = agent_providers::edit(&original, kind, defaults)?;
+        if updated != original {
+            talos_fs::std_fs().write_file(&self.config_path, &updated)?;
+        }
+        Ok(())
     }
 
     fn load_session_message_send_policy(&self) -> TalosResult<SessionMessageSendPolicy> {

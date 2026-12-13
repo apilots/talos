@@ -2,6 +2,37 @@ use super::*;
 use crate::generated_pb_codecs as gen;
 
 #[test]
+fn provider_defaults_preserve_model_identity_and_single_provider_reset() {
+    let provider_kind = AgentProviderKind::Pi;
+    let defaults = AgentProviderDefaults {
+        model: Some(ModelRef {
+            provider: "pi".into(),
+            id: "deepseek/flash".into(),
+        }),
+        reasoning_effort: Some(ReasoningEffort::High),
+        permission_mode: Some(UserPermissionMode::FullAccess),
+    };
+    let response = ConfigResponse::AgentProviders {
+        config: [(provider_kind, defaults.clone())].into(),
+    };
+    assert_eq!(
+        gen::decode_config_read(gen::encode_config_read(response.clone()).unwrap()).unwrap(),
+        response
+    );
+    for defaults in [Some(defaults), None] {
+        let update = ConfigUpdateRequest {
+            node_id: None,
+            value: ConfigValue::AgentProviders {
+                provider_kind,
+                defaults,
+            },
+        };
+        let encoded = gen::encode_config_update_params(update.clone()).unwrap();
+        assert_eq!(gen::decode_config_update_params(encoded).unwrap(), update);
+    }
+}
+
+#[test]
 fn session_message_send_policy_roundtrips_through_worker_config() {
     let request = ConfigGetRequest {
         node_id: None,

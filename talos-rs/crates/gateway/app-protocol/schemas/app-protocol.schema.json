@@ -1524,6 +1524,42 @@
       ],
       "type": "object"
     },
+    "AgentProviderDefaults": {
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ModelRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "permissionMode": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/UserPermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reasoningEffort": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ReasoningEffort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
     "AgentProviderKind": {
       "enum": [
         "kernel",
@@ -7352,7 +7388,8 @@
       "enum": [
         "llm",
         "webSearch",
-        "sessionMessageSendPolicy"
+        "sessionMessageSendPolicy",
+        "agentProviders"
       ],
       "type": "string"
     },
@@ -7424,6 +7461,27 @@
             "type": {
               "enum": [
                 "webSearch"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "config",
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "config": {
+              "additionalProperties": {
+                "$ref": "#/definitions/AgentProviderDefaults"
+              },
+              "type": "object"
+            },
+            "type": {
+              "enum": [
+                "agentProviders"
               ],
               "type": "string"
             }
@@ -7519,6 +7577,42 @@
             },
             "value": {
               "$ref": "#/definitions/SessionMessageSendPolicy"
+            }
+          },
+          "required": [
+            "type",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "enum": [
+                "agentProviders"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "properties": {
+                "defaults": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/definitions/AgentProviderDefaults"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "providerKind": {
+                  "$ref": "#/definitions/AgentProviderKind"
+                }
+              },
+              "required": [
+                "providerKind"
+              ],
+              "type": "object"
             }
           },
           "required": [

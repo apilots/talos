@@ -339,6 +339,7 @@ export interface PaginatedResponse<T> {
 }
 
 export type {
+  AgentProviderDefaults,
   ConfigPath,
   ConfigReloadResponse,
   ConfigResponse,

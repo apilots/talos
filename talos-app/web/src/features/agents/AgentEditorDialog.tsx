@@ -18,7 +18,6 @@ import { Select } from "@/shared/ui/Select";
 import { useDialogFocusReturn } from "@/shared/ui/useDialogFocusReturn";
 import { AgentAvatar } from "./AgentAvatar";
 import { AgentAvatarEditor } from "./AgentAvatarEditor";
-import { providerDefaultsKey, readProviderDefaults } from "./provider-defaults";
 import { AgentProviderSelect } from "./AgentProviderSelect";
 import { defaultAgentAvatar } from "./avatar-options";
 import { useAgentProviders } from "./queries";
@@ -60,19 +59,15 @@ export function AgentEditorDialog({ value, duplicate = false, initialNodeId, onS
   const catalog = useModelsQuery(available && (kernel || providerAvailable) ? nodeId : "", editing?.summary.agentRef.agentId,
     kernel || editing ? undefined : provider);
   const [draftSelection, setDraftSelection] = useState(duplicate && !kernel ? undefined : value?.summary.metadata?.modelSelection ?? undefined);
-  const preferred = editing ? undefined : readProviderDefaults(providerDefaultsKey(scope, nodeId, provider), catalog.data).model;
-  const nativeSelection = agentModelSelection(catalog.data, draftSelection ?? preferred);
-  const selection = nativeSelection ?? draftSelection ?? preferred ?? catalog.data?.defaultModelSelection;
+  const nativeSelection = agentModelSelection(catalog.data, draftSelection);
+  const selection = nativeSelection ?? draftSelection ?? catalog.data?.defaultModelSelection;
   const model = selection?.modelRef;
   const effort = reasoningLevelForEffort(selection?.reasoningEffort ?? null);
   const save = useMutation({
     mutationFn: async () => {
       const client = await getTalosClient({ service: "server" });
       const api = client.agents;
-      const modelSelection = kernel
-        ? modelSelectionForRef(catalog.data?.models, model, effort)
-        : draftSelection ?? preferred;
-      const fields = { agentRef: { nodeId, agentId: id }, name: name.trim(), enabled: initial?.definition.enabled ?? true, description: initial?.definition.description ?? "", avatar, modelSelection: modelSelection ?? null };
+      const fields = { agentRef: { nodeId, agentId: id }, name: name.trim(), enabled: initial?.definition.enabled ?? true, description: initial?.definition.description ?? "", avatar, modelSelection: draftSelection ?? null };
       const saved = editing
         ? api.update({ ...fields, expectedDefinitionRevision: editing.definition.definitionRevision, expectedMetadataRevision: editing.summary.metadata?.metadataRevision ?? null })
         : api.create({ ...fields, providerKind: provider });

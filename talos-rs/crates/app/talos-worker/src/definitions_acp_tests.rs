@@ -151,6 +151,17 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
         }
     }
     worker.shutdown().await.unwrap();
+    config.agent.providers.insert(
+        AgentProviderKind::Codex,
+        talos_config::AgentProviderDefaults {
+            model: Some(talos_config::ModelRef {
+                provider: "codex".into(),
+                id: "opaque-large".into(),
+            }),
+            reasoning_effort: Some(talos_config::ReasoningEffort::High),
+            permission_mode: Some(talos_config::ToolUserPermissionModeConfig::ApproveForMe),
+        },
+    );
     let mut stored = serde_json::to_value(&config).unwrap();
     stored["logging"].as_object_mut().unwrap().remove("file");
     stored["storage"]
@@ -194,10 +205,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
         assert_eq!(catalog.models.len(), 2);
         use talos_types::UserPermissionMode::{self, *};
         let (modes, expected): (&[_], &[_]) = match kind {
-            AgentProviderKind::Codex => (
-                &UserPermissionMode::ALL,
-                &["agent-full-access", "workspace-write"],
-            ),
+            AgentProviderKind::Codex => (&UserPermissionMode::ALL, &["agent-full-access", "agent"]),
             AgentProviderKind::Claude => {
                 (&UserPermissionMode::ALL, &["bypassPermissions", "default"])
             }
@@ -208,14 +216,23 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
             AgentProviderKind::Kernel => unreachable!(),
         };
         assert_eq!(catalog.permission_modes, modes);
-        assert_eq!(catalog.default_permission_mode, modes.first().copied());
         let mut params = run(&worker, id, "ignored-personal-session");
         params.context.model = None;
         let mut selection = catalog.default_model_selection;
-        assert_eq!(selection.model_ref.id, "opaque-small");
-        selection.model_ref.id = "opaque-large".into();
+        if kind == AgentProviderKind::Codex {
+            assert_eq!(catalog.default_permission_mode, Some(ApproveForMe));
+            assert_eq!(selection.model_ref.id, "opaque-large");
+            assert_eq!(
+                selection.reasoning_effort,
+                Some(talos_config::ReasoningEffort::High)
+            );
+        } else {
+            assert_eq!(catalog.default_permission_mode, modes.first().copied());
+            assert_eq!(selection.model_ref.id, "opaque-small");
+            selection.model_ref.id = "opaque-large".into();
+            selection.reasoning_effort = Some(talos_config::ReasoningEffort::High);
+        }
         let options = selection.agent_options.as_mut().unwrap();
-        selection.reasoning_effort = Some(talos_config::ReasoningEffort::High);
         options.insert("native-fast".into(), AgentConfigValue::Boolean(true));
         params.context.model_selection = selection.clone();
         for index in 1..=2 {
@@ -249,7 +266,7 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
                 file_id: "note".into(),
             });
             let mut initial = params.clone();
-            // Override on the first Turn, then restore the original native mode.
+            // Override on the first Turn, then inherit the Worker or native default.
             initial.context.permission_mode = if index == 1 {
                 modes.last().copied()
             } else {

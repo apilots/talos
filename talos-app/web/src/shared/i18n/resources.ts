@@ -261,7 +261,8 @@ export const resources = {
         appearance: "Appearance",
         server: "Server",
       },
-      providerDefaultsHint: "Defaults for new chats with this provider on this computer, saved in this browser.",
+      providerDefaultsHint: "Defaults for this provider are saved on the selected computer. Individual agents and chats can override them.",
+      providerResetConfirmation: "Restoring this provider’s default permissions may enable full access. Continue?",
       sections: {
         profile: "Profile",
         general: "General",
@@ -749,7 +750,8 @@ export const resources = {
         appearance: "外观",
         server: "服务端",
       },
-      providerDefaultsHint: "用于这台电脑上此提供方的新对话，保存在当前浏览器。",
+      providerDefaultsHint: "此提供方的默认设置保存在所选电脑上，可在智能体或对话中单独调整。",
+      providerResetConfirmation: "恢复此提供方的默认权限可能启用完全访问，是否继续？",
       sections: {
         profile: "个人资料",
         general: "通用",

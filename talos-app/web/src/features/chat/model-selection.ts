@@ -12,8 +12,8 @@ import type { ReasoningLevel } from "@/shared/types/ui";
 
 export type SupportedAttachmentKind = "image" | "file";
 
-export function confirmPermissionMode(mode: UserPermissionMode | undefined, t: TFunction<"chat">) {
-  return mode !== "fullAccess" || window.confirm(t("fullAccessConfirmation"));
+export function confirmPermissionMode(mode: UserPermissionMode | undefined, t: TFunction<"chat">, providerDefault = false) {
+  return mode !== "fullAccess" || window.confirm(t(providerDefault ? "providerFullAccessConfirmation" : "fullAccessConfirmation"));
 }
 
 export function agentModelSelection(catalog?: ModelListResponse, saved?: ModelSelection) {

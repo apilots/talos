@@ -43,6 +43,7 @@ fn test_config_reload_hook(config: TalosConfig) -> ConfigReloadHook {
             ConfigReloadTrigger::WebSearch(web_search) => {
                 next.agent.kernel.tools.web_search = *web_search;
             }
+            ConfigReloadTrigger::AgentProviders(providers) => next.agent.providers = providers,
             ConfigReloadTrigger::Explicit => {}
         }
         let active = active.clone();

@@ -71,6 +71,12 @@ where
         let command = AgentExecutionCommand::Run {
             params: Box::new(params.clone()),
         };
+        // Keep inherited permissions out of the journaled command and replay identity.
+        if self.inner.capabilities.native_sessions && params.context.permission_mode.is_none() {
+            params.context.permission_mode = self
+                .provider_defaults()
+                .and_then(|defaults| defaults.permission_mode.as_ref().map(Into::into));
+        }
         params.context.history_cursor = Some(
             self.inner
                 .execution_store

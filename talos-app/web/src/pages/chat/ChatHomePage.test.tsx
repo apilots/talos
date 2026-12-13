@@ -35,14 +35,14 @@ describe("ChatHomePage", () => {
     expect(screen.getByTestId("composer-reasoning").textContent).toBe("high");
   });
 
-  it("shows the worker default and sends no permission override for a new chat", async () => {
+  it("shows Worker defaults without pinning a model or permissions for a new chat", async () => {
     composer.real = true;
     render(<MemoryRouter initialEntries={[{ pathname: "/", state: { initialDraft: "Hello" } }]}>
       <ChatHomePage />
     </MemoryRouter>);
     expect(screen.getByRole("button", { name: "Default · Approve for me" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({ userPermissionMode: null })));
+    await waitFor(() => expect(startTurn).toHaveBeenCalledWith(expect.objectContaining({ modelSelection: null, userPermissionMode: null })));
   });
 
   it.each([false, true])("admits the first Turn before navigating, including HTTP UUID capabilities (http=%s)", async (http) => {

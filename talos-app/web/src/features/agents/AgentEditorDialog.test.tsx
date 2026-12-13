@@ -115,6 +115,10 @@ it("edits an unavailable Provider definition without changing its binding", asyn
 });
 
 it.each(["create", "edit", "copy"] as const)("%s saves identity through the shared document API", async mode => {
+  models.query.mockReturnValue({ data: {
+    models: [{ provider: "fixture", id: "a", name: "Inherited", selection_capabilities: { reasoning: "none" } }],
+    defaultModelSelection: { modelRef: { provider: "fixture", id: "a" }, reasoningEffort: null },
+  } });
   const created = { ...source, summary: { ...source.summary, agentRef: { nodeId: "worker", agentId: "new-agent" } }, definition: { ...source.definition, agentId: "new-agent" } };
   api.agents.create.mockResolvedValue(created);
   api.agents.update.mockResolvedValue(source);
@@ -137,6 +141,7 @@ it.each(["create", "edit", "copy"] as const)("%s saves identity through the shar
   await waitFor(() => expect(screen.getByRole("button", { name: mode === "edit" ? "Save" : "Create agent" })).toHaveProperty("disabled", false));
   fireEvent.click(screen.getByRole("button", { name: mode === "edit" ? "Save" : "Create agent" }));
   await waitFor(() => expect(saved.mock.calls[0]?.[0]).toEqual(mode === "edit" ? source : created));
+  expect(mode === "edit" ? api.agents.update : api.agents.create).toHaveBeenCalledWith(expect.objectContaining({ modelSelection: null }));
   expect(api.workspaceDocs.put).toHaveBeenCalledWith("identity", {
     content: mode === "copy" ? "# Source identity" : "# New identity",
     base_version: mode === "edit" ? { mode: "match", version_token: "identity-v1" } : { mode: "must_not_exist" },

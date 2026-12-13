@@ -41,6 +41,9 @@ pub(crate) fn service(
                 );
                 candidate.agent.kernel.tools.web_search = value;
             }
+            ConfigReloadTrigger::AgentProviders(providers) => {
+                candidate.agent.providers = providers;
+            }
             ConfigReloadTrigger::Explicit => {}
         }
         candidate.validate_runtime()?;

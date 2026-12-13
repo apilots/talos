@@ -45,7 +45,7 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
                 };
                 let config = binding.config.read().expect("Worker config lock");
                 return talos_types::ModelListResponse::configured(
-                    &config.llm,
+                    &config,
                     self.inner.provider.default_permission_mode(),
                 )
                 .map(Some);
@@ -54,10 +54,23 @@ impl<P: AgentProvider> AgentHarness for Harness<P> {
                 .enabled_definition()?
                 .and_then(|definition| definition.conversation_session_id.clone());
             self.start_provider().await?;
-            self.inner
+            let mut catalog = self
+                .inner
                 .provider
                 .model_catalog(&workspace, &self.inner.agent_id, session_id.as_deref())
-                .await
+                .await?;
+            if let (Some(catalog), Some(defaults)) = (&mut catalog, self.provider_defaults()) {
+                if let Some(mut selection) =
+                    talos_types::ModelSelection::from_provider_defaults(&defaults)
+                {
+                    selection.agent_options = catalog.default_model_selection.agent_options.take();
+                    catalog.default_model_selection = selection;
+                }
+                if let Some(mode) = &defaults.permission_mode {
+                    catalog.default_permission_mode = Some(mode.into());
+                }
+            }
+            Ok(catalog)
         })
     }
 

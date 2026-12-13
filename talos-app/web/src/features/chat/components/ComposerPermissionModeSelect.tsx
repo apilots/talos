@@ -6,6 +6,7 @@ import { confirmPermissionMode } from "../model-selection";
 import { ComposerDropdown } from "./ComposerDropdown";
 
 interface ComposerPermissionModeSelectProps {
+  providerDefault?: boolean;
   modes?: UserPermissionMode[];
   defaultMode?: UserPermissionMode;
   disabled: boolean;
@@ -14,6 +15,7 @@ interface ComposerPermissionModeSelectProps {
 }
 
 export function ComposerPermissionModeSelect({
+  providerDefault = false,
   modes,
   defaultMode,
   disabled,
@@ -24,11 +26,11 @@ export function ComposerPermissionModeSelect({
   if ((!defaultMode && !value && !modes?.length) || modes?.length === 1) {
     return <span className="px-2 text-xs text-muted">{t(value ?? modes?.[0] ?? "permissionUnavailable")}</span>;
   }
-  const inherited = defaultMode ? t("defaultPermission", { mode: t(defaultMode) }) : t("agentAccessMode");
+  const inherited = defaultMode ? t("defaultPermission", { mode: t(defaultMode) }) : t(providerDefault ? "agents:providerDefault" : "agentAccessMode");
   return (
     <ComposerDropdown
       triggerLabel={value ? undefined : inherited}
-      resetLabel={value && defaultMode ? inherited : undefined}
+      resetLabel={value && (defaultMode || providerDefault) ? inherited : undefined}
       disabled={disabled}
       header={t("agentAccessMode")}
       items={[
@@ -58,7 +60,7 @@ export function ComposerPermissionModeSelect({
       onChange={(item) => {
         const mode = item === "default" ? null : item as UserPermissionMode;
         if (mode === value) return;
-        if (!confirmPermissionMode(mode ?? defaultMode, t)) return;
+        if (!confirmPermissionMode(mode ?? defaultMode, t, providerDefault)) return;
         onChange(mode);
       }}
       value={value ?? defaultMode}

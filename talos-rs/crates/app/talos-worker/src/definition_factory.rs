@@ -320,6 +320,8 @@ fn kernel_config(
         return Err(immutable_provider());
     };
     let mut kernel = kernel.as_ref().clone();
+    kernel.tools.sandbox_policy.user_permission_mode =
+        config.agent.default_kernel_permission_mode(&kernel).clone();
     if definition.conversation_session_id.is_some() {
         kernel.prompt.agent_name = Some(definition.name.clone());
     }

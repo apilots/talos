@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { providerDefaultsKey, readProviderDefaults, type AgentProviderBrand } from "@/features/agents";
 import { useQuery } from "@tanstack/react-query";
 import { automationRequestError, prepareAutomationMessage } from "@/features/automation";
 import { getTalosClient } from "@/shared/api/client";
@@ -72,7 +71,6 @@ export function ChatHomePage() {
 interface HomeFormProps extends Pick<ChatComposerProps, "placeholder"> {
   initialModelSelection?: ModelSelection;
   agentRef?: AgentRef;
-  providerKind?: AgentProviderBrand;
   onStarted?: (sessionId: string) => void;
   canSend: boolean;
   cloudAvailable: boolean;
@@ -145,7 +143,7 @@ function LocalChatHomeForm({ gitDraft, onGitDraftChange, ...form }: HomeFormProp
 }
 
 export function ChatHomeForm({
-  canSend, cloudAvailable, destination, draftKey, nodeId, onTargetChange, scope, agentRef, providerKind, onStarted, initialModelSelection, placeholder,
+  canSend, cloudAvailable, destination, draftKey, nodeId, onTargetChange, scope, agentRef, onStarted, initialModelSelection, placeholder,
 }: HomeFormProps & { destination: HomeDestination }) {
   const local = destination.kind === "local" ? destination : undefined;
   const cloudSessionId = destination.kind !== "local" ? destination.sessionId : undefined;
@@ -181,10 +179,7 @@ export function ChatHomeForm({
   const draft = locationState?.initialDraft ?? savedDraft;
   const setDraft = (text: string) => { edits.current += 1; saveDraft(draftKey, text); };
   const [draftSelection, setDraftSelection] = useState(restored?.modelSelection ?? undefined);
-  const defaults = nodeId && destination.kind !== "cloudTalo"
-    ? readProviderDefaults(providerDefaultsKey(scope, nodeId, providerKind ?? "kernel"), modelCatalog)
-    : {};
-  const savedSelection = draftSelection ?? initialModelSelection ?? defaults.model;
+  const savedSelection = draftSelection ?? initialModelSelection;
   const nativeSelection = agentModelSelection(modelCatalog, savedSelection);
   const selection = nativeSelection ?? savedSelection ?? modelCatalog?.defaultModelSelection;
   const selectedModel = selection?.modelRef;
@@ -218,8 +213,8 @@ export function ChatHomeForm({
       request = createRequest(sessionId, prepared.prompt.trim(), {
         nodeId, skillSelection: prepared.skillSelection,
         fileIds: attachments.map(file => file.fileId),
-        modelSelection: nativeSelection ?? modelSelectionForRef(models, selectedModel, selectedReasoningLevel),
-        userPermissionMode: permissionMode ?? defaults.permission,
+        modelSelection: savedSelection,
+        userPermissionMode: permissionMode ?? undefined,
       });
     }
     if (agentRef) request.agentId = agentRef.agentId;
@@ -278,7 +273,7 @@ export function ChatHomeForm({
             editSubmission();
             setDraftSelection(modelSelectionForRef(models, modelRef, undefined, modelCatalog?.defaultModelSelection));
           }}
-          defaultPermissionMode={catalogError ? undefined : defaults.permission ?? modelCatalog?.defaultPermissionMode}
+          defaultPermissionMode={catalogError ? undefined : modelCatalog?.defaultPermissionMode}
           onPermissionModeChange={(mode) => { editSubmission(); setPermissionMode(mode); }}
           onProjectChange={(projectId) => {
             if (!local || projectId === local.projects.activeProjectId) return;

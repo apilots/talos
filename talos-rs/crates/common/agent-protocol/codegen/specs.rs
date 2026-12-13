@@ -229,7 +229,7 @@ pub const ONEOF_FIELD_SPECS: &[OneofSpec] = &[
     OneofSpec { fn_stem: "base_version", pb_msg: "ReplaceMemoryDocument", domain_ty: "talos_types::ExpectedFileVersion", invalid_fn: "crate::memory_pb::invalid", enc_fallible: false, dec_fallible: true, post_decode: None,
         variants: &[("match_version", VariantShape::RenamedNamed("Match", "version_token"))] },
     OneofSpec { fn_stem: "config_value", pb_msg: "ConfigUpdateParams", domain_ty: "talos_types::ConfigValue", invalid_fn: ENV_INV, enc_fallible: false, dec_fallible: true, post_decode: None,
-        variants: &[("llm", VariantShape::BoxedTuple), ("web_search", VariantShape::BoxedTuple)] },
+        variants: &[("llm", VariantShape::BoxedTuple), ("web_search", VariantShape::BoxedTuple), ("agent_providers", VariantShape::Struct { rename: None, rules: &[("defaults", FieldRule::Opt)] })] },
     OneofSpec { fn_stem: "title_outcome", pb_msg: "AgentSessionTitleResult", domain_ty: "crate::AgentSessionTitleOutcome", invalid_fn: TITLE_INV, enc_fallible: false, dec_fallible: true, post_decode: None,
         variants: &[("title", VariantShape::RenamedNamed("Generated", "title")), ("failure", VariantShape::RenamedNamed("Failed", "error"))] },
     OneofSpec {
@@ -451,6 +451,9 @@ pub const STRUCT_SPECS: &[StructSpec] = &[
     StructSpec::new("PreviewMetadata", "talos_types::FilePreviewMetadata", ENV_INV, false, true),
     StructSpec::new("PreviewContent", "talos_types::FilePreviewBytes", ENV_INV, false, true).named("file_preview_bytes").rules(&[("data", FieldRule::Bytes)]),
     // Config (environment_config_pb.rs)
+    StructSpec::new("AgentProviderDefaults", "talos_types::AgentProviderDefaults", ENV_INV, false, true).rules(&[
+        ("model", FieldRule::OptExt { enc: "crate::execution_events_pb::encode_model_ref", dec: "crate::execution_events_pb::decode_model_ref", enc_fallible: false, dec_fallible: true, dec_takes_option: false }),
+    ]),
     StructSpec::new("ProviderHttpTimeouts", "talos_types::ProviderHttpTimeouts", ENV_INV, false, true).checks(None, Some("talos_types::ProviderHttpTimeouts::validate")),
     StructSpec::new("WebSearchProviderConfig", "talos_config::WebSearchProviderRuntimeConfig", ENV_INV, false, true),
     StructSpec::new("WebSearchConfig", "talos_config::WebSearchToolConfig", ENV_INV, false, true),
@@ -581,7 +584,11 @@ pub const ONEOF_SPECS: &[OneofSpec] = &[
     OneofSpec { fn_stem: "automation_object_ref", pb_msg: "AutomationObjectRef", domain_ty: "talos_types::AutomationObjectRef", invalid_fn: AUTO_INV, enc_fallible: false, dec_fallible: true, post_decode: Some("crate::automation_pb::validate_object_ref"),
         variants: &[("goal_id", VariantShape::RenamedNamed("Goal", "goal_id")), ("loop_id", VariantShape::RenamedNamed("Loop", "loop_id"))] },
     OneofSpec { fn_stem: "config_read", pb_msg: "ConfigRead", domain_ty: "talos_types::ConfigResponse", invalid_fn: ENV_INV, enc_fallible: true, dec_fallible: true, post_decode: None,
-        variants: &[("llm", VariantShape::Struct { rename: None, rules: &[("config", FieldRule::Boxed)] }), ("web_search", VariantShape::BoxedNamed("config")), ("session_message_send_policy", VariantShape::Named("policy"))] },
+        variants: &[("llm", VariantShape::Struct { rename: None, rules: &[("config", FieldRule::Boxed)] }), ("web_search", VariantShape::BoxedNamed("config")), ("session_message_send_policy", VariantShape::Named("policy")),
+        ("agent_providers", VariantShape::Struct { rename: None, rules: &[("config", FieldRule::Expr {
+            enc: "config.into_iter().map(|(kind, defaults)| pb::AgentProviderUpdate { provider_kind: encode_agent_provider_kind(kind), defaults: Some(encode_agent_provider_defaults_infallible(defaults)) }).collect()",
+            dec: "value.config.into_iter().map(|item| Ok((decode_agent_provider_kind(item.provider_kind, crate::environment_pb::invalid)?, decode_agent_provider_defaults(item.defaults.ok_or_else(crate::environment_pb::invalid)?)?))).collect::<TalosResult<_>>()?",
+        })] })] },
     OneofSpec { fn_stem: "execution_settlement", pb_msg: "AgentExecutionSettlement", domain_ty: "crate::AgentExecutionSettlement", invalid_fn: REPLAY_INV, enc_fallible: false, dec_fallible: true, post_decode: None,
         variants: &[("waiting", VariantShape::Struct { rename: Some("WaitingForInput"), rules: &[("event", FieldRule::Skip)] })] },
     OneofSpec::harness("user_content", "UserContent", "talos_types::AgentUserContent", &[("text", VariantShape::Named("text")), ("file_id", VariantShape::RenamedNamed("File", "file_id"))]),

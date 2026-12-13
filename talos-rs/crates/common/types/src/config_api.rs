@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use crate::{AgentProviderKind, ModelRef, ReasoningEffort, UserPermissionMode};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -18,6 +19,7 @@ pub enum ConfigPath {
     Llm,
     WebSearch,
     SessionMessageSendPolicy,
+    AgentProviders,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
@@ -60,6 +62,74 @@ pub struct ConfigReloadRequest {
 
 pub use agent_pb::ConfigReloaded as ConfigReloadResponse;
 
+// The public API uses product permissions. Keep YAML spellings and launch options private.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentProviderDefaults {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model: Option<ModelRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reasoning_effort: Option<ReasoningEffort>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub permission_mode: Option<UserPermissionMode>,
+}
+
+impl AgentProviderDefaults {
+    pub fn validate(&self, catalog: &crate::ModelListResponse) -> crate::TalosResult<()> {
+        let invalid =
+            |message| crate::TalosError::new(talos_error::ErrorCode::InvalidRequest, message);
+        if self
+            .permission_mode
+            .is_some_and(|mode| !catalog.permission_modes.contains(&mode))
+        {
+            return Err(invalid("Unsupported Agent permission mode"));
+        }
+        if let Some(model) = &self.model {
+            let info = catalog
+                .models
+                .iter()
+                .find(|entry| entry.provider == model.provider && entry.model.id == model.id)
+                .ok_or_else(|| invalid("Model unavailable for this Agent Provider"))?;
+            if self.reasoning_effort.is_none()
+                && info.reasoning_reset == Some(crate::ReasoningReset::Required)
+            {
+                return Err(invalid("This model requires a reasoning effort"));
+            }
+            info.model
+                .validate_reasoning_effort(self.reasoning_effort)?;
+        }
+        Ok(())
+    }
+}
+
+impl From<talos_config::AgentProviderDefaults> for AgentProviderDefaults {
+    fn from(value: talos_config::AgentProviderDefaults) -> Self {
+        Self {
+            model: value.model,
+            reasoning_effort: value.reasoning_effort,
+            permission_mode: value.permission_mode.as_ref().map(Into::into),
+        }
+    }
+}
+
+impl From<AgentProviderDefaults> for talos_config::AgentProviderDefaults {
+    fn from(value: AgentProviderDefaults) -> Self {
+        use talos_config::ToolUserPermissionModeConfig as Mode;
+        Self {
+            model: value.model,
+            reasoning_effort: value.reasoning_effort,
+            permission_mode: value.permission_mode.map(|mode| match mode {
+                UserPermissionMode::AskForApproval => Mode::AskForApproval,
+                UserPermissionMode::ApproveForMe => Mode::ApproveForMe,
+                UserPermissionMode::FullAccess => Mode::FullAccess,
+            }),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
 #[serde(tag = "type", content = "value", rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
@@ -67,13 +137,19 @@ pub enum ConfigValue {
     Llm(Box<LlmConfig>),
     WebSearch(Box<WebSearchToolConfig>),
     SessionMessageSendPolicy(SessionMessageSendPolicy),
+    AgentProviders {
+        #[serde(rename = "providerKind")]
+        #[ts(rename = "providerKind")]
+        provider_kind: AgentProviderKind,
+        defaults: Option<AgentProviderDefaults>,
+    },
 }
 
 impl ConfigValue {
     /// Whether applying this update replaces live Worker components.
     pub fn requires_runtime_reload(&self) -> bool {
         match self {
-            Self::Llm(_) | Self::WebSearch(_) => true,
+            Self::Llm(_) | Self::WebSearch(_) | Self::AgentProviders { .. } => true,
             Self::SessionMessageSendPolicy(_) => false,
         }
     }
@@ -91,6 +167,9 @@ pub enum ConfigResponse {
     },
     WebSearch {
         config: Box<WebSearchToolConfig>,
+    },
+    AgentProviders {
+        config: BTreeMap<AgentProviderKind, AgentProviderDefaults>,
     },
     SessionMessageSendPolicy {
         policy: SessionMessageSendPolicy,

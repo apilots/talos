@@ -7,6 +7,7 @@
 //! owning product's authorized FileService identity; they never carry paths or image bytes.
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+pub use talos_config::AgentProviderKind;
 use ts_rs::TS;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
@@ -15,17 +16,6 @@ use ts_rs::TS;
 pub struct AgentRef {
     pub node_id: String,
     pub agent_id: String,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, TS, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-#[ts(rename_all = "camelCase")]
-pub enum AgentProviderKind {
-    Kernel,
-    Codex,
-    Antigravity,
-    Pi,
-    Claude,
 }
 
 /// Provider execution support on the selected Worker, independent of account state.
