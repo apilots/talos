@@ -92,6 +92,12 @@ for line in sys.stdin:
             update(sid, "tool_call", toolCallId="bad", title="Invalid", status="completed",
                    content=[{"type": "content", "content": {"type": "image",
                              "mimeType": "image/png", "data": "JVBERi0xLjQK"}}])
+        elif value == "flood":
+            old = next(iter(failed))
+            for _ in range(300):
+                text(old, "late")
+            text(sid, "flooded")
+            send(id=rid, result={"stopReason": "end_turn"})
         elif value == "release":
             old, prompt = failed.popitem()
             update(old, "tool_call_update", toolCallId="bad", status="completed",

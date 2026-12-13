@@ -178,10 +178,22 @@ impl AgentSession for AcpSession {
     fn has_live_continuation(&self, continuation: &AgentContinuationRef) -> AgentResult<bool> {
         let mut state = self.live.try_lock().map_err(|_| busy())?;
         LiveSession::discard_disconnected(&mut state);
-        Ok(state
+        let Some(live) = state.as_mut() else {
+            return Ok(false);
+        };
+        let Some(pending) = live
+            .pending
             .as_ref()
-            .and_then(|live| live.pending.as_ref())
-            .is_some_and(|pending| pending.action_id == continuation.opaque_id))
+            .filter(|p| p.action_id == continuation.opaque_id)
+        else {
+            return Ok(false);
+        };
+        if pending.interaction.cancelled() {
+            // No reply will be admitted. The next Turn still requires native idle.
+            live.request_cancel()?;
+            return Ok(false);
+        }
+        Ok(true)
     }
 
     async fn activity(

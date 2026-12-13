@@ -14,11 +14,14 @@ use tokio::sync::{mpsc, oneshot, watch};
 use crate::interaction::Interaction;
 
 const SESSION_EVENT_CAPACITY: usize = 256;
+// Always leave room for the overflow signal and native idle acknowledgement.
+const CONTROL_SLOTS: usize = 2;
 
 pub(crate) enum Incoming {
     Update(Box<schema::SessionUpdate>),
     V1End(Box<Result<schema::IdleStateUpdate, Error>>),
     Interaction(Box<Interaction>),
+    Overflow,
 }
 
 pub(crate) type Routes = Arc<Mutex<HashMap<String, Route>>>;
@@ -577,6 +580,7 @@ pub(crate) async fn drain_replay<T>(
                 Incoming::Update(update) => observe(*update),
                 Incoming::Interaction(action) => { let _ = action.cancel(); }
                 Incoming::V1End(_) => {}
+                Incoming::Overflow => return Err(Error::internal_error().data("ACP replay queue overflow")),
             },
             result = &mut response => return result,
         }
@@ -593,7 +597,7 @@ pub(crate) fn register(
     if entries.contains_key(id.0.as_ref()) {
         return Err(Error::invalid_request().data("ACP native Session is already attached"));
     }
-    let (sender, receiver) = mpsc::channel(SESSION_EVENT_CAPACITY);
+    let (sender, receiver) = mpsc::channel(SESSION_EVENT_CAPACITY + CONTROL_SLOTS);
     let config_options = Arc::new(Mutex::new(options));
     entries.insert(
         id.0.to_string(),
@@ -619,7 +623,7 @@ pub(crate) async fn route(
     incoming: Incoming,
 ) -> Result<(), Error> {
     let Some(route) = routes.lock().unwrap().get(id.0.as_ref()).cloned() else {
-        // Notifications can still arrive after detach or a slow consumer's eviction.
+        // Notifications can still arrive after detach.
         if let Incoming::Interaction(interaction) = incoming {
             interaction.cancel()?;
         }
@@ -648,23 +652,29 @@ pub(crate) async fn route(
         (Incoming::Interaction(_), Some(work)) => work.lock().unwrap().permission(),
         _ => {}
     }
-    // Ordered SDK callbacks share one reader. Let an active consumer drain a
-    // burst, but never let a suspended Session stall every other Session.
-    if route.sender.capacity() == 0 {
+    // Ordered SDK callbacks share one reader. Fail a slow consumer without
+    // losing its native attachment or the acknowledgement of cancellation.
+    let sender = route.sender;
+    if sender.capacity() <= CONTROL_SLOTS {
         tokio::task::yield_now().await;
     }
-    if let Err(error) = route.sender.try_send(incoming) {
-        let mut entries = routes.lock().unwrap();
-        if entries
-            .get(id.0.as_ref())
-            .is_some_and(|current| current.sender.same_channel(&route.sender))
-        {
-            entries.remove(id.0.as_ref());
+    let terminal = matches!(&incoming, Incoming::V1End(_))
+        || matches!(&incoming, Incoming::Update(update)
+            if matches!(update.as_ref(), schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(_))));
+    let capacity = sender.capacity();
+    let dropped = if capacity <= CONTROL_SLOTS && !terminal {
+        if capacity == CONTROL_SLOTS {
+            let _ = sender.try_send(Incoming::Overflow);
         }
-        drop(entries);
-        if let Incoming::Interaction(interaction) = error.into_inner() {
-            interaction.cancel()?;
-        }
+        Some(incoming)
+    } else {
+        sender
+            .try_send(incoming)
+            .err()
+            .map(|error| error.into_inner())
+    };
+    if let Some(Incoming::Interaction(interaction)) = dropped {
+        interaction.cancel()?;
     }
     Ok(())
 }
@@ -687,24 +697,4 @@ pub(crate) fn disconnected() -> TalosError {
         ErrorCode::ProviderUnavailable,
         "ACP connection ended while the operation was active",
     )
-}
-
-#[tokio::test]
-async fn stalled_session_cannot_hold_the_shared_reader() {
-    let routes = Routes::default();
-    let slow = schema::SessionId::from("slow");
-    let fast = schema::SessionId::from("fast");
-    let (stalled, _, _slow) = register(&routes, &slow, vec![], ProtocolVersion::V1).unwrap();
-    let (mut active, _, _fast) = register(&routes, &fast, vec![], ProtocolVersion::V1).unwrap();
-    let event = || Incoming::V1End(Box::new(Ok(schema::IdleStateUpdate::new())));
-    tokio::time::timeout(std::time::Duration::from_secs(1), async {
-        for _ in 0..=SESSION_EVENT_CAPACITY {
-            route(&routes, &slow, event()).await.unwrap();
-        }
-        route(&routes, &fast, event()).await.unwrap();
-        assert!(matches!(active.recv().await, Some(Incoming::V1End(_))));
-        assert!(stalled.is_closed());
-    })
-    .await
-    .unwrap();
 }

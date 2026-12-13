@@ -492,8 +492,9 @@ async fn check_permission(fixture: Fixture, v2: bool) {
 #[tokio::test]
 async fn acp_withdrawn_approval_expires_and_releases_the_session() {
     let fixture = Fixture::new().await;
+    let harness = fixture.harness.as_ref();
     let mut params = fixture.params("session-1", "approval", "permissions");
-    let (_, settlement) = invoke(fixture.harness.as_ref(), params.clone()).await;
+    let (_, settlement) = invoke(harness, params.clone()).await;
     let AgentRunSettlement::WaitingForInput { event, .. } = settlement else {
         panic!("expected pending approval");
     };
@@ -505,12 +506,8 @@ async fn acp_withdrawn_approval_expires_and_releases_the_session() {
 
     // A round trip on the shared connection orders the Agent's withdrawal
     // before the late user reply without relying on a timer.
-    let (_, settlement) = invoke(
-        fixture.harness.as_ref(),
-        fixture.params("session-2", "barrier", "withdraw-approval"),
-    )
-    .await;
-    finished(settlement);
+    let withdraw = fixture.params("session-2", "barrier", "withdraw-approval");
+    finished(invoke(harness, withdraw).await.1);
 
     params.intent = agent_protocol::AgentRunIntent::RespondUserAction;
     params.input.message_id = "late-reply".into();
@@ -522,23 +519,22 @@ async fn acp_withdrawn_approval_expires_and_releases_the_session() {
             },
         ),
     })];
-    let (_, settlement) = invoke(fixture.harness.as_ref(), params).await;
-    let AgentRunSettlement::Finished { result, .. } = settlement else {
-        panic!("a withdrawn approval must terminate the Turn");
-    };
-    assert!(result.unwrap_err().is_code(ErrorCode::ResourceExpired));
-
-    let (_, settlement) = invoke(
-        fixture.harness.as_ref(),
-        fixture.params("session-1", "after-withdrawal", "fast"),
-    )
-    .await;
-    finished(settlement);
-    fixture
-        .harness
-        .shutdown(Duration::from_secs(5))
+    let identity = params.context.identity();
+    assert!(matches!(
+        harness.start(params).await,
+        Err(error) if error.is_code(ErrorCode::InvalidRequest)
+    ));
+    harness
+        .interrupt(AgentInterruptParams {
+            agent_id: TEST_AGENT_ID.into(),
+            identity,
+        })
         .await
         .unwrap();
+
+    let next = fixture.params("session-1", "after-withdrawal", "fast");
+    finished(invoke(harness, next).await.1);
+    harness.shutdown(Duration::from_secs(5)).await.unwrap();
 }
 
 #[tokio::test]
@@ -1194,6 +1190,11 @@ async fn check_failed_file_import(fixture: Fixture, v1: bool) {
             panic!("expected failure")
         };
         assert!(result.unwrap_err().is_code(code));
+        if turn == "bad-mime" {
+            // Fill the abandoned queue while cancellation is still unacknowledged.
+            let flood = fixture.params("session-2", "flood", "flood");
+            finished(invoke(harness, flood).await.1);
+        }
     }
     let close = async || {
         let state = fixture

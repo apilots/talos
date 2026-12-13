@@ -46,6 +46,7 @@ impl LiveSession {
     // Ignore background-only idle updates until this foreground became active.
     fn observe_prompt(&mut self, incoming: &Incoming) -> bool {
         match incoming {
+            Incoming::Overflow => {}
             Incoming::V1End(_) => self.prompt = PromptState::Idle,
             Incoming::Update(update) => match update.as_ref() {
                 schema::SessionUpdate::StateUpdate(schema::StateUpdate::Idle(_)) => {
@@ -125,10 +126,7 @@ impl LiveSession {
             .map_err(crate::sdk_error)
     }
 
-    pub(super) async fn cancel_foreground(
-        &mut self,
-        control: &AgentOperationControl,
-    ) -> AgentResult<()> {
+    pub(super) fn request_cancel(&mut self) -> AgentResult<()> {
         // Cancel only this native Session's foreground work. The exact interaction
         // belongs to that work; closing the Session would also discard resources
         // that must remain usable by the next Turn.
@@ -137,10 +135,17 @@ impl LiveSession {
         if let Some(delivery) = self.foreground.take().and_then(|fg| fg.delivery) {
             delivery.reject(crate::cancelled());
         }
-        if let Some(pending) = self.pending.take() {
+        if let Some(pending) = self.pending.take().filter(|p| !p.interaction.cancelled()) {
             pending.interaction.cancel().map_err(crate::sdk_error)?;
         }
-        cancelled.map_err(crate::sdk_error)?;
+        cancelled.map_err(crate::sdk_error)
+    }
+
+    pub(super) async fn cancel_foreground(
+        &mut self,
+        control: &AgentOperationControl,
+    ) -> AgentResult<()> {
+        self.request_cancel()?;
         let cancellation = control.cancellation();
         // Waiting ended the old event pipeline. Harness owns its canonical
         // cancellation settlement; consume native cleanup updates without writing
@@ -239,6 +244,12 @@ impl AcpSession {
             return Ok(None);
         }
         match incoming {
+            Incoming::Overflow => {
+                return Err(TalosError::new(
+                    ErrorCode::ProviderUnavailable,
+                    "ACP Session event queue overflow",
+                ));
+            }
             Incoming::V1End(result) => {
                 let idle = result.map_err(crate::sdk_error)?;
                 return foreground

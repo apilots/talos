@@ -199,6 +199,10 @@ for line in sys.stdin:
             failed_imports.add(session_id)
             tool_image(session_id, "JVBERi0xLjQK")
             continue
+        if value == "flood":
+            old = next(iter(failed_imports))
+            for _ in range(300):
+                text(old, "late-noise", "late")
         if value == "release":
             old = failed_imports.pop()
             tool_image(old, "iVBORw0KGgoBAgM=")
