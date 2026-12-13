@@ -13006,11 +13006,17 @@
               "type": "null"
             }
           ],
-          "description": "Present when the target supports the Talos permission modes."
+          "description": "The default when the Session has no explicit permission override."
         },
         "models": {
           "items": {
             "$ref": "#/definitions/ModelInfo"
+          },
+          "type": "array"
+        },
+        "permissionModes": {
+          "items": {
+            "$ref": "#/definitions/UserPermissionMode"
           },
           "type": "array"
         }

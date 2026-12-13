@@ -594,9 +594,9 @@ nodeId?: string,
  */
 agentId?: string, };
 
-export type ModelListResponse = {
+export type ModelListResponse = { permissionModes?: Array<UserPermissionMode>,
 /**
- * Present when the target supports the Talos permission modes.
+ * The default when the Session has no explicit permission override.
  */
 defaultPermissionMode?: UserPermissionMode,
 /**

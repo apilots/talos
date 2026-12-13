@@ -156,6 +156,7 @@ agent/provider-acp/src/
   session.rs              # existing AgentSession SPI and native bindings
   session/turn.rs         # prompt delivery, acknowledgements and native events
   configuration.rs        # native models/options/capabilities
+  permissions.rs          # apply launcher mappings to advertised Session modes
   input.rs                # trusted context and rich input mapping
   output.rs               # standard events, outcomes and updates
   interaction.rs          # permissions and user input mapping
@@ -174,8 +175,8 @@ implements the existing SPI once. Illustrative signatures, not a new SPI:
 // talos-agent-provider-acp
 pub struct AcpProvider { /* private SDK/session state */ }
 impl AcpProvider {
-    pub fn new(params: AcpProviderParams) -> AgentResult<Self>;
-    pub fn with_v1_fallback(params: AcpProviderParams) -> AgentResult<Self>;
+    pub fn new(params: AcpProviderParams, permissions: PermissionMapping) -> AgentResult<Self>;
+    pub fn with_v1_fallback(params: AcpProviderParams, permissions: PermissionMapping) -> AgentResult<Self>;
 }
 impl AgentProvider for AcpProvider {
     type Session = AcpSession;
@@ -210,8 +211,8 @@ Turn only looks up that instance; it does not reread YAML or select a Provider.
   maintained under the ACP project and backed by the Codex App Server.
 - Claude Code uses [`claude-agent-acp`](https://github.com/agentclientprotocol/claude-agent-acp)
   maintained by the ACP project. The definition, wire ID and feature use
-  `claude`, protobuf value 5 and `acp-claude`. The launcher only supplies a
-  default executable. Credentials, upstream model routing and CLI configuration
+  `claude`, protobuf value 5 and `acp-claude`. The launcher supplies the executable
+  and native permission IDs. Credentials, upstream model routing and CLI configuration
   remain outside Talos. The isolated DeepSeek check is not a product default.
 - Pi's [native RPC](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md)
   runs behind the [community adapter](https://github.com/svkozak/pi-acp)
@@ -332,8 +333,7 @@ must not fabricate canonical Talos provenance.
   the same selector for typed choices and switches. `ModelSelection.agentOptions`
   retains opaque IDs and typed values. An empty map requests native defaults.
   No synthetic LLM entry is required. `agentInput` declares supported attachments
-  independently. Native Sessions use their advertised settings for permissions.
-  Reject Kernel permission overrides. For Kernel Sessions the Server forwards
+  independently. The Server validates selections against the Worker catalog and forwards
   only explicit overrides. An unspecified mode inherits the executing Agent's
   policy, including for child Sessions. A completed Turn with a Provider-managed
   default can settle without a model ID. Skip model attribution in that case.
@@ -343,11 +343,16 @@ must not fabricate canonical Talos provenance.
   selection persists even if it equals the default. `session/patch` with
   `resetPermissionMode: true` clears only that override. A null mode inside
   a configuration patch still leaves the override unchanged.
-- Native catalogs omit the Talos default. No verified Codex, Claude, Agy or
-  Pi mode enforces the same workspace, network and approval rules. Forward
-  advertised choices as opaque values. If a selected mode is absent or changed
-  in the final configuration snapshot, stop before prompting. An approval
-  response applies to the native request and does not change Session policy.
+- Each launcher supplies native IDs. The ACP Provider publishes their
+  intersection with advertised Session modes as `model/list.permissionModes`.
+  Web keeps native controls. No Talos permission picker is shown for ACP.
+  Agy maps only `default` and `auto`. Editing workspace files without a prompt
+  (`accept-edits`) does not authorize unrestricted commands. Turbo is a process
+  setting. Never add launch flags or change vendor configuration.
+  Pi reports fixed Full access without sending a permission command.
+- Preserve the original mode in the private binding for reset. Reject unsupported
+  choices, conflicts and silent fallback before prompting. A native approval
+  applies to that request only. Native Agents enforce their own sandbox policies.
 - Optional `model/list.agentCapabilities` projects negotiated operations onto
   the existing model catalog. `dynamicInput` controls steering versus queueing.
   `backgroundWork`, `accountStatus` and `nativeHistory` gate Session controls.

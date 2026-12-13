@@ -9,7 +9,7 @@ use talos_agent_api::{
 };
 use talos_agent_provider_acp::{AcpProvider, AcpProviderParams};
 use talos_types::{
-    AgentConfigValue, AgentUserContent, ExternalPermissionResponse, UserActionResponse,
+    AgentUserContent, ExternalPermissionResponse, UserActionResponse, UserPermissionMode,
 };
 
 struct Fixture {
@@ -104,7 +104,7 @@ fn make_provider(home: &Path, log: &Path, script: &str) -> AcpProvider {
     let script = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../agent/provider-acp/tests/fixtures")
         .join(script);
-    create(AcpProviderParams {
+    let params = AcpProviderParams {
         provider_id: "fixture".into(),
         command: "python3".into(),
         args: vec![
@@ -139,7 +139,14 @@ fn make_provider(home: &Path, log: &Path, script: &str) -> AcpProvider {
         }),
         attachment_reader: Arc::new(|_| panic!("unexpected file access")),
         memory_reader: Arc::new(crate::workspace::UserWorkspaceMemoryService::new()),
-    })
+    };
+    create(
+        params,
+        talos_agent_provider_acp::PermissionMapping::Modes(&[
+            (UserPermissionMode::AskForApproval, "default"),
+            (UserPermissionMode::ApproveForMe, "auto"),
+        ]),
+    )
     .unwrap()
 }
 
@@ -292,10 +299,7 @@ async fn acp_snapshot_is_canonical_through_worker_rpc_replay_and_history() {
 async fn acp_mode_fallback_fails_before_sending_the_prompt() {
     let fixture = Fixture::new().await;
     let mut params = fixture.params("session-1", "mode-fallback", "must not run");
-    params.context.model_selection.agent_options = Some(BTreeMap::from([(
-        "native-mode".into(),
-        AgentConfigValue::Id("auto".into()),
-    )]));
+    params.context.permission_mode = Some(UserPermissionMode::ApproveForMe);
     let (_, settlement) = invoke(fixture.harness.as_ref(), params).await;
     assert!(
         matches!(settlement, AgentRunSettlement::Finished { result: Err(error), .. }
@@ -314,6 +318,24 @@ async fn acp_mode_fallback_fails_before_sending_the_prompt() {
 #[tokio::test]
 async fn acp_permission_waits_and_resumes_with_the_exact_native_option() {
     check_permission(Fixture::new().await, true).await;
+}
+
+#[tokio::test]
+async fn agy_v1_does_not_substitute_accept_edits_for_full_access() {
+    let fixture = Fixture::with_fixture("agy.py").await;
+    let mut params = fixture.params("session-1", "full", "must not run");
+    params.context.permission_mode = Some(UserPermissionMode::FullAccess);
+    let (_, settlement) = invoke(fixture.harness.as_ref(), params).await;
+    assert!(
+        matches!(settlement, AgentRunSettlement::Finished { result: Err(error), .. }
+        if error.is_code(ErrorCode::InvalidRequest))
+    );
+    assert!(!fixture.methods().iter().any(|m| m == "session/prompt"));
+    fixture
+        .harness
+        .shutdown(Duration::from_secs(5))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -943,6 +965,7 @@ async fn agy_v1_streams_before_prompt_completion_and_loads_without_echoing_histo
     for turn in ["first", "next"] {
         let mut params = fixture.params("session-1", turn, turn);
         if turn == "first" {
+            params.context.permission_mode = Some(UserPermissionMode::ApproveForMe);
             params.context.model_selection.model_ref.id.clear();
         }
         let (events, settlement) = invoke(fixture.harness.as_ref(), params).await;

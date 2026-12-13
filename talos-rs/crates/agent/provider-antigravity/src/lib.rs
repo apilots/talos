@@ -1,6 +1,8 @@
 //! Antigravity launch defaults for the shared ACP Provider.
 
-use talos_agent_provider_acp::{AcpProvider, AcpProviderParams};
+use talos_agent_provider_acp::{
+    AcpProvider, AcpProviderParams, PermissionMapping, UserPermissionMode::*,
+};
 use talos_error::TalosResult;
 
 /// Prepare Antigravity without starting its process.
@@ -15,5 +17,12 @@ pub fn create(mut params: AcpProviderParams) -> TalosResult<AcpProvider> {
             params.args.push("acp".into());
         }
     }
-    AcpProvider::with_v1_fallback(params)
+    let permissions = if params.args.iter().any(|arg| {
+        arg == "--dangerously-skip-permissions" || arg == "--dangerously-skip-permissions=true"
+    }) {
+        PermissionMapping::FixedFullAccess
+    } else {
+        PermissionMapping::Modes(&[(AskForApproval, "default"), (ApproveForMe, "auto")])
+    };
+    AcpProvider::with_v1_fallback(params, permissions)
 }

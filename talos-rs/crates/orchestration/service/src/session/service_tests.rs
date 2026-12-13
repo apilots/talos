@@ -591,43 +591,6 @@ async fn session_with_usage(
 }
 
 #[tokio::test]
-async fn provider_managed_session_rejects_permission_override_without_changing_settings() {
-    let service = isolated_session_service(config_with_model("anthropic", "model")).await;
-    let mut record = test_session_record("provider-permissions");
-    record.conf.model_selection = Some(ModelSelection {
-        model_ref: ModelRef {
-            provider: "external".into(),
-            id: String::new(),
-        },
-        reasoning_effort: None,
-        agent_options: Some(Default::default()),
-    });
-    service
-        .session_store
-        .insert_session_record(&record)
-        .await
-        .unwrap();
-    let error = service
-        .patch_session(
-            record.clone(),
-            SessionPatch {
-                conf: Some(SessionConf {
-                    user_permission_mode: Some(UserPermissionMode::FullAccess),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-        )
-        .await
-        .unwrap_err();
-    assert!(error.is_code(talos_error::ErrorCode::InvalidRequest));
-    assert_eq!(
-        service.load_record(&record.id).await.unwrap().unwrap().conf,
-        record.conf
-    );
-}
-
-#[tokio::test]
 async fn reset_clears_the_complete_session_history_summary() {
     let (service, session) =
         session_with_usage(config_with_model("anthropic", "current-model")).await;

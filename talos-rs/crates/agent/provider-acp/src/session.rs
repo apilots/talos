@@ -20,7 +20,7 @@ use crate::binding::Binding;
 use crate::connection::{Handle, Incoming, NativeSession, Peer, Session};
 use crate::interaction::Interaction;
 use crate::output::TurnOutput;
-use crate::{binding, configuration, input, ProviderInner};
+use crate::{binding, input, ProviderInner};
 
 /// A Talos Session can maintain its local binding without attaching to ACP.
 pub struct AcpSession {
@@ -254,12 +254,6 @@ impl AgentSession for AcpSession {
     }
 
     async fn turn(&self, mut turn: SessionTurnParams) -> AgentResult<SessionTurnResult> {
-        if turn.context.permission_mode.is_some() {
-            return Err(TalosError::new(
-                ErrorCode::InvalidRequest,
-                "This Agent manages permissions through its own settings.",
-            ));
-        }
         if turn.context.session != self.context {
             return Err(TalosError::new(
                 ErrorCode::Conflict,
@@ -338,12 +332,16 @@ impl AgentSession for AcpSession {
             }
             live.require_idle_prompt()?;
             live.binding.require_cwd(cwd)?;
-            configuration::apply(
-                &live.native,
-                &turn.context.model_selection,
-                &self.provider.provider_id,
-            )
-            .await?;
+            self.provider
+                .permissions
+                .apply(
+                    &live.native,
+                    &mut turn.context,
+                    &self.provider.provider_id,
+                    &mut live.binding,
+                    &self.binding_file,
+                )
+                .await?;
             let mut prompt = input::prompt(
                 &turn.initial_input,
                 || (self.provider.attachment_reader)(&self.context),

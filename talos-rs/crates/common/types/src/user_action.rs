@@ -13,6 +13,10 @@ pub enum UserPermissionMode {
     FullAccess,
 }
 
+impl UserPermissionMode {
+    pub const ALL: [Self; 3] = [Self::AskForApproval, Self::ApproveForMe, Self::FullAccess];
+}
+
 impl From<&talos_config::ToolUserPermissionModeConfig> for UserPermissionMode {
     fn from(value: &talos_config::ToolUserPermissionModeConfig) -> Self {
         match value {

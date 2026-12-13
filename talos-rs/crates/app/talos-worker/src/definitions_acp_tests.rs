@@ -186,6 +186,23 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
             .agent_input
             .contains(&talos_types::ModelInputKind::Image));
         assert!(catalog.models.is_empty());
+        use talos_types::UserPermissionMode::{self, *};
+        let (modes, expected): (&[_], &[_]) = match kind {
+            AgentProviderKind::Codex => (
+                &UserPermissionMode::ALL,
+                &["agent-full-access", "workspace-write"],
+            ),
+            AgentProviderKind::Claude => {
+                (&UserPermissionMode::ALL, &["bypassPermissions", "default"])
+            }
+            AgentProviderKind::Antigravity => {
+                (&[AskForApproval, ApproveForMe], &["auto", "default"])
+            }
+            AgentProviderKind::Pi => (&[FullAccess], &[]),
+            AgentProviderKind::Kernel => unreachable!(),
+        };
+        assert_eq!(catalog.permission_modes, modes);
+        assert_eq!(catalog.default_permission_mode, modes.first().copied());
         let mut params = run(&worker, id, "ignored-personal-session");
         params.context.model = None;
         let mut selection = catalog.default_model_selection;
@@ -226,6 +243,12 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
                 file_id: "note".into(),
             });
             let mut initial = params.clone();
+            // Override on the first Turn, then restore the original native mode.
+            initial.context.permission_mode = if index == 1 {
+                modes.last().copied()
+            } else {
+                None
+            };
             if index == 1 {
                 initial.input.blocks.push(file.clone());
             }
@@ -342,9 +365,11 @@ async fn external_definitions_share_worker_admission_and_keep_their_native_sessi
         assert_eq!(
             calls
                 .iter()
-                .filter(|call| call["method"] == "session/set_config_option")
-                .count(),
-            3
+                .filter(|call| call["method"] == "session/set_config_option"
+                    && call["params"]["configId"] == "mode")
+                .map(|call| call["params"]["value"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            expected
         );
         assert_eq!(
             calls

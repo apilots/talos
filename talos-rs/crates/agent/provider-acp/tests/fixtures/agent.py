@@ -55,15 +55,19 @@ def tool_image(session_id, data):
 def options(session_id=None):
     selected = state["sessions"].get(session_id, {}).get("model", "opaque-small")
     reasoning = state["sessions"].get(session_id, {}).get("reasoning", "medium")
+    modes = {
+        "codex": ["workspace-write", "agent", "agent-full-access"],
+        "claude": ["default", "auto", "bypassPermissions"],
+    }.get(log_path.stem, ["default", "auto"])
     return [
         {"configId": "native-model", "name": "Model", "category": "model", "type": "select", "currentValue": selected,
          "options": [{"groupId": "fixture", "name": "Fixture models", "options": [
              {"value": "opaque-small", "name": "Small"}, {"value": "opaque-large", "name": "Large"}]}]},
         {"configId": "native-thinking", "name": "Thinking", "category": "thought_level", "type": "select", "currentValue": reasoning,
          "options": [{"value": value, "name": value.title()} for value in ["light", "medium", "high", "r7"]]},
-        {"configId": "native-mode", "name": "Mode", "category": "mode", "type": "select",
-         "currentValue": state["sessions"].get(session_id, {}).get("mode", "manual"),
-         "options": [{"value": value, "name": value.title()} for value in ["manual", "auto", "edit"]]},
+        {"configId": "mode", "name": "Mode", "category": "mode", "type": "select",
+         "currentValue": state["sessions"].get(session_id, {}).get("mode", modes[0]),
+         "options": [{"value": value, "name": value.title()} for value in modes]},
         {"configId": "native-fast", "name": "Fast", "type": "boolean",
          "currentValue": state["sessions"].get(session_id, {}).get("fast", False)},
     ]
@@ -155,10 +159,10 @@ for line in sys.stdin:
         assert session_id in active, request
         assert params["type"] == ("boolean" if params["configId"] == "native-fast" else "id"), request
         field = {"native-model": "model", "native-thinking": "reasoning", "native-fast": "fast",
-                 "native-mode": "mode"}[params["configId"]]
+                 "mode": "mode"}[params["configId"]]
         # A successful response can report a fallback mode for the current model.
         value = params["value"]
-        state["sessions"][session_id][field] = "edit" if field == "mode" and value == "auto" else value
+        state["sessions"][session_id][field] = "edit" if log_path.stem == "native" and field == "mode" and value == "auto" else value
         persist()
         respond(request, {"configOptions": options(session_id)})
     elif method == "session/prompt":

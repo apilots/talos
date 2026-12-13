@@ -194,6 +194,7 @@ impl GatewayClient for MockGatewayClient {
             })
             .expect("mock default model should exist");
         Ok(talos_sdk::ModelListResponse {
+            permission_modes: talos_sdk::UserPermissionMode::ALL.to_vec(),
             default_permission_mode: Some(UserPermissionMode::AskForApproval),
             agent_capabilities: None,
             agent_input: vec![],

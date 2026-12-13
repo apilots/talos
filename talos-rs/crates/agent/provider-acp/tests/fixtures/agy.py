@@ -26,9 +26,11 @@ def text(sid, value):
     update(sid, "agent_message_chunk", content={"type": "text", "text": value})
 
 
-def options(model):
-    return [{"id": "model", "name": "Model", "category": "model", "type": "select",
-             "currentValue": model, "options": [{"value": m, "name": m} for m in ("default", "opaque-small")]}]
+def options(session):
+    return [{"id": key, "name": key.title(), "category": key, "type": "select",
+             "currentValue": session[key], "options": [{"value": v, "name": v} for v in values]}
+            for key, values in (("model", ("default", "opaque-small")),
+                                ("mode", ("default", "accept-edits", "auto", "plan")))]
 
 
 for line in sys.stdin:
@@ -49,7 +51,7 @@ for line in sys.stdin:
         send(id=rid, result={"state": "authenticated"})
     elif method == "session/new":
         sid = str(len(sessions) + 1)
-        sessions[sid] = "default"
+        sessions[sid] = {"model": "default", "mode": "default"}
         send(id=rid, result={"sessionId": sid, "configOptions": options(sessions[sid])})
     elif method == "session/load":
         text(sid, "prior answer")
@@ -65,15 +67,16 @@ for line in sys.stdin:
         send(id=rid, result={"configOptions": options(sessions[sid])})
     elif method == "session/fork":
         assert params["cursorId"] == "after-exact"
-        sessions["child"] = sessions[sid]
+        sessions["child"] = sessions[sid].copy()
         send(id=rid, result={"sessionId": "child"})
     elif method == "session/set_config_option":
-        assert params["configId"] == "model"
-        sessions[sid] = params["value"]
+        sessions[sid][params["configId"]] = params["value"]
         send(id=rid, result={"configOptions": options(sessions[sid])})
     elif method == "session/prompt":
         value = params["prompt"][-1]["text"]
-        assert sessions[sid] == ("default" if value == "first" else "opaque-small")
+        assert sessions[sid]["model"] == ("default" if value == "first" else "opaque-small")
+        if value == "first":
+            assert sessions[sid]["mode"] == "auto"
         if value == "permissions":
             pending[sid] = rid
             update(sid, "tool_call", toolCallId="run", title="Apply edits", status="in_progress")

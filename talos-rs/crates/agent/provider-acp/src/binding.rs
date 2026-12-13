@@ -7,12 +7,14 @@ use talos_agent::{AgentResult, AgentSessionContext};
 use talos_error::{ErrorCode, TalosError};
 use talos_fs::{FilePermissions, FileSystem, WriteOptions};
 
-/// Native identity and exact fork coordinates only. Message content stays in the Agent.
+/// Native identity, permission baseline and exact fork coordinates. Message content stays in the Agent.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Binding {
     pub(crate) cwd: PathBuf,
     pub(crate) session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) restore_mode: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) turn_ends: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -24,6 +26,7 @@ impl Binding {
         Self {
             cwd,
             session_id,
+            restore_mode: None,
             turn_ends: BTreeMap::new(),
             forked_from: None,
         }

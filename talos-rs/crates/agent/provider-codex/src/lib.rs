@@ -1,6 +1,8 @@
 //! Codex launch defaults for the shared ACP Provider.
 
-use talos_agent_provider_acp::{AcpProvider, AcpProviderParams};
+use talos_agent_provider_acp::{
+    AcpProvider, AcpProviderParams, PermissionMapping, UserPermissionMode::*,
+};
 use talos_error::TalosResult;
 
 /// Prepare Codex without starting its process.
@@ -12,5 +14,10 @@ pub fn create(mut params: AcpProviderParams) -> TalosResult<AcpProvider> {
     if params.command.as_os_str().is_empty() {
         params.command = "codex-acp".into();
     }
-    AcpProvider::new(params)
+    let permissions = PermissionMapping::Modes(&[
+        (AskForApproval, "workspace-write"),
+        (ApproveForMe, "agent"),
+        (FullAccess, "agent-full-access"),
+    ]);
+    AcpProvider::new(params, permissions)
 }

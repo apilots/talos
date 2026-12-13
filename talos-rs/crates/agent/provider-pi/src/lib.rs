@@ -1,6 +1,6 @@
 //! Pi launch defaults for the shared ACP Provider.
 
-use talos_agent_provider_acp::{AcpProvider, AcpProviderParams};
+use talos_agent_provider_acp::{AcpProvider, AcpProviderParams, PermissionMapping};
 use talos_error::TalosResult;
 
 /// Prepare Pi without starting its process.
@@ -12,5 +12,6 @@ pub fn create(mut params: AcpProviderParams) -> TalosResult<AcpProvider> {
     if params.command.as_os_str().is_empty() {
         params.command = "pi-acp".into();
     }
-    AcpProvider::with_v1_fallback(params)
+    let permissions = PermissionMapping::FixedFullAccess;
+    AcpProvider::with_v1_fallback(params, permissions)
 }

@@ -551,14 +551,16 @@ impl SessionService {
         Ok(patch)
     }
 
-    pub(crate) fn validate_permission_override(
-        selection: Option<&talos_types::ModelSelection>,
+    fn validate_permission_override(
+        catalog: &talos_types::ModelListResponse,
         mode: Option<UserPermissionMode>,
     ) -> TalosResult<()> {
-        if mode.is_some() && selection.is_some_and(|model| model.agent_options.is_some()) {
+        if catalog.default_model_selection.agent_options.is_some()
+            && mode.is_some_and(|mode| !catalog.permission_modes.contains(&mode))
+        {
             return Err(TalosError::new(
                 talos_error::ErrorCode::InvalidRequest,
-                "This Agent manages permissions through its own settings.",
+                "Unsupported Agent permission mode",
             ));
         }
         Ok(())
@@ -602,10 +604,7 @@ impl SessionService {
             .map(|patch_conf| SessionConfigOverridePolicy::merge_conf(&base_conf, patch_conf))
             .unwrap_or(base_conf);
         SessionConfigOverridePolicy::validate_conf(&conf)?;
-        Self::validate_permission_override(
-            conf.model_selection.as_ref(),
-            conf.user_permission_mode,
-        )?;
+        Self::validate_permission_override(&catalog, conf.user_permission_mode)?;
         let selection = conf.model_selection.get_or_insert(effective_selection);
         let model = Self::resolve_catalog_selection(catalog, selection)?;
         // An explicit child override inherits the selected Kernel model's default.
@@ -671,13 +670,11 @@ impl SessionService {
         }
         if let Some(conf) = patch.conf.as_ref() {
             SessionConfigOverridePolicy::validate_conf(conf)?;
-            Self::validate_permission_override(
-                conf.model_selection
-                    .as_ref()
-                    .or(record.conf.model_selection.as_ref()),
-                conf.user_permission_mode,
-            )?;
-            if let Some(selection) = &conf.model_selection {
+            let native_override = conf.user_permission_mode.is_some()
+                && Self::persisted_model_selection(&record)?
+                    .agent_options
+                    .is_some();
+            if conf.model_selection.is_some() || native_override {
                 let catalog = self
                     .worker_environment(&record.execution_node_id, &record.user_id)
                     .await?
@@ -689,7 +686,10 @@ impl SessionService {
                         Some(record.agent_id.clone()),
                     )
                     .await?;
-                Self::resolve_catalog_selection(catalog, selection)?;
+                Self::validate_permission_override(&catalog, conf.user_permission_mode)?;
+                if let Some(selection) = &conf.model_selection {
+                    Self::resolve_catalog_selection(catalog, selection)?;
+                }
             }
             record.conf = SessionConfigOverridePolicy::merge_conf(&record.conf, conf);
         }

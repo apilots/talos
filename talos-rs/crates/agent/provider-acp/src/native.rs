@@ -260,6 +260,7 @@ pub(crate) async fn fork(
         ));
     }
     let mut child = Binding::new(binding.cwd, id);
+    child.restore_mode = binding.restore_mode;
     child.forked_from = Some(origin);
     child.create(target)
 }

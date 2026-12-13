@@ -55,3 +55,17 @@ it("uses a bot's persisted model and fixed conversation without a project or com
   expect(startTurn.mock.calls[0]?.[0]).not.toHaveProperty("currentDirectory");
   expect(onStarted).toHaveBeenCalledWith("bot-session");
 });
+
+it("shows fixed Agent access without offering a permission picker", () => {
+  composer.real = true;
+  composer.catalog.mockReturnValue({
+    models: [], agentOptions: [], defaultPermissionMode: "fullAccess", permissionModes: ["fullAccess"],
+    defaultModelSelection: { modelRef: { provider: "pi", id: "" }, reasoningEffort: null, agentOptions: {} },
+  });
+  render(<MemoryRouter><AgentChatHome executionAvailable agent={{
+    agentRef: { nodeId: "build-worker", agentId: "pi" }, activity: null, name: "Pi", conversationSessionId: "bot-session",
+    enabled: true, available: true, system: false, providerKind: "pi", definitionRevision: 1, metadata: null,
+  }} onStarted={vi.fn()} /></MemoryRouter>);
+  expect(screen.getByText("Full access")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Full access" })).toBeNull();
+});

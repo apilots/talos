@@ -45,8 +45,7 @@ export function ChatComposer({
   projects,
   activeProjectId,
   onProjectChange,
-  onCreateProject,
-  reasoningLevel: configuredReasoningLevel,
+  onCreateProject, reasoningLevel: configuredReasoningLevel,
   onReasoningLevelChange,
   showProjectSelector = true,
   computerPicker, gitReadError, gitSettings,
@@ -56,6 +55,7 @@ export function ChatComposer({
   automation,
 }: Composer.ChatComposerProps) {
   const { t } = useTranslation(["chat", "common", "settings"]);
+  const agentAccess = permissionMode ?? (agentControls?.options.some(o => o.category === "mode") ? undefined : defaultPermissionMode);
   const selectionCapabilities = models.find((model) => model.id === selectedModel)?.selectionCapabilities;
   const reasoningLevel = configuredReasoningLevel ?? reasoningLevelForEffort(selectionCapabilities?.default_reasoning_effort ?? null);
   const commandRunning = commandResponse?.kind === "compact" && commandResponse.state === "running";
@@ -224,7 +224,7 @@ export function ChatComposer({
           />
 
           {agentControls ? (
-            <span className="px-2 text-xs text-muted">{t("chat:agentManaged")}</span>
+            <span className="px-2 text-xs text-muted">{t(agentAccess ?? "agentManaged")}</span>
           ) : onPermissionModeChange && <ComposerPermissionModeSelect
             defaultMode={disabled ? undefined : defaultPermissionMode}
             disabled={permissionModeDisabled || submitting}

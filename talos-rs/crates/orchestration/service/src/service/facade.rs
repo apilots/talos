@@ -629,10 +629,15 @@ impl TalosService {
                 format!("session '{}' project binding is immutable", session.id),
             ));
         }
-        SessionService::validate_permission_override(
-            session.conf.model_selection.as_ref(),
-            request.user_permission_mode,
-        )?;
+        if request.user_permission_mode.is_some()
+            && request.user_permission_mode != session.conf.user_permission_mode
+            && matches!(&session.conf.model_selection, Some(m) if m.agent_options.is_some())
+        {
+            return Err(talos_error::TalosError::new(
+                talos_error::ErrorCode::InvalidRequest,
+                "Change Agent permissions through session/patch before starting a Turn",
+            ));
+        }
         let mut patch = SessionPatch::default();
         if let Some(selection) = request
             .model_selection

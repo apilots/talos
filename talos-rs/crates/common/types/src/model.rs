@@ -25,7 +25,10 @@ pub struct ModelListRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelListResponse {
-    /// Present when the target supports the Talos permission modes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<crate::UserPermissionMode>>", optional)]
+    pub permission_modes: Vec<crate::UserPermissionMode>,
+    /// The default when the Session has no explicit permission override.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub default_permission_mode: Option<crate::UserPermissionMode>,
@@ -50,6 +53,7 @@ impl ModelListResponse {
         default_permission_mode: Option<crate::UserPermissionMode>,
     ) -> crate::TalosResult<Self> {
         Ok(Self {
+            permission_modes: crate::UserPermissionMode::ALL.to_vec(),
             default_permission_mode,
             agent_capabilities: None,
             agent_input: Vec::new(),

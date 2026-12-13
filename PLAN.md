@@ -44,24 +44,25 @@ A、B 复用现有 Session、审批与任务接口。C 复用模型目录和能�
 | P1 | 独立调研 A · Codex | 已调研 | 对照原生模式、工作区边界、网络和审批 |
 | P1 | 独立调研 B · Claude Code | 已调研 | 核实模式和工具权限能否表达 Talos 策略 |
 | P1 | 独立调研 C · Agy、Pi | 已调研 | 核实 V1 原生能力及实际审批边界 |
-| P1 | Provider 适配 | 已通过 | 只映射行为等价的模式，保留原生设置与单次审批，不改厂商配置 |
-| 验收 | 主会话 · 本地验收 | 已通过 | 隔离 Rust 1,029 项、传输对照 2 项、Web 1,158 项，协议生成、类型检查和 Clippy 通过 |
+| P1 | Provider 适配 | 已通过 | 按原生会话实际返回的选项映射，保留原生设置与单次审批，不改厂商配置 |
+| 验收 | P1 本地验收 | 已通过 | 隔离 Rust 1,029 项、传输对照 2 项、Web 1,159 项。覆盖四家模拟进程、模式覆盖与恢复、Agy 拒绝不支持的 Full access |
 
 ### P0 行为
 
 - 会话只保存显式选择。`effectiveMode: null` 继承执行端默认值，客户端从同一目标的 `model/list.defaultPermissionMode` 读取。离线或旧 Worker 未提供时显示未知。
 - Web 和 TUI 允许恢复默认，`session/patch` 使用 `resetPermissionMode: true`，不影响模型。切换至 Full Access 需要确认。
-- Web 使用 ACP 返回的原生选项。TUI 标识由 Agent 管理，查看历史不启动外部进程。直接向 ACP 提交 Talos 权限会在执行前被拒绝。
+- ACP 在 Web 保留原生选项，TUI 查看历史不启动外部进程。两端都不提供 Talos 三档切换。
 
-### P1 决策与证据
+### P1 权限映射
 
-Talos 三档同时约束目录、网络、命令风险与审批。四个适配器均未验证到等价组合。沿用原生选项和审批 ID，不为同名模式推断权限，不修改外部配置。
+| Provider | Ask for approval | Approve for me | Full access |
+|---|---|---|---|
+| [Codex 2.14.1](https://github.com/agentclientprotocol/codex-acp/blob/56c0e719d02c86999245c9c1a7ebff36a926ad47/src/AgentMode.ts#L56-L112) | `workspace-write` | `agent` | `agent-full-access` |
+| [Claude Code 0.117.1](https://github.com/agentclientprotocol/claude-agent-acp/blob/b8e62260816aa7dcc0840cc4b2cd2dedc758bb78/src/session-mode.ts#L283-L291) | `default` | `auto` | `bypassPermissions` |
+| [Agy 1.5.27](https://antigravity.google/docs/ide/extensions/acp/) | `default` | `auto` | 会话不支持切换 |
+| [pi-acp 0.0.36](https://github.com/svkozak/pi-acp) | 不支持 | 不支持 | 固定展示，沿用原进程权限 |
 
-| 适配器 | 隔离探测 | 映射决策 |
-|---|---|---|
-| [Codex 2.14.1](https://github.com/agentclientprotocol/codex-acp/blob/56c0e719d02c86999245c9c1a7ebff36a926ad47/src/AgentMode.ts#L56-L112) | V2 会话可切换 read-only、workspace-write、agent、agent-full-access | 沙箱和审批组合与 Talos 不同，保留原生选项 |
-| [Claude Code 0.117.1](https://github.com/agentclientprotocol/claude-agent-acp/blob/b8e62260816aa7dcc0840cc4b2cd2dedc758bb78/src/session-mode.ts#L283-L291) | V2 会话可切换 default、acceptEdits、plan、auto、bypassPermissions | 编辑授权不等于目录限制。发送前核对最终返回的模式 |
-| [Agy 1.5.27](https://antigravity.google/docs/ide/extensions/acp/) | V1 握手，未登录建会话被拒 | 仅采用实际返回的选项和审批，不注入跳过审批的启动参数 |
-| [pi-acp 0.0.36 / Pi 1.10.0](https://github.com/svkozak/pi-acp) | V1 握手，未登录建会话被拒。源码中 Session Mode 调整思考等级 | 不将思考等级当成权限，扩展交互无法保证所有工具均请求审批 |
-
-以上探测未发送模型消息。Agy、Pi 登录后的选项及四家真实工具强制边界未实测。新旧版本混部待验。
+- Provider 只公布当前原生选项支持的映射。未公布时沿用原生默认值，显式请求不支持的权限会被拒绝。原生 Agent 负责实际沙箱和审批。
+- Agy 已隔离实测四个会话模式。另两个模式 `accept-edits` 只免确认工作区文件编辑，`plan` 用于规划。切换 `turbo` 返回 `-32602`。仅当已有启动参数明确跳过审批时按固定 Full access 处理。Talos 不添加该参数。
+- Pi 的思考等级、Codex 的 `read-only` 和 Claude 的 `acceptEdits`、`plan` 保留原意。恢复默认时使用覆盖前的原生模式，单次审批不改变会话权限。
+- 本轮 Agy 未发送模型消息。真实工具执行边界和新旧版本混部待验。

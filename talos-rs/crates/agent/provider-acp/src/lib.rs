@@ -9,6 +9,7 @@ mod input;
 mod interaction;
 mod native;
 mod output;
+mod permissions;
 mod session;
 mod v1;
 mod work;
@@ -26,7 +27,9 @@ use talos_error::{ErrorCode, TalosError};
 use talos_memory::UserWorkspaceMemoryReader;
 use tokio::sync::Mutex;
 
+pub use permissions::PermissionMapping;
 pub use session::AcpSession;
+pub use talos_types::UserPermissionMode;
 
 /// Ordinary launch configuration and authorized Worker collaborators.
 /// ACP SDK objects remain private to this library.
@@ -52,6 +55,7 @@ struct ProviderInner {
     provider_id: String,
     launch: AcpAgentConfig,
     allow_v1: bool,
+    permissions: PermissionMapping,
     state_root: PathBuf,
     attachment_reader: input::AttachmentReaderResolver,
     save_file: files::SaveFile,
@@ -108,16 +112,23 @@ impl ProviderInner {
 
 impl AcpProvider {
     /// Prepare an instance without starting a process or reading native history.
-    pub fn new(params: AcpProviderParams) -> AgentResult<Self> {
-        Self::prepare(params, false)
+    pub fn new(params: AcpProviderParams, permissions: PermissionMapping) -> AgentResult<Self> {
+        Self::prepare(params, false, permissions)
     }
 
     /// Allow the SDK to negotiate V1 for profiles with a V1-only native endpoint.
-    pub fn with_v1_fallback(params: AcpProviderParams) -> AgentResult<Self> {
-        Self::prepare(params, true)
+    pub fn with_v1_fallback(
+        params: AcpProviderParams,
+        permissions: PermissionMapping,
+    ) -> AgentResult<Self> {
+        Self::prepare(params, true, permissions)
     }
 
-    fn prepare(params: AcpProviderParams, allow_v1: bool) -> AgentResult<Self> {
+    fn prepare(
+        params: AcpProviderParams,
+        allow_v1: bool,
+        permissions: PermissionMapping,
+    ) -> AgentResult<Self> {
         if params.provider_id.trim().is_empty() || params.command.as_os_str().is_empty() {
             return Err(TalosError::new(
                 ErrorCode::InvalidRequest,
@@ -134,6 +145,7 @@ impl AcpProvider {
             inner: Arc::new(ProviderInner {
                 provider_id: params.provider_id,
                 allow_v1,
+                permissions,
                 launch: AcpAgentConfig::new(params.command)
                     .args(params.args)
                     .envs(params.env),
@@ -193,7 +205,7 @@ impl AgentProvider for AcpProvider {
         session_id: Option<&str>,
     ) -> AgentResult<Option<talos_types::ModelListResponse>> {
         let connection = self.inner.handle().await?;
-        let live = if let Some(session_id) = session_id {
+        let binding = if let Some(session_id) = session_id {
             let path = binding::path(
                 &self.inner.state_root,
                 &self.inner.provider_id,
@@ -205,17 +217,23 @@ impl AgentProvider for AcpProvider {
                 },
             );
             binding::Binding::load(&path)?
-                .and_then(|binding| connection.options(&binding.session_id))
         } else {
             None
         };
-        let agent_options = match live {
+        let live = binding
+            .as_ref()
+            .and_then(|b| connection.options(&b.session_id));
+        let mut agent_options = match live {
             Some(options) => configuration::project(&options)?,
             None => {
                 talos_fs::create_directory(&workspace.root, true)?;
                 configuration::discover(&connection, &workspace.root).await?
             }
         };
+        let (permission_modes, default_permission_mode) = self.inner.permissions.catalog(
+            &mut agent_options,
+            binding.as_ref().and_then(|b| b.restore_mode.as_deref()),
+        );
         let id = agent_options
             .iter()
             .find_map(|option| match &option.current {
@@ -240,7 +258,8 @@ impl AgentProvider for AcpProvider {
             agent_input.push(ModelInputKind::File);
         }
         Ok(Some(talos_types::ModelListResponse {
-            default_permission_mode: None,
+            permission_modes,
+            default_permission_mode,
             agent_capabilities: Some(connection.capabilities()),
             agent_input,
             models: Vec::new(),

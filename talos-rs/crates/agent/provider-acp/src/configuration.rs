@@ -102,6 +102,17 @@ fn choice(
     }
 }
 
+pub(crate) fn current_mode(native: &NativeSession) -> AgentResult<String> {
+    let options = native.config_options.lock().unwrap();
+    let option = unique_option(&options, "mode")?;
+    if let (Some(Category::Mode), SessionConfigKind::Select(select)) =
+        (&option.category, &option.kind)
+    {
+        return Ok(select.current_value.to_string());
+    }
+    Err(invalid("Expected an ACP permission selector"))
+}
+
 pub(crate) async fn apply(
     native: &NativeSession,
     selection: &ModelSelection,
