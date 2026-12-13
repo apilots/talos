@@ -9,7 +9,7 @@ use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client, ConnectTo, 
 use talos_agent::{AgentOperationControl, AgentResult};
 use talos_error::{ErrorCode, TalosError};
 use talos_run_control::{RunTask, RunTaskCompletion};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::interaction::Interaction;
 
@@ -28,6 +28,8 @@ type SessionConfigOptions = Arc<Mutex<Vec<schema::SessionConfigOption>>>;
 pub(crate) struct Route {
     work: Option<Arc<Mutex<crate::work::Work>>>,
     sender: mpsc::Sender<Incoming>,
+    title: Option<watch::Sender<Option<String>>>,
+    title_checked: bool,
     config_options: SessionConfigOptions,
 }
 
@@ -360,6 +362,35 @@ impl Handle {
             .and_then(|route| route.work.clone())
     }
 
+    // Start observing only after setup/replay so a fork cannot inherit a replayed title.
+    pub(crate) fn observe_title(&self, id: &str) {
+        if let Some(route) = self.routes.lock().unwrap().get_mut(id) {
+            route.title.get_or_insert_with(|| watch::Sender::new(None));
+        }
+    }
+
+    pub(crate) async fn title(&self, id: &str) -> Option<String> {
+        let mut title = {
+            let mut routes = self.routes.lock().unwrap();
+            let route = routes.get_mut(id)?;
+            let title = route.title.as_ref()?;
+            if route.title_checked {
+                return title.borrow().clone();
+            }
+            route.title_checked = true;
+            title.subscribe()
+        };
+        // Only the first lookup allows a short grace period after idle.
+        // Later updates stay available for the next successful settlement.
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_millis(500),
+            title.wait_for(Option::is_some),
+        )
+        .await;
+        let current = title.borrow().clone();
+        current
+    }
+
     pub(crate) fn options(&self, id: &str) -> Option<Vec<schema::SessionConfigOption>> {
         self.routes
             .lock()
@@ -569,6 +600,8 @@ pub(crate) fn register(
         Route {
             work: (version == ProtocolVersion::V2).then(Default::default),
             sender,
+            title: None,
+            title_checked: false,
             config_options: config_options.clone(),
         },
     );
@@ -594,6 +627,16 @@ pub(crate) async fn route(
     };
     match (&incoming, route.work) {
         (Incoming::Update(update), work) => {
+            if let schema::SessionUpdate::SessionInfoUpdate(info) = update.as_ref() {
+                if let Some(title) = route.title.filter(|_| !info.title.is_undefined()) {
+                    title.send_replace(
+                        info.title
+                            .value()
+                            .and_then(|s| crate::input::native_title(s)),
+                    );
+                }
+                return Ok(());
+            }
             if let schema::SessionUpdate::ConfigOptionUpdate(options) = update.as_ref() {
                 *route.config_options.lock().unwrap() = options.config_options.clone();
                 return Ok(());

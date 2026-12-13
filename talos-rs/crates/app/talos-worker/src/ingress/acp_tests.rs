@@ -54,7 +54,13 @@ impl Fixture {
             TEST_AGENT_ID.into(),
             provider.clone(),
             journal.clone(),
-            Default::default(),
+            talos_agent::AgentHarnessServices {
+                generate_title: Some(crate::session_title::retained(
+                    journal.clone(),
+                    provider.title_generator(),
+                )),
+                ..Default::default()
+            },
         );
         let mut session = session_params();
         session.workspace = workspace;
@@ -215,6 +221,24 @@ async fn acp_snapshot_is_canonical_through_worker_rpc_replay_and_history() {
     let identity = params.context.identity();
     let (events, settlement) = invoke(&remote, params.clone()).await;
     finished(settlement);
+    let mut request = agent_protocol::AgentSessionTitleParams {
+        session: params.context.session.clone(),
+        identity: identity.clone(),
+        mode: agent_protocol::AgentSessionTitleMode::Generate,
+    };
+    let title = remote
+        .generate_session_title(request.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        title,
+        Some(agent_protocol::AgentSessionTitleResult {
+            outcome: agent_protocol::AgentSessionTitleOutcome::Generated {
+                title: "Native snapshot".into()
+            },
+            model_usage: None,
+        })
+    );
     let stored = fixture.journal.turn_events(&identity).await.unwrap();
     assert_eq!(events, stored);
     assert!(stored
@@ -240,7 +264,7 @@ async fn acp_snapshot_is_canonical_through_worker_rpc_replay_and_history() {
         .iter()
         .find(|request| request["method"] == "session/prompt")
         .unwrap();
-    assert!(prompt["params"]["prompt"][0]["text"]
+    assert!(prompt["params"]["prompt"][0]["resource"]["text"]
         .as_str()
         .unwrap()
         .contains("Act as the isolated fixture identity."));
@@ -291,6 +315,8 @@ async fn acp_snapshot_is_canonical_through_worker_rpc_replay_and_history() {
         .await
         .unwrap();
     assert_eq!(page.events.len(), stored.len());
+    request.mode = agent_protocol::AgentSessionTitleMode::ReadRetained;
+    assert_eq!(local.generate_session_title(request).await.unwrap(), title);
     remote.shutdown(Duration::from_secs(5)).await.unwrap();
     server.close().await;
 }
@@ -981,6 +1007,22 @@ async fn agy_v1_streams_before_prompt_completion_and_loads_without_echoing_histo
             .collect();
         assert_eq!(replies, [format!("answer:{turn}")]);
         if turn == "first" {
+            let title = fixture
+                .harness
+                .generate_session_title(agent_protocol::AgentSessionTitleParams {
+                    session: fixture.session.clone(),
+                    identity: AgentTurnRef::new("session-1", turn),
+                    mode: agent_protocol::AgentSessionTitleMode::Generate,
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                title.outcome,
+                agent_protocol::AgentSessionTitleOutcome::Generated {
+                    title: "first".into()
+                }
+            );
             let SessionActivityResponse::AccountStatus { status } = fixture
                 .harness
                 .session_activity(

@@ -180,6 +180,9 @@ fn update(update: api::SessionUpdate) -> Result<Option<schema::SessionUpdate>, E
         From::AgentMessageChunk(c) => To::AgentMessageChunk(chunk(c)?),
         From::AgentThoughtChunk(c) => To::AgentThoughtChunk(chunk(c)?),
         From::UserMessageChunk(c) => To::UserMessageChunk(chunk(c)?),
+        From::SessionInfoUpdate(info) => {
+            To::SessionInfoUpdate(schema::SessionInfoUpdate::new().title(info.title))
+        }
         From::CursorUpdate(cursor) => To::CursorUpdate(shared(cursor)?),
         From::ToolCall(call) if call.content.is_empty() => To::ToolCallUpdate(shared(call)?),
         From::ToolCall(call) => To::ToolCallUpdate(tool_update(call.into())?),

@@ -124,6 +124,33 @@ impl AcpProvider {
         Self::prepare(params, true, permissions)
     }
 
+    /// Supply the existing Harness title hook without invoking a Worker model.
+    pub fn title_generator(&self) -> Arc<talos_agent::AgentTitleGenerator> {
+        let provider = self.clone();
+        Arc::new(move |params| {
+            let provider = provider.clone();
+            Box::pin(async move {
+                Ok(provider.session_title(&params.session).await?.map(|title| {
+                    agent_protocol::AgentSessionTitleResult {
+                        outcome: agent_protocol::AgentSessionTitleOutcome::Generated { title },
+                        model_usage: None,
+                    }
+                }))
+            })
+        })
+    }
+
+    async fn session_title(&self, context: &AgentSessionContext) -> AgentResult<Option<String>> {
+        let Some(connection) = self.inner.existing_handle().await else {
+            return Ok(None);
+        };
+        let path = binding::path(&self.inner.state_root, &self.inner.provider_id, context);
+        let Some(binding) = binding::Binding::load(&path)? else {
+            return Ok(None);
+        };
+        Ok(connection.title(&binding.session_id).await)
+    }
+
     fn prepare(
         params: AcpProviderParams,
         allow_v1: bool,

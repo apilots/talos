@@ -342,14 +342,19 @@ impl AgentSession for AcpSession {
                     &self.binding_file,
                 )
                 .await?;
+            let capabilities = live.connection.prompt_capabilities();
             let mut prompt = input::prompt(
                 &turn.initial_input,
                 || (self.provider.attachment_reader)(&self.context),
                 &file_scope(&turn),
-                &live.connection.prompt_capabilities(),
+                &capabilities,
             )
             .await?;
-            prompt.insert(0, workspace_context.expect("new Turn Workspace context"));
+            input::add_workspace(
+                &mut prompt,
+                workspace_context.expect("new Turn Workspace context"),
+                &capabilities,
+            );
             // Session setup and configuration responses use SDK ordered callbacks.
             // All preceding replay/state updates are already queued here; discard
             // that prefix before publishing this Turn's prompt, not after its echo.
@@ -367,6 +372,7 @@ impl AgentSession for AcpSession {
             {
                 return Err(crate::cancelled());
             }
+            live.connection.observe_title(&live.binding.session_id);
             live.submit(prompt)?;
             Foreground {
                 output: TurnOutput::new(turn.events.clone()),

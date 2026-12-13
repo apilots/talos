@@ -42,9 +42,8 @@ pub(crate) fn validate_result(result: &AgentSessionTitleResult) -> TalosResult<(
     let AgentSessionTitleOutcome::Generated { title } = &result.outcome else {
         return Ok(());
     };
-    if result.model_usage.is_none()
-        || talos_types::normalize_session_title(title).as_ref() != Some(title)
-    {
+    // A native Agent may supply a title without a Worker model call.
+    if talos_types::normalize_session_title(title).as_ref() != Some(title) {
         return Err(invalid());
     }
     Ok(())

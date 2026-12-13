@@ -398,7 +398,16 @@ These are adapter mappings, not guarantees about an installed binary.
 | Tools and work | Tool updates, terminal output, child Sessions and targeted cancellation where advertised | Foreground tool updates and whole-prompt cancellation only |
 | Account and usage | Advertised authentication and quota, reported idle usage | Reported prompt usage and advertised auth status. No quota mapping |
 | Common inputs and output | Negotiated file, image and audio input. Inline Tool images and PDF resources | Same file checks. No video input or standalone binary assistant blocks |
-| Kernel-specific operations | No explicit compaction, Kernel skill selection, automatic titles, reflection or Dream | Same boundary |
+| Session title | Use the live Session's `session_info_update.title` | Same when reported |
+| Kernel-specific operations | No explicit compaction, Kernel skill selection, reflection or Dream | Same boundary |
+
+The Provider sends Workspace and Memory as an embedded resource when supported.
+Text-only Agents receive a marked context block after the user input. The Provider
+strips that suffix from native title previews. Only live updates after prompt
+submission count. The first lookup allows 500 ms for updates after idle. Later
+updates can be picked up at the next successful settlement on that attachment.
+The Worker retains the proposal without making a model call. Server applies it
+only to the default title of a Session with the matching visible completed Turn.
 
 Both mappings use the Talos journal, Workspace document and Memory reads,
 authorized resources and Library. A native reference alone is not a Library

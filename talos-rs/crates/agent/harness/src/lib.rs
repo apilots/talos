@@ -52,4 +52,6 @@ where
 }
 
 mod services;
-pub use services::{AgentHarnessBinding, AgentHarnessServices, LocalTerminalObserver};
+pub use services::{
+    AgentHarnessBinding, AgentHarnessServices, AgentTitleGenerator, LocalTerminalObserver,
+};

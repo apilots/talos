@@ -19,7 +19,7 @@ pub(crate) type AttachmentReaderResolver =
 pub(crate) async fn workspace_context(
     context: &AgentContext,
     memory_reader: &dyn talos_memory::UserWorkspaceMemoryReader,
-) -> AgentResult<schema::ContentBlock> {
+) -> AgentResult<String> {
     let memory = talos_prompt::load_user_workspace_memory(
         memory_reader,
         &talos_memory::MemoryScope {
@@ -29,7 +29,7 @@ pub(crate) async fn workspace_context(
         },
     )
     .await?;
-    let rendered = talos_prompt::PromptBuilder::new()
+    talos_prompt::PromptBuilder::new()
         .config(talos_prompt::PromptBuildConfig {
             workspace_dir: context
                 .session
@@ -42,8 +42,43 @@ pub(crate) async fn workspace_context(
         .project_root(context.working_directory.clone())
         .user_workspace_memory(memory)
         .workspace_context()
-        .await?;
-    Ok(schema::ContentBlock::from(rendered))
+        .await
+}
+
+// Some Agents derive a title by concatenating only text blocks. Keep the
+// Workspace out of that stream where supported, and behind the user otherwise.
+const WORKSPACE_MARKER: &str = "<talos-workspace>";
+const WORKSPACE_URI: &str = "talos-workspace://context";
+
+pub(crate) fn add_workspace(
+    prompt: &mut Vec<schema::ContentBlock>,
+    workspace: String,
+    capabilities: &schema::PromptCapabilities,
+) {
+    let workspace = format!("{WORKSPACE_MARKER}\n{workspace}\n</talos-workspace>");
+    if capabilities.embedded_context.is_some() {
+        let contents = schema::TextResourceContents::new(workspace, WORKSPACE_URI)
+            .mime_type(schema::MediaType::from("text/markdown"));
+        prompt.insert(
+            0,
+            schema::ContentBlock::Resource(schema::EmbeddedResource::new(
+                schema::EmbeddedResourceResource::TextResourceContents(contents),
+            )),
+        );
+    } else {
+        prompt.push(schema::ContentBlock::from(format!("\n\n{workspace}")));
+    }
+}
+
+pub(crate) fn native_title(title: &str) -> Option<String> {
+    let user = title
+        .split_once(WORKSPACE_MARKER)
+        .map_or(title, |(user, _)| user);
+    // A flattened resource can start with a link before its content.
+    if user.contains(WORKSPACE_URI) || user.trim_start().starts_with("# Bootstrap:") {
+        return None;
+    }
+    talos_types::normalize_session_title(user.trim())
 }
 
 pub(crate) async fn prompt(

@@ -257,6 +257,9 @@ for line in sys.stdin:
         session["history"].append([message_id, value])
         persist()
         idle(session_id)
+        if value == "authoritative answer":
+            update(session_id, {"sessionUpdate": "session_info_update", "title": "Native snapshot."})
+            update(session_id, {"sessionUpdate": "session_info_update", "updatedAt": "2026-12-12T12:00:00Z"})
         if value == "fast":
             respond(request, {"messageId": user_id})
     elif method == "terminal/cancel":

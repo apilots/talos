@@ -73,10 +73,13 @@ for line in sys.stdin:
         sessions[sid][params["configId"]] = params["value"]
         send(id=rid, result={"configOptions": options(sessions[sid])})
     elif method == "session/prompt":
-        value = params["prompt"][-1]["text"]
+        value = params["prompt"][0]["text"]
         assert sessions[sid]["model"] == ("default" if value == "first" else "opaque-small")
         if value == "first":
             assert sessions[sid]["mode"] == "auto"
+            # Simulate an adapter that titles from a flattened prompt prefix.
+            title = " ".join(block["text"] for block in params["prompt"] if block["type"] == "text")
+            update(sid, "session_info_update", title=" ".join(title.split())[:80])
         if value == "permissions":
             pending[sid] = rid
             update(sid, "tool_call", toolCallId="run", title="Apply edits", status="in_progress")

@@ -46,7 +46,8 @@ impl DefinitionFactory {
             feature = "acp-claude"
         ))]
         if let Some(provider) = self.prepare_acp(config, kind, launch)? {
-            return Ok(self.assemble(definition, provider, prepare_config));
+            let generate_title = provider.title_generator();
+            return Ok(self.assemble(definition, provider, prepare_config, generate_title));
         }
 
         // Keep definitions for omitted Providers manageable without a callable route.
@@ -185,7 +186,20 @@ impl DefinitionFactory {
                 }))
             }
         });
-        Ok(self.assemble(definition, provider, prepare_config))
+        let generate_title = Arc::new({
+            let config = self.config.clone();
+            let router = self.llm_provider_router.clone();
+            let history = self.execution_store.clone();
+            move |params| -> talos_agent::AgentFuture<'static, _> {
+                let config = config.clone();
+                let router = router.clone();
+                let history = history.clone();
+                Box::pin(async move {
+                    crate::session_title::generate_title(&config, &router, &history, params).await
+                })
+            }
+        });
+        Ok(self.assemble(definition, provider, prepare_config, generate_title))
     }
 
     fn assemble<P: AgentProvider>(
@@ -193,6 +207,7 @@ impl DefinitionFactory {
         definition: AgentDefinition,
         provider: P,
         prepare_config: Arc<crate::definitions::ProviderConfigPrepare>,
+        generate_title: Arc<talos_agent::AgentTitleGenerator>,
     ) -> crate::definitions::AgentRuntime {
         let agent_id = definition.id.clone();
         let kernel = definition.provider_kind() == AgentProviderKind::Kernel;
@@ -223,6 +238,10 @@ impl DefinitionFactory {
                 let browser = self.browser.clone();
                 move |identity| browser.finish_turn(&identity.session_id, &identity.turn_id)
             })),
+            generate_title: Some(crate::session_title::retained(
+                self.execution_store.clone(),
+                generate_title,
+            )),
             workspace_memory_reader: Some(self.user_workspace_memory.clone()),
             workspace_memory_writer: Some(self.user_workspace_memory.clone()),
             ..Default::default()
@@ -239,24 +258,6 @@ impl DefinitionFactory {
                 move |context, event| {
                     let reflection = reflection.clone();
                     Box::pin(async move { reflection.reflect(&context, &event).await })
-                }
-            }));
-            let title_requests = Arc::new(agent_protocol::NodeAdmissionGates::default());
-            services.generate_title = Some(Arc::new({
-                let config = self.config.clone();
-                let router = self.llm_provider_router.clone();
-                let history = self.execution_store.clone();
-                move |params| {
-                    let config = config.clone();
-                    let router = router.clone();
-                    let history = history.clone();
-                    let requests = title_requests.clone();
-                    Box::pin(async move {
-                        crate::session_title::generate_title(
-                            &config, &router, &history, &requests, params,
-                        )
-                        .await
-                    })
                 }
             }));
         }

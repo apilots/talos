@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use talos_agent_api::AgentTurnRef;
 use talos_error::ApiError;
 
-/// The Worker reads local history and uses its configured built-in model.
+/// The Worker proposes a native title or generates one for a built-in Agent.
 /// Callers supply trusted Session scope and exclude concurrent Session maintenance.
 #[derive(Debug, Clone)]
 pub struct AgentSessionTitleParams {
