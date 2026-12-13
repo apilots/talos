@@ -374,6 +374,10 @@ fn session_work_keeps_final_output_and_rechecks_item_capabilities_across_turns()
     assert!(work.has_active());
     work.permission();
     assert!(!work.observe(&idle));
+    assert!(work.items().is_err());
+    assert!(work.observe(&StateUpdate(schema::StateUpdate::Idle(
+        schema::IdleStateUpdate::new().background(background.clone())
+    ))));
     assert!(work.observe(&ToolCallUpdate(
         schema::ToolCallUpdate::new("id").capabilities(
             schema::ToolCallCapabilities::new().cancel(schema::ToolCallCancelCapabilities::new())

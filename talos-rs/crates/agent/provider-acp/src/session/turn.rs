@@ -9,7 +9,7 @@ impl LiveSession {
     // A lost process invalidates the attachment, never the durable binding.
     // A status read may resume observation. Never resubmit a failed prompt.
     pub(super) fn discard_disconnected(state: &mut Option<Self>) {
-        state.take_if(|live| live.native.incoming.is_closed());
+        state.take_if(|live| live.native.incoming.is_closed() || live.connection.disconnected());
     }
 
     /// A locally failed or dropped Turn can still receive updates. A rejected

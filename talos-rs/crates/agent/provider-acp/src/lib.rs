@@ -49,6 +49,7 @@ pub struct AcpProviderParams {
 #[derive(Clone)]
 pub struct AcpProvider {
     discover_on_new: bool,
+    terminal_stop_grace: Option<std::time::Duration>,
     inner: Arc<ProviderInner>,
 }
 
@@ -131,6 +132,12 @@ impl AcpProvider {
         self
     }
 
+    /// Opt in when closing a Session alone can leave detached shells behind.
+    pub fn with_terminal_stop_grace(mut self, grace: std::time::Duration) -> Self {
+        self.terminal_stop_grace = Some(grace);
+        self
+    }
+
     /// Supply the existing Harness title hook without invoking a Worker model.
     pub fn title_generator(&self) -> Arc<talos_agent::AgentTitleGenerator> {
         let provider = self.clone();
@@ -177,6 +184,7 @@ impl AcpProvider {
         }
         Ok(Self {
             discover_on_new: false,
+            terminal_stop_grace: None,
             inner: Arc::new(ProviderInner {
                 provider_id: params.provider_id,
                 allow_v1,
@@ -317,7 +325,12 @@ impl AgentProvider for AcpProvider {
         context: AgentSessionContext,
         control: AgentOperationControl,
     ) -> AgentResult<Self::Session> {
-        Ok(AcpSession::new(context, control, self.inner.clone()))
+        Ok(AcpSession::new(
+            context,
+            control,
+            self.inner.clone(),
+            self.terminal_stop_grace,
+        ))
     }
 
     async fn shutdown(&self, _control: AgentOperationControl) -> AgentResult<()> {

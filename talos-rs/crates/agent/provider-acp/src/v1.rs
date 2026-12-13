@@ -97,7 +97,10 @@ impl ConnectTo<Agent> for Client {
                     .send(connection::Peer::V1(peer))
                     .await
                     .map_err(|_| Error::internal_error().data("ACP startup stopped"))?;
-                connection.terminated().await;
+                tokio::select! {
+                    _ = connection.terminated() => {},
+                    _ = ready.closed() => {},
+                }
                 Ok(())
             })
             .await
@@ -288,7 +291,7 @@ impl Peer {
         let id = schema::SessionId::from(id);
         let config = options(config.unwrap_or_default()).map_err(sdk_error)?;
         let (incoming, config_options, guard) =
-            register(routes, &id, config, ProtocolVersion::V1).map_err(sdk_error)?;
+            register(routes, &id, config, None).map_err(sdk_error)?;
         Ok(NativeSession {
             incoming,
             config_options,
@@ -331,8 +334,7 @@ impl Peer {
         observe: impl FnMut(schema::SessionUpdate),
     ) -> AgentResult<Option<Vec<api::SessionConfigOption>>> {
         let (incoming, _, _route) =
-            register(routes, &id.to_owned().into(), vec![], ProtocolVersion::V1)
-                .map_err(sdk_error)?;
+            register(routes, &id.to_owned().into(), vec![], None).map_err(sdk_error)?;
         let response = self
             .connection
             .send_request(api::LoadSessionRequest::new(id.to_owned(), cwd.to_owned()))

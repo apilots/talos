@@ -373,7 +373,14 @@ must not fabricate canonical Talos provenance.
   A background read may resume the bound V2 Session after replay or disconnect.
   Only the new attachment's reported work and cancellation capabilities apply.
   An omitted snapshot leaves status unknown. An empty snapshot reports no
-  managed tasks. Never resubmit a prompt or restore an approval or cancellation.
+  managed tasks. If a live Talos Session loses its adapter, previously active
+  IDs absent from the new snapshot have unknown status and no controls.
+  A cold Worker has no previous snapshot. Never resubmit a prompt or restore an
+  approval or cancellation.
+- On graceful shutdown the SDK drains the adapter. Claude opts into cancelling
+  listed, cancellable terminals before closing the Session, with a short grace
+  period for the CLI to finish cleanup. After transport loss there is no safe
+  way to stop an unreported shell by its former ACP ID.
 - Direct conversations in Agents have no project binding. Fork applies to
   eligible ordinary Sessions only. It needs the native capability and a verified
   end-of-Turn cursor. V1 and V2 retain the final identified assistant message

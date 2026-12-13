@@ -28,7 +28,9 @@ pub struct AcpSession {
     control: AgentOperationControl,
     provider: Arc<ProviderInner>,
     binding_file: PathBuf,
+    terminal_stop_grace: Option<std::time::Duration>,
     live: Mutex<Option<LiveSession>>,
+    work: crate::connection::SessionWork,
 }
 
 struct LiveSession {
@@ -89,6 +91,7 @@ impl AcpSession {
         context: AgentSessionContext,
         control: AgentOperationControl,
         provider: Arc<ProviderInner>,
+        terminal_stop_grace: Option<std::time::Duration>,
     ) -> Self {
         let binding_file = binding::path(&provider.state_root, &provider.provider_id, &context);
         Self {
@@ -96,7 +99,9 @@ impl AcpSession {
             control,
             provider,
             binding_file,
+            terminal_stop_grace,
             live: Mutex::new(None),
+            work: Default::default(),
         }
     }
 
@@ -108,12 +113,7 @@ impl AcpSession {
         let mut state = self.live.try_lock().map_err(|_| busy())?;
         LiveSession::discard_disconnected(&mut state);
         if let Some(live) = state.as_mut() {
-            if live.foreground.is_some()
-                || live
-                    .connection
-                    .work(&live.binding.session_id)
-                    .is_some_and(|work| work.lock().unwrap().has_active())
-            {
+            if live.foreground.is_some() || self.work.lock().unwrap().has_active() {
                 return Err(busy());
             }
             live.require_idle_prompt()?;
@@ -153,8 +153,12 @@ impl AcpSession {
             connection = self.provider.handle() => connection?,
         };
         let native = match &prior {
-            Some(binding) => connection.resume(&binding.session_id, &cwd).await?,
-            None => connection.create(&cwd).await?,
+            Some(binding) => {
+                connection
+                    .resume(&binding.session_id, &cwd, self.work.clone())
+                    .await?
+            }
+            None => connection.create(&cwd, self.work.clone()).await?,
         };
         let binding =
             prior.unwrap_or_else(|| Binding::new(cwd, native.session.session_id().to_string()));
@@ -169,7 +173,7 @@ impl AcpSession {
     // cancellation on a replacement attachment.
     async fn work_connection(&self, binding: &Binding, restore: bool) -> AgentResult<Handle> {
         if let Some(connection) = self.provider.existing_handle().await {
-            if connection.work(&binding.session_id).is_some() {
+            if connection.owns_work(&binding.session_id, &self.work) {
                 return Ok(connection);
             }
         }
@@ -182,11 +186,16 @@ impl AcpSession {
         let mut state = self.live.try_lock().map_err(|_| busy())?;
         LiveSession::discard_disconnected(&mut state);
         if let Some(live) = state.as_ref() {
+            if live.binding.session_id != binding.session_id {
+                return Err(busy());
+            }
             return Ok(live.connection.clone());
         }
         let connection = self.provider.handle().await?;
         connection.v2()?;
-        let native = connection.resume(&binding.session_id, &binding.cwd).await?;
+        let native = connection
+            .resume(&binding.session_id, &binding.cwd, self.work.clone())
+            .await?;
         *state = Some(LiveSession::new(
             connection.clone(),
             binding.clone(),
@@ -262,11 +271,9 @@ impl AgentSession for AcpSession {
             .work_connection(&binding, action == Action::BackgroundWork)
             .await?;
         let v2 = connection.v2()?;
-        let work = connection.work(&binding.session_id).ok_or_else(|| {
-            TalosError::new(ErrorCode::ResourceExpired, "Native Session is not attached")
-        })?;
+        let work = &self.work;
         if let Action::CancelWork { kind, id } = action {
-            crate::work::cancel(&work, v2, &binding.session_id.into(), kind, &id).await?;
+            crate::work::cancel(work, v2, &binding.session_id.into(), kind, &id).await?;
             let item = work
                 .lock()
                 .unwrap()
@@ -539,7 +546,13 @@ impl AgentSession for AcpSession {
             }
             let cancellation = control.cancellation();
             tokio::select! {
-                result = live.native.session.close() => { result.map_err(crate::sdk_error)?; },
+                result = async {
+                    let session = &live.native.session;
+                    if let (Some(grace), Peer::V2(peer, _)) = (self.terminal_stop_grace, &live.connection.peer) {
+                        crate::work::stop_terminals(&self.work, peer, session.session_id(), grace).await;
+                    }
+                    session.close().await
+                } => { result.map_err(crate::sdk_error)?; },
                 _ = cancellation.requested() => return Err(crate::cancelled()),
             }
             state.take();

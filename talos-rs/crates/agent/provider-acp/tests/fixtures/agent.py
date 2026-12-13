@@ -186,6 +186,8 @@ for line in sys.stdin:
         prompt = params["prompt"]
         value = next((block["text"] for block in reversed(prompt) if block["type"] == "text"), "rich-input")
         persist()
+        if value == "disconnect":
+            break
         if value == "reject":
             send({"id": request["id"], "error": {"code": -32602, "message": "Prompt rejected"}})
             continue

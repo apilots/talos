@@ -157,6 +157,7 @@ fn make_provider(home: &Path, log: &Path, script: &str) -> AcpProvider {
         ]),
     )
     .unwrap()
+    .with_terminal_stop_grace(Duration::ZERO)
 }
 
 fn block(content: AgentUserContent) -> AgentMessageBlock {
@@ -843,6 +844,47 @@ async fn background_read_resumes_the_bound_session_without_repeating_the_prompt(
         1
     );
     harness.shutdown(Duration::from_secs(5)).await.unwrap();
+}
+
+#[tokio::test]
+async fn lost_terminal_is_unknown_after_resume_and_cannot_be_stopped() {
+    use talos_types::{
+        AgentWorkKind, SessionActivityAction as Action, SessionActivityResponse as Response,
+    };
+    let fixture = Fixture::new().await;
+    let harness = fixture.harness.as_ref();
+    finished(
+        invoke(harness, fixture.params("session-1", "start", "background"))
+            .await
+            .1,
+    );
+    let _ = invoke(
+        harness,
+        fixture.params("session-2", "disconnect", "disconnect"),
+    )
+    .await;
+    let activity = |action| harness.session_activity(fixture.session.clone(), action);
+    let Response::BackgroundWork { items } = activity(Action::BackgroundWork).await.unwrap() else {
+        panic!()
+    };
+    let terminal = items.iter().find(|item| item.id == "term-1").unwrap();
+    assert!(terminal.status.is_none() && !terminal.cancellable);
+    assert!(activity(Action::CancelWork {
+        kind: AgentWorkKind::Terminal,
+        id: "term-1".into()
+    })
+    .await
+    .is_err());
+    assert!(!fixture.methods().iter().any(|m| m == "terminal/cancel"));
+    finished(
+        invoke(harness, fixture.params("session-1", "again", "background"))
+            .await
+            .1,
+    );
+    harness.shutdown(Duration::from_secs(5)).await.unwrap();
+    assert!(fixture
+        .methods()
+        .ends_with(&["terminal/cancel".into(), "session/close".into()]));
 }
 
 #[tokio::test]

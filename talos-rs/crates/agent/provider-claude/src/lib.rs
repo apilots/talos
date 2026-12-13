@@ -15,5 +15,8 @@ pub fn create(mut params: AcpProviderParams) -> TalosResult<AcpProvider> {
         (ApproveForMe, "auto"),
         (FullAccess, "bypassPermissions"),
     ]);
-    AcpProvider::new(params, permissions)
+    // Claude acknowledges terminal/cancel before the CLI finishes stopping the
+    // shell. Give it time to drain before the SDK reaps the adapter group.
+    Ok(AcpProvider::new(params, permissions)?
+        .with_terminal_stop_grace(std::time::Duration::from_millis(250)))
 }

@@ -48,6 +48,7 @@ pub(crate) struct Terminal {
     command: Option<String>,
     exit: Option<schema::TerminalExitStatus>,
     cancel: bool,
+    stop_requested: bool,
 }
 
 impl Terminal {
@@ -96,6 +97,7 @@ impl Terminal {
     fn status(&self) -> Status {
         match &self.exit {
             None => Status::Running,
+            Some(_) if self.stop_requested => Status::Cancelled,
             Some(exit) if exit.signal.is_some() || exit.exit_code.is_some_and(|code| code != 0) => {
                 Status::Failed
             }
@@ -125,17 +127,33 @@ type Key = (Kind, String);
 
 #[derive(Default)]
 pub(crate) struct Work {
+    session_id: Option<schema::SessionId>,
     // Keep recent ended items addressable for final output and late notifications.
     listed: BTreeMap<Key, bool>,
     recent: VecDeque<Key>,
     tools: BTreeMap<String, schema::ToolCallUpdate>,
     terminals: BTreeMap<String, Terminal>,
     children: BTreeMap<String, schema::SubagentUpdate>,
+    last_terminal_stop: Option<tokio::time::Instant>,
     idle: bool,
     background_reported: bool,
 }
 
 impl Work {
+    // Only the identity of previously live work survives a lost attachment.
+    // The new snapshot must establish status, output and permissions afresh.
+    pub(crate) fn attach(&mut self, id: &schema::SessionId) {
+        let mut next = Self {
+            session_id: Some(id.clone()),
+            ..Self::default()
+        };
+        if self.session_id.as_ref() == Some(id) {
+            next.listed = std::mem::take(&mut self.listed);
+            next.listed.retain(|_, listed| *listed);
+        }
+        *self = next;
+    }
+
     pub(crate) fn has_active(&self) -> bool {
         self.listed.values().any(|listed| *listed)
     }
@@ -150,8 +168,8 @@ impl Work {
         use schema::SessionUpdate::*;
         let key = match update {
             StateUpdate(state) => {
+                self.background_reported = state.background().is_some();
                 if let Some(items) = state.background() {
-                    self.background_reported = true;
                     self.replace(items);
                 }
                 let was_idle = self.idle;
@@ -281,7 +299,8 @@ impl Work {
     }
 
     fn cancellable(&self, kind: Kind, id: &str) -> bool {
-        self.listed.get(&(kind, id.to_owned())) == Some(&true)
+        self.background_reported
+            && self.listed.get(&(kind, id.to_owned())) == Some(&true)
             && match kind {
                 Kind::Tool => self.tools.get(id).is_some_and(|tool| {
                     !finished(tool)
@@ -293,7 +312,7 @@ impl Work {
                 Kind::Terminal => self
                     .terminals
                     .get(id)
-                    .is_some_and(|term| term.exit.is_none() && term.cancel),
+                    .is_some_and(|term| term.exit.is_none() && term.cancel && !term.stop_requested),
                 Kind::Subagent => self.children.get(id).is_some_and(|child| {
                     !matches!(child.state.value(), Some(schema::StateUpdate::Idle(_)))
                         && child
@@ -389,6 +408,33 @@ pub(crate) fn finished(tool: &schema::ToolCallUpdate) -> bool {
     )
 }
 
+// Shell processes can outlive the adapter's process group. Stop them while
+// their native IDs and capabilities are still valid. Session close remains
+// authoritative if a command finishes concurrently or rejects cancellation.
+pub(crate) async fn stop_terminals(
+    work: &Mutex<Work>,
+    connection: &ConnectionTo<Agent>,
+    session: &schema::SessionId,
+    grace: std::time::Duration,
+) {
+    let ids: Vec<_> = {
+        let state = work.lock().unwrap();
+        state
+            .terminals
+            .keys()
+            .filter(|id| state.cancellable(Kind::Terminal, id))
+            .cloned()
+            .collect()
+    };
+    for id in ids {
+        let _ = cancel(work, connection, session, Kind::Terminal, &id).await;
+    }
+    let last = work.lock().unwrap().last_terminal_stop;
+    if let Some(stop) = last {
+        tokio::time::sleep_until(stop + grace).await;
+    }
+}
+
 pub(crate) async fn cancel(
     work: &Mutex<Work>,
     connection: &ConnectionTo<Agent>,
@@ -422,6 +468,11 @@ pub(crate) async fn cancel(
                 connection.send_request(schema::CancelTerminalRequest::new(session.clone(), id))
             };
             request.block_task().await.map_err(crate::sdk_error)?;
+            let mut state = work.lock().unwrap();
+            state.last_terminal_stop = Some(tokio::time::Instant::now());
+            if let Some(term) = state.terminals.get_mut(id) {
+                term.stop_requested = true;
+            }
         }
         Kind::Subagent => {
             let _guard = authorized()?;

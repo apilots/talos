@@ -25,11 +25,12 @@ pub(crate) enum Incoming {
 }
 
 pub(crate) type Routes = Arc<Mutex<HashMap<String, Route>>>;
+pub(crate) type SessionWork = Arc<Mutex<crate::work::Work>>;
 type SessionConfigOptions = Arc<Mutex<Vec<schema::SessionConfigOption>>>;
 
 #[derive(Clone)]
 pub(crate) struct Route {
-    work: Option<Arc<Mutex<crate::work::Work>>>,
+    work: Option<SessionWork>,
     sender: mpsc::Sender<Incoming>,
     title: Option<watch::Sender<Option<String>>>,
     title_checked: bool,
@@ -111,6 +112,7 @@ pub(crate) struct NativeSession {
 pub(crate) struct Connection {
     handle: Handle,
     stop: oneshot::Sender<()>,
+    client: mpsc::Receiver<Peer>,
     driver: RunTask<Result<(), Error>>,
 }
 
@@ -215,7 +217,12 @@ impl ConnectTo<Agent> for V2Client {
                     .send(Peer::V2(connection.clone(), Arc::new(initialize)))
                     .await
                     .map_err(|_| Error::internal_error().data("ACP startup stopped"))?;
-                connection.terminated().await;
+                // Return from the client so the SDK can close stdin and drain the
+                // adapter. Dropping the connector kills its process group immediately.
+                tokio::select! {
+                    _ = connection.terminated() => {},
+                    _ = setup.ready.closed() => {},
+                }
                 Ok(())
             })
             .await
@@ -268,6 +275,7 @@ impl Connection {
                 Some(peer) => Ok(Self {
                     handle: Handle { peer, routes },
                     stop,
+                    client: ready,
                     driver,
                 }),
                 None => {
@@ -289,16 +297,26 @@ impl Connection {
     }
 
     pub(crate) fn handle(&self) -> Option<Handle> {
-        (!self.stop.is_closed()).then(|| self.handle.clone())
+        (!self.stop.is_closed() && !self.handle.disconnected()).then(|| self.handle.clone())
     }
 
-    pub(crate) async fn shutdown(self) -> AgentResult<()> {
-        let _ = self.stop.send(());
+    pub(crate) async fn shutdown(mut self) -> AgentResult<()> {
+        self.client.close();
         driver_result(self.driver.await)
     }
 }
 
 impl Handle {
+    // The SDK can still be reaping the process after its transport is lost.
+    pub(crate) fn disconnected(&self) -> bool {
+        match &self.peer {
+            Peer::V2(peer, _) => peer.is_incoming_closed() || peer.termination().is_some(),
+            Peer::V1(peer) => {
+                peer.connection.is_incoming_closed() || peer.connection.termination().is_some()
+            }
+        }
+    }
+
     pub(crate) fn v2(&self) -> AgentResult<&ConnectionTo<Agent>> {
         match &self.peer {
             Peer::V2(connection, _) => Ok(connection),
@@ -358,12 +376,13 @@ impl Handle {
             .unwrap_or_default()
     }
 
-    pub(crate) fn work(&self, id: &str) -> Option<Arc<Mutex<crate::work::Work>>> {
+    pub(crate) fn owns_work(&self, id: &str, work: &SessionWork) -> bool {
         self.routes
             .lock()
             .unwrap()
             .get(id)
-            .and_then(|route| route.work.clone())
+            .and_then(|route| route.work.as_ref())
+            .is_some_and(|attached| Arc::ptr_eq(attached, work))
     }
 
     // Start observing only after setup/replay so a fork cannot inherit a replayed title.
@@ -412,10 +431,10 @@ impl Handle {
             .map(|route| route.config_options.lock().unwrap().clone())
     }
 
-    pub(crate) async fn create(&self, cwd: &Path) -> AgentResult<NativeSession> {
+    pub(crate) async fn create(&self, cwd: &Path, work: SessionWork) -> AgentResult<NativeSession> {
         match &self.peer {
             Peer::V1(peer) => peer.open(&self.routes, cwd, None).await,
-            Peer::V2(..) => self.start(cwd, None).await,
+            Peer::V2(..) => self.start(cwd, None, work).await,
         }
     }
 
@@ -429,7 +448,7 @@ impl Handle {
             return peer.fork(source, cwd, cursor).await;
         }
         let request = schema::ForkSessionRequest::new(source.to_owned(), cwd).cursor_id(cursor);
-        let native = self.start(cwd, Some(request)).await?;
+        let native = self.start(cwd, Some(request), Default::default()).await?;
         native.session.close().await.map_err(crate::sdk_error)?;
         Ok(native.session.session_id().to_string())
     }
@@ -438,6 +457,7 @@ impl Handle {
         &self,
         cwd: &Path,
         fork: Option<schema::ForkSessionRequest>,
+        work: SessionWork,
     ) -> AgentResult<NativeSession> {
         let routes = self.routes.clone();
         let (ready_tx, ready) = oneshot::channel();
@@ -459,7 +479,7 @@ impl Handle {
             .on_receiving_result(async move |result| {
                 let result = result.and_then(|(session, options)| {
                     let (incoming, config_options, guard) =
-                        register(&routes, session.session_id(), options, ProtocolVersion::V2)?;
+                        register(&routes, session.session_id(), options, Some(work))?;
                     Ok(NativeSession {
                         session: Session::V2(session),
                         incoming,
@@ -496,8 +516,8 @@ impl Handle {
             return peer.close(id).await.map_err(crate::sdk_error);
         }
         let id = schema::SessionId::from(id.to_owned());
-        let (incoming, _, _route) =
-            register(&self.routes, &id, vec![], ProtocolVersion::V2).map_err(crate::sdk_error)?;
+        let (incoming, _, _route) = register(&self.routes, &id, vec![], Some(Default::default()))
+            .map_err(crate::sdk_error)?;
         let request = schema::ResumeSessionRequest::new(id, cwd)
             .replay_from(schema::ReplayFrom::Start(Default::default()));
         let response = self
@@ -530,13 +550,18 @@ impl Handle {
         Ok(())
     }
 
-    pub(crate) async fn resume(&self, id: &str, cwd: &Path) -> AgentResult<NativeSession> {
+    pub(crate) async fn resume(
+        &self,
+        id: &str,
+        cwd: &Path,
+        work: SessionWork,
+    ) -> AgentResult<NativeSession> {
         if let Peer::V1(peer) = &self.peer {
             return peer.open(&self.routes, cwd, Some(id)).await;
         }
         let session_id = schema::SessionId::from(id.to_owned());
         let (incoming, config_options, guard) =
-            register(&self.routes, &session_id, Vec::new(), ProtocolVersion::V2)
+            register(&self.routes, &session_id, Vec::new(), Some(work))
                 .map_err(crate::sdk_error)?;
         let options = config_options.clone();
         let (ready_tx, ready) = oneshot::channel();
@@ -601,18 +626,21 @@ pub(crate) fn register(
     routes: &Routes,
     id: &schema::SessionId,
     options: Vec<schema::SessionConfigOption>,
-    version: ProtocolVersion,
+    work: Option<SessionWork>,
 ) -> Result<(mpsc::Receiver<Incoming>, SessionConfigOptions, RouteGuard), Error> {
     let mut entries = routes.lock().unwrap();
     if entries.contains_key(id.0.as_ref()) {
         return Err(Error::invalid_request().data("ACP native Session is already attached"));
+    }
+    if let Some(work) = &work {
+        work.lock().unwrap().attach(id);
     }
     let (sender, receiver) = mpsc::channel(SESSION_EVENT_CAPACITY + CONTROL_SLOTS);
     let config_options = Arc::new(Mutex::new(options));
     entries.insert(
         id.0.to_string(),
         Route {
-            work: (version == ProtocolVersion::V2).then(Default::default),
+            work,
             sender,
             title: None,
             title_checked: false,
